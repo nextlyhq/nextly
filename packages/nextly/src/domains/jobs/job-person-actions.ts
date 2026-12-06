@@ -350,6 +350,7 @@ export function retryJob(
       // back, never one worked out again.
       dedupeKey: job.releasedDedupeKey,
       personActions: withPersonAction(job.personActions, "retry", by, at),
+      readPersonActions: job.personActions,
       now: at,
     });
     if (requeued === "superseded") {
@@ -413,6 +414,7 @@ async function requestCancelOf(
     id: job.id,
     runnerId: job.lockedBy,
     personActions,
+    readPersonActions: job.personActions,
     now: at,
   });
   return marked
@@ -454,6 +456,7 @@ export function cancelJob(
       id: job.id,
       from,
       personActions,
+      readPersonActions: job.personActions,
       now: at,
     });
     // Changed between the read and the write (claimed, finished, or acted on

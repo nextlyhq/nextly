@@ -36,7 +36,9 @@ import { NOTICES_TABLE } from "../../../schemas/notices/table-name";
 import type { NoticesService } from "../../notices/notices-service";
 import { setActive } from "../../releases/__tests__/helpers/live-author";
 import { nextly as directApi } from "../../../direct-api/nextly";
+import { erasePersonFromJobActions } from "../erase-person-from-job-actions";
 import { JOB_FAILED_NOTICE, jobFailureAlerts } from "../job-failed-notice";
+import { readPersonActions } from "../job-person-action-record";
 import {
   installedJobPersonActionDeps,
   retryJob,
@@ -427,6 +429,7 @@ describe.each(getConfiguredTestDialects())(
             id,
             from: "pending",
             personActions: "[]",
+            readPersonActions: null,
             now: new Date(),
           });
 
@@ -755,6 +758,7 @@ describe.each(getConfiguredTestDialects())(
           repo.requeueFailed({
             id,
             dedupeKey: null,
+            readPersonActions: null,
             personActions: JSON.stringify([
               { action: "retry", at: new Date().toISOString(), by: null },
             ]),
@@ -801,6 +805,151 @@ describe.each(getConfiguredTestDialects())(
           state: "cancelled",
           cancelRequestedAt: null,
         });
+      });
+    });
+
+    describe("review round 2 orderings", () => {
+      it("keeps the alert open when a Retry lands while it is recorded, until the retried job succeeds", async () => {
+        const t = await boot(dialect);
+        const { operator } = await people(t);
+        const { slug, control } = kind();
+        const id = await queue(t, slug);
+        const real = container.get<NoticesService>("noticesService");
+        let retried = false;
+        // The notices service, with a person's Retry landing right after the
+        // alert is written and before its check that the failure is not over.
+        const wrapped = new Proxy(real, {
+          get(target, prop, receiver) {
+            if (prop === "recordForAudience") {
+              return async (
+                ...args: Parameters<typeof target.recordForAudience>
+              ) => {
+                const written = await target.recordForAudience(...args);
+                if (!retried) {
+                  retried = true;
+                  await t.nextly.jobs.retry({ id, ...as(operator) });
+                }
+                return written;
+              };
+            }
+            const value: unknown = Reflect.get(target, prop, receiver);
+            return typeof value === "function" ? value.bind(target) : value;
+          },
+        });
+        container.register("noticesService", () => wrapped);
+        try {
+          await run(t, id);
+        } finally {
+          container.register("noticesService", () => real);
+        }
+
+        expect(retried).toBe(true);
+        expect((await stored(t, id)).state).toBe("pending");
+        expect(await openAlertsFor(t, id)).toBe(1);
+
+        control.fail = false;
+        await run(t, id);
+        expect(await openAlertsFor(t, id)).toBe(0);
+      });
+
+      /** A failed job whose history names `person`, by stored text. */
+      async function failedNaming(t: TestNextly, person: string) {
+        const { slug } = kind();
+        const id = await queue(t, slug);
+        await run(t, id);
+        await t.adapter.update(
+          "nextly_jobs",
+          {
+            person_actions: JSON.stringify([
+              {
+                action: "retry",
+                at: new Date().toISOString(),
+                by: { type: "user", id: person, name: "Gone Person" },
+              },
+            ]),
+          },
+          { and: [{ column: "id", op: "=", value: id }] }
+        );
+        return id;
+      }
+
+      it("re-reads when an erasure rewrote the history between a Cancel's read and write", async () => {
+        const t = await boot(dialect);
+        const { operator, editor } = await people(t);
+        const id = await failedNaming(t, editor);
+        let erased = 0;
+        const deps = interleaved(async () => {
+          erased = await erasePersonFromJobActions(
+            t.adapter.getDrizzle() as never,
+            editor,
+            t.adapter.dialect
+          );
+        });
+
+        await cancelJob(deps, {
+          id,
+          caller: null,
+          actor: { type: "user", id: operator },
+        });
+
+        // The control: the erasure did land between the two.
+        expect(erased).toBe(1);
+        const job = await stored(t, id);
+        expect(job.state).toBe("cancelled");
+        expect(readPersonActions(job.personActions)).toMatchObject([
+          { action: "retry", by: { id: null, name: null, erased: true } },
+          { action: "cancel", by: { id: operator } },
+        ]);
+      });
+
+      it("retries the erasure when a Cancel rewrote the history between its read and write", async () => {
+        const t = await boot(dialect);
+        const { operator, editor } = await people(t);
+        const id = await failedNaming(t, editor);
+        const pool = t.adapter.getDrizzle() as unknown as {
+          update(table: unknown): {
+            set(data: unknown): {
+              where(condition: unknown): PromiseLike<unknown>;
+            };
+          };
+        };
+        let cancelled = false;
+        // The pool, with a person's Cancel landing just before the
+        // erasure's first write.
+        const db = new Proxy(pool, {
+          get(target, prop, receiver) {
+            if (prop === "update") {
+              return (table: unknown) => ({
+                set: (data: unknown) => ({
+                  where: async (condition: unknown) => {
+                    if (!cancelled) {
+                      cancelled = true;
+                      await t.nextly.jobs.cancel({ id, ...as(operator) });
+                    }
+                    return target.update(table).set(data).where(condition);
+                  },
+                }),
+              });
+            }
+            const value: unknown = Reflect.get(target, prop, receiver);
+            return typeof value === "function" ? value.bind(target) : value;
+          },
+        });
+
+        const rewritten = await erasePersonFromJobActions(
+          db as never,
+          editor,
+          t.adapter.dialect
+        );
+
+        expect(cancelled).toBe(true);
+        expect(rewritten).toBe(1);
+        const job = await stored(t, id);
+        expect(job.state).toBe("cancelled");
+        expect(readPersonActions(job.personActions)).toMatchObject([
+          { action: "retry", by: { id: null, name: null, erased: true } },
+          { action: "cancel", by: { id: operator } },
+        ]);
       });
     });
 

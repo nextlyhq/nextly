@@ -350,6 +350,65 @@ describe.each(getConfiguredTestDialects())("JobsRepository (%s)", dialect => {
     ).toEqual(["b"]);
   });
 
+  it("keeps a failed job retried between the batch's read and its delete", async () => {
+    // The batch is read, then a person retries one of its jobs, then the
+    // delete runs: the retried job is outstanding work again and must stay.
+    const app = await boot(dialect);
+    const plain = new JobsRepository(app.adapter);
+    const old = new Date(NOW.getTime() - 30 * 24 * 3_600_000);
+    const { id } = await plain.enqueue({
+      slug: "r",
+      input: {},
+      runAt: null,
+      runAsUserId: null,
+      dedupeKey: null,
+      now: old,
+    });
+    await plain.claim(id, "r", old, 1_000);
+    await plain.finalize({
+      id,
+      runnerId: "r",
+      outcome: "failed",
+      nextAttemptAt: null,
+      lastError: "down",
+      now: old,
+    });
+    // The retry's own write stamps `updated_at` with its instant, so the
+    // window below is set past it: only the state can keep the job.
+    const retriedAt = new Date(NOW.getTime() - 24 * 3_600_000);
+    let retried = false;
+    const db = new Proxy(app.adapter, {
+      get(target, prop, receiver) {
+        if (prop === "delete") {
+          return async (...args: Parameters<typeof target.delete>) => {
+            if (!retried) {
+              retried = true;
+              expect(
+                await plain.requeueFailed({
+                  id,
+                  dedupeKey: null,
+                  personActions: "[]",
+                  readPersonActions: null,
+                  now: retriedAt,
+                })
+              ).toBe("requeued");
+            }
+            return target.delete(...args);
+          };
+        }
+        const value: unknown = Reflect.get(target, prop, receiver);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+
+    const removed = await new JobsRepository(db).pruneTerminal(NOW, 100);
+    // The control: the delete ran, after the retry, over a batch that held
+    // the job.
+    expect(retried).toBe(true);
+    expect(removed).toBe(0);
+    expect((await plain.findById(id))?.state).toBe("pending");
+  });
+
   it("removes a cancelled row on the same window as a finished one, and keeps a recent one", async () => {
     // A cancelled job is kept as a record, not forever: pruned like a finished
     // one. The recent one is the control: a prune removing every cancelled row
@@ -371,6 +430,7 @@ describe.each(getConfiguredTestDialects())("JobsRepository (%s)", dialect => {
           id,
           from: "pending",
           personActions: "[]",
+          readPersonActions: null,
           now: at,
         })
       ).toBe(true);

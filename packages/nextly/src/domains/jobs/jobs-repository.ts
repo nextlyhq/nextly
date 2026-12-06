@@ -32,6 +32,7 @@ import type {
   TransactionContext,
   UpdateOptions,
   WhereClause,
+  WhereCondition,
 } from "@nextlyhq/adapter-drizzle/types";
 
 import { NextlyError } from "../../errors";
@@ -774,24 +775,30 @@ export class JobsRepository {
    * outstanding work and a `running` one is somebody's in flight.
    */
   async pruneTerminal(before: Date, limit: number): Promise<number> {
+    // What makes a row prunable, stated once and asked twice: by the read
+    // that picks the batch, and again by the delete. Between the two a person
+    // may retry a failed job in the batch, and it is outstanding work again;
+    // the delete asking only for the ids would remove it.
+    const prunable = [
+      {
+        column: "state",
+        op: "IN" as const,
+        value: ["done", "failed", "cancelled"] satisfies JobState[],
+      },
+      { column: "updatedAt", op: "<" as const, value: before },
+    ];
     const rows = await this.db.select<{ id: string }>(JOBS, {
       columns: ["id"],
-      where: {
-        and: [
-          {
-            column: "state",
-            op: "IN",
-            value: ["done", "failed", "cancelled"] satisfies JobState[],
-          },
-          { column: "updatedAt", op: "<", value: before },
-        ],
-      },
+      where: { and: prunable },
       orderBy: [{ column: "updatedAt", direction: "asc" }],
       limit,
     });
     if (rows.length === 0) return 0;
     return this.db.delete(JOBS, {
-      and: [{ column: "id", op: "IN", value: rows.map(r => r.id) }],
+      and: [
+        { column: "id", op: "IN", value: rows.map(r => r.id) },
+        ...prunable,
+      ],
     });
   }
 
@@ -970,6 +977,8 @@ export class JobsRepository {
     id: string;
     dedupeKey: string | null;
     personActions: string;
+    /** The person actions as read: the write lands only while they are. */
+    readPersonActions: string | null;
     now: Date;
   }): Promise<"requeued" | "changed" | "superseded"> {
     let affected: number;
@@ -993,6 +1002,7 @@ export class JobsRepository {
           and: [
             { column: "id", op: "=", value: input.id },
             { column: "state", op: "=", value: "failed" },
+            historyIs(input.readPersonActions),
           ],
         }
       );
@@ -1018,6 +1028,8 @@ export class JobsRepository {
     id: string;
     from: "pending" | "failed";
     personActions: string;
+    /** The person actions as read: the write lands only while they are. */
+    readPersonActions: string | null;
     now: Date;
   }): Promise<boolean> {
     const affected = await this.db.updateCount(
@@ -1027,6 +1039,7 @@ export class JobsRepository {
         and: [
           { column: "id", op: "=", value: input.id },
           { column: "state", op: "=", value: input.from },
+          historyIs(input.readPersonActions),
           ...(input.from === "pending"
             ? [
                 {
@@ -1058,6 +1071,8 @@ export class JobsRepository {
     id: string;
     runnerId: string;
     personActions: string;
+    /** The person actions as read: the write lands only while they are. */
+    readPersonActions: string | null;
     now: Date;
   }): Promise<boolean> {
     const affected = await this.db.updateCount(
@@ -1074,11 +1089,24 @@ export class JobsRepository {
           { column: "lockedBy", op: "=", value: input.runnerId },
           { column: "lockedUntil", op: ">", value: input.now },
           { column: "cancelRequestedAt", op: "IS NULL", value: null },
+          historyIs(input.readPersonActions),
         ],
       }
     );
     return affected > 0;
   }
+}
+
+/**
+ * The person actions still as `read`: each person-action write replaces the
+ * whole list it read, so it lands only while nobody (another person's action,
+ * or an erasure of a deleted person) has rewritten the list since. A write
+ * that finds it changed matches nothing, and the caller reads it again.
+ */
+function historyIs(read: string | null): WhereCondition {
+  return read === null
+    ? { column: "personActions", op: "IS NULL" }
+    : { column: "personActions", op: "=", value: read };
 }
 
 /**
