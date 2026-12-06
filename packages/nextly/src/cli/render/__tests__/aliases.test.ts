@@ -287,6 +287,29 @@ describe("a lasting form", () => {
     ]);
   });
 
+  it.each([
+    ["by name", (program: Command) => program.command("types")],
+    [
+      "by an alias",
+      (program: Command) => program.command("codegen").alias("types"),
+    ],
+  ])(
+    "that is its group's own name is refused where a command registered by hand answers to it %s, and that command keeps its action",
+    async (_how, register) => {
+      const program = bareProgram();
+      const handAction = vi.fn();
+      register(program).action(handAction);
+      expect(refusal(() => built([TYPES_GENERATE], program))).toEqual([
+        expect.stringMatching(
+          /^The lasting form "nextly types" of "nextly types generate" is already answered by "nextly (types|codegen)"$/
+        ),
+      ]);
+      // The refusal names the problem; the hand command is still the one that runs.
+      await program.parseAsync(["types"], { from: "user" });
+      expect(handAction).toHaveBeenCalledOnce();
+    }
+  );
+
   it("covers exactly the forms the command list keeps", () => {
     expect(
       LASTING_FORMS.map(form => [form.words.join(" "), form.target.join(" ")])

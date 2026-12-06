@@ -49,6 +49,8 @@ export interface CommandTree<Op extends AliasedOperation> {
   childNamed(parent: Command, word: string): Command | undefined;
   /** `nextly` and the words that lead to `command`, for a refusal. */
   pathOf(command: Command): string;
+  /** Whether the builder made `command` as a group, rather than finding it registered by hand. */
+  madeByList(command: Command): boolean;
   /** The group `word` under `parent`; a new one hidden and with no singular. */
   groupForOldName(parent: Command, word: string): Command;
   /** Declares `command` as the one that runs `operation`, as the builder declares its own. */
@@ -172,7 +174,13 @@ function placeLastingForm<Op extends AliasedOperation>(
     tree.declare(program.command(word), operation, { description });
     return undefined;
   }
-  if (sameWords(form.words, form.target.slice(0, -1))) {
+  // Only a group the builder made, found by its own name, takes the action: a command registered
+  // by hand that answers to the word, by name or alias, keeps its own, and the form is refused.
+  if (
+    sameWords(form.words, form.target.slice(0, -1)) &&
+    tree.madeByList(holder) &&
+    holder.name() === word
+  ) {
     tree.declare(holder, operation, { description });
     refuseUnknownWords(holder);
     return undefined;

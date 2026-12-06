@@ -173,6 +173,30 @@ describe("a run under --json the process ends early", () => {
     expect(onlyDocument(ran.stdout)).toMatchObject({ exitCode: 130 });
   }, 60_000);
 
+  it("Ctrl+C taken by a listener that detaches itself before letting go: its cleanup still finishes", () => {
+    const ran = runJsonIn(
+      `
+        process.kill(process.pid, "SIGINT");
+        await new Promise(() => {});
+      `,
+      // As the schema lock's own handler does: it takes its listener off first, then lets go
+      // asynchronously and ends the run. Left to count the listeners while the signal is being
+      // handed out, the document's listener would find itself alone and end the run first.
+      `const onSigint = () => {
+        process.off("SIGINT", onSigint);
+        setTimeout(() => {
+          process.stderr.write("lock let go\\n");
+          process.exit(130);
+        }, 50);
+      };
+      process.on("SIGINT", onSigint);`
+    );
+
+    expect(ran.status, ran.stderr).toBe(130);
+    expect(ran.stderr).toContain("lock let go");
+    expect(onlyDocument(ran.stdout)).toMatchObject({ exitCode: 130 });
+  }, 60_000);
+
   it("a run that finishes: its own document alone, none added as the process ends (the control)", () => {
     const ran = runJsonIn(`return { exitCode: 0, result: { items: [] } };`);
 

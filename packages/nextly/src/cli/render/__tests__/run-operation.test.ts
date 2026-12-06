@@ -50,7 +50,7 @@ async function run(
         operation,
         command,
         run: () => Promise.resolve(OUTCOME),
-        text: listOutcomeText(operation, ["id", "title"]),
+        text: listOutcomeText(["id", "title"]),
         ...(terminal === undefined ? {} : { terminal }),
       });
     })
@@ -102,6 +102,36 @@ describe("a list command, as text", () => {
     expect(ran.stdout).not.toMatch(ESCAPE);
     expect(ran.stdout).toContain(
       "2 of 12. Next page: nextly posts list --after c131"
+    );
+  });
+
+  it("names a next page that keeps the site, page size and fields given, with the new cursor", async () => {
+    const ran = await run([
+      "posts",
+      "list",
+      "--site",
+      "shop",
+      "--limit",
+      "2",
+      "--fields",
+      "id,title",
+      "--after",
+      "c100",
+    ]);
+    const next = /Next page: (.*)\n/.exec(ran.stdout)?.[1] ?? "";
+    // The cursor given is replaced by the page's own, never repeated beside it.
+    expect(next).toMatch(/^nextly posts list .*--after c131$/);
+    expect(next).not.toContain("c100");
+    // Dropping any of these would run the next page somewhere else, or in another shape.
+    expect(next).toContain("--site shop");
+    expect(next).toContain("--limit 2");
+    expect(next).toContain("--fields id,title");
+  });
+
+  it("quotes a value a shell would split, so the next page runs as printed", async () => {
+    const ran = await run(["posts", "list", "--site", "my shop"]);
+    expect(ran.stdout).toContain(
+      "Next page: nextly posts list --site 'my shop' --after c131"
     );
   });
 

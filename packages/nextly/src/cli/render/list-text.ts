@@ -34,7 +34,8 @@ function cellText(value: unknown): string {
 
 /**
  * The lines of `items` as a table of `columns`, then the count and the next page. `command` is the
- * command words as typed, so the next-page line can be run as it is.
+ * command as typed again (its words, then the options given but `--after`), so the next-page line
+ * can be run as it is.
  */
 export function listText(args: {
   items: readonly Readonly<Record<string, unknown>>[];

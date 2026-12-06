@@ -69,6 +69,18 @@ export type OperationRunner<Op extends BuiltOperation> = (
   command: Command
 ) => unknown;
 
+/**
+ * The groups the builder made, as against ones registered by hand: only a group of its own may
+ * take an action of the list's (`nextly types` typed alone), so a command people use today never
+ * has its action replaced.
+ */
+const listGroups = new WeakSet<Command>();
+
+/** Whether the builder made `command` as a group, rather than finding it registered by hand. */
+function madeByList(command: Command): boolean {
+  return listGroups.has(command);
+}
+
 /** The subcommand of `parent` that answers to `word`, by name or alias. */
 function childNamed(parent: Command, word: string): Command | undefined {
   return parent.commands.find(
@@ -106,6 +118,7 @@ function groupUnder(
   // settings (sorted help, the pointer to `--help` after an error, the output
   // and exit handling) as every hand-registered command does.
   const group = parent.command(word, forOldName ? { hidden: true } : {});
+  listGroups.add(group);
   const singular = forOldName ? undefined : singularAliasOf(word);
   if (singular !== undefined && childNamed(parent, singular) === undefined) {
     group.alias(singular);
@@ -190,6 +203,7 @@ export function addOperationCommands<Op extends BuiltOperation>(
     ...addAliasCommands(program, reachable, {
       childNamed,
       pathOf,
+      madeByList,
       groupForOldName: (parent, word) => groupUnder(parent, word, true),
       declare: (command, operation, options) =>
         declareLeaf(command, operation, loadRunner, options),

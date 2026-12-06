@@ -92,7 +92,8 @@ function writeToStandardOutput(line: string): Promise<void> {
  * `work`, with the document still written when the process ends before `work` does. Ctrl+C where
  * nothing else listens for it ends the run with 130 through `process.exit`, as the CLI's own
  * interrupt handling does, rather than killing the process with no word; where something does
- * listen (a held schema lock, which lets go and then ends the run), the ending is left to it. The
+ * listen (a held schema lock, which lets go and then ends the run), the ending is left to it, even
+ * when it takes its own listener off before letting go. The
  * process's end writes `documentAt(code)` at once, since an exit gives a stream no later turn.
  */
 async function withDocumentOnEarlyExit<T>(
@@ -107,7 +108,9 @@ async function withDocumentOnEarlyExit<T>(
     if (process.listenerCount("SIGINT") === 1) process.exit(130);
   };
   process.once("exit", onExit);
-  process.on("SIGINT", onInterrupt);
+  // First in line, so the listeners are counted before any other runs: one that takes itself
+  // off as it starts letting go (the schema lock's) is still counted, and its cleanup finishes.
+  process.prependListener("SIGINT", onInterrupt);
   try {
     return await work();
   } finally {
