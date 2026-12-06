@@ -119,12 +119,15 @@ function txOver(
 ) {
   const inserted: Inserted[] = [];
   const read: string[] = [];
+  // The tables read with a locking read, which sees rows as last committed.
+  const locked: string[] = [];
   const tx = {
     select: <T>(
       table: string,
       options?: VersionsSelectOptions
     ): Promise<T[]> => {
       read.push(table);
+      if (options?.forUpdate === true) locked.push(table);
       const answer: Record<string, unknown>[] =
         table === RELEASES_TABLE
           ? rows.release === null
@@ -150,7 +153,7 @@ function txOver(
     delete: () => Promise.resolve(0),
     updateCount: () => Promise.resolve(0),
   };
-  return { tx, inserted, read };
+  return { tx, inserted, read, locked };
 }
 
 /** The webhook events the transaction recorded, as stored envelopes. */
@@ -328,6 +331,17 @@ describe("a release's webhook events", () => {
     expect(events[0]!.data).toMatchObject({
       actor: { kind: "apiKey", id: "key-9" },
     });
+  });
+
+  it("reads who asked for Publish now with a locking read, as last committed", async () => {
+    const { locked } = await record(
+      { kind: "published", actor: SYSTEM_RELEASE_EVENT_ACTOR },
+      { release: { ...release, state: "published" } }
+    );
+
+    // A plain read on MySQL answers from the snapshot the settle's first read
+    // took, which misses a Publish now committed since.
+    expect(locked).toEqual([CONTENT_EVENTS_TABLE]);
   });
 
   it("names the release when it was rescheduled after a Publish now", async () => {
