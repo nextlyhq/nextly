@@ -40,6 +40,7 @@ import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 
 import { parseJsonc } from "./jsonc.mjs";
+import { withTestProject } from "./usage-data-test-project.mjs";
 
 /** This checkout's project templates, which the scaffolded projects are made from. */
 const TEMPLATES = join(import.meta.dirname, "..", "templates");
@@ -310,6 +311,9 @@ function run(command, args, cwd) {
   const result = spawnSync(command, args, {
     cwd,
     encoding: "utf8",
+    // The packed create-nextly-app scaffolds from here; its usage data is
+    // the team's own run, so it goes to the test project.
+    env: withTestProject(process.env),
     maxBuffer: 256 * 1024 * 1024,
   });
   return {

@@ -7,6 +7,8 @@
  */
 import { spawn, spawnSync } from "node:child_process";
 
+import { withTestProject } from "../usage-data-test-project.mjs";
+
 import {
   BUILD_COMMAND,
   NEXTLY_ROOT,
@@ -280,7 +282,9 @@ export async function startProductionServer({ port, keep, log }) {
       `A server already answers on ${baseURL}. Pass --reuse to capture from it, or stop it first.`
     );
   }
-  const env = { ...process.env, ...productionServerEnv(port) };
+  // The playground built and served here marks its usage data for the test
+  // project: a visual check is the team's own run, never a real site.
+  const env = withTestProject({ ...process.env, ...productionServerEnv(port) });
   log(
     `Building the workspace and the playground for production (this takes minutes) …`
   );
