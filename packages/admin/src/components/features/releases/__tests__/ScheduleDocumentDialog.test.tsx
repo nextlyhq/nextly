@@ -298,19 +298,19 @@ describe("the request", () => {
     );
   });
 
-  it("says, to a person who cannot see releases, who can check", async () => {
-    // They may schedule, but the Publishing section and the banner both read
-    // releases, so neither is drawn for them: pointing there sends them
-    // nowhere, and a retry may schedule the document twice.
+  it("points a person without the read grant to the document's releases too, as scheduling implies reading them", async () => {
+    // They may schedule, so they may read releases: the banner and the
+    // Publishing section both list the document's releases for them.
     grants.missing = ["read-content-releases"];
     fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
     open();
     await userEvent.click(submit());
 
     const alert = (await screen.findByRole("alert")).textContent ?? "";
-    expect(alert).toMatch(/may have been scheduled/);
-    expect(alert).not.toMatch(/Publishing section/);
-    expect(alert).toMatch(/someone who can see releases/);
+    expect(alert).toMatch(
+      /may have been scheduled\. Check the releases listed on this document/
+    );
+    expect(alert).not.toMatch(/someone who can see releases/);
   });
 });
 
