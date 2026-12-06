@@ -32,6 +32,7 @@ function row(id: string): JobRow {
     lastError: null,
     cancelRequestedAt: null,
     personActions: null,
+    releasedDedupeKey: null,
     createdAt: NOW,
     updatedAt: NOW,
   };
@@ -46,9 +47,14 @@ function store(rows: JobRow[]): JobsStore {
       handed = true;
       return rows;
     },
-    claim: async id => rows.find(r => r.id === id) ?? null,
+    claimForRun: async id => {
+      const job = rows.find(r => r.id === id);
+      return job === undefined ? { kind: "none" } : { kind: "claimed", job };
+    },
     markAttempt: async () => true,
     renewLease: async () => true,
+    confirmStart: async () => "held",
+    cancelBeforeStart: async () => true,
     finalizeOutcome: async input => input.outcome,
   };
 }

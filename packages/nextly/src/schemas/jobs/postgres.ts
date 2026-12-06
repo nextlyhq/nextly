@@ -89,6 +89,12 @@ export function nextlyJobsPgColumns() {
     // person acts on the job.
     personActions: text("person_actions"),
 
+    // The dedupe key a failed job held before its failure released it, kept
+    // so a person's Retry gives the same job its key back: the retried job is
+    // the same work, and a newer copy queued under the key meanwhile is found
+    // by the unique index rather than run twice. NULL on every other row.
+    releasedDedupeKey: text("released_dedupe_key"),
+
     createdAt: timestamp("created_at", { withTimezone: true })
       .$defaultFn(() => new Date())
       .notNull(),

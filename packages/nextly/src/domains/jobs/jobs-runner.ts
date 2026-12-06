@@ -177,13 +177,16 @@ export function runJobNow(
   const repository = new JobsRepository(adapter);
   const store: JobsStore = {
     findDue: input => repository.findDue({ ...input, ids: [jobId] }),
-    claim: (id, runnerId, now, leaseMs) =>
-      repository.claim(id, runnerId, now, leaseMs),
+    claimForRun: (id, runnerId, now, leaseMs) =>
+      repository.claimForRun(id, runnerId, now, leaseMs),
     markAttempt: (id, runnerId, attemptCount, now) =>
       repository.markAttempt(id, runnerId, attemptCount, now),
     finalizeOutcome: input => repository.finalizeOutcome(input),
     renewLease: (id, runnerId, now, leaseMs) =>
       repository.renewLease(id, runnerId, now, leaseMs),
+    confirmStart: (id, runnerId, now, leaseMs) =>
+      repository.confirmStart(id, runnerId, now, leaseMs),
+    cancelBeforeStart: input => repository.cancelBeforeStart(input),
   };
   return runJobs(passDeps(adapter, registry, store, options));
 }

@@ -33,6 +33,7 @@ function job(state: JobRow["state"]): JobRow {
     lastError: "boom",
     cancelRequestedAt: null,
     personActions: null,
+    releasedDedupeKey: null,
     createdAt: NOW,
     updatedAt: NOW,
   };

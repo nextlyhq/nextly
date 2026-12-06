@@ -20,6 +20,8 @@
  *   deactivated, or no longer exists;
  * - `finished`: Cancel of a job that already succeeded;
  * - `not-cancellable`: Cancel of a job in a state no rule covers;
+ * - `superseded`: Retry of a job whose dedupe key a newer outstanding job of
+ *   the same work now holds;
  * - `changed`: the job kept changing under the action; read it again.
  *
  * @experimental
@@ -31,4 +33,5 @@ export type JobActionRefusalReason =
   | "run-as-missing"
   | "finished"
   | "not-cancellable"
+  | "superseded"
   | "changed";

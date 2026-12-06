@@ -324,7 +324,7 @@ export function retryJob(
       job.state === "pending" &&
       lastPersonAction(job.personActions)?.action === "retry"
     ) {
-      return { message: "This job is already queued again.", job };
+      return { message: "This job is already queued or running again.", job };
     }
     if (job.state !== "failed") {
       throw refuse("Only a failed job can be retried.", job, "not-failed");
@@ -346,10 +346,20 @@ export function retryJob(
     const by = await whoActed(deps.db, call.actor);
     const requeued = await repository.requeueFailed({
       id: job.id,
+      // The key the job held, as its failure kept it: the same value, given
+      // back, never one worked out again.
+      dedupeKey: job.releasedDedupeKey,
       personActions: withPersonAction(job.personActions, "retry", by, at),
       now: at,
     });
-    return requeued
+    if (requeued === "superseded") {
+      throw refuse(
+        "A newer run of the same work is already queued.",
+        job,
+        "superseded"
+      );
+    }
+    return requeued === "requeued"
       ? landed(
           repository,
           job.id,

@@ -50,6 +50,7 @@ function jobRow(over: Partial<JobRow> = {}): JobRow {
     lastError: null,
     cancelRequestedAt: null,
     personActions: null,
+    releasedDedupeKey: null,
     createdAt: NOW,
     updatedAt: NOW,
     ...over,
@@ -66,9 +67,14 @@ function store(rows: JobRow[]): JobsStore & { finalized: FinalizeInput[] } {
       handed = true;
       return rows;
     },
-    claim: async id => rows.find(r => r.id === id) ?? null,
+    claimForRun: async id => {
+      const job = rows.find(r => r.id === id);
+      return job === undefined ? { kind: "none" } : { kind: "claimed", job };
+    },
     markAttempt: async () => true,
     renewLease: async () => true,
+    confirmStart: async () => "held",
+    cancelBeforeStart: async () => true,
     finalizeOutcome: async input => {
       finalized.push(input);
       return input.outcome;

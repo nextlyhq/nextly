@@ -34,6 +34,7 @@ function row(over: Partial<JobRow> = {}): JobRow {
     lastError: null,
     cancelRequestedAt: null,
     personActions: null,
+    releasedDedupeKey: null,
     createdAt: NOW,
     updatedAt: NOW,
     ...over,
@@ -51,9 +52,14 @@ function store(rows: JobRow[]): JobsStore & { finalized: unknown[] } {
       handed = true;
       return rows;
     },
-    claim: async id => rows.find(r => r.id === id) ?? null,
+    claimForRun: async id => {
+      const job = rows.find(r => r.id === id);
+      return job === undefined ? { kind: "none" } : { kind: "claimed", job };
+    },
     markAttempt: async () => true,
     renewLease: async () => true,
+    confirmStart: async () => "held",
+    cancelBeforeStart: async () => true,
     finalizeOutcome: async input => {
       finalized.push(input);
       return input.outcome;
@@ -229,7 +235,7 @@ describe("runJobs", () => {
   it("does not count a job another runner claimed first", async () => {
     const s: JobsStore & { finalized: unknown[] } = {
       ...store([row()]),
-      claim: async () => null,
+      claimForRun: async () => ({ kind: "none" }),
     };
     const result = await runJobs({
       store: s,
@@ -397,7 +403,7 @@ describe("runJobs", () => {
       ...store([row({ runAsUserId: "u1" })]),
       // Refuse from the first call: the successor took the row during the
       // identity reads below.
-      renewLease: async () => false,
+      confirmStart: async () => "lost",
     };
 
     const result = await runJobs({
@@ -429,7 +435,7 @@ describe("runJobs", () => {
     const handler = vi.fn(async () => {});
     const s: JobsStore & { finalized: unknown[] } = {
       ...store([row({ id: "j1" }), row({ id: "j2" })]),
-      renewLease: async () => {
+      confirmStart: async () => {
         throw new Error("adapter blew up");
       },
     };

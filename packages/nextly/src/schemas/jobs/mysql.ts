@@ -69,6 +69,8 @@ export function nextlyJobsMysqlColumns() {
     // person actions as JSON text.
     cancelRequestedAt: datetime("cancel_requested_at", { fsp: 3 }),
     personActions: text("person_actions"),
+    // See `./postgres.ts`. The width of `dedupe_key`, whose value it holds.
+    releasedDedupeKey: varchar("released_dedupe_key", { length: 191 }),
 
     createdAt: datetime("created_at", { fsp: 3 })
       .$defaultFn(() => new Date())

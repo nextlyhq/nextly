@@ -142,6 +142,9 @@ describe("a person's marks on a job", () => {
         "cancelRequestedAt:cancel_requested_at"
       );
       expect(columnNames(table)).toContain("personActions:person_actions");
+      expect(columnNames(table)).toContain(
+        "releasedDedupeKey:released_dedupe_key"
+      );
     }
   });
 });

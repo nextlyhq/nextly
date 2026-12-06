@@ -133,6 +133,11 @@ export interface JobRow {
    * in, or `null` before anyone has. `job-person-actions` reads it.
    */
   personActions: string | null;
+  /**
+   * The dedupe key the job held before failing for good released it, or
+   * `null`. A person's Retry gives it back (`requeueFailed`).
+   */
+  releasedDedupeKey: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -210,7 +215,26 @@ export interface FinalizeInput {
   nextAttemptAt: Date | null;
   lastError: string | null;
   now: Date;
+  /**
+   * The dedupe key the claimed job holds, as it was read. A failure for good
+   * keeps it as the released key, so a person's Retry can give the same job
+   * the same key back. Absent or `null`: nothing to keep.
+   */
+  dedupeKey?: string | null;
 }
+
+/**
+ * What {@link JobsRepository.claimForRun} found: the job claimed for this
+ * runner; a job whose cancel it finished instead (a person cancelled it while
+ * an attempt ran, and that runner stopped); or nothing to claim.
+ */
+export type ClaimForRun =
+  | { kind: "claimed"; job: JobRow }
+  | { kind: "cancelled"; job: JobRow }
+  | { kind: "none" };
+
+/** What {@link JobsRepository.confirmStart} found, just before a handler runs. */
+export type StartConfirmation = "held" | "lost" | "cancelled";
 
 /** A new job's row, as every path that adds one writes it. */
 function newJobRow(id: string, input: NewJob): Record<string, unknown> {
@@ -229,6 +253,7 @@ function newJobRow(id: string, input: NewJob): Record<string, unknown> {
     last_error: null,
     cancel_requested_at: null,
     person_actions: null,
+    released_dedupe_key: null,
     created_at: input.now,
     updated_at: input.now,
   };
@@ -249,6 +274,7 @@ function cancelledRow(now: Date): Record<string, unknown> {
     locked_by: null,
     locked_until: null,
     dedupe_key: null,
+    released_dedupe_key: null,
     updated_at: now,
   };
 }
@@ -528,17 +554,32 @@ export class JobsRepository {
     now: Date,
     leaseMs: number
   ): Promise<JobRow | null> {
-    return this.db.transaction(async tx => {
+    const found = await this.claimForRun(id, runnerId, now, leaseMs);
+    return found.kind === "claimed" ? found.job : null;
+  }
+
+  /**
+   * {@link claim}, saying also when the claim finished a cancel instead, so
+   * the runner can tell the job's failure alert that it ended.
+   */
+  async claimForRun(
+    id: string,
+    runnerId: string,
+    now: Date,
+    leaseMs: number
+  ): Promise<ClaimForRun> {
+    return this.db.transaction(async (tx): Promise<ClaimForRun> => {
       const rows = await tx.select<JobRow>(JOBS, {
         where: { and: [{ column: "id", op: "=", value: id }] },
         limit: 1,
         forUpdate: true,
       });
       const row = rows[0];
-      if (!row) return null;
-      if (row.state !== "pending") return null;
-      if (!isDue(row, now)) return null;
-      if (!isLeaseFree(row, now)) return null;
+      const none: ClaimForRun = { kind: "none" };
+      if (!row) return none;
+      if (row.state !== "pending") return none;
+      if (!isDue(row, now)) return none;
+      if (!isLeaseFree(row, now)) return none;
       // A person cancelled this job while an attempt was running, and that
       // runner stopped before it recorded the attempt, so its lease lapsed.
       // No further attempt may start: the cancel is finished here instead,
@@ -547,7 +588,7 @@ export class JobsRepository {
         await tx.update(JOBS, cancelledRow(now), {
           and: [{ column: "id", op: "=", value: id }],
         });
-        return null;
+        return { kind: "cancelled", job: row };
       }
 
       const lockedUntil = new Date(now.getTime() + leaseMs);
@@ -558,8 +599,79 @@ export class JobsRepository {
       );
       // Reflect the lease just taken onto the returned row so `finalize` can
       // fence on ownership: `lockedBy` now identifies this runner.
-      return { ...row, lockedBy: runnerId, lockedUntil };
+      return {
+        kind: "claimed",
+        job: { ...row, lockedBy: runnerId, lockedUntil },
+      };
     });
+  }
+
+  /**
+   * The last write before a handler runs: extend this runner's lease, but
+   * only while no person has cancelled the job. `held`: run it. `cancelled`:
+   * a cancel landed after the claim, so the handler must not start (see
+   * {@link cancelBeforeStart}). `lost`: another runner holds the job now.
+   *
+   * Unlike {@link renewLease}, which keeps a running attempt's lease while a
+   * cancel waits for it, this refuses on the cancel mark: nothing has started
+   * yet, so nothing is left to finish.
+   */
+  async confirmStart(
+    id: string,
+    runnerId: string,
+    now: Date,
+    leaseMs: number
+  ): Promise<StartConfirmation> {
+    const renewed = await this.db.updateCount(
+      JOBS,
+      { locked_until: new Date(now.getTime() + leaseMs), updated_at: now },
+      {
+        and: [
+          { column: "id", op: "=", value: id },
+          { column: "lockedBy", op: "=", value: runnerId },
+          { column: "cancelRequestedAt", op: "IS NULL", value: null },
+        ],
+      }
+    );
+    if (renewed > 0) return "held";
+    const [row] = await this.db.select<{
+      lockedBy: string | null;
+      cancelRequestedAt: Date | null;
+    }>(JOBS, {
+      columns: ["lockedBy", "cancelRequestedAt"],
+      where: { and: [{ column: "id", op: "=", value: id }] },
+      limit: 1,
+    });
+    return row !== undefined &&
+      row.lockedBy === runnerId &&
+      row.cancelRequestedAt != null
+      ? "cancelled"
+      : "lost";
+  }
+
+  /**
+   * End a job as `cancelled` whose cancel landed after this runner claimed it
+   * and before its handler started: the attempt never ran, so the count goes
+   * back to `attemptCount`, the count before this attempt was charged, and
+   * the last error stays the one before it. Fenced to this runner's lease.
+   */
+  async cancelBeforeStart(input: {
+    id: string;
+    runnerId: string;
+    attemptCount: number;
+    now: Date;
+  }): Promise<boolean> {
+    const affected = await this.db.updateCount(
+      JOBS,
+      { ...cancelledRow(input.now), attempt_count: input.attemptCount },
+      {
+        and: [
+          { column: "id", op: "=", value: input.id },
+          { column: "lockedBy", op: "=", value: input.runnerId },
+        ],
+      }
+    );
+    return affected > 0;
   }
 
   /**
@@ -773,6 +885,13 @@ export class JobsRepository {
             // release r1", a nightly sweep — would be enqueued exactly once
             // ever.
             dedupe_key: null,
+            // A failure keeps the key it released, for a person's Retry to
+            // give back; a success has nothing to retry.
+            released_dedupe_key:
+              input.outcome === "failed" ? (input.dedupeKey ?? null) : null,
+            // A success after a person's cancel is recorded as a success, and
+            // the cancel it outlived is over: no mark stays behind.
+            cancel_requested_at: null,
             updated_at: input.now,
           };
 
@@ -839,33 +958,54 @@ export class JobsRepository {
    * attempts and due at once. Its id, input and run-as person are kept, since
    * the id is what a handler keys the work it did outside the database on.
    * The last error goes with the failure it described.
+   *
+   * It takes back the dedupe key it released when it failed, `dedupeKey` as
+   * read from its `releasedDedupeKey`: the retried job is the same work, so a
+   * second copy queued under the key stays a duplicate. Where another job
+   * already holds that key outstanding, the unique index refuses the write
+   * and nothing changes: `superseded`. `changed`: the job was no longer
+   * failed when the write landed.
    */
   async requeueFailed(input: {
     id: string;
+    dedupeKey: string | null;
     personActions: string;
     now: Date;
-  }): Promise<boolean> {
-    const affected = await this.db.updateCount(
-      JOBS,
-      {
-        state: "pending" satisfies JobState,
-        attempt_count: 0,
-        next_attempt_at: null,
-        last_error: null,
-        locked_by: null,
-        locked_until: null,
-        cancel_requested_at: null,
-        person_actions: input.personActions,
-        updated_at: input.now,
-      },
-      {
-        and: [
-          { column: "id", op: "=", value: input.id },
-          { column: "state", op: "=", value: "failed" },
-        ],
+  }): Promise<"requeued" | "changed" | "superseded"> {
+    let affected: number;
+    try {
+      affected = await this.db.updateCount(
+        JOBS,
+        {
+          state: "pending" satisfies JobState,
+          attempt_count: 0,
+          next_attempt_at: null,
+          last_error: null,
+          locked_by: null,
+          locked_until: null,
+          cancel_requested_at: null,
+          dedupe_key: input.dedupeKey,
+          released_dedupe_key: null,
+          person_actions: input.personActions,
+          updated_at: input.now,
+        },
+        {
+          and: [
+            { column: "id", op: "=", value: input.id },
+            { column: "state", op: "=", value: "failed" },
+          ],
+        }
+      );
+    } catch (error) {
+      // The one shape `isUniqueViolation` recognises in every dialect's
+      // wrapping, as `enqueue` asks it. Only a write giving a key back can
+      // meet one here.
+      if (input.dedupeKey !== null && isUniqueViolation(error)) {
+        return "superseded";
       }
-    );
-    return affected > 0;
+      throw error;
+    }
+    return affected > 0 ? "requeued" : "changed";
   }
 
   /**

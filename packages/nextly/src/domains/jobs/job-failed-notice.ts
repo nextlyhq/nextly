@@ -383,6 +383,12 @@ export function jobFailureAlerts(
         // failure to log like any other, never one thrown at the caller.
         const service = notices();
         if (service === undefined) return;
+        const db = reader();
+        // A person may cancel the job between the failure's write and this
+        // alert. Asked before recording, so a cancelled job raises none; and
+        // again after, so a cancel landing while it was recorded (which found
+        // no alert to close) still leaves none open.
+        if (db !== undefined && !(await stillFailed(db, job.id))) return;
         await service.recordForAudience({
           kind: JOB_FAILED_NOTICE,
           subjectId: await failureSubject(job),
@@ -391,6 +397,9 @@ export function jobFailureAlerts(
           // The site's own runner, not anyone's act.
           actor: null,
         });
+        if (db !== undefined && !(await stillFailed(db, job.id))) {
+          await resolveItems(service, await itemsOfJob(db, job.id));
+        }
       } catch (error) {
         logger?.warn("A failed job's alert could not be recorded", {
           jobId: job.id,
@@ -460,6 +469,19 @@ export function jobFailureAlerts(
       }
     },
   };
+}
+
+/** Whether the job is still failed for good: not retried, cancelled or gone. */
+async function stillFailed(
+  db: Pick<VersionsDbApi, "select">,
+  jobId: string
+): Promise<boolean> {
+  const rows = await db.select<{ state: unknown }>(JOBS_TABLE, {
+    columns: ["state"],
+    where: { and: [{ column: "id", op: "=", value: jobId }] },
+    limit: 1,
+  });
+  return rows[0]?.state === "failed";
 }
 
 /** Fix each of these alerts, for everyone who received it. */

@@ -35,10 +35,19 @@ import { createDynamicHandlers } from "../../../routeHandler";
 import { NOTICES_TABLE } from "../../../schemas/notices/table-name";
 import type { NoticesService } from "../../notices/notices-service";
 import { setActive } from "../../releases/__tests__/helpers/live-author";
-import { JOB_FAILED_NOTICE } from "../job-failed-notice";
+import { nextly as directApi } from "../../../direct-api/nextly";
+import { JOB_FAILED_NOTICE, jobFailureAlerts } from "../job-failed-notice";
+import {
+  installedJobPersonActionDeps,
+  retryJob,
+  cancelJob,
+  type JobPersonActionDeps,
+} from "../job-person-actions";
 import { JobRegistry, defineJob } from "../job-registry";
+import { databaseRunAs } from "../job-run-as";
 import { JobsRepository, type JobRow } from "../jobs-repository";
 import { runJobNow, sweepDedupeKey } from "../jobs-runner";
+import { runJobs, type JobsStore } from "../run-jobs";
 
 let current: TestNextly | undefined;
 let seq = 0;
@@ -200,6 +209,64 @@ function readInbox(userId: string) {
   return container.get<NoticesService>("noticesService").find({ userId });
 }
 
+/**
+ * The rule's deps with one competing write landed just before the rule's own
+ * first write: `before` runs once, when the rule first writes, after its read.
+ * What happens when two requests interleave, made deterministic.
+ */
+function interleaved(before: () => Promise<unknown>): JobPersonActionDeps {
+  const deps = installedJobPersonActionDeps();
+  let fired = false;
+  const db = new Proxy(deps.db, {
+    get(target, prop, receiver) {
+      if (prop === "updateCount") {
+        return async (...args: Parameters<typeof target.updateCount>) => {
+          if (!fired) {
+            fired = true;
+            await before();
+          }
+          return target.updateCount(...args);
+        };
+      }
+      const value: unknown = Reflect.get(target, prop, receiver);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  return { ...deps, db };
+}
+
+/** The real repository as a runner's store, with `over` swapped in. */
+function storeOf(t: TestNextly, over: Partial<JobsStore> = {}): JobsStore {
+  const repo = new JobsRepository(t.adapter);
+  return {
+    findDue: input => repo.findDue(input),
+    claimForRun: (...a) => repo.claimForRun(...a),
+    markAttempt: (...a) => repo.markAttempt(...a),
+    finalizeOutcome: input => repo.finalizeOutcome(input),
+    renewLease: (...a) => repo.renewLease(...a),
+    confirmStart: (...a) => repo.confirmStart(...a),
+    cancelBeforeStart: input => repo.cancelBeforeStart(input),
+    ...over,
+  };
+}
+
+/** One pass through the real runner, over `store`, with the given alerts. */
+function pass(
+  t: TestNextly,
+  store: JobsStore,
+  failureAlerts = jobFailureAlerts(undefined),
+  now?: () => Date
+) {
+  return runJobs({
+    store,
+    registry: registry(),
+    runAs: databaseRunAs(t.adapter),
+    contentApi: directApi,
+    failureAlerts,
+    ...(now === undefined ? {} : { now }),
+  });
+}
+
 describe.each(getConfiguredTestDialects())(
   "a person's Retry and Cancel (%s)",
   dialect => {
@@ -267,7 +334,9 @@ describe.each(getConfiguredTestDialects())(
         await run(t, id);
         await t.nextly.jobs.retry({ id, ...as(operator) });
         const again = await t.nextly.jobs.retry({ id, ...as(operator) });
-        expect(again.message).toBe("This job is already queued again.");
+        expect(again.message).toBe(
+          "This job is already queued or running again."
+        );
         expect(again.item.personActions).toHaveLength(1);
       });
 
@@ -345,29 +414,6 @@ describe.each(getConfiguredTestDialects())(
         expect((await stored(t, id)).state).toBe("cancelled");
       });
 
-      it("races a runner's claim at the same moment, and exactly one wins", async () => {
-        const t = await boot(dialect);
-        const { operator } = await people(t);
-        const { slug } = kind();
-        const repo = new JobsRepository(t.adapter);
-        for (let round = 0; round < 8; round += 1) {
-          const id = await queue(t, slug);
-          const [claimed] = await Promise.all([
-            repo.claim(id, `runner-${round}`, new Date(), 30_000),
-            t.nextly.jobs.cancel({ id, ...as(operator) }),
-          ]);
-          const job = await stored(t, id);
-          // Either the claim won, and the cancel became a request for the
-          // running attempt, or the cancel won and nothing was claimed.
-          if (claimed !== null) {
-            expect(job.state).toBe("pending");
-            expect(job.cancelRequestedAt).not.toBeNull();
-          } else {
-            expect(job.state).toBe("cancelled");
-          }
-        }
-      });
-
       it("lets exactly one of a cancel's write and a claim win, whichever lands first", async () => {
         // The interleaving the race above can't force: both have read the job
         // as waiting, and then one writes. The cancel's write names the free
@@ -435,6 +481,8 @@ describe.each(getConfiguredTestDialects())(
           } else {
             expect(result).toMatchObject({ done: 1 });
             expect(job.state).toBe("done");
+            // The cancel it outlived leaves no mark behind.
+            expect(job.cancelRequestedAt).toBeNull();
           }
           // No further attempt: a later run finds nothing to start.
           expect(await run(t, id)).toMatchObject({ claimed: 0 });
@@ -572,6 +620,257 @@ describe.each(getConfiguredTestDialects())(
       });
     });
 
+    describe("orderings made deterministic", () => {
+      it("starts no handler when a cancel lands after the claim, charges no attempt, and closes the alert", async () => {
+        const t = await boot(dialect);
+        const { operator } = await people(t);
+        const { slug, control } = kind();
+        const id = await queue(t, slug);
+        await run(t, id);
+        expect(await openAlertsFor(t, id)).toBe(1);
+        await t.nextly.jobs.retry({ id, ...as(operator) });
+        const repo = new JobsRepository(t.adapter);
+        const ranBefore = control.ran.length;
+
+        const result = await pass(
+          t,
+          storeOf(t, {
+            // The cancel lands here: claimed, attempt marked, handler not
+            // started yet.
+            confirmStart: async (...a) => {
+              await t.nextly.jobs.cancel({ id, ...as(operator) });
+              return repo.confirmStart(...a);
+            },
+          })
+        );
+
+        expect(control.ran).toHaveLength(ranBefore);
+        expect(result).toMatchObject({ cancelled: 1, done: 0, retried: 0 });
+        const job = await stored(t, id);
+        expect(job.state).toBe("cancelled");
+        // The retry reset the count to 0; the attempt that never ran isn't
+        // charged.
+        expect(job.attemptCount).toBe(0);
+        expect(await openAlertsFor(t, id)).toBe(0);
+      });
+
+      it("closes a retried job's alert when a claim finishes its cancel after its runner died", async () => {
+        const t = await boot(dialect);
+        const { operator } = await people(t);
+        const { slug } = kind();
+        const id = await queue(t, slug);
+        await run(t, id);
+        expect(await openAlertsFor(t, id)).toBe(1);
+        await t.nextly.jobs.retry({ id, ...as(operator) });
+
+        // A runner claims it, a person cancels it while it runs, and that
+        // runner dies without recording anything.
+        const repo = new JobsRepository(t.adapter);
+        expect(
+          await repo.claim(id, "dead-runner", new Date(), 30_000)
+        ).not.toBeNull();
+        await t.nextly.jobs.cancel({ id, ...as(operator) });
+        expect((await stored(t, id)).cancelRequestedAt).not.toBeNull();
+
+        // The next pass, after the dead runner's lease lapsed.
+        const later = new Date(Date.now() + 60_000);
+        const result = await pass(t, storeOf(t), undefined, () => later);
+
+        expect(result).toMatchObject({ cancelled: 1, claimed: 0 });
+        expect((await stored(t, id)).state).toBe("cancelled");
+        expect(await openAlertsFor(t, id)).toBe(0);
+      });
+
+      it("leaves no alert open when a cancel lands between the failure's write and its alert", async () => {
+        const t = await boot(dialect);
+        const { operator } = await people(t);
+        const { slug } = kind();
+        const id = await queue(t, slug);
+        const real = jobFailureAlerts(undefined);
+
+        await pass(t, storeOf(t), {
+          ...real,
+          failed: async (job, lastError) => {
+            await t.nextly.jobs.cancel({ id, ...as(operator) });
+            await real.failed(job, lastError);
+          },
+        });
+
+        expect((await stored(t, id)).state).toBe("cancelled");
+        expect(await openAlertsFor(t, id)).toBe(0);
+      });
+
+      it("finishes a cancel in the claim, for a job whose runner stopped after the cancel", async () => {
+        const t = await boot(dialect);
+        const { operator } = await people(t);
+        const { slug } = kind();
+        const id = await queue(t, slug);
+        const repo = new JobsRepository(t.adapter);
+        await repo.claim(id, "stopped-runner", new Date(), 30_000);
+        await t.nextly.jobs.cancel({ id, ...as(operator) });
+
+        const later = new Date(Date.now() + 60_000);
+        const found = await repo.claimForRun(id, "next-runner", later, 30_000);
+        expect(found.kind).toBe("cancelled");
+        expect(await stored(t, id)).toMatchObject({
+          state: "cancelled",
+          lockedBy: null,
+        });
+      });
+
+      it("cancels a waiting job whose lease lapsed while it still names the old runner", async () => {
+        const t = await boot(dialect);
+        const { operator } = await people(t);
+        const { slug } = kind();
+        const id = await queue(t, slug);
+        const repo = new JobsRepository(t.adapter);
+        // A claim an hour ago whose runner never came back.
+        await repo.claim(
+          id,
+          "gone-runner",
+          new Date(Date.now() - 3_600_000),
+          1_000
+        );
+        expect((await stored(t, id)).lockedBy).toBe("gone-runner");
+
+        const { message } = await t.nextly.jobs.cancel({ id, ...as(operator) });
+        expect(message).toContain("Job cancelled");
+        expect(await stored(t, id)).toMatchObject({
+          state: "cancelled",
+          lockedBy: null,
+          lockedUntil: null,
+          cancelRequestedAt: null,
+        });
+      });
+
+      it("answers a Retry that another Retry beat to the write as already queued, recording one action", async () => {
+        const t = await boot(dialect);
+        const { operator } = await people(t);
+        const { slug } = kind();
+        const id = await queue(t, slug);
+        await run(t, id);
+        const repo = new JobsRepository(t.adapter);
+        // The other person's Retry lands between this one's read and write.
+        const deps = interleaved(() =>
+          repo.requeueFailed({
+            id,
+            dedupeKey: null,
+            personActions: JSON.stringify([
+              { action: "retry", at: new Date().toISOString(), by: null },
+            ]),
+            now: new Date(),
+          })
+        );
+
+        const { message, job } = await retryJob(deps, {
+          id,
+          caller: null,
+          actor: { type: "user", id: operator },
+        });
+        expect(message).toBe("This job is already queued or running again.");
+        expect(job.state).toBe("pending");
+        expect(JSON.parse(job.personActions ?? "[]")).toHaveLength(1);
+      });
+
+      it("cancels a job whose attempt was recorded between Cancel's read and its mark", async () => {
+        const t = await boot(dialect);
+        const { slug } = kind(3);
+        const id = await queue(t, slug);
+        const repo = new JobsRepository(t.adapter);
+        await repo.claim(id, "runner-x", new Date(), 30_000);
+        // Cancel reads a running job; the runner records a retry, clearing
+        // the lease, before the mark is written.
+        const deps = interleaved(() =>
+          repo.finalizeOutcome({
+            id,
+            runnerId: "runner-x",
+            outcome: "retry",
+            nextAttemptAt: new Date(Date.now() + 60_000),
+            lastError: "blip",
+            now: new Date(),
+          })
+        );
+
+        const { message } = await cancelJob(deps, {
+          id,
+          caller: null,
+          actor: undefined,
+        });
+        expect(message).toContain("Job cancelled");
+        expect(await stored(t, id)).toMatchObject({
+          state: "cancelled",
+          cancelRequestedAt: null,
+        });
+      });
+    });
+
+    describe("a retried job's dedupe key", () => {
+      it("is the same key it was queued with, and its success closes the work's earlier failures", async () => {
+        const t = await boot(dialect);
+        const { operator } = await people(t);
+        const key = `order-${seq}`;
+        const { slug, control } = kind();
+        // Two failures of the same work: an earlier job, then this one.
+        const earlier = await queue(t, slug, { dedupeKey: key });
+        await run(t, earlier);
+        const id = await queue(t, slug, { dedupeKey: key });
+        await run(t, id);
+        expect(await stored(t, id)).toMatchObject({
+          state: "failed",
+          dedupeKey: null,
+          releasedDedupeKey: key,
+        });
+        expect(await openAlertsFor(t, earlier)).toBe(1);
+
+        await t.nextly.jobs.retry({ id, ...as(operator) });
+        expect(await stored(t, id)).toMatchObject({
+          dedupeKey: key,
+          releasedDedupeKey: null,
+        });
+
+        control.fail = false;
+        await run(t, id);
+        // The earlier job's alert is the work's, not this job's: only the
+        // key reaches it.
+        expect(await openAlertsFor(t, earlier)).toBe(0);
+        expect(await openAlertsFor(t, id)).toBe(0);
+      });
+
+      it("makes a second copy queued under the key a duplicate while the retried job waits", async () => {
+        const t = await boot(dialect);
+        const { operator } = await people(t);
+        const key = `order-${seq}`;
+        const { slug } = kind();
+        const id = await queue(t, slug, { dedupeKey: key });
+        await run(t, id);
+        await t.nextly.jobs.retry({ id, ...as(operator) });
+
+        const again = await new JobsRepository(t.adapter).enqueue({
+          slug,
+          input: null,
+          runAt: null,
+          runAsUserId: null,
+          dedupeKey: key,
+          now: new Date(),
+        });
+        expect(again).toEqual({ id, deduped: true });
+      });
+
+      it("lets work done another way withdraw a retried job that waits", async () => {
+        const t = await boot(dialect);
+        const { operator } = await people(t);
+        const key = `order-${seq}`;
+        const { slug } = kind();
+        const id = await queue(t, slug, { dedupeKey: key });
+        await run(t, id);
+        await t.nextly.jobs.retry({ id, ...as(operator) });
+
+        const repo = new JobsRepository(t.adapter);
+        expect(await repo.withdrawUnclaimedByDedupeKeys([key])).toBe(1);
+        expect(await repo.findById(id)).toBeNull();
+      });
+    });
+
     describe("each refusal's reason", () => {
       /** A sweep's one row, failed for good when `failed` says so. */
       async function sweepRow(t: TestNextly, failed: boolean): Promise<string> {
@@ -645,6 +944,20 @@ describe.each(getConfiguredTestDialects())(
           reason: "finished",
           action: "cancel",
           setup: t => ranOnce(t, { succeed: true }),
+        },
+        {
+          // Failed under a key, which a newer job of the same work then took
+          // and still holds.
+          reason: "superseded",
+          action: "retry",
+          setup: async t => {
+            const key = `work-${seq}`;
+            const { slug } = kind();
+            const id = await queue(t, slug, { dedupeKey: key });
+            await run(t, id);
+            await queue(t, slug, { dedupeKey: key });
+            return id;
+          },
         },
         {
           // A stored state no rule covers, which nothing writes today.

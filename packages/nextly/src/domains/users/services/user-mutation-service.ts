@@ -136,6 +136,10 @@ import {
   eraseRecipientDeliveries,
   eraseUnnamedRecipientDeliveries,
 } from "../../email/erase-recipient";
+import {
+  erasePersonFromJobActions,
+  type JobActionsErasureDb,
+} from "../../jobs/erase-person-from-job-actions";
 import { revalidateMedia } from "../../media/revalidate-media";
 import { pluginSettingsSecrets } from "../../plugins/settings-service";
 import { stopReleasesHolding } from "../../releases/early-stop";
@@ -755,6 +759,33 @@ export class UserMutationService extends BaseService {
 
     this.erasableTables.add(table);
     return "stamped";
+  }
+
+  /**
+   * Whether the jobs table keeps who retried or cancelled each job, so a
+   * deletion erases the person from it. Asked of the catalogue, as
+   * {@link supportsErasure} asks, so an unanswerable question fails the
+   * deletion rather than skipping the erasure. A database that has not run
+   * `nextly migrate` since the column arrived has no such entries to erase.
+   */
+  private async jobPersonActionsStored(): Promise<boolean> {
+    const marker = "nextly_jobs.person_actions";
+    if (this.erasableTables.has(marker)) return true;
+    let tableExists: boolean;
+    try {
+      tableExists = await this.adapter.tableExists("nextly_jobs");
+    } catch {
+      return true;
+    }
+    if (!tableExists) return false;
+    const snapshot = await introspectLiveSnapshot(this.db, this.dialect, [
+      "nextly_jobs",
+    ]);
+    const present = (
+      snapshot.tables.find(t => t.name === "nextly_jobs")?.columns ?? []
+    ).some(c => c.name === "person_actions");
+    if (present) this.erasableTables.add(marker);
+    return present;
   }
 
   /**
@@ -3116,6 +3147,9 @@ export class UserMutationService extends BaseService {
     // arrives with the plugin runtime, so any database reconciled before it
     // lacks the table while this build's declaration is present either way.
     const settingsExist = await this.tablePresent(PLUGIN_SETTINGS_TABLE);
+    // Who retried or cancelled each background job, probed out here for the
+    // reason the tables above are.
+    const jobActionsStored = await this.jobPersonActionsStored();
     // The RETIRED `accounts` and `sessions` tables, erased from only when the
     // operator has named them as Nextly's, and then probed for the same reason
     // and by their shape, since either name may belong to the host app.
@@ -3320,6 +3354,12 @@ export class UserMutationService extends BaseService {
             new Date(),
             unstampedAuditTables
           );
+        }
+        // The background jobs they retried or cancelled keep the action and
+        // when, without saying it was them. In the transaction for the same
+        // reason.
+        if (jobActionsStored) {
+          await erasePersonFromJobActions(txDb, String(userId), this.dialect);
         }
 
         // Detach the account's uploads before the row goes.

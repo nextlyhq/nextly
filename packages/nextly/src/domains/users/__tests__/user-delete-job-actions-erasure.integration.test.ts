@@ -1,0 +1,162 @@
+/**
+ * Deleting a person erases them from the background jobs they retried or
+ * cancelled: each entry naming them keeps its action and time and loses who,
+ * while other people's entries and an API key's stay as they were. A
+ * deletion that rolls back leaves every entry as it was.
+ *
+ * Runs against whichever dialects the integration run configures; CI covers
+ * SQLite, PostgreSQL and MySQL.
+ */
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { getDialectTables } from "../../../database/index";
+import {
+  createTestNextly,
+  getConfiguredTestDialects,
+  type TestNextly,
+} from "../../../plugins/test-nextly";
+import { runReadsInTransaction } from "../../../shared/lib/read-transaction-scope";
+import {
+  readPersonActions,
+  type JobPersonAction,
+} from "../../jobs/job-person-action-record";
+import { JobsRepository } from "../../jobs/jobs-repository";
+import { UserMutationService } from "../services/user-mutation-service";
+
+import { makeAdministrator } from "./administrator-fixture";
+
+const silentLogger = {
+  debug: () => {},
+  info: () => {},
+  warn: () => {},
+  error: () => {},
+};
+
+const AT = "2026-01-01T00:00:00.000Z";
+
+describe.each(getConfiguredTestDialects())(
+  "deleting a person erases them from the jobs' person actions (%s)",
+  dialect => {
+    let handle: TestNextly;
+    let users: UserMutationService;
+    const tables = getDialectTables(dialect);
+
+    beforeAll(async () => {
+      handle = await createTestNextly(dialect === "sqlite" ? {} : { dialect });
+      // An administrator already, so the people this suite deletes are not
+      // the install's last one.
+      const now = new Date();
+      await (
+        handle.adapter.getDrizzle() as unknown as {
+          insert(table: unknown): { values(row: unknown): Promise<unknown> };
+        }
+      )
+        .insert(tables.users)
+        .values({
+          id: "sentinel",
+          email: "sentinel@test.local",
+          name: "Sentinel",
+          isActive: true,
+          createdAt: now,
+          updatedAt: now,
+        });
+      await makeAdministrator(handle.adapter, "sentinel");
+      users = new UserMutationService(handle.adapter, silentLogger);
+    });
+
+    afterAll(async () => {
+      await handle?.destroy();
+    });
+
+    async function person(email: string, name: string): Promise<string> {
+      const made = await users.createLocalUser({
+        email,
+        name,
+        password: "TestPassword123!",
+        isActive: true,
+      });
+      return String(made.id);
+    }
+
+    /** A job whose stored person actions are `actions`. */
+    async function jobWith(actions: JobPersonAction[]): Promise<string> {
+      const { id } = await new JobsRepository(handle.adapter).enqueue({
+        slug: "test:erasure",
+        input: null,
+        runAt: null,
+        runAsUserId: null,
+        dedupeKey: null,
+        now: new Date(AT),
+      });
+      await handle.adapter.update(
+        "nextly_jobs",
+        { person_actions: JSON.stringify(actions) },
+        { and: [{ column: "id", op: "=", value: id }] }
+      );
+      return id;
+    }
+
+    async function actionsOf(id: string): Promise<JobPersonAction[]> {
+      const job = await new JobsRepository(handle.adapter).findById(id);
+      return readPersonActions(job?.personActions ?? null);
+    }
+
+    const by = (
+      id: string,
+      name: string,
+      type: "user" | "apiKey" = "user"
+    ) => ({
+      type,
+      id,
+      name,
+    });
+
+    it("erases the entries naming them, and leaves the others", async () => {
+      const gone = await person("erased-from-jobs@test.local", "Ada Gone");
+      const other = await person("kept-in-jobs@test.local", "Bo Kept");
+      const mixed = await jobWith([
+        { action: "retry", at: AT, by: by(gone, "Ada Gone") },
+        { action: "cancel", at: AT, by: by(other, "Bo Kept") },
+        // A key is not a person, even one whose id matches theirs.
+        { action: "retry", at: AT, by: by(gone, "Deploy key", "apiKey") },
+      ]);
+      const untouched = await jobWith([
+        { action: "cancel", at: AT, by: by(other, "Bo Kept") },
+      ]);
+
+      await users.deleteUser(gone);
+
+      expect(await actionsOf(mixed)).toEqual([
+        {
+          action: "retry",
+          at: AT,
+          by: { type: "user", id: null, name: null, erased: true },
+        },
+        { action: "cancel", at: AT, by: by(other, "Bo Kept") },
+        { action: "retry", at: AT, by: by(gone, "Deploy key", "apiKey") },
+      ]);
+      expect(await actionsOf(untouched)).toEqual([
+        { action: "cancel", at: AT, by: by(other, "Bo Kept") },
+      ]);
+    });
+
+    it("leaves every entry as it was when the deletion rolls back", async () => {
+      const kept = await person("rolled-back-jobs@test.local", "Cy Kept");
+      const actions: JobPersonAction[] = [
+        { action: "retry", at: AT, by: by(kept, "Cy Kept") },
+      ];
+      const job = await jobWith(actions);
+
+      await expect(
+        handle.adapter.transaction(tx =>
+          runReadsInTransaction(tx, async () => {
+            await users.deleteUser(kept);
+            throw new Error("rolled back on purpose");
+          })
+        )
+      ).rejects.toThrow("rolled back on purpose");
+
+      expect(await actionsOf(job)).toEqual(actions);
+    });
+  }
+);

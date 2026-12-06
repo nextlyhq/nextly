@@ -82,7 +82,13 @@ import {
 } from "./job-failed-notice";
 import { wasRetried } from "./job-person-action-record";
 import { DEFAULT_MAX_ATTEMPTS, type JobRegistry } from "./job-registry";
-import type { FinalizeInput, JobRow, RecordedOutcome } from "./jobs-repository";
+import type {
+  ClaimForRun,
+  FinalizeInput,
+  JobRow,
+  RecordedOutcome,
+  StartConfirmation,
+} from "./jobs-repository";
 import { resolveRunAs, type RunAsDeps } from "../../shared/lib/resolve-run-as";
 
 /** Rows claimed and finalized per pass when the caller does not say. */
@@ -98,12 +104,16 @@ export const DEFAULT_LEASE_MS = 30_000;
 /** The store surface a pass needs. `JobsRepository` satisfies it. */
 export interface JobsStore {
   findDue(input: { now: Date; limit: number }): Promise<JobRow[]>;
-  claim(
+  /**
+   * Claim a due job, or finish its cancel instead when a person cancelled it
+   * while an attempt ran and that runner stopped (its lease lapsed).
+   */
+  claimForRun(
     id: string,
     runnerId: string,
     now: Date,
     leaseMs: number
-  ): Promise<JobRow | null>;
+  ): Promise<ClaimForRun>;
   /** `false` means the lease was lost; the caller must not run the handler. */
   markAttempt(
     id: string,
@@ -123,6 +133,26 @@ export interface JobsStore {
     now: Date,
     leaseMs: number
   ): Promise<boolean>;
+  /**
+   * The last write before the handler: the lease, extended only while no
+   * person has cancelled the job. `cancelled` means the handler must not run.
+   */
+  confirmStart(
+    id: string,
+    runnerId: string,
+    now: Date,
+    leaseMs: number
+  ): Promise<StartConfirmation>;
+  /**
+   * End as `cancelled` a job cancelled after the claim and before its handler
+   * ran, its attempt count put back to `attemptCount`. Fenced to the lease.
+   */
+  cancelBeforeStart(input: {
+    id: string;
+    runnerId: string;
+    attemptCount: number;
+    now: Date;
+  }): Promise<boolean>;
 }
 
 export interface RunJobsDeps {
@@ -161,8 +191,9 @@ export interface RunJobsResult {
   failed: number;
   retried: number;
   /**
-   * Attempts that failed after a person cancelled the job while they ran, so
-   * the job ended cancelled rather than failed or retried.
+   * Jobs this pass ended as `cancelled` because a person cancelled them: an
+   * attempt that failed after the cancel, one the cancel stopped before its
+   * handler started, or a claim that found a cancelled job's runner gone.
    */
   cancelled: number;
   /**
@@ -172,6 +203,12 @@ export interface RunJobsResult {
    */
   unrecorded: number;
 }
+
+/**
+ * `runOne`'s answer when a person cancelled the job after the claim and before
+ * its handler started: the handler did not run.
+ */
+const CANCELLED_BEFORE_START = Symbol("cancelled-before-start");
 
 /**
  * `runOne`'s answer when the lease was lost before the handler ran.
@@ -215,10 +252,23 @@ export async function runJobs(deps: RunJobsDeps): Promise<RunJobsResult> {
     // the row would wait out the lease for no reason.
     if (now().getTime() - startedAt >= maxDurationMs) break;
 
-    const job = await deps.store.claim(candidate.id, runnerId, now(), leaseMs);
+    const found = await deps.store.claimForRun(
+      candidate.id,
+      runnerId,
+      now(),
+      leaseMs
+    );
+    // The claim finished a cancel instead: the job ended, so a retried job's
+    // failure alert is over too.
+    if (found.kind === "cancelled") {
+      result.cancelled += 1;
+      await reportCancelled(alerts, alertedJob(found.job));
+      continue;
+    }
     // Another runner won it, it stopped being due, or it vanished. Not ours,
     // and not an error.
-    if (job === null) continue;
+    if (found.kind === "none") continue;
+    const job = found.job;
     result.claimed += 1;
 
     const outcome = await runOne(deps, job, runnerId, now, deadline);
@@ -227,8 +277,26 @@ export async function runJobs(deps: RunJobsDeps): Promise<RunJobsResult> {
       continue;
     }
     const alerted = alertedJob(job);
+    if (outcome === CANCELLED_BEFORE_START) {
+      // Cancelled after the claim and before the handler ran: nothing ran,
+      // so the attempt is not charged.
+      const wrote = await deps.store.cancelBeforeStart({
+        id: job.id,
+        runnerId,
+        attemptCount: job.attemptCount,
+        now: now(),
+      });
+      countOutcome(result, wrote ? "cancelled" : null);
+      if (wrote) await reportCancelled(alerts, alerted);
+      continue;
+    }
     const earlier = await earlierFailuresFixedBy(alerts, alerted, outcome);
-    const recorded = await deps.store.finalizeOutcome(outcome);
+    // The key the claimed job holds, kept by a failure for good so a person's
+    // Retry gives the same value back.
+    const recorded = await deps.store.finalizeOutcome({
+      ...outcome,
+      dedupeKey: job.dedupeKey,
+    });
     countOutcome(result, recorded);
     // Only a write that landed is reported: one the fence refused belongs to
     // the runner that holds the job now.
@@ -293,9 +361,20 @@ async function reportOutcome(
     await alerts.failed(job, attempt.lastError ?? "");
   } else if (recorded === "done") {
     await alerts.finished(job, earlier);
-  } else if (recorded === "cancelled" && job.retried === true) {
-    await alerts.cancelled(job);
+  } else if (recorded === "cancelled") {
+    await reportCancelled(alerts, job);
   }
+}
+
+/**
+ * A job ended as `cancelled`: only a retried one can have a failure alert of
+ * its own, and that alert is fixed. Never throws.
+ */
+async function reportCancelled(
+  alerts: JobFailureAlerts,
+  job: FailedJob
+): Promise<void> {
+  if (job.retried === true) await alerts.cancelled(job);
 }
 
 /**
@@ -332,7 +411,7 @@ async function runOne(
   now: () => Date,
   /** The pass's wall-clock deadline, handed to the handler on its context. */
   deadline: Date
-): Promise<FinalizeInput | typeof LEASE_LOST> {
+): Promise<FinalizeInput | typeof LEASE_LOST | typeof CANCELLED_BEFORE_START> {
   const terminal = (lastError: string): FinalizeInput => {
     return {
       id: job.id,
@@ -401,11 +480,13 @@ async function runOne(
   // that expires while they are in flight lets a successor claim the row. This
   // runner would then wake up and start the handler anyway, because renewal
   // does not begin until `withLeaseRenewal` — so the fence it passed describes
-  // a lease it no longer holds. `renewLease` is fenced on `lockedBy`, so one
-  // write both extends the lease and answers whether it is still ours.
-  let stillOursAfterIdentity: boolean;
+  // a lease it no longer holds. `confirmStart` is fenced on `lockedBy`, so one
+  // write both extends the lease and answers whether it is still ours. It is
+  // also fenced on the cancel mark: a person who cancelled the job after the
+  // claim stops the handler from starting at all.
+  let start: StartConfirmation;
   try {
-    stillOursAfterIdentity = await deps.store.renewLease(
+    start = await deps.store.confirmStart(
       job.id,
       runnerId,
       now(),
@@ -420,7 +501,8 @@ async function runOne(
     // retries on its own backoff.
     return failed(error);
   }
-  if (!stillOursAfterIdentity) return LEASE_LOST;
+  if (start === "lost") return LEASE_LOST;
+  if (start === "cancelled") return CANCELLED_BEFORE_START;
 
   try {
     // Renew while the handler works. The lease is otherwise a wall-clock guess

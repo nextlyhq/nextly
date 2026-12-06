@@ -49,6 +49,8 @@ export function nextlyJobsSqliteColumns() {
     // person actions as JSON text.
     cancelRequestedAt: integer("cancel_requested_at", { mode: "timestamp" }),
     personActions: text("person_actions"),
+    // See `./postgres.ts`.
+    releasedDedupeKey: text("released_dedupe_key"),
 
     createdAt: integer("created_at", { mode: "timestamp" })
       .$defaultFn(() => new Date())
