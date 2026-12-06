@@ -5,7 +5,8 @@
  * moment after a save while the review is read again. In every one, no two of
  * the bar's controls are laid over each other and each is at least 24 by
  * 24 px, the main action keeps the bar's right-hand corner beside ⋯, and the
- * actions it has no room for are rows of the main button's menu.
+ * actions it has no room for are rows of the main button's menu, reached by
+ * keyboard. Wider, the way back keeps its words.
  */
 import { expect, type Page } from "@playwright/test";
 
@@ -80,6 +81,15 @@ test("the editor's top bar on a phone keeps every control apart in each review s
     await expect(leading(page)).toHaveText("Approve");
     await expectTopBarControlsApart(page);
     await expectMainActionInItsCorner(page);
+    // Request changes… is the first row of Approve's menu, reached by keyboard.
+    await topBar(page)
+      .getByRole("button", { name: "More ways to publish" })
+      .focus();
+    await page.keyboard.press("Enter");
+    await expect(
+      page.getByRole("menuitem", { name: "Request changes…" })
+    ).toBeFocused();
+    await page.keyboard.press("Escape");
     // Right after a save, while the review is read again: still apart.
     await page.route("**/workflows/review-state**", () => {
       // Never answered: the note is left after the check.
@@ -121,6 +131,18 @@ test("the editor's top bar on a phone keeps every control apart in each review s
     await expectTopBarControlsApart(publisher.page);
     await expectMainActionInItsCorner(publisher.page);
     await leaveNote(publisher, page, inReview);
+
+    // Wider, the way back keeps its words and Request changes… its button.
+    for (const width of [1024, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await openNote(page, inReview);
+      await expect(
+        topBar(page).getByText("Reviewed notes", { exact: true })
+      ).toBeVisible();
+      await expect(stepControl(page, "requestChanges")).toBeVisible();
+      await expectTopBarControlsApart(page);
+      await leaveNote({ page }, page, inReview);
+    }
   } finally {
     for (const person of people) await person.close();
   }

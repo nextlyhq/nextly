@@ -63,7 +63,9 @@ test("a step pressed between a save and the review's re-read sends nothing, and 
   const held = new Promise<void>(resolve => {
     release = resolve;
   });
+  let readsHeld = 0;
   await page.route("**/workflows/review-state**", async route => {
+    readsHeld += 1;
     await held;
     await route.continue();
   });
@@ -81,6 +83,11 @@ test("a step pressed between a save and the review's re-read sends nothing, and 
   await expect(approve).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(approve).toBeFocused();
+  // The read the save started is the one being held, so nothing has landed
+  // that would let the step go: only then does "nothing was sent" mean the
+  // wait held it, rather than the step not having been pressed yet.
+  await expect.poll(() => readsHeld).toBeGreaterThan(0);
+  await expect(approve).toHaveAttribute("aria-busy", "true");
   expect(sent).toHaveLength(0);
 
   // Let the held read through; later reads pass the same way, unheld.
@@ -89,7 +96,7 @@ test("a step pressed between a save and the review's re-read sends nothing, and 
   await approve.click();
   await expect(reviewAnnouncer(page)).toHaveText("Approve: done.");
   await expectStage(page, id, "approved");
-  expect(sent).toHaveLength(1);
+  await expect.poll(() => sent.length).toBe(1);
   await expect(statusLine(page)).toHaveText("Draft · Approved");
   await leaveNote({ page }, page, id);
 });
