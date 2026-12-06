@@ -45,6 +45,14 @@ export interface HeaderTrailValue {
   steps: readonly HeaderTrailStep[];
   /** What the page on screen is called. Drawn last, and not a link. */
   current: string;
+  /**
+   * Whether the page on screen is laid out for a phone by its own width (an
+   * open document's editor, under 600px wide, `document-panel-mode`): the
+   * trail is then the way back alone, its chevron, whatever the bar's width,
+   * so it folds with the editor's other phone folds rather than apart from
+   * them, as when a preview pane narrows the editor on a wide screen.
+   */
+  compact?: boolean;
 }
 
 interface HeaderTrailContextValue {
@@ -113,16 +121,19 @@ const NARROW_HIDDEN = "@max-[37.5rem]/topbar:hidden";
 const NARROW_SHOWN = "hidden @max-[37.5rem]/topbar:inline";
 
 /**
- * On a phone, while an open document's controls hold the bar (they carry
- * `DOCUMENT_ACTIONS_ATTRIBUTE`), the way back is its chevron alone, its words
- * kept for assistive technology: the bar then has room for History, the main
- * action, its arrow and ⋯ beside it, as the editor's phone header is drawn.
+ * What steps aside on a narrow trail: by the bar's own width for any page,
+ * and at every width for a page laid out for a phone, whose way back is then
+ * its chevron alone.
  */
-const BACK_AS_ICON =
-  "@max-[37.5rem]/topbar:group-has-[[data-document-actions]]/topbar:sr-only";
-
-/** Marks an open document's controls in the bar, which turn the way back to its icon on a phone. */
-export const DOCUMENT_ACTIONS_ATTRIBUTE = "data-document-actions";
+function compactClasses(compact: boolean): {
+  hidden: string;
+  shown: string;
+  label: string | undefined;
+} {
+  return compact
+    ? { hidden: "hidden", shown: "inline", label: "sr-only" }
+    : { hidden: NARROW_HIDDEN, shown: NARROW_SHOWN, label: undefined };
+}
 
 /**
  * The registered trail, or nothing where no page registered one.
@@ -130,7 +141,13 @@ export const DOCUMENT_ACTIONS_ATTRIBUTE = "data-document-actions";
 export function HeaderTrail(): JSX.Element | null {
   const { trail } = useContext(HeaderTrailContext);
   if (trail === null) return null;
-  return <BarTrail steps={trail.steps} current={trail.current} />;
+  return (
+    <BarTrail
+      steps={trail.steps}
+      current={trail.current}
+      compact={trail.compact === true}
+    />
+  );
 }
 
 /**
@@ -155,11 +172,19 @@ export interface BarTrailStep {
 export function BarTrail({
   steps,
   current,
+  compact = false,
 }: {
   steps: readonly BarTrailStep[];
   current: ReactNode;
+  /**
+   * The page is laid out for a phone (`HeaderTrailValue.compact`): the way
+   * back alone, its chevron, its words kept for assistive technology, so the
+   * bar has room for the page's controls beside it.
+   */
+  compact?: boolean;
 }): JSX.Element {
   const last = steps.length - 1;
+  const narrow = compactClasses(compact);
   return (
     <nav aria-label="Breadcrumb" className="min-w-0">
       <ol className="flex min-w-0 items-center gap-1.5 text-[13px] text-muted-foreground">
@@ -169,11 +194,11 @@ export function BarTrail({
             <>
               {isParent ? (
                 <ChevronLeft
-                  className={cn("h-3.5 w-3.5 shrink-0", NARROW_SHOWN)}
+                  className={cn("h-3.5 w-3.5 shrink-0", narrow.shown)}
                   aria-hidden="true"
                 />
               ) : null}
-              <span className={cn("truncate", isParent && BACK_AS_ICON)}>
+              <span className={cn("truncate", isParent && narrow.label)}>
                 {step.label}
               </span>
             </>
@@ -195,7 +220,7 @@ export function BarTrail({
                 // length limit, so held whole it would run into the controls
                 // on the right. The outer steps are short and keep their size.
                 isParent ? "min-w-0" : "shrink-0",
-                !isParent && NARROW_HIDDEN
+                !isParent && narrow.hidden
               )}
             >
               {step.href !== undefined ? (
@@ -222,7 +247,7 @@ export function BarTrail({
                 aria-hidden="true"
                 className={cn(
                   "shrink-0 text-muted-foreground",
-                  isParent && NARROW_HIDDEN
+                  isParent && narrow.hidden
                 )}
               >
                 /
@@ -230,7 +255,7 @@ export function BarTrail({
             </li>
           );
         })}
-        <li className={cn("min-w-0", steps.length > 0 && NARROW_HIDDEN)}>
+        <li className={cn("min-w-0", steps.length > 0 && narrow.hidden)}>
           <span
             aria-current="page"
             className="block truncate font-medium text-foreground"

@@ -57,9 +57,6 @@ export function DashboardHeader({
         // A container, so the trail answers to the bar's own width: a sidebar
         // narrows it as much as a small window does.
         "@container/topbar",
-        // A group too, so the trail can answer to what the bar holds: an
-        // open document's controls turn its way back to an icon on a phone.
-        "group/topbar",
         className
       )}
     >
