@@ -22,6 +22,7 @@ import {
   isActivityType,
   type ActivityKindDeclaration,
 } from "../activity-types";
+import { securityKindReadRule } from "../activity-log-access";
 import { CORE_DOTTED_AUDIT_KINDS } from "../core-dotted-kinds";
 import { activityRowKindReading, auditKindReading } from "../kind-readings";
 import { CONTENT_ACTIVITY_KINDS } from "../record-activity";
@@ -173,5 +174,21 @@ describe("a stored row is placed by its kind's declaration", () => {
     expect(
       activityRowKindReading({ subjectKind: "media", collection: "uploads" })
     ).toEqual({ type: "data", label: "media" });
+  });
+});
+
+describe("who reads each security kind", () => {
+  it.each(Object.keys(SECURITY_KINDS))(
+    "%s is read by a rule of its own, not by the fall-through",
+    kind => {
+      // A kind added to the declarations without a read rule would be shown
+      // to owners alone by default, without anyone having decided so.
+      expect(securityKindReadRule(kind)).toBeDefined();
+    }
+  );
+
+  it("names no rule for a kind nothing declares", () => {
+    // The control: a lookup that answered for every string would pass above.
+    expect(securityKindReadRule("not-a-kind")).toBeUndefined();
   });
 });
