@@ -1,0 +1,517 @@
+"use client";
+
+/**
+ * One queue item: a field of one document, its source beside the text being
+ * written, and the two actions the run is made of — save and move on, or move
+ * on without saving.
+ *
+ * The editing machinery is the translation page's own (`useTranslationDocument`,
+ * `useTranslationForm`, `TranslationFieldRow`), with one row in the form's send
+ * list: a save is one changed field and where it came from, not the document
+ * restated. What the item adds is the run — where the next item is, and what
+ * asks when the translator leaves with words unsaved.
+ *
+ * The suggestion, the glossary terms and the language's style have their places
+ * here and stand empty: they arrive with the deferred work (#2231), and the
+ * item is built so they drop in without moving anything else.
+ *
+ * @module components/features/translations/queue/QueueItem
+ */
+
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type JSX,
+} from "react";
+import { FormProvider } from "react-hook-form";
+
+import type { LocaleTranslationMeta } from "@admin/components/features/entries/translation-meta";
+import { isRemovedFromCode } from "@admin/components/features/entries/removed-from-code-notice";
+import { RemovedFromCodeNotice } from "@admin/components/features/entries/RemovedFromCodeNotice";
+import { DocumentLockBanner } from "@admin/components/features/entries/EntryForm/DocumentLockBanner";
+import { UnsavedChangesGuard } from "@admin/components/features/entries/EntryForm/UnsavedChangesGuard";
+import { VersionConflictDialog } from "@admin/components/features/entries/EntryForm/VersionConflictDialog";
+import { EntryLocaleProvider } from "@admin/components/features/entries/EntryLocaleContext";
+import {
+  languageStanding,
+  saveReach,
+  saveReachSentence,
+} from "@admin/components/features/translations/page/language-standing";
+import { claimFrom } from "@admin/components/features/translations/page/translation-save";
+import { TranslationCards } from "@admin/components/features/translations/page/TranslationCards";
+import {
+  TranslationFieldRow,
+  type TranslationLanguage,
+} from "@admin/components/features/translations/page/TranslationFieldRow";
+import {
+  eligibleSources,
+  shownSource,
+  type SourceFacts,
+} from "@admin/components/features/translations/page/source-eligibility";
+import {
+  translationFields,
+  valuesPerLanguage,
+  type TranslationField,
+} from "@admin/components/features/translations/page/translation-fields";
+import {
+  unitAt,
+  unitsByAddress,
+} from "@admin/components/features/translations/page/units";
+import {
+  useTranslationDocument,
+  type DocumentRow,
+} from "@admin/components/features/translations/page/useTranslationDocument";
+import {
+  useTranslationForm,
+} from "@admin/components/features/translations/page/useTranslationForm";
+import { useClaimNotice } from "@admin/components/features/translations/page/useClaimNotice";
+import { Alert, AlertDescription, Button, Skeleton } from "@admin/components/ui";
+import { useDocumentTitle } from "@admin/hooks/useDocumentTitle";
+import { useLocalization } from "@admin/hooks/useLocalization";
+import { editsOffered, useUpdateAnswer } from "@admin/hooks/useUpdateAnswer";
+import { apiErrorMessage } from "@admin/lib/api/parseApiError";
+import type { TranslationUnit } from "@admin/services/translationUnits";
+
+import type { QueueItemKey } from "./queue-items";
+
+/** What a reader who may look and not write is told, as the editor tells them. */
+const READ_ONLY_FOR_READER =
+  "Your access lets you view this, but not change it. If you need to change it, ask an admin.";
+
+interface QueueItemProps {
+  /** The field of the document being worked on. */
+  item: QueueItemKey;
+  /** The language being written, as the screen resolved it. */
+  target: TranslationLanguage;
+  /** The default language, which every field is translated from. */
+  defaultLocale: string;
+  /** The save took: the screen moves on and drops the item. */
+  onSaved: () => void;
+  /** The translator moved on without saving, any ask already made. */
+  onSkipped: () => void;
+  /** Whether the form holds unsaved words, for the screen's own ask. */
+  onDirtyChange: (dirty: boolean) => void;
+}
+
+/** The queue item at one field of one document. */
+export function QueueItem(props: QueueItemProps): JSX.Element {
+  const { item, target } = props;
+  const read = useTranslationDocument(item.document, target.code);
+  const { schema, live, target: written, units, translations } = read;
+  useDocumentTitle(`${item.title} — ${item.fieldLabel}`);
+  const offersEdits = editsOffered(useUpdateAnswer(item.document.slug));
+
+  // The selected field, as the document's own set names it. The queue lists a
+  // field the server counted; the page's set is the one decision about where a
+  // field is written, and a container's column is written whole here.
+  const set = useMemo(
+    () =>
+      schema !== undefined && live !== undefined
+        ? translationFields(schema.fields, live)
+        : undefined,
+    [schema, live]
+  );
+  const row = useMemo(
+    () => set?.written.find(candidate => candidate.name === item.field),
+    [set, item.field]
+  );
+
+  if (read.error !== null) {
+    return (
+      <Alert variant="destructive">
+        <AlertDescription>
+          {apiErrorMessage(read.error, "The translation couldn't be loaded.")}
+        </AlertDescription>
+      </Alert>
+    );
+  }
+  if (
+    read.isLoading ||
+    schema === undefined ||
+    live === undefined ||
+    written === undefined ||
+    units === undefined ||
+    set === undefined
+  ) {
+    return (
+      <div role="status" aria-label="Loading the translation">
+        <Skeleton className="h-8 w-64 max-w-full" />
+        <Skeleton className="mt-4 h-40 w-full" />
+      </div>
+    );
+  }
+  if (row === undefined) {
+    return (
+      <Alert>
+        <AlertDescription>
+          This field isn&rsquo;t one you can read here. It may have been
+          removed from the collection, or your access may not include it.
+        </AlertDescription>
+      </Alert>
+    );
+  }
+  const removed = isRemovedFromCode(schema.removed);
+  return (
+    <LoadedItem
+      // Another field, or another document, is another form.
+      key={`${item.document.kind === "single" ? item.document.slug : `${item.document.slug}:${item.document.id}`}#${item.field}`}
+      item={item}
+      target={target}
+      defaultLocale={props.defaultLocale}
+      schema={schema}
+      live={live}
+      written={written}
+      units={units}
+      translations={translations}
+      row={row}
+      removed={removed}
+      readOnly={removed || !offersEdits}
+      reload={read.reload}
+      onSaved={props.onSaved}
+      onSkipped={props.onSkipped}
+      onDirtyChange={props.onDirtyChange}
+    />
+  );
+}
+
+/** What the loaded item carries, held so the editing pass renders once. */
+interface LoadedItemProps extends QueueItemProps {
+  schema: NonNullable<ReturnType<typeof useTranslationDocument>["schema"]>;
+  live: DocumentRow;
+  written: DocumentRow;
+  units: readonly TranslationUnit[];
+  translations: Record<string, LocaleTranslationMeta> | undefined;
+  row: TranslationField;
+  removed: boolean;
+  readOnly: boolean;
+  reload: () => Promise<DocumentRow | undefined>;
+}
+
+/** The loaded item: its sources, its form, and the run's actions. */
+function LoadedItem(props: LoadedItemProps): JSX.Element {
+  const {
+    item,
+    target,
+    defaultLocale,
+    schema,
+    live,
+    written,
+    units,
+    translations,
+    row,
+    removed,
+    readOnly,
+    reload,
+    onSaved,
+    onSkipped,
+    onDirtyChange,
+  } = props;
+  const site = useLocalization();
+  const [chosen, setChosen] = useState<string | undefined>(undefined);
+  const [saving, setSaving] = useState(false);
+  const pane = useRef<HTMLDivElement | null>(null);
+
+  // The sources of the item's field, read the way the page reads them: the
+  // server's list first, and where it names none, the languages' standing.
+  const facts = useMemo<SourceFacts>(
+    () => ({
+      locales: site.locales,
+      defaultLocale: site.defaultLocale,
+      target: target.code,
+      values: valuesPerLanguage(live),
+      translations,
+      hasStatus: schema.hasStatus,
+      status: typeof live.status === "string" ? live.status : undefined,
+    }),
+    [
+      site.locales,
+      site.defaultLocale,
+      target.code,
+      live,
+      translations,
+      schema.hasStatus,
+    ]
+  );
+  const listed = useMemo(() => unitsByAddress(units), [units]);
+
+  const editing = useTranslationForm({
+    document: item.document,
+    target,
+    fields: schema.fields,
+    // One row in the send list: the save is one changed field plus the
+    // version it was read at, and nothing else of the document moves.
+    rows: [row],
+    nested: [],
+    written,
+    // Asked as the save is made, when the form's rows are there to read. The
+    // source is the one shown, which is what the text on screen was made
+    // from; where the server named no sources, nothing is said.
+    claimOf: (path: string) => {
+      const unit = unitOf(listed, path, editing.form.getValues());
+      const shown = shownSource(
+        unit?.sources?.map(({ locale }) => locale) ??
+          eligibleSources(row.name, facts),
+        chosen,
+        defaultLocale
+      );
+      return { name: unit?.path, claim: claimFrom(shown, unit) };
+    },
+    reload,
+  });
+  const { form } = editing;
+
+  // Asked of the rows the form holds, so the answer and the save are made of
+  // the same shapes: a repeater's unit is found through its row's id.
+  const unit = unitOf(listed, row.name, form.getValues());
+  const eligible = useMemo(
+    () =>
+      unit?.sources?.map(({ locale }) => locale) ??
+      eligibleSources(row.name, facts),
+    [unit, row.name, facts]
+  );
+  const shown = shownSource(eligible, chosen, defaultLocale);
+  const isOutOfDate =
+    translations?.[target.code]?.fields?.[row.name]?.outOfDate === true;
+  const outOfDate = unit === undefined ? isOutOfDate : unit.outOfDate === true;
+  const rowReadOnly = readOnly || unit?.canEdit === false;
+
+  // The screen's own ask reads this, before a selection or a skip moves on.
+  useEffect(() => {
+    onDirtyChange(editing.isDirty);
+    return () => onDirtyChange(false);
+  }, [editing.isDirty, onDirtyChange]);
+
+  // The run's point: the next item's field is where the keyboard lands, and a
+  // screen reader is told so — a list a save advances by itself must say what
+  // it advanced to.
+  useEffect(() => {
+    const at = pane.current;
+    if (at === null) return;
+    at.querySelector<HTMLElement>(
+      '[data-slot="translation-target"] input, [data-slot="translation-target"] textarea, [data-slot="translation-target"] select'
+    )?.focus();
+  }, []);
+
+  const saveAndNext = async () => {
+    setSaving(true);
+    try {
+      // False is a save that did not happen: fields held to their rules, or
+      // words typed while it was on its way. The item stays; the form has
+      // said what is wrong.
+      const settled = await editing.save();
+      if (!settled) return;
+      onSaved();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const onSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    if (!readOnly && !editing.isSaving) void saveAndNext();
+  };
+
+  const standing = languageStanding(
+    translations,
+    target.code,
+    schema.hasStatus ? live.status : undefined
+  );
+  const reach = saveReachSentence(saveReach(schema, standing), schema, target.label);
+  const claimNotice = useClaimNotice(
+    item.document,
+    typeof live.id === "string" ? live.id : ""
+  );
+
+  return (
+    <UnsavedChangesGuard
+      isDirty={editing.isDirty}
+      busy={editing.isSaving}
+      language={target.label}
+    >
+      <div ref={pane} className="@container/cards">
+        {/* Said once, where the focus has landed: what is now being edited. */}
+        <p aria-live="polite" className="sr-only">
+          {`Editing ${item.fieldLabel} of ${item.title}, ${target.label}`}
+        </p>
+        <EntryLocaleProvider
+          // The value's direction is set on its control, so the field around
+          // it keeps the page's own — as on the translation page.
+          value={{
+            locale: target.code,
+            rtl: false,
+            collectionLocalized: true,
+            isNonDefaultLocale: true,
+          }}
+        >
+          <FormProvider {...form}>
+            <form
+              aria-label={`${item.title}, ${target.label} translation`}
+              onSubmit={onSubmit}
+            >
+              <TranslationCards
+                paired={shown !== undefined}
+                source={shown ?? defaultLocale}
+                sourceLabel={labelOfCode(site, shown ?? defaultLocale)}
+                targetLabel={target.label}
+              >
+                <ItemRow
+                  row={row}
+                  target={target}
+                  unit={unit}
+                  shown={shown}
+                  eligible={eligible}
+                  facts={facts}
+                  outOfDate={outOfDate}
+                  readOnly={rowReadOnly}
+                  languageOf={code => languageOf(site, code)}
+                  labelOf={code => labelOfCode(site, code)}
+                  onSourceChange={setChosen}
+                />
+              </TranslationCards>
+            </form>
+          </FormProvider>
+        </EntryLocaleProvider>
+
+        {removed ? (
+          <div className="mt-4">
+            <RemovedFromCodeNotice
+              entity={{
+                kind: item.document.kind,
+                label: schema.label,
+                slug: item.document.slug,
+              }}
+              state={schema.removed.removedFromCodeState}
+            />
+          </div>
+        ) : null}
+        {!removed && !offersEdits ? (
+          <Alert className="mt-4">
+            <AlertDescription>{READ_ONLY_FOR_READER}</AlertDescription>
+          </Alert>
+        ) : null}
+        <DocumentLockBanner
+          notice={claimNotice}
+          onTakeOver={() => {}}
+          onRequestAccess={() => {}}
+          className="mt-4"
+        />
+
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            disabled={readOnly || editing.isSaving || saving}
+            onClick={() => void saveAndNext()}
+          >
+            {editing.isSaving || saving ? "Saving…" : "Save and next"}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={editing.isSaving || saving}
+            onClick={onSkipped}
+          >
+            Skip
+          </Button>
+          {reach !== undefined ? (
+            <p className="text-xs text-muted-foreground">{reach}</p>
+          ) : null}
+        </div>
+
+        <VersionConflictDialog
+          conflict={editing.conflict}
+          keepsRecoveryPoints={false}
+          compareHref={null}
+          onLoadCurrent={editing.loadCurrent}
+          onSaveAnyway={editing.saveAnyway}
+        />
+      </div>
+    </UnsavedChangesGuard>
+  );
+}
+
+/** The unit of the text at `path`, of the rows the form holds. */
+function unitOf(
+  listed: ReturnType<typeof unitsByAddress>,
+  path: string,
+  shown: DocumentRow
+): TranslationUnit | undefined {
+  return unitAt(listed, path, shown);
+}
+
+/** A language as the item names and draws it, from the site's own list. */
+function languageOf(
+  site: ReturnType<typeof useLocalization>,
+  code: string
+): TranslationLanguage {
+  return site.getLocale(code) ?? { code, label: code, rtl: false };
+}
+
+/** A language's name, as the site names it, or its code where it names none. */
+function labelOfCode(
+  site: ReturnType<typeof useLocalization>,
+  code: string
+): string {
+  return site.getLocale(code)?.label ?? code;
+}
+
+interface ItemRowProps {
+  row: TranslationField;
+  target: TranslationLanguage;
+  /** The server's answer for this field, where it named one. */
+  unit: TranslationUnit | undefined;
+  /** The source the item shows, or none where the field has no source. */
+  shown: string | undefined;
+  eligible: readonly string[];
+  facts: SourceFacts;
+  outOfDate: boolean;
+  readOnly: boolean;
+  languageOf: (code: string) => TranslationLanguage;
+  labelOf: (code: string) => string;
+  onSourceChange: (code: string) => void;
+}
+
+/** One field: its source beside it, its mark, and its empty slots. */
+function ItemRow(props: ItemRowProps): JSX.Element {
+  const {
+    row,
+    target,
+    unit,
+    shown,
+    eligible,
+    facts,
+    outOfDate,
+    readOnly,
+    languageOf,
+    labelOf,
+    onSourceChange,
+  } = props;
+  return (
+    <TranslationFieldRow
+      translated={row}
+      target={target}
+      source={
+        shown === undefined
+          ? undefined
+          : {
+              language: languageOf(shown),
+              // The text as the server listed it — what a translation made
+              // from it was made from — else the value beside the row.
+              value:
+                unit?.sources?.find(({ locale }) => locale === shown)?.value ??
+                facts.values[row.name]?.[shown],
+              eligible,
+            }
+      }
+      labelOf={labelOf}
+      onSourceChange={onSourceChange}
+      outOfDate={outOfDate}
+      readOnly={readOnly}
+      // The suggestion slot stands empty: suggestions are the deferred work
+      // (#2231), and this is where they land.
+      suggestion={undefined}
+    />
+  );
+}

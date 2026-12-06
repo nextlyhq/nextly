@@ -15,6 +15,8 @@
 
 import { isBlank } from "../companion-join";
 import {
+  type QueueDocument,
+  type QueueField,
   type QueueFieldState,
   type TranslationQueueWork,
 } from "../translation-queue-states";
@@ -116,34 +118,6 @@ export function standsAfter(
   position: readonly [string, string]
 ): boolean {
   return byQueueOrder(row, { updatedAt: position[0], id: position[1] }) > 0;
-}
-
-/** One translatable field of one document, as the queue lists it. */
-export interface QueueField {
-  /** The field's API name, as the translation page addresses it. */
-  name: string;
-  /** The field's label, as its schema declares it, for a person reading the list. */
-  label: string;
-  state: QueueFieldState;
-  /**
-   * Where the value in the worked-on language came from, where that is recorded. Absent
-   * for a missing field (there is no value to have come from anywhere) and where nothing
-   * is recorded (a translation from before origins were recorded).
-   */
-  origin?: string;
-  /** The language that value was made from, where recorded. */
-  sourceLocale?: string;
-}
-
-/** One document's work in one language, as the queue's answer carries it. */
-export interface QueueDocument {
-  kind: "collection" | "single";
-  collection: string;
-  collectionLabel: string;
-  id: string;
-  title: string;
-  updatedAt: string;
-  fields: QueueField[];
 }
 
 /**

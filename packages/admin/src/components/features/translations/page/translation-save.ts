@@ -9,6 +9,7 @@
 
 import { isFieldTranslated } from "@admin/components/features/entries/translation-meta";
 import { sameFieldValue } from "@admin/components/features/versions/same-form-value";
+import type { TranslationUnit } from "@admin/services/translationUnits";
 
 import type { TranslationField } from "./translation-fields";
 
@@ -67,4 +68,32 @@ export function translationPayload(
   return Object.keys(claims).length === 0
     ? payload
     : { ...payload, [PROVENANCE_KEY]: claims };
+}
+
+/**
+ * Where a text came from, by the source it is shown beside: the text as it was
+ * shown, so one changed since is not taken for what it was made from. Nothing is
+ * said where the server didn't say its sources: one was being saved, which is no
+ * reason to call a translation original.
+ *
+ * Shared by the translation page and the queue's item, which save through the
+ * same payload and so must speak of their sources in one voice.
+ */
+export function claimFrom(
+  from: string | undefined,
+  unit: TranslationUnit | undefined
+): ProvenanceClaim | undefined {
+  if (from === undefined) {
+    return unit !== undefined && unit.sources === undefined
+      ? undefined
+      : { origin: "original" };
+  }
+  const source = unit?.sources?.find(({ locale }) => locale === from);
+  return source === undefined
+    ? undefined
+    : {
+        origin: "translated",
+        sourceLocale: from,
+        sourceFingerprint: source.fingerprint,
+      };
 }

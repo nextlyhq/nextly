@@ -90,7 +90,11 @@ import {
   type TranslationFieldSet,
   type ValuesPerLanguage,
 } from "./translation-fields";
-import type { ProvenanceClaim, TextClaim } from "./translation-save";
+import {
+  claimFrom,
+  type ProvenanceClaim,
+  type TextClaim,
+} from "./translation-save";
 import { TranslationActions } from "./TranslationActions";
 import { TranslationCards } from "./TranslationCards";
 import {
@@ -390,31 +394,6 @@ function pageSources({
         });
   };
   return { valuesAt, eligibleFor };
-}
-
-/**
- * Where a text came from, by the source it is shown beside: the text as it was
- * shown, so one changed since is not taken for what it was made from. Nothing is
- * said where the server didn't say its sources: one was being saved, which is no
- * reason to call a translation original.
- */
-function claimFrom(
-  from: string | undefined,
-  unit: TranslationUnit | undefined
-): ProvenanceClaim | undefined {
-  if (from === undefined) {
-    return unit !== undefined && unit.sources === undefined
-      ? undefined
-      : { origin: "original" };
-  }
-  const source = unit?.sources?.find(({ locale }) => locale === from);
-  return source === undefined
-    ? undefined
-    : {
-        origin: "translated",
-        sourceLocale: from,
-        sourceFingerprint: source.fingerprint,
-      };
 }
 
 /**

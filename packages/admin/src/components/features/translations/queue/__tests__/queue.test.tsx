@@ -1,0 +1,487 @@
+/**
+ * The queue's pieces, over their own reads: the list's sequence and its
+ * notices, the item's save and its read-only state, and the pure answers the
+ * run is made of. Only the requests and the reader's permissions are replaced,
+ * so what is drawn of the answers and what a save sends are the code's own.
+ */
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { renderWithProviders } from "@admin/__tests__/utils";
+
+import {
+  flattenQueueItems,
+  itemKeyOf,
+  nextItemAfter,
+  withoutItem,
+  type QueueDocumentFields,
+} from "../queue-items";
+import {
+  queueDocumentFrom,
+  queueDocumentParam,
+  queueWorkFrom,
+} from "../queue-params";
+import { metadataVerdict } from "../TranslationQueue";
+
+describe("the queue's items, as a sequence", () => {
+  const row: QueueDocumentFields = {
+    kind: "collection",
+    collection: "pages",
+    collectionLabel: "Pages",
+    id: "a1",
+    title: "About",
+    updatedAt: "2026-12-06T10:00:00.000Z",
+    fields: [
+      { name: "title", label: "Title", state: "missing" },
+      { name: "summary", label: "Summary", state: "outOfDate" },
+    ],
+  };
+  const single: QueueDocumentFields = {
+    kind: "single",
+    collection: "banner",
+    collectionLabel: "Banner",
+    id: "s1",
+    title: "Banner",
+    updatedAt: "2026-12-06T09:00:00.000Z",
+    fields: [{ name: "headline", label: "Headline", state: "missing" }],
+  };
+
+  it("flattens the documents' fields in order, each naming its document", () => {
+    const items = flattenQueueItems([row, single]);
+    expect(items.map(i => `${i.title}/${i.field}`)).toEqual([
+      "About/title",
+      "About/summary",
+      "Banner/headline",
+    ]);
+    expect(items[0].document).toEqual({
+      kind: "collection",
+      slug: "pages",
+      id: "a1",
+    });
+    expect(items[2].document).toEqual({ kind: "single", slug: "banner" });
+  });
+
+  it("names the item after the one being saved, and never the saved one", () => {
+    const items = flattenQueueItems([row, single]);
+    const current = items[0];
+    expect(nextItemAfter(items, current, itemKeyOf(current))).toEqual(items[1]);
+    // At the end there is no wrap-around: undefined, and the caller says so.
+    expect(nextItemAfter(items, items[2], undefined)).toBeUndefined();
+    // A saved field judged gone: next skips it on the list it leaves behind.
+    expect(nextItemAfter(items, items[1], itemKeyOf(items[1]))).toEqual(items[2]);
+  });
+
+  it("drops one item and keeps the order", () => {
+    const items = flattenQueueItems([row, single]);
+    const left = withoutItem(items, itemKeyOf(items[0]));
+    expect(left.map(i => i.field)).toEqual(["summary", "headline"]);
+    expect(withoutItem(items, "no such key")).toHaveLength(3);
+  });
+});
+
+describe("the queue's address", () => {
+  it("reads the work a URL names, or missing where it names none", () => {
+    expect(queueWorkFrom(undefined)).toBe("missing");
+    expect(queueWorkFrom("outOfDate")).toBe("outOfDate");
+    expect(queueWorkFrom("all")).toBe("all");
+    expect(queueWorkFrom("translated")).toBe("missing");
+    expect(queueWorkFrom(["all", "missing"])).toBe("all");
+  });
+
+  it("reads a document, and refuses what it cannot read as one", () => {
+    const entry = { kind: "collection", slug: "pages", id: "a1" } as const;
+    const singleDoc = { kind: "single", slug: "banner" } as const;
+    expect(queueDocumentFrom(queueDocumentParam(entry))).toEqual(entry);
+    expect(queueDocumentFrom(queueDocumentParam(singleDoc))).toEqual(singleDoc);
+    expect(queueDocumentFrom(undefined)).toBeUndefined();
+    expect(queueDocumentFrom("collection:pages")).toBeUndefined();
+    expect(queueDocumentFrom("single:")).toBeUndefined();
+    expect(queueDocumentFrom("widget:pages:1")).toBeUndefined();
+  });
+});
+
+describe("the screen's verdict about its languages", () => {
+  it("tells in flight, failed, and one-language apart", () => {
+    expect(metadataVerdict({ pending: true, unavailable: false, enabled: false })).toBe("pending");
+    expect(metadataVerdict({ pending: false, unavailable: true, enabled: false })).toBe("unavailable");
+    expect(metadataVerdict({ pending: false, unavailable: false, enabled: false })).toBe("single-language");
+    expect(metadataVerdict({ pending: false, unavailable: false, enabled: true })).toBe("ready");
+  });
+});
+
+describe("the queue's list", () => {
+  const row: QueueDocumentFields = {
+    kind: "collection",
+    collection: "pages",
+    collectionLabel: "Pages",
+    id: "a1",
+    title: "About",
+    updatedAt: "2026-12-06T10:00:00.000Z",
+    fields: [{ name: "title", label: "Title", state: "missing" }],
+  };
+
+  it("groups the fields by document, and hands the clicked one back", async () => {
+    const onSelect = vi.fn();
+    const { default: QueueList } = await import("../QueueList");
+    renderWithProviders(
+      <QueueList
+        pages={[{ documents: [row], meta: { total: 1, limit: 50 } }]}
+        selected={undefined}
+        removedKeys={new Set()}
+        isLoading={false}
+        isError={false}
+        errorMessage={undefined}
+        isFetchingNextPage={false}
+        hasNextPage={false}
+        onLoadMore={() => {}}
+        onSelect={onSelect}
+      />
+    );
+    const button = screen.getByRole("button", {
+      name: "Title of About, Missing, in Pages",
+    });
+    await userEvent.click(button);
+    expect(onSelect).toHaveBeenCalledWith(
+      expect.objectContaining({ field: "title", title: "About" })
+    );
+  });
+
+  it("says when there is nothing, and hedges it while some source went unchecked", async () => {
+    const { default: QueueList } = await import("../QueueList");
+    renderWithProviders(
+      <QueueList
+        pages={[{ documents: [], meta: { total: 0, limit: 50 } }]}
+        selected={undefined}
+        removedKeys={new Set()}
+        isLoading={false}
+        isError={false}
+        errorMessage={undefined}
+        isFetchingNextPage={false}
+        hasNextPage={false}
+        onLoadMore={() => {}}
+        onSelect={() => {}}
+      />
+    );
+    expect(screen.getByText("Nothing is left to translate here.")).toBeTruthy();
+
+    // Rerender with a source the answer did not cover: "nothing" narrows.
+    renderWithProviders(
+      <QueueList
+        pages={[
+          {
+            documents: [],
+            meta: { total: 0, limit: 50, notConsulted: ["secrets"] },
+          },
+        ]}
+        selected={undefined}
+        removedKeys={new Set()}
+        isLoading={false}
+        isError={false}
+        errorMessage={undefined}
+        isFetchingNextPage={false}
+        hasNextPage={false}
+        onLoadMore={() => {}}
+        onSelect={() => {}}
+      />
+    );
+    expect(screen.getByText(/Not everything was checked/)).toBeTruthy();
+    expect(
+      screen.getByText(/Nothing was found in the sources that could be checked\./)
+    ).toBeTruthy();
+  });
+
+  it("offers Load more while the cursor says more is known", async () => {
+    const onLoadMore = vi.fn();
+    const { default: QueueList } = await import("../QueueList");
+    renderWithProviders(
+      <QueueList
+        pages={[
+          {
+            documents: [row],
+            meta: { total: 3, limit: 50, nextCursor: "abc" },
+          },
+        ]}
+        selected={undefined}
+        removedKeys={new Set()}
+        isLoading={false}
+        isError={false}
+        errorMessage={undefined}
+        isFetchingNextPage={false}
+        hasNextPage
+        onLoadMore={onLoadMore}
+        onSelect={() => {}}
+      />
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Load more" }));
+    expect(onLoadMore).toHaveBeenCalledOnce();
+  });
+});
+
+describe("the queue's item", () => {
+  const api = vi.hoisted(() => ({
+    findByID: vi.fn(),
+    update: vi.fn(),
+    entryUnits: vi.fn(),
+    getDocument: vi.fn(),
+    updateDocument: vi.fn(),
+    singleUnits: vi.fn(),
+  }));
+  const schemas = vi.hoisted(() => ({
+    collection: undefined as unknown,
+    single: undefined as unknown,
+  }));
+  const reader = vi.hoisted(() => ({
+    update: "allowed" as "allowed" | "refused",
+    readsTranslations: true,
+  }));
+  const branding = vi.hoisted(() => ({
+    value: {} as Record<string, unknown>,
+    status: { isPending: false, isUnavailable: false },
+  }));
+
+  vi.mock("@admin/services/entryApi", async importOriginal => {
+    const actual =
+      await importOriginal<typeof import("@admin/services/entryApi")>();
+    return {
+      ...actual,
+      entryApi: {
+        ...actual.entryApi,
+        findByID: api.findByID,
+        update: api.update,
+        translationUnits: api.entryUnits,
+      },
+    };
+  });
+  vi.mock("@admin/services/singleApi", async importOriginal => {
+    const actual =
+      await importOriginal<typeof import("@admin/services/singleApi")>();
+    return {
+      ...actual,
+      singleApi: {
+        ...actual.singleApi,
+        getDocument: api.getDocument,
+        updateDocument: api.updateDocument,
+        translationUnits: api.singleUnits,
+      },
+    };
+  });
+  vi.mock("@admin/hooks/queries/useCollections", async importOriginal => ({
+    ...(await importOriginal<
+      typeof import("@admin/hooks/queries/useCollections")
+    >()),
+    useCollectionSchema: (slug: string | undefined) => ({
+      data: slug === undefined ? undefined : schemas.collection,
+      isLoading: false,
+      error: null,
+    }),
+  }));
+  vi.mock("@admin/hooks/queries/useSingles", async importOriginal => ({
+    ...(await importOriginal<typeof import("@admin/hooks/queries/useSingles")>()),
+    useSingleSchema: (slug: string | undefined) => ({
+      data: slug === undefined ? undefined : schemas.single,
+      isLoading: false,
+      error: null,
+    }),
+  }));
+  vi.mock("@admin/hooks/useCanRequest", async importOriginal => ({
+    ...(await importOriginal<typeof import("@admin/hooks/useCanRequest")>()),
+    useCanRequest: () => reader.readsTranslations,
+  }));
+  vi.mock("@admin/hooks/useUpdateAnswer", async importOriginal => ({
+    ...(await importOriginal<typeof import("@admin/hooks/useUpdateAnswer")>()),
+    useUpdateAnswer: () => reader.update,
+  }));
+  vi.mock("@admin/hooks/queries/useDocumentLockHolder", () => ({
+    useDocumentLockHolder: () => null,
+  }));
+  vi.mock("@admin/hooks/useCurrentUserId", () => ({
+    useCurrentUserId: () => "me",
+  }));
+  vi.mock("@admin/context/providers/BrandingProvider", () => ({
+    useBranding: () => branding.value,
+    useBrandingStatus: () => branding.status,
+  }));
+
+  const COLLECTION = {
+    name: "pages",
+    label: "Pages",
+    localized: true,
+    status: true,
+    draftsEnabled: false,
+    admin: { useAsTitle: "title" },
+    fields: [
+      { name: "title", type: "text", label: "Title" },
+      { name: "summary", type: "textarea", label: "Summary" },
+    ],
+  };
+  const PUBLISHED = { translated: true, status: "published" };
+  const WRITTEN = {
+    id: "a1",
+    title: "About",
+    summary: "",
+    status: "published",
+    _rev: "3.es:1",
+    _translations: {
+      en: PUBLISHED,
+      es: { ...PUBLISHED, fields: { title: { origin: "person", outOfDate: true } } },
+    },
+  };
+  const LIVE = {
+    ...WRITTEN,
+    _translations: undefined,
+    _allLocales: {
+      title: { en: "About", es: "" },
+      summary: { en: "A summary", es: "" },
+    },
+  };
+  const UNITS = [
+    {
+      address: [{ field: "title" }],
+      key: "title",
+      path: "title",
+      value: "",
+      canEdit: true,
+      sources: [
+        { locale: "en", value: "About", fingerprint: "f1" },
+      ],
+      suggestion: null,
+    },
+    {
+      address: [{ field: "summary" }],
+      key: "summary",
+      path: "summary",
+      value: null,
+      canEdit: true,
+      sources: [
+        { locale: "en", value: "A summary", fingerprint: "f2" },
+      ],
+      suggestion: null,
+    },
+  ];
+
+  const ITEM = {
+    document: { kind: "collection", slug: "pages", id: "a1" } as const,
+    field: "title",
+    title: "About",
+    collectionLabel: "Pages",
+    fieldLabel: "Title",
+    state: "outOfDate",
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.history.replaceState(null, "", "/admin/translations?locale=es");
+    branding.value = {
+      plugins: [],
+      locales: {
+        defaultLocale: "en",
+        fallback: true,
+        locales: [
+          { code: "en", label: "English", rtl: false, fallbackLocale: [] },
+          { code: "es", label: "Spanish", rtl: false, fallbackLocale: ["en"] },
+        ],
+      },
+    };
+    branding.status = { isPending: false, isUnavailable: false };
+    reader.update = "allowed";
+    reader.readsTranslations = true;
+    schemas.collection = COLLECTION;
+    schemas.single = undefined;
+    api.entryUnits.mockResolvedValue(UNITS);
+    api.singleUnits.mockResolvedValue([]);
+    api.findByID.mockImplementation(
+      (_slug: string, _id: string, read: { everyLanguage?: boolean }) =>
+        Promise.resolve(read.everyLanguage ? LIVE : WRITTEN)
+    );
+    api.update.mockResolvedValue({ item: { ...WRITTEN, _rev: "3.es:2" } });
+  });
+
+  it("shows the source beside the field, marks it out of date, and saves one field", async () => {
+    const { QueueItem } = await import("../QueueItem");
+    const onSaved = vi.fn();
+    renderWithProviders(
+      <QueueItem
+        item={ITEM}
+        target={{ code: "es", label: "Spanish", rtl: false }}
+        defaultLocale="en"
+        onSaved={onSaved}
+        onSkipped={() => {}}
+        onDirtyChange={() => {}}
+      />
+    );
+    const group = await screen.findByRole("group", { name: "Title" });
+    // The source is beside the text being written, and the mark says why the
+    // item is here.
+    await within(group).findByText("About");
+    expect(screen.getByText("Out of date")).toBeTruthy();
+
+    await userEvent.type(
+      within(group).getByRole("textbox", { name: "Title" }),
+      "Acerca"
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Save and next" })
+    );
+    await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
+    // One changed field, where it came from, and the version it was read at:
+    // not the document restated.
+    const payloads = api.update.mock.calls.map(([, , payload]) => payload);
+    expect(payloads[0]).toMatchObject({
+      title: "Acerca",
+      _rev: "3.es:1",
+      _provenance: { title: { origin: "translated", sourceLocale: "en" } },
+    });
+    expect(Object.keys(payloads[0])).not.toContain("summary");
+  });
+
+  it("offers no save to a reader who may only look, and says so", async () => {
+    reader.update = "refused";
+    const { QueueItem } = await import("../QueueItem");
+    renderWithProviders(
+      <QueueItem
+        item={ITEM}
+        target={{ code: "es", label: "Spanish", rtl: false }}
+        defaultLocale="en"
+        onSaved={() => {}}
+        onSkipped={() => {}}
+        onDirtyChange={() => {}}
+      />
+    );
+    await screen.findByRole("group", { name: "Title" });
+    expect(screen.getByText(/may only look/)).toBeTruthy();
+    expect(
+      (screen.getByRole("button", { name: "Save and next" }) as HTMLButtonElement)
+        .disabled
+    ).toBe(true);
+  });
+
+  it("keeps the item where a save was refused for its own rules", async () => {
+    const { QueueItem } = await import("../QueueItem");
+    const onSaved = vi.fn();
+    api.update.mockRejectedValue({
+      response: { status: 400, data: { errors: [{ path: "title", code: "invalid", message: "Too long." }] } },
+    });
+    renderWithProviders(
+      <QueueItem
+        item={ITEM}
+        target={{ code: "es", label: "Spanish", rtl: false }}
+        defaultLocale="en"
+        onSaved={onSaved}
+        onSkipped={() => {}}
+        onDirtyChange={() => {}}
+      />
+    );
+    const group = await screen.findByRole("group", { name: "Title" });
+    await userEvent.type(
+      within(group).getByRole("textbox", { name: "Title" }),
+      "Acerca"
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Save and next" })
+    );
+    // The save did not take, so the run does not advance.
+    await waitFor(() => expect(api.update).toHaveBeenCalledOnce());
+    expect(onSaved).not.toHaveBeenCalled();
+  });
+});

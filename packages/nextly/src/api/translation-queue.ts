@@ -60,6 +60,7 @@ import {
 } from "../domains/i18n/services/translation-worklist-service";
 import {
   TRANSLATION_QUEUE_WORK,
+  type TranslationQueueResponse,
   type TranslationQueueWork,
 } from "../domains/i18n/translation-queue-states";
 import { resolveSingleDocumentId } from "../domains/singles/services/single-document-access";
@@ -224,27 +225,13 @@ function companionFor(
 }
 
 /**
- * The queue's page. `nextCursor` travels the state back, so the request after this one
- * continues where this one ended; its absence says this page was everything. A source
- * read to its limit is left ACTIVE in the cursor whether or not more followed it, and
- * the next page settles that — so "maybe more" never has to be a third state on the
- * wire, and a confirming empty page is the way a run ends.
+ * The queue's page travels as {@link TranslationQueueResponse} from
+ * `translation-queue-states` — the wire shape the admin reads, kept beside the
+ * work vocabulary it is phrased in. A source read to its limit is left ACTIVE
+ * in the cursor whether or not more followed it, and the next page settles
+ * that — so "maybe more" never has to be a third state on the wire, and a
+ * confirming empty page is the way a run ends.
  */
-export interface TranslationQueueResponse {
-  items: QueueDocument[];
-  meta: {
-    /** Documents left across every source whose count ran, including this page's. */
-    total: number;
-    limit: number;
-    /** The cursor for the next page; absent when this page was the last. */
-    nextCursor?: string;
-    /** Sources this answer did not consult, named rather than dropped. */
-    notConsulted?: string[];
-    /** Sources that cannot answer the staleness half of the question, named separately. */
-    unanswerable?: string[];
-    unanswerableRemedy?: "migrate" | "sync";
-  };
-}
 
 /**
  * GET /api/translations/fields

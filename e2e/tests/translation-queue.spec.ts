@@ -1,0 +1,348 @@
+/**
+ * The translation queue: the Translations rail item opens it, its filters say
+ * what is missing and what is out of date, and a run works through several
+ * fields with "Save and next" — by keyboard, at any width, in both themes.
+ *
+ * Takes the place of the old worklist spec, of which there was none: the
+ * worklist page had no e2e of its own, so nothing is removed here — the page
+ * itself is what went.
+ *
+ * Runs on the playground's authors, whose Biography is kept per language, on a
+ * site of English (the default), Spanish and Arabic (written right to left);
+ * and, for the one-language case, on the same site answered as one language.
+ *
+ * @module tests/translation-queue
+ */
+import { expect, type Page, type Route } from "@playwright/test";
+
+import { uniqueTag } from "./support/accounts";
+import { gotoAdmin, type Theme } from "./support/admin";
+import { expectNoAxeViolations } from "./support/axe";
+import { createEntry, expectOk } from "./support/runtime-collection";
+import { ownSeat, test } from "./support/test";
+
+const AUTHORS = "/admin/api/collections/authors/entries";
+const QUEUE = "/admin/translations";
+const MAIN = "#nextly-main-content:visible";
+
+/** The filters the queue offers, and the worklist's tabs, which are gone. */
+const FILTERS = ["Missing", "Out of date", "All"] as const;
+const GONE_TABS = ["Needs review", "Published", "Draft", "Translated"] as const;
+
+/** An author of its own, in English, published. */
+async function createAuthor(page: Page, data: Record<string, unknown> = {}): Promise<{
+  id: string;
+  title: string;
+}> {
+  const title = `Queued author ${uniqueTag()}`;
+  const id = await createEntry(page.request, "authors", {
+    title,
+    status: "published",
+    ...data,
+  });
+  return { id, title };
+}
+
+/** Publishes an author's values in one language other than the default. */
+async function publishIn(
+  page: Page,
+  id: string,
+  language: string,
+  data: Record<string, unknown>
+): Promise<void> {
+  await expectOk(
+    await page.request.patch(`${AUTHORS}/${id}?locale=${language}`, {
+      data: { ...data, status: "published", _overwrite: true },
+    }),
+    `publishing the author in ${language}`
+  );
+}
+
+/** One language of an author as stored, with no other shown in its place. */
+async function storedIn(
+  page: Page,
+  id: string,
+  language: string
+): Promise<Record<string, unknown>> {
+  const read = await page.request.get(
+    `${AUTHORS}/${id}?locale=${language}&fallback-locale=none&status=all`
+  );
+  await expectOk(read, `reading the author in ${language}`);
+  return (await read.json()) as Record<string, unknown>;
+}
+
+/** The field button of `title`'s document, by the name the list reads it by. */
+function fieldButton(page: Page, title: string, field: string) {
+  return page.getByRole("button", { name: new RegExp(`${field} of ${title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")},`) });
+}
+
+/** The target control of the open item, where words are written. */
+function targetBox(page: Page, fieldLabel: string) {
+  return page.getByRole("textbox", { name: fieldLabel });
+}
+
+/** Opens the queue, and waits until its filters are on screen. */
+async function openQueue(page: Page, query = "?locale=es", theme: Theme = "light"): Promise<void> {
+  await gotoAdmin(page, `${QUEUE}${query}`, theme);
+  await expect(
+    page.getByText("Language", { exact: true })
+  ).toBeVisible();
+}
+
+/**
+ * Selects a field of `title`, loading more pages while the answer has not
+ * reached it: the playground's authors grow across a whole run, and a list
+ * that stops at its first page must not fail a field that sits behind it.
+ */
+async function selectField(
+  page: Page,
+  title: string,
+  field: string
+): Promise<void> {
+  for (let guard = 0; guard < 10; guard += 1) {
+    const button = fieldButton(page, title, field);
+    if ((await button.count()) > 0) {
+      await button.click();
+      return;
+    }
+    const more = page.getByRole("button", { name: "Load more" });
+    if ((await more.count()) === 0) break;
+    await more.click();
+    await page.waitForTimeout(300);
+  }
+  throw new Error(`the queue never listed ${field} of ${title}`);
+}
+
+test.describe("the translation queue", () => {
+  ownSeat(1);
+
+  test("the Translations rail item opens the queue, and the worklist is gone", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await gotoAdmin(page, "/admin/dashboard");
+    await page.getByRole("link", { name: "Translations" }).click();
+    await expect(page).toHaveURL(new RegExp(QUEUE));
+
+    // The queue's own filters, and not the worklist's five tabs: the page
+    // answers per field now, and its questions are the queue's.
+    for (const filter of FILTERS) {
+      await expect(
+        page.getByRole("button", { name: filter, exact: true })
+      ).toBeVisible();
+    }
+    for (const gone of GONE_TABS) {
+      await expect(
+        page.getByRole("button", { name: gone, exact: true })
+      ).toHaveCount(0);
+    }
+  });
+
+  test("the filters say what is missing and what is out of date", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const fresh = await createAuthor(page, { bio: "Never translated." });
+    const moved = await createAuthor(page, { bio: "Translated once." });
+    await publishIn(page, moved.id, "es", { bio: "Traducido una vez." });
+    // A second later, so the Spanish is known to be behind.
+    await page.waitForTimeout(1100);
+    await expectOk(
+      await page.request.patch(`${AUTHORS}/${moved.id}`, {
+        data: { bio: "Translated, then changed.", _overwrite: true },
+      }),
+      "moving the source"
+    );
+
+    await openQueue(page);
+    const list = page.getByRole("list", { name: "Translation work" });
+
+    // Missing: the fresh author, and not the one whose work is its age.
+    await expect(
+      fieldButton(page, fresh.title, "Biography")
+    ).toBeVisible();
+    await expect(
+      fieldButton(page, moved.title, "Biography")
+    ).toHaveCount(0);
+
+    await page.getByRole("button", { name: "Out of date", exact: true }).click();
+    await expect(
+      fieldButton(page, moved.title, "Biography")
+    ).toBeVisible();
+    await expect(
+      fieldButton(page, fresh.title, "Biography")
+    ).toHaveCount(0);
+
+    // All: both, each named for why it is here.
+    await page.getByRole("button", { name: "All", exact: true }).click();
+    await expect(list).toContainText("Missing");
+    await expect(
+      fieldButton(page, moved.title, "Biography")
+    ).toBeVisible();
+  });
+
+  test("a run through three fields in Spanish saves each and moves on", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const authors = [];
+    for (const [index, bio] of [
+      "First author of the run.",
+      "Second author of the run.",
+      "Third author of the run.",
+    ].entries()) {
+      const author = await createAuthor(page, { bio });
+      authors.push({ ...author, bio });
+    }
+
+    await openQueue(page);
+    // The three fresh biographies are the run; select the first by hand.
+    await selectField(page, authors[0].title, "Biography");
+    await expect(targetBox(page, "Biography")).toBeVisible();
+
+    const words = ["Primera", "Segunda", "Tercera"];
+    for (const [index, author] of authors.entries()) {
+      if (index > 0) {
+        // The save moved the run here by itself; the field on screen is this
+        // author's, announced.
+        await expect(
+          targetBox(page, "Biography"),
+          `the run moved to ${author.title}`
+        ).toBeFocused();
+      }
+      await targetBox(page, "Biography").fill(`${words[index]} biografía`);
+      await page.getByRole("button", { name: "Save and next" }).click();
+      // The save lands in the language alone, live at once (no drafts here).
+      const stored = await storedIn(page, author.id, "es");
+      expect(stored.bio).toBe(`${words[index]} biografía`);
+    }
+
+    // The run is done with what it loaded: the saved fields are off the list.
+    for (const author of authors) {
+      await expect(fieldButton(page, author.title, "Biography")).toHaveCount(0);
+    }
+  });
+
+  test("an Arabic field is written right to left", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const author = await createAuthor(page, { bio: "Right to left." });
+
+    await openQueue(page, "?locale=ar");
+    await selectField(page, author.title, "Biography");
+    const box = targetBox(page, "Biography");
+    await expect(box).toBeVisible();
+    await expect(box).toHaveAttribute("lang", "ar");
+    await expect(box).toHaveAttribute("dir", "rtl");
+  });
+
+  test("the run is walked by keyboard alone", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const first = await createAuthor(page, { bio: "Keyboard first." });
+    await createAuthor(page, { bio: "Keyboard second." });
+
+    await openQueue(page);
+    // Into the list's first field, then into the text.
+    const selected = fieldButton(page, first.title, "Biography");
+    await selected.focus();
+    await page.keyboard.press("Enter");
+    const box = targetBox(page, "Biography");
+    await expect(box).toBeFocused();
+    await box.fill("Escrito a teclas");
+    await page.keyboard.press("Tab");
+    await page.getByRole("button", { name: "Save and next" }).focus();
+    await page.keyboard.press("Enter");
+    // The next field's control is where the keyboard lands, announced.
+    await expect(targetBox(page, "Biography")).toBeFocused();
+    const stored = await storedIn(page, first.id, "es");
+    expect(stored.bio).toBe("Escrito a teclas");
+  });
+
+  for (const theme of ["light", "dark"] as const) {
+    test(`the queue and its item read cleanly in ${theme}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      const author = await createAuthor(page, { bio: "Read cleanly." });
+      await openQueue(page, "?locale=es", theme);
+      await expectNoAxeViolations(page);
+      await selectField(page, author.title, "Biography");
+      await expect(targetBox(page, "Biography")).toBeVisible();
+      await expectNoAxeViolations(page);
+    });
+  }
+
+  test("nothing falls off the screen at phone width", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const author = await createAuthor(page, { bio: "Phone width." });
+
+    await openQueue(page);
+    await selectField(page, author.title, "Biography");
+    await expect(targetBox(page, "Biography")).toBeVisible();
+    // The item stacks under the list, and nothing scrolls sideways.
+    const main = page.locator(MAIN);
+    const overflow = await main.evaluate(
+      node => node.scrollWidth - node.clientWidth
+    );
+    expect(overflow).toBeLessThanOrEqual(0);
+    const save = page.getByRole("button", { name: "Save and next" });
+    const box = await save.boundingBox();
+    expect(box).not.toBeNull();
+    await expect(save).toBeVisible();
+  });
+});
+
+test.describe("the queue on a site with one language", () => {
+  ownSeat(3);
+
+  /** Cut every `locales` list in a JSON answer down to its first language. */
+  function oneLanguage(value: unknown): unknown {
+    if (Array.isArray(value)) return value.map(oneLanguage);
+    if (value && typeof value === "object") {
+      const entries = Object.entries(
+        value as Record<string, unknown>
+      ).map(([key, inner]) =>
+        key === "locales" && Array.isArray(inner)
+          ? [key, inner.slice(0, 1)]
+          : [key, oneLanguage(inner)]
+      );
+      return Object.fromEntries(entries);
+    }
+    return value;
+  }
+
+  async function serveOneLanguage(route: Route): Promise<void> {
+    try {
+      const response = await route.fetch();
+      const body = (await response.json()) as unknown;
+      await route.fulfill({ response, json: oneLanguage(body) });
+    } catch {
+      // The page went away mid-request; nothing is left to answer.
+    }
+  }
+
+  test("the rail item is gone, and the queue says there is no second language", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await gotoAdmin(page, "/admin/dashboard");
+    // With the site's three languages the rail offers the queue.
+    await expect(
+      page.getByRole("link", { name: "Translations" })
+    ).toBeVisible();
+
+    // The languages arrive with the startup request and with admin-meta; both
+    // are answered from here as a one-language site would answer them.
+    await page.route("**/admin/api/startup?**", serveOneLanguage);
+    await page.route("**/admin/api/admin-meta**", serveOneLanguage);
+
+    await gotoAdmin(page, "/admin/dashboard");
+    await expect(
+      page.getByRole("link", { name: "Translations" })
+    ).toHaveCount(0);
+
+    await gotoAdmin(page, QUEUE);
+    await expect(
+      page.getByText("No languages configured")
+    ).toBeVisible();
+  });
+});
