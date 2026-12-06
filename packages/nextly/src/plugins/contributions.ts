@@ -11,6 +11,7 @@ import type {
 import type { AuthorableFieldConfig } from "../collections/fields/types/plugin-field";
 import type { JsonValue as JobJsonValue } from "../direct-api/types/jobs";
 import type { GeneratedTypes } from "../direct-api/types/shared";
+import type { PluginAuditKindDeclaration } from "../domains/audit/plugin-audit-kinds";
 import type { RegisteredEmailProvider } from "../domains/email/provider-definition";
 import type { EmailSampleRecords } from "../domains/email/sample-records";
 import type { WrittenDocument } from "../domains/email/written/document";
@@ -1204,7 +1205,13 @@ export interface PluginContributions<W extends AnyWidget = AnyWidget> {
 
 /** @experimental `contributes.audit`: the kinds a plugin writes. */
 export interface PluginAuditDeclaration {
-  kinds: Array<{ kind: string; metadataKeys?: string[] }>;
+  /**
+   * Each kind with the metadata keys it may carry and, together, the Type its
+   * rows are filed under and a label in plain words. A kind declared without
+   * them is filed under "Data and system" by its raw name; once any kind gives
+   * them, every kind must, or the app refuses to start.
+   */
+  kinds: PluginAuditKindDeclaration[];
 }
 
 /** @experimental One entry of `contributes.hookPoints`. */

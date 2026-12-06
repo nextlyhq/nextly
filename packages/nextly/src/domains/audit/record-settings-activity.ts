@@ -34,7 +34,13 @@ import type {
 } from "../../services/dashboard/activity-log-service";
 import { SYSTEM_CONTEXT } from "../../shared/types";
 
+import { keepDeclaredFacts } from "./activity-types";
 import type { ActorAttribution } from "./attribution";
+import {
+  isSettingsActivityNamespace,
+  SETTINGS_ACTIVITY_KINDS,
+  type SettingsActivityNamespace,
+} from "./settings-activity-namespaces";
 
 /**
  * The actor a trail row records, or `null` when this actor produces no entry.
@@ -100,8 +106,13 @@ export interface SettingsActivityInput {
    * Not a content collection. The column is a free string and the feed groups
    * by it, so a settings resource gets a name of the same shape rather than a
    * new mechanism — the alternative is a second trail with its own reader.
+   *
+   * One of the declared namespaces, so a writer filing under a new one does
+   * not compile until the namespace is declared with its Type, its label and
+   * its facts (`settings-activity-namespaces.ts`): an undeclared namespace
+   * would keep no facts on its rows.
    */
-  collection: string;
+  collection: SettingsActivityNamespace;
   /** The row's id. */
   entityId: string;
   /**
@@ -203,13 +214,35 @@ export async function recordSettingsActivity(
     // credential rotation as a document in it.
     subjectKind: "settings",
     entryTitle: input.entityTitle,
-    metadata: {
-      ...input.metadata,
-      ...(input.changedFields && input.changedFields.length > 0
-        ? { changedFields: [...input.changedFields] }
-        : {}),
-    },
+    metadata: settingsRowFacts(input),
   });
+}
+
+/**
+ * The metadata a settings row keeps: the facts its namespace declares
+ * (`SETTINGS_ACTIVITY_KINDS`), the changed field names among them, and
+ * nothing else. A fact the namespace does not declare is dropped and the drop
+ * reported, naming the namespace; the row is still written. A namespace that
+ * declares nothing keeps no facts.
+ */
+function settingsRowFacts(
+  input: SettingsActivityInput
+): Record<string, unknown> {
+  const facts = isSettingsActivityNamespace(input.collection)
+    ? SETTINGS_ACTIVITY_KINDS[input.collection].facts
+    : [];
+  return (
+    keepDeclaredFacts(
+      {
+        ...input.metadata,
+        ...(input.changedFields && input.changedFields.length > 0
+          ? { changedFields: [...input.changedFields] }
+          : {}),
+      },
+      facts,
+      { trail: "activity", kind: input.collection }
+    ) ?? {}
+  );
 }
 
 /**

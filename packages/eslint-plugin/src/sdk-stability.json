@@ -157,6 +157,8 @@
       "PluginAdminPlaceDeclaration",
       "PluginAuditApi",
       "PluginAuditDeclaration",
+      "PluginAuditKindDeclaration",
+      "PluginAuditKindType",
       "PluginAuthApi",
       "PluginCacheApi",
       "PluginCapabilities",

@@ -10,16 +10,58 @@
  * @module domains/audit/plugin-audit-kinds
  * @since 1.0.0
  */
+import { getNextlyLogger } from "../../observability/logger";
 import { resolutionError } from "../../plugins/resolution-error";
 import { AUDIT_KIND_LENGTH } from "../../schemas/audit/widths";
 
+import {
+  ACTIVITY_TYPES,
+  isActivityType,
+  type ActivityKindReading,
+  type ActivityType,
+} from "./activity-types";
+import { holdsControlCharacter, holdsKnownCredential } from "./attribution";
 import { CORE_DOTTED_AUDIT_KINDS } from "./core-dotted-kinds";
 
-/** What a plugin says it will write. */
-export interface PluginAuditKind {
+/** What every kind a plugin declares says: its name and the keys it may carry. */
+interface PluginAuditKindBase {
+  /** The kind's name, under the plugin's own prefix: `<slug>.<name>`. */
   kind: string;
+  /** The metadata keys its rows may carry; any other key is dropped. */
   metadataKeys?: string[];
 }
+
+/**
+ * @experimental One kind a plugin writes, as `contributes.audit.kinds` lists
+ * it: with the Type its rows are filed under and a label in plain words, or,
+ * the older way, with neither.
+ *
+ * Both or neither: a kind giving a `type` without a `label`, or the reverse,
+ * matches no member and does not compile. A plugin that gives any kind a Type
+ * must give every kind one and a label, which is checked when the app starts
+ * (for a plugin written in JavaScript too). A `label` alone does not put a
+ * plugin on that contract: in JavaScript, where nothing stops it, it is
+ * ignored with a warning. A kind declared the older way is filed under "Data
+ * and system" by its raw name.
+ */
+export type PluginAuditKindDeclaration =
+  | (PluginAuditKindBase & {
+      /**
+       * The Type its rows are filed under: `content`, `settings`, `people`
+       * (people and access), `security` (sign-ins and security), `agents`
+       * (agents and AI access) or `data` (data and system).
+       */
+      type: ActivityType;
+      /** What the kind is, in plain words, as a reader is shown it. */
+      label: string;
+    })
+  | (PluginAuditKindBase & { type?: never; label?: never });
+
+/** What a plugin says it will write. */
+export type PluginAuditKind = PluginAuditKindDeclaration;
+
+/** The longest label a kind may declare. */
+const LABEL_MAX = 80;
 
 /**
  * The longest kind the trail's own column can hold: the width the column's
@@ -63,6 +105,7 @@ export function collectPluginAuditKinds(
   pluginName: string = pluginSlug
 ): Map<string, Set<string>> {
   const kinds = new Map<string, Set<string>>();
+  const declaresTypes = pluginUsesAuditTypes(declared);
   for (const entry of declared) {
     // A kind core writes itself is never a plugin's, whatever its prefix, so
     // no plugin row can read as one of core's.
@@ -121,7 +164,141 @@ export function collectPluginAuditKinds(
         { plugin: pluginName, auditKind: entry.kind }
       );
     }
+    // A plugin that gives any kind a Type gives every kind one: checked
+    // after the name, so a refusal names a kind that is otherwise valid.
+    if (declaresTypes) assertTypeAndLabel(entry, pluginName);
     kinds.set(entry.kind, new Set(entry.metadataKeys ?? []));
   }
   return kinds;
+}
+
+/**
+ * Whether a plugin is on the newer contract: some kind of it gives a Type.
+ * Only a Type opts in. A `label` alone, which a JavaScript plugin may carry
+ * from before the field meant anything, leaves the plugin on the older
+ * contract, so a stray property cannot stop an app from starting.
+ */
+export function pluginUsesAuditTypes(
+  declared: readonly PluginAuditKind[]
+): boolean {
+  return declared.some(
+    entry => (entry as { type?: unknown }).type !== undefined
+  );
+}
+
+/**
+ * Say, once per resolution, that a plugin on the older contract carries a
+ * `label` on some kinds and gives no Type, so the labels are ignored: its
+ * kinds are filed under "Data and system" by their raw names. Names the
+ * plugin and the kinds, never the labels.
+ */
+export function reportIgnoredAuditLabels(
+  pluginName: string,
+  declared: readonly PluginAuditKind[]
+): void {
+  if (pluginUsesAuditTypes(declared)) return;
+  const labelled = declared
+    .filter(entry => (entry as { label?: unknown }).label !== undefined)
+    .map(entry => entry.kind);
+  if (labelled.length === 0) return;
+  getNextlyLogger().warn({
+    kind: "plugin-audit-label-ignored",
+    plugin: pluginName,
+    auditKinds: labelled,
+    reason: "a label is read only beside a type",
+  });
+}
+
+/**
+ * Refuse a kind of a plugin on the newer contract that has no usable Type or
+ * label. Refused rather than filed under a default: the plugin said where its
+ * kinds belong, so a kind it left out is a mistake in the declaration, and
+ * only here is it observable before the kind's rows land somewhere the author
+ * did not mean. Read as unknown, since a plugin in JavaScript has no types.
+ */
+function assertTypeAndLabel(entry: PluginAuditKind, pluginName: string): void {
+  const { type, label } = entry as { type?: unknown; label?: unknown };
+  const at = { plugin: pluginName, auditKind: entry.kind };
+  const types = ACTIVITY_TYPES.join(", ");
+  if (type === undefined) {
+    throw resolutionError(
+      "plugin-audit-kind-type-missing",
+      `Plugin "${pluginName}" gives its audit kinds a Type, but ${JSON.stringify(entry.kind)} has none; give every kind a \`type\` (one of ${types}) and a \`label\`.`,
+      at
+    );
+  }
+  if (!isActivityType(type)) {
+    throw resolutionError(
+      "plugin-audit-kind-type-unknown",
+      `Plugin "${pluginName}" declares the audit kind ${JSON.stringify(entry.kind)} with the Type ${JSON.stringify(type)}; a Type is one of ${types}.`,
+      at
+    );
+  }
+  if (label === undefined) {
+    throw resolutionError(
+      "plugin-audit-kind-label-missing",
+      `Plugin "${pluginName}" gives its audit kinds a Type, but ${JSON.stringify(entry.kind)} has no \`label\`; give every kind a label in plain words.`,
+      at
+    );
+  }
+  if (!isUsableLabel(label)) {
+    throw resolutionError(
+      "plugin-audit-kind-label-invalid",
+      `Plugin "${pluginName}" declares the audit kind ${JSON.stringify(entry.kind)} with a label that cannot be shown; a label is 1 to ${LABEL_MAX} characters of plain text.`,
+      at
+    );
+  }
+}
+
+/**
+ * Whether a label can be shown to a reader as it stands: text, not blank, no
+ * longer than {@link LABEL_MAX}, with no control character (which renders as
+ * a forged line in a log or a list) and no credential.
+ */
+function isUsableLabel(label: unknown): label is string {
+  if (typeof label !== "string") return false;
+  const trimmed = label.trim();
+  return (
+    trimmed !== "" &&
+    trimmed.length <= LABEL_MAX &&
+    !holdsControlCharacter(trimmed) &&
+    !holdsKnownCredential(trimmed)
+  );
+}
+
+/**
+ * The Type and label of each kind a plugin declares with them, after the
+ * declaration has been checked by {@link collectPluginAuditKinds}. A kind
+ * declared the older way is absent, and is read as undeclared.
+ */
+export function pluginAuditKindReadings(
+  declared: readonly PluginAuditKind[]
+): Map<string, ActivityKindReading> {
+  const readings = new Map<string, ActivityKindReading>();
+  for (const entry of declared) {
+    if (entry.type === undefined || entry.label === undefined) continue;
+    readings.set(entry.kind, { type: entry.type, label: entry.label.trim() });
+  }
+  return readings;
+}
+
+/** The plugins' declared kinds, as the running app resolved them. */
+let publishedReadings: ReadonlyMap<string, ActivityKindReading> = new Map();
+
+/**
+ * Publish the declared kinds of the plugins the app resolved, replacing what
+ * an earlier resolution published, so a plugin removed by a reload leaves its
+ * kinds undeclared again rather than filed where it last said.
+ */
+export function publishPluginAuditKindReadings(
+  readings: ReadonlyMap<string, ActivityKindReading>
+): void {
+  publishedReadings = new Map(readings);
+}
+
+/** What a running plugin declared about `kind`, or `undefined`. */
+export function publishedPluginAuditKindReading(
+  kind: string
+): ActivityKindReading | undefined {
+  return publishedReadings.get(kind);
 }
