@@ -1069,7 +1069,8 @@ export class JobsRepository {
   async cancelNotRunning(input: {
     id: string;
     from: "pending" | "failed";
-    personActions: string;
+    /** The history to write: the read one, for a cancel already requested. */
+    personActions: string | null;
     /** The person actions as read: the write lands only while they are. */
     readPersonActions: string | null;
     now: Date;

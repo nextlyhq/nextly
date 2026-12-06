@@ -37,7 +37,14 @@ import type { NoticesService } from "../../notices/notices-service";
 import { setActive } from "../../releases/__tests__/helpers/live-author";
 import { nextly as directApi } from "../../../direct-api/nextly";
 import { erasePersonFromJobActions } from "../erase-person-from-job-actions";
-import { JOB_FAILED_NOTICE, jobFailureAlerts } from "../job-failed-notice";
+import {
+  JOB_FAILED_NOTICE,
+  failedWorkSubject,
+  jobFailureAlerts,
+  jobFailureOccurrence,
+  jobOfOccurrence,
+  type JobFailureAlerts,
+} from "../job-failed-notice";
 import { readPersonActions } from "../job-person-action-record";
 import {
   installedJobPersonActionDeps,
@@ -82,6 +89,8 @@ function kind(maxAttempts = 1) {
     ran: string[];
     gate?: Promise<void>;
     started?: () => void;
+    /** The error it fails with, when not the default one. */
+    error?: string;
   } = { fail: true, ran: [] };
   registry().register(
     defineJob({
@@ -90,7 +99,9 @@ function kind(maxAttempts = 1) {
         control.ran.push(context.jobId);
         control.started?.();
         if (control.gate) await control.gate;
-        if (control.fail) throw new Error("the provider refused it");
+        if (control.fail) {
+          throw new Error(control.error ?? "the provider refused it");
+        }
       },
       retry: { maxAttempts },
     })
@@ -180,30 +191,44 @@ async function post(
 
 /** Who holds an open failure alert about this job. */
 async function openAlertsFor(t: TestNextly, jobId: string): Promise<number> {
-  const rows = await t.adapter.select<{ resolvedAt: unknown }>(NOTICES_TABLE, {
-    columns: ["resolvedAt"],
+  return (await failureItemsOf(t, jobId)).filter(item => item.open).length;
+}
+
+/**
+ * Every failure alert item about this job, open or fixed: one per person per
+ * failure, each failure named by the job and when it failed.
+ */
+async function failureItemsOf(
+  t: TestNextly,
+  jobId: string
+): Promise<{ occurrence: string; open: boolean; error: unknown }[]> {
+  const rows = await t.adapter.select<{
+    occurrence: unknown;
+    resolvedAt: unknown;
+    data: unknown;
+  }>(NOTICES_TABLE, {
+    columns: ["occurrence", "resolvedAt", "data"],
     where: {
-      and: [
-        { column: "kind", op: "=", value: JOB_FAILED_NOTICE.key },
-        { column: "occurrence", op: "=", value: jobId },
-      ],
+      and: [{ column: "kind", op: "=", value: JOB_FAILED_NOTICE.key }],
     },
   });
-  return rows.filter(row => row.resolvedAt === null).length;
+  return rows
+    .map(row => ({
+      occurrence: String(row.occurrence),
+      open: row.resolvedAt === null,
+      // The snapshot: JSON text on SQLite, a value elsewhere.
+      error: (
+        (typeof row.data === "string" ? JSON.parse(row.data) : row.data) as {
+          error?: unknown;
+        }
+      ).error,
+    }))
+    .filter(item => jobOfOccurrence(item.occurrence) === jobId);
 }
 
 /** Every failure alert item about this job, open or fixed. */
 async function alertsFor(t: TestNextly, jobId: string): Promise<number> {
-  const rows = await t.adapter.select<{ id: unknown }>(NOTICES_TABLE, {
-    columns: ["id"],
-    where: {
-      and: [
-        { column: "kind", op: "=", value: JOB_FAILED_NOTICE.key },
-        { column: "occurrence", op: "=", value: jobId },
-      ],
-    },
-  });
-  return rows.length;
+  return (await failureItemsOf(t, jobId)).length;
 }
 
 /** A read of the person's Inbox, which settles open alerts as every read does. */
@@ -588,7 +613,7 @@ describe.each(getConfiguredTestDialects())(
         expect(await openAlertsFor(t, id)).toBe(0);
       });
 
-      it("stays one open item when a retried job fails for good again", async () => {
+      it("adds a new open item beside the first when a retried job fails for good again", async () => {
         const t = await boot(dialect);
         const { operator } = await people(t);
         const { slug } = kind();
@@ -597,9 +622,10 @@ describe.each(getConfiguredTestDialects())(
         await t.nextly.jobs.retry({ id, ...as(operator) });
         await run(t, id);
         expect((await stored(t, id)).state).toBe("failed");
-        // One person (the operator; there is no super admin here), one item.
-        expect(await alertsFor(t, id)).toBe(1);
-        expect(await openAlertsFor(t, id)).toBe(1);
+        // One person (the operator; there is no super admin here), an item
+        // per failure: the job is still failed, so both stay open.
+        expect(await alertsFor(t, id)).toBe(2);
+        expect(await openAlertsFor(t, id)).toBe(2);
       });
 
       it("closes when the failed job is cancelled", async () => {
@@ -710,9 +736,9 @@ describe.each(getConfiguredTestDialects())(
 
         await pass(t, storeOf(t), {
           ...real,
-          failed: async (job, lastError) => {
+          failed: async (job, lastError, failedAt) => {
             await t.nextly.jobs.cancel({ id, ...as(operator) });
-            await real.failed(job, lastError);
+            await real.failed(job, lastError, failedAt);
           },
         });
 
@@ -1125,7 +1151,7 @@ describe.each(getConfiguredTestDialects())(
         });
       });
 
-      it("opens a fixed alert again when a retried job fails for good with the same error", async () => {
+      it("raises a new open item when a retried job fails for good after its alert was fixed", async () => {
         const t = await boot(dialect);
         const { operator } = await people(t);
         const key = `order-${seq}`;
@@ -1143,6 +1169,222 @@ describe.each(getConfiguredTestDialects())(
 
         expect((await stored(t, first)).state).toBe("failed");
         expect(await openAlertsFor(t, first)).toBe(1);
+        // The fixed one stays fixed: the new failure is a new item.
+        expect(await alertsFor(t, first)).toBe(2);
+      });
+    });
+
+    describe("review round 4", () => {
+      it("leaves a retried job's new failure open when a success that saw its earlier failure reports late", async () => {
+        const t = await boot(dialect);
+        const { operator } = await people(t);
+        const key = `order-${seq}`;
+        const { slug, control } = kind();
+        const a = await queue(t, slug, { dedupeKey: key });
+        // A's first failure, at a time of its own.
+        const firstAt = new Date(Date.now() + 3_600_000);
+        await pass(t, storeOf(t), undefined, () => firstAt);
+        const first = jobFailureOccurrence(a, firstAt);
+        expect(await failureItemsOf(t, a)).toMatchObject([
+          { occurrence: first, open: true },
+        ]);
+
+        // B, the same work, succeeds. Its finish lands and frees the key;
+        // before B tells the alert, A is retried and fails for good again.
+        control.fail = false;
+        const b = await queue(t, slug, { dedupeKey: key });
+        const repo = new JobsRepository(t.adapter);
+        const store = storeOf(t, {
+          finalizeOutcome: async input => {
+            const recorded = await repo.finalizeOutcome(input);
+            if (input.id === b) {
+              control.fail = true;
+              await t.nextly.jobs.retry({ id: a, ...as(operator) });
+              await run(t, a);
+            }
+            return recorded;
+          },
+        });
+        await pass(t, store);
+
+        expect((await stored(t, b)).state).toBe("done");
+        expect((await stored(t, a)).state).toBe("failed");
+        const items = await failureItemsOf(t, a);
+        // A's new failure stays open; only the one B saw is fixed.
+        expect(items.filter(item => item.open)).toHaveLength(1);
+        expect(items.find(item => item.occurrence === first)?.open).toBe(false);
+      });
+
+      it("keeps a newer failure untouched when an older failure is reported late, and a success closes both", async () => {
+        const t = await boot(dialect);
+        const { operator } = await people(t);
+        const { slug, control } = kind();
+        const id = await queue(t, slug);
+        const firstAt = new Date(Date.now() + 3_600_000);
+        const secondAt = new Date(Date.now() + 7_200_000);
+        const alerts = jobFailureAlerts(undefined);
+        let late: (() => Promise<void>) | undefined;
+        // The first failure's report, held back until after the second's.
+        const holding: JobFailureAlerts = {
+          ...alerts,
+          failed: async (job, lastError, failedAt) => {
+            late = () => alerts.failed(job, lastError, failedAt);
+          },
+        };
+        control.error = "the first error";
+        await pass(t, storeOf(t), holding, () => firstAt);
+        await t.nextly.jobs.retry({ id, ...as(operator) });
+        control.error = "the second error";
+        await pass(t, storeOf(t), alerts, () => secondAt);
+        expect(late).toBeDefined();
+        await late?.();
+
+        const items = await failureItemsOf(t, id);
+        expect(items).toHaveLength(2);
+        expect(
+          items.find(
+            item => item.occurrence === jobFailureOccurrence(id, secondAt)
+          )
+        ).toMatchObject({ open: true, error: "the second error" });
+        expect(
+          items.find(
+            item => item.occurrence === jobFailureOccurrence(id, firstAt)
+          )
+        ).toMatchObject({ open: true, error: "the first error" });
+
+        await t.nextly.jobs.retry({ id, ...as(operator) });
+        control.fail = false;
+        await run(t, id);
+        expect(await alertsFor(t, id)).toBe(2);
+        expect(await openAlertsFor(t, id)).toBe(0);
+      });
+
+      it("closes an item named by the job alone, from before the time was in the name", async () => {
+        const t = await boot(dialect);
+        const { operator } = await people(t);
+        const { slug, control } = kind();
+        const id = await queue(t, slug);
+        // Failed with no alert recorded; then one in the earlier shape.
+        await pass(t, storeOf(t), {
+          ...jobFailureAlerts(undefined),
+          failed: async () => {},
+        });
+        await container
+          .get<NoticesService>("noticesService")
+          .recordForAudience({
+            kind: JOB_FAILED_NOTICE,
+            subjectId: failedWorkSubject({ id, slug, dedupeKey: null }),
+            occurrence: id,
+            data: { slug, error: "the provider refused it" },
+            actor: null,
+          });
+        expect(await failureItemsOf(t, id)).toMatchObject([
+          { occurrence: id, open: true },
+        ]);
+
+        await t.nextly.jobs.retry({ id, ...as(operator) });
+        control.fail = false;
+        await run(t, id);
+        expect(await openAlertsFor(t, id)).toBe(0);
+      });
+
+      it("ends a marked job whose lease ran out as cancelled on a second Cancel, recording no second entry", async () => {
+        const t = await boot(dialect);
+        const { operator } = await people(t);
+        const { slug } = kind(3);
+        const id = await queue(t, slug);
+        const repo = new JobsRepository(t.adapter);
+        await repo.claim(id, "runner-x", new Date(), 30_000);
+        const first = await t.nextly.jobs.cancel({ id, ...as(operator) });
+        expect(first.message).toContain("Cancel requested");
+        // A repeat while the lease is live changes nothing.
+        const repeat = await t.nextly.jobs.cancel({ id, ...as(operator) });
+        expect(repeat.message).toBe(
+          "Cancel is already requested for this job."
+        );
+        expect(
+          readPersonActions((await stored(t, id)).personActions)
+        ).toHaveLength(1);
+
+        // The runner stopped without recording anything; its lease ran out.
+        const later = new Date(Date.now() + 60_000);
+        const settled = await cancelJob(
+          { ...installedJobPersonActionDeps(), now: () => later },
+          { id, caller: null, actor: { type: "user", id: operator } }
+        );
+        expect(settled.message).toContain("Job cancelled");
+        const job = await stored(t, id);
+        expect(job.state).toBe("cancelled");
+        expect(readPersonActions(job.personActions)).toHaveLength(1);
+
+        // The control: a first Cancel of an unmarked job whose lease ran out
+        // is recorded.
+        const other = await queue(t, slug);
+        await repo.claim(other, "runner-y", new Date(), 30_000);
+        await cancelJob(
+          { ...installedJobPersonActionDeps(), now: () => later },
+          { id: other, caller: null, actor: { type: "user", id: operator } }
+        );
+        const otherJob = await stored(t, other);
+        expect(otherJob.state).toBe("cancelled");
+        expect(readPersonActions(otherJob.personActions)).toHaveLength(1);
+      });
+
+      it("cancels at once when the lease runs out while who acted is read", async () => {
+        const t = await boot(dialect);
+        const { operator } = await people(t);
+        const { slug } = kind(3);
+        const id = await queue(t, slug);
+        const claimed = await new JobsRepository(t.adapter).claim(
+          id,
+          "runner-x",
+          new Date(),
+          30_000
+        );
+        const leaseEnds = claimed?.lockedUntil;
+        if (leaseEnds == null) throw new Error("the job was not claimed");
+        let clock = new Date();
+        const deps = installedJobPersonActionDeps();
+        // The action's read of who acted is slow: the lease runs out during it.
+        const slowWhoActed = <T extends object>(tx: T): T =>
+          new Proxy(tx, {
+            get(target, prop, receiver) {
+              const value: unknown = Reflect.get(target, prop, receiver);
+              if (prop !== "select" || typeof value !== "function") {
+                return typeof value === "function" ? value.bind(target) : value;
+              }
+              return async (table: string, ...rest: unknown[]) => {
+                if (table === "users") {
+                  clock = new Date(leaseEnds.getTime() + 1_000);
+                }
+                return (value as (...a: unknown[]) => unknown).call(
+                  target,
+                  table,
+                  ...rest
+                );
+              };
+            },
+          });
+        const db = new Proxy(deps.db, {
+          get(target, prop, receiver) {
+            if (prop === "transaction") {
+              return (fn: (tx: unknown) => Promise<unknown>) =>
+                target.transaction(
+                  tx => fn(slowWhoActed(tx as object)) as never
+                );
+            }
+            const value: unknown = Reflect.get(target, prop, receiver);
+            return typeof value === "function" ? value.bind(target) : value;
+          },
+        });
+
+        const { message, job } = await cancelJob(
+          { ...deps, db, now: () => clock },
+          { id, caller: null, actor: { type: "user", id: operator } }
+        );
+        expect(message).toContain("Job cancelled");
+        expect(job.state).toBe("cancelled");
+        expect(readPersonActions(job.personActions)).toHaveLength(1);
       });
     });
 

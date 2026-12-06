@@ -43,7 +43,9 @@
  * not claim it; never both. A request repeated after it took effect (a second
  * Retry of a job already queued again by one, a second Cancel of a cancelled
  * job or of a running one already marked) changes nothing and answers as the
- * first did.
+ * first did. A second Cancel of a marked job whose attempt stopped without
+ * recording anything, its lease run out, ends the job as `cancelled` without
+ * a second entry: the first Cancel is the one recorded.
  *
  * Who acted and when is kept on the job as a short list, for the jobs screen
  * to show on its row. It is display data, not an activity record.
@@ -192,8 +194,8 @@ function changedTooOften(id: string): NextlyError {
 }
 
 /**
- * A person's name, else their email; `null` for a person with neither; and
- * `undefined` for no such person. Read with a share lock inside the action's
+ * A person's stored id with their name, else their email (`null` for
+ * neither); `undefined` for no such person. Read with a share lock inside the action's
  * transaction, so the person's deletion, which locks their row, either ends
  * before (they are gone here) or waits until the action is written (and its
  * erasure then finds it).
@@ -201,16 +203,29 @@ function changedTooOften(id: string): NextlyError {
 async function personName(
   db: JobsDatabase,
   id: string
-): Promise<string | null | undefined> {
-  const [user] = await db.select<{ name: unknown; email: unknown }>("users", {
-    columns: ["name", "email"],
+): Promise<{ id: string; name: string | null } | undefined> {
+  const [user] = await db.select<{
+    id: unknown;
+    name: unknown;
+    email: unknown;
+  }>("users", {
+    columns: ["id", "name", "email"],
     where: { and: [{ column: "id", op: "=", value: id }] },
     limit: 1,
     forShare: true,
   });
   if (user === undefined) return undefined;
-  if (typeof user.name === "string" && user.name.length > 0) return user.name;
-  return typeof user.email === "string" ? user.email : null;
+  // The id as the account stores it, not as the caller spelled it: MySQL
+  // finds the account whatever the letter case, and the person's deletion
+  // erases the entries naming the stored id.
+  const stored = String(user.id);
+  if (typeof user.name === "string" && user.name.length > 0) {
+    return { id: stored, name: user.name };
+  }
+  return {
+    id: stored,
+    name: typeof user.email === "string" ? user.email : null,
+  };
 }
 
 /** An API key's label, or `null` for no such key. */
@@ -235,10 +250,10 @@ async function whoActed(
   actor: RequestActor | undefined
 ): Promise<JobPersonAction["by"]> {
   if (actor?.type === "user" && actor.id !== undefined) {
-    const name = await personName(db, actor.id);
-    return name === undefined
+    const person = await personName(db, actor.id);
+    return person === undefined
       ? { type: "user", id: null, name: null, erased: true }
-      : { type: "user", id: actor.id, name };
+      : { type: "user", id: person.id, name: person.name };
   }
   if (actor?.type === "apiKey") {
     const id = actor.id ?? null;
@@ -466,7 +481,10 @@ async function requestCancelOf(
       runnerId,
       personActions: withPersonAction(job.personActions, "cancel", by, at),
       readPersonActions: job.personActions,
-      now: at,
+      // The lease is judged at the write, not when the job was read: a lease
+      // that ran out while who acted was read is no attempt to ask. The write
+      // then matches nothing, and the job, read again, is cancelled at once.
+      now: (deps.now ?? (() => new Date()))(),
     })
   );
   return marked
@@ -498,11 +516,17 @@ export function cancelJob(
       return requestCancelOf(deps, call, job, repository, at);
     }
     const from = job.state === "failed" ? "failed" : "pending";
+    // A cancel already requested of an attempt whose lease has since run out
+    // is settled here, not recorded twice: its entry is already in the
+    // history, which the write keeps as read.
+    const requested = job.cancelRequestedAt !== null;
     const cancelled = await inActionTransaction(deps, call, (inTx, by) =>
       inTx.cancelNotRunning({
         id: job.id,
         from,
-        personActions: withPersonAction(job.personActions, "cancel", by, at),
+        personActions: requested
+          ? job.personActions
+          : withPersonAction(job.personActions, "cancel", by, at),
         readPersonActions: job.personActions,
         now: at,
       })

@@ -20,6 +20,10 @@ import {
   readPersonActions,
   type JobPersonAction,
 } from "../../jobs/job-person-action-record";
+import {
+  cancelJob,
+  installedJobPersonActionDeps,
+} from "../../jobs/job-person-actions";
 import { JobsRepository } from "../../jobs/jobs-repository";
 import { UserMutationService } from "../services/user-mutation-service";
 
@@ -161,6 +165,41 @@ describe.each(getConfiguredTestDialects())(
             by: { type: "user", id: null, name: null, erased: true },
           },
         ]);
+      }
+    );
+
+    // The same collation lets a caller name the person by another letter case
+    // of their id; the action records the id as stored, so the erasure finds it.
+    it.runIf(dialect === "mysql")(
+      "erases a Cancel recorded for a person named by another letter case of their id",
+      async () => {
+        const gone = await person("cased-actor@test.local", "Ed Cased");
+        // The control: the id has letters, so its upper case is another spelling.
+        expect(gone.toUpperCase()).not.toBe(gone);
+        const { id: job } = await new JobsRepository(handle.adapter).enqueue({
+          slug: "test:erasure",
+          input: null,
+          runAt: null,
+          runAsUserId: null,
+          dedupeKey: null,
+          now: new Date(AT),
+        });
+
+        await cancelJob(installedJobPersonActionDeps(), {
+          id: job,
+          caller: null,
+          actor: { type: "user", id: gone.toUpperCase() },
+        });
+        expect((await actionsOf(job))[0]?.by).toEqual(by(gone, "Ed Cased"));
+
+        await users.deleteUser(gone);
+
+        expect((await actionsOf(job))[0]?.by).toEqual({
+          type: "user",
+          id: null,
+          name: null,
+          erased: true,
+        });
       }
     );
 

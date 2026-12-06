@@ -188,17 +188,22 @@ function fakeNotices(over: Record<string, unknown> = {}) {
   return service;
 }
 
+/** When the failures these tests record were written. */
+const FAILED_AT = new Date("2026-01-01T00:00:00.000Z");
+
 describe("what the runner's calls record", () => {
   it("records a failed job for its kind's audience, by its work and its job", async () => {
     const service = fakeNotices();
     await jobFailureAlerts(undefined).failed(
       { id: "j7", slug: "email:send", dedupeKey: null },
-      "SMTP refused\n  at send"
+      "SMTP refused\n  at send",
+      FAILED_AT
     );
     expect(service.recordForAudience).toHaveBeenCalledWith({
       kind: JOB_FAILED_NOTICE,
       subjectId: "job:j7",
-      occurrence: "j7",
+      // This failure, by the job and when it was written.
+      occurrence: `j7@${FAILED_AT.toISOString()}`,
       data: { slug: "email:send", error: "SMTP refused" },
       actor: null,
     });
@@ -306,7 +311,9 @@ describe("what the runner's calls record", () => {
   it("records nothing, and does not throw, on an install without notices", async () => {
     const alerts = jobFailureAlerts(undefined);
     const job = { id: "j1", slug: "email:send", dedupeKey: "k" };
-    await expect(alerts.failed(job, "boom")).resolves.toBeUndefined();
+    await expect(
+      alerts.failed(job, "boom", FAILED_AT)
+    ).resolves.toBeUndefined();
     await expect(
       alerts.finished(job, [{ subjectId: "work:k", occurrence: "j0" }])
     ).resolves.toBeUndefined();
@@ -324,7 +331,9 @@ describe("what the runner's calls record", () => {
     const warn = vi.fn();
     const alerts = jobFailureAlerts({ warn });
     const job = { id: "j1", slug: "email:send", dedupeKey: "k" };
-    await expect(alerts.failed(job, "boom")).resolves.toBeUndefined();
+    await expect(
+      alerts.failed(job, "boom", FAILED_AT)
+    ).resolves.toBeUndefined();
     await expect(
       alerts.finished(job, [{ subjectId: "work:k", occurrence: "j0" }])
     ).resolves.toBeUndefined();
@@ -341,7 +350,9 @@ describe("a notices service the container cannot build", () => {
     const warn = vi.fn();
     const alerts = jobFailureAlerts({ warn });
     const job = { id: "j1", slug: "email:send", dedupeKey: "k" };
-    await expect(alerts.failed(job, "boom")).resolves.toBeUndefined();
+    await expect(
+      alerts.failed(job, "boom", FAILED_AT)
+    ).resolves.toBeUndefined();
     await expect(
       alerts.finished(job, [{ subjectId: "work:k", occurrence: "j0" }])
     ).resolves.toBeUndefined();

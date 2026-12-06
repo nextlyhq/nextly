@@ -388,7 +388,9 @@ async function reportOutcome(
   earlier: readonly FailedJobItem[]
 ): Promise<void> {
   if (recorded === "failed") {
-    await alerts.failed(job, attempt.lastError ?? "");
+    // When the failure was written: the time finalize stamped on the row,
+    // which names this failure's item.
+    await alerts.failed(job, attempt.lastError ?? "", attempt.now);
   } else if (recorded === "done") {
     await alerts.finished(job, earlier);
   } else if (recorded === "cancelled") {
