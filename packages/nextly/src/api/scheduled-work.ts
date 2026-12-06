@@ -47,14 +47,14 @@ import { requireRouteAuthentication } from "./route-auth";
 import { withErrorHandler } from "./with-error-handler";
 
 /** A document, as a release member names it. */
-export interface ScheduledWorkDocument {
+interface ScheduledWorkDocument {
   scopeKind: "collection" | "single";
   scopeSlug: string;
   entryId: string;
 }
 
 /** The answer, by who asked. */
-export type ScheduledWorkAnswer =
+type ScheduledWorkAnswer =
   | ({ access: "manage" } & ScheduledWorkHealth)
   | { access: "releases"; level: ScheduledWorkHealth["level"] }
   | {

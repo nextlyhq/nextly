@@ -28,9 +28,7 @@ export const SCHEDULED_WORK_DOCS =
   "https://nextlyhq.com/docs/jobs#when-scheduled-work-stops";
 
 /** The rule's answer as plain JSON: its instant as ISO text. */
-export function scheduledWorkHealth(
-  state: ScheduledWorkState
-): ScheduledWorkHealth {
+function scheduledWorkHealth(state: ScheduledWorkState): ScheduledWorkHealth {
   return {
     level: state.level,
     lastPassStartedAt: state.lastPassStartedAt?.toISOString() ?? null,
