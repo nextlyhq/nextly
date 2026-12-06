@@ -12,6 +12,8 @@ import type {
   ReviewWaitingFor,
 } from "@admin/types/workflows";
 
+import { leadingReviewStep } from "../EntryForm/document-actions";
+
 /**
  * The parts the editor's header acts for, moved together by one step: the
  * language being edited while it waits in a stage, with the shared part where
@@ -84,4 +86,34 @@ export function storedStampOf(
     entry?.status ?? null,
     entry?._isWorkingDraft ?? null,
   ]);
+}
+
+/**
+ * Who can move a part on from its stage, as a sentence, from whom it waits for: the people who
+ * may take its stage's leading step (`part-waits-for` on the server names them), with what that
+ * step does. "Sam Okafor can approve it.", "Anyone in Editors or Publishers can approve it." Null
+ * where it waits for no one.
+ */
+export function whoCanMoveOn(
+  part: Pick<PartReview, "waitingFor" | "steps">
+): string | null {
+  const who =
+    part.waitingFor?.kind === "user"
+      ? (part.waitingFor.name ?? "The assignee")
+      : part.waitingFor?.kind === "roles"
+        ? waitingForWords(part.waitingFor)
+        : null;
+  if (who === null) return null;
+  const step = leadingReviewStep(part.steps);
+  const act =
+    step === undefined
+      ? "move it on"
+      : step.kind === "approve"
+        ? "approve it"
+        : step.kind === "submit"
+          ? "submit it for review"
+          : `take “${step.label}”`;
+  return part.waitingFor?.kind === "user"
+    ? `${who} can ${act}.`
+    : `Anyone in ${who} can ${act}.`;
 }

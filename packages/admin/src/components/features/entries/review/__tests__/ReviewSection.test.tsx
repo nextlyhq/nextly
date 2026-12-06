@@ -7,7 +7,15 @@
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { render, screen, waitFor, within } from "@admin/__tests__/utils";
+import {
+  act,
+  createTestQueryClient,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@admin/__tests__/utils";
+import { reviewKeys } from "@admin/hooks/queries/useReviewState";
 import type { PartReview } from "@admin/types/workflows";
 
 import { ReviewSection } from "../ReviewSection";
@@ -664,3 +672,57 @@ function announced(): string[] {
     document.querySelectorAll('[role="status"][aria-live="polite"]')
   ).map(region => region.textContent?.trim() ?? "");
 }
+
+describe("the section's steps while the review state is read again", () => {
+  it("are busy and send nothing until the read lands, then send what it read", async () => {
+    stepSpy.mockResolvedValue({ message: "Step taken.", item: {} });
+    const approve = (mayTake: boolean) => ({
+      name: "approve",
+      label: "Approve",
+      kind: "approve" as const,
+      to: "approved",
+      mayTake,
+      primary: true,
+      commentRequired: false,
+    });
+    // The German part's Approve is the section's own: the shared fields wait
+    // too and this person may not approve them, so the header offers none.
+    const read = (revision: number, version: string) =>
+      answer(
+        part({ part: "de", steps: [approve(true)], revision, version }),
+        part({ part: null, steps: [approve(false)] })
+      );
+    fetchSpy.mockResolvedValueOnce(read(4, "v4"));
+    const queryClient = createTestQueryClient();
+    render(<ReviewSection document={post} locale="de" />, { queryClient });
+    const section = await screen.findByRole("region", { name: "Review" });
+    const own = section.querySelector('[data-review-part="de"]') as HTMLElement;
+    const button = within(own).getByRole("button", { name: "Approve" });
+
+    let land: (value: unknown) => void = () => undefined;
+    fetchSpy.mockReturnValueOnce(
+      new Promise(resolve => {
+        land = resolve;
+      })
+    );
+    act(() => {
+      void queryClient.invalidateQueries({ queryKey: reviewKeys.all() });
+    });
+    await waitFor(() => expect(button).toHaveAttribute("aria-busy", "true"));
+    expect(button).toBeEnabled();
+    await userEvent.click(button);
+    expect(stepSpy).not.toHaveBeenCalled();
+
+    act(() => land(read(5, "v5")));
+    await waitFor(() => expect(button).not.toHaveAttribute("aria-busy"));
+    await userEvent.click(within(own).getByRole("button", { name: "Approve" }));
+    await waitFor(() =>
+      expect(stepSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          parts: ["de"],
+          seen: [{ part: "de", revision: 5, version: "v5" }],
+        })
+      )
+    );
+  });
+});

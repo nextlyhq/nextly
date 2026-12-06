@@ -30,6 +30,7 @@ import { useReviewState } from "@admin/hooks/queries/useReviewState";
 import { useAdminDateFormatter } from "@admin/hooks/useAdminDateFormatter";
 import { useHasPermission } from "@admin/hooks/useHasPermission";
 import { useLocalization } from "@admin/hooks/useLocalization";
+import { cn } from "@admin/lib/utils";
 import type { ReleaseDocumentRef } from "@admin/types/releases";
 import type { PartReview, ReviewStep } from "@admin/types/workflows";
 
@@ -37,6 +38,7 @@ import { leadingReviewStep } from "../EntryForm/document-actions";
 import { PanelSection } from "../EntryForm/panels/PanelSection";
 
 import { AssignPicker } from "./AssignPicker";
+import { REREADING_LOOK, rereadingAttributes } from "./rereading-busy";
 import {
   partsOnScreen,
   takeableOnEvery,
@@ -256,14 +258,17 @@ function PartSteps({
           type="button"
           size="sm"
           variant={step.primary ? "default" : "outline"}
-          className="h-7 px-2 text-xs"
+          className={cn("h-7 px-2 text-xs", taker.rereading && REREADING_LOOK)}
           disabled={
             taker.pending ||
             hold !== undefined ||
             part.version === null ||
             (approvalHeld !== undefined && approves(step))
           }
-          onClick={() => take(step)}
+          // Busy, not disabled, while the review is read again: focus stays
+          // on the step, which is sent once the read lands.
+          {...rereadingAttributes(taker.rereading)}
+          onClick={taker.rereading ? undefined : () => take(step)}
         >
           {step.label}
         </Button>

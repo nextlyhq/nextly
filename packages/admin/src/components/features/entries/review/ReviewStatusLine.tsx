@@ -75,6 +75,13 @@ function changesAskedOf(
   });
 }
 
+/**
+ * Marks the line of a document's stage, the foot of the editor's header: a
+ * held Publish's "Ready to publish?" opens under it on a wide screen, so the
+ * title and the line stay in view.
+ */
+export const STATUS_LINE_ATTRIBUTE = "data-document-status-line";
+
 /** A note under the title: a framed line of small text. */
 const NOTE =
   "rounded-md border border-border bg-muted px-3 py-2 text-xs text-foreground";
@@ -145,6 +152,7 @@ function StageWords({
       <p
         className="text-xs text-muted-foreground"
         data-testid="review-status-line"
+        {...{ [STATUS_LINE_ATTRIBUTE]: "" }}
       >
         {live ? "Published" : "Draft"}
         {" · "}

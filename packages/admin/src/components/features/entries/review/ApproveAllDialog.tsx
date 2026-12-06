@@ -37,7 +37,11 @@ import {
   Loader2,
 } from "@admin/components/icons";
 import { toast } from "@admin/components/ui";
-import { useTakeStep } from "@admin/hooks/queries/useReviewState";
+import {
+  isReviewRereading,
+  useReviewState,
+  useTakeStep,
+} from "@admin/hooks/queries/useReviewState";
 import { versionKeys } from "@admin/hooks/queries/useVersions";
 import type { VersionScope } from "@admin/services/versionApi";
 import type { PartReview } from "@admin/types/workflows";
@@ -56,6 +60,7 @@ import {
   usePartName,
   usePartPair,
 } from "./part-changes";
+import { rereadingProps } from "./rereading-busy";
 import { announceReview } from "./step-announcement";
 import { stepRefusalWords } from "./step-refusal";
 import { STEP_COMMENT_MAX_LENGTH } from "./StepCommentDialog";
@@ -80,6 +85,9 @@ export function ApproveAllDialog({
 }: ApproveAllDialogProps): JSX.Element {
   const document = reviewDocumentOf(scope);
   const mutation = useTakeStep(document);
+  // The versions listed are those of the review state on screen: while it is
+  // read again the approval waits, so it is of the versions then shown.
+  const rereading = isReviewRereading(useReviewState(document));
   // Opened from state, so focus is handed back by hand when it closes: to
   // "Approve all languages…", or, where the approval has redrawn the page
   // without it, to the editor's main action.
@@ -102,11 +110,9 @@ export function ApproveAllDialog({
   const label = `Approve ${names}`;
 
   const approve = async (): Promise<void> => {
-    // Held as the header's steps are: nothing is sent meanwhile.
-    if (hold !== undefined) return;
-    // The server refuses an approval its definition asks a comment for
-    // without one: none is sent until there is something to say.
-    if (asksComment && trimmed === "") return;
+    if (approvalWaits({ hold, rereading, asksComment, comment: trimmed })) {
+      return;
+    }
     setRefusal(null);
     try {
       await mutation.mutateAsync({
@@ -237,12 +243,19 @@ export function ApproveAllDialog({
           </Button>
           <Button
             type="button"
+            // Disabled for what holds it, by the one rule that holds it; busy,
+            // and still focusable, while the review is read again.
             disabled={
               mutation.isPending ||
-              hold !== undefined ||
-              (asksComment && trimmed === "")
+              approvalWaits({
+                hold,
+                rereading: false,
+                asksComment,
+                comment: trimmed,
+              })
             }
             title={hold}
+            {...rereadingProps(rereading)}
             onClick={() => void approve()}
           >
             {mutation.isPending ? (
@@ -254,6 +267,28 @@ export function ApproveAllDialog({
       </DialogContent>
     </Dialog>
   );
+}
+
+/**
+ * Whether the approval waits rather than being sent: held as the header's
+ * steps are (a save or a past version), while the review state is read again
+ * (the versions listed may be about to change), or, for an approval whose
+ * definition asks a comment, until there is one, which the server would
+ * otherwise refuse.
+ */
+function approvalWaits({
+  hold,
+  rereading,
+  asksComment,
+  comment,
+}: {
+  hold: string | undefined;
+  rereading: boolean;
+  asksComment: boolean;
+  comment: string;
+}): boolean {
+  if (hold !== undefined || rereading) return true;
+  return asksComment && comment === "";
 }
 
 /** One part: its name and what its changes are against, opening to the comparison. */

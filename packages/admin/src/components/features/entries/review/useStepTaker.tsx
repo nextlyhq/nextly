@@ -16,6 +16,8 @@ import { useState, type ReactNode } from "react";
 
 import { toast } from "@admin/components/ui";
 import {
+  isReviewRereading,
+  REVIEW_REREADING,
   useReviewState,
   useTakeStep,
 } from "@admin/hooks/queries/useReviewState";
@@ -36,6 +38,17 @@ export const STEP_NOT_OFFERED: DocumentActionOutcome = {
   ok: false,
   reason: "refused",
   message: "This step isn't offered for this document.",
+};
+
+/**
+ * What a step pressed while the review state is read again comes to: nothing is sent, since the
+ * parts it would name may already have moved, and an approval must be of the version the person
+ * saw. Pressed again once the read lands, it is sent with the parts as they now stand.
+ */
+const REREADING: DocumentActionOutcome = {
+  ok: false,
+  reason: "busy",
+  message: REVIEW_REREADING,
 };
 
 const CANCELLED: DocumentActionOutcome = {
@@ -63,6 +76,11 @@ export interface StepTaker {
   ) => Promise<DocumentActionOutcome>;
   /** Whether a step is on its way. */
   pending: boolean;
+  /**
+   * Whether the review state is being read again (`isReviewRereading`): every step waits for it,
+   * shown busy where it is offered, and one taken meanwhile is not sent.
+   */
+  rereading: boolean;
   /**
    * Why the last step was refused, in words, until it is dismissed or the
    * next step is taken; null otherwise. Drawn where the step was taken.
@@ -95,7 +113,9 @@ export function useStepTaker(
 ): StepTaker {
   const mutation = useTakeStep(document);
   // The same query, under the same key, every surface reads the review from.
-  const { data: answer } = useReviewState(document);
+  const query = useReviewState(document);
+  const answer = query.data;
+  const rereading = isReviewRereading(query);
   const [asking, setAsking] = useState<Asking | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
 
@@ -112,6 +132,9 @@ export function useStepTaker(
     if (parts.length === 0 || seen.length !== parts.length) {
       return STEP_NOT_OFFERED;
     }
+    // Checked at the moment it is sent as well as where it is offered: a
+    // comment asked before the save is answered after it.
+    if (rereading) return REREADING;
     setRefusal(null);
     try {
       await mutation.mutateAsync({
@@ -136,6 +159,8 @@ export function useStepTaker(
     step: ReviewStep,
     parts: readonly PartReview[]
   ): Promise<DocumentActionOutcome> => {
+    // Nothing is sent, or asked, on parts a newer read may have moved.
+    if (rereading) return Promise.resolve(REREADING);
     // A new step starts without the last one's refusal.
     setRefusal(null);
     // A request for changes always needs a comment; any other step, where its
@@ -152,7 +177,7 @@ export function useStepTaker(
       open={asking !== null}
       label={asking?.step.label ?? ""}
       asksForChanges={asking?.step.kind === "request-changes"}
-      pending={mutation.isPending}
+      pending={mutation.isPending || rereading}
       refusal={refusal}
       onCancel={() => {
         asking?.resolve(CANCELLED);
@@ -175,6 +200,7 @@ export function useStepTaker(
   return {
     take,
     pending: mutation.isPending,
+    rereading,
     refusal,
     clearRefusal: () => setRefusal(null),
     dialog,

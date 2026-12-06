@@ -14,8 +14,10 @@ import { useEffect, useId, useRef } from "react";
 
 import { AlertTriangle } from "@admin/components/icons";
 import { Button, Label, Textarea } from "@admin/components/ui";
+import { cn } from "@admin/lib/utils";
 import type { ReleaseDocumentRef } from "@admin/types/releases";
 
+import { REREADING_LOOK, rereadingAttributes } from "../review/rereading-busy";
 import { useAnnouncedStepTaker } from "../review/step-announcement";
 import { StepRefusalNote } from "../review/StepRefusalNote";
 
@@ -67,9 +69,16 @@ export function ReadyToPublish({
                   type="button"
                   size="sm"
                   variant="outline"
-                  className="h-7 px-2 text-xs"
+                  className={cn(
+                    "h-7 px-2 text-xs",
+                    taker.rereading && REREADING_LOOK
+                  )}
                   disabled={taker.pending || problem.fix.part.version === null}
+                  // Busy while the review is read again: the step is sent
+                  // with the parts as the read leaves them, never before.
+                  {...rereadingAttributes(taker.rereading)}
                   onClick={() => {
+                    if (taker.rereading) return;
                     const fix = problem.fix;
                     if (fix === undefined) return;
                     void taker.take(fix.step, [fix.part]).then(outcome => {

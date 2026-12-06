@@ -332,3 +332,101 @@ describe("the next step, per person and stage", () => {
     });
   });
 });
+
+describe("what holds a held Publish, for Ready to publish?", () => {
+  const actionFor = (s: DocumentActionState) =>
+    documentActions(s).find(action => action.id === "publish");
+
+  it("names a part waiting for approval, where it stands, and who can approve it", () => {
+    const s = state({
+      ...publisher,
+      review: {
+        ...inReview(false),
+        enteredAt: "2026-12-01T09:00:00.000Z",
+        dueAt: "2026-12-09T00:00:00.000Z",
+        unblock: "Anyone in Editors can approve it.",
+      },
+    });
+    expect(actionFor(s)?.hold).toEqual({
+      title: "Not approved yet",
+      stage: {
+        label: "In review",
+        waitingFor: "Editors",
+        enteredAt: "2026-12-01T09:00:00.000Z",
+        dueAt: "2026-12-09T00:00:00.000Z",
+      },
+      unblock: "Anyone in Editors can approve it.",
+    });
+    // The one-line reason is the same state's, said shorter.
+    expect(actionFor(s)?.disabledReason).toBe(
+      "Needs approval: In review, waiting for Editors"
+    );
+  });
+
+  it("names a part in a stage no approval leaves as not submitted yet", () => {
+    const s = state({ ...publisher, review: drafting(false) });
+    expect(actionFor(s)?.hold?.title).toBe("Not submitted for review");
+  });
+
+  it("names why the review is not known yet in place of a stage", () => {
+    const s = state({
+      ...publisher,
+      review: {
+        stageLabel: "",
+        publishable: false,
+        steps: [],
+        waitingFor: null,
+        publishReason: "Checking the review…",
+      },
+    });
+    expect(actionFor(s)?.hold).toEqual({ title: "Checking the review…" });
+  });
+
+  it("lists nothing where a past version on screen holds Publish for its own reason", () => {
+    const s = state({
+      ...publisher,
+      readingHistory: true,
+      review: inReview(false),
+    });
+    expect(actionFor(s)?.disabledReason).toMatch(/past version/);
+    expect(actionFor(s)?.hold).toBeUndefined();
+  });
+
+  it("lists nothing where Publish is free: the stage allows publishing", () => {
+    const s = state({ ...publisher, review: approved(false) });
+    expect(actionFor(s)?.hold).toBeUndefined();
+  });
+});
+
+describe("while the review state is read again", () => {
+  it("holds every step and Publish busy, and nothing else", () => {
+    const s = state({
+      ...publisher,
+      review: { ...inReview(true), rereading: true },
+    });
+    const actions = documentActions(s);
+    const busy = actions.filter(action => action.busy === true);
+    expect(busy.map(action => action.id).sort()).toEqual([
+      "review-step:approve",
+      "review-step:requestChanges",
+    ]);
+    // Save keeps its own state: a save is what started the read.
+    expect(actions.find(action => action.id === "save")?.busy).toBeUndefined();
+  });
+
+  it("holds a free Publish busy where the stage allows publishing", () => {
+    const s = state({
+      ...publisher,
+      review: { ...approved(false), rereading: true },
+    });
+    expect(
+      documentActions(s).find(action => action.id === "publish")?.busy
+    ).toBe(true);
+  });
+
+  it("holds nothing once the read has landed", () => {
+    // The control for the two above.
+    const s = state({ ...publisher, review: inReview(true) });
+    expect(documentActions(s).some(action => action.busy === true)).toBe(false);
+  });
+});

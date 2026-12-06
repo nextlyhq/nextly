@@ -45,6 +45,7 @@ import {
   partsOnScreen,
   takeableOnEvery,
   waitingForWords,
+  whoCanMoveOn,
 } from "./review-words";
 import { approves, useSharedApprovalHold } from "./shared-hold";
 import { useAnnouncedStepTaker } from "./step-announcement";
@@ -92,6 +93,11 @@ export interface EditorReview {
   onScreen: readonly PartReview[];
   /** Every part of the document the caller may read, whatever its stage. */
   parts: readonly PartReview[];
+  /**
+   * Whether the review state is being read again (after a save, a step, or a
+   * return to the tab): every step waits for it, wherever it is offered.
+   */
+  rereading: boolean;
   /** Why the last step taken from the header was refused; null otherwise. */
   refusal: string | null;
   /** Forgets that refusal. */
@@ -185,6 +191,7 @@ export function useEditorReview({
       part: undefined,
       onScreen: [],
       parts,
+      rereading: taker.rereading,
       refusal: null,
       clearRefusal: taker.clearRefusal,
       hold,
@@ -204,25 +211,14 @@ export function useEditorReview({
     return taker.take(step, onScreen);
   };
 
-  const state: ReviewActionState = {
-    stageLabel: part.stageLabel ?? part.stage ?? "",
-    publishable: part.publishable,
-    steps: part.steps.map(step => ({
-      name: step.name,
-      label: stepLabel(step),
-      kind: step.kind,
-      held: holds(step),
-      primary: step.primary,
-    })),
-    waitingFor: waitingForWords(part.waitingFor),
-    ...(stepReason === undefined ? {} : { stepReason }),
-  };
+  const state = actionStateOf(part, holds, stepReason, taker.rereading);
 
   return {
     binding: { state, takeStep },
     part,
     onScreen,
     parts,
+    rereading: taker.rereading,
     refusal: taker.refusal,
     clearRefusal: taker.clearRefusal,
     hold,
@@ -246,6 +242,40 @@ function stepLabel(step: ReviewStep): string {
   // A label already ending in an ellipsis, either spelling, keeps it.
   const hasEllipsis = step.label.endsWith("…") || step.label.endsWith("...");
   return asks && !hasEllipsis ? `${step.label}…` : step.label;
+}
+
+/**
+ * What the header's actions read of the part on screen: its stage and steps
+ * (each offered where every part it moves may take it), who it waits for and
+ * who can move it on, why no step can be taken now, and whether the review
+ * state is being read again.
+ */
+function actionStateOf(
+  part: PartReview,
+  holds: (step: ReviewStep) => boolean,
+  stepReason: string | undefined,
+  rereading: boolean
+): ReviewActionState {
+  const unblock = whoCanMoveOn(part);
+  return {
+    stageLabel: part.stageLabel ?? part.stage ?? "",
+    publishable: part.publishable,
+    steps: part.steps.map(step => ({
+      name: step.name,
+      label: stepLabel(step),
+      kind: step.kind,
+      held: holds(step),
+      primary: step.primary,
+    })),
+    waitingFor: waitingForWords(part.waitingFor),
+    enteredAt: part.enteredAt,
+    dueAt: part.dueAt,
+    ...(unblock === null ? {} : { unblock }),
+    ...(stepReason === undefined ? {} : { stepReason }),
+    // Until the read a save or a step started lands, its steps and Publish
+    // wait, busy, rather than act on the parts it is about to replace.
+    ...(rereading ? { rereading: true } : {}),
+  };
 }
 
 function reviewUnknown(failed: boolean): DocumentReviewBinding {
