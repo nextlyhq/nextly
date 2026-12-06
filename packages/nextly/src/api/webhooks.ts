@@ -33,6 +33,7 @@ import { isErrorResponse, requireAnyPermission } from "../auth/middleware";
 import { toNextlyAuthError } from "../auth/middleware/to-nextly-error";
 import { container } from "../di";
 import { offsetPaginationToMeta } from "../dispatcher/helpers/service-envelope";
+import { SYSTEM_READ_POLICY } from "../domains/auth/system-write-policy";
 import type { WebhookFastDrainScheduler } from "../domains/webhooks/after-drain";
 import { DRAIN_REQUEST_TIMEOUT_MS } from "../domains/webhooks/deliver";
 import {
@@ -126,6 +127,14 @@ async function requireWebhookPermission(
     { action, resource: "webhooks" },
     { action: "update", resource: "webhooks" },
   ]);
+}
+
+/**
+ * The grant reading endpoints asks, the one `nextly.webhooks.*` asks too, so a
+ * caller gets one answer through either door.
+ */
+function requireWebhookRead(req: Request) {
+  return requireAnyPermission(req, [...SYSTEM_READ_POLICY.webhooks.read.anyOf]);
 }
 
 /**
@@ -247,7 +256,7 @@ export const drainWebhooks = withErrorHandler(
  */
 export const listWebhooks = withErrorHandler(
   async (req: Request): Promise<Response> => {
-    const authResult = await requireWebhookPermission(req, "read");
+    const authResult = await requireWebhookRead(req);
     if (isErrorResponse(authResult)) throw toNextlyAuthError(authResult);
 
     const service = await getWebhookService();
@@ -311,7 +320,7 @@ export const listWebhookEventTypes = withErrorHandler(
  */
 export function getWebhookById(req: Request, id: string): Promise<Response> {
   return withErrorHandler(async (request: Request) => {
-    const authResult = await requireWebhookPermission(request, "read");
+    const authResult = await requireWebhookRead(request);
     if (isErrorResponse(authResult)) throw toNextlyAuthError(authResult);
 
     const service = await getWebhookService();

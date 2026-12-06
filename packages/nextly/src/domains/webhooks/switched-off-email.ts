@@ -7,32 +7,42 @@
  * webhooks; a creator whose account is gone, deactivated or no longer allowed
  * is not, and the others are still told.
  *
- * Each person gets their own email through core's queued send, so it is
- * retried through the job queue until it is sent or fails for good, under a
- * key made from the endpoint, the switch-off's time and the person: however
- * often this runs for one switch-off, the provider is asked once per person.
- * It runs after the switch-off has committed, from the drain that switched the
- * endpoint off: the job runner is working then, since it found the failures.
+ * The switch-off hands its email to the job queue in its own transaction
+ * (`enqueueSwitchedOffEmail`), so the email exists exactly when the switch-off
+ * committed. The job below sends it: one email per person, each through
+ * core's send under a key made from the endpoint, the switch-off's time and
+ * the person, so however often the job runs, the provider is asked once per
+ * person. A failure a retry can help is thrown to the job queue, which tries
+ * again with backoff; the people already sent theirs are answered from the
+ * first send.
  *
  * The email names the endpoint by its name and its address's host only, never
  * the path or query, which often carry the receiver's secret; the failure
- * alerts keep the same rule.
+ * alerts keep the same rule. Its link leads to the endpoint's page, where a
+ * person who may manage webhooks sees the whole address.
  *
  * @module domains/webhooks/switched-off-email
  */
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
-import { container } from "../../di/container";
-import type { Logger } from "../../services/shared";
+import { NextlyError } from "../../errors";
+import { getNextlyLogger } from "../../observability/logger";
 import { getPublicOrigin } from "../../shared/lib/get-base-url";
+import type { EmailFailure } from "../email/failure";
+import { QUEUED_EMAIL_MAX_ATTEMPTS } from "../email/queued-email-job";
+import { thrownAttemptFailure } from "../email/queued-send";
 import type { EmailService } from "../email/services/email-service";
+import { notAcceptedFailure } from "../email/services/send-failures";
 import { escapeHtml } from "../email/services/template-engine";
-import { errorForLog } from "../media/remove-stored-files";
+import { defineJob, type JobDefinition } from "../jobs/job-registry";
 import { audienceHolders } from "../notices/notice-audience";
 
 import { webhookHost } from "./delivery-failed-notice";
-import type { EndpointSwitchedOff } from "./failure-run";
+import {
+  WEBHOOK_DISABLED_EMAIL_JOB,
+  type SwitchedOffEmailJobInput,
+} from "./failure-run";
 
 /** Who may manage webhooks: the permission the webhook routes ask for. */
 const WEBHOOK_MANAGERS = { action: "update", resource: "webhooks" } as const;
@@ -69,10 +79,10 @@ interface SwitchedOffMessage {
  * endpoint where the site has a public address.
  */
 function switchedOffMessage(
-  switchedOff: EndpointSwitchedOff,
+  switchedOff: SwitchedOffEmailJobInput,
   origin: string | null
 ): SwitchedOffMessage {
-  const host = webhookHost(switchedOff.url);
+  const at = new Date(switchedOff.at);
   const url =
     origin === null
       ? null
@@ -84,10 +94,10 @@ function switchedOffMessage(
   const site = origin === null ? "this site" : webhookHost(origin);
   const heading = `Nextly disabled the webhook “${switchedOff.name}”`;
   const paragraphs = [
-    `Every delivery to this endpoint failed for more than a day, so Nextly stopped sending to it on ${written(switchedOff.at)}.`,
-    `Address: ${host}`,
-    `Failing since: ${written(switchedOff.failingSince)}`,
-    `${deliveries} failed for good, the last at ${written(switchedOff.at)} (error: ${switchedOff.reason}).`,
+    `Every delivery to this endpoint failed for more than a day, so Nextly stopped sending to it on ${written(at)}.`,
+    `Address: ${switchedOff.host}`,
+    `Failing since: ${written(new Date(switchedOff.failingSince))}`,
+    `${deliveries} failed for good, the last at ${written(at)} (error: ${switchedOff.reason}).`,
     "Events sent while it’s disabled are kept for 30 days. You can resend them once you enable it.",
   ];
   const footer = `You get this because you created this endpoint, or you may manage webhooks on ${site}. It’s the only email about disabling it.`;
@@ -118,10 +128,10 @@ function switchedOffMessage(
  * however often it is queued, and unlike any other switch-off's.
  */
 function switchedOffEmailKey(
-  switchedOff: Pick<EndpointSwitchedOff, "webhookId" | "at">,
+  switchedOff: Pick<SwitchedOffEmailJobInput, "webhookId" | "at">,
   userId: string
 ): string {
-  return `webhook-disabled:${switchedOff.webhookId}:${switchedOff.at.getTime()}:${userId}`;
+  return `webhook-disabled:${switchedOff.webhookId}:${new Date(switchedOff.at).getTime()}:${userId}`;
 }
 
 /** The active accounts among `ids`, with their address. */
@@ -149,39 +159,98 @@ async function addressesOf(
   return found;
 }
 
+/** What the email job reads and sends through, resolved on each run. */
+export interface SwitchedOffEmailDeps {
+  /** The database the recipients are read from. */
+  db: DrizzleAdapter;
+  /** Core's send service, or `null` where none is registered. */
+  email: Pick<EmailService, "isConfigured" | "send"> | null;
+}
+
+/** Whether a stored input names a switch-off this job can write about. */
+function isSwitchedOffInput(input: unknown): input is SwitchedOffEmailJobInput {
+  if (input === null || typeof input !== "object") return false;
+  const value = input as Record<string, unknown>;
+  return (
+    typeof value.webhookId === "string" &&
+    typeof value.name === "string" &&
+    typeof value.host === "string" &&
+    typeof value.at === "string" &&
+    typeof value.failingSince === "string" &&
+    typeof value.failures === "number" &&
+    typeof value.reason === "string"
+  );
+}
+
 /**
- * Queue the switch-off's email for each person who may manage webhooks, as
- * the installed email service queues it. Nothing is queued where the site
- * sends no email. A person whose email cannot be queued is logged and the
- * others are still sent theirs.
+ * One person's email about the switch-off, and why it failed, if it did: by
+ * the send's own answer, or by what core's queued email makes of a send that
+ * threw.
  */
-export function switchedOffEmails(
-  logger: Pick<Logger, "warn"> | undefined
-): (switchedOff: EndpointSwitchedOff) => Promise<void> {
-  return async switchedOff => {
-    if (!container.has("emailService") || !container.has("adapter")) return;
-    const email = container.get<EmailService>("emailService");
-    if (!(await email.isConfigured())) return;
-    const adapter = container.get<DrizzleAdapter>("adapter");
-    const holders = await audienceHolders(adapter, WEBHOOK_MANAGERS);
-    const message = switchedOffMessage(switchedOff, getPublicOrigin());
-    for (const person of await addressesOf(adapter, holders)) {
-      try {
-        await email.queue({
-          to: person.email,
-          subject: message.subject,
-          html: message.html,
-          plainText: message.plainText,
-          person: { kind: "staff", id: person.id },
-          idempotencyKey: switchedOffEmailKey(switchedOff, person.id),
-        });
-      } catch (err) {
-        logger?.warn("A disabled webhook's email could not be queued", {
-          webhookId: switchedOff.webhookId,
+async function sendOne(
+  email: Pick<EmailService, "send">,
+  switchedOff: SwitchedOffEmailJobInput,
+  message: SwitchedOffMessage,
+  person: { id: string; email: string }
+): Promise<EmailFailure | undefined> {
+  try {
+    const outcome = await email.send({
+      to: person.email,
+      subject: message.subject,
+      html: message.html,
+      plainText: message.plainText,
+      person: { kind: "staff", id: person.id },
+      idempotencyKey: switchedOffEmailKey(switchedOff, person.id),
+    });
+    if (outcome.success) return undefined;
+    return outcome.failure ?? notAcceptedFailure();
+  } catch (error) {
+    return thrownAttemptFailure(error);
+  }
+}
+
+/**
+ * The job that sends a switch-off's email. Nothing is sent where the site
+ * sends no email. A failure no retry can help is logged and that person goes
+ * without; one a retry can help fails the run, and the queue tries again.
+ */
+export function createSwitchedOffEmailJob(
+  deps: () => SwitchedOffEmailDeps
+): JobDefinition<SwitchedOffEmailJobInput> {
+  return defineJob<SwitchedOffEmailJobInput>({
+    slug: WEBHOOK_DISABLED_EMAIL_JOB,
+    // As many attempts as core's queued email makes.
+    retry: { maxAttempts: QUEUED_EMAIL_MAX_ATTEMPTS },
+    handler: async input => {
+      if (!isSwitchedOffInput(input)) return;
+      const { db, email } = deps();
+      if (email === null || !(await email.isConfigured())) return;
+      const message = switchedOffMessage(input, getPublicOrigin());
+      const holders = await audienceHolders(db, WEBHOOK_MANAGERS);
+      let retry = false;
+      for (const person of await addressesOf(db, holders)) {
+        const failure = await sendOne(email, input, message, person);
+        if (failure === undefined) continue;
+        if (failure.retryable) {
+          retry = true;
+          continue;
+        }
+        getNextlyLogger().warn({
+          kind: "webhook-disabled-email-failed",
+          message:
+            "A disabled webhook's email could not be sent, and trying again would not help",
+          webhookId: input.webhookId,
           userId: person.id,
-          error: errorForLog(err),
+          reason: failure.reason,
         });
       }
-    }
-  };
+      if (retry) {
+        throw NextlyError.externalService({
+          publicMessage:
+            "A disabled webhook's email was not sent to everyone and will be tried again.",
+          logContext: { webhookId: input.webhookId },
+        });
+      }
+    },
+  });
 }

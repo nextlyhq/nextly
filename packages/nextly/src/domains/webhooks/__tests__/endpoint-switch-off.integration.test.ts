@@ -38,11 +38,18 @@ import {
   deactivate,
   seedLiveAuthor,
 } from "../../releases/__tests__/helpers/live-author";
+import type { JobRegistry } from "../../jobs/job-registry";
+import { runJobNow } from "../../jobs/jobs-runner";
 import { deliverDueDeliveries, type DeliverTransport } from "../deliver";
 import { WEBHOOK_DELIVERY_FAILED_NOTICE } from "../delivery-failed-notice";
 import { DEFAULT_MAX_ATTEMPTS } from "../delivery-policy";
 import type { WebhookEndpointRegistry } from "../endpoint-registry";
 import { buildEnvelope } from "../envelope";
+import {
+  readFailingMarks,
+  recordFailureForGood,
+  WEBHOOK_DISABLED_EMAIL_JOB,
+} from "../failure-run";
 import { fanOutDueEvents } from "../fan-out";
 import { recordEvent } from "../record-event";
 import { decryptWebhookSecret } from "../secret";
@@ -304,6 +311,34 @@ async function switchOff(t: TestNextly, webhookId: string, start: Date) {
   await failAt(t, webhookId, new Date(start.getTime() + 25 * HOUR));
 }
 
+/** The switch-off email jobs queued, with their input as stored. */
+async function emailJobs(t: TestNextly) {
+  const rows = await t.adapter.select<{
+    id: string;
+    input: unknown;
+    state: string;
+  }>("nextly_jobs", {
+    columns: ["id", "input", "state"],
+    where: {
+      and: [{ column: "slug", op: "=", value: WEBHOOK_DISABLED_EMAIL_JOB }],
+    },
+  });
+  return rows.map(row => ({
+    ...row,
+    input: (typeof row.input === "string"
+      ? JSON.parse(row.input)
+      : row.input) as Record<string, unknown>,
+  }));
+}
+
+/** Run each queued switch-off email job now, as a jobs trigger would. */
+async function sendEmails(t: TestNextly) {
+  const registry = container.get<JobRegistry>("jobRegistry");
+  for (const job of await emailJobs(t)) {
+    await runJobNow(t.adapter as never, registry, job.id);
+  }
+}
+
 /** Fan the outbox out, as the drain's first phase does. */
 async function fanOut(t: TestNextly) {
   const registry = container.get<WebhookEndpointRegistry>(
@@ -403,6 +438,10 @@ describe.each(getConfiguredTestDialects())(
       near(read?.failing?.since, start);
       near(read?.failing?.switchOffAt, new Date(start.getTime() + 24 * HOUR));
       expect(read?.switchedOff).toBeNull();
+      // The same mark, read for every endpoint at once.
+      expect(await readFailingMarks(t.adapter)).toEqual([
+        { webhookId: hook, name: "Orders", failing: read?.failing },
+      ]);
 
       // No delivery until hour 25: the first failure then switches it off.
       await failAt(t, hook, new Date(start.getTime() + 25 * HOUR));
@@ -535,6 +574,20 @@ describe.each(getConfiguredTestDialects())(
       const at = new Date(start.getTime() + 25 * HOUR);
       await failAt(t, hook, at);
 
+      // Handed to the job queue with the switch-off, the host only.
+      const [job, ...others] = await emailJobs(t);
+      expect(others).toEqual([]);
+      expect(job?.input).toMatchObject({
+        webhookId: hook,
+        name: "Orders",
+        host: HOST,
+        failures: 6,
+        reason: "500 Internal Server Error",
+      });
+      expect(JSON.stringify(job?.input)).not.toContain("s3cret-path");
+      expect(sent).toEqual([]);
+      await sendEmails(t);
+
       const to = sent.map(message => message.to).sort();
       expect(to).toEqual(
         (
@@ -556,12 +609,101 @@ describe.each(getConfiguredTestDialects())(
       // disabling does.
       expect(await openAlerts()).toBe(0);
 
+      // The job runs again, as an at-least-once queue may run it: nobody is
+      // sent a second email.
+      await t.adapter.update(
+        "nextly_jobs",
+        { state: "pending", next_attempt_at: null, locked_by: null },
+        { and: [{ column: "id", op: "=", value: String(job?.id) }] }
+      );
+      await sendEmails(t);
+      expect(sent).toHaveLength(3);
+
       // A delivery that was in flight fails after the switch-off, and the
-      // drain runs again: no second email.
+      // drain runs again: no second email is queued.
       await lastRetry(t, hook);
       await deliverAt(t, new Date(at.getTime() + HOUR), answering(500));
       await deliverAt(t, new Date(at.getTime() + 2 * HOUR), answering(500));
+      expect(await emailJobs(t)).toHaveLength(1);
+      await sendEmails(t);
       expect(sent).toHaveLength(3);
+    });
+
+    it("queues its email only when the switch-off commits", async () => {
+      const t = await boot(dialect);
+      const hook = await webhook(t, null);
+      const start = second(Date.now() - 25 * HOUR);
+      for (const minutes of [0, 10, 20, 30, 40]) {
+        await failAt(t, hook, new Date(start.getTime() + minutes * 60_000));
+      }
+      const at = new Date(start.getTime() + 25 * HOUR);
+      const failure = { problem: "exhausted" as const, status: 500 };
+
+      // The switch-off's transaction rolls back after the switch-off.
+      const rolledBack = new Error("rolled back");
+      await expect(
+        t.adapter.transaction(async tx => {
+          const switched = await recordFailureForGood(
+            tx as never,
+            hook,
+            at,
+            failure
+          );
+          expect(switched).not.toBeNull();
+          throw rolledBack;
+        })
+      ).rejects.toThrow("rolled back");
+      expect(await stored(t, hook)).toMatchObject({
+        enabled: true,
+        failureCount: 5,
+        switchedOffAt: null,
+      });
+      expect(await emailJobs(t)).toEqual([]);
+
+      // Positive control: the same switch-off, committed, queues one.
+      await t.adapter.transaction(async tx => {
+        await recordFailureForGood(tx as never, hook, at, failure);
+      });
+      expect(await stored(t, hook)).toMatchObject({ enabled: false });
+      expect(await emailJobs(t)).toHaveLength(1);
+    });
+
+    it("reads through nextly.webhooks as REST does, refused without the permission to read webhooks", async () => {
+      const t = await boot(dialect);
+      const { keeper, editor } = await people(t);
+      const hook = await webhook(t, keeper);
+      await switchOff(t, hook, second(Date.now() - 25 * HOUR));
+
+      const direct = t.nextly as unknown as {
+        webhooks: {
+          list: (args?: Record<string, unknown>) => Promise<{
+            items: Array<{ id: string }>;
+          }>;
+          get: (args: Record<string, unknown>) => Promise<unknown>;
+        };
+      };
+      const read = await direct.webhooks.get({ id: hook });
+      expect(read).toEqual(await endpointsOf(t).getEndpoint(hook));
+      expect(read).toMatchObject({
+        failing: null,
+        switchedOff: { reason: "500 Internal Server Error", until: null },
+      });
+      expect((await direct.webhooks.list()).items.map(item => item.id)).toEqual(
+        [hook]
+      );
+
+      // Checked: a person who may manage webhooks reads; an editor is refused.
+      const asKeeper = { overrideAccess: false, user: { id: keeper } };
+      expect(await direct.webhooks.get({ id: hook, ...asKeeper })).toEqual(
+        read
+      );
+      const asEditor = { overrideAccess: false, user: { id: editor } };
+      await expect(
+        direct.webhooks.get({ id: hook, ...asEditor })
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(direct.webhooks.list(asEditor)).rejects.toMatchObject({
+        code: "FORBIDDEN",
+      });
     });
 
     it("emails only the others when its creator was deactivated", async () => {
@@ -571,6 +713,7 @@ describe.each(getConfiguredTestDialects())(
       await deactivate(t, keeper);
 
       await switchOff(t, hook, second(Date.now() - 25 * HOUR));
+      await sendEmails(t);
 
       expect(await stored(t, hook)).toMatchObject({ enabled: false });
       expect(sent.map(message => message.to).sort()).toEqual(

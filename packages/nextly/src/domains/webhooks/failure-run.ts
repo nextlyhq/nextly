@@ -23,10 +23,13 @@
 
 import { STATUS_CODES } from "node:http";
 
+import type { SelectOptions } from "@nextlyhq/adapter-drizzle/types";
+
 import { storedInstant } from "../auth/api-key-expiry-notice";
+import { enqueueInTransaction } from "../jobs/jobs-repository";
 
 import type { DeliverTx } from "./deliver";
-import type { DeliveryProblem } from "./delivery-failed-notice";
+import { webhookHost, type DeliveryProblem } from "./delivery-failed-notice";
 import {
   failingMark,
   runAfterFailure,
@@ -40,6 +43,28 @@ const DELIVERIES_TABLE = "nextly_webhook_deliveries";
 
 /** The error a delivery queued at the switch-off ends with, as a person's disabling ends it. */
 const SWITCHED_OFF_DELIVERY_ERROR = "webhook disabled";
+
+/** The slug the switch-off's email job is queued under. */
+export const WEBHOOK_DISABLED_EMAIL_JOB = "webhooks:disabled-email";
+
+/**
+ * What the switch-off's email job is given: the switch-off as the email
+ * tells it, taken in the switch-off's transaction, since a person may turn the
+ * endpoint back on, clearing its run, before the job runs. The address's host
+ * only: the jobs table keeps no path or query, which may be a secret.
+ */
+export interface SwitchedOffEmailJobInput {
+  [key: string]: string | number;
+  webhookId: string;
+  name: string;
+  host: string;
+  /** When it was switched off, as an ISO time. */
+  at: string;
+  /** When the run's first failure was, as an ISO time. */
+  failingSince: string;
+  failures: number;
+  reason: string;
+}
 
 /** The endpoint's row, as the run reads it under its lock. */
 interface RunRow {
@@ -184,6 +209,34 @@ export async function recordFailureForGood(
   // Ended as a person's disabling ends them: with the endpoint off they
   // would fail at their next attempt anyway, and turning it back on must not
   // release a burst of them.
+  const switchedOff: EndpointSwitchedOff = {
+    webhookId,
+    name: row.name,
+    url: row.url,
+    at,
+    reason,
+    failures: run.count,
+    failingSince: run.since,
+  };
+  // The one email, handed to the job queue in this transaction: it exists
+  // exactly when the switch-off does.
+  const input: SwitchedOffEmailJobInput = {
+    webhookId,
+    name: row.name,
+    host: webhookHost(row.url),
+    at: at.toISOString(),
+    failingSince: run.since.toISOString(),
+    failures: run.count,
+    reason,
+  };
+  await enqueueInTransaction(tx, {
+    slug: WEBHOOK_DISABLED_EMAIL_JOB,
+    input,
+    runAt: null,
+    // The email names its people itself; the job acts as nobody.
+    runAsUserId: null,
+    now: at,
+  });
   await tx.update(
     DELIVERIES_TABLE,
     {
@@ -201,15 +254,7 @@ export async function recordFailureForGood(
       ],
     }
   );
-  return {
-    webhookId,
-    name: row.name,
-    url: row.url,
-    at,
-    reason,
-    failures: run.count,
-    failingSince: run.since,
-  };
+  return switchedOff;
 }
 
 /**
@@ -244,4 +289,55 @@ export function storedFailingMark(
 ): FailingMark | null {
   if (!(row.enabled === true || row.enabled === 1)) return null;
   return failingMark(storedRun(row), now);
+}
+
+/** An endpoint marked failing, as a read of every endpoint reports it. */
+export interface EndpointFailingMark {
+  webhookId: string;
+  name: string;
+  failing: FailingMark;
+}
+
+/** The read surface {@link readFailingMarks} needs (satisfied by the adapter). */
+export interface FailingMarksReader {
+  select<T = unknown>(table: string, options?: SelectOptions): Promise<T[]>;
+}
+
+/**
+ * Every live endpoint marked failing at `now`, through the same pure mark the
+ * endpoint reads give: for a read that reports on all of them at once, such
+ * as a site health check or an alert's regular pass. Only endpoints with a
+ * run are read.
+ */
+export async function readFailingMarks(
+  db: FailingMarksReader,
+  now: Date = new Date()
+): Promise<EndpointFailingMark[]> {
+  const rows = await db.select<{
+    id: unknown;
+    name: unknown;
+    enabled: unknown;
+    failureCount: unknown;
+    failingSince: unknown;
+  }>(WEBHOOKS_TABLE, {
+    columns: ["id", "name", "enabled", "failureCount", "failingSince"],
+    where: {
+      and: [
+        { column: "failingSince", op: "IS NOT NULL", value: null },
+        { column: "deletedAt", op: "IS NULL", value: null },
+      ],
+    },
+  });
+  const marks: EndpointFailingMark[] = [];
+  for (const row of rows) {
+    const failing = storedFailingMark(row, now);
+    if (failing !== null) {
+      marks.push({
+        webhookId: String(row.id),
+        name: String(row.name),
+        failing,
+      });
+    }
+  }
+  return marks;
 }

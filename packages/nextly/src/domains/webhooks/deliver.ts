@@ -18,7 +18,10 @@
  * @module domains/webhooks/deliver
  */
 
-import type { SelectOptions } from "@nextlyhq/adapter-drizzle/types";
+import type {
+  SelectOptions,
+  TransactionContext,
+} from "@nextlyhq/adapter-drizzle/types";
 
 import {
   ExternalUrlError,
@@ -42,7 +45,6 @@ import {
 import {
   endFailureRun,
   recordFailureForGood,
-  type EndpointSwitchedOff,
   type FinalFailure,
 } from "./failure-run";
 import { liveSecretEntries, normalizeSecretEntries } from "./secret-entries";
@@ -113,8 +115,11 @@ interface AttemptLogEntry {
   error?: string;
 }
 
-/** The transaction surface the lease claim needs (subset of the adapter tx). */
-export interface DeliverTx {
+/**
+ * The transaction surface delivery needs (subset of the adapter tx): the lease
+ * claim and finalization, and the switch-off's email job queued beside it.
+ */
+export interface DeliverTx extends Pick<TransactionContext, "insert"> {
   select<T = unknown>(table: string, options?: SelectOptions): Promise<T[]>;
   update<T = unknown>(
     table: string,
@@ -192,12 +197,6 @@ export interface DeliverDeps {
    * writer and closer. Defaults to the installed notices service's.
    */
   failureAlerts?: DeliveryFailureAlerts;
-  /**
-   * Told of an endpoint this drain just switched off, once, after the write
-   * recording it landed: the one email to its creator and the people who may
-   * manage webhooks. Defaults to the installed email service's.
-   */
-  onSwitchedOff?: (switchedOff: EndpointSwitchedOff) => Promise<void>;
 }
 
 export interface DeliverResult {
@@ -691,7 +690,7 @@ async function attemptDelivery(
  * When this failure switched the webhook off, no alert is raised for it, and
  * the webhook's open failure alerts are closed, as when a person turns a
  * webhook off: the alert counts a webhook that is off as fixed. The one email
- * about the switch-off goes instead, after the switch-off has committed.
+ * about the switch-off was queued in the same transaction instead.
  */
 async function finalizeFailedForGood(
   deps: DeliverDeps,
@@ -712,7 +711,6 @@ async function finalizeFailedForGood(
   if (!outcome.landed) return "abandoned";
   if (outcome.result !== null) {
     await alertsOf(deps).fixed(row.webhookId);
-    await tellSwitchedOff(deps, outcome.result);
   } else {
     await alertsOf(deps).failed({
       id: row.id,
@@ -722,29 +720,6 @@ async function finalizeFailedForGood(
     });
   }
   return "failed";
-}
-
-/**
- * Send the one email about a switch-off, never failing the drain: the
- * switch-off has committed, and a failure here is logged.
- */
-async function tellSwitchedOff(
-  deps: DeliverDeps,
-  switchedOff: EndpointSwitchedOff
-): Promise<void> {
-  try {
-    // Loaded on first use: a switch-off is rare, and the email's recipients
-    // and send reach code no ordinary delivery needs.
-    const tell =
-      deps.onSwitchedOff ??
-      (await import("./switched-off-email")).switchedOffEmails(deps.logger);
-    await tell(switchedOff);
-  } catch (err) {
-    deps.logger?.warn(
-      `webhook ${switchedOff.webhookId} was disabled, but its email could not be sent`,
-      { error: errorForLog(err) }
-    );
-  }
 }
 
 /**

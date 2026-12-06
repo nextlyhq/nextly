@@ -332,9 +332,13 @@ good in a row. The run starts with its first failure, and any delivery that arri
   day old.
 - **One email.** Everyone who may manage webhooks gets one email, "Webhook disabled:
   {name}", naming the endpoint, its address's host, since when it failed, how many
-  deliveries failed for good and the last one's time and error. The endpoint's creator is
-  among them while they may still manage webhooks. No other email is sent for that
-  switch-off. The email needs an email provider; see [email](/docs/guides/email).
+  deliveries failed for good and the last one's time and error, with a link to the
+  endpoint's page, where the whole address is shown. The endpoint's creator is among them
+  while they may still manage webhooks. No other email is sent for that switch-off. The email
+  is queued with the switch-off and sent by the next background jobs run
+  ([background jobs](/docs/jobs)); it needs an email provider
+  ([email](/docs/guides/email)). It names the host only, because many webhook addresses
+  carry their secret in the path.
 
 These limits are fixed. A delivery that was never sent doesn't count: a test send, one to an
 endpoint that is already disabled or deleted, and one whose event can't be sent.
@@ -363,8 +367,10 @@ back on. Events are kept 30 days by default
 ([retention](/docs/webhooks/retention)), so missed events older than the outbox keeps can't
 be resent.
 
-An endpoint read (`GET /admin/api/webhooks/:id` and the list) carries the state, marked
-experimental:
+An endpoint read carries the state, marked experimental: `GET /admin/api/webhooks/:id` and
+the list, and from server code `nextly.webhooks.get({ id })` and `nextly.webhooks.list()`,
+which answer the same shape and, with `overrideAccess: false`, ask the same permission
+(`read-webhooks` or `update-webhooks`):
 
 ```ts
 type WebhookStates = {

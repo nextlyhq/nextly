@@ -46,7 +46,11 @@ webhooks are told once.
   (`POST /admin/api/webhooks/:id/missed-events/resend`) or the offer declined
   (`.../missed-events/decline`); nothing is resent by itself. Missed events older than the
   outbox keeps (30 days by default) can't be resent.
-- Endpoint reads gain `failing` and `switchedOff`, both experimental.
+- Endpoint reads gain `failing` and `switchedOff`, both experimental. Server code can read
+  endpoints with the new experimental `nextly.webhooks.list()` and `nextly.webhooks.get({ id })`,
+  in the same shape and, with `overrideAccess: false`, under the same permission as REST.
+- The email is queued with the switch-off, so it exists exactly when the switch-off does, and
+  is sent by the next background jobs run.
 
 What changes for an existing site: the count starts with the first delivery that fails for
 good after the upgrade, so an endpoint that was already failing every delivery is marked
