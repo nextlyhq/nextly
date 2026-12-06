@@ -693,7 +693,9 @@ describe.each(getConfiguredTestDialects())(
       };
       const notRunningItem = {
         id: "core/system-scheduled-work-not-running",
-        label: "Scheduled work isn't running: a scheduled release was missed",
+        label: "Scheduled work isn't running",
+        reason:
+          "A scheduled release was missed: no jobs pass has run in 15 minutes.",
         count: 1,
         severity: "critical",
         help: SCHEDULED_WORK_DOCS,

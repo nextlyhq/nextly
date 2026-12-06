@@ -442,9 +442,11 @@ const SCHEDULED_WORK_PROBLEMS: readonly SystemProblem<ScheduledWorkHealth>[] = [
   },
   {
     id: "core/system-scheduled-work-not-running",
-    label: "Scheduled work isn't running: a scheduled release was missed",
+    // Short, so a narrow row still shows the label whole; the reason opens
+    // with the missed release.
+    label: "Scheduled work isn't running",
     reason:
-      "A release is past its time and no jobs pass has run in 15 minutes.",
+      "A scheduled release was missed: no jobs pass has run in 15 minutes.",
     help: SCHEDULED_WORK_DOCS,
     single: true,
     count: work => (work.level === "not-running" ? 1 : 0),
