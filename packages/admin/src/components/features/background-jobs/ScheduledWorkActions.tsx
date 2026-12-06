@@ -97,7 +97,9 @@ export function ScheduledWorkActions({
     }
   };
 
-  const size = compact ? "h-8 px-3 text-xs" : "h-8 px-3 text-sm";
+  const size = compact
+    ? "h-8 gap-1.5 px-3 text-xs"
+    : "h-8 gap-1.5 px-3 text-sm";
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
       <Button
