@@ -690,27 +690,32 @@ export interface Nextly {
    * ```typescript
    * const nextly = await getNextly(config);
    *
-   * // Upload media
+   * // Upload media, as trusted server code
    * const media = await nextly.media.upload({
+   *   overrideAccess: true,
    *   file: { data: buffer, name: 'image.jpg', mimetype: 'image/jpeg', size: buffer.length },
    *   altText: 'My image',
    * });
    *
-   * // List media
-   * const files = await nextly.media.find({ folder: 'uploads', limit: 20 });
+   * // List media, as the person asking
+   * const files = await nextly.media.find({ folder: 'uploads', limit: 20, user: session.user });
    *
-   * // Get by ID
+   * // Get by ID, as a visitor: answered by the Public role's read-media
    * const file = await nextly.media.findByID({ id: 'media-123' });
    *
    * // Update metadata
-   * await nextly.media.update({ id: 'media-123', data: { altText: 'Updated' } });
+   * await nextly.media.update({
+   *   overrideAccess: true,
+   *   id: 'media-123',
+   *   data: { altText: 'Updated' },
+   * });
    *
    * // Delete
-   * await nextly.media.delete({ id: 'media-123' });
+   * await nextly.media.delete({ id: 'media-123', overrideAccess: true });
    *
    * // Folders
-   * const folder = await nextly.media.folders.create({ name: 'Photos' });
-   * const folders = await nextly.media.folders.list();
+   * const folder = await nextly.media.folders.create({ name: 'Photos', overrideAccess: true });
+   * const folders = await nextly.media.folders.list({ overrideAccess: true });
    * ```
    */
   media: {
