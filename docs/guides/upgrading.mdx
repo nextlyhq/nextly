@@ -91,70 +91,72 @@ npx nextly codemods run checked-server-calls
 ```
 
 The first run changes nothing and lists the calls it would rewrite. The second rewrites them, then
-lists the calls it found but could not rewrite safely. When the codemod can't prove a name comes
-from Nextly, it lists the call instead of rewriting it. Change those by hand:
+lists every other call it found that may have relied on the old default. **It rewrites only what it
+is certain of, and lists the rest: look at every listed call before you upgrade.** It never
+follows a value from one name to another to decide whether a call was trusted, since a wrong guess
+there would give trust to a call that ran checked.
 
+It rewrites, adding `overrideAccess: true` first in the options (or `as: "system"` on a plugin
+service):
+
+- a Direct API call made directly on the shared instance: `nextly` imported from `nextly` or
+  `nextly/runtime` under its own name; the result of `getNextly()`, `getCachedNextly()` or
+  `requireNextly()` with no arguments, each imported from Nextly under its own name, or of the
+  `getNextlyInstance()` helper `nextly init` writes, imported from your own module; and a hook's
+  `req.nextly` (`request.nextly`, `args.req.nextly`). Namespaces count:
+  `nextly.users.find(...)`, `nextly.media.folders.list(...)`;
+- a plugin service call made directly on `ctx.services.<service>`, where `ctx` is a parameter of a
+  hook your `definePlugin(...)` definition holds, or a parameter typed `PluginContext`, in a file
+  that imports from Nextly;
+- `new Nextly()` and `new Nextly({ ... })`, with `Nextly` imported from `nextly` under its own
+  name.
+
+Each name in such a call must be given a value exactly once in the file, and the options must be
+an object literal whose keys are all plain names, or left out.
+
+It lists, with the file and line and the reason, for you to change by hand:
+
+- a call through a second name for the instance, the context, the services container or a
+  service: `const api = nextly`, `import { nextly as cms }`, `const { nextly: api } = req`,
+  `const s = ctx.services`, `const { media } = ctx.services`, `const files = media`, a name a
+  hook saved the context under, and a getter imported under another name or reached through a
+  whole-module import (`runtime.requireNextly()`);
+- a name given a value more than once in the file (a parameter, a variable or an assignment of the
+  same name, `ctx = client`), and a callback inside a hook;
+- options held in a name, spread in, or written with a key that is not a plain name
+  (`{ [key]: value }`, `{ ["user"]: editor }`), arguments spread into the call, and a method
+  chosen at run time;
+- an access option whose value may be undefined, and a plugin service call naming a `user` with no
+  `as`;
+- a media read that passes none of its arguments (`listMedia()`), and `ctx.services.versions`
+  calls;
 - `requireNextly(...)` itself where its defaults set `overrideAccess: true`, a `user` or an
-  `actor`, or can't be read (held in a name, built by an expression, or spreading a value in),
-  since those now throw: take them off it, and ask for trust or name the person on each call;
-- a method chosen at run time, or arguments spread into the call;
-- plugin service options held in a variable, or naming a `user` with no `as`, a media read that
-  passes none of its arguments (`listMedia()`), and `ctx.services.versions` calls;
-- a call on `requireNextly(config)`'s instance, or on `new Nextly(options)` whose options are a
-  variable, whose default the codemod cannot see. Where any file in the project calls
-  `requireNextly(config)`, every call on the shared instance is listed, since that call sets the
-  default they all follow. The project is searched for that file even when you name paths to
-  rewrite. The search errs toward listing: any mention of `requireNextly` in code, outside imports
-  and exports, counts unless it is an empty call `requireNextly()`, so a getter handed on under
-  another name (`const get = requireNextly`) counts too, and so does a file that does not parse;
-- options with a computed key the codemod cannot read (`{ [key]: value }`), which may set any
-  option; a key written as a literal (`{ ["user"]: editor }`) is read as the plain one;
-- a call on a name declared as `Nextly`, or on what a function of your own returns, directly or
-  through a name holding it (`(await instance()).findSingle(...)`,
-  `const api = await getCms(); api.find({ collection: "posts" })`), when its method is one only
-  the Direct API has or its options name a `collection` or a `slug`;
-- a call on a namespace taken off the instance (`const { users } = nextly`,
-  `const media = nextly.media`), and a method chosen at run time on a namespace or a plugin
-  service;
-- options given as a variable or containing a spread, a `new Nextly({ ...options })`'s included,
-  since they may set `overrideAccess` or name a person;
-- a plugin service taken out of `.services` with a default (`const { media = fallback } =
-  ctx.services`), since the name may hold the default;
-- a name the file also uses for something else;
-- `collections.<method>` called outside `.services`;
-- a `.services` call in a file that imports nothing from Nextly (`nextly`, a `nextly/...` subpath
-  or an `@nextlyhq` package), or on anything the file doesn't tie to a plugin's own context, since
-  it may be another API's: the context is a `ctx` typed `PluginContext`, the parameter of a hook
-  the `definePlugin(...)` definition holds (not of a callback inside that hook), or a name your
-  code gives either;
-- a call on what a function named `getNextly`, `getCachedNextly` or `requireNextly` returns when
-  the file doesn't import it from `nextly` or `nextly/runtime`: a function of your own, another
-  library's, or another object's (`client.getNextly()`), when its method is one only the Direct
-  API has or its options name a `collection` or a `slug`;
-- a call on a name imported from a module of your own (`import { cms } from "@/lib/cms"`), when
-  its method is one only the Direct API has or its options name a `collection` or a `slug`;
-- a `new` whose `Nextly` the file also declares as something else, such as a parameter of that
-  name;
-- a `nextly` imported from a module other than the `nextly` package, such as a site's own
-  `@/lib/nextly`, and a parameter or object property named `nextly`, also under a name your code
-  gives it (`const cms = deps.nextly`, `const { nextly: cms } = deps`) or a namespace taken off
-  it. A request's `nextly` (`req.nextly`, `const { nextly: api } = req`, a hook's
-  `({ req: { nextly } })`) is the shared instance, and is rewritten.
+  `actor`, or can't be read, since those now throw: take them off it, and ask for trust or name
+  the person on each call;
+- a call on `requireNextly(config)`'s instance. Where any file in the project may configure the
+  shared instance, every call on it is listed, since that call sets the default they all follow.
+  The project is searched for that file even when you name paths to rewrite, and the search errs
+  toward listing: any mention of `requireNextly` in code, outside imports and exports, counts
+  unless it is an empty call `requireNextly()`, and so does a whole-module import of
+  `nextly/runtime` read by anything but a plain member, or a file that does not parse;
+- a `.services` call on anything else, in any file, and `collections.<method>` called outside
+  `.services`;
+- a call on a value that mentions Nextly (`deps.nextly`, a parameter named `nextly` or typed
+  `Nextly`), a method only the Direct API has (`findByID`, `findSingle`, ...) on anything, and a
+  Direct API method whose options name a `collection` or a `slug`, whatever it is called on;
+- a namespace's method (`cms.users.find(...)`) on a value imported from a module of your own or on
+  what a function returns;
+- `new Nextly(...)` through an alias or a whole-module import, or whose options are held in a
+  name or spread in.
 
-It rewrites calls made on `nextly`, on `getNextly()`, `getCachedNextly()` and `requireNextly()`
-imported from `nextly` or `nextly/runtime` (under any name: `import { requireNextly as loadCms }`,
-or `runtime.requireNextly()` of `import * as runtime`), on `getNextlyInstance()`, the helper
-`nextly init` writes, imported from your own module, on a name your code gives one of those
-(`const cms = nextly`, `import { nextly as cms }`), and on a plugin's own `ctx.services` (or a name your code gives it, `const services =
-ctx.services`) in a file that imports from Nextly, and puts trust on `new Nextly()` where the file imports `Nextly` from `nextly`. It does not follow an instance handed into a
-function of your own under another name (`loadSettings({ cms })`), a method taken off the instance
-(`const { find } = nextly`), nor a call on what a function of your own returns whose method another
-API could share and whose options name no collection or Single (`api.find(query)`): search for
-those by hand. It reads your project's source files only,
-never the database, and skips `node_modules`, `.next`, `dist` and a package's own `build`, `out`
-and `coverage`. Give it files or folders after the codemod's name to limit it to those. Each run
-exits 0; `--json` lists what is left for a script to act on. The command is experimental: its name
-may change in a later release.
+It leaves alone a call on another object whose method the Direct API shares and whose options name
+no collection or Single (`items.find(fn)`, `api.find(query)`), and it does not see an instance
+handed into a function of your own under another name (`loadSettings({ cms })`) or a method taken
+off the instance (`const { find } = nextly`): search for those by hand. It reads your project's
+source files only, never the database, and skips `node_modules`, `.next`, `dist` and a package's
+own `build`, `out` and `coverage`. Give it files or folders after the codemod's name to limit it to
+those. Each run exits 0; `--json` lists what is left for a script to act on. The command is
+experimental: its name may change in a later release.
 
 A call the codemod puts `overrideAccess: true` on behaves exactly as it did before. Where a call
 serves a page anyone may see, you may prefer to leave trust off, so visitors see only what your

@@ -18,7 +18,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runCodemodAction } from "../run-codemod";
 
 const TRUSTED_READ =
-  'export const a = () => nextly.find({ collection: "a" });\n';
+  'import { nextly } from "nextly";\nexport const a = () => nextly.find({ collection: "a" });\n';
 const LEFT_FOR_HAND =
   "export const b = (ctx, opts) => ctx.services.collections.listEntries('a', {}, opts);\n";
 
@@ -84,7 +84,7 @@ describe("nextly codemods run", () => {
     await project({ "src/a.ts": TRUSTED_READ, "src/b.ts": LEFT_FOR_HAND });
     const printed = await run({ dryRun: true });
     expect(await readFile(join(root, "src/a.ts"), "utf8")).toBe(TRUSTED_READ);
-    expect(printed).toContain("Would edit src/a.ts:1:");
+    expect(printed).toContain("Would edit src/a.ts:2:");
     expect(printed).toContain("Left for you to change by hand: src/b.ts:1:");
     expect(printed).toContain("Dry run: nothing was changed.");
   });
@@ -113,6 +113,14 @@ describe("nextly codemods run", () => {
     [
       "on a line after a string holding //",
       'const url = "https://example.com"; export const boot = () => requireNextly({ overrideAccess: false });\n',
+    ],
+    [
+      "through a whole-module import read by a computed member",
+      'import * as runtime from "nextly/runtime";\nexport const boot = () => runtime["requireNextly"]({ overrideAccess: false });\n',
+    ],
+    [
+      "through a whole-module import handed on",
+      'import * as runtime from "nextly/runtime";\nexport const boot = () => start(runtime);\n',
     ],
     [
       "through a second name for the getter",
@@ -145,7 +153,7 @@ describe("nextly codemods run", () => {
   it("reads a file that only imports the getter, or calls it with nothing, as configuring nothing", async () => {
     await project({
       "lib/cms.ts":
-        'import { requireNextly } from "nextly/runtime";\n// requireNextly(config) is never called here.\nconst note = "requireNextly(config)";\nexport const cms = () => requireNextly( /* no defaults */ );\n',
+        'import { requireNextly } from "nextly/runtime";\nimport * as runtime from "nextly/runtime";\n// requireNextly(config) is never called here.\nconst note = "requireNextly(config)";\nexport const cms = () => requireNextly( /* no defaults */ );\nexport const again = () => runtime.requireNextly();\nexport const other = () => runtime.getNextly();\n',
       "app/page.ts": TRUSTED_READ,
     });
     const report = JSON.parse(await run({ dryRun: true, json: true })) as {

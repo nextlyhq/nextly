@@ -5,34 +5,33 @@
  * Server calls are now checked unless they ask for trust: a Direct API call
  * that passes no `overrideAccess`, and a plugin service call that passes no
  * `as`, are judged by the access rules, and as a visitor when they name
- * nobody. Code written before that relied on the old default. This rewrites
- * each such call so it behaves exactly as it did:
+ * nobody.
  *
- * - a Direct API call gains `overrideAccess: true` as the FIRST option, so an
- *   option the call already sets, or spreads in, still wins as it did over
- *   the old default; an options value held in a variable is spread after it
- *   (`{ overrideAccess: true, ...args }`); a call with no options gets them;
- * - a plugin service call (`ctx.services.collections`, `ctx.services.media`)
- *   with no options, or options naming no `as`, `user` or person, gains
- *   `as: "system"`.
+ * It rewrites only what it is certain of, and lists everything else. Certain
+ * is read from the syntax of the call alone, never from where a value came
+ * from:
  *
- * What it cannot rewrite without changing what the code means is listed, not
- * guessed at: a method chosen at run time, arguments spread into the call,
- * plugin service options held in a variable or naming a `user` with no `as`
- * (a user absent at run time ran as the system before, and an `as` in front
- * of a present one would make it trusted), `ctx.services.versions` calls
- * (whose options sit in no one place), and the collection service's own
- * methods on an object that is not reached through `.services`.
+ * - a Direct API call made directly on the shared instance: `nextly`
+ *   imported from Nextly under its own name, a getter's result
+ *   (`getNextly()`, `getCachedNextly()`, `requireNextly()`, the site's
+ *   `getNextlyInstance()`, each imported under its own name), or a hook's
+ *   `req.nextly`; it gains `overrideAccess: true` as the first option, so an
+ *   option the call already sets still wins as it did over the old default;
+ * - a plugin service call made directly on `ctx.services.<service>`, where
+ *   `ctx` is a parameter of a hook a `definePlugin(…)` definition holds, or a
+ *   parameter typed `PluginContext`; it gains `as: "system"`;
+ * - `new Nextly(…)`, with `Nextly` imported from Nextly under its own name.
  *
- * Which calls it reads as server calls: methods of an expression named
- * `nextly` (`nextly.find`, `req.nextly.find`, `t.nextly.users.find`), of
- * `getNextly()`, `getCachedNextly()`, `requireNextly()` and
- * `getNextlyInstance()`, of a name a file binds to one of those or declares
- * as `Nextly`; and the services reached through `.services`, or bound from
- * it (`const { collections } = ctx.services`). Calls made through any other
- * name, or a method taken off the instance (`const { find } = nextly`), are
- * neither rewritten nor listed: review them by hand. Only methods whose
- * access the default decides are touched.
+ * Each name in such a call must be given a value exactly once in the file,
+ * and the options must be a literal whose keys are all plain names.
+ *
+ * Anything else that may be such a call is listed with its line, for a person
+ * to look at: a second name for the instance, the context, the container or a
+ * service; a name given a value more than once; a destructured service; a
+ * method chosen at run time; options held in a name, spread in, or written
+ * with a computed key. The codemod does not follow values from one name to
+ * another to decide whether a call was trusted: that is an analysis without
+ * an end, and a wrong guess there would give trust to a call that ran checked.
  *
  * Pure: text in, text out. Reading and writing files is the command's.
  *
@@ -132,9 +131,9 @@ export const DIRECT_NAMESPACES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * The Direct API methods no other common object has, so a call of one on the
- * result of a function the codemod does not know (`(await instance()).findByID`)
- * is listed: it is most likely made on the Direct API.
+ * The Direct API methods no other common object has, so a call of one made
+ * anywhere but directly on the shared instance is listed: it is most likely
+ * made on the Direct API.
  */
 const DISTINCT_DIRECT_METHODS: ReadonlySet<string> = new Set([
   "bulkDelete",
@@ -157,6 +156,9 @@ const NEXTLY_GETTERS: ReadonlySet<string> = new Set([
   "getNextlyInstance",
 ]);
 
+/** The helper `nextly init` writes into a site, which hands out the shared instance. */
+const SITE_GETTER = "getNextlyInstance";
+
 /**
  * Where each plugin service method takes its options, from the tables the
  * services themselves resolve options by, so the two never disagree.
@@ -177,6 +179,57 @@ const SERVICE_OPTIONS_AT: Readonly<
   users: USER_OPTIONS_AT,
 };
 
+/** The plugin services whose calls the default decides: those above, and the history service. */
+const SERVICES: ReadonlySet<string> = new Set([
+  ...Object.keys(SERVICE_OPTIONS_AT),
+  "versions",
+]);
+
+/** Every method of a service in {@link SERVICE_OPTIONS_AT}, whichever service. */
+const SERVICE_METHODS: ReadonlySet<string> = new Set(
+  Object.values(SERVICE_OPTIONS_AT).flatMap(table => Object.keys(table))
+);
+
+/**
+ * The collection service's methods no other API is likely to share, by which
+ * it is known when handed on without `.services` in front of it. `count`,
+ * `createMany` and `updateMany` could be anything's.
+ */
+const COLLECTION_OWN_METHODS: ReadonlySet<string> = new Set(
+  Object.keys(SERVICE_OPTIONS_AT.collections).filter(
+    name => !["count", "createMany", "updateMany"].includes(name)
+  )
+);
+
+/** The package the Direct API is published as. */
+const NEXTLY_PACKAGE = "nextly";
+
+/** The modules of Nextly's own package that export the instance and its getters. */
+const GETTER_MODULES: ReadonlySet<string> = new Set([
+  NEXTLY_PACKAGE,
+  `${NEXTLY_PACKAGE}/runtime`,
+]);
+
+/** What an import from Nextly may hand out the instance by: the instance, its class, a getter, or the whole module. */
+const INSTANCE_IMPORTS: ReadonlySet<string> = new Set([
+  "nextly",
+  "Nextly",
+  "*",
+  ...NEXTLY_GETTERS,
+]);
+
+/** The listing for a call that may be a Direct API call the codemod cannot be sure of. */
+const DIRECT_UNSURE =
+  "can't tell whether this call relied on trusted access: it is not made directly on the shared instance (`nextly`, a getter's result, or a hook's `req.nextly`). If it did, add `overrideAccess: true`";
+
+/** The listing for a call that may be a plugin service call the codemod cannot be sure of. */
+const SERVICE_UNSURE =
+  "can't tell whether this call relied on trusted access: it is not made directly on `ctx.services` of a plugin hook's own parameter. If it did, add `as: \"system\"` where the plugin acts for itself";
+
+/** The listing for a construction the codemod cannot be sure is Nextly's. */
+const CONSTRUCTION_UNSURE =
+  "can't tell whether this builds Nextly's own instance: `Nextly` is not imported from Nextly under its own name, or is given another value in this file. If it is, add `overrideAccess: true` where it relied on trusted access";
+
 /** A text change: the range `[start, end)` replaced by `text`. */
 interface Edit {
   start: number;
@@ -184,7 +237,13 @@ interface Edit {
   text: string;
 }
 
-/** The node an expression stands for, past parentheses-free wrappers that change no value. */
+/** What the codemod does with one call. */
+type Decision =
+  | { kind: "edit"; edits: Edit[] }
+  | { kind: "leave" }
+  | { kind: "list"; reason: string };
+
+/** The node an expression stands for, past wrappers that change no value. */
 function unwrapped(node: unknown): unknown {
   let current = node;
   while (
@@ -220,6 +279,15 @@ function memberName(node: unknown): string | undefined {
     : undefined;
 }
 
+/** The object a member is read off, past wrappers, or undefined for any other node. */
+function memberObject(node: unknown): unknown {
+  return isNode(node) &&
+    (node.type === "MemberExpression" ||
+      node.type === "OptionalMemberExpression")
+    ? unwrapped(node.object)
+    : undefined;
+}
+
 /** `node` as a call, past `await` and parentheses, or undefined. */
 function callOf(node: unknown): SyntaxNode | undefined {
   const call = unwrapped(node);
@@ -230,569 +298,27 @@ function callOf(node: unknown): SyntaxNode | undefined {
     : undefined;
 }
 
-/** The name a call's callee is known by: `getNextly`, `site.getNextly`. */
-function calleeName(call: SyntaxNode): string | undefined {
-  const callee = unwrapped(call.callee);
-  if (isNode(callee) && callee.type === "Identifier") {
-    return callee.name as string;
-  }
-  return memberName(callee);
-}
-
-/**
- * Which getter `call` calls, if any, through the file's {@link Getters}: a
- * plain name the file imports one under, or a getter of a whole-module
- * import of Nextly (`runtime.requireNextly()`). Another object's `getNextly`
- * is not one.
- */
-function getterName(call: SyntaxNode, getters: Getters): string | undefined {
-  const callee = unwrapped(call.callee);
-  if (isNode(callee) && callee.type === "Identifier") {
-    return getters.names.get(callee.name as string);
-  }
-  const name = memberName(callee);
-  const module = isNode(callee) ? nameOf(unwrapped(callee.object)) : undefined;
-  return name !== undefined &&
-    NEXTLY_GETTERS.has(name) &&
-    module !== undefined &&
-    getters.modules.has(module)
-    ? name
+/** `node`'s name where it is a plain identifier. */
+function identifierName(node: unknown): string | undefined {
+  return isNode(node) && node.type === "Identifier"
+    ? (node.name as string)
     : undefined;
 }
 
-/**
- * Whether `node` calls a function that hands out the Direct API, and how:
- * `shared` for the shared instance as it stands, `configured` for
- * `requireNextly(config)`, whose instance's default is set where it was first
- * built, which this file cannot see.
- */
-function getterCall(
-  node: unknown,
-  getters: Getters
-): "shared" | "configured" | undefined {
-  const call = callOf(node);
-  const name = call ? getterName(call, getters) : undefined;
-  if (name === undefined) return undefined;
-  const args = (call!.arguments as unknown[]) ?? [];
-  return name === "requireNextly" && args.length > 0 ? "configured" : "shared";
-}
-
-/** Whether `node` is the Direct API: a getter's call, a name bound to one, or anything named `nextly`. */
-function isNextly(node: unknown, bound: Bound): boolean {
-  const value = unwrapped(node);
-  if (!isNode(value)) return false;
-  if (value.type === "Identifier")
-    return bound.nextly.has(value.name as string);
-  if (memberName(value) === "nextly") return onRequest(value.object);
-  return getterCall(value, bound.getters) === "shared";
-}
-
-/**
- * Whether `node` is a request, whose `nextly` a hook is handed: `req`,
- * `request`, or any `.req`. Another object's `nextly` was passed in, and may
- * be an instance whose default the codemod cannot see.
- */
-function onRequest(node: unknown): boolean {
-  const value = unwrapped(node);
-  const name =
-    isNode(value) && value.type === "Identifier"
-      ? (value.name as string)
-      : memberName(value);
-  return name === "req" || name === "request";
-}
-
-/** Whether `id` is declared with the type `Nextly`: `(api: Nextly) => …`. */
-function typedNextly(id: SyntaxNode): boolean {
-  return typeNameOf(id) === "Nextly";
-}
-
-/** The plain type name `id` is declared with: `Nextly` of `(api: Nextly) => …`. */
-function typeNameOf(id: SyntaxNode): string | undefined {
-  const annotation = id.typeAnnotation;
-  const type = isNode(annotation) ? annotation.typeAnnotation : undefined;
-  if (!isNode(type) || type.type !== "TSTypeReference") return undefined;
-  const name = type.typeName;
-  return isNode(name) && name.type === "Identifier"
-    ? (name.name as string)
-    : undefined;
-}
-
-/** The names a file binds, and to what. */
-interface Bound {
-  /** Names of the shared Direct API: `nextly`, `const api = await getNextly()`. */
-  nextly: Set<string>;
-  /**
-   * Names only declared `Nextly` (`(api: Nextly) => …`): an instance, but not
-   * known to be the shared one, whose default an instance of its own may set.
-   */
-  typed: Set<string>;
-  /** Names given `requireNextly(config)`: an instance whose default is set elsewhere. */
-  configured: Set<string>;
-  /**
-   * Names holding a `nextly` passed in on something other than a request
-   * (`const api = deps.nextly`): another library's member, or an instance of
-   * the site's own, so their calls are listed, as `deps.nextly.find(…)` is.
-   */
-  passed: Set<string>;
-  /** Names of a plugin service, by which: `const { collections } = ctx.services`. */
-  services: Map<string, string>;
-  /**
-   * Names taken out of `.services` with a default
-   * (`const { media = fallback } = ctx.services`): they may hold the
-   * default, which is not Nextly's, so their calls are listed.
-   */
-  defaulted: Set<string>;
-  /**
-   * Second names for a plugin's services container (`const s = ctx.services`,
-   * `const { services: s } = ctx`): a service reached off one is read as one
-   * reached off `ctx.services`.
-   */
-  containers: Set<string>;
-  /**
-   * Names known to hold a plugin's own context: one typed `PluginContext`, a
-   * parameter of a function inside `definePlugin(…)`, or a name given one.
-   * A service is rewritten only where it is reached off one of these.
-   */
-  contexts: Set<string>;
-  /** Second names for the services container known to be a plugin's context's. */
-  provenContainers: Set<string>;
-  /** Names of a plugin service taken off a container known to be a plugin's context's. */
-  provenServices: Set<string>;
-  /**
-   * Names bound to the Direct API somewhere in the file that also name
-   * something else in it (a parameter, another value, another import). The
-   * file is read as a whole, not scope by scope, so which one a call reaches
-   * is not known here: its calls are listed, never rewritten.
-   */
-  ambiguous: Set<string>;
-  /**
-   * Names bound to what a function of the file's own returns
-   * (`const api = await getCms()`), by that function's name: possibly the
-   * Direct API, which the codemod cannot see.
-   */
-  unknown: Map<string, string>;
-  /** Names a Direct API namespace was taken off into: `const { users } = nextly`. */
-  namespaces: Set<string>;
-  /** The file that configures the shared instance with `requireNextly(config)`, if any. */
-  sharedConfiguredIn?: string;
-  /** The names the Nextly class is reached by in the file. */
-  constructors: Constructors;
-  /** The names the getters are called by in the file. */
-  getters: Getters;
-  /**
-   * Whether the file imports from one of Nextly's packages, as a plugin's
-   * does. Only there is a `.services` read as a plugin's `ctx.services`.
-   */
-  importsFromNextly: boolean;
-  /**
-   * Values the file imports from a module other than Nextly's, by the module:
-   * `cms` of `import { cms } from "@/lib/cms"`, which may be the shared
-   * instance exported under a name of the site's own.
-   */
-  imported: Map<string, string>;
-  /**
-   * Names a plugin's context is given that the file also declares as
-   * something else (`init(ctx) { list.map(ctx => …) }`): which a call reaches
-   * is not known here, so none of them is read as the context.
-   */
-  shadowed: ReadonlySet<string>;
-  /**
-   * Names the file declares more than once (`const s = ctx.services` beside
-   * `list.map(s => …)`): which declaration a use reaches is not read here,
-   * so none of them is proven a plugin's own context, container or service.
-   */
-  reused: ReadonlySet<string>;
-}
-
-/** Whether `node` is `new Nextly(…)`: an instance whose default its own options set. */
-function isNewNextly(node: unknown, constructors: Constructors): boolean {
-  const value = unwrapped(node);
-  if (!isNode(value) || value.type !== "NewExpression") return false;
-  const callee = unwrapped(value.callee);
-  if (!isNode(callee)) return false;
-  if (callee.type === "Identifier") {
-    return constructors.names.has(callee.name as string);
-  }
-  // `new N.Nextly(…)`, where `import * as N from "nextly"`.
-  const module = unwrapped(callee.object);
-  return (
-    memberName(callee) === "Nextly" &&
-    isNode(module) &&
-    module.type === "Identifier" &&
-    constructors.modules.has(module.name as string)
-  );
-}
-
-/**
- * The names the Nextly class is reached by in a file: the name it imports it
- * under from `nextly` (`import { Nextly }`, `import { Nextly as CMS }`), and
- * the names of `nextly` imported whole (`import * as N`), whose `.Nextly` it
- * is. A `Nextly` the file declares itself, or uses without importing it, is
- * not the Direct API's.
- */
-interface Constructors {
-  names: ReadonlySet<string>;
-  modules: ReadonlySet<string>;
-  /**
-   * Those of `names` and `modules` the file also declares as something else
-   * (a parameter, a variable, a function, a class): read for the whole file,
-   * not scope by scope, so which one a `new` reaches is not known here.
-   */
-  shadowed: ReadonlySet<string>;
-}
-
-/** The {@link Constructors} of the file `root`, read from its imports. */
-function constructorsOf(root: SyntaxNode): Constructors {
-  const names = new Set<string>();
-  const modules = new Set<string>();
-  walk(root, node => {
-    const imports = importedNames(node);
-    if (!imports?.fromNextly) return;
-    for (const { local, specifier } of imports.names) {
-      if (specifier.type === "ImportNamespaceSpecifier") {
-        modules.add(local);
-      } else if (importedName(specifier) === "Nextly") {
-        names.add(local);
-      }
-    }
-  });
-  const declared = localDeclarations(root);
-  const shadowed = new Set(
-    [...names, ...modules].filter(name => declared.has(name))
-  );
-  return { names, modules, shadowed };
-}
-
-/** Every name the file `root` declares itself, other than by an import. */
-function localDeclarations(root: SyntaxNode): Set<string> {
-  const declared = new Set<string>();
-  walk(root, node => {
-    for (const name of declaredNames(node)) declared.add(name);
-    if (node.type !== "VariableDeclarator") return;
-    for (const name of bindingNames(node.id)) declared.add(name);
-  });
-  return declared;
-}
-
-/**
- * The name `new …` reaches the Nextly class by, where the file also declares
- * that name as something else: `CMS` of `function make(CMS) { new CMS() }`.
- */
-function shadowedConstructor(
-  node: SyntaxNode,
-  constructors: Constructors
-): string | undefined {
-  const callee = unwrapped(node.callee);
-  const name = isNode(callee)
-    ? callee.type === "Identifier"
-      ? (callee.name as string)
-      : nameOf(unwrapped(callee.object))
-    : undefined;
-  return name !== undefined && constructors.shadowed.has(name)
-    ? name
-    : undefined;
-}
-
-/**
- * How a file reaches the getters, by its imports only: `names`, each local
- * name a getter is imported under, with the getter it is (`requireNextly as
- * getCms` from `nextly/runtime`, or the `getNextlyInstance` helper `nextly
- * init` writes, from whichever module of the site's holds it); `modules`, the
- * names of Nextly's modules imported whole, whose getters a call names as
- * members. A getter the file declares itself, a name it also declares as
- * something else, and another module's function of a getter's name are not
- * among them: a call on what one returns is listed, not rewritten.
- */
-interface Getters {
-  names: ReadonlyMap<string, string>;
-  modules: ReadonlySet<string>;
-}
-
-/** The helper `nextly init` writes into a site, which hands out the shared instance. */
-const SITE_GETTER = "getNextlyInstance";
-
-/** The {@link Getters} of the file `root`, read from its imports. */
-function gettersOf(root: SyntaxNode): Getters {
-  const names = new Map<string, string>();
-  const modules = new Set<string>();
-  walk(root, node => {
-    const imports = importedNames(node);
-    if (!imports || node.importKind === "type") return;
-    for (const { local, specifier } of imports.names) {
-      if (specifier.type === "ImportNamespaceSpecifier") {
-        if (GETTER_MODULES.has(imports.module)) modules.add(local);
-        continue;
-      }
-      const getter = getterImported(imports.module, specifier);
-      if (getter !== undefined) names.set(local, getter);
-    }
-  });
-  const declared = localDeclarations(root);
-  for (const name of [...names.keys(), ...modules]) {
-    if (declared.has(name)) {
-      names.delete(name);
-      modules.delete(name);
+/** Every node under `root`, depth first. */
+function walk(root: SyntaxNode, visit: (node: SyntaxNode) => void): void {
+  visit(root);
+  for (const [key, value] of Object.entries(root)) {
+    if (key === "loc" || key === "extra") continue;
+    if (Array.isArray(value)) {
+      for (const item of value) if (isNode(item)) walk(item, visit);
+    } else if (isNode(value)) {
+      walk(value, visit);
     }
   }
-  return { names, modules };
 }
 
-/** The getter an import specifier brings in from `module`, if it brings in one. */
-function getterImported(
-  module: string,
-  specifier: SyntaxNode
-): string | undefined {
-  if (specifier.importKind === "type") return undefined;
-  const imported = importedName(specifier);
-  // The helper `nextly init` writes lives in the site's own code; a package's
-  // function of that name is another library's.
-  if (imported === SITE_GETTER) {
-    return siteModule(module) ? SITE_GETTER : undefined;
-  }
-  return GETTER_MODULES.has(module) &&
-    imported !== undefined &&
-    NEXTLY_GETTERS.has(imported)
-    ? imported
-    : undefined;
-}
-
-/**
- * Whether `module` is one of the site's own, not a package: a relative or
- * absolute path, or a path alias (`@/lib/nextly`, `~/lib`, `#lib`). A
- * package name never starts so: a scoped one is `@scope/name`.
- */
-function siteModule(module: string): boolean {
-  return /^(\.|\/|@\/|~\/|#)/.test(module);
-}
-
-/** The name an import specifier brings in (`requireNextly` of `requireNextly as getCms`). */
-function importedName(specifier: SyntaxNode): string | undefined {
-  return isNode(specifier.imported)
-    ? (specifier.imported.name as string | undefined)
-    : undefined;
-}
-
-/**
- * An import declaration's module, its local names, each with its specifier,
- * and whether it imports from Nextly's own package; undefined for any other
- * node.
- */
-function importedNames(node: SyntaxNode):
-  | {
-      module: string;
-      fromNextly: boolean;
-      names: { local: string; specifier: SyntaxNode }[];
-    }
-  | undefined {
-  if (node.type !== "ImportDeclaration") return undefined;
-  const module = isNode(node.source) ? String(node.source.value) : "";
-  const names = ((node.specifiers as unknown[]) ?? []).flatMap(specifier =>
-    isNode(specifier) && isNode(specifier.local)
-      ? [{ local: specifier.local.name as string, specifier }]
-      : []
-  );
-  return { module, fromNextly: module === NEXTLY_PACKAGE, names };
-}
-
-/** The service `init` reads, where it is `<…>.services.<service>`, or off a second name for the container. */
-function serviceMember(
-  init: unknown,
-  containers: ReadonlySet<string>
-): string | undefined {
-  const value = unwrapped(init);
-  if (!isNode(value)) return undefined;
-  const service = memberName(value);
-  return isContainer(value.object, containers) ? service : undefined;
-}
-
-/**
- * Whether `node` is a plugin's services container: `ctx.services`, any
- * `.services`, or a second name the file gave one (`Bound.containers`).
- */
-function isContainer(node: unknown, containers: ReadonlySet<string>): boolean {
-  const value = unwrapped(node);
-  if (nameOf(value) === "services") return true;
-  return (
-    isNode(value) &&
-    value.type === "Identifier" &&
-    containers.has(value.name as string)
-  );
-}
-
-/** The names a pattern gives the services container: `{ services: s }`. */
-function containerNames(id: SyntaxNode): string[] {
-  if (id.type !== "ObjectPattern") return [];
-  return ((id.properties as unknown[]) ?? []).flatMap(property => {
-    const named = renamedProperty(property);
-    return named?.key === "services" ? [named.value] : [];
-  });
-}
-
-/** `{ key: value }` of a destructured property naming both as plain names. */
-function renamedProperty(
-  property: unknown
-): { key: string; value: string } | undefined {
-  if (!isNode(property) || property.type !== "ObjectProperty") return undefined;
-  const { key, value } = property;
-  if (!isNode(key) || key.type !== "Identifier") return undefined;
-  if (!isNode(value) || value.type !== "Identifier") return undefined;
-  return { key: key.name as string, value: value.name as string };
-}
-
-/**
- * The names `pattern = init` binds to a plugin service, where `init` is the
- * services container, those it binds with a default (`Bound.defaulted`), and
- * those it gives the container itself (`const { services: s } = ctx`).
- */
-function serviceBindings(id: SyntaxNode, init: unknown, bound: Bound): void {
-  if (id.type === "Identifier") {
-    bindServiceMember(id.name as string, init, bound);
-    return;
-  }
-  // `const { services: s } = ctx`: a second name for the container.
-  const proven = isContext(init, bound);
-  for (const name of containerNames(id)) {
-    bound.containers.add(name);
-    if (proven && !bound.reused.has(name)) bound.provenContainers.add(name);
-  }
-  bindServicePattern(id, init, bound);
-}
-
-/** `const collections = ctx.services.collections`: one service, by name. */
-function bindServiceMember(name: string, init: unknown, bound: Bound): void {
-  const service = serviceMember(init, bound.containers);
-  if (service === undefined) return;
-  bound.services.set(name, service);
-  const container = (unwrapped(init) as SyntaxNode).object;
-  if (containerProven(container, bound) && !bound.reused.has(name)) {
-    bound.provenServices.add(name);
-  }
-}
-
-/** `const { collections, media: files } = ctx.services`: services, by the names given them. */
-function bindServicePattern(id: SyntaxNode, init: unknown, bound: Bound): void {
-  if (id.type !== "ObjectPattern" || !isContainer(init, bound.containers))
-    return;
-  const proven = containerProven(init, bound);
-  for (const property of (id.properties as unknown[]) ?? []) {
-    const named = renamedProperty(property);
-    if (named) bound.services.set(named.value, named.key);
-    if (named && proven && !bound.reused.has(named.value)) {
-      bound.provenServices.add(named.value);
-    }
-    for (const name of defaultedNames(property)) bound.defaulted.add(name);
-  }
-}
-
-/** Whether `node` is a name known to hold a plugin's own context (`Bound.contexts`). */
-function isContext(node: unknown, bound: Bound): boolean {
-  const value = unwrapped(node);
-  return (
-    isNode(value) &&
-    value.type === "Identifier" &&
-    bound.contexts.has(value.name as string)
-  );
-}
-
-/**
- * Whether `node` is the services container of a plugin's own context:
- * `ctx.services` off a context, or a second name given one.
- */
-function containerProven(node: unknown, bound: Bound): boolean {
-  const value = unwrapped(node);
-  if (!isNode(value)) return false;
-  if (value.type === "Identifier") {
-    return bound.provenContainers.has(value.name as string);
-  }
-  return memberName(value) === "services" && isContext(value.object, bound);
-}
-
-/**
- * Whether a service call's owner is reached off a plugin's own context: a
- * service name taken off one, or `<container>.<service>` of one.
- */
-function ownerProven(owner: unknown, bound: Bound): boolean {
-  const value = unwrapped(owner);
-  if (!isNode(value)) return false;
-  if (value.type === "Identifier") {
-    return bound.provenServices.has(value.name as string);
-  }
-  return containerProven(value.object, bound);
-}
-
-/**
- * The names a destructured property binds with a default:
- * `{ media = fallback }`, `{ media: files = fallback }`.
- */
-function defaultedNames(property: unknown): string[] {
-  const value = isNode(property) ? property.value : undefined;
-  return isNode(value) && value.type === "AssignmentPattern"
-    ? bindingNames(value)
-    : [];
-}
-
-/** The package whose `nextly` export is the Direct API. */
-const NEXTLY_PACKAGE = "nextly";
-
-/**
- * Whether the file `root` imports from one of Nextly's packages: `nextly`,
- * a subpath of it, or an `@nextlyhq` package, a type import included.
- */
-function importsFromNextlyIn(root: SyntaxNode): boolean {
-  let found = false;
-  walk(root, node => {
-    const module = importedNames(node)?.module;
-    if (module !== undefined && isNextlyModule(module)) found = true;
-  });
-  return found;
-}
-
-/** Whether `module` is one of Nextly's: `nextly`, a subpath of it, or an `@nextlyhq` package. */
-function isNextlyModule(module: string): boolean {
-  return (
-    module === NEXTLY_PACKAGE ||
-    module.startsWith(`${NEXTLY_PACKAGE}/`) ||
-    module.startsWith("@nextlyhq/")
-  );
-}
-
-/** The modules of Nextly's own package that export a getter. */
-const GETTER_MODULES: ReadonlySet<string> = new Set([
-  NEXTLY_PACKAGE,
-  `${NEXTLY_PACKAGE}/runtime`,
-]);
-
-/**
- * The names a parameter, a catch clause, a function or a class declares in
- * `node`: names that may be something other than the Direct API.
- */
-function declaredNames(node: SyntaxNode): string[] {
-  return scopeIdentifiers(node).map(id => id.name as string);
-}
-
-/** The identifiers `declaredNames` names. */
-function scopeIdentifiers(node: SyntaxNode): SyntaxNode[] {
-  const own =
-    node.type === "FunctionDeclaration" || node.type === "ClassDeclaration"
-      ? bindingIdentifiers(node.id)
-      : [];
-  const params = Array.isArray(node.params)
-    ? node.params.flatMap(param => bindingIdentifiers(param))
-    : [];
-  const caught =
-    node.type === "CatchClause" ? bindingIdentifiers(node.param) : [];
-  return [...own, ...params, ...caught];
-}
-
-/**
- * Every name a binding declares, whatever its pattern: `a`, `a = b`,
- * `...a`, `[a, b]`, `{ a, b: { c } }`, and a constructor's `private a`.
- */
-function bindingNames(pattern: unknown): string[] {
-  return bindingIdentifiers(pattern).map(id => id.name as string);
-}
-
-/** The identifiers a binding declares, as `bindingNames` names them. */
+/** The identifiers a binding pattern gives a value: `a`, `a = b`, `...a`, `[a]`, `{ a: { b } }`. */
 function bindingIdentifiers(pattern: unknown): SyntaxNode[] {
   if (!isNode(pattern)) return [];
   switch (pattern.type) {
@@ -823,411 +349,6 @@ function bindingIdentifiers(pattern: unknown): SyntaxNode[] {
   }
 }
 
-/**
- * `name = value` or `const name = value`: bound to the Direct API where the
- * value is one, else a declaration of something else (`elsewhere`).
- */
-function readAssignment(
-  node: SyntaxNode,
-  bound: Bound,
-  constructed: Set<string>,
-  elsewhere: Set<string>
-): void {
-  const declarator = node.type === "VariableDeclarator";
-  if (!declarator && node.type !== "AssignmentExpression") return;
-  const target = declarator ? node.id : node.left;
-  if (!isNode(target) || target.type !== "Identifier") return;
-  const name = target.name as string;
-  const value = declarator ? node.init : node.right;
-  const plain = unwrapped(value);
-  if (bindName(name, value, bound, constructed)) return;
-  if (bindsServices(name, plain, bound)) return;
-  elsewhere.add(name);
-  if (bindHeld(name, plain, bound)) return;
-  // `const api = await getCms()`: what a function of the file's own returns.
-  const source = heldSource(plain, bound);
-  if (source !== undefined) bound.unknown.set(name, source);
-}
-
-/**
- * Whether `name = value` names the services container or a service in it:
- * `const s = ctx.services` (or a second name for one) is recorded as the
- * container (`Bound.containers`); `const direct = ctx.services.collections`
- * is a plugin service, which `serviceBindings` records.
- */
-function bindsServices(name: string, value: unknown, bound: Bound): boolean {
-  // `saved = captured`: a second name for a plugin's own context.
-  if (isContext(value, bound)) {
-    if (!bound.reused.has(name)) bound.contexts.add(name);
-    return true;
-  }
-  if (isContainer(value, bound.containers)) {
-    bound.containers.add(name);
-    if (containerProven(value, bound) && !bound.reused.has(name)) {
-      bound.provenContainers.add(name);
-    }
-    return true;
-  }
-  // `const files = media`: a second name for a service, as sure as the first.
-  const service =
-    isNode(value) && value.type === "Identifier"
-      ? (value.name as string)
-      : undefined;
-  if (service !== undefined && bound.services.has(service)) {
-    bound.services.set(name, bound.services.get(service)!);
-    if (bound.provenServices.has(service) && !bound.reused.has(name)) {
-      bound.provenServices.add(name);
-    }
-    return true;
-  }
-  return isNode(value) && isContainer(value.object, bound.containers);
-}
-
-/**
- * Binds `name` where `value` is an instance not known to be the shared one,
- * or part of one: a `nextly` passed in (`deps.nextly`), a namespace taken off
- * the instance (`nextly.media`), or one taken off a `nextly` passed in
- * (`deps.nextly.media`). Whether it bound `name`.
- */
-function bindHeld(name: string, value: unknown, bound: Bound): boolean {
-  if (passedNextly(value, bound)) {
-    bound.passed.add(name);
-    return true;
-  }
-  const namespace = memberName(value);
-  if (namespace === undefined || !DIRECT_NAMESPACES.has(namespace)) {
-    return false;
-  }
-  const owner = (value as SyntaxNode).object;
-  if (isNextly(owner, bound)) {
-    bound.namespaces.add(name);
-    return true;
-  }
-  if (!passedNextly(unwrapped(owner), bound)) return false;
-  bound.passed.add(name);
-  return true;
-}
-
-/**
- * Whether `value` is a `nextly` passed in on something other than a request
- * (`deps.nextly`, `this.nextly`), or a name already holding one.
- */
-function passedNextly(value: unknown, bound: Bound): boolean {
-  if (!isNode(value)) return false;
-  if (value.type === "Identifier")
-    return bound.passed.has(value.name as string);
-  return memberName(value) === "nextly" && !onRequest(value.object);
-}
-
-/**
- * The function the codemod does not know whose result `value` holds: its
- * call (`await getCms()`), or a name already holding one (`const again =
- * api`, where `api` does).
- */
-function heldSource(value: unknown, bound: Bound): string | undefined {
-  const held =
-    isNode(value) && value.type === "Identifier"
-      ? bound.unknown.get(value.name as string)
-      : undefined;
-  return unknownSource(value, bound.getters) ?? held;
-}
-
-/**
- * The names a destructuring pattern gives a `nextly`: `shared`, a request's
- * own (`const { nextly: api } = req`, a hook's `({ req: { nextly } })`), which
- * is the shared instance; `held`, one off anything else, or a request's
- * given a default, which may be another instance or the default itself;
- * `namespaces`, those taken off a request's (`{ req: { nextly: { users } } }`).
- * `fromRequest` says the pattern takes a request apart; a nested `req` or
- * `request` property's pattern does too.
- */
-function nextlyHandles(pattern: unknown, fromRequest: boolean): Handles {
-  const found = emptyHandles();
-  const object =
-    isNode(pattern) && pattern.type === "AssignmentPattern"
-      ? pattern.left
-      : pattern;
-  if (!isNode(object) || object.type !== "ObjectPattern") return found;
-  for (const property of (object.properties as unknown[]) ?? []) {
-    if (isNode(property) && property.type === "ObjectProperty") {
-      addHandles(found, propertyHandles(property, fromRequest));
-    }
-  }
-  return found;
-}
-
-/**
- * One destructured property's `nextly` handles: its own value where it is
- * `nextly`, else those of the pattern it holds, which takes a request apart
- * where the property is `req` or `request`.
- */
-function propertyHandles(property: SyntaxNode, fromRequest: boolean): Handles {
-  const key = propertyName(property);
-  const value = property.value;
-  if (key !== "nextly") {
-    return nextlyHandles(value, key === "req" || key === "request");
-  }
-  const found = emptyHandles();
-  if (!isNode(value)) return found;
-  if (value.type === "Identifier") {
-    (fromRequest ? found.shared : found.held).push(value.name as string);
-  } else if (value.type === "ObjectPattern" && fromRequest) {
-    found.namespaces.push(...bindingNames(value));
-  } else {
-    found.held.push(...bindingNames(value));
-  }
-  return found;
-}
-
-/** What `nextlyHandles` finds, by what each name holds. */
-interface Handles {
-  shared: string[];
-  held: string[];
-  namespaces: string[];
-}
-
-function emptyHandles(): Handles {
-  return { shared: [], held: [], namespaces: [] };
-}
-
-function addHandles(into: Handles, from: Handles): void {
-  into.shared.push(...from.shared);
-  into.held.push(...from.held);
-  into.namespaces.push(...from.namespaces);
-}
-
-/** The `nextly` handles a function's parameters take apart (`nextlyHandles`). */
-function paramHandles(node: SyntaxNode): Handles {
-  const found = emptyHandles();
-  if (!FUNCTION_TYPES.has(node.type) || !Array.isArray(node.params)) {
-    return found;
-  }
-  for (const param of node.params)
-    addHandles(found, nextlyHandles(param, false));
-  return found;
-}
-
-/**
- * Records what `nextlyHandles` found: a request's `nextly` as the shared
- * instance, and any other as a `nextly` passed in, whose calls are listed.
- */
-function bindHandles(handles: Handles, bound: Bound): void {
-  for (const name of handles.shared) bound.nextly.add(name);
-  for (const name of handles.held) bound.passed.add(name);
-  for (const name of handles.namespaces) bound.namespaces.add(name);
-}
-
-/**
- * `const { … } = value`: names taken out of `.services` are plugin services;
- * out of anything else, something else (`elsewhere`), and those taken off the
- * Direct API are its namespaces.
- */
-function readDestructure(
-  node: SyntaxNode,
-  bound: Bound,
-  elsewhere: Set<string>
-): void {
-  if (node.type !== "VariableDeclarator" || !isNode(node.id)) return;
-  serviceBindings(node.id, node.init, bound);
-  if (isContainer(node.init, bound.containers)) return;
-  // `const { nextly: api } = req`: a request's `nextly`, under a name of its
-  // own, is the shared instance, as `req.nextly` is.
-  const handles = nextlyHandles(node.id, onRequest(node.init));
-  bindHandles(handles, bound);
-  // `const [a, b] = …` and `const { a } = …`; a plain name is read by
-  // `readAssignment`.
-  const names = node.id.type === "Identifier" ? [] : bindingNames(node.id);
-  for (const name of names) {
-    if (!handles.shared.includes(name)) elsewhere.add(name);
-  }
-  // `const { users } = deps.nextly`: namespaces of a `nextly` passed in.
-  if (passedNextly(unwrapped(node.init), bound)) {
-    for (const name of names) bound.passed.add(name);
-    return;
-  }
-  if (!isNextly(node.init, bound)) return;
-  for (const name of names) bound.namespaces.add(name);
-}
-
-/**
- * An import's names: `import { nextly as cms } from "nextly"` binds the Direct
- * API, from Nextly's own package only; any other name it brings in, another
- * package's `nextly` among them, is something else (`elsewhere`).
- */
-function readImport(
-  node: SyntaxNode,
-  bound: Bound,
-  elsewhere: Set<string>
-): void {
-  const imports = importedNames(node);
-  if (!imports) return;
-  for (const { local, specifier } of imports.names) {
-    if (imports.fromNextly && importsNextly(specifier)) {
-      bound.nextly.add(local);
-      continue;
-    }
-    elsewhere.add(local);
-    if (local === "nextly") bound.nextly.delete(local);
-    // A value of the site's own module, which a call may reach the shared
-    // instance through; a type brings in no value to call.
-    const typeOnly =
-      node.importKind === "type" || specifier.importKind === "type";
-    if (!typeOnly && !isNextlyModule(imports.module)) {
-      bound.imported.set(local, imports.module);
-    }
-  }
-}
-
-/**
- * The names a file binds to the Direct API or to a plugin service. Read for
- * the whole file, not per scope: a name bound to one anywhere is read as one
- * everywhere in it, unless the file also declares it as something else, when
- * it is ambiguous and its calls are listed (`Bound.ambiguous`).
- */
-function boundNames(root: SyntaxNode): Bound {
-  const bound: Bound = {
-    nextly: new Set(["nextly"]),
-    typed: new Set(),
-    configured: new Set(),
-    passed: new Set(),
-    services: new Map(),
-    defaulted: new Set(),
-    containers: new Set(),
-    contexts: new Set(),
-    provenContainers: new Set(),
-    provenServices: new Set(),
-    ambiguous: new Set(),
-    unknown: new Map(),
-    namespaces: new Set(),
-    constructors: constructorsOf(root),
-    getters: gettersOf(root),
-    importsFromNextly: importsFromNextlyIn(root),
-    imported: new Map(),
-    shadowed: new Set(),
-    reused: new Set(),
-  };
-  bound.shadowed = shadowedContexts(root, bound.importsFromNextly);
-  bound.reused = reusedNames(root);
-  // A name ever given an instance of its own (`api = new Nextly(…)`): that
-  // instance's options set its default, so its calls are not read as relying
-  // on the shared one's; the construction itself is rewritten instead.
-  const constructed = new Set<string>();
-  // Read again until nothing new is bound: a function's body is read before
-  // a declaration further down (`const s = ctx.services`) that tells what a
-  // name in it holds. Each pass reads every name declared as something else
-  // afresh, so a name bound in a later pass is not taken for one. A file's
-  // bindings settle in as many passes as its longest chain of names; the cap
-  // only keeps a pathological file from holding the run.
-  let declaredElsewhere = readBindings(root, bound, constructed);
-  let size = boundSize(bound);
-  for (let pass = 0; pass < MAX_BINDING_PASSES; pass++) {
-    declaredElsewhere = readBindings(root, bound, constructed);
-    const grown = boundSize(bound);
-    if (grown === size) break;
-    size = grown;
-  }
-  for (const name of constructed) bound.nextly.delete(name);
-  for (const name of bound.configured) bound.nextly.delete(name);
-  // A name given the Direct API or a plugin service that the file also
-  // declares as something else: which a call reaches is not known here.
-  // `nextly` itself keeps its meaning, as the package's own name for it.
-  for (const name of bound.nextly) {
-    if (name !== "nextly" && declaredElsewhere.has(name)) {
-      bound.nextly.delete(name);
-      bound.ambiguous.add(name);
-    }
-  }
-  // `nextly` itself, where the file declares or imports it as something else:
-  // a parameter, or a site's own module's export.
-  if (declaredElsewhere.has("nextly")) {
-    bound.nextly.delete("nextly");
-    bound.ambiguous.add("nextly");
-  }
-  for (const name of [...bound.services.keys()]) {
-    if (declaredElsewhere.has(name)) {
-      bound.services.delete(name);
-      bound.ambiguous.add(name);
-    }
-  }
-  for (const name of bound.nextly) bound.typed.delete(name);
-  return bound;
-}
-
-/** Whether an import specifier brings in the package's `nextly` under some name. */
-function importsNextly(node: SyntaxNode): boolean {
-  const imported = node.imported;
-  return (
-    isNode(imported) &&
-    imported.type === "Identifier" &&
-    imported.name === "nextly" &&
-    isNode(node.local)
-  );
-}
-
-/**
- * What `name = value` binds `name` to: an instance of its own, the shared
- * Direct API (from a getter, a request's `.nextly`, or another name bound to
- * it), or `requireNextly(config)`'s instance.
- */
-function bindName(
-  name: string,
-  value: unknown,
-  bound: Bound,
-  constructed: Set<string>
-): boolean {
-  if (isNewNextly(value, bound.constructors)) {
-    constructed.add(name);
-    return true;
-  }
-  if (getterCall(value, bound.getters) === "configured") {
-    bound.configured.add(name);
-    return true;
-  }
-  // The shared Direct API as `isNextly` reads it: a getter's call, a name
-  // bound to it, or a request's `nextly`. Another object's `nextly` is passed
-  // in (`passedNextly`).
-  if (isNextly(value, bound)) {
-    bound.nextly.add(name);
-    return true;
-  }
-  // `let api;` binds nothing yet: a later assignment says what it holds.
-  return value === null || value === undefined;
-}
-
-/** The most passes over a file's bindings before the codemod stops reading them. */
-const MAX_BINDING_PASSES = 10;
-
-/**
- * One pass over the file's bindings, adding to `bound` and `constructed`.
- * Returns the names the pass found declared as something else.
- */
-function readBindings(
-  root: SyntaxNode,
-  bound: Bound,
-  constructed: Set<string>
-): Set<string> {
-  const declaredElsewhere = new Set<string>();
-  walk(root, node => {
-    readAssignment(node, bound, constructed, declaredElsewhere);
-    // A hook's `({ req: { nextly } })`: the request's `nextly` is the shared
-    // instance; every other name a parameter declares is something else.
-    const handles = paramHandles(node);
-    bindHandles(handles, bound);
-    for (const name of declaredNames(node)) {
-      if (!handles.shared.includes(name)) declaredElsewhere.add(name);
-    }
-    readImport(node, bound, declaredElsewhere);
-    readContexts(node, bound);
-    // A parameter, or any other name, declared `Nextly`.
-    if (node.type === "Identifier" && typedNextly(node)) {
-      bound.typed.add(node.name as string);
-      return;
-    }
-    readDestructure(node, bound, declaredElsewhere);
-  });
-  return declaredElsewhere;
-}
-
 /** The nodes that take parameters: a function, an arrow, or a method. */
 const FUNCTION_TYPES: ReadonlySet<string> = new Set([
   "FunctionDeclaration",
@@ -1238,108 +359,50 @@ const FUNCTION_TYPES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * The names `node` gives a plugin's own context: one typed `PluginContext`,
- * or every parameter of a function inside a `definePlugin(…)` call, in a
- * file that imports from Nextly, where each hook is handed the context.
- */
-function readContexts(node: SyntaxNode, bound: Bound): void {
-  for (const id of contextIdentifiers(node, bound.importsFromNextly)) {
-    const name = id.name as string;
-    if (!bound.shadowed.has(name)) bound.contexts.add(name);
-  }
-}
-
-/**
- * The identifiers `node` gives a plugin's context: itself, where it is typed
- * `PluginContext`, or the parameters of the hooks a `definePlugin(…)` call
- * holds, in a file that imports from Nextly.
- */
-function contextIdentifiers(
-  node: SyntaxNode,
-  importsFromNextly: boolean
-): SyntaxNode[] {
-  if (node.type === "Identifier" && typeNameOf(node) === "PluginContext") {
-    return [node];
-  }
-  if (!importsFromNextly || node.type !== "CallExpression") return [];
-  if (calleeName(node) !== "definePlugin") return [];
-  return ((node.arguments as unknown[]) ?? [])
-    .flatMap(definitionHooks)
-    .flatMap(hook =>
-      ((hook.params as unknown[]) ?? []).flatMap(bindingIdentifiers)
-    );
-}
-
-/**
- * The names a plugin's context is given that the file also gives another
- * value (`Bound.shadowed`): a declaration of something else, or an
- * assignment (`ctx = client`).
- */
-function shadowedContexts(
-  root: SyntaxNode,
-  importsFromNextly: boolean
-): Set<string> {
-  const contexts = new Set<SyntaxNode>();
-  const declared = new Map<string, Set<SyntaxNode>>();
-  const declare = (id: SyntaxNode) => {
-    const name = id.name as string;
-    declared.set(name, (declared.get(name) ?? new Set()).add(id));
-  };
-  walk(root, node => {
-    for (const id of contextIdentifiers(node, importsFromNextly)) {
-      contexts.add(id);
-      declare(id);
-    }
-    for (const id of givenIdentifiers(node)) declare(id);
-  });
-  const shadowed = new Set<string>();
-  for (const id of contexts) {
-    const name = id.name as string;
-    const all = declared.get(name) ?? new Set();
-    if ([...all].some(other => !contexts.has(other))) shadowed.add(name);
-  }
-  return shadowed;
-}
-
-/** The names `root` declares more than once, by any declaration (`Bound.reused`). */
-function reusedNames(root: SyntaxNode): Set<string> {
-  const seen = new Set<string>();
-  const reused = new Set<string>();
-  walk(root, node => {
-    for (const id of givenIdentifiers(node)) {
-      const name = id.name as string;
-      if (seen.has(name)) reused.add(name);
-      seen.add(name);
-    }
-  });
-  return reused;
-}
-
-/**
- * The identifiers `node` gives a value: what it declares, and what an
- * assignment sets (`s = client.services`). A `let` with no value gives none,
- * so `let saved; saved = ctx` gives `saved` one value, not two.
+ * The identifiers `node` gives a value: its parameters, a function's or a
+ * class's name, a caught error, a variable given a value where it is declared,
+ * an assignment's target, and an import's local names. A `let` with no value
+ * gives none, so `let saved; saved = ctx` gives `saved` one value, not two.
  */
 function givenIdentifiers(node: SyntaxNode): SyntaxNode[] {
-  if (node.type === "VariableDeclarator" && node.init == null) return [];
-  if (node.type === "AssignmentExpression") {
-    return bindingIdentifiers(node.left);
+  if (FUNCTION_TYPES.has(node.type)) {
+    const own =
+      node.type === "FunctionDeclaration" ? bindingIdentifiers(node.id) : [];
+    const params = ((node.params as unknown[]) ?? []).flatMap(
+      bindingIdentifiers
+    );
+    return [...own, ...params];
   }
-  return declaredIdentifiers(node);
+  switch (node.type) {
+    case "ClassDeclaration":
+      return bindingIdentifiers(node.id);
+    case "CatchClause":
+      return bindingIdentifiers(node.param);
+    case "VariableDeclarator":
+      return node.init == null ? [] : bindingIdentifiers(node.id);
+    case "AssignmentExpression":
+      return bindingIdentifiers(node.left);
+    case "ImportSpecifier":
+    case "ImportDefaultSpecifier":
+    case "ImportNamespaceSpecifier":
+      return isNode(node.local) ? [node.local] : [];
+    default:
+      return [];
+  }
 }
 
-/** The identifiers `node` declares: a function's, class's or catch's names and parameters, a variable's. */
-function declaredIdentifiers(node: SyntaxNode): SyntaxNode[] {
-  const variable =
-    node.type === "VariableDeclarator" ? bindingIdentifiers(node.id) : [];
-  return [...scopeIdentifiers(node), ...variable];
+/** The plain type name `id` is declared with: `PluginContext` of `(ctx: PluginContext) => …`. */
+function typeNameOf(id: SyntaxNode): string | undefined {
+  const annotation = id.typeAnnotation;
+  const type = isNode(annotation) ? annotation.typeAnnotation : undefined;
+  if (!isNode(type) || type.type !== "TSTypeReference") return undefined;
+  return identifierName(type.typeName);
 }
 
 /**
  * The functions a plugin's definition holds, in its objects and lists: the
  * hooks Nextly calls with the context. A function inside one of them is not
- * one: what its own caller hands it may be anything (`clients.map(client =>
- * …)`), so its parameters are never read as the context.
+ * one, since what its own caller hands it may be anything.
  */
 function definitionHooks(node: unknown): SyntaxNode[] {
   if (!isNode(node)) return [];
@@ -1358,92 +421,443 @@ function definitionHooks(node: unknown): SyntaxNode[] {
 }
 
 /**
- * How many bindings `bound` holds: a pass that adds none has read everything
- * the file declares. Passes only add, so the count grows until it stops.
+ * Whether `module` is one of the site's own, not a package: a relative or
+ * absolute path, or a path alias (`@/lib/nextly`, `~/lib`, `#lib`).
  */
-function boundSize(bound: Bound): number {
-  return [
-    bound.nextly,
-    bound.typed,
-    bound.configured,
-    bound.passed,
-    bound.services,
-    bound.defaulted,
-    bound.containers,
-    bound.contexts,
-    bound.provenContainers,
-    bound.provenServices,
-    bound.unknown,
-    bound.namespaces,
-    bound.imported,
-  ].reduce((total, held) => total + held.size, 0);
+function siteModule(module: string): boolean {
+  return /^(\.|\/|@\/|~\/|#)/.test(module);
 }
 
-/** Every node under `root`, depth first. */
-function walk(root: SyntaxNode, visit: (node: SyntaxNode) => void): void {
-  visit(root);
-  for (const [key, value] of Object.entries(root)) {
-    if (key === "loc" || key === "extra") continue;
-    if (Array.isArray(value)) {
-      for (const item of value) if (isNode(item)) walk(item, visit);
-    } else if (isNode(value)) {
-      walk(value, visit);
+/** Whether `module` is one of Nextly's: `nextly`, a subpath of it, or an `@nextlyhq` package. */
+function isNextlyModule(module: string): boolean {
+  return (
+    module === NEXTLY_PACKAGE ||
+    module.startsWith(`${NEXTLY_PACKAGE}/`) ||
+    module.startsWith("@nextlyhq/")
+  );
+}
+
+/** The name an import specifier brings in: `requireNextly` of `requireNextly as getCms`. */
+function importedName(specifier: SyntaxNode): string | undefined {
+  const imported = specifier.imported;
+  if (!isNode(imported)) return undefined;
+  return identifierName(imported) ?? (imported.value as string | undefined);
+}
+
+/** What one file says of itself, read once from its syntax. */
+interface FileFacts {
+  /** Whether it imports from one of Nextly's packages, a type import included. */
+  importsFromNextly: boolean;
+  /** How many values each name is given in the file, by any declaration or assignment. */
+  given: ReadonlyMap<string, number>;
+  /**
+   * The names it imports a Nextly value under, from `nextly` or
+   * `nextly/runtime` (and the site's `getNextlyInstance` from a module of its
+   * own), each with the name it is imported as; a whole-module import is
+   * `*`. Type imports bring in no value and are not among them.
+   */
+  nextlyImports: ReadonlyMap<string, string>;
+  /** The values it imports from a module of the site's own: `cms` of `import { cms } from "@/lib/cms"`. */
+  siteImports: ReadonlySet<string>;
+  /** The names of the parameters a plugin hook is handed its context by. */
+  contexts: ReadonlySet<string>;
+  /** Names that may hold the Direct API, read loosely, to list calls on them (never to rewrite). */
+  mayHoldNextly: ReadonlySet<string>;
+  /** Names that may hold a plugin's services or one of them, read loosely, to list calls on them. */
+  mayHoldServices: ReadonlySet<string>;
+  /** The file that configures the shared instance, whose default its calls follow. */
+  sharedConfiguredIn?: string;
+}
+
+/** The {@link FileFacts} of the file `root`. */
+function factsOf(root: SyntaxNode): FileFacts {
+  const given = new Map<string, number>();
+  const nextlyImports = new Map<string, string>();
+  const siteImports = new Set<string>();
+  const contexts = new Set<string>();
+  let importsFromNextly = false;
+  walk(root, node => {
+    for (const id of givenIdentifiers(node)) {
+      const name = id.name as string;
+      given.set(name, (given.get(name) ?? 0) + 1);
     }
+    if (node.type === "ImportDeclaration") {
+      const module = isNode(node.source) ? String(node.source.value) : "";
+      if (isNextlyModule(module)) importsFromNextly = true;
+      readImport(node, module, nextlyImports, siteImports);
+    }
+    for (const name of contextNames(node, importsFromNextly)) {
+      contexts.add(name);
+    }
+  });
+  // A `definePlugin` call read before the file's import of Nextly is read
+  // again now that the import is known.
+  if (importsFromNextly) {
+    walk(root, node => {
+      for (const name of contextNames(node, true)) contexts.add(name);
+    });
   }
+  const facts = {
+    importsFromNextly,
+    given,
+    nextlyImports,
+    siteImports,
+    contexts,
+  };
+  return { ...facts, ...mayHold(root, facts) };
 }
 
-/**
- * The property names an object literal writes itself, and whether it spreads
- * anything in. A key it cannot read (`[key]: value`) may be any option, so it
- * counts as a spread: what it sets is not known.
- */
-function keysOf(object: SyntaxNode): {
-  keys: Set<string>;
-  spreads: boolean;
-  values: Map<string, unknown>;
-} {
-  const keys = new Set<string>();
-  const values = new Map<string, unknown>();
-  let spreads = false;
-  for (const property of (object.properties as unknown[]) ?? []) {
-    if (!isNode(property)) continue;
-    if (property.type === "SpreadElement") {
-      spreads = true;
-      continue;
-    }
-    const name = propertyName(property);
-    if (name !== undefined) {
-      keys.add(name);
-      values.set(name, property.value);
+/** Records an import declaration's names: Nextly's own values, and the site's. */
+function readImport(
+  node: SyntaxNode,
+  module: string,
+  nextlyImports: Map<string, string>,
+  siteImports: Set<string>
+): void {
+  if (node.importKind === "type") return;
+  const fromNextly = GETTER_MODULES.has(module);
+  if (!fromNextly && !siteModule(module)) return;
+  for (const specifier of (node.specifiers as unknown[]) ?? []) {
+    const named = specifierNames(specifier);
+    if (named === undefined) continue;
+    // The helper `nextly init` writes lives in the site's own code.
+    if (fromNextly || named.imported === SITE_GETTER) {
+      nextlyImports.set(named.local, named.imported);
     } else {
-      spreads = true;
+      siteImports.add(named.local);
     }
   }
-  return { keys, spreads, values };
 }
 
 /**
- * A property's written name: `{ key: … }`, `{ "key": … }`, or a computed key
- * that is a literal (`{ ["key"]: … }`, ``{ [`key`]: … }``); none for any other
- * computed key, whose name is known only at run time.
+ * A value import specifier's local name and the name it imports, `*` for a
+ * whole module and `default` for a default; undefined for a type import.
  */
-function propertyName(property: SyntaxNode): string | undefined {
-  const key = property.key;
-  if (!isNode(key)) return undefined;
-  if (property.computed !== true && key.type === "Identifier") {
-    return key.name as string;
+function specifierNames(
+  specifier: unknown
+): { local: string; imported: string } | undefined {
+  if (!isNode(specifier) || specifier.importKind === "type") return undefined;
+  const local = identifierName(specifier.local);
+  const imported =
+    specifier.type === "ImportNamespaceSpecifier"
+      ? "*"
+      : specifier.type === "ImportDefaultSpecifier"
+        ? "default"
+        : importedName(specifier);
+  return local === undefined || imported === undefined
+    ? undefined
+    : { local, imported };
+}
+
+/**
+ * The names `node` gives a plugin's context: a parameter typed
+ * `PluginContext`, or a parameter of a hook a `definePlugin(…)` call holds,
+ * in a file that imports from Nextly. Destructured parameters give none: a
+ * service taken out of the context is not the context.
+ */
+function contextNames(node: SyntaxNode, importsFromNextly: boolean): string[] {
+  if (FUNCTION_TYPES.has(node.type)) {
+    return ((node.params as unknown[]) ?? []).flatMap(param =>
+      isNode(param) &&
+      param.type === "Identifier" &&
+      typeNameOf(param) === "PluginContext"
+        ? [param.name as string]
+        : []
+    );
   }
-  if (key.type === "StringLiteral") return key.value as string;
-  if (property.computed === true && key.type === "TemplateLiteral") {
-    const quasis = (key.quasis as SyntaxNode[] | undefined) ?? [];
-    const expressions = (key.expressions as unknown[] | undefined) ?? [];
-    if (expressions.length === 0 && quasis.length === 1) {
-      const cooked = (quasis[0]?.value as { cooked?: unknown } | undefined)
-        ?.cooked;
-      return typeof cooked === "string" ? cooked : undefined;
-    }
+  if (!importsFromNextly || node.type !== "CallExpression") return [];
+  if (identifierName(unwrapped(node.callee)) !== "definePlugin") return [];
+  return ((node.arguments as unknown[]) ?? [])
+    .flatMap(definitionHooks)
+    .flatMap(hook =>
+      ((hook.params as unknown[]) ?? []).flatMap(param => {
+        const name = identifierName(param);
+        return name === undefined ? [] : [name];
+      })
+    );
+}
+
+/** Whether `name` is given exactly one value in the file, so every use of it reaches that one. */
+function givenOnce(name: string, facts: FileFacts): boolean {
+  return facts.given.get(name) === 1;
+}
+
+/**
+ * The names that may hold the Direct API or a plugin's services, read
+ * loosely across the file: a name given a value that mentions either, by a
+ * declaration, an assignment or a destructuring, and so on through names given
+ * such a name, until nothing new is found. Used only to LIST calls on them:
+ * the codemod never gives trust to a call through a name it reads this way.
+ */
+function mayHold(
+  root: SyntaxNode,
+  facts: Pick<FileFacts, "nextlyImports" | "contexts">
+): Pick<FileFacts, "mayHoldNextly" | "mayHoldServices"> {
+  const held = {
+    mayHoldNextly: new Set<string>(),
+    mayHoldServices: new Set<string>(facts.contexts),
+  };
+  const flows: Flow[] = [];
+  walk(root, node => readFlow(node, held, flows));
+  while (spread(flows, held, facts.nextlyImports)) {
+    // Each pass adds the names given a name the last pass added.
+  }
+  return held;
+}
+
+/** A value given to names: `const { a, b } = from`, `a = from`. */
+interface Flow {
+  names: string[];
+  from: unknown;
+}
+
+/** The names that may hold the instance or the services, as {@link mayHold} grows them. */
+interface Held {
+  mayHoldNextly: Set<string>;
+  mayHoldServices: Set<string>;
+}
+
+/**
+ * Reads what `node` says of the names it gives values: a flow from a value
+ * into names, or names that hold the instance or the services by how they
+ * are written.
+ */
+function readFlow(node: SyntaxNode, held: Held, flows: Flow[]): void {
+  holdByKey(node, held);
+  holdByParam(node, held);
+  const flow = flowOf(node);
+  if (flow !== undefined) flows.push(flow);
+}
+
+/** `{ nextly: api }` and `{ services: s }` taken out of anything hold what their key says. */
+function holdByKey(node: SyntaxNode, held: Held): void {
+  if (node.type !== "ObjectProperty" || node.computed === true) return;
+  const key = identifierName(node.key);
+  const into =
+    key === "nextly"
+      ? held.mayHoldNextly
+      : key === "services"
+        ? held.mayHoldServices
+        : undefined;
+  if (into !== undefined) addAll(into, namesOf(node.value));
+}
+
+/** A parameter named `nextly`, or typed `Nextly`, is handed an instance. */
+function holdByParam(node: SyntaxNode, held: Held): void {
+  if (!FUNCTION_TYPES.has(node.type)) return;
+  const ids = ((node.params as unknown[]) ?? []).flatMap(bindingIdentifiers);
+  const named = ids.filter(
+    id => id.name === "nextly" || typeNameOf(id) === "Nextly"
+  );
+  addAll(
+    held.mayHoldNextly,
+    named.map(id => id.name as string)
+  );
+}
+
+/** The value `node` gives names: a declaration's, or an assignment's. */
+function flowOf(node: SyntaxNode): Flow | undefined {
+  if (node.type === "VariableDeclarator" && node.init != null) {
+    return { names: namesOf(node.id), from: node.init };
+  }
+  if (node.type === "AssignmentExpression") {
+    return { names: namesOf(node.left), from: node.right };
   }
   return undefined;
+}
+
+/** Adds `names` to `set`; whether any was new. */
+function addAll(set: Set<string>, names: readonly string[]): boolean {
+  const before = set.size;
+  for (const name of names) set.add(name);
+  return set.size > before;
+}
+
+/** One pass of {@link mayHold}: whether any flow gave a name something it may hold. */
+function spread(
+  flows: readonly Flow[],
+  held: Held,
+  nextlyImports: ReadonlyMap<string, string>
+): boolean {
+  let grew = false;
+  for (const { names, from } of flows) {
+    const nextly = mentionsNextly(from, nextlyImports, held.mayHoldNextly);
+    const services = mentionsServices(from, held.mayHoldServices);
+    if (nextly && addAll(held.mayHoldNextly, names)) grew = true;
+    if (services && addAll(held.mayHoldServices, names)) grew = true;
+  }
+  return grew;
+}
+
+/** The names a binding target gives a value. */
+function namesOf(pattern: unknown): string[] {
+  return bindingIdentifiers(pattern).map(id => id.name as string);
+}
+
+/**
+ * Whether `value` mentions the Direct API anywhere in it: the name `nextly`,
+ * a `.nextly` member, a getter's call, `new Nextly`, or a name that may hold
+ * the instance.
+ */
+function mentionsNextly(
+  value: unknown,
+  nextlyImports: ReadonlyMap<string, string>,
+  mayHoldNextly: ReadonlySet<string>
+): boolean {
+  if (!isNode(value)) return false;
+  let found = false;
+  walk(value, node => {
+    const name = identifierName(node);
+    if (name !== undefined) {
+      const imported = nextlyImports.get(name);
+      if (
+        name === "nextly" ||
+        name === "Nextly" ||
+        NEXTLY_GETTERS.has(name) ||
+        mayHoldNextly.has(name) ||
+        (imported !== undefined && INSTANCE_IMPORTS.has(imported))
+      ) {
+        found = true;
+      }
+    }
+  });
+  return found;
+}
+
+/** Whether `value` mentions a plugin's services anywhere in it: `.services`, or a name that may hold them. */
+function mentionsServices(
+  value: unknown,
+  mayHoldServices: ReadonlySet<string>
+): boolean {
+  if (!isNode(value)) return false;
+  let found = false;
+  walk(value, node => {
+    const name = identifierName(node);
+    if (name === "services" || (name && mayHoldServices.has(name))) {
+      found = true;
+    }
+  });
+  return found;
+}
+
+/**
+ * Whether `node` is the shared instance, written so there is no doubt: the
+ * name `nextly` imported from Nextly under its own name, a getter's call with
+ * no arguments, imported under its own name, or a request's `nextly`
+ * (`req.nextly`, `request.nextly`, `args.req.nextly`).
+ */
+function sharedInstance(node: unknown, facts: FileFacts): boolean {
+  const value = unwrapped(node);
+  const name = identifierName(value);
+  if (name !== undefined) {
+    return (
+      name === "nextly" &&
+      facts.nextlyImports.get(name) === "nextly" &&
+      givenOnce(name, facts)
+    );
+  }
+  if (memberName(value) === "nextly") return onRequest(memberObject(value));
+  const call = callOf(value);
+  if (!call || ((call.arguments as unknown[]) ?? []).length > 0) return false;
+  const getter = identifierName(unwrapped(call.callee));
+  return (
+    getter !== undefined &&
+    NEXTLY_GETTERS.has(getter) &&
+    facts.nextlyImports.get(getter) === getter &&
+    givenOnce(getter, facts)
+  );
+}
+
+/** Whether `node` is a request, whose `nextly` a hook is handed: `req`, `request`, or any `.req`. */
+function onRequest(node: unknown): boolean {
+  const value = unwrapped(node);
+  const name = identifierName(value) ?? memberName(value);
+  return name === "req" || name === "request";
+}
+
+/** Whether `node` is `requireNextly(config)`, by any name it is imported under: an instance whose default is set where it was first built. */
+function configuredInstance(node: unknown, facts: FileFacts): boolean {
+  const call = callOf(node);
+  if (!call || ((call.arguments as unknown[]) ?? []).length === 0) return false;
+  const getter = identifierName(unwrapped(call.callee));
+  return (
+    getter !== undefined && facts.nextlyImports.get(getter) === "requireNextly"
+  );
+}
+
+/**
+ * The instance a Direct API call `owner.method(…)` is made on, and whether it
+ * is reached through a namespace: `nextly` of `nextly.find`, of
+ * `nextly.users.find` and of `nextly.media.folders.list`. Undefined where the
+ * call is no Direct API method.
+ */
+function directInstance(
+  owner: unknown,
+  method: string
+): { instance: unknown; ofNamespace: boolean } | undefined {
+  const namespace = memberName(owner);
+  const parent = memberObject(owner);
+  // `nextly.media.folders.list(...)`: a namespace inside `media`.
+  if (
+    (namespace === "folders" && memberName(parent) === "media") ||
+    (namespace === "settings" && memberName(parent) === "workflows")
+  ) {
+    return { instance: memberObject(parent), ofNamespace: true };
+  }
+  if (namespace !== undefined && DIRECT_NAMESPACES.has(namespace)) {
+    return { instance: parent, ofNamespace: true };
+  }
+  return DIRECT_METHODS.has(method)
+    ? { instance: owner, ofNamespace: false }
+    : undefined;
+}
+
+/**
+ * The service a call `owner.method(…)` is made on, where `owner` is
+ * `ctx.services.<service>` and `ctx` is a plugin hook's own context
+ * parameter, given no other value in the file. Undefined for any other owner.
+ */
+function certainService(owner: unknown, facts: FileFacts): string | undefined {
+  const service = memberName(owner);
+  if (service === undefined || !SERVICES.has(service)) return undefined;
+  const container = memberObject(owner);
+  if (memberName(container) !== "services") return undefined;
+  const context = identifierName(memberObject(container));
+  return context !== undefined &&
+    facts.importsFromNextly &&
+    facts.contexts.has(context) &&
+    givenOnce(context, facts)
+    ? service
+    : undefined;
+}
+
+/**
+ * Whether an options object is a literal whose keys are all plain names,
+ * so what each option says is read as written: no spread, no computed key,
+ * no quoted key, no method.
+ */
+function plainOptions(object: SyntaxNode): boolean {
+  return ((object.properties as unknown[]) ?? []).every(
+    property =>
+      isNode(property) &&
+      property.type === "ObjectProperty" &&
+      property.computed !== true &&
+      isNode(property.key) &&
+      property.key.type === "Identifier"
+  );
+}
+
+/** The keys an options literal writes, each with its value; read only where {@link plainOptions} holds. */
+function optionValues(object: SyntaxNode): Map<string, unknown> {
+  const values = new Map<string, unknown>();
+  for (const property of (object.properties as unknown[]) ?? []) {
+    if (!isNode(property) || property.type !== "ObjectProperty") continue;
+    const name = identifierName(property.key);
+    if (name !== undefined && property.computed !== true) {
+      values.set(name, property.value);
+    }
+  }
+  return values;
 }
 
 /**
@@ -1492,15 +906,15 @@ const CONSTRUCTION_ACCESS: AccessKeys = {
 };
 
 /**
- * What an options object says about who the call is made as: `stated` by a
- * key whose value cannot be undefined, `unsure` where such a key's value may
- * be (its name), or `absent`.
+ * What a plain options literal says about who the call is made as: `stated`
+ * by a key whose value cannot be undefined, `unsure` where such a key's value
+ * may be, or `absent`.
  */
 function accessSaid(
   object: SyntaxNode,
   rules: AccessKeys
 ): { said: "stated" } | { said: "unsure"; key: string } | { said: "absent" } {
-  const { values } = keysOf(object);
+  const values = optionValues(object);
   let unsure: string | undefined;
   for (const [key, sure] of Object.entries(rules)) {
     if (!values.has(key)) continue;
@@ -1519,6 +933,13 @@ function unsureListing(key: string): Decision {
     reason: `its \`${key}\` is a value that may be undefined: an undefined one was trusted before and is checked now, so give it one that cannot be`,
   };
 }
+
+/** The listing for options the codemod cannot read as written. */
+const OPTIONS_UNREAD: Decision = {
+  kind: "list",
+  reason:
+    'its options are held in a name, spread in, or written with keys that are not plain names, so what they say cannot be read here: where it must skip the rules, give it `overrideAccess: true` (`as: "system"` on a plugin service)',
+};
 
 /** The object literal an argument is, past `as` and `satisfies`, or undefined. */
 function objectLiteral(node: unknown): SyntaxNode | undefined {
@@ -1571,13 +992,7 @@ function calleeText(source: string, call: SyntaxNode): string {
     .replace(/\s+/g, " ");
 }
 
-/** What the codemod does with one call's options. */
-type Decision =
-  | { kind: "edit"; edits: Edit[] }
-  | { kind: "leave" }
-  | { kind: "list"; reason: string };
-
-/** A Direct API call: trust put first, so whatever the call says still wins. */
+/** A Direct API call on the shared instance: trust put first, so whatever the call says still wins. */
 function directDecision(source: string, call: SyntaxNode): Decision {
   const args = (call.arguments as SyntaxNode[]) ?? [];
   if (args.length === 0) {
@@ -1588,78 +1003,30 @@ function directDecision(source: string, call: SyntaxNode): Decision {
       edits: [{ start: end, end, text: "{ overrideAccess: true }" }],
     };
   }
-  const options = args[0];
-  if (options.type === "SpreadElement") {
+  if (args.some(arg => arg.type === "SpreadElement")) {
     return { kind: "list", reason: "its arguments are spread in" };
   }
-  const object = objectLiteral(options);
-  if (object) {
-    // Already says, or is made as a plugin's person, which is never trusted.
-    const access = accessSaid(object, DIRECT_ACCESS);
-    if (access.said === "stated") return { kind: "leave" };
-    if (access.said === "unsure") return unsureListing(access.key);
-    // A spread may set `overrideAccess` to undefined, which would overwrite
-    // trust put before it, and trust put after it would overwrite a `false`.
-    if (keysOf(object).spreads) return SPREAD_LISTING;
-    return {
-      kind: "edit",
-      edits: [firstEntry(source, object, "overrideAccess: true")],
-    };
-  }
-  // Held in a name or built by an expression: it may set `overrideAccess`
-  // to undefined, or name a person, whom trust would refuse.
-  return SPREAD_LISTING;
-}
-
-/** The listing for a call on a name the file also declares as something else. */
-function ambiguousListing(name: string): Decision {
+  const object = objectLiteral(args[0]);
+  if (!object || !plainOptions(object)) return OPTIONS_UNREAD;
+  const access = accessSaid(object, DIRECT_ACCESS);
+  if (access.said === "stated") return { kind: "leave" };
+  if (access.said === "unsure") return unsureListing(access.key);
   return {
-    kind: "list",
-    reason: `the name \`${name}\` also names something else in this file: if this one is the shared instance or a plugin service, add \`overrideAccess: true\` or \`as: "system"\``,
+    kind: "edit",
+    edits: [firstEntry(source, object, "overrideAccess: true")],
   };
 }
 
 /**
- * The listing for a service method called on a name the codemod cannot tie to
- * one plugin service: one bound with a default, which may hold the default,
- * or one the file also gives something else.
+ * A plugin service call on a hook's own context: `as: "system"` where it named
+ * no caller and no `as`. `ignoredItsCaller` marks the services that ran as the
+ * system whoever their options named (`users` and the media reads).
  */
-function serviceOwnerListing(
-  owner: unknown,
-  method: string,
-  bound: Bound
-): Decision | undefined {
-  if (!isNode(owner) || owner.type !== "Identifier") return undefined;
-  const name = owner.name as string;
-  if (bound.defaulted.has(name)) {
-    return {
-      kind: "list",
-      reason: `the name \`${name}\` is bound with a default, which it may hold: if it is the plugin's service, give it \`as: "system"\``,
-    };
-  }
-  const serviceMethod = Object.values(SERVICE_OPTIONS_AT).some(table =>
-    Object.hasOwn(table, method)
-  );
-  return bound.ambiguous.has(name) && serviceMethod
-    ? ambiguousListing(name)
-    : undefined;
-}
-
-/** The listing for options that may set `overrideAccess` to undefined. */
-const SPREAD_LISTING: Decision = {
-  kind: "list",
-  reason:
-    "its options are held in or spread in a value, which may set `overrideAccess` to undefined or name a person: where it must skip the rules, give it `overrideAccess: true`",
-};
-
-/** A plugin service call: `as: "system"` where it named no caller and no `as`. */
 function serviceDecision(
   source: string,
   call: SyntaxNode,
   at: number,
-  // Whether the method ignored the caller its options named, and so ran as
-  // the system whoever they named: `users` and the media reads.
-  ignoredItsCaller = false
+  ignoredItsCaller: boolean
 ): Decision {
   const args = (call.arguments as SyntaxNode[]) ?? [];
   if (args.some(arg => arg.type === "SpreadElement")) {
@@ -1669,17 +1036,17 @@ function serviceDecision(
     // The options are left off: added in their place, with `undefined` for
     // any argument between that was left off too.
     const last = args[args.length - 1];
+    if (!last)
+      return { kind: "list", reason: "it passes none of its arguments" };
     const fill = Array.from({ length: at - args.length }, () => "undefined");
     const text = [...fill, '{ as: "system" }']
       .map(part => `, ${part}`)
       .join("");
-    if (!last)
-      return { kind: "list", reason: "it passes none of its arguments" };
     const end = last.end as number;
     return { kind: "edit", edits: [{ start: end, end, text }] };
   }
   const options = args[at];
-  if (options.type === "Identifier" && options.name === "undefined") {
+  if (identifierName(options) === "undefined") {
     return {
       kind: "edit",
       edits: [
@@ -1692,124 +1059,302 @@ function serviceDecision(
     };
   }
   const object = objectLiteral(options);
-  if (!object) {
-    return {
-      kind: "list",
-      reason: "its options are held in a variable, which may name a user",
-    };
-  }
-  const { keys, spreads } = keysOf(object);
+  if (!object || !plainOptions(object)) return OPTIONS_UNREAD;
   const access = accessSaid(object, SERVICE_ACCESS);
   if (access.said === "stated") return { kind: "leave" };
   if (access.said === "unsure") return unsureListing(access.key);
-  if (keys.has("user")) {
-    // `users` and the media reads ignored the caller they were handed, so
-    // ran as the system whoever it named; they are now checked as that user.
-    if (ignoredItsCaller) {
-      return {
-        kind: "list",
-        reason:
-          'it names a `user` and no `as`: it ran as the system whoever it named, and is now checked as that user; where the plugin acts for itself, add `as: "system"`',
-      };
-    }
-    // Checked as the user when one is there, as before; but a user that is
-    // absent at run time ran as the system, and is now a visitor.
+  if (optionValues(object).has("user")) {
     return {
       kind: "list",
-      reason:
-        'it names a `user` and no `as`: if the user can be absent, add `as: "user"` or `as: "system"`',
-    };
-  }
-  if (spreads) {
-    return {
-      kind: "list",
-      reason: "its options spread in a value, which may name a user",
+      reason: ignoredItsCaller
+        ? 'it names a `user` and no `as`: it ran as the system whoever it named, and is now checked as that user; where the plugin acts for itself, add `as: "system"`'
+        : 'it names a `user` and no `as`: if the user can be absent, add `as: "user"` or `as: "system"`',
     };
   }
   return { kind: "edit", edits: [firstEntry(source, object, 'as: "system"')] };
 }
 
-/**
- * The collection service's methods no other API is likely to share, by which
- * it is known when handed on without `.services` in front of it. `count`,
- * `createMany` and `updateMany` could be anything's, and are read only
- * through `.services`.
- */
-const COLLECTION_OWN_METHODS: ReadonlySet<string> = new Set(
-  Object.keys(SERVICE_OPTIONS_AT.collections).filter(
-    name => !["count", "createMany", "updateMany"].includes(name)
-  )
-);
-
-/** The name an expression is known by: a variable's, or a member's. */
-function nameOf(node: unknown): string | undefined {
-  if (isNode(node) && node.type === "Identifier") return node.name as string;
-  return memberName(node);
-}
-
-/**
- * What a plugin service call `owner.method(…)` is: a service reached through
- * `.services`, or a name the file bound to one (any method of its table),
- * with where it takes its options; a call to list instead, for a service the
- * codemod cannot place options in, or the collection service's own method on
- * an object that may be something else; or undefined, not a service call.
- */
-function serviceReached(
-  owner: unknown,
-  method: string,
-  { services, containers }: Pick<Bound, "services" | "containers">
-): { at: number; service: string } | { list: string; at?: number } | undefined {
-  const isIdentifier = isNode(owner) && owner.type === "Identifier";
-  const local = isIdentifier ? services.get(owner.name as string) : undefined;
-  const parent =
-    isNode(owner) && !isIdentifier ? unwrapped(owner.object) : undefined;
-  const service =
-    local ?? (isContainer(parent, containers) ? memberName(owner) : undefined);
+/** What the codemod does with a service call on a hook's own context. */
+function certainServiceDecision(
+  source: string,
+  call: SyntaxNode,
+  service: string,
+  method: string
+): Decision | undefined {
   if (service === "versions") {
     return {
-      list: 'a versions call with no `as` is checked now; where the plugin acts for itself, add `as: "system"` to its options',
+      kind: "list",
+      reason:
+        'a versions call with no `as` is checked now; where the plugin acts for itself, add `as: "system"` to its options',
     };
   }
-  if (service !== undefined && Object.hasOwn(SERVICE_OPTIONS_AT, service)) {
-    const positions = SERVICE_OPTIONS_AT[service];
-    return Object.hasOwn(positions, method)
-      ? { at: positions[method], service }
-      : undefined;
-  }
-  // `deps.collections.updateEntry(…)`: likely the collection service handed
-  // on, but an object of another API may share the name, so it is listed.
-  return nameOf(owner) === "collections" && COLLECTION_OWN_METHODS.has(method)
-    ? {
-        list: 'it looks like the collection service handed on; if it is, add `as: "system"` where the plugin acts for itself',
-        at: COLLECTION_OPTIONS_AT[method as keyof typeof COLLECTION_OPTIONS_AT],
-      }
-    : undefined;
+  const positions = SERVICE_OPTIONS_AT[service];
+  if (!Object.hasOwn(positions, method)) return undefined;
+  const ignoredItsCaller =
+    service === "users" ||
+    (service === "media" && Object.hasOwn(MEDIA_READ_OPTIONS_AT, method));
+  return serviceDecision(source, call, positions[method], ignoredItsCaller);
 }
 
-/** Whether a Direct API call's options already say `overrideAccess` or name a person. */
-function hasAccessOption(call: SyntaxNode): boolean {
+/**
+ * A rewrite of a call on the shared instance, kept unless another file
+ * configures that instance with `requireNextly(config)`, whose default its
+ * calls follow, which this file cannot see: then it is listed.
+ */
+function sharedEdit(decision: Decision, facts: FileFacts): Decision {
+  if (decision.kind !== "edit" || facts.sharedConfiguredIn === undefined) {
+    return decision;
+  }
+  return {
+    kind: "list",
+    reason: `the shared instance is configured with \`requireNextly(config)\` in ${facts.sharedConfiguredIn}, whose default its calls follow: where one must skip the rules, add \`overrideAccess: true\``,
+  };
+}
+
+/**
+ * `requireNextly(defaults)` that now throws `INVALID_INPUT` before any call
+ * runs: the shared instance refuses trust, a `user` and an `actor` as its
+ * default. Listed where the defaults ask for any of them, or may.
+ */
+function refusedDefaultListing(
+  call: SyntaxNode,
+  facts: FileFacts
+): Decision | undefined {
+  const getter = identifierName(unwrapped(call.callee));
+  if (
+    getter === undefined ||
+    facts.nextlyImports.get(getter) !== "requireNextly"
+  )
+    return undefined;
+  const options = ((call.arguments as SyntaxNode[]) ?? [])[0];
+  if (options === undefined) return undefined;
+  const object = objectLiteral(options);
+  const refused =
+    object && plainOptions(object) ? refusedDefault(object) : "unread";
+  return refused === undefined
+    ? undefined
+    : { kind: "list", reason: SHARED_DEFAULT_REASONS[refused] };
+}
+
+/** Which default the shared instance refuses that a plain options literal asks for. */
+function refusedDefault(
+  object: SyntaxNode
+): keyof typeof SHARED_DEFAULT_REASONS | undefined {
+  const values = optionValues(object);
+  if (values.has("user") || values.has("actor")) return "person";
+  if (!values.has("overrideAccess")) return undefined;
+  const value = unwrapped(values.get("overrideAccess"));
+  const checked =
+    isNode(value) && value.type === "BooleanLiteral" && value.value === false;
+  return checked ? undefined : "trust";
+}
+
+/** Why each `requireNextly` default the shared instance refuses is listed. */
+const SHARED_DEFAULT_REASONS = {
+  trust:
+    "`requireNextly({ overrideAccess: true })` now throws `INVALID_INPUT`: the shared instance cannot be trusted as a whole. Take the trust off here, and pass `overrideAccess: true` on each call that must skip the rules, or make an instance of your own with `new Nextly({ overrideAccess: true })`",
+  person:
+    "`requireNextly({ user })` and `requireNextly({ actor })` now throw `INVALID_INPUT`: the shared instance cannot act as one person for every caller. Pass `user` on each call made as the person, or make an instance of your own with `new Nextly({ user })`",
+  unread:
+    "`requireNextly(defaults)` now throws `INVALID_INPUT` where the defaults set `overrideAccess: true`, a `user` or an `actor`, and these could not be read here: check them, and pass trust or the person on each call, or make an instance of your own with `new Nextly(defaults)`",
+} as const;
+
+/** Whether a Direct API call's first options already state who it is made as, so nothing is owed. */
+function statesAccess(
+  call: SyntaxNode,
+  at: number,
+  rules: AccessKeys
+): boolean {
+  const object = objectLiteral(((call.arguments as SyntaxNode[]) ?? [])[at]);
+  return (
+    object !== undefined &&
+    plainOptions(object) &&
+    accessSaid(object, rules).said === "stated"
+  );
+}
+
+/** Whether a call's options name a collection or a Single: `{ collection }`, `{ slug }`. */
+function namesTarget(call: SyntaxNode): boolean {
   const object = objectLiteral(((call.arguments as SyntaxNode[]) ?? [])[0]);
   if (!object) return false;
-  return accessSaid(object, DIRECT_ACCESS).said === "stated";
+  return ((object.properties as unknown[]) ?? []).some(property => {
+    if (!isNode(property) || property.type !== "ObjectProperty") return false;
+    const key = property.key;
+    const name = identifierName(key) ?? (isNode(key) ? key.value : undefined);
+    return name === "collection" || name === "slug";
+  });
+}
+
+/** Whether `node` may be the Direct API, read loosely: it mentions it, or is a value of the site's own module. */
+function mayBeNextly(node: unknown, facts: FileFacts): boolean {
+  if (mentionsNextly(node, facts.nextlyImports, facts.mayHoldNextly)) {
+    return true;
+  }
+  const name = identifierName(unwrapped(node));
+  return name !== undefined && facts.siteImports.has(name);
+}
+
+/**
+ * A call that may be a Direct API call but is not made directly on the shared
+ * instance: listed, never rewritten. Which calls: a method only the Direct API
+ * has, any of its methods on a value that mentions it (a second name for it, a
+ * `nextly` passed in, `deps.nextly`, a value of the site's own module) or whose
+ * options name a collection or a Single, and a namespace's method on such a
+ * value. `items.find(fn)` is left alone.
+ */
+function directListing(
+  call: SyntaxNode,
+  method: string,
+  route: { instance: unknown; ofNamespace: boolean },
+  facts: FileFacts
+): Decision | undefined {
+  if (statesAccess(call, 0, DIRECT_ACCESS)) return undefined;
+  // A namespace's method is listed on what any function returns too:
+  // `site().users.find(…)` may be made on the instance a site's helper hands.
+  const maybe = route.ofNamespace
+    ? mayBeNextly(route.instance, facts) || callOf(route.instance) !== undefined
+    : DISTINCT_DIRECT_METHODS.has(method) ||
+      namesTarget(call) ||
+      // A shared name (`find`) on a value of the site's own module may be any
+      // object's: only one that mentions the instance is listed.
+      mentionsNextly(route.instance, facts.nextlyImports, facts.mayHoldNextly);
+  if (!maybe) return undefined;
+  if (configuredInstance(route.instance, facts)) {
+    return {
+      kind: "list",
+      reason:
+        "it is made on `requireNextly(config)`'s instance, whose default is set where it was first built: if it must skip the rules, add `overrideAccess: true`",
+    };
+  }
+  return { kind: "list", reason: DIRECT_UNSURE };
+}
+
+/**
+ * A call that may be a plugin service call but is not made directly on a
+ * hook's own `ctx.services`: listed, never rewritten. Which calls: a service
+ * method on `.services.<service>` of anything else, on a name that may hold
+ * the services or one of them, and the collection service's own methods on a
+ * value named `collections`.
+ */
+function serviceListing(
+  call: SyntaxNode,
+  owner: unknown,
+  method: string,
+  facts: FileFacts
+): Decision | undefined {
+  const service = memberName(owner);
+  const ownerName = identifierName(owner);
+  // `<anything>.services.<service>.method(…)`, or off a name that may hold
+  // the services (`s.users.findById` where `s = ctx.services`).
+  const offServices =
+    service !== undefined &&
+    SERVICES.has(service) &&
+    mentionsServices(memberObject(owner), facts.mayHoldServices) &&
+    (service === "versions" ||
+      Object.hasOwn(SERVICE_OPTIONS_AT[service] ?? {}, method));
+  // `files.findById(…)` where `files` may hold a service.
+  const held =
+    ownerName !== undefined &&
+    facts.mayHoldServices.has(ownerName) &&
+    SERVICE_METHODS.has(method);
+  // `deps.collections.updateEntry(…)`: likely the collection service handed on.
+  const handedOn =
+    (service ?? ownerName) === "collections" &&
+    COLLECTION_OWN_METHODS.has(method);
+  if (!offServices && !held && !handedOn) return undefined;
+  const at =
+    service !== undefined && Object.hasOwn(SERVICE_OPTIONS_AT, service)
+      ? SERVICE_OPTIONS_AT[service][method]
+      : undefined;
+  if (at !== undefined && statesAccess(call, at, SERVICE_ACCESS)) {
+    return undefined;
+  }
+  return { kind: "list", reason: SERVICE_UNSURE };
+}
+
+/** The member `call` calls, `owner.method(...)`, or undefined for any other call. */
+function calledMember(
+  call: SyntaxNode
+):
+  | { owner: unknown; method: string | undefined; computed: boolean }
+  | undefined {
+  const callee = unwrapped(call.callee);
+  if (
+    !isNode(callee) ||
+    (callee.type !== "MemberExpression" &&
+      callee.type !== "OptionalMemberExpression")
+  ) {
+    return undefined;
+  }
+  return {
+    owner: unwrapped(callee.object),
+    method: memberName(callee),
+    computed: callee.computed === true,
+  };
+}
+
+/** Whether a method chosen at run time is called on what may be the Direct API or a plugin service. */
+function computedOnServer(owner: unknown, facts: FileFacts): boolean {
+  return (
+    mayBeNextly(owner, facts) || mentionsServices(owner, facts.mayHoldServices)
+  );
+}
+
+/** What the codemod does with `call`, or undefined for a call that is not a server call. */
+function decide(
+  source: string,
+  call: SyntaxNode,
+  facts: FileFacts
+): Decision | undefined {
+  const refused = refusedDefaultListing(call, facts);
+  if (refused) return refused;
+  const member = calledMember(call);
+  if (!member) return undefined;
+  const { owner, method } = member;
+  // `nextly[operation](...)`: which method runs is decided at run time.
+  if (member.computed || method === undefined) {
+    return member.computed && computedOnServer(owner, facts)
+      ? { kind: "list", reason: "the method it calls is chosen at run time" }
+      : undefined;
+  }
+  const route = directInstance(owner, method);
+  if (route && sharedInstance(route.instance, facts)) {
+    return sharedEdit(directDecision(source, call), facts);
+  }
+  const service = certainService(owner, facts);
+  if (service !== undefined) {
+    return certainServiceDecision(source, call, service, method);
+  }
+  return (
+    (route && directListing(call, method, route, facts)) ??
+    serviceListing(call, owner, method, facts)
+  );
 }
 
 /**
  * `new Nextly(…)`: an instance whose default was trusted unless its options
- * said otherwise. Trust is put first in its options, as on a call; options
- * that already set `overrideAccess` are left, and so is anything that cannot
- * be read as an options object.
+ * said otherwise. Rewritten only where `Nextly` is imported from Nextly under
+ * its own name and given no other value; any other construction of Nextly's
+ * class (through an alias, a whole-module import, or a name the file gives
+ * another value) is listed. A `Nextly` the file never imports from Nextly is
+ * another library's, and left alone.
  */
 function constructionDecision(
   source: string,
   node: SyntaxNode,
-  constructors: Constructors
-): Decision {
-  const shadowed = shadowedConstructor(node, constructors);
-  if (shadowed !== undefined) {
-    return {
-      kind: "list",
-      reason: `the name \`${shadowed}\` also names something else in this file: if this one is Nextly's, give it \`overrideAccess: true\``,
-    };
+  facts: FileFacts
+): Decision | undefined {
+  const callee = unwrapped(node.callee);
+  const name = identifierName(callee);
+  const fromNextly =
+    name !== undefined
+      ? facts.nextlyImports.get(name) === "Nextly"
+      : memberName(callee) === "Nextly" &&
+        facts.nextlyImports.get(identifierName(memberObject(callee)) ?? "") ===
+          "*";
+  if (!fromNextly) return undefined;
+  if (name !== "Nextly" || !givenOnce(name, facts)) {
+    return { kind: "list", reason: CONSTRUCTION_UNSURE };
   }
   const args = (node.arguments as SyntaxNode[]) ?? [];
   if (args.length === 0) {
@@ -1830,395 +1375,14 @@ function constructionDecision(
     };
   }
   const object = objectLiteral(args[0]);
-  // `new Nextly(config)`: what the options say is not known here.
-  if (!object) {
-    return {
-      kind: "list",
-      reason:
-        "its options are held in a variable: if they do not say `overrideAccess`, its calls are now checked",
-    };
-  }
+  if (!object || !plainOptions(object)) return OPTIONS_UNREAD;
   const access = accessSaid(object, CONSTRUCTION_ACCESS);
   if (access.said === "stated") return { kind: "leave" };
   if (access.said === "unsure") return unsureListing(access.key);
-  // A spread may set `overrideAccess` to undefined, which would overwrite
-  // trust put before it, as a Direct API call's may.
-  if (keysOf(object).spreads) return SPREAD_LISTING;
   return {
     kind: "edit",
     edits: [firstEntry(source, object, "overrideAccess: true")],
   };
-}
-
-/** The member `call` calls, `owner.method(...)`, or undefined for any other call. */
-function calledMember(
-  call: SyntaxNode
-):
-  | { owner: unknown; method: string | undefined; computed: boolean }
-  | undefined {
-  const callee = unwrapped(call.callee);
-  if (!isNode(callee)) return undefined;
-  if (
-    callee.type !== "MemberExpression" &&
-    callee.type !== "OptionalMemberExpression"
-  ) {
-    return undefined;
-  }
-  return {
-    owner: unwrapped(callee.object),
-    method: memberName(callee),
-    computed: callee.computed === true,
-  };
-}
-
-/**
- * The handles `owner.method` may be called on: the owner itself for a
- * top-level Direct API method, and the owner's own owner for a method of a
- * namespace the default decides (`nextly.users.find`).
- */
-function directHandles(
-  owner: unknown,
-  method: string
-): { top: unknown; ofNamespace: unknown } {
-  const namespace = memberName(owner);
-  const parent = isNode(owner) ? unwrapped(owner.object) : undefined;
-  // `nextly.media.folders.list(...)`: a namespace inside `media`.
-  const ofNamespace =
-    (namespace === "folders" && memberName(parent) === "media") ||
-    (namespace === "settings" && memberName(parent) === "workflows")
-      ? unwrapped((parent as SyntaxNode).object)
-      : namespace !== undefined && DIRECT_NAMESPACES.has(namespace)
-        ? parent
-        : undefined;
-  return { top: DIRECT_METHODS.has(method) ? owner : undefined, ofNamespace };
-}
-
-/** Whether `handle` is a name the file declares `Nextly`. */
-function isTypedHandle(handle: unknown, bound: Bound): boolean {
-  return (
-    isNode(handle) &&
-    handle.type === "Identifier" &&
-    bound.typed.has(handle.name as string)
-  );
-}
-
-/** Whether `handle` is `requireNextly(config)`'s instance, or a name given it. */
-function isConfiguredHandle(handle: unknown, bound: Bound): boolean {
-  const value = unwrapped(handle);
-  if (isNode(value) && value.type === "Identifier") {
-    return bound.configured.has(value.name as string);
-  }
-  return getterCall(value, bound.getters) === "configured";
-}
-
-/**
- * The name of a function the codemod does not know, where `handle` is what a
- * call of it returns: `instance` for `(await instance()).findByID(...)`.
- */
-function unknownSource(handle: unknown, getters: Getters): string | undefined {
-  const call = callOf(handle);
-  if (!call || getterCall(call, getters) !== undefined) return undefined;
-  return calleeName(call);
-}
-
-/**
- * A call the codemod lists rather than rewrites, because which instance it is
- * made on, and what that instance's default is, cannot be read in this file.
- */
-function handleListing(
-  call: SyntaxNode,
-  method: string,
-  { top, ofNamespace }: { top: unknown; ofNamespace: unknown },
-  bound: Bound
-): Decision | undefined {
-  if (hasAccessOption(call)) return undefined;
-  const handles = [ofNamespace, top];
-  const ambiguous = handles.find(
-    handle =>
-      isNode(handle) &&
-      handle.type === "Identifier" &&
-      bound.ambiguous.has(handle.name as string)
-  );
-  if (ambiguous !== undefined) {
-    return ambiguousListing((ambiguous as SyntaxNode).name as string);
-  }
-  if (handles.some(handle => isTypedHandle(handle, bound))) {
-    return {
-      kind: "list",
-      reason:
-        "it is made on an instance passed in as `Nextly`: if that is the shared one, add `overrideAccess: true`",
-    };
-  }
-  if (handles.some(handle => isConfiguredHandle(handle, bound))) {
-    return {
-      kind: "list",
-      reason:
-        "it is made on `requireNextly(config)`'s instance, whose default is set where it was first built: if it must skip the rules, add `overrideAccess: true`",
-    };
-  }
-  // `deps.nextly.find(…)`: a `nextly` held on something other than a
-  // request, written inline or held under a name (`const api = deps.nextly`).
-  if (
-    handles.some(
-      handle =>
-        memberName(unwrapped(handle)) === "nextly" ||
-        passedNextly(unwrapped(handle), bound)
-    )
-  ) {
-    return {
-      kind: "list",
-      reason:
-        "it is made on a `nextly` passed in, which may be an instance of its own: if it is the shared one, add `overrideAccess: true`",
-    };
-  }
-  // A Direct API method it can tell from another API's: one only the Direct
-  // API has, or one asked of a collection or a Single by name.
-  const recognisable = DISTINCT_DIRECT_METHODS.has(method) || namesTarget(call);
-  const held = heldListing({ top, ofNamespace }, recognisable, bound);
-  if (held) return held;
-  // `(await instance()).findByID(...)`, `instance().users.find(...)`.
-  const source =
-    unknownSource(ofNamespace, bound.getters) ??
-    (recognisable ? unknownSource(top, bound.getters) : undefined);
-  if (source === undefined) return undefined;
-  return {
-    kind: "list",
-    reason: `it is made on what \`${source}()\` returns: if that is the shared instance, add \`overrideAccess: true\``,
-  };
-}
-
-/**
- * A call on a name holding what this file cannot see into: what a function of
- * its own returns (`const api = await getCms(); api.findSingle(…)`), or a
- * value imported from a module of the site's own (`import { cms } from
- * "@/lib/cms"; cms.find({ collection })`). Listed when it is a namespace's
- * method, or a method the Direct API can be told by (`recognisable`).
- */
-function heldListing(
-  { top, ofNamespace }: { top: unknown; ofNamespace: unknown },
-  recognisable: boolean,
-  bound: Bound
-): Decision | undefined {
-  for (const handle of [ofNamespace, top]) {
-    if (!isNode(handle) || handle.type !== "Identifier") continue;
-    if (handle !== ofNamespace && !recognisable) continue;
-    const name = handle.name as string;
-    const source = bound.unknown.get(name);
-    const module = bound.imported.get(name);
-    if (source === undefined && module === undefined) continue;
-    return {
-      kind: "list",
-      reason:
-        source !== undefined
-          ? `it is made on what \`${source}()\` returns: if that is the shared instance, add \`overrideAccess: true\``
-          : `it is made on \`${name}\`, imported from \`${module}\`: if that is the shared instance, add \`overrideAccess: true\``,
-    };
-  }
-  return undefined;
-}
-
-/**
- * `requireNextly(defaults)` that now throws `INVALID_INPUT` before any call
- * runs: the shared instance refuses trust, a `user` and an `actor` as its
- * default. Listed where the defaults ask for any of them, or may: a value of
- * `overrideAccess` other than a literal `false`, or defaults it cannot read
- * (held in a name, built by an expression, or spreading a value in).
- */
-function trustedSharedDefault(
-  call: SyntaxNode,
-  getters: Getters
-): Decision | undefined {
-  if (getterName(call, getters) !== "requireNextly") return undefined;
-  const options = ((call.arguments as SyntaxNode[]) ?? [])[0];
-  if (options === undefined) return undefined;
-  const object = objectLiteral(options);
-  const refused = object ? refusedDefault(object) : "unread";
-  return refused === undefined
-    ? undefined
-    : { kind: "list", reason: SHARED_DEFAULT_REASONS[refused] };
-}
-
-/**
- * Which default the shared instance refuses that an options literal asks for,
- * or may (`unread`, where it spreads a value in).
- */
-function refusedDefault(
-  object: SyntaxNode
-): keyof typeof SHARED_DEFAULT_REASONS | undefined {
-  const { values, spreads } = keysOf(object);
-  if (values.has("user") || values.has("actor")) return "person";
-  if (values.has("overrideAccess")) {
-    const value = unwrapped(values.get("overrideAccess"));
-    const checked =
-      isNode(value) && value.type === "BooleanLiteral" && value.value === false;
-    if (!checked) return "trust";
-  }
-  return spreads ? "unread" : undefined;
-}
-
-/** Why each `requireNextly` default the shared instance refuses is listed. */
-const SHARED_DEFAULT_REASONS = {
-  trust:
-    "`requireNextly({ overrideAccess: true })` now throws `INVALID_INPUT`: the shared instance cannot be trusted as a whole. Take the trust off here, and pass `overrideAccess: true` on each call that must skip the rules, or make an instance of your own with `new Nextly({ overrideAccess: true })`",
-  person:
-    "`requireNextly({ user })` and `requireNextly({ actor })` now throw `INVALID_INPUT`: the shared instance cannot act as one person for every caller. Pass `user` on each call made as the person, or make an instance of your own with `new Nextly({ user })`",
-  unread:
-    "`requireNextly(defaults)` now throws `INVALID_INPUT` where the defaults set `overrideAccess: true`, a `user` or an `actor`, and these could not be read here: check them, and pass trust or the person on each call, or make an instance of your own with `new Nextly(defaults)`",
-} as const;
-
-/** Whether a call's options name a collection or a Single: `{ collection }`, `{ slug }`. */
-function namesTarget(call: SyntaxNode): boolean {
-  const object = objectLiteral(((call.arguments as SyntaxNode[]) ?? [])[0]);
-  if (!object) return false;
-  const { keys } = keysOf(object);
-  return keys.has("collection") || keys.has("slug");
-}
-
-/**
- * Whether a computed method, `owner[op](…)`, is called on the Direct API, one
- * of its namespaces, or a plugin service.
- */
-function computedReachesServer(owner: unknown, bound: Bound): boolean {
-  if (isNextly(owner, bound)) return true;
-  const value = unwrapped(owner);
-  if (!isNode(value)) return false;
-  if (value.type === "Identifier") {
-    const name = value.name as string;
-    return bound.services.has(name) || bound.namespaces.has(name);
-  }
-  const namespace = memberName(value);
-  const parent = unwrapped(value.object);
-  return (
-    (namespace !== undefined &&
-      DIRECT_NAMESPACES.has(namespace) &&
-      isNextly(parent, bound)) ||
-    isContainer(parent, bound.containers)
-  );
-}
-
-/**
- * A service rewrite, kept only in a file that imports from Nextly:
- * `client.services.users.findById(id)` elsewhere may be another API's, whose
- * arguments are not Nextly's to change, so it is listed instead.
- */
-function inNextlyFile(
-  decision: Decision,
-  owner: unknown,
-  bound: Bound
-): Decision {
-  if (decision.kind !== "edit") return decision;
-  if (!bound.importsFromNextly) {
-    return {
-      kind: "list",
-      reason:
-        "it is a `.services` call in a file that imports nothing from Nextly, so it may be another API's: if it is a plugin's `ctx.services`, add `as: \"system\"` where the plugin acts for itself",
-    };
-  }
-  // A container the file never ties to a plugin's own context may be another
-  // API's of the same shape, whatever else the file imports.
-  return ownerProven(owner, bound)
-    ? decision
-    : {
-        kind: "list",
-        reason:
-          "it reaches `.services` on something not known to be a plugin's context (one typed `PluginContext`, or a hook's parameter in `definePlugin`): if it is one, add `as: \"system\"` where the plugin acts for itself",
-      };
-}
-
-/** What the codemod does with a call to a plugin service, `owner.method(...)`. */
-function serviceCallDecision(
-  source: string,
-  call: SyntaxNode,
-  owner: unknown,
-  method: string,
-  bound: Bound
-): Decision | undefined {
-  const listed = serviceOwnerListing(owner, method, bound);
-  if (listed) return listed;
-  const service = serviceReached(owner, method, bound);
-  if (!service) return undefined;
-  if (!("list" in service)) {
-    const ignoredItsCaller =
-      service.service === "users" ||
-      (service.service === "media" &&
-        Object.hasOwn(MEDIA_READ_OPTIONS_AT, method));
-    return inNextlyFile(
-      serviceDecision(source, call, service.at, ignoredItsCaller),
-      owner,
-      bound
-    );
-  }
-  // Options that already say who the call is made as need nothing.
-  const named =
-    service.at === undefined
-      ? undefined
-      : objectLiteral(((call.arguments as SyntaxNode[]) ?? [])[service.at]);
-  if (named && accessSaid(named, SERVICE_ACCESS).said === "stated") {
-    return { kind: "leave" };
-  }
-  return { kind: "list", reason: service.list };
-}
-
-/**
- * A rewrite of a call on the shared instance, kept unless another file
- * configures that instance with `requireNextly(config)`, whose default its
- * calls follow, which this file cannot see: then it is listed.
- */
-function sharedEdit(decision: Decision, bound: Bound): Decision {
-  if (decision.kind !== "edit" || bound.sharedConfiguredIn === undefined) {
-    return decision;
-  }
-  return {
-    kind: "list",
-    reason: `the shared instance is configured with \`requireNextly(config)\` in ${bound.sharedConfiguredIn}, whose default its calls follow: where one must skip the rules, add \`overrideAccess: true\``,
-  };
-}
-
-/** What the codemod does with `call`, or undefined for a call that is not a server call. */
-function decide(
-  source: string,
-  call: SyntaxNode,
-  bound: Bound
-): Decision | undefined {
-  const refused = trustedSharedDefault(call, bound.getters);
-  if (refused) return refused;
-  const member = calledMember(call);
-  if (!member) return undefined;
-  const { owner, method } = member;
-
-  // `nextly[operation](...)`: which method runs is decided at run time.
-  if (member.computed) {
-    return computedReachesServer(owner, bound)
-      ? { kind: "list", reason: "the method it calls is chosen at run time" }
-      : undefined;
-  }
-  // `const { users } = nextly; users.find(…)`: a namespace taken off.
-  if (
-    isNode(owner) &&
-    owner.type === "Identifier" &&
-    bound.namespaces.has(owner.name as string)
-  ) {
-    return {
-      kind: "list",
-      reason:
-        "it is made on a namespace taken off the instance: if that is the shared one, add `overrideAccess: true`",
-    };
-  }
-  if (method === undefined) return undefined;
-
-  // `nextly.find(...)`, `nextly.users.find(...)`: a namespace's own owner is
-  // the instance where it is one; else the owner, for a top-level method.
-  const { top, ofNamespace } = directHandles(owner, method);
-  const instance = isNextly(ofNamespace, bound) ? ofNamespace : top;
-  if (instance !== undefined && isNextly(instance, bound)) {
-    return sharedEdit(directDecision(source, call), bound);
-  }
-  // A handle whose instance, or whose default, is not known here.
-  const listed = handleListing(call, method, { top, ofNamespace }, bound);
-  if (listed) return listed;
-  // `ctx.services.collections.createEntry(...)`, a service the file bound
-  // (`const { media } = ctx.services`), and calls to list instead.
-  return serviceCallDecision(source, call, owner, method, bound);
 }
 
 /** What a run knows of the project beyond the file it rewrites. */
@@ -2244,16 +1408,20 @@ function parserPlugins(file: string): ("typescript" | "jsx")[] {
  * requireNextly as getCms }`), anywhere but in an import, an export list or
  * an empty call, `requireNextly()`. Read from the parsed file, so a comment or
  * a string naming it is not code. It errs toward yes: a call with arguments,
- * the getter handed on as a value (`const get = requireNextly`), or a file
- * that does not parse all count, since each may configure it, and every call
- * on the shared instance is then listed rather than given trust.
+ * the getter handed on as a value (`const get = requireNextly`), a whole-module
+ * import of Nextly read by anything but a plain member (`runtime[name](…)`, or
+ * the module handed on), or a file that does not parse all count, since each
+ * may configure it, and every call on the shared instance is then listed
+ * rather than given trust.
  */
 export function configuresSharedInstance(
   source: string,
   file: string,
   parser: typeof parse
 ): boolean {
-  if (!source.includes("requireNextly")) return false;
+  // Neither the getter nor a whole-module import of Nextly can be named
+  // without the package's name.
+  if (!/nextly/i.test(source)) return false;
   let root: SyntaxNode;
   try {
     root = parser(source, {
@@ -2269,18 +1437,43 @@ export function configuresSharedInstance(
     for (const id of quietIdentifiers(node)) quiet.add(id);
     const alias = getterAlias(node);
     if (alias !== undefined) names.add(alias);
+    const module = wholeModuleImport(node);
+    if (module !== undefined) names.add(module);
+  });
+  // A whole-module import read by a plain member (`runtime.getNextly`) hands
+  // out what that member names, which the walk below reads by its own name.
+  walk(root, node => {
+    const object = memberObject(node);
+    if (
+      memberName(node) !== undefined &&
+      names.has(identifierName(object) ?? "")
+    ) {
+      quiet.add(object);
+    }
   });
   let mentioned = false;
   walk(root, node => {
-    if (
-      node.type === "Identifier" &&
-      names.has(node.name as string) &&
-      !quiet.has(node)
-    ) {
+    const name = identifierName(node);
+    if (name !== undefined && names.has(name) && !quiet.has(node)) {
       mentioned = true;
     }
   });
   return mentioned;
+}
+
+/** The local name of a whole-module import of Nextly's getters: `runtime` of `import * as runtime from "nextly/runtime"`. */
+function wholeModuleImport(node: SyntaxNode): string | undefined {
+  if (node.type !== "ImportDeclaration" || node.importKind === "type") {
+    return undefined;
+  }
+  const module = isNode(node.source) ? String(node.source.value) : "";
+  if (!GETTER_MODULES.has(module)) return undefined;
+  for (const specifier of (node.specifiers as unknown[]) ?? []) {
+    if (isNode(specifier) && specifier.type === "ImportNamespaceSpecifier") {
+      return identifierName(specifier.local);
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -2291,6 +1484,12 @@ export function configuresSharedInstance(
 function quietIdentifiers(node: SyntaxNode): unknown[] {
   if (node.type === "ImportSpecifier" || node.type === "ExportSpecifier") {
     return [node.imported, node.local, node.exported];
+  }
+  if (
+    node.type === "ImportNamespaceSpecifier" ||
+    node.type === "ImportDefaultSpecifier"
+  ) {
+    return [node.local];
   }
   if (
     node.type !== "CallExpression" ||
@@ -2308,16 +1507,16 @@ function quietIdentifiers(node: SyntaxNode): unknown[] {
 /** The name an import gives `requireNextly`: `getCms` of `{ requireNextly as getCms }`. */
 function getterAlias(node: SyntaxNode): string | undefined {
   if (node.type !== "ImportSpecifier") return undefined;
-  const { imported, local } = node;
-  if (!isNode(imported) || !isNode(local)) return undefined;
-  const name = imported.type === "Identifier" ? imported.name : imported.value;
-  return name === "requireNextly" ? (local.name as string) : undefined;
+  return importedName(node) === "requireNextly"
+    ? identifierName(node.local)
+    : undefined;
 }
 
 /**
- * Rewrites the server calls in `source` that relied on trust by default.
- * `file` names the file, for the parser's dialect. A file that does not parse
- * comes back unchanged, with nothing rewritten.
+ * Rewrites the server calls in `source` that relied on trust by default and
+ * are certain, and lists the rest. `file` names the file, for the parser's
+ * dialect. A file that does not parse comes back unchanged, with nothing
+ * rewritten.
  */
 export function rewriteCheckedServerCalls(
   source: string,
@@ -2337,45 +1536,33 @@ export function rewriteCheckedServerCalls(
       unreadable: error instanceof Error ? error.message : String(error),
     };
   }
-  const bound = boundNames(root);
-  if (options.sharedConfiguredIn !== undefined) {
-    bound.sharedConfiguredIn = options.sharedConfiguredIn;
-  }
+  const facts: FileFacts = {
+    ...factsOf(root),
+    ...(options.sharedConfiguredIn === undefined
+      ? {}
+      : { sharedConfiguredIn: options.sharedConfiguredIn }),
+  };
   const edits: Edit[] = [];
   const rewritten: CallSite[] = [];
   const unrewritable: CallSite[] = [];
   walk(root, node => {
+    const construction = node.type === "NewExpression";
     if (
-      node.type === "NewExpression" &&
-      isNewNextly(node, bound.constructors)
-    ) {
-      const construction = constructionDecision(
-        source,
-        node,
-        bound.constructors
-      );
-      const at = node.loc?.start ?? { line: 0, column: 0 };
-      const site = { line: at.line, column: at.column + 1, call: "new Nextly" };
-      if (construction.kind === "edit") {
-        edits.push(...construction.edits);
-        rewritten.push(site);
-      } else if (construction.kind === "list") {
-        unrewritable.push({ ...site, reason: construction.reason });
-      }
-      return;
-    }
-    if (
+      !construction &&
       node.type !== "CallExpression" &&
       node.type !== "OptionalCallExpression"
-    )
+    ) {
       return;
-    const decision = decide(source, node, bound);
+    }
+    const decision = construction
+      ? constructionDecision(source, node, facts)
+      : decide(source, node, facts);
     if (!decision || decision.kind === "leave") return;
-    const start = node.loc?.start ?? { line: 0, column: 0 };
+    const at = node.loc?.start ?? { line: 0, column: 0 };
     const site = {
-      line: start.line,
-      column: start.column + 1,
-      call: calleeText(source, node),
+      line: at.line,
+      column: at.column + 1,
+      call: construction ? "new Nextly" : calleeText(source, node),
     };
     if (decision.kind === "list") {
       unrewritable.push({ ...site, reason: decision.reason });

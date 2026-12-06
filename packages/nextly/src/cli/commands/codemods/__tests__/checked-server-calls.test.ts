@@ -1,12 +1,15 @@
 /**
  * The `checked-server-calls` codemod over each shape of call a site writes.
  *
- * What separates it from a plausible broken one:
+ * It rewrites only what its syntax makes certain and lists the rest. What
+ * separates it from a plausible broken one:
  * - trust put after the call's own options, so it overrides one already set (the
  *   explicit-false and spread cases);
  * - a call naming a `user` left trusted-looking but checked (the Direct API
  *   one must gain trust, the service one must not);
- * - a service's options in a variable made trusted (it may name a user);
+ * - a call through a second name, a reassigned or shadowed name, or options it
+ *   cannot read, given trust instead of listed: each such shape is asserted
+ *   LISTED, unchanged, never left silent;
  * - a nested call's rewrite lost under its outer call's;
  * - a call that is not a server call touched (another object's `find`, a
  *   namespace the default does not judge).
@@ -20,35 +23,62 @@ import {
   type CodemodResult,
 } from "../checked-server-calls";
 
-function run(source: string, file = "app/page.ts"): CodemodResult {
+function read(source: string, file = "app/page.ts"): CodemodResult {
   const result = rewriteCheckedServerCalls(source, file, parse);
   if ("unreadable" in result) throw new Error(result.unreadable);
   return result;
 }
 
-/**
- * The lines a plugin's file starts with: an import from Nextly, and `ctx`
- * typed as the plugin's own context, as a hook's parameter is.
- */
-const PLUGIN_IMPORT = `import type { PluginContext } from "@nextlyhq/plugin-sdk";\ndeclare const ctx: PluginContext;\n`;
-
-/** How many lines {@link PLUGIN_IMPORT} adds before a fixture's own. */
-const PLUGIN_IMPORT_LINES = PLUGIN_IMPORT.split("\n").length - 1;
+/** What a site's file imports the shared instance by, as it must to call it. */
+const NEXTLY_IMPORT = `import { nextly } from "nextly";\n`;
 
 /**
- * Run `source` as a plugin's file, which imports from Nextly and holds the
- * plugin's own `ctx`, so its `ctx.services` is the plugin's; output and lines
+ * Run `source` as a site's file. One that imports nothing itself imports the
+ * shared instance first, as a site's file must to call it; output and lines
  * are `source`'s own.
  */
-function runPlugin(source: string): CodemodResult {
-  const result = run(PLUGIN_IMPORT + source);
-  expect(result.output.startsWith(PLUGIN_IMPORT)).toBe(true);
+function run(source: string, file = "app/page.ts"): CodemodResult {
+  if (/^\s*import\s/m.test(source)) return read(source, file);
+  const result = read(NEXTLY_IMPORT + source, file);
+  expect(result.output.startsWith(NEXTLY_IMPORT)).toBe(true);
   const own = <Site extends { line: number }>(site: Site): Site => ({
     ...site,
-    line: site.line - PLUGIN_IMPORT_LINES,
+    line: site.line - 1,
   });
   return {
-    output: result.output.slice(PLUGIN_IMPORT.length),
+    output: result.output.slice(NEXTLY_IMPORT.length),
+    rewritten: result.rewritten.map(own),
+    unrewritable: result.unrewritable.map(own),
+  };
+}
+
+/**
+ * What a plugin's file wraps a fixture in: an import from Nextly, and a hook
+ * of its definition, whose parameter `ctx` is the plugin's own context.
+ */
+const PLUGIN_OPEN = `import { definePlugin } from "nextly";\nexport default definePlugin({ async init(ctx) {\n`;
+const PLUGIN_CLOSE = `\n} });\n`;
+
+/** How many lines {@link PLUGIN_OPEN} adds before a fixture's own. */
+const PLUGIN_OPEN_LINES = PLUGIN_OPEN.split("\n").length - 1;
+
+/**
+ * Run `source` as the body of a plugin's hook, whose `ctx.services` is the
+ * plugin's; output and lines are `source`'s own.
+ */
+function runPlugin(source: string): CodemodResult {
+  const result = read(PLUGIN_OPEN + source + PLUGIN_CLOSE);
+  expect(result.output.startsWith(PLUGIN_OPEN)).toBe(true);
+  expect(result.output.endsWith(PLUGIN_CLOSE)).toBe(true);
+  const own = <Site extends { line: number }>(site: Site): Site => ({
+    ...site,
+    line: site.line - PLUGIN_OPEN_LINES,
+  });
+  return {
+    output: result.output.slice(
+      PLUGIN_OPEN.length,
+      result.output.length - PLUGIN_CLOSE.length
+    ),
     rewritten: result.rewritten.map(own),
     unrewritable: result.unrewritable.map(own),
   };
@@ -99,7 +129,7 @@ describe("a Direct API call that relied on the trusted default", () => {
     expect(output).toBe(source);
     expect(rewritten).toEqual([]);
     expect(unrewritable.map(site => site.reason)).toEqual([
-      expect.stringContaining("may set `overrideAccess` to undefined"),
+      expect.stringContaining("spread in"),
     ]);
   });
 
@@ -115,7 +145,7 @@ describe("a Direct API call that relied on the trusted default", () => {
       expect(
         run(source).unrewritable.map(site => site.reason),
         source
-      ).toEqual([expect.stringContaining("may set `overrideAccess`")]);
+      ).toEqual([expect.stringContaining("cannot be read here")]);
     }
   });
 
@@ -153,8 +183,6 @@ describe("a Direct API call that relied on the trusted default", () => {
       'import { getNextly, getCachedNextly } from "nextly";',
       'import { requireNextly } from "nextly/runtime";',
       'import { getNextlyInstance } from "@/lib/nextly";',
-      "const api = await getNextly({ config });",
-      "await api.find({ collection: 'a' });",
       "await (await getCachedNextly()).findByID({ collection: 'a', id });",
       "await req.nextly!.create({ collection: 'a', data });",
       "await requireNextly().roles.find({ limit: 1 });",
@@ -162,7 +190,6 @@ describe("a Direct API call that relied on the trusted default", () => {
     ].join("\n");
     const { rewritten } = run(source);
     expect(rewritten.map(site => site.call)).toEqual([
-      "api.find",
       "(await getCachedNextly()).findByID",
       "req.nextly!.create",
       "requireNextly().roles.find",
@@ -273,10 +300,9 @@ describe("a Direct API call that relied on the trusted default", () => {
     // The calls on that instance, and each `requireNextly(config)` itself,
     // whose defaults may now throw.
     expect(unrewritable.map(site => [site.call, site.reason])).toEqual([
-      [
-        "api.find",
-        expect.stringContaining("`requireNextly(config)`'s instance"),
-      ],
+      // A second name for it is not followed: listed as any call the codemod
+      // cannot be sure of.
+      ["api.find", expect.stringContaining("can't tell")],
       [
         "requireNextly(config).users.find",
         expect.stringContaining("`requireNextly(config)`'s instance"),
@@ -300,10 +326,12 @@ describe("a Direct API call that relied on the trusted default", () => {
       "(await instance()).findSingle",
       "site().users.find",
     ]);
-    expect(unrewritable[0]?.reason).toContain("`instance()`");
+    expect(unrewritable[0]?.reason).toContain("can't tell");
   });
 
-  it("follows the Direct API through a second name for it", () => {
+  it("lists, never rewrites, a call through a second name for the Direct API", () => {
+    // Which value a second name holds is not followed: a call through one is
+    // listed for a person, whatever it was given.
     const source = [
       'import { nextly as cms, getNextly } from "nextly";',
       "const alias = cms;",
@@ -313,17 +341,14 @@ describe("a Direct API call that relied on the trusted default", () => {
       "await alias.find({ collection: 'a' });",
       "await later.find({ collection: 'a' });",
     ].join("\n");
-    expect(run(source).output).toBe(
-      [
-        'import { nextly as cms, getNextly } from "nextly";',
-        "const alias = cms;",
-        "let later;",
-        "later = await getNextly();",
-        "await cms.find({ overrideAccess: true, collection: 'a' });",
-        "await alias.find({ overrideAccess: true, collection: 'a' });",
-        "await later.find({ overrideAccess: true, collection: 'a' });",
-      ].join("\n")
-    );
+    const { output, rewritten, unrewritable } = run(source);
+    expect(output).toBe(source);
+    expect(rewritten).toEqual([]);
+    expect(unrewritable.map(site => [site.call, site.reason])).toEqual([
+      ["cms.find", expect.stringContaining("can't tell")],
+      ["alias.find", expect.stringContaining("can't tell")],
+      ["later.find", expect.stringContaining("can't tell")],
+    ]);
   });
 
   it("reaches media.folders, a namespace inside media", () => {
@@ -352,17 +377,18 @@ describe("a Direct API call that relied on the trusted default", () => {
       expect(
         unrewritable.map(site => site.reason),
         source
-      ).toEqual([expect.stringContaining("spread in a value")]);
+      ).toEqual([expect.stringContaining("spread in")]);
     }
-    // Options it can read are still made trusted, and stated access is kept.
+    // Options it can read are still made trusted.
     expect(
       run(`import { Nextly } from "nextly";\nconst api = new Nextly({ db });`)
         .output
     ).toBe(
       `import { Nextly } from "nextly";\nconst api = new Nextly({ overrideAccess: true, db });`
     );
-    const stated = `import { Nextly } from "nextly";\nconst api = new Nextly({ ...options, overrideAccess: false });`;
+    const stated = `import { Nextly } from "nextly";\nconst api = new Nextly({ db, overrideAccess: false });`;
     expect(run(stated).output).toBe(stated);
+    expect(run(stated).unrewritable).toEqual([]);
   });
 
   it("keeps a Windows line break where options span lines", () => {
@@ -417,12 +443,14 @@ describe("a plugin service call that relied on the trusted default", () => {
       `await ctx.services.collections.updateEntry(slug, id, data, { as: "system", context: { quiet: true } });`
     );
     expect(
-      runPlugin(
-        `const { services } = ctx;\nawait services.media.delete(id, undefined);`
-      ).output
-    ).toBe(
-      `const { services } = ctx;\nawait services.media.delete(id, { as: "system" });`
-    );
+      runPlugin(`await ctx.services.media.delete(id, undefined);`).output
+    ).toBe(`await ctx.services.media.delete(id, { as: "system" });`);
+    // Destructured off the context, the services are not followed: listed.
+    const destructured = `const { services } = ctx;\nawait services.media.delete(id, undefined);`;
+    expect(runPlugin(destructured).output).toBe(destructured);
+    expect(
+      runPlugin(destructured).unrewritable.map(site => site.reason)
+    ).toEqual([expect.stringContaining("can't tell")]);
   });
 
   it("gives the user service and the media reads as: system where the plugin relied on trust", () => {
@@ -464,33 +492,35 @@ describe("a plugin service call that relied on the trusted default", () => {
     expect(runPlugin(helper).output).toBe(helper);
   });
 
-  it("lists options whose keys it cannot read, as it lists options it cannot see", () => {
+  it("lists options whose keys are not all plain names, rather than read them", () => {
     // `{ ["user"]: editor }` names a person as surely as `{ user: editor }`;
-    // a key it cannot read may name one, so neither is given trust.
-    for (const options of [`{ ["user"]: editor }`, `{ [key]: value }`]) {
+    // a key that is not a plain name is not read, so the call is listed.
+    for (const options of [
+      `{ ["user"]: editor }`,
+      `{ [key]: value }`,
+      `{ [\`as\`]: "user", user }`,
+      `{ "user": editor }`,
+    ]) {
       const source = `ctx.services.collections.listEntries("posts", {}, ${options});`;
       const { output, rewritten, unrewritable } = runPlugin(source);
       expect(output, options).toBe(source);
       expect(rewritten, options).toEqual([]);
-      expect(unrewritable, options).toHaveLength(1);
+      expect(
+        unrewritable.map(site => site.reason),
+        options
+      ).toEqual([expect.stringContaining("not plain names")]);
     }
-    // A literal key is read as written: this one says who the call is.
-    const stated = `ctx.services.collections.listEntries("posts", {}, { [\`as\`]: "user", user });`;
-    expect(runPlugin(stated).output).toBe(stated);
-    expect(runPlugin(stated).unrewritable).toEqual([]);
-    // On the Direct API a key it cannot read may set `overrideAccess` to
-    // undefined, as a spread may, and trust put before it would be lost.
-    const direct = `await nextly.find({ collection: "a", [key]: value });`;
-    expect(run(direct).output).toBe(direct);
-    expect(run(direct).unrewritable).toHaveLength(1);
-    // A literal key is read as the plain one: `["user"]` as `user`.
-    expect(
-      run(`await nextly.find({ collection: "a", ["user"]: editor });`).output
-    ).toBe(
-      run(
-        `await nextly.find({ collection: "a", user: editor });`
-      ).output.replace("user: editor", '["user"]: editor')
-    );
+    for (const options of [
+      `{ collection: "a", [key]: value }`,
+      `{ collection: "a", ["user"]: editor }`,
+    ]) {
+      const direct = `await nextly.find(${options});`;
+      expect(run(direct).output, options).toBe(direct);
+      expect(
+        run(direct).unrewritable.map(site => site.reason),
+        options
+      ).toEqual([expect.stringContaining("not plain names")]);
+    }
   });
 
   it("lists a call naming a user with no as: absent at run time, it ran as the system", () => {
@@ -516,17 +546,17 @@ describe("a plugin service call that relied on the trusted default", () => {
   });
 
   it("lists options it cannot see into, which may name a user", () => {
-    const source = `ctx.services.collections.createEntry(slug, data, opts);`;
-    const { output, unrewritable } = runPlugin(source);
-    expect(output).toBe(source);
-    expect(unrewritable.map(site => site.reason)).toEqual([
-      "its options are held in a variable, which may name a user",
-    ]);
-    expect(
-      runPlugin(
-        `ctx.services.collections.createEntry(slug, data, { ...opts });`
-      ).unrewritable.map(site => site.reason)
-    ).toEqual(["its options spread in a value, which may name a user"]);
+    for (const source of [
+      `ctx.services.collections.createEntry(slug, data, opts);`,
+      `ctx.services.collections.createEntry(slug, data, { ...opts });`,
+    ]) {
+      const { output, unrewritable } = runPlugin(source);
+      expect(output, source).toBe(source);
+      expect(
+        unrewritable.map(site => site.reason),
+        source
+      ).toEqual([expect.stringContaining("cannot be read here")]);
+    }
   });
 
   it("lists the collection service's own methods on an object not reached through .services", () => {
@@ -554,37 +584,31 @@ describe("a plugin service call that relied on the trusted default", () => {
     }
   });
 
-  it("rewrites a service the file binds from ctx.services", () => {
+  it("lists, never rewrites, a service taken out of ctx.services or given a name of its own", () => {
+    // Which service a name holds is not followed: each call is listed.
     const source = [
       "const { collections, media: files } = ctx.services;",
       "await collections.createEntry(slug, data);",
       "await files.delete(id);",
       "const direct = ctx.services.collections;",
       "await direct.listEntries(slug);",
+      "const s = ctx.services;",
+      "await s.users.findById(id, {});",
     ].join("\n");
-    expect(runPlugin(source).output).toBe(
-      [
-        "const { collections, media: files } = ctx.services;",
-        'await collections.createEntry(slug, data, { as: "system" });',
-        'await files.delete(id, { as: "system" });',
-        "const direct = ctx.services.collections;",
-        'await direct.listEntries(slug, undefined, { as: "system" });',
-      ].join("\n")
-    );
+    const { output, rewritten, unrewritable } = runPlugin(source);
+    expect(output).toBe(source);
+    expect(rewritten).toEqual([]);
+    expect(unrewritable.map(site => [site.call, site.reason])).toEqual([
+      ["collections.createEntry", expect.stringContaining("can't tell")],
+      ["files.delete", expect.stringContaining("can't tell")],
+      ["direct.listEntries", expect.stringContaining("can't tell")],
+      ["s.users.findById", expect.stringContaining("can't tell")],
+    ]);
   });
 
-  it("rewrites a service call only on a plugin's own context, and lists one on anything else", () => {
-    // Another API's container, in a file importing something of Nextly's:
-    // its arguments are not Nextly's to change.
-    const other = `import { Button } from "@nextlyhq/ui";\nawait client.services.users.findById(id);`;
-    const listed = run(other);
-    expect(listed.output).toBe(other);
-    expect(listed.rewritten).toEqual([]);
-    expect(listed.unrewritable.map(site => site.reason)).toEqual([
-      expect.stringContaining("plugin's context"),
-    ]);
-    // A context typed as the plugin's, a hook's parameter inside
-    // `definePlugin`, and a name a hook saved it under.
+  it("rewrites a service call only on a hook's own context parameter, and lists one on anything else", () => {
+    // Certain: a parameter typed `PluginContext`, or of a hook a definition
+    // holds, deeper in an object or a list too.
     for (const [source, expected] of [
       [
         `import type { PluginContext } from "nextly";\nexport const read = (ctx: PluginContext) => ctx.services.users.findById(id, {});`,
@@ -595,125 +619,61 @@ describe("a plugin service call that relied on the trusted default", () => {
         `import { definePlugin } from "nextly";\nexport default definePlugin({ init(context) { return context.services.users.findById(id, { as: "system" }); } });`,
       ],
       [
-        `import { definePlugin } from "nextly";\nlet saved;\nexport default definePlugin({ init(captured) { saved = captured; } });\nexport const read = () => saved.services.media.findById(id, {});`,
-        `import { definePlugin } from "nextly";\nlet saved;\nexport default definePlugin({ init(captured) { saved = captured; } });\nexport const read = () => saved.services.media.findById(id, { as: "system" });`,
+        `import { definePlugin } from "nextly";\nexport default definePlugin({ hooks: [{ run: ctx => ctx.services.users.findById(id) }] });`,
+        `import { definePlugin } from "nextly";\nexport default definePlugin({ hooks: [{ run: ctx => ctx.services.users.findById(id, { as: "system" }) }] });`,
       ],
     ]) {
-      expect(run(source).output, source).toBe(expected);
+      const result = run(source);
+      expect(result.output, source).toBe(expected);
+      expect(result.unrewritable, source).toEqual([]);
     }
-    // Only a hook the definition holds is handed the context: a callback
-    // inside a hook is handed whatever its own caller passes, so a call on
-    // its parameter is listed, never given trust.
-    const nested = `import { definePlugin } from "nextly";\nexport default definePlugin({ init(ctx) { clients.map(client => client.services.users.findById(id)); } });`;
-    const inner = run(nested);
-    expect(inner.output).toBe(nested);
-    expect(inner.rewritten).toEqual([]);
-    expect(inner.unrewritable.map(site => site.reason)).toEqual([
-      expect.stringContaining("plugin's context"),
-    ]);
-    // A callback whose parameter takes the hook's name is not the context:
-    // the name is declared twice, so neither is read as the context.
-    const shadowed = `import { definePlugin } from "nextly";\nexport default definePlugin({ init(ctx) { clients.map(ctx => ctx.services.users.findById(id)); } });`;
-    const inShadow = run(shadowed);
-    expect(inShadow.output).toBe(shadowed);
-    expect(inShadow.rewritten).toEqual([]);
-    expect(inShadow.unrewritable).toHaveLength(1);
-    // The same for a second name for the container, or a service, that a
-    // callback's parameter shadows: the call is listed, never given trust.
+    // Uncertain, each listed and left as written, never given trust: another
+    // API's container; a callback inside a hook; a callback parameter that
+    // takes the hook's name; a second name for the container or a service,
+    // shadowed or given another value; the context given another value; a
+    // name a hook saved the context under; a service's second name.
     for (const source of [
+      `import { Button } from "@nextlyhq/ui";\nawait client.services.users.findById(id);`,
+      `import { definePlugin } from "nextly";\nexport default definePlugin({ init(ctx) { clients.map(client => client.services.users.findById(id)); } });`,
+      `import { definePlugin } from "nextly";\nexport default definePlugin({ init(ctx) { clients.map(ctx => ctx.services.users.findById(id)); } });`,
       `import { definePlugin } from "nextly";\nexport default definePlugin({ init(ctx) { const s = ctx.services; clients.map(s => s.users.findById(id)); } });`,
       `import { definePlugin } from "nextly";\nexport default definePlugin({ init(ctx) { const users = ctx.services.users; clients.map(users => users.findById(id)); } });`,
+      `import { definePlugin } from "nextly";\nexport default definePlugin({ init(ctx) { let s = ctx.services; s = client.services; s.users.findById(id, {}); } });`,
+      `import { definePlugin } from "nextly";\nexport default definePlugin({ init(ctx) { ctx = client; ctx.services.users.findById(id, {}); } });`,
+      `import { definePlugin } from "nextly";\nlet saved;\nexport default definePlugin({ init(captured) { saved = captured; } });\nexport const read = () => saved.services.media.findById(id, {});`,
+      `import { definePlugin } from "nextly";\nexport default definePlugin({ init(ctx) { const media = ctx.services.media; const files = media; return files.findById(id, {}); } });`,
     ]) {
       const { output, rewritten, unrewritable } = run(source);
       expect(output, source).toBe(source);
       expect(rewritten, source).toEqual([]);
+      expect(
+        unrewritable.map(site => site.reason),
+        source
+      ).toEqual([expect.stringContaining("can't tell")]);
+    }
+  });
+
+  it("lists a call through a name declared further down, never follows it", () => {
+    for (const source of [
+      "function read() {\n  const media = s.media;\n  return media.findById(id, {});\n}\nconst s = ctx.services;",
+    ]) {
+      const { output, unrewritable } = runPlugin(source);
+      expect(output, source).toBe(source);
       expect(unrewritable, source).toHaveLength(1);
     }
-    // A name given a second value (`s = client.services`) may hold either.
-    const reassigned = `import { definePlugin } from "nextly";\nexport default definePlugin({ init(ctx) { let s = ctx.services; s = client.services; s.users.findById(id, {}); } });`;
-    expect(run(reassigned).output).toBe(reassigned);
-    expect(run(reassigned).unrewritable).toHaveLength(1);
-    // So may the context itself, given another value (`ctx = client`).
-    const contextReassigned = `import { definePlugin } from "nextly";\nexport default definePlugin({ init(ctx) { ctx = client; ctx.services.users.findById(id, {}); } });`;
-    expect(run(contextReassigned).output).toBe(contextReassigned);
-    expect(run(contextReassigned).unrewritable).toHaveLength(1);
-    // A second name for a service is the service, as surely as the first.
-    expect(
-      runPlugin(
-        `const media = ctx.services.media;\nconst files = media;\nawait files.findById(id, {});`
-      ).output
-    ).toBe(
-      `const media = ctx.services.media;\nconst files = media;\nawait files.findById(id, { as: "system" });`
-    );
-    // A hook held deeper in the definition, in an object or a list, is.
-    expect(
-      run(
-        `import { definePlugin } from "nextly";\nexport default definePlugin({ hooks: [{ run: ctx => ctx.services.users.findById(id) }] });`
-      ).output
-    ).toBe(
-      `import { definePlugin } from "nextly";\nexport default definePlugin({ hooks: [{ run: ctx => ctx.services.users.findById(id, { as: "system" }) }] });`
-    );
+    const direct =
+      'function read() {\n  const again = api;\n  return again.find({ collection: "a" });\n}\nconst api = nextly;';
+    expect(run(direct).output).toBe(direct);
+    expect(run(direct).unrewritable).toHaveLength(1);
   });
 
-  it("binds a name whatever order the file declares it in", () => {
-    // A function's body is read before a declaration further down: the
-    // container's second name, or the shared instance's, is still found.
-    expect(
-      runPlugin(
-        "function read() {\n  const media = s.media;\n  return media.findById(id, {});\n}\nconst s = ctx.services;"
-      ).output
-    ).toBe(
-      'function read() {\n  const media = s.media;\n  return media.findById(id, { as: "system" });\n}\nconst s = ctx.services;'
-    );
-    expect(
-      run(
-        'function read() {\n  const again = api;\n  return again.find({ collection: "a" });\n}\nconst api = nextly;'
-      ).output
-    ).toBe(
-      'function read() {\n  const again = api;\n  return again.find({ overrideAccess: true, collection: "a" });\n}\nconst api = nextly;'
-    );
-  });
-
-  it("reads a service off a second name for the services container as off ctx.services", () => {
-    // Each pair: the source, and what the same call through `ctx.services`
-    // comes to.
-    for (const [source, expected] of [
-      [
-        "const pluginServices = ctx.services;\nawait pluginServices.media.findById(id, {});",
-        'const pluginServices = ctx.services;\nawait pluginServices.media.findById(id, { as: "system" });',
-      ],
-      [
-        "const { services: s } = ctx;\nawait s.collections.createEntry(slug, data);",
-        'const { services: s } = ctx;\nawait s.collections.createEntry(slug, data, { as: "system" });',
-      ],
-      [
-        "const s = ctx.services;\nconst again = s;\nawait again.users.findById(id, {});",
-        'const s = ctx.services;\nconst again = s;\nawait again.users.findById(id, { as: "system" });',
-      ],
-      [
-        "const s = ctx.services;\nconst { media } = s;\nawait media.findById(id, {});",
-        'const s = ctx.services;\nconst { media } = s;\nawait media.findById(id, { as: "system" });',
-      ],
-      [
-        "const s = ctx.services;\nconst files = s.media;\nawait files.findById(id, {});",
-        'const s = ctx.services;\nconst files = s.media;\nawait files.findById(id, { as: "system" });',
-      ],
-    ]) {
-      expect(runPlugin(source).output, source).toBe(expected);
-    }
-    // In a file importing nothing from Nextly it is listed, as a call
-    // through `.services` there is: it may be another API's.
-    const elsewhere =
-      "const s = client.services;\nawait s.users.findById(id, {});";
-    const { output, unrewritable } = run(elsewhere);
-    expect(output).toBe(elsewhere);
-    expect(unrewritable).toHaveLength(1);
-  });
-
-  it("lists calls on a service name bound with a default, which may hold the default", () => {
+  it("lists a call through a second name for the services container", () => {
     for (const source of [
-      "const { media = fallback } = ctx.services;\nawait media.findById(id);",
-      "const { media: files = fallback } = ctx.services;\nawait files.findById(id);",
+      "const pluginServices = ctx.services;\nawait pluginServices.media.findById(id, {});",
+      "const { services: s } = ctx;\nawait s.collections.createEntry(slug, data);",
+      "const s = ctx.services;\nconst again = s;\nawait again.users.findById(id, {});",
+      "const s = ctx.services;\nconst { media } = s;\nawait media.findById(id, {});",
+      "const s = ctx.services;\nconst files = s.media;\nawait files.findById(id, {});",
     ]) {
       const { output, rewritten, unrewritable } = runPlugin(source);
       expect(output, source).toBe(source);
@@ -721,15 +681,30 @@ describe("a plugin service call that relied on the trusted default", () => {
       expect(
         unrewritable.map(site => site.reason),
         source
-      ).toEqual([expect.stringContaining("bound with a default")]);
+      ).toEqual([expect.stringContaining("can't tell")]);
     }
-    // Bound with none, it is the plugin's service, and is rewritten.
-    expect(
-      runPlugin("const { media } = ctx.services;\nawait media.findById(id);")
-        .output
-    ).toBe(
-      'const { media } = ctx.services;\nawait media.findById(id, { as: "system" });'
-    );
+    // In a file importing nothing from Nextly too: it may be another API's.
+    const elsewhere =
+      "const s = client.services;\nawait s.users.findById(id, {});";
+    const { output, unrewritable } = read(elsewhere);
+    expect(output).toBe(elsewhere);
+    expect(unrewritable).toHaveLength(1);
+  });
+
+  it("lists calls on a service taken out of ctx.services, with a default or without", () => {
+    for (const source of [
+      "const { media = fallback } = ctx.services;\nawait media.findById(id);",
+      "const { media: files = fallback } = ctx.services;\nawait files.findById(id);",
+      "const { media } = ctx.services;\nawait media.findById(id);",
+    ]) {
+      const { output, rewritten, unrewritable } = runPlugin(source);
+      expect(output, source).toBe(source);
+      expect(rewritten, source).toEqual([]);
+      expect(
+        unrewritable.map(site => site.reason),
+        source
+      ).toEqual([expect.stringContaining("can't tell")]);
+    }
   });
 
   it("lists a versions call, whose options sit in no one place", () => {
@@ -792,8 +767,6 @@ describe("access the codemod cannot be sure of", () => {
       `await nextly.find({ collection: "posts", overrideAccess: maybe });`,
       `await nextly.find({ collection: "posts", overrideAccess: undefined });`,
       `await nextly.find({ collection: "posts", principal: maybe });`,
-      `await ctx.services.collections.createEntry(slug, data, { as: role });`,
-      `await ctx.services.collections.createEntry(slug, data, { principal: who });`,
       `import { Nextly } from "nextly";\nconst api = new Nextly({ overrideAccess: flag });`,
     ]) {
       const { output, rewritten } = run(source);
@@ -804,29 +777,51 @@ describe("access the codemod cannot be sure of", () => {
       ]);
     }
     for (const source of [
+      `await ctx.services.collections.createEntry(slug, data, { as: role });`,
+      `await ctx.services.collections.createEntry(slug, data, { principal: who });`,
+    ]) {
+      const { output, unrewritable } = runPlugin(source);
+      expect(output, source).toBe(source);
+      expect(
+        unrewritable.map(site => site.reason),
+        source
+      ).toEqual([expect.stringContaining("may be undefined")]);
+    }
+    for (const source of [
       `await nextly.find({ collection: "posts", overrideAccess: false });`,
-      `await ctx.services.collections.createEntry(slug, data, { as: "user", user });`,
       `import { Nextly } from "nextly";\nconst api = new Nextly({ overrideAccess: true });`,
     ]) {
       expect(run(source).output, source).toBe(source);
       expect(reasons(source), source).toEqual([]);
     }
+    const stated = `await ctx.services.collections.createEntry(slug, data, { as: "user", user });`;
+    expect(runPlugin(stated).output).toBe(stated);
+    expect(runPlugin(stated).unrewritable).toEqual([]);
   });
 
-  it("reads an import of `nextly` as the Direct API only from Nextly's own package", () => {
+  it("rewrites `nextly` only as imported from Nextly under its own name", () => {
+    // Another library's `nextly` is left alone, unless the call is one only
+    // the Direct API has or names a collection: then it is listed.
     const elsewhere = [
       `import { nextly as cms } from "other-library";`,
-      `await cms.find({ collection: "posts" });`,
+      `await cms.find({ where: 1 });`,
     ].join("\n");
     expect(run(elsewhere).output).toBe(elsewhere);
     expect(run(elsewhere).rewritten).toEqual([]);
-    const own = [
+    expect(run(elsewhere).unrewritable).toEqual([]);
+    // Nextly's own under another name is a second name for it: listed.
+    const renamed = [
       `import { nextly as cms } from "nextly";`,
       `await cms.find({ collection: "posts" });`,
     ].join("\n");
-    expect(run(own).output).toContain(
-      `cms.find({ overrideAccess: true, collection: "posts" })`
-    );
+    expect(run(renamed).output).toBe(renamed);
+    expect(run(renamed).unrewritable.map(site => site.reason)).toEqual([
+      expect.stringContaining("can't tell"),
+    ]);
+    // Never imported at all: not known to be Nextly's, so listed.
+    const unimported = `await nextly.find({ collection: "posts" });`;
+    expect(read(unimported).output).toBe(unimported);
+    expect(read(unimported).unrewritable).toHaveLength(1);
   });
 
   it("lists, rather than rewrites, calls on a name that also names something else in the file", () => {
@@ -841,7 +836,11 @@ describe("access the codemod cannot be sure of", () => {
     expect(output).toBe(source);
     expect(rewritten).toEqual([]);
     expect(unrewritable.map(site => site.line)).toEqual([2, 4]);
-    expect(unrewritable[0]?.reason).toContain("also names something else");
+    expect(unrewritable[0]?.reason).toContain("can't tell");
+    // `nextly` itself, given another value in the file, is not certain.
+    const twice = `function load(nextly) {\n  return nextly.find({ collection: "a" });\n}\nawait nextly.find({ collection: "b" });`;
+    expect(run(twice).output).toBe(twice);
+    expect(run(twice).unrewritable).toHaveLength(2);
   });
 
   it("lists, rather than rewrites, calls on a service name that also names something else in the file", () => {
@@ -852,11 +851,11 @@ describe("access the codemod cannot be sure of", () => {
       `  return media.findById(id);`,
       `}`,
     ].join("\n");
-    const { output, rewritten, unrewritable } = run(source);
+    const { output, rewritten, unrewritable } = runPlugin(source);
     expect(output).toBe(source);
     expect(rewritten).toEqual([]);
     expect(unrewritable.map(site => site.line)).toEqual([2, 4]);
-    expect(unrewritable[0]?.reason).toContain("also names something else");
+    expect(unrewritable[0]?.reason).toContain("can't tell");
   });
 
   it("lists a `nextly` it cannot place: a parameter, a member, or another module's", () => {
@@ -871,7 +870,7 @@ describe("access the codemod cannot be sure of", () => {
       expect(rewritten, source).toEqual([]);
       expect(unrewritable, source).toHaveLength(1);
     }
-    // A hook's `req.nextly` is the shared instance, and stays rewritten.
+    // A hook's `req.nextly` is the shared instance, and is rewritten.
     expect(
       run(`(req.nextly as Nextly).create({ collection: "a", data: {} });`)
         .output
@@ -880,9 +879,10 @@ describe("access the codemod cannot be sure of", () => {
     );
   });
 
-  it("lists, rather than rewrites, calls through a name holding a `nextly` passed in", () => {
-    // `deps.nextly` may be another library's member or an instance of the
-    // site's own, held under a name as surely as written inline.
+  it("lists, rather than rewrites, calls through a name holding a `nextly`, a request's included", () => {
+    // Which instance a name holds is not followed: `deps.nextly` may be
+    // another library's or an instance of the site's own, and a request's
+    // `nextly` held under a name is a second name for it. Each is listed.
     for (const source of [
       `const api = deps.nextly;\nawait api.find({ collection: "a" });`,
       `const api = deps.nextly;\nconst again = api;\nawait again.find({ collection: "a" });`,
@@ -890,6 +890,8 @@ describe("access the codemod cannot be sure of", () => {
       `const api = deps.nextly as Nextly;\nawait api.findSingle({ slug: "s" });`,
       `const media = deps.nextly.media;\nawait media.find({});`,
       `const { users } = deps.nextly;\nawait users.find({});`,
+      `const api = req.nextly;\nawait api.find({ collection: "a" });`,
+      `const api = args.req.nextly;\nawait api.find({ collection: "a" });`,
     ]) {
       const { output, rewritten, unrewritable } = run(source);
       expect(output, source).toBe(source);
@@ -897,47 +899,22 @@ describe("access the codemod cannot be sure of", () => {
       expect(
         unrewritable.map(site => site.reason),
         source
-      ).toEqual([expect.stringContaining("a `nextly` passed in")]);
-    }
-    // A request's `nextly` is the shared instance, under any name.
-    for (const holder of ["req", "request", "args.req"]) {
-      const source = `const api = ${holder}.nextly;\nawait api.find({ collection: "a" });`;
-      expect(run(source).output, source).toBe(
-        `const api = ${holder}.nextly;\nawait api.find({ overrideAccess: true, collection: "a" });`
-      );
+      ).toEqual([expect.stringContaining("can't tell")]);
     }
   });
 
-  it("follows a request's `nextly` taken out by destructuring, under any name", () => {
-    // The shared instance, as `req.nextly` is: rewritten, never passed over.
-    for (const [source, expected] of [
-      [
-        `const { nextly: api } = req;\nawait api.create({ collection: "a", data });`,
-        `const { nextly: api } = req;\nawait api.create({ overrideAccess: true, collection: "a", data });`,
-      ],
-      [
-        `const { nextly } = args.req;\nawait nextly.find({ collection: "a" });`,
-        `const { nextly } = args.req;\nawait nextly.find({ overrideAccess: true, collection: "a" });`,
-      ],
-      [
-        `const hook = async ({ req: { nextly: cms } }) => {\n  await cms.update({ collection: "a", id, data });\n};`,
-        `const hook = async ({ req: { nextly: cms } }) => {\n  await cms.update({ overrideAccess: true, collection: "a", id, data });\n};`,
-      ],
-      [
-        `async function afterChange({ request: { nextly } }) {\n  await nextly.count({ collection: "a" });\n}`,
-        `async function afterChange({ request: { nextly } }) {\n  await nextly.count({ overrideAccess: true, collection: "a" });\n}`,
-      ],
-    ]) {
-      const { output, unrewritable } = run(source);
-      expect(output, source).toBe(expected);
-      expect(unrewritable, source).toEqual([]);
-    }
-    // With a default, the name may hold the default, which is not Nextly's;
-    // off anything but a request, it is a `nextly` passed in. Each is listed.
+  it("lists a request's `nextly` taken out by destructuring, under any name", () => {
+    // A destructured handle is not followed: each call is listed, never
+    // passed over and never given trust.
     for (const source of [
+      `const { nextly: api } = req;\nawait api.create({ collection: "a", data });`,
+      `const { nextly } = args.req;\nawait nextly.find({ collection: "a" });`,
+      `const hook = async ({ req: { nextly: cms } }) => {\n  await cms.update({ collection: "a", id, data });\n};`,
+      `async function afterChange({ request: { nextly } }) {\n  await nextly.count({ collection: "a" });\n}`,
       `const { nextly: api = fallback } = req;\nawait api.find({ collection: "a" });`,
       `const { nextly: api } = deps;\nawait api.find({ collection: "a" });`,
       `const { nextly: { users } } = deps;\nawait users.find({});`,
+      `const { nextly: { users } } = req;\nawait users.find({});`,
     ]) {
       const { output, rewritten, unrewritable } = run(source);
       expect(output, source).toBe(source);
@@ -945,13 +922,8 @@ describe("access the codemod cannot be sure of", () => {
       expect(
         unrewritable.map(site => site.reason),
         source
-      ).toEqual([expect.stringContaining("a `nextly` passed in")]);
+      ).toEqual([expect.stringContaining("can't tell")]);
     }
-    // A namespace taken off a request's `nextly` is listed, as one taken off
-    // `req.nextly` is.
-    const namespace = `const { nextly: { users } } = req;\nawait users.find({});`;
-    expect(run(namespace).output).toBe(namespace);
-    expect(run(namespace).unrewritable).toHaveLength(1);
   });
 
   it("lists, rather than misses, a handle it cannot follow", () => {
@@ -964,7 +936,9 @@ describe("access the codemod cannot be sure of", () => {
       `await ctx.services.collections[op](slug, data);`,
       `await nextly.users[op]({});`,
     ]) {
-      const { output, rewritten, unrewritable } = run(source);
+      const { output, rewritten, unrewritable } = source.includes("ctx.")
+        ? runPlugin(source)
+        : run(source);
       expect(output, source).toBe(source);
       expect(rewritten, source).toEqual([]);
       expect(unrewritable, source).toHaveLength(1);
@@ -979,7 +953,7 @@ describe("access the codemod cannot be sure of", () => {
   });
 
   it("lists the shared instance's calls when another file configures it", () => {
-    const source = `await nextly.find({ collection: "a" });`;
+    const source = `import { nextly } from "nextly";\nawait nextly.find({ collection: "a" });`;
     const result = rewriteCheckedServerCalls(source, "app/page.ts", parse, {
       sharedConfiguredIn: "instrumentation.ts",
     });
@@ -991,11 +965,11 @@ describe("access the codemod cannot be sure of", () => {
   });
 
   it("says a users or media call naming a user ran as the system, unlike a collections call", () => {
-    const users = run(`await ctx.services.users.findById(id, { user });`);
+    const users = runPlugin(`await ctx.services.users.findById(id, { user });`);
     expect(users.unrewritable.map(site => site.reason)).toEqual([
       expect.stringContaining("ran as the system"),
     ]);
-    const entries = run(
+    const entries = runPlugin(
       `await ctx.services.collections.createEntry(slug, data, { user });`
     );
     expect(entries.unrewritable.map(site => site.reason)).toEqual([
@@ -1003,26 +977,26 @@ describe("access the codemod cannot be sure of", () => {
     ]);
   });
 
-  it("follows the Nextly constructor through an alias or a namespace import", () => {
-    expect(
-      run(
-        `import { Nextly as CMS } from "nextly";\nconst api = new CMS();\nawait api.find({ collection: "a" });`
-      ).output
-    ).toBe(
-      `import { Nextly as CMS } from "nextly";\nconst api = new CMS({ overrideAccess: true });\nawait api.find({ collection: "a" });`
-    );
-    expect(
-      run(`import * as N from "nextly";\nconst api = new N.Nextly({ secret });`)
-        .output
-    ).toBe(
-      `import * as N from "nextly";\nconst api = new N.Nextly({ overrideAccess: true, secret });`
-    );
-    // Another module's `Nextly` is not the Direct API's.
+  it("lists Nextly's constructor reached through an alias or a namespace import", () => {
+    for (const source of [
+      `import { Nextly as CMS } from "nextly";\nconst api = new CMS();`,
+      `import * as N from "nextly";\nconst api = new N.Nextly({ secret });`,
+    ]) {
+      const { output, rewritten, unrewritable } = run(source);
+      expect(output, source).toBe(source);
+      expect(rewritten, source).toEqual([]);
+      expect(
+        unrewritable.map(site => site.reason),
+        source
+      ).toEqual([expect.stringContaining("can't tell whether this builds")]);
+    }
+    // Another module's `Nextly` is not the Direct API's, and is left alone.
     const elsewhere = `import { Nextly } from "other-library";\nconst api = new Nextly();`;
     expect(run(elsewhere).output).toBe(elsewhere);
+    expect(run(elsewhere).unrewritable).toEqual([]);
   });
 
-  it("follows a getter imported from Nextly under another name", () => {
+  it("lists a call on a getter imported from Nextly under another name", () => {
     const imports = [
       `import { requireNextly as getCms } from "nextly/runtime";`,
       `import { getNextly as boot, getCachedNextly as cached } from "nextly";`,
@@ -1034,10 +1008,13 @@ describe("access the codemod cannot be sure of", () => {
       `await api.find({ collection: "a" });`,
       `await (await cached()).users.find({ limit: 1 });`,
     ].join("\n");
-    expect(run(shared).rewritten.map(site => site.call)).toEqual([
-      "getCms().create",
-      "api.find",
-      "(await cached()).users.find",
+    const result = run(shared);
+    expect(result.output).toBe(shared);
+    expect(result.rewritten).toEqual([]);
+    expect(result.unrewritable.map(site => [site.call, site.reason])).toEqual([
+      ["getCms().create", expect.stringContaining("can't tell")],
+      ["api.find", expect.stringContaining("can't tell")],
+      ["(await cached()).users.find", expect.stringContaining("can't tell")],
     ]);
     // The alias of `requireNextly` keeps what the getter's arguments mean:
     // `(config)` is an instance whose default is set elsewhere, and asking it
@@ -1054,56 +1031,57 @@ describe("access the codemod cannot be sure of", () => {
       expect.stringContaining("`requireNextly(defaults)`"),
       expect.stringContaining("`requireNextly({ overrideAccess: true })`"),
     ]);
-    // The same alias of another module's function is not a getter.
+    // The same alias of another module's function is not a getter: a call
+    // naming a collection on it is still listed, never rewritten.
     const elsewhere = `import { requireNextly as getCms } from "other-library";\nawait getCms().find({ collection: "a" });`;
     const other = run(elsewhere);
     expect(other.output).toBe(elsewhere);
     expect(other.rewritten).toEqual([]);
   });
 
-  it("rewrites a service call only in a file that imports from Nextly, and lists one elsewhere", () => {
+  it("rewrites a service call only on a context parameter in a file that imports from Nextly", () => {
     // Another API shaped like a plugin's services, in a file importing
-    // nothing from Nextly: its arguments are not Nextly's to change.
+    // nothing from Nextly: listed, its arguments not Nextly's to change.
     for (const source of [
       `import { client } from "./api-client";\nawait client.services.users.findById(id);`,
       `import { client } from "./api-client";\nconst { media } = client.services;\nawait media.delete(id);`,
     ]) {
-      const { output, rewritten, unrewritable } = run(source);
+      const { output, rewritten, unrewritable } = read(source);
       expect(output, source).toBe(source);
       expect(rewritten, source).toEqual([]);
       expect(
         unrewritable.map(site => site.reason),
         source
-      ).toEqual([expect.stringContaining("imports nothing from Nextly")]);
+      ).toEqual([expect.stringContaining("can't tell")]);
     }
-    // A plugin's file imports from Nextly, a type import included, and holds
-    // the plugin's own context.
+    // A plugin's file imports from Nextly, a type import included; its
+    // context is a parameter typed `PluginContext`. A `ctx` that is no such
+    // parameter (one declared, or never declared) is listed.
     for (const line of [
       `import type { PluginContext } from "@nextlyhq/plugin-sdk";`,
-      `import { defineCollection } from "nextly/config";`,
-      `import { getNextly } from "nextly";`,
+      `import { defineCollection, type PluginContext } from "nextly/config";`,
     ]) {
-      const held = `${line}\ndeclare const ctx: PluginContext;`;
-      expect(
-        run(`${held}\nawait ctx.services.users.findById(id);`).output,
-        line
-      ).toBe(
-        `${held}\nawait ctx.services.users.findById(id, { as: "system" });`
+      const param = `${line}\nexport const read = (ctx: PluginContext) => ctx.services.users.findById(id);`;
+      expect(read(param).output, line).toBe(
+        param.replace("findById(id)", 'findById(id, { as: "system" })')
       );
-      // A `ctx` the file never ties to a plugin's context is listed.
-      const unknown = `${line}\nawait ctx.services.users.findById(id);`;
-      expect(run(unknown).output, line).toBe(unknown);
-      expect(
-        run(unknown).unrewritable.map(site => site.reason),
-        line
-      ).toEqual([expect.stringContaining("plugin's context")]);
+      for (const held of [
+        `${line}\ndeclare const ctx: PluginContext;\nawait ctx.services.users.findById(id);`,
+        `${line}\nawait ctx.services.users.findById(id);`,
+      ]) {
+        expect(read(held).output, held).toBe(held);
+        expect(
+          read(held).unrewritable.map(site => site.reason),
+          held
+        ).toEqual([expect.stringContaining("can't tell")]);
+      }
     }
   });
 
   it("lists, rather than rewrites, calls through a getter's name that is not Nextly's", () => {
     // Another library's `getNextly`, a function of the file's own, or a
     // client's member of that name: what it returns is not known to be the
-    // Direct API, so its calls' options are not Nextly's to change.
+    // Direct API, so its calls are listed, never given trust.
     for (const source of [
       `import { getNextly } from "./sdk";\nconst api = await getNextly();\nawait api.find({ collection: "a" });`,
       `function requireNextly() { return store; }\nawait requireNextly().update({ collection: "a", id, data });`,
@@ -1116,14 +1094,14 @@ describe("access the codemod cannot be sure of", () => {
       expect(
         unrewritable.map(site => site.reason),
         source
-      ).toEqual([expect.stringContaining("returns")]);
+      ).toEqual([expect.stringContaining("can't tell")]);
     }
-    // The same calls on a getter imported from Nextly are rewritten.
+    // A call made directly on a getter imported from Nextly is rewritten.
     expect(
       run(
-        `import { getNextly } from "nextly";\nconst api = await getNextly();\nawait api.find({ collection: "a" });`
+        `import { getNextly } from "nextly";\nawait (await getNextly()).find({ collection: "a" });`
       ).rewritten.map(site => site.call)
-    ).toEqual(["api.find"]);
+    ).toEqual(["(await getNextly()).find"]);
   });
 
   it("rewrites only a Nextly constructor the file imports from Nextly", () => {
@@ -1153,7 +1131,7 @@ describe("access the codemod cannot be sure of", () => {
       expect(
         unrewritable.map(site => site.reason),
         source
-      ).toEqual([expect.stringContaining("imported from `@/lib/cms`")]);
+      ).toEqual([expect.stringContaining("can't tell")]);
     }
     // Another library's method of a shared name, asked of no collection or
     // Single, is left alone, as on any other object.
@@ -1170,11 +1148,12 @@ describe("access the codemod cannot be sure of", () => {
   it("reads a getter by where its name comes from, not by the file it is in", () => {
     // In a file that imports from Nextly for another reason, a function of
     // its own named `getNextly`, another object's `getNextly`, or a parameter
-    // shadowing the imported getter is not the Direct API's getter.
+    // shadowing the imported getter is not the Direct API's getter: listed.
     for (const source of [
       `import type { NextlyConfig } from "nextly/config";\nfunction getNextly() { return store; }\nawait getNextly().find({ collection: "a" });`,
       `import type { NextlyConfig } from "nextly/config";\nawait client.getNextly().find({ collection: "a" });`,
       `import { getNextly } from "nextly";\nfunction load(getNextly) { return getNextly().find({ collection: "a" }); }`,
+      `import * as runtime from "nextly/runtime";\nawait runtime.requireNextly().find({ collection: "a" });`,
     ]) {
       const { output, rewritten, unrewritable } = run(source);
       expect(output, source).toBe(source);
@@ -1182,10 +1161,10 @@ describe("access the codemod cannot be sure of", () => {
       expect(
         unrewritable.map(site => site.reason),
         source
-      ).toEqual([expect.stringContaining("returns")]);
+      ).toEqual([expect.stringContaining("can't tell")]);
     }
-    // Found: a getter imported from Nextly, the helper `nextly init` writes,
-    // and a getter of a whole-module import of Nextly.
+    // Certain: a getter imported from Nextly under its own name, and the
+    // helper `nextly init` writes.
     for (const [source, call] of [
       [
         `import { requireNextly } from "nextly/runtime";\nawait requireNextly().find({ collection: "a" });`,
@@ -1194,10 +1173,6 @@ describe("access the codemod cannot be sure of", () => {
       [
         `import { getNextlyInstance } from "@/lib/nextly";\nawait (await getNextlyInstance()).find({ collection: "a" });`,
         "(await getNextlyInstance()).find",
-      ],
-      [
-        `import * as runtime from "nextly/runtime";\nawait runtime.requireNextly().find({ collection: "a" });`,
-        "runtime.requireNextly().find",
       ],
     ]) {
       expect(
@@ -1230,16 +1205,18 @@ describe("access the codemod cannot be sure of", () => {
   });
 
   it("sees a name declared again through any pattern, and lists, rather than rewrites, its calls", () => {
-    // An array, a rest, a default or a nested pattern declares a name as
-    // surely as a plain parameter does: which binding a call reaches is not
-    // known here, so its calls are listed.
+    // An array, a rest, a default or a nested pattern gives a name a value as
+    // surely as a plain parameter does: `nextly` given a second value is not
+    // certain, and its calls are listed.
     for (const source of [
-      `import { nextly as api } from "nextly";\nfunction f([api]) { return api.find({ collection: "a" }); }`,
-      `import { nextly as api } from "nextly";\nfunction f(...api) { return api.find({ collection: "a" }); }`,
-      `import { nextly as api } from "nextly";\nfunction f(api = other) { return api.find({ collection: "a" }); }`,
-      `import { nextly as api } from "nextly";\nfunction f({ deps: { api } }) { return api.find({ collection: "a" }); }`,
-      `import { nextly as api } from "nextly";\nconst [api2, api] = pair;\nawait api.find({ collection: "a" });`,
-      `import { nextly as api } from "nextly";\ntry { run(); } catch ([api]) { await api.find({ collection: "a" }); }`,
+      `import { nextly } from "nextly";\nfunction f([nextly]) { return nextly.find({ collection: "a" }); }`,
+      `import { nextly } from "nextly";\nfunction f(...nextly) { return nextly.find({ collection: "a" }); }`,
+      `import { nextly } from "nextly";\nfunction f(nextly = other) { return nextly.find({ collection: "a" }); }`,
+      `import { nextly } from "nextly";\nfunction f({ deps: { nextly } }) { return nextly.find({ collection: "a" }); }`,
+      `import { nextly } from "nextly";\nconst [other, nextly2] = pair;\nlet x;\nx = nextly;\nawait x.find({ collection: "a" });`,
+      `import { nextly } from "nextly";\ntry { run(); } catch ([nextly]) { await nextly.find({ collection: "a" }); }`,
+      // A second name copied from a shadowed one is not followed either.
+      `import { nextly as api } from "nextly";\nfunction read(api) { const local = api; return local.find({ collection: "posts" }); }`,
     ]) {
       const { output, rewritten, unrewritable } = run(source);
       expect(output, source).toBe(source);
@@ -1247,7 +1224,7 @@ describe("access the codemod cannot be sure of", () => {
       expect(
         unrewritable.map(site => site.reason),
         source
-      ).toEqual([expect.stringContaining("also names something else")]);
+      ).toEqual([expect.stringContaining("can't tell")]);
     }
   });
 
@@ -1266,7 +1243,7 @@ describe("access the codemod cannot be sure of", () => {
       expect(
         unrewritable.map(site => site.reason),
         source
-      ).toEqual([expect.stringContaining("also names something else")]);
+      ).toEqual([expect.stringContaining("can't tell whether this builds")]);
     }
   });
 
