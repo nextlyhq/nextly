@@ -3162,15 +3162,19 @@ function parseReservedWebhookPath(
 /**
  * GET /api/jobs → list the most recently touched jobs.
  * GET or POST /api/jobs/run → run one background job pass.
+ * POST /api/jobs/{id}/retry → queue a failed job again.
+ * POST /api/jobs/{id}/cancel → cancel a job that hasn't finished.
  *
- * `run` is the only path under `jobs`, and it is an operation rather than an
- * id: there is no per-job REST surface yet, so nothing can collide with it.
+ * `run` is an operation rather than an id, and a job's id is a UUID, so the
+ * two cannot collide: `run` with nothing after it is the trigger, and a
+ * person action is always an id followed by its name.
  * GET is accepted because Vercel Cron triggers with a GET; the pass is
  * idempotent under its lease, and the route authorizes either method.
  */
 function parseJobRoutes(
   id: string | undefined,
   subresource: string | undefined,
+  subId: string | undefined,
   httpMethod: string,
   routeParams: Record<string, string>
 ): ParsedRoute | null {
@@ -3184,6 +3188,24 @@ function parseJobRoutes(
       operation: "list",
       method: "listJobs",
       routeParams,
+    };
+  }
+
+  // A person's Retry or Cancel: POST only, as a write, and nothing after its
+  // name, so a longer path is refused rather than read as one of them.
+  const action =
+    subresource === "retry"
+      ? "retryJob"
+      : subresource === "cancel"
+        ? "cancelJob"
+        : undefined;
+  if (id !== undefined && id !== "run" && action !== undefined) {
+    if (httpMethod !== "POST" || subId !== undefined) return null;
+    return {
+      service: "jobs",
+      operation: "update",
+      method: action,
+      routeParams: { ...routeParams, jobId: id },
     };
   }
 
@@ -4125,7 +4147,13 @@ export function parseRestRoute(
 
   // Handle the background job trigger
   if (resource === "jobs") {
-    const result = parseJobRoutes(id, subresource, httpMethod, routeParams);
+    const result = parseJobRoutes(
+      id,
+      subresource,
+      subId,
+      httpMethod,
+      routeParams
+    );
     if (result) return result;
   }
 

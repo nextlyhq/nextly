@@ -32,6 +32,8 @@ function row(over: Partial<JobRow> = {}): JobRow {
     lockedBy: null,
     lockedUntil: null,
     lastError: null,
+    cancelRequestedAt: null,
+    personActions: null,
     createdAt: NOW,
     updatedAt: NOW,
     ...over,
@@ -52,9 +54,9 @@ function store(rows: JobRow[]): JobsStore & { finalized: unknown[] } {
     claim: async id => rows.find(r => r.id === id) ?? null,
     markAttempt: async () => true,
     renewLease: async () => true,
-    finalize: async input => {
+    finalizeOutcome: async input => {
       finalized.push(input);
-      return true;
+      return input.outcome;
     },
   };
 }
@@ -302,7 +304,7 @@ describe("runJobs", () => {
     // is counted twice and completed work is overstated.
     const s: JobsStore & { finalized: unknown[] } = {
       ...store([row()]),
-      finalize: async () => false,
+      finalizeOutcome: async () => null,
     };
     const result = await runJobs({
       store: s,
@@ -553,13 +555,23 @@ describe("runJobs tells the failure alert what it recorded", () => {
       }),
       earlierFailures: vi.fn(async (job: { id: string }) => {
         calls.push(["earlier", job.id]);
-        return ["j-old"];
+        return [{ subjectId: "work:k", occurrence: "j-old" }];
       }),
       finished: vi.fn(
-        async (job: { id: string }, occurrences?: readonly string[]) => {
-          calls.push(["finished", job.id, occurrences?.join(",")]);
+        async (
+          job: { id: string },
+          items?: readonly { occurrence: string }[]
+        ) => {
+          calls.push([
+            "finished",
+            job.id,
+            items?.map(item => item.occurrence).join(","),
+          ]);
         }
       ),
+      cancelled: vi.fn(async (job: { id: string }) => {
+        calls.push(["cancelled", job.id]);
+      }),
     };
   }
 
@@ -634,9 +646,9 @@ describe("runJobs tells the failure alert what it recorded", () => {
     await runJobs({
       store: {
         ...s,
-        finalize: async input => {
+        finalizeOutcome: async input => {
           a.calls.push(["finalize", "j7"]);
-          return s.finalize(input);
+          return s.finalizeOutcome(input);
         },
       },
       registry: registryWith(
@@ -669,13 +681,74 @@ describe("runJobs tells the failure alert what it recorded", () => {
     expect(a.earlierFailures).not.toHaveBeenCalled();
   });
 
+  it("raises nothing for a failure a person's cancel ended, and fixes a retried job's own alert", async () => {
+    // A person cancelled the job while this attempt ran, so the store records
+    // the failure as `cancelled`. The job is not failed: no alert is raised,
+    // and the one it had from failing before it was retried is fixed.
+    const a = alerts();
+    const result = await runJobs({
+      store: {
+        ...store([
+          row({
+            id: "j9",
+            attemptCount: 2,
+            personActions: JSON.stringify([
+              { action: "retry", at: NOW.toISOString(), by: null },
+            ]),
+          }),
+        ]),
+        finalizeOutcome: async () => "cancelled",
+      },
+      registry: registryWith(throwing("still down")),
+      runAs: runAs(),
+      contentApi: noContentApi,
+      now: () => NOW,
+      failureAlerts: a,
+    });
+    expect(a.calls).toEqual([["cancelled", "j9"]]);
+    expect(result).toMatchObject({ cancelled: 1, failed: 0, retried: 0 });
+  });
+
+  it("asks a retried job's own failures when it finishes, and closes them", async () => {
+    // A retried job no longer holds the key it failed under, so without the
+    // retry it would ask nothing (the case below); with it, its own alert is
+    // found and fixed by the runner when the retry succeeds.
+    const a = alerts();
+    await runJobs({
+      store: store([
+        row({
+          id: "j10",
+          dedupeKey: null,
+          personActions: JSON.stringify([
+            { action: "retry", at: NOW.toISOString(), by: null },
+          ]),
+        }),
+      ]),
+      registry: registryWith(
+        defineJob({ slug: "test:noop", handler: async () => {} })
+      ),
+      runAs: runAs(),
+      contentApi: noContentApi,
+      now: () => NOW,
+      failureAlerts: a,
+    });
+    expect(a.earlierFailures.mock.calls[0]?.[0]).toMatchObject({
+      id: "j10",
+      retried: true,
+    });
+    expect(a.calls).toEqual([
+      ["earlier", "j10"],
+      ["finished", "j10", "j-old"],
+    ]);
+  });
+
   it("says nothing of an outcome the fence refused to record", async () => {
     // The job is another runner's now; that runner reports what it records.
     const a = alerts();
     await runJobs({
       store: {
         ...store([row({ attemptCount: 2 })]),
-        finalize: async () => false,
+        finalizeOutcome: async () => null,
       },
       registry: registryWith(throwing("still down")),
       runAs: runAs(),

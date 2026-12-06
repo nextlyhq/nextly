@@ -45,6 +45,11 @@ export function nextlyJobsSqliteColumns() {
 
     lastError: text("last_error"),
 
+    // See `./postgres.ts`: a running job's cancel mark, and the list of
+    // person actions as JSON text.
+    cancelRequestedAt: integer("cancel_requested_at", { mode: "timestamp" }),
+    personActions: text("person_actions"),
+
     createdAt: integer("created_at", { mode: "timestamp" })
       .$defaultFn(() => new Date())
       .notNull(),

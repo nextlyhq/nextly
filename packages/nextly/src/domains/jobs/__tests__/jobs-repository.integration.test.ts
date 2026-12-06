@@ -350,6 +350,44 @@ describe.each(getConfiguredTestDialects())("JobsRepository (%s)", dialect => {
     ).toEqual(["b"]);
   });
 
+  it("removes a cancelled row on the same window as a finished one, and keeps a recent one", async () => {
+    // A cancelled job is kept as a record, not forever: pruned like a finished
+    // one. The recent one is the control: a prune removing every cancelled row
+    // would satisfy the first half while deleting one cancelled a minute ago.
+    const app = await boot(dialect);
+    const repo = new JobsRepository(app.adapter);
+    const old = new Date(NOW.getTime() - 30 * 24 * 3_600_000);
+    const cancelAt = async (at: Date) => {
+      const { id } = await repo.enqueue({
+        slug: "c",
+        input: {},
+        runAt: null,
+        runAsUserId: null,
+        dedupeKey: null,
+        now: at,
+      });
+      expect(
+        await repo.cancelNotRunning({
+          id,
+          from: "pending",
+          personActions: "[]",
+          now: at,
+        })
+      ).toBe(true);
+      return id;
+    };
+    const stale = await cancelAt(old);
+    const fresh = await cancelAt(NOW);
+
+    const removed = await repo.pruneTerminal(
+      new Date(NOW.getTime() - 7 * 24 * 3_600_000),
+      100
+    );
+    expect(removed).toBe(1);
+    expect(await repo.findById(stale)).toBeNull();
+    expect((await repo.findById(fresh))?.state).toBe("cancelled");
+  });
+
   it("keeps a finished row that is still inside the window", async () => {
     // The control: a prune that removed everything terminal would satisfy the
     // case above while deleting a job that finished a minute ago.

@@ -48,6 +48,8 @@ function jobRow(over: Partial<JobRow> = {}): JobRow {
     lockedBy: null,
     lockedUntil: null,
     lastError: null,
+    cancelRequestedAt: null,
+    personActions: null,
     createdAt: NOW,
     updatedAt: NOW,
     ...over,
@@ -67,9 +69,9 @@ function store(rows: JobRow[]): JobsStore & { finalized: FinalizeInput[] } {
     claim: async id => rows.find(r => r.id === id) ?? null,
     markAttempt: async () => true,
     renewLease: async () => true,
-    finalize: async input => {
+    finalizeOutcome: async input => {
       finalized.push(input);
-      return true;
+      return input.outcome;
     },
   };
 }

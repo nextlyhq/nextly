@@ -74,9 +74,15 @@ import { container } from "../../di/container";
 import type { Logger } from "../../services/shared";
 import { nextAttempt } from "./job-backoff";
 import { createJobContentApi } from "./job-content-api";
-import { jobFailureAlerts, type JobFailureAlerts } from "./job-failed-notice";
+import {
+  jobFailureAlerts,
+  type FailedJob,
+  type FailedJobItem,
+  type JobFailureAlerts,
+} from "./job-failed-notice";
+import { wasRetried } from "./job-person-action-record";
 import { DEFAULT_MAX_ATTEMPTS, type JobRegistry } from "./job-registry";
-import type { FinalizeInput, FinalizeOutcome, JobRow } from "./jobs-repository";
+import type { FinalizeInput, JobRow, RecordedOutcome } from "./jobs-repository";
 import { resolveRunAs, type RunAsDeps } from "../../shared/lib/resolve-run-as";
 
 /** Rows claimed and finalized per pass when the caller does not say. */
@@ -105,7 +111,12 @@ export interface JobsStore {
     attemptCount: number,
     now: Date
   ): Promise<boolean>;
-  finalize(input: FinalizeInput): Promise<boolean>;
+  /**
+   * Record the attempt, fenced to this runner's lease: what was recorded, or
+   * `null` when the lease had passed on. A failure of a job a person
+   * cancelled while it ran is recorded as `cancelled`.
+   */
+  finalizeOutcome(input: FinalizeInput): Promise<RecordedOutcome | null>;
   renewLease(
     id: string,
     runnerId: string,
@@ -150,6 +161,11 @@ export interface RunJobsResult {
   failed: number;
   retried: number;
   /**
+   * Attempts that failed after a person cancelled the job while they ran, so
+   * the job ended cancelled rather than failed or retried.
+   */
+  cancelled: number;
+  /**
    * Attempts whose outcome was NOT recorded because the lease had been handed
    * to another runner before the write. Counted rather than ignored: a pass
    * reporting work it did not actually record would overstate what happened.
@@ -185,6 +201,7 @@ export async function runJobs(deps: RunJobsDeps): Promise<RunJobsResult> {
     done: 0,
     failed: 0,
     retried: 0,
+    cancelled: 0,
     unrecorded: 0,
   };
 
@@ -209,12 +226,15 @@ export async function runJobs(deps: RunJobsDeps): Promise<RunJobsResult> {
       result.unrecorded += 1;
       continue;
     }
-    const earlier = await earlierFailuresFixedBy(alerts, job, outcome);
-    const wrote = await deps.store.finalize(outcome);
-    countOutcome(result, outcome.outcome, wrote);
+    const alerted = alertedJob(job);
+    const earlier = await earlierFailuresFixedBy(alerts, alerted, outcome);
+    const recorded = await deps.store.finalizeOutcome(outcome);
+    countOutcome(result, recorded);
     // Only a write that landed is reported: one the fence refused belongs to
     // the runner that holds the job now.
-    if (wrote) await reportOutcome(alerts, job, outcome, earlier);
+    if (recorded !== null) {
+      await reportOutcome(alerts, alerted, recorded, outcome, earlier);
+    }
   }
 
   return result;
@@ -226,36 +246,55 @@ function runnerLogger(): Pick<Logger, "warn"> | undefined {
 }
 
 /**
+ * The job as the failure alert asks about it: whether a person retried it
+ * after it failed for good, which is when it may have an alert of its own.
+ */
+function alertedJob(job: JobRow): FailedJob {
+  return {
+    id: job.id,
+    slug: job.slug,
+    dedupeKey: job.dedupeKey,
+    retried: wasRetried(job.personActions),
+  };
+}
+
+/**
  * The work's open failures a finishing job will fix, read while it still
  * holds its key: once the finish is written the key is free, and another job
  * of the same work may fail and raise an alert this finish must not fix. Only
- * a job that finished under a key has any.
+ * a job that finished under a key, or a retried one, has any.
  */
 async function earlierFailuresFixedBy(
   alerts: JobFailureAlerts,
-  job: JobRow,
+  job: FailedJob,
   outcome: FinalizeInput
-): Promise<readonly string[]> {
-  if (outcome.outcome !== "done" || job.dedupeKey === null) return [];
+): Promise<readonly FailedJobItem[]> {
+  if (outcome.outcome !== "done") return [];
+  if (job.dedupeKey === null && job.retried !== true) return [];
   return alerts.earlierFailures(job);
 }
 
 /**
  * Tell the failure alert what a recorded attempt did: a job that failed for
- * good raises it, and a job that finished fixes its work's earlier failures.
- * A retry is neither. Neither call throws, so the pass goes on whatever the
- * alert's writes do.
+ * good raises it, a job that finished fixes its work's earlier failures, and
+ * a job that ended cancelled (a person cancelled it while it ran, and the
+ * attempt failed) raises none and fixes its own. A retry is none of these.
+ * None of the calls throws, so the pass goes on whatever the alert's writes
+ * do.
  */
 async function reportOutcome(
   alerts: JobFailureAlerts,
-  job: JobRow,
-  recorded: FinalizeInput,
-  earlier: readonly string[]
+  job: FailedJob,
+  recorded: RecordedOutcome,
+  attempt: FinalizeInput,
+  earlier: readonly FailedJobItem[]
 ): Promise<void> {
-  if (recorded.outcome === "failed") {
-    await alerts.failed(job, recorded.lastError ?? "");
-  } else if (recorded.outcome === "done") {
+  if (recorded === "failed") {
+    await alerts.failed(job, attempt.lastError ?? "");
+  } else if (recorded === "done") {
     await alerts.finished(job, earlier);
+  } else if (recorded === "cancelled" && job.retried === true) {
+    await alerts.cancelled(job);
   }
 }
 
@@ -268,15 +307,15 @@ async function reportOutcome(
  */
 function countOutcome(
   result: RunJobsResult,
-  outcome: FinalizeOutcome,
-  wrote: boolean
+  recorded: RecordedOutcome | null
 ): void {
-  if (!wrote) {
+  if (recorded === null) {
     result.unrecorded += 1;
     return;
   }
-  if (outcome === "done") result.done += 1;
-  else if (outcome === "failed") result.failed += 1;
+  if (recorded === "done") result.done += 1;
+  else if (recorded === "failed") result.failed += 1;
+  else if (recorded === "cancelled") result.cancelled += 1;
   else result.retried += 1;
 }
 

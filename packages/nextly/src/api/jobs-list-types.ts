@@ -19,6 +19,7 @@
  */
 
 import type { JobDisplayStatus } from "../domains/jobs/job-display-status";
+import type { JobPersonAction } from "../domains/jobs/job-person-action-record";
 import type { JobState } from "../schemas/jobs";
 
 export {
@@ -28,6 +29,7 @@ export {
   storedStatesFor,
   type JobDisplayStatus,
 } from "../domains/jobs/job-display-status";
+export type { JobPersonAction } from "../domains/jobs/job-person-action-record";
 
 /**
  * How long a finished job is kept BY DEFAULT.
@@ -71,6 +73,21 @@ export interface JobListRow {
   runAt: Date | null;
   /** When the next retry is due, or `null` when none is scheduled. */
   nextAttemptAt: Date | null;
+  /**
+   * Whether this is one of the site's recurring sweeps, which every pass
+   * queues again: it can't be cancelled, and a screen offers no actions on it.
+   */
+  sweep: boolean;
+  /**
+   * When a person cancelled this job while an attempt was running, or `null`.
+   * That attempt finishes; it is not tried again.
+   */
+  cancelRequestedAt: Date | null;
+  /**
+   * Who retried or cancelled this job and when, oldest first, the latest last.
+   * Each `at` is an ISO-8601 instant; `by` is `null` for the site's own code.
+   */
+  personActions: JobPersonAction[];
   createdAt: Date;
   updatedAt: Date;
 }

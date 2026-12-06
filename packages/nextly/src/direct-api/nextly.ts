@@ -271,7 +271,7 @@ import type {
   UpdateUserFieldArgs,
   UploadMediaArgs,
 } from "./types/index";
-import type { JobSlug, QueueJobArgs } from "./types/jobs";
+import type { JobActionArgs, JobSlug, QueueJobArgs } from "./types/jobs";
 
 /**
  * Nextly Direct API class.
@@ -377,7 +377,7 @@ export class Nextly implements NextlyContext {
     this.permissions = withLanguagesPinned(createPermissionsNamespace(this));
     this.access = withLanguagesPinned(createAccessNamespace(this));
     this.apiKeys = withLanguagesPinned(createApiKeysNamespace(this));
-    this.jobs = withLanguagesPinned(createJobsNamespace());
+    this.jobs = withLanguagesPinned(createJobsNamespace(this));
     this.releases = withLanguagesPinned(createReleasesNamespace(this));
     this.notices = withLanguagesPinned(createNoticesNamespace());
     // `onUsage` kept as it is: the pinning wraps a method's answer in a
@@ -1195,6 +1195,10 @@ export const nextly = {
   jobs: {
     queue: async <TTask extends JobSlug>(args: QueueJobArgs<TTask>) =>
       (await requireNextlyOnceStarted()).jobs.queue(args),
+    retry: async (args: JobActionArgs) =>
+      (await requireNextlyOnceStarted()).jobs.retry(args),
+    cancel: async (args: JobActionArgs) =>
+      (await requireNextlyOnceStarted()).jobs.cancel(args),
   },
 
   files: {

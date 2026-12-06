@@ -30,6 +30,8 @@ function row(id: string, attemptCount = 0): JobRow {
     lockedBy: null,
     lockedUntil: null,
     lastError: null,
+    cancelRequestedAt: null,
+    personActions: null,
     createdAt: NOW,
     updatedAt: NOW,
   };
@@ -47,7 +49,7 @@ function store(rows: JobRow[]): JobsStore {
     claim: async id => rows.find(r => r.id === id) ?? null,
     markAttempt: async () => true,
     renewLease: async () => true,
-    finalize: async () => true,
+    finalizeOutcome: async input => input.outcome,
   };
 }
 
@@ -154,7 +156,7 @@ describe("the attempt number a handler is given", () => {
         return true;
       },
       renewLease: async () => true,
-      finalize: async () => true,
+      finalizeOutcome: async input => input.outcome,
     };
 
     const registry = new JobRegistry();

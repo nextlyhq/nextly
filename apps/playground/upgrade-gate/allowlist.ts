@@ -117,7 +117,41 @@ const INBOX_COLUMN_ADDED =
 const INBOX_INDEX_ADDED =
   "Two indexes on the notices table back reading one person's open alerts and one tab of their Inbox, newest first. Building an index changes no row; the table's existing indexes stay.";
 
+/**
+ * Why the jobs table gains a person's marks: a running job's cancel mark and
+ * the list of who retried or cancelled it.
+ */
+const JOB_PERSON_MARKS_ADDED =
+  "The jobs table gains two nullable columns: when a person cancelled a running job, and who retried or cancelled a job and when. Each is new and NULL on every job an installation already holds, so nothing it held changes.";
+
 export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
+  {
+    operation:
+      "add column nextly_jobs.cancel_requested_at: timestamp with time zone null",
+    dialects: ["postgresql"],
+    reason: JOB_PERSON_MARKS_ADDED,
+  },
+  {
+    operation: "add column nextly_jobs.cancel_requested_at: datetime(3) null",
+    dialects: ["mysql"],
+    reason: JOB_PERSON_MARKS_ADDED,
+  },
+  {
+    operation: "add column nextly_jobs.cancel_requested_at: integer null",
+    dialects: ["sqlite"],
+    reason: JOB_PERSON_MARKS_ADDED,
+  },
+  {
+    operation: "add column nextly_jobs.person_actions: text null",
+    dialects: ["postgresql", "sqlite"],
+    reason: JOB_PERSON_MARKS_ADDED,
+  },
+  {
+    operation:
+      "add column nextly_jobs.person_actions: text null collate utf8mb4_0900_ai_ci",
+    dialects: ["mysql"],
+    reason: JOB_PERSON_MARKS_ADDED,
+  },
   {
     operation: "add column dc_forms_locales.settings: jsonb null",
     dialects: ["postgresql"],

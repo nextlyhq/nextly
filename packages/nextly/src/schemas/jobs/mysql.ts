@@ -65,6 +65,11 @@ export function nextlyJobsMysqlColumns() {
 
     lastError: text("last_error"),
 
+    // See `./postgres.ts`: a running job's cancel mark, and the list of
+    // person actions as JSON text.
+    cancelRequestedAt: datetime("cancel_requested_at", { fsp: 3 }),
+    personActions: text("person_actions"),
+
     createdAt: datetime("created_at", { fsp: 3 })
       .$defaultFn(() => new Date())
       .notNull(),

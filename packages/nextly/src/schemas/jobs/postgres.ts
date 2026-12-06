@@ -77,6 +77,18 @@ export function nextlyJobsPgColumns() {
     /** Why a `failed` row failed. Surfaced in the admin. */
     lastError: text("last_error"),
 
+    // When a person cancelled this job while an attempt was running. The
+    // attempt is not interrupted: the runner reads this when it records the
+    // outcome, so a success stays a success and a failure ends the job as
+    // `cancelled` instead of being retried. NULL on every other row.
+    cancelRequestedAt: timestamp("cancel_requested_at", { withTimezone: true }),
+
+    // Who retried or cancelled this job, and when: a short JSON list kept as
+    // text, the latest last, which the jobs screen shows on the row. Text on
+    // every dialect, so each stores and reads it the same way. NULL until a
+    // person acts on the job.
+    personActions: text("person_actions"),
+
     createdAt: timestamp("created_at", { withTimezone: true })
       .$defaultFn(() => new Date())
       .notNull(),

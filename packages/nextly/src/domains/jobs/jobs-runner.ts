@@ -12,12 +12,12 @@
 
 import { nextly } from "../../direct-api/nextly";
 import { NextlyError } from "../../errors";
-import { listRoleSlugsForUserStrict } from "../../services/lib/permissions";
-import type { RunAsDeps, RunAsUser } from "../../shared/lib/resolve-run-as";
+import type { RunAsDeps } from "../../shared/lib/resolve-run-as";
 import { recordJobsPassStarted } from "../health/scheduled-work-times";
 
 import type { JobRegistry } from "./job-registry";
 import { DEFAULT_RETENTION_MS, resolveRetentionMs } from "./job-retention";
+import { databaseRunAs, type UsersReadDb } from "./job-run-as";
 import { JobsRepository, type JobsDatabase } from "./jobs-repository";
 import { SWEEP_KEY_PREFIX } from "./portable-key";
 import {
@@ -26,33 +26,6 @@ import {
   type JobsStore,
   type RunJobsResult,
 } from "./run-jobs";
-
-/**
- * The users read the identity resolver needs.
- *
- * Non-generic on purpose: the adapter's `select<T>` is assignable to this, and
- * a generic port would force every fake to be generic too, which is friction
- * with no benefit — this reads exactly one shape.
- */
-interface UsersReadDb {
-  select(
-    table: string,
-    options?: { where?: unknown; limit?: number }
-  ): Promise<Array<Record<string, unknown>>>;
-}
-
-/**
- * The executor a role lookup should run on, when the handle exposes one.
- *
- * `undefined` lets the lookup fall back to the global executor, which is
- * correct for the single-instance case and is what a plain adapter gives.
- */
-function executorOf(db: UsersReadDb): unknown {
-  const candidate = db as { getDrizzle?: () => unknown };
-  return typeof candidate.getDrizzle === "function"
-    ? candidate.getDrizzle()
-    : undefined;
-}
 
 /**
  * The database surface one pass needs: the jobs table plus the users read the
@@ -86,58 +59,6 @@ export interface RunJobsPassOptions {
   pruneLimit?: number;
   /** Told when a sweep could not be queued; the pass proceeds regardless. */
   onSweepError?: (error: unknown, slug: string) => void;
-}
-
-/**
- * The identity reads, backed by the database.
- *
- * Uses `listRoleSlugsForUserStrict` rather than `listRoleSlugsForUser`. The
- * non-strict one CATCHES its errors and returns an empty array, which here
- * would be the worst possible failure: a job would run with no roles, every
- * role-gated collection would match nothing, and the job would report itself
- * complete having done nothing. Letting the error propagate turns that into an
- * ordinary retryable failure instead — a job that did not run, rather than one
- * that silently did nothing and claimed success.
- */
-export function databaseRunAs(
-  db: UsersReadDb,
-  // Injected so the propagation guarantee above is TESTABLE. A guarantee whose
-  // only guard is a comment is a guarantee nobody can prove still holds.
-  listRoleSlugs: (id: string) => Promise<string[]> = id =>
-    // Bound to the SAME handle `findUser` reads from. `listRoleSlugsForUserStrict`
-    // otherwise queries through the process-global executor, so with more than
-    // one Nextly instance a context could pair a user from one database with
-    // roles from another — and run the handler with an authority that exists in
-    // neither.
-    listRoleSlugsForUserStrict(id, executorOf(db))
-): RunAsDeps {
-  return {
-    async findUser(id: string): Promise<RunAsUser | null> {
-      const rows = await db.select("users", {
-        where: { and: [{ column: "id", op: "=", value: id }] },
-        limit: 1,
-      });
-      const row = rows[0];
-      if (row === undefined) return null;
-      // The row is read back as an open record, so the id is narrowed rather
-      // than assumed: a users table that answered without one would otherwise
-      // produce a context whose id is `undefined`, and an access rule matching
-      // on it would compare against nothing.
-      if (typeof row.id !== "string") return null;
-      // SQLite stores a boolean as 0/1, so compare by truthiness rather than
-      // identity — `row.isActive === true` is false for an active SQLite user.
-      // Every attribute `RunAsUser` carries, not just the two the lease needs.
-      // `resolveRunAs` puts these on the reconstructed context because access
-      // predicates here inspect `user.email` — but it can only carry what this
-      // lookup returns, so stopping at id/isActive made that handling unable to
-      // do anything.
-      const user: RunAsUser = { id: row.id, isActive: Boolean(row.isActive) };
-      if (typeof row.name === "string") user.name = row.name;
-      if (typeof row.email === "string") user.email = row.email;
-      return user;
-    },
-    listRoleSlugs,
-  };
 }
 
 /**
@@ -260,7 +181,7 @@ export function runJobNow(
       repository.claim(id, runnerId, now, leaseMs),
     markAttempt: (id, runnerId, attemptCount, now) =>
       repository.markAttempt(id, runnerId, attemptCount, now),
-    finalize: input => repository.finalize(input),
+    finalizeOutcome: input => repository.finalizeOutcome(input),
     renewLease: (id, runnerId, now, leaseMs) =>
       repository.renewLease(id, runnerId, now, leaseMs),
   };
@@ -376,3 +297,10 @@ export async function runJobsPass(
  * client wanting the number must not pay for that.
  */
 export { DEFAULT_RETENTION_MS, resolveRetentionMs };
+
+/**
+ * Re-exported for the same reason: declared in `./job-run-as`, which imports
+ * no Direct API, so a person's Retry can ask the runner's own identity rule
+ * without importing the runner.
+ */
+export { databaseRunAs };

@@ -65,6 +65,11 @@ const STATUS_PRESENTATION: Record<JobDisplayStatus, StatusPresentation> = {
     // sends them looking for a backoff that never happened.
     hint: "Terminal — it will not be retried. This needs a person.",
   },
+  cancelled: {
+    variant: "default",
+    label: "Cancelled",
+    hint: "A person cancelled it. It will not run.",
+  },
 };
 
 /**

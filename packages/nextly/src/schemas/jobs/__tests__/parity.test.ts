@@ -118,7 +118,31 @@ describe("the job table is identical across dialects", () => {
 
 describe("job states", () => {
   it("lists every state exactly once", () => {
-    expect([...JOB_STATES]).toEqual(["pending", "running", "done", "failed"]);
+    expect([...JOB_STATES]).toEqual([
+      "pending",
+      "running",
+      "done",
+      "failed",
+      "cancelled",
+    ]);
+  });
+});
+
+describe("a person's marks on a job", () => {
+  it("carry the cancel mark and the person actions on every dialect", () => {
+    // Named rather than left to the set comparison: the runner reads the cancel
+    // mark when it records an attempt, and three dialects that all dropped it
+    // together would still agree.
+    for (const table of [
+      pg.nextlyJobsPg,
+      my.nextlyJobsMysql,
+      sl.nextlyJobsSqlite,
+    ]) {
+      expect(columnNames(table)).toContain(
+        "cancelRequestedAt:cancel_requested_at"
+      );
+      expect(columnNames(table)).toContain("personActions:person_actions");
+    }
   });
 });
 

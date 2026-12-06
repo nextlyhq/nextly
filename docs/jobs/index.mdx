@@ -286,10 +286,82 @@ A schedule that can't run (an invalid `cron` or `tz`, a `job` the plugin doesn't
 
 This surface is experimental. The earlier `{ name, schedule, handler }` shape is deprecated, and runs as the current shape with a warning at start-up: `name` is the slug, `schedule` is the cron, or an interval in milliseconds of whole minutes dividing an hour or whole hours dividing a day (`900000` runs every 15 minutes, `7200000` every 2 hours), and `handler` runs as a job of its own, given the plugin's context. One that cannot be mapped, such as a 7-minute interval, a cron that doesn't parse, or one with no handler, is not run, and the warning says why. Neither stops the app starting.
 
+## Retry and cancel a job
+
+A person who may manage background jobs (the `manage-background-jobs` permission, which
+super admins hold) can retry a job that failed for good, and cancel one that hasn't
+finished. Both are offered over REST and through the Direct API, and follow the same rules
+whichever you call.
+
+### Retry
+
+Retry queues a failed job again as the same job: the same id, input and run-as user, with
+a fresh set of attempts, due at once. It runs on the next pass. Keeping the id matters,
+because it is the `jobId` your handler keys outside work on: a job that had partly worked
+before it failed recognises its own earlier work.
+
+Retry is refused, with the reason, when:
+
+- the job is not failed (only a failed job can be retried);
+- the user it runs as has been deleted or deactivated, since it would only fail again.
+
+### What Cancel does
+
+| The job is | Cancel |
+|---|---|
+| Waiting, or retrying after a failed attempt | Ends it as **Cancelled**. It never runs |
+| Running | Starts no further attempt. The attempt running now finishes: if it succeeds, the job is **Succeeded**; if it fails, the job ends as **Cancelled** instead of being retried. The handler is not interrupted |
+| Failed | Ends it as **Cancelled**, which closes its failure alert |
+| A recurring sweep (releases, webhooks, email, plugin events, retention and the like) | Refused: it runs automatically on every pass, so the next pass would queue it again |
+| Succeeded | Refused: there is nothing left to cancel |
+
+A cancelled job is kept, with its last error, and pruned on the same window as finished
+jobs. Nothing moves a job out of **Cancelled**.
+
+The job records who retried or cancelled it, and when, and the jobs list returns that as
+`personActions`, with `cancelRequestedAt` set on a running job whose cancel is waiting for
+its attempt to finish. Repeating a request that already took effect changes nothing: a
+second Cancel of a cancelled job, or a second Retry of a job already queued again, answers
+as the first did.
+
+### Over REST
+
+```
+POST /admin/api/jobs/{id}/retry
+POST /admin/api/jobs/{id}/cancel
+```
+
+Both take no body and answer `{ message, item }`, where `item` is the job as the jobs list
+shows it. A caller without `manage-background-jobs` is refused before the job is read; a
+refusal over the job's state (not failed, a sweep, already finished, a run-as user who is
+gone) is a 409 whose message says why.
+
+### From the Direct API
+
+```ts
+import { getNextly } from "nextly";
+
+import config from "../../nextly.config";
+
+const nextly = await getNextly({ config });
+
+// As a person: checked for manage-background-jobs, and recorded as theirs.
+await nextly.jobs.retry({
+  id: "a-failed-job-id",
+  user: { id: "the-person-id" },
+  overrideAccess: false,
+});
+
+// As your own code: trusted, and recorded as nobody's.
+await nextly.jobs.cancel({ id: "a-waiting-job-id" });
+```
+
+Both are experimental.
+
 ## Retention
 
-Finished jobs are pruned on a schedule, so the table holds recent history rather than
-everything that has ever run.
+Finished and cancelled jobs are pruned on a schedule, so the table holds recent history
+rather than everything that has ever run.
 
 ## Related
 

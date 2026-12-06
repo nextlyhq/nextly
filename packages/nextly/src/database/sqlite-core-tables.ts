@@ -744,6 +744,8 @@ export function generateSqliteCoreTableStatements(): string[] {
       "locked_by" TEXT,
       "locked_until" INTEGER,
       "last_error" TEXT,
+      "cancel_requested_at" INTEGER,
+      "person_actions" TEXT,
       "created_at" INTEGER NOT NULL,
       "updated_at" INTEGER NOT NULL
     )`,

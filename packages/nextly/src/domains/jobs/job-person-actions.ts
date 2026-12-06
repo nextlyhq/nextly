@@ -1,0 +1,427 @@
+/**
+ * A person's Retry and Cancel on one background job: the one rule every door
+ * uses. The REST routes and the Direct API call these functions, and a
+ * command-line door is meant to call them too, so what each does for each
+ * state, and who may do it, is decided here and nowhere else.
+ *
+ * ## Who may
+ *
+ * Whoever may manage background jobs ({@link MANAGE_BACKGROUND_JOBS}), the
+ * permission that already guards reading and running the queue. A door hands
+ * over the caller it authenticated, or `null` for the site's own trusted
+ * code, and the check runs here, first, before the job is even read: a caller
+ * without the permission learns nothing about the job, and nothing changes.
+ *
+ * ## What Retry does
+ *
+ * A failed job is queued again as the SAME job: the same row, id, input and
+ * run-as person, with a fresh set of attempts, due at once. The id is the key
+ * a handler gives anything it does outside the database, so a retried job
+ * that had partly worked is recognised by its own handler; a new row would
+ * get a new key and could repeat that work. Refused when its run-as person is
+ * deleted or deactivated, the same rule the runner applies before an attempt,
+ * since the job could only fail again for the same reason.
+ *
+ * ## What Cancel does, by status
+ *
+ * - Waiting or retrying: ends as `cancelled` and never runs.
+ * - Running: no further attempt. The attempt in flight is not interrupted
+ *   (a handler has no way to be stopped safely); the runner reads the cancel
+ *   mark when it records it, so a success stays a success and a failure ends
+ *   the job as `cancelled` instead of being retried.
+ * - Failed: ends as `cancelled`, kept until retention removes it, and its
+ *   failure alert is fixed.
+ * - A recurring sweep: refused, since the next pass queues it again and a
+ *   cancel would mean nothing.
+ *
+ * ## Repeated and simultaneous requests
+ *
+ * Each change is one conditional write naming the state it moves the job
+ * from, so a runner claiming the job at the same moment either wins the
+ * claim, and the cancel then sees a running job, or sees the cancel and does
+ * not claim it; never both. A request repeated after it took effect (a second
+ * Retry of a job already queued again by one, a second Cancel of a cancelled
+ * job or of a running one already marked) changes nothing and answers as the
+ * first did.
+ *
+ * Who acted and when is kept on the job as a short list, for the jobs screen
+ * to show on its row. It is display data, not an activity record.
+ *
+ * @module domains/jobs/job-person-actions
+ */
+
+import {
+  authorizeCallerForAny,
+  isErrorResponse,
+  type AuthContext,
+} from "../../auth/middleware";
+import { toNextlyAuthError } from "../../auth/middleware/to-nextly-error";
+import type { RequestActor } from "../../auth/request-actor";
+import { container } from "../../di/container";
+import { NextlyError } from "../../errors";
+import type { Logger } from "../../services/shared";
+import { resolveRunAs, type RunAsDeps } from "../../shared/lib/resolve-run-as";
+import type { SystemPermission } from "../auth/system-write-policy";
+
+import { jobFailureAlerts, type JobFailureAlerts } from "./job-failed-notice";
+import {
+  lastPersonAction,
+  wasRetried,
+  withPersonAction,
+  type JobPersonAction,
+} from "./job-person-action-record";
+import { isSweepJob, type JobRegistry } from "./job-registry";
+import { databaseRunAs, type UsersReadDb } from "./job-run-as";
+import {
+  JobsRepository,
+  type JobRow,
+  type JobsDatabase,
+} from "./jobs-repository";
+
+/** What a person needs to retry or cancel a job: manage background jobs. */
+const MANAGE_BACKGROUND_JOBS: {
+  readonly anyOf: readonly SystemPermission[];
+} = { anyOf: [{ action: "manage", resource: "background-jobs" }] };
+
+/** How often a write that found the job changed is tried again. */
+const WRITE_ATTEMPTS = 3;
+
+/** What a Retry or a Cancel needs. */
+export interface JobPersonActionDeps {
+  /** The jobs table, and the people and keys an action is recorded as. */
+  db: JobsDatabase;
+  /** Which jobs are sweeps. */
+  registry: Pick<JobRegistry, "get">;
+  /** The run-as reads the runner uses, so a Retry refuses what it would. */
+  runAs: RunAsDeps;
+  /** Fixes a cancelled job's failure alert. */
+  alerts: Pick<JobFailureAlerts, "cancelled">;
+  now?: () => Date;
+}
+
+/**
+ * The installed site's deps: its database, its job registry, the runner's
+ * run-as reads and the failure alert, each from the container, as every door
+ * uses them.
+ */
+export function installedJobPersonActionDeps(): JobPersonActionDeps {
+  const db = container.get<JobsDatabase & UsersReadDb>("adapter");
+  return {
+    db,
+    registry: container.get<JobRegistry>("jobRegistry"),
+    runAs: databaseRunAs(db),
+    alerts: jobFailureAlerts(
+      container.has("logger") ? container.get<Logger>("logger") : undefined
+    ),
+  };
+}
+
+/** Which job, and who is asking. */
+export interface JobPersonActionCall {
+  id: string;
+  /**
+   * The caller the door authenticated, judged here before anything is read,
+   * or `null` for the site's own trusted code.
+   */
+  caller: AuthContext | null;
+  /** Who is recorded as having acted; `undefined` names nobody. */
+  actor: RequestActor | undefined;
+}
+
+/** What an action did: the job as it stands now, and words for the person. */
+export interface JobPersonActionResult {
+  message: string;
+  job: JobRow;
+}
+
+/** Refused as the REST route for the same action refuses it. */
+async function authorize(caller: AuthContext | null): Promise<void> {
+  if (caller === null) return;
+  const decision = await authorizeCallerForAny(caller, [
+    ...MANAGE_BACKGROUND_JOBS.anyOf,
+  ]);
+  if (isErrorResponse(decision)) throw toNextlyAuthError(decision);
+}
+
+/** The job, or a not-found refusal naming nothing about it. */
+async function jobOrRefuse(
+  repository: JobsRepository,
+  id: string
+): Promise<JobRow> {
+  const job = await repository.findById(id);
+  if (job === null) throw NextlyError.notFound({ logContext: { jobId: id } });
+  return job;
+}
+
+/** A refusal over the job's state, with words a person can act on. */
+function refuse(message: string, job: JobRow, reason: string): NextlyError {
+  return NextlyError.conflict({
+    reason: "state",
+    message,
+    logContext: { jobId: job.id, slug: job.slug, state: job.state, reason },
+  });
+}
+
+/** The job changed under every attempt to write: ask the person to retry. */
+function changedTooOften(id: string): NextlyError {
+  return NextlyError.conflict({
+    reason: "state",
+    logContext: { jobId: id, reason: "job-changed-during-action" },
+  });
+}
+
+/** A person's name, else their email, or `null` for no such person. */
+async function personName(
+  db: JobsDatabase,
+  id: string
+): Promise<string | null> {
+  const [user] = await db.select<{ name: unknown; email: unknown }>("users", {
+    columns: ["name", "email"],
+    where: { and: [{ column: "id", op: "=", value: id }] },
+    limit: 1,
+  });
+  if (typeof user?.name === "string" && user.name.length > 0) return user.name;
+  return typeof user?.email === "string" ? user.email : null;
+}
+
+/** An API key's label, or `null` for no such key. */
+async function keyName(db: JobsDatabase, id: string): Promise<string | null> {
+  const [key] = await db.select<{ name: unknown }>("api_keys", {
+    columns: ["name"],
+    where: { and: [{ column: "id", op: "=", value: id }] },
+    limit: 1,
+  });
+  return typeof key?.name === "string" ? key.name : null;
+}
+
+/**
+ * Who acted, as the job keeps it: a person's name (else their email) or a
+ * key's label, read once now, so the row still says who after a rename or a
+ * deletion, for as long as the job is kept. The site's own code, or an actor
+ * that is neither a person nor a key, is nobody.
+ */
+async function whoActed(
+  db: JobsDatabase,
+  actor: RequestActor | undefined
+): Promise<JobPersonAction["by"]> {
+  if (actor?.type === "user" && actor.id !== undefined) {
+    return { type: "user", id: actor.id, name: await personName(db, actor.id) };
+  }
+  if (actor?.type === "apiKey") {
+    const id = actor.id ?? null;
+    return {
+      type: "apiKey",
+      id,
+      name: id === null ? null : await keyName(db, id),
+    };
+  }
+  return null;
+}
+
+/** Whether an attempt holds the job right now. */
+function isRunning(job: JobRow, now: Date): boolean {
+  return job.lockedUntil !== null && job.lockedUntil.getTime() > now.getTime();
+}
+
+/**
+ * One step of an action against the job as just read: the answer, or `null`
+ * when its write found the job changed since the read.
+ */
+type ActionStep = (
+  job: JobRow,
+  repository: JobsRepository,
+  at: Date
+) => Promise<JobPersonActionResult | null>;
+
+/**
+ * Run an action: the caller judged first, before the job is read or changed;
+ * then the job read and the step tried, again on a fresh read when its write
+ * found the job changed in between, a few times at most.
+ */
+async function act(
+  deps: JobPersonActionDeps,
+  call: JobPersonActionCall,
+  step: ActionStep
+): Promise<JobPersonActionResult> {
+  // A precondition: judged before the job is read or changed.
+  await authorize(call.caller);
+  const now = deps.now ?? (() => new Date());
+  const repository = new JobsRepository(deps.db);
+  for (let attempt = 0; attempt < WRITE_ATTEMPTS; attempt += 1) {
+    const job = await jobOrRefuse(repository, call.id);
+    const answer = await step(job, repository, now());
+    if (answer !== null) return answer;
+  }
+  throw changedTooOften(call.id);
+}
+
+/** The answer after a write landed: the job as it stands now. */
+async function landed(
+  repository: JobsRepository,
+  id: string,
+  message: string
+): Promise<JobPersonActionResult> {
+  return { message, job: await jobOrRefuse(repository, id) };
+}
+
+/**
+ * Queue a failed job again: the same job, with a fresh set of attempts, due
+ * at once, and the person recorded as having retried it. See the module note.
+ *
+ * @throws {NextlyError} `FORBIDDEN` or `AUTH_REQUIRED` for a caller who may
+ *   not manage background jobs, before anything is read; `NOT_FOUND` for no
+ *   such job; `CONFLICT` for a job that is not failed, or whose run-as person
+ *   is deleted or deactivated.
+ */
+export function retryJob(
+  deps: JobPersonActionDeps,
+  call: JobPersonActionCall
+): Promise<JobPersonActionResult> {
+  return act(deps, call, async (job, repository, at) => {
+    // Already queued again by a Retry, and not finished since: the request
+    // is a repeat, and repeating it changes nothing.
+    if (
+      job.state === "pending" &&
+      lastPersonAction(job.personActions)?.action === "retry"
+    ) {
+      return { message: "This job is already queued again.", job };
+    }
+    if (job.state !== "failed") {
+      throw refuse("Only a failed job can be retried.", job, "not-failed");
+    }
+    // The runner's own rule for the person a job runs as, so a job it would
+    // refuse to run is refused here rather than queued to fail again.
+    const identity = await resolveRunAs(deps.runAs, job.runAsUserId);
+    if (!identity.ok) {
+      throw refuse(
+        identity.reason === "JOB_IDENTITY_DISABLED"
+          ? "This job can't be retried: the person it runs as is deactivated."
+          : "This job can't be retried: the person it runs as no longer exists.",
+        job,
+        identity.reason
+      );
+    }
+    const by = await whoActed(deps.db, call.actor);
+    const requeued = await repository.requeueFailed({
+      id: job.id,
+      personActions: withPersonAction(job.personActions, "retry", by, at),
+      now: at,
+    });
+    return requeued
+      ? landed(
+          repository,
+          job.id,
+          "Job queued again. It runs on the next pass, with fresh attempts."
+        )
+      : null;
+  });
+}
+
+/**
+ * What Cancel answers before it writes anything: refused for a sweep or a
+ * finished job, the job itself for one already cancelled, or `undefined` to
+ * go on.
+ */
+function cancelSettled(
+  deps: JobPersonActionDeps,
+  job: JobRow
+): JobPersonActionResult | undefined {
+  if (isSweepJob(deps.registry, job.slug)) {
+    throw refuse(
+      "This job runs automatically on every pass, so it can't be cancelled.",
+      job,
+      "sweep"
+    );
+  }
+  if (job.state === "cancelled") {
+    return { message: "This job is already cancelled.", job };
+  }
+  if (job.state === "done") {
+    throw refuse(
+      "This job has already finished, so it can't be cancelled.",
+      job,
+      "finished"
+    );
+  }
+  if (job.state !== "pending" && job.state !== "failed") {
+    throw refuse("This job can't be cancelled now.", job, "unknown-state");
+  }
+  return undefined;
+}
+
+/**
+ * Cancel a running job: mark it for the runner holding it, which records the
+ * attempt in flight and starts no other. A repeat changes nothing.
+ */
+async function requestCancelOf(
+  job: JobRow,
+  repository: JobsRepository,
+  personActions: string,
+  at: Date
+): Promise<JobPersonActionResult | null> {
+  if (job.cancelRequestedAt !== null) {
+    return { message: "Cancel is already requested for this job.", job };
+  }
+  if (job.lockedBy === null) return null;
+  const marked = await repository.requestCancel({
+    id: job.id,
+    runnerId: job.lockedBy,
+    personActions,
+    now: at,
+  });
+  return marked
+    ? landed(
+        repository,
+        job.id,
+        "Cancel requested. The attempt running now finishes; it won't be tried again."
+      )
+    : null;
+}
+
+/**
+ * Cancel a job that hasn't finished, as the module note says for each
+ * status, and record the person as having cancelled it.
+ *
+ * @throws {NextlyError} `FORBIDDEN` or `AUTH_REQUIRED` for a caller who may
+ *   not manage background jobs, before anything is read; `NOT_FOUND` for no
+ *   such job; `CONFLICT` for a recurring sweep, or a job that already
+ *   finished.
+ */
+export function cancelJob(
+  deps: JobPersonActionDeps,
+  call: JobPersonActionCall
+): Promise<JobPersonActionResult> {
+  return act(deps, call, async (job, repository, at) => {
+    const settled = cancelSettled(deps, job);
+    if (settled !== undefined) return settled;
+    const personActions = withPersonAction(
+      job.personActions,
+      "cancel",
+      await whoActed(deps.db, call.actor),
+      at
+    );
+    if (job.state === "pending" && isRunning(job, at)) {
+      return requestCancelOf(job, repository, personActions, at);
+    }
+    const from = job.state === "failed" ? "failed" : "pending";
+    const cancelled = await repository.cancelNotRunning({
+      id: job.id,
+      from,
+      personActions,
+      now: at,
+    });
+    // Changed between the read and the write (claimed, finished, or acted on
+    // by someone else): read it again and decide anew.
+    if (!cancelled) return null;
+    // Only a job that failed for good has an alert: a failed one, or one a
+    // person retried after it did. Fixed once the cancel has landed.
+    if (from === "failed" || wasRetried(job.personActions)) {
+      await deps.alerts.cancelled(job);
+    }
+    return landed(
+      repository,
+      job.id,
+      "Job cancelled. It is kept as Cancelled until it is pruned."
+    );
+  });
+}

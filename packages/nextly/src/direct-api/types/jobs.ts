@@ -8,7 +8,7 @@
  * @module direct-api/types/jobs
  */
 
-import type { GeneratedTypes } from "./shared";
+import type { DirectAPIConfig, GeneratedTypes } from "./shared";
 
 /**
  * A value that survives the round trip through `nextly_jobs.input`.
@@ -144,4 +144,15 @@ export interface QueueJobResult {
   id: string;
   /** True when an equal `dedupeKey` already held a row and none was created. */
   deduped: boolean;
+}
+
+/**
+ * @experimental Which job a person retries or cancels (`nextly.jobs.retry`,
+ * `nextly.jobs.cancel`). A call that checks access (`overrideAccess: false`)
+ * names its `user` and needs `manage-background-jobs`, as the REST routes do;
+ * a trusted call is the site's own code and is recorded as nobody's.
+ */
+export interface JobActionArgs extends DirectAPIConfig {
+  /** The job's id, as `queue` answered it or the jobs list shows it. */
+  id: string;
 }
