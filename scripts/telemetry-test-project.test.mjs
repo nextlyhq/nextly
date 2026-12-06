@@ -4,20 +4,23 @@
  * `create-nextly-app`, marks the run's usage data for the test project.
  *
  * The mark is `NEXTLY_TELEMETRY_PROJECT=test`, set by one helper
- * (`usage-data-test-project.mjs`). The sender reads it; its own tests show
- * the mark picks the test project. These tests show every launcher here
- * passes it on, and they fail when a new launcher does not.
+ * (`usage-data-test-project.mjs`) on the launcher's own environment. The
+ * sender reads it; its own tests show the mark picks the test project. These
+ * tests run each launcher and read the environment its first child really
+ * gets, and they fail when a new launcher is not sorted.
  *
  * @module telemetry-test-project.test
  */
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 
-import { withTestProject } from "./usage-data-test-project.mjs";
+import { markTestProject } from "./usage-data-test-project.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = file => readFileSync(path.join(ROOT, file), "utf8");
@@ -42,20 +45,16 @@ function launches(command) {
 }
 
 describe("the mark", () => {
-  it("is set for the test project, over any value the shell had", () => {
-    const env = withTestProject({ PATH: "/bin", NEXTLY_TELEMETRY_PROJECT: "production" });
+  it("is set for the test project, over any value the environment had", () => {
+    const env = { PATH: "/bin", NEXTLY_TELEMETRY_PROJECT: "production" };
+    markTestProject(env);
     expect(env).toEqual({ PATH: "/bin", NEXTLY_TELEMETRY_PROJECT: "test" });
   });
 
   it("leaves usage data off when the run switched it off", () => {
-    const env = withTestProject({ NEXTLY_TELEMETRY_DISABLED: "1" });
+    const env = { NEXTLY_TELEMETRY_DISABLED: "1" };
+    markTestProject(env);
     expect(env.NEXTLY_TELEMETRY_DISABLED).toBe("1");
-  });
-
-  it("does not change the environment it was given", () => {
-    const given = { NEXTLY_TELEMETRY_PROJECT: "production" };
-    withTestProject(given);
-    expect(given.NEXTLY_TELEMETRY_PROJECT).toBe("production");
   });
 });
 
@@ -125,7 +124,8 @@ describe("package.json scripts", () => {
 
 /**
  * The scripts under scripts/ that start the playground or run a Nextly CLI.
- * Each passes the mark through `withTestProject`, or switches usage data off.
+ * Each marks its own environment with `markTestProject`, or switches usage
+ * data off.
  */
 const LAUNCHERS = {
   "scripts/as-test-project.mjs": "marks", // the playground's package.json scripts
@@ -163,15 +163,115 @@ function scriptFiles() {
   return listed.stdout.split("\n").filter(file => file && !file.endsWith(".test.mjs"));
 }
 
-describe("launchers under scripts/", () => {
-  it.each(Object.entries(LAUNCHERS))("%s passes the mark or turns usage data off", (file, how) => {
-    const source = read(file);
-    if (how === "marks") {
-      expect(source).toMatch(/import \{ withTestProject \} from "\.{1,2}\/(?:\.\.\/)?usage-data-test-project\.mjs";/);
-      expect(source).toMatch(/withTestProject\(/);
-    } else {
-      expect(source).toMatch(/NEXTLY_TELEMETRY_DISABLED: "1"/);
+const scratch = mkdtempSync(path.join(tmpdir(), "test-project-"));
+afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+
+/**
+ * Loaded before a launcher: replaces every child_process function with one
+ * that writes what the first child would have received, then ends the run.
+ * `syncBuiltinESMExports` carries the replacement into the launchers' named
+ * imports (`import { spawn } from "node:child_process"`).
+ */
+const RECORDER = path.join(scratch, "record-first-child.mjs");
+writeFileSync(
+  RECORDER,
+  `import childProcess from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
+import { writeFileSync } from "node:fs";
+for (const name of ["spawn", "spawnSync", "exec", "execSync", "execFile", "execFileSync", "fork"]) {
+  childProcess[name] = (...args) => {
+    const options = args.find(a => a && typeof a === "object" && !Array.isArray(a));
+    const env = options?.env ?? process.env;
+    writeFileSync(process.env.RECORD_FIRST_CHILD, JSON.stringify({
+      call: name,
+      command: String(args[0]),
+      project: env.NEXTLY_TELEMETRY_PROJECT ?? null,
+    }));
+    process.exit(0);
+  };
+}
+syncBuiltinESMExports();
+`
+);
+
+/** A port nothing listens on, so a launcher that probes it finds it free. */
+async function freePort() {
+  const server = createServer();
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address();
+  await new Promise(resolve => server.close(resolve));
+  return port;
+}
+
+/** What the first child a launcher starts would receive, run under the recorder. */
+function firstChild(nodeArgs, name) {
+  const record = path.join(scratch, `${name}.json`);
+  const run = spawnSync(process.execPath, ["--import", RECORDER, ...nodeArgs], {
+    cwd: ROOT,
+    encoding: "utf8",
+    timeout: 60_000,
+    // The shell names production: the launcher must override it.
+    env: { ...process.env, NEXTLY_TELEMETRY_PROJECT: "production", RECORD_FIRST_CHILD: record },
+  });
+  let recorded;
+  try {
+    recorded = JSON.parse(readFileSync(record, "utf8"));
+  } catch {
+    throw new Error(`${name} started no child (exit ${run.status}): ${run.stderr}${run.stdout}`);
+  }
+  return recorded;
+}
+
+/** How to bring each marking launcher to its first child, with nothing real started. */
+const RUNS = {
+  "scripts/dev-playground.mjs": async () => {
+    // Its first child is the workspace build, after the pre-flight checks,
+    // which copy the playground's .env from its example when there is none.
+    // A copy this run made is removed again; one that was there is kept.
+    const envFile = path.join(ROOT, "apps/playground/.env");
+    const hadEnv = existsSync(envFile);
+    try {
+      return firstChild(["scripts/dev-playground.mjs"], "dev-playground");
+    } finally {
+      if (!hadEnv) rmSync(envFile, { force: true });
     }
+  },
+  "scripts/visual-check/server.mjs": async () => {
+    const port = await freePort();
+    const start = `import(${JSON.stringify(path.join(ROOT, "scripts/visual-check/server.mjs"))}).then(m => m.startProductionServer({ port: ${port}, keep: false, log() {} }))`;
+    return firstChild(["--input-type=module", "-e", start], "visual-check-server");
+  },
+  "scripts/check-scaffold-cli-scripts.mjs": async () => {
+    const project = mkdtempSync(path.join(scratch, "scaffold-"));
+    writeFileSync(path.join(project, "package.json"), JSON.stringify({ scripts: { db: "nextly migrate" } }));
+    return firstChild(["scripts/check-scaffold-cli-scripts.mjs", project, path.join(project, "cli.mjs")], "scaffold");
+  },
+  "scripts/consumer-types.mjs": async () => {
+    const tarballs = mkdtempSync(path.join(scratch, "tarballs-"));
+    writeFileSync(path.join(tarballs, "create-nextly-app.tgz"), "");
+    return firstChild(
+      ["scripts/consumer-types.mjs", "--tarballs", tarballs, "--work", mkdtempSync(path.join(scratch, "work-"))],
+      "consumer-types"
+    );
+  },
+};
+
+describe("launchers under scripts/", () => {
+  it("every launcher that marks is run below", () => {
+    const marking = Object.entries(LAUNCHERS)
+      .filter(([, how]) => how === "marks")
+      .map(([file]) => file)
+      .filter(file => file !== "scripts/as-test-project.mjs"); // run directly above
+    expect(Object.keys(RUNS).sort()).toEqual(marking.sort());
+  });
+
+  it.each(Object.keys(RUNS))("%s gives its first child the mark, over the shell's production", async file => {
+    const child = await RUNS[file]();
+    expect(child.project).toBe("test");
+  });
+
+  it("scripts/check-cli-startup.mjs runs the CLI with usage data off", () => {
+    expect(read("scripts/check-cli-startup.mjs")).toMatch(/NEXTLY_TELEMETRY_DISABLED: "1"/);
   });
 
   it("every script that may start the playground or a CLI is sorted into a list", () => {

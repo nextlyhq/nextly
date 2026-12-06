@@ -22,7 +22,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-import { withTestProject } from "./usage-data-test-project.mjs";
+import { markTestProject } from "./usage-data-test-project.mjs";
 
 const [projectArg, cliArg] = process.argv.slice(2);
 
@@ -32,6 +32,10 @@ if (!projectArg || !cliArg) {
   );
   process.exit(1);
 }
+
+// Every run of the CLI from here is the team's own: it goes to the test
+// project.
+markTestProject();
 
 const projectDir = resolve(projectArg);
 const cliPath = resolve(cliArg);
@@ -85,8 +89,7 @@ function isRegistered(command) {
     stdio: "ignore",
     // The CLI is only being asked to describe itself, so keep it away from any
     // ambient database configuration that could make it do more than that.
-    // Marked for the test project, like every run of the CLI from here.
-    env: withTestProject({ ...process.env, DATABASE_URL: "", DB_DIALECT: "" }),
+    env: { ...process.env, DATABASE_URL: "", DB_DIALECT: "" },
   });
   return result.status === 0;
 }

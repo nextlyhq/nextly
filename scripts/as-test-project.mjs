@@ -10,8 +10,8 @@
  */
 import { spawn } from "node:child_process";
 
-import { pnpmInvocation } from "./pnpm-invocation.mjs";
-import { withTestProject } from "./usage-data-test-project.mjs";
+import { pnpmInvocation, treeKillCommand } from "./pnpm-invocation.mjs";
+import { markTestProject } from "./usage-data-test-project.mjs";
 
 const argv = process.argv.slice(2);
 if (argv.length === 0) {
@@ -19,15 +19,30 @@ if (argv.length === 0) {
   process.exit(64);
 }
 
-const env = withTestProject(process.env);
-const { command, args, shell } = pnpmInvocation(["exec", ...argv], process.platform, env);
-const child = spawn(command, args, { stdio: "inherit", env, shell });
+markTestProject();
+const { command, args, shell } = pnpmInvocation(
+  ["exec", ...argv],
+  process.platform,
+  process.env
+);
+const child = spawn(command, args, { stdio: "inherit", shell });
 
 // A terminal's Ctrl-C reaches the whole process group already; a signal sent
 // to this process alone (a task runner stopping it) is passed on, so the
-// command is never left running without its parent.
+// command is never left running without its parent. On Windows `child` is the
+// cmd.exe that pnpmInvocation asks for, so killing the handle would stop the
+// shell and leave the command running; treeKillCommand gives the tree kill
+// that reaches it, and null on POSIX, where the handle is pnpm itself.
 for (const signal of ["SIGINT", "SIGTERM"]) {
-  process.on(signal, () => child.kill(signal));
+  process.on(signal, () => {
+    const treeKill = treeKillCommand(child.pid);
+    if (!treeKill) {
+      child.kill(signal);
+      return;
+    }
+    const killer = spawn(treeKill.command, treeKill.args, { stdio: "ignore" });
+    killer.on("error", () => child.kill(signal));
+  });
 }
 
 child.on("error", error => {

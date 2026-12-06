@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 
 import { runAllChecks } from "./dev-doctor.mjs";
 import { pnpmInvocation, treeKillCommand } from "./pnpm-invocation.mjs";
-import { withTestProject } from "./usage-data-test-project.mjs";
+import { markTestProject } from "./usage-data-test-project.mjs";
 
 // Minimal .env parser. Just enough for `KEY=value` and `KEY="quoted"`
 // shapes; comments and empty lines are skipped. Stays dependency-free
@@ -141,6 +141,10 @@ async function applyDialectOverride() {
 }
 
 async function main() {
+  // Before anything starts: every child (the build, the seed, `next dev`)
+  // inherits the test-project mark, so working on Nextly never counts as a
+  // real install.
+  markTestProject();
   const port = Number(process.env.PORT) || 3000;
   const envPath = path.join(PLAYGROUND_DIR, ".env");
 
@@ -220,9 +224,7 @@ async function main() {
   // children. `next dev` loads .env on its own and ignores ours - but
   // our seed sub-process doesn't have that lifting, so we do it here.
   const fileEnv = await loadEnvFile(envPath);
-  // Every child (the seed and `next dev`) marks its usage data for the test
-  // project, so working on Nextly never counts as a real install.
-  const childEnv = withTestProject({ ...fileEnv, ...process.env });
+  const childEnv = { ...fileEnv, ...process.env };
 
   // Auto-seed step. Set NEXTLY_SKIP_SEED=1 to opt out (e.g. for CI
   // benchmarks or when intentionally testing a clean DB). seedIfEmpty

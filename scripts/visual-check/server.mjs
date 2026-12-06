@@ -7,7 +7,7 @@
  */
 import { spawn, spawnSync } from "node:child_process";
 
-import { withTestProject } from "../usage-data-test-project.mjs";
+import { markTestProject } from "../usage-data-test-project.mjs";
 
 import {
   BUILD_COMMAND,
@@ -276,15 +276,16 @@ export function stopCommand(pid) {
  * capturing it would show a change that is not the one under review.
  */
 export async function startProductionServer({ port, keep, log }) {
+  // The playground built and served here is the team's own run, never a real
+  // site: its usage data, and the build's, go to the test project.
+  markTestProject();
   const baseURL = `http://localhost:${port}`;
   if (await answers(baseURL)) {
     throw new Error(
       `A server already answers on ${baseURL}. Pass --reuse to capture from it, or stop it first.`
     );
   }
-  // The playground built and served here marks its usage data for the test
-  // project: a visual check is the team's own run, never a real site.
-  const env = withTestProject({ ...process.env, ...productionServerEnv(port) });
+  const env = { ...process.env, ...productionServerEnv(port) };
   log(
     `Building the workspace and the playground for production (this takes minutes) …`
   );
