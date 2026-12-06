@@ -378,12 +378,13 @@ const EDITOR_SCOPES = [
 ];
 
 /**
- * The admin's top bar as an open document draws it: the bar holding the
- * navigation menu's button, so a header drawn inside the page is not it.
+ * The admin's top bar as an open document draws it: the header holding the
+ * trail, so a header drawn inside the page is not it, at any width (the
+ * navigation menu's button is drawn only below the desktop's).
  */
 export function topBar(page: Page): Locator {
   return page.locator("header", {
-    has: page.getByRole("button", { name: "Open the navigation menu" }),
+    has: page.getByRole("navigation", { name: "Breadcrumb" }),
   });
 }
 
