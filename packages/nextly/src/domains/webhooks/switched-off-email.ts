@@ -25,12 +25,10 @@
  */
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
+import { z } from "zod";
 
-import { container } from "../../di/container";
-import type { NextlyServiceConfig } from "../../di/register";
 import { NextlyError } from "../../errors";
 import { getNextlyLogger } from "../../observability/logger";
-import { getPublicOrigin } from "../../shared/lib/get-base-url";
 import type { EmailFailure } from "../email/failure";
 import { QUEUED_EMAIL_MAX_ATTEMPTS } from "../email/queued-email-job";
 import { thrownAttemptFailure } from "../email/queued-send";
@@ -69,22 +67,28 @@ function written(at: Date): string {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** How long events are kept, as the email says it: " for 30 days", or nothing. */
-function keptFor(keptForMs: number | false): string {
-  if (keptForMs === false) return "";
-  const days = Math.max(1, Math.round(keptForMs / DAY_MS));
-  return days === 1 ? " for 1 day" : ` for ${days} days`;
+const HOUR_MS = 60 * 60 * 1000;
+
+/** `n` of a unit, singular for one. */
+function count(n: number, unit: string): string {
+  return n === 1 ? `1 ${unit}` : `${n} ${unit}s`;
 }
 
 /**
- * How long the site keeps the events a webhook can be sent, as configured:
- * the webhook class's window, or `false` where they are kept for good
- * (retention turned off, or not set up on this install).
+ * How long events are kept, as the email says it: " for 30 days", " for 6
+ * hours", or nothing when they are kept for good. Never rounded up: a
+ * window that is not whole days is given in whole hours, and one under an
+ * hour in whole minutes, each rounded down, so nobody waits past it.
  */
-function configuredEventsRetention(): number | false {
-  if (!container.has("config")) return false;
-  const policy = container.get<NextlyServiceConfig>("config").webhookRetention;
-  return policy ? policy.eventsMaxAgeMs : false;
+function keptFor(keptForMs: number | false): string {
+  if (keptForMs === false) return "";
+  if (keptForMs >= DAY_MS && keptForMs % DAY_MS === 0) {
+    return ` for ${count(keptForMs / DAY_MS, "day")}`;
+  }
+  if (keptForMs >= HOUR_MS) {
+    return ` for ${count(Math.floor(keptForMs / HOUR_MS), "hour")}`;
+  }
+  return ` for ${count(Math.max(1, Math.floor(keptForMs / 60_000)), "minute")}`;
 }
 
 /** The email about one switch-off. */
@@ -101,11 +105,9 @@ interface SwitchedOffMessage {
  * and a link to the endpoint where the site has a public address.
  */
 export function switchedOffMessage(
-  switchedOff: SwitchedOffEmailJobInput,
-  origin: string | null,
-  /** How long events are kept, or `false` when they are kept for good. */
-  keptForMs: number | false
+  switchedOff: SwitchedOffEmailJobInput
 ): SwitchedOffMessage {
+  const { origin, keptForMs } = switchedOff;
   const at = new Date(switchedOff.at);
   const url =
     origin === null
@@ -191,19 +193,22 @@ export interface SwitchedOffEmailDeps {
   email: Pick<EmailService, "isConfigured" | "send"> | null;
 }
 
+/** A stored input naming a switch-off this job can write about. */
+const switchedOffInput = z.object({
+  webhookId: z.string(),
+  name: z.string(),
+  host: z.string(),
+  at: z.string(),
+  failingSince: z.string(),
+  failures: z.number(),
+  reason: z.string(),
+  origin: z.string().nullable(),
+  keptForMs: z.union([z.number(), z.literal(false)]),
+});
+
 /** Whether a stored input names a switch-off this job can write about. */
 function isSwitchedOffInput(input: unknown): input is SwitchedOffEmailJobInput {
-  if (input === null || typeof input !== "object") return false;
-  const value = input as Record<string, unknown>;
-  return (
-    typeof value.webhookId === "string" &&
-    typeof value.name === "string" &&
-    typeof value.host === "string" &&
-    typeof value.at === "string" &&
-    typeof value.failingSince === "string" &&
-    typeof value.failures === "number" &&
-    typeof value.reason === "string"
-  );
+  return switchedOffInput.safeParse(input).success;
 }
 
 /**
@@ -249,11 +254,7 @@ export function createSwitchedOffEmailJob(
       if (!isSwitchedOffInput(input)) return;
       const { db, email } = deps();
       if (email === null || !(await email.isConfigured())) return;
-      const message = switchedOffMessage(
-        input,
-        getPublicOrigin(),
-        configuredEventsRetention()
-      );
+      const message = switchedOffMessage(input);
       const holders = await audienceHolders(db, WEBHOOK_MANAGERS);
       let retry = false;
       for (const person of await addressesOf(db, holders)) {

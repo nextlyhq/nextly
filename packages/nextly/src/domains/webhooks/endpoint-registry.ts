@@ -44,12 +44,21 @@ function normalizeFilter(raw: unknown): FilterSpec | null {
 export interface WebhookEndpointReader {
   select<T = unknown>(
     table: string,
-    options?: {
-      where?: {
-        and: Array<{ column: string; op: string; value: unknown }>;
-      };
-    }
+    options?: { where?: ReaderWhere; limit?: number }
   ): Promise<T[]>;
+}
+
+/** A condition the registry reads by. */
+interface ReaderCondition {
+  column: string;
+  op: string;
+  value: unknown;
+}
+
+/** Conditions joined by `and` or `or`, nested as the adapter takes them. */
+export interface ReaderWhere {
+  and?: Array<ReaderCondition | ReaderWhere>;
+  or?: Array<ReaderCondition | ReaderWhere>;
 }
 
 /**
@@ -189,22 +198,32 @@ export class WebhookEndpointRegistry {
    * would have received are its missed events, read from the outbox and
    * resent once a person turns it back on, so they must be recorded even
    * when no endpoint is enabled.
+   *
+   * One read, never two: an endpoint being turned back on is either still
+   * off or already on in a single statement's view, so the answer cannot
+   * fall between the two and say no endpoint wants events.
    */
   async hasEndpointsToRecordFor(): Promise<boolean> {
-    if (await this.hasEnabledEndpoints()) return true;
-    const switchedOff = await this.reader.select<{ id: unknown }>(
-      "nextly_webhooks",
-      {
-        where: {
-          and: [
-            { column: "switchedOffAt", op: "IS NOT NULL", value: null },
-            { column: "switchedOffUntil", op: "IS NULL", value: null },
-            { column: "deletedAt", op: "IS NULL", value: null },
-          ],
-        },
-      }
-    );
-    return switchedOff.length > 0;
+    const rows = await this.reader.select<{ id: unknown }>("nextly_webhooks", {
+      where: {
+        and: [
+          { column: "deletedAt", op: "IS NULL", value: null },
+          {
+            or: [
+              { column: "enabled", op: "=", value: true },
+              {
+                and: [
+                  { column: "switchedOffAt", op: "IS NOT NULL", value: null },
+                  { column: "switchedOffUntil", op: "IS NULL", value: null },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      limit: 1,
+    });
+    return rows.length > 0;
   }
 
   private async load(): Promise<WebhookEndpoint[]> {

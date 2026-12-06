@@ -267,30 +267,33 @@ async function pruneEventClass(
 }
 
 /**
- * Of these endpoints, those whose delivery rows are kept whatever their age:
- * the ones the site switched off whose window is still held (still off, or
- * turned back on with the resend offer unanswered). Their missed events are
- * the window's events with no delivery, so a delivered row pruned from inside
- * the window would read as missed and be sent twice. The window is bounded by
- * the events' own retention, which removes the rows with their events.
+ * The endpoints whose delivery rows are kept whatever their age: those the
+ * site switched off whose window is still held (still off, or turned back on
+ * with the resend offer unanswered). Their missed events are the window's
+ * events with no delivery, so a delivered row pruned from inside the window
+ * would read as missed and be sent twice. The window is bounded by the
+ * events' own retention, which removes the rows with their events.
+ *
+ * Read a page of the pass's batch size at a time. Few endpoints hold a window
+ * at once, and the delivery prune leaves their rows out of its own query, so
+ * held rows never take up its batches.
  */
 async function endpointsHoldingWindows(
   adapter: PruneAdapter,
-  webhookIds: readonly string[]
-): Promise<Set<string>> {
-  const unique = [...new Set(webhookIds)];
-  if (unique.length === 0) return new Set();
-  const rows = await adapter.select<{ id: string }>(WEBHOOKS_TABLE, {
-    where: {
-      and: [
-        { column: "id", op: "IN", value: unique },
-        { column: "switchedOffAt", op: "IS NOT NULL" },
-      ],
-    },
-    columns: ["id"],
-    limit: unique.length,
-  });
-  return new Set(rows.map(row => String(row.id)));
+  pageSize: number
+): Promise<string[]> {
+  const held: string[] = [];
+  for (let offset = 0; ; offset += pageSize) {
+    const rows = await adapter.select<{ id: string }>(WEBHOOKS_TABLE, {
+      where: { and: [{ column: "switchedOffAt", op: "IS NOT NULL" }] },
+      orderBy: [{ column: "id", direction: "asc" }],
+      columns: ["id"],
+      limit: pageSize,
+      offset,
+    });
+    held.push(...rows.map(row => String(row.id)));
+    if (rows.length < pageSize) return held;
+  }
 }
 
 /** Prune terminal delivery rows that have aged out ahead of their event. */
@@ -302,61 +305,57 @@ async function pruneDeliveries(
   options: PruneOptions
 ): Promise<{ deleted: number; exhausted: boolean }> {
   let deleted = 0;
-  // The rows read and left: every one in a dry run, where nothing leaves the
-  // table, and the held windows' rows in a real pass, which stay.
+  // Only meaningful in a dry run, where nothing leaves the table; a real pass
+  // deletes every row it reads here, so the next read starts fresh.
   let skipped = 0;
+  // Left out by the query itself, so they never take up a batch.
+  const held = await endpointsHoldingWindows(deps.adapter, policy.batchSize);
 
   while (budget.batchesLeft > 0) {
     if (deps.deadline && (deps.now ?? (() => new Date()))() >= deps.deadline) {
       return { deleted, exhausted: false };
     }
 
-    const candidates = await deps.adapter.select<{
-      id: string;
-      webhookId: string;
-    }>(DELIVERIES_TABLE, {
-      where: {
-        and: [
-          {
-            column: "status",
-            op: "IN",
-            value: [...TERMINAL_DELIVERY_STATUSES],
-          },
-          // Aged from the terminal transition, which `finalizeDelivery`
-          // stamps on `updated_at`, not from creation. A delivery that
-          // retried for days before succeeding would otherwise be deleted the
-          // moment it finished, losing the attempt log exactly when it became
-          // worth reading.
-          { column: "updatedAt", op: "<", value: cutoff },
-        ],
-      },
-      orderBy: [{ column: "updatedAt", direction: "asc" }],
-      limit: policy.batchSize,
-      offset: skipped,
-      columns: ["id", "webhookId"],
-    });
+    const candidates = await deps.adapter.select<{ id: string }>(
+      DELIVERIES_TABLE,
+      {
+        where: {
+          and: [
+            {
+              column: "status",
+              op: "IN",
+              value: [...TERMINAL_DELIVERY_STATUSES],
+            },
+            // Aged from the terminal transition, which `finalizeDelivery`
+            // stamps on `updated_at`, not from creation. A delivery that
+            // retried for days before succeeding would otherwise be deleted the
+            // moment it finished, losing the attempt log exactly when it became
+            // worth reading.
+            { column: "updatedAt", op: "<", value: cutoff },
+            ...(held.length === 0
+              ? []
+              : [{ column: "webhookId", op: "NOT IN" as const, value: held }]),
+          ],
+        },
+        orderBy: [{ column: "updatedAt", direction: "asc" }],
+        limit: policy.batchSize,
+        offset: skipped,
+        columns: ["id"],
+      }
+    );
 
     if (candidates.length === 0) return { deleted, exhausted: true };
 
     budget.batchesLeft -= 1;
-    const held = await endpointsHoldingWindows(
-      deps.adapter,
-      candidates.map(c => String(c.webhookId))
-    );
-    const ids = candidates
-      .filter(c => !held.has(String(c.webhookId)))
-      .map(c => c.id);
+    const ids = candidates.map(c => c.id);
 
     if (options.dryRun) {
       deleted += ids.length;
-      skipped += candidates.length;
+      skipped += ids.length;
     } else {
-      if (ids.length > 0) {
-        deleted += await deps.adapter.delete(DELIVERIES_TABLE, {
-          and: [{ column: "id", op: "IN", value: ids }],
-        });
-      }
-      skipped += candidates.length - ids.length;
+      deleted += await deps.adapter.delete(DELIVERIES_TABLE, {
+        and: [{ column: "id", op: "IN", value: ids }],
+      });
     }
 
     if (candidates.length < policy.batchSize) {

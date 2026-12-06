@@ -113,8 +113,10 @@ export interface WebhookEndpointSummary {
   /**
    * @experimental Set while the endpoint is on and every delivery to it has
    * failed for good for twelve hours or more: since when (the first failure
-   * of the run), and the earliest it is switched off, a day after that.
-   * Worked out when read. `null` otherwise.
+   * of the run), and `switchOffAt`, the earliest time it can be switched
+   * off: the later of a day after `since` and the time of this read. It is
+   * switched off at the first delivery that fails for good from then on,
+   * once five in a row have. Worked out when read. `null` otherwise.
    */
   failing: WebhookFailingMark | null;
   /**
@@ -141,7 +143,12 @@ export interface WebhookSwitchedOff {
   reason: string;
   /** Events it missed that the outbox still holds and could resend. */
   missedEvents: number;
-  /** When a person turned it back on, or `null` while it is still off. */
+  /**
+   * When a person turned it back on, closing the window the missed events
+   * come from, or `null` while it is still off. It stays set if a person
+   * disables the endpoint again before the offer is answered; read `enabled`
+   * to know whether the offer can be answered now.
+   */
   until: Date | null;
 }
 
@@ -400,24 +407,79 @@ export class WebhookEndpointService extends BaseService {
   ): Promise<WebhookEndpointSummary[]> {
     const summaries: WebhookEndpointSummary[] = [];
     for (const row of rows) {
-      const summary = this.toSummary(row, now);
-      const window = missedWindowOf(row);
-      if (window !== null) {
-        summary.switchedOff = {
-          at: window.from,
-          reason:
-            typeof row.switchedOffReason === "string"
-              ? row.switchedOffReason
-              : "",
-          missedEvents: (
-            await missedEvents(this.adapter, toEndpoint({ ...row }), window)
-          ).length,
-          until: window.until,
-        };
-      }
-      summaries.push(summary);
+      summaries.push(
+        this.withSwitchedOff(row, await this.missedCountOfRow(row), now)
+      );
     }
     return summaries;
+  }
+
+  /**
+   * How many events a stored endpoint missed in its held window, read from
+   * the outbox; `null` when it holds no window.
+   */
+  private async missedCountOfRow(row: WebhookRow): Promise<number | null> {
+    const window = missedWindowOf(row);
+    if (window === null) return null;
+    return (await missedEvents(this.adapter, toEndpoint({ ...row }), window))
+      .length;
+  }
+
+  /**
+   * A stored row as a caller sees it, its switch-off record carrying
+   * `missedEvents` (taken as 0 for a window opened since it was counted).
+   */
+  private withSwitchedOff(
+    row: WebhookRow,
+    missedEvents: number | null,
+    now: Date = new Date()
+  ): WebhookEndpointSummary {
+    const summary = this.toSummary(row, now);
+    const window = missedWindowOf(row);
+    if (window !== null) {
+      summary.switchedOff = {
+        at: window.from,
+        reason:
+          typeof row.switchedOffReason === "string"
+            ? row.switchedOffReason
+            : "",
+        missedEvents: missedEvents ?? 0,
+        until: window.until,
+      };
+    }
+    return summary;
+  }
+
+  /** A live endpoint's stored row, or `null` (missing, or deleted). */
+  private async liveRow(id: string): Promise<WebhookRow | null> {
+    const rows = await this.query(
+      async () =>
+        (await this.db
+          .select()
+          .from(this.table)
+          .where(and(eq(this.table.id, id), isNull(this.table.deletedAt)))
+          .limit(1)) as WebhookRow[]
+    );
+    return rows[0] ?? null;
+  }
+
+  /**
+   * Make a change and answer with the endpoint, its missed events counted
+   * BEFORE the change: a count that cannot be read then refuses the change
+   * with nothing written, rather than failing a change already committed (a
+   * rotated secret the caller would never be shown).
+   */
+  private async changeThenRead<T>(
+    id: string,
+    change: () => Promise<T>
+  ): Promise<{ result: T; endpoint: WebhookEndpointSummary }> {
+    const before = await this.liveRow(id);
+    if (before === null) throw this.notFound(id);
+    const counted = await this.missedCountOfRow(before);
+    const result = await change();
+    const after = await this.liveRow(id);
+    if (after === null) throw this.notFound(id);
+    return { result, endpoint: this.withSwitchedOff(after, counted) };
   }
 
   /** Narrow a stored row to what a caller may see. */
@@ -530,15 +592,8 @@ export class WebhookEndpointService extends BaseService {
    * relies on it to refuse edits to a retired row.
    */
   async getEndpoint(id: string): Promise<WebhookEndpointSummary | null> {
-    const rows = await this.query(
-      async () =>
-        (await this.db
-          .select()
-          .from(this.table)
-          .where(and(eq(this.table.id, id), isNull(this.table.deletedAt)))
-          .limit(1)) as WebhookRow[]
-    );
-    return rows[0] ? ((await this.toSummaries([rows[0]]))[0] ?? null) : null;
+    const row = await this.liveRow(id);
+    return row === null ? null : ((await this.toSummaries([row]))[0] ?? null);
   }
 
   /**
@@ -557,7 +612,17 @@ export class WebhookEndpointService extends BaseService {
       if (!(await this.isLive(id))) throw this.notFound(id);
       await this.assertDeliverableUrl(patch.url);
     }
+    const { endpoint } = await this.changeThenRead(id, () =>
+      this.writeUpdate(id, patch)
+    );
+    return endpoint;
+  }
 
+  /** The update's write, and what follows it once committed. */
+  private async writeUpdate(
+    id: string,
+    patch: UpdateWebhookEndpointInput
+  ): Promise<void> {
     // The row is read under its lock and written in the same transaction, so
     // what the write decides from it (turned back on or not) is what is
     // stored: a switch-off committed first is read as off and undone whole,
@@ -608,10 +673,6 @@ export class WebhookEndpointService extends BaseService {
       // anyone reads it, since the alert finds the webhook off.
       await deliveryFailureAlerts(this.logger).fixed(id);
     }
-
-    const updated = await this.getEndpoint(id);
-    if (!updated) throw this.notFound(id);
-    return updated;
   }
 
   /** Whether there is a live endpoint with this id: present and not deleted. */
@@ -697,8 +758,9 @@ export class WebhookEndpointService extends BaseService {
    * once retired is not resurrected — a later registration is a new endpoint.
    */
   async deleteEndpoint(id: string): Promise<void> {
-    const existing = await this.getEndpoint(id);
-    if (!existing) throw this.notFound(id);
+    // Whether it is there, not how it reads: retiring an endpoint never
+    // waits on its missed events being counted.
+    if (!(await this.isLive(id))) throw this.notFound(id);
 
     const now = new Date();
     // Retiring the endpoint and ending its deliveries happen in one transaction.
@@ -860,6 +922,17 @@ export class WebhookEndpointService extends BaseService {
   ): Promise<CreatedWebhookEndpoint> {
     const overlapSeconds = this.resolveOverlapSeconds(input.overlapSeconds);
 
+    const { result: secret, endpoint } = await this.changeThenRead(id, () =>
+      this.rotateLockedSecrets(id, overlapSeconds)
+    );
+    return { endpoint, secret };
+  }
+
+  /** The rotation's write under the row lock, and the registry refreshed. */
+  private async rotateLockedSecrets(
+    id: string,
+    overlapSeconds: number
+  ): Promise<string> {
     const secret = await this.withLockedSecrets(id, (row, now) => {
       const fresh = generateWebhookSecret();
       const primary = newSecretEntry(fresh, now);
@@ -886,10 +959,7 @@ export class WebhookEndpointService extends BaseService {
     // The delivery path reads secrets from its own row, but the cached registry
     // still lists this endpoint; invalidate so nothing serves a stale copy.
     await this.refreshRecordingGate();
-
-    const updated = await this.getEndpoint(id);
-    if (!updated) throw this.notFound(id);
-    return { endpoint: updated, secret };
+    return secret;
   }
 
   /**
@@ -899,17 +969,16 @@ export class WebhookEndpointService extends BaseService {
    * delete. A no-op (beyond a timestamp touch) when there is nothing to expire.
    */
   async expireOldSecrets(id: string): Promise<WebhookEndpointSummary> {
-    await this.withLockedSecrets(id, (row, now) => {
-      const primaryOnly = this.liveSecretEntries(row, now).filter(
-        entry => entry.expiresAt === null
-      );
-      return { entries: primaryOnly, result: undefined };
+    const { endpoint } = await this.changeThenRead(id, async () => {
+      await this.withLockedSecrets(id, (row, now) => {
+        const primaryOnly = this.liveSecretEntries(row, now).filter(
+          entry => entry.expiresAt === null
+        );
+        return { entries: primaryOnly, result: undefined };
+      });
+      await this.refreshRecordingGate();
     });
-    await this.refreshRecordingGate();
-
-    const updated = await this.getEndpoint(id);
-    if (!updated) throw this.notFound(id);
-    return updated;
+    return endpoint;
   }
 
   /**

@@ -50,11 +50,17 @@ import {
   recordFailureForGood,
   WEBHOOK_DISABLED_EMAIL_JOB,
 } from "../failure-run";
-import { fanOutDueEvents, missedEvents } from "../fan-out";
+import { fanOutDueEvents, missedEvents, resendMissedEvents } from "../fan-out";
 import { toEndpoint } from "../endpoint-registry";
 import { resolveWebhookRetentionConfig } from "../retention-config";
 import { pruneWebhookData } from "../prune";
 import { recordEvent } from "../record-event";
+import {
+  isUnscopedRecordingActive,
+  isWebhookAuditEnabled,
+  refreshEndpointPresence,
+  setWebhookAuditEnabled,
+} from "../recording-activation";
 import { decryptWebhookSecret } from "../secret";
 import { WebhookEndpointService } from "../services/webhook-endpoint-service";
 import { consoleLogger } from "../../../services/shared";
@@ -619,6 +625,7 @@ describe.each(getConfiguredTestDialects())(
       expect(await openAlerts()).toBeGreaterThan(0);
 
       const at = new Date(start.getTime() + 25 * HOUR);
+      const kept = keptWords(t);
       await failAt(t, hook, at);
 
       // Handed to the job queue with the switch-off, the host only.
@@ -633,7 +640,18 @@ describe.each(getConfiguredTestDialects())(
       });
       expect(JSON.stringify(job?.input)).not.toContain("s3cret-path");
       expect(sent).toEqual([]);
-      await sendEmails(t);
+      // The site's retention changes before the job runs: the email still
+      // says what held at the switch-off, as every retry of it will.
+      const config = t.getService("config") as unknown as {
+        webhookRetention?: unknown;
+      };
+      const retentionWas = config.webhookRetention;
+      config.webhookRetention = { eventsMaxAgeMs: 7 * 24 * HOUR };
+      try {
+        await sendEmails(t);
+      } finally {
+        config.webhookRetention = retentionWas;
+      }
 
       const to = sent.map(message => message.to).sort();
       expect(to).toEqual(
@@ -647,7 +665,7 @@ describe.each(getConfiguredTestDialects())(
         expect(message.html).toContain(HOST);
         expect(message.html).toContain("6 deliveries failed for good");
         expect(message.html).toContain("500 Internal Server Error");
-        expect(message.html).toContain(keptWords(t));
+        expect(message.html).toContain(kept);
         // The address's host only: its path and query carry its secret.
         expect(message.html).not.toContain("s3cret-path");
         expect(message.html).not.toContain("abc123");
@@ -774,15 +792,22 @@ describe.each(getConfiguredTestDialects())(
       await switchOff(t, hook, second(Date.now() - 25 * HOUR));
       expect(await stored(t, hook)).toMatchObject({ enabled: false });
 
-      // Its being off does not stop the outbox recording for it.
-      const registry = container.get<WebhookEndpointRegistry>(
-        "webhookEndpointRegistry"
-      );
-      // The shared list is cached for a short while across processes; read
-      // it afresh, as the presence refresh does once the cache expires.
-      registry.invalidate();
-      expect(await registry.hasEnabledEndpoints()).toBe(false);
-      expect(await registry.hasEndpointsToRecordFor()).toBe(true);
+      // Its being off does not stop the outbox recording for it: with the
+      // audit seam off, the gate content writes consult, refreshed through
+      // the callback the registration installs, still records.
+      const auditWas = isWebhookAuditEnabled();
+      setWebhookAuditEnabled(false);
+      try {
+        // The shared endpoint list expires as it would after its time to
+        // live; the refresh then reads the database.
+        container
+          .get<WebhookEndpointRegistry>("webhookEndpointRegistry")
+          .invalidate();
+        await refreshEndpointPresence();
+        expect(isUnscopedRecordingActive()).toBe(true);
+      } finally {
+        setWebhookAuditEnabled(auditWas);
+      }
 
       for (let i = 0; i < 3; i += 1) await event(t, "entry.updated");
       // One its subscription does not match.
@@ -795,7 +820,13 @@ describe.each(getConfiguredTestDialects())(
 
       // Deleted, nothing is recorded for it any more.
       await endpointsOf(t).deleteEndpoint(hook);
-      expect(await registry.hasEndpointsToRecordFor()).toBe(false);
+      setWebhookAuditEnabled(false);
+      try {
+        await refreshEndpointPresence();
+        expect(isUnscopedRecordingActive()).toBe(false);
+      } finally {
+        setWebhookAuditEnabled(auditWas);
+      }
     });
 
     it("turned back on, resends only what it missed while off, once, and a later failure starts a new count", async () => {
@@ -1016,6 +1047,52 @@ describe.each(getConfiguredTestDialects())(
       }
     });
 
+    it("prunes other endpoints' old deliveries however many a held window keeps ahead of them", async () => {
+      const t = await boot(dialect);
+      const held = await webhook(t, null);
+      await switchOff(t, held, second(Date.now() - 25 * HOUR));
+      const other = await webhook(t, null);
+      // Old delivered rows: many of the held endpoint's, older than a few of
+      // the other endpoint's.
+      const delivered = async (webhookId: string, ageDays: number) => {
+        const id = randomUUID();
+        await t.adapter.insert("nextly_webhook_deliveries", {
+          id,
+          webhook_id: webhookId,
+          event_id: await event(t),
+          status: "delivered",
+          attempt_count: 1,
+          next_attempt_at: null,
+          updated_at: new Date(Date.now() - ageDays * 24 * HOUR),
+        });
+        return id;
+      };
+      const kept: string[] = [];
+      for (let i = 0; i < 30; i += 1) kept.push(await delivered(held, 20));
+      const pruned: string[] = [];
+      for (let i = 0; i < 3; i += 1) pruned.push(await delivered(other, 10));
+
+      // One pass of 2 batches of 5: fewer rows than the held endpoint keeps.
+      const policy = resolveWebhookRetentionConfig({
+        batchSize: 5,
+        maxBatchesPerRun: 2,
+      });
+      await pruneWebhookData(
+        { adapter: t.adapter as never },
+        policy as NonNullable<typeof policy>
+      );
+
+      const left = new Set(
+        (
+          await t.adapter.select<{ id: string }>("nextly_webhook_deliveries", {
+            columns: ["id"],
+          })
+        ).map(row => String(row.id))
+      );
+      for (const id of pruned) expect(left.has(id)).toBe(false);
+      for (const id of kept) expect(left.has(id)).toBe(true);
+    });
+
     it("restarts a run that a delivery broke while its failure was being counted", async () => {
       const t = await boot(dialect);
       const hook = await webhook(t, null);
@@ -1076,6 +1153,100 @@ describe.each(getConfiguredTestDialects())(
       });
     });
 
+    it("leaves a missed delivery that a person redelivered, and a worker holds, to that worker", async () => {
+      const t = await boot(dialect);
+      const hook = await webhook(t, null);
+      const start = second(Date.now() - 25 * HOUR);
+      for (const minutes of [0, 10, 20, 30, 40]) {
+        await failAt(t, hook, new Date(start.getTime() + minutes * 60_000));
+      }
+      const retrying = await event(t);
+      const deliveryId = randomUUID();
+      await t.adapter.insert("nextly_webhook_deliveries", {
+        id: deliveryId,
+        webhook_id: hook,
+        event_id: retrying,
+        status: "retrying",
+        attempt_count: 2,
+        next_attempt_at: new Date(Date.now() + HOUR),
+      });
+      await failAt(t, hook, new Date(start.getTime() + 25 * HOUR));
+      await endpointsOf(t).setEnabled(hook, true);
+
+      // The resend reads its missed events; meanwhile the delivery is
+      // redelivered on its own and a worker takes its lease.
+      const [row] = await t.adapter.select<Record<string, unknown>>(
+        "nextly_webhooks",
+        { where: { and: [{ column: "id", op: "=", value: hook }] } }
+      );
+      const window = {
+        from: row?.switchedOffAt as Date,
+        until: (row?.switchedOffUntil as Date | null) ?? null,
+      };
+      const stale = await missedEvents(
+        t.adapter,
+        toEndpoint(row ?? {}),
+        window
+      );
+      expect(stale).toContainEqual({ eventId: retrying, deliveryId });
+      const leasedUntil = new Date(Date.now() + 60_000);
+      await t.adapter.update(
+        "nextly_webhook_deliveries",
+        {
+          status: "pending",
+          locked_by: "worker-1",
+          locked_until: leasedUntil,
+        },
+        { and: [{ column: "id", op: "=", value: deliveryId }] }
+      );
+
+      await resendMissedEvents(t.adapter as never, hook, stale, new Date());
+
+      const [after] = await t.adapter.select<{ lockedBy: unknown }>(
+        "nextly_webhook_deliveries",
+        {
+          columns: ["lockedBy"],
+          where: { and: [{ column: "id", op: "=", value: deliveryId }] },
+        }
+      );
+      expect(after?.lockedBy).toBe("worker-1");
+    });
+
+    it("refuses a secret rotation with nothing written when the missed events cannot be counted, and deletes regardless", async () => {
+      const t = await boot(dialect);
+      const hook = await webhook(t, null);
+      await switchOff(t, hook, second(Date.now() - 25 * HOUR));
+      const before = (await endpointsOf(t).revealSecrets(hook))[0];
+
+      // The endpoint service over a database whose outbox read fails.
+      const outboxDown = new Error("outbox unreadable");
+      const adapter = new Proxy(t.adapter, {
+        get(target, prop) {
+          if (prop === "select") {
+            return (table: string, options?: never) =>
+              table === "nextly_events"
+                ? Promise.reject(outboxDown)
+                : target.select(table, options);
+          }
+          const value: unknown = Reflect.get(target, prop, target);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+      const service = new WebhookEndpointService(
+        adapter,
+        consoleLogger,
+        container.get<WebhookEndpointRegistry>("webhookEndpointRegistry")
+      );
+
+      await expect(service.rotateSecret(hook)).rejects.toBeDefined();
+      // Not rotated: the caller is never left without its new secret.
+      expect((await endpointsOf(t).revealSecrets(hook))[0]).toBe(before);
+
+      // Retiring it does not wait on the count.
+      await service.deleteEndpoint(hook);
+      expect(await endpointsOf(t).getEndpoint(hook)).toBeNull();
+    });
+
     it("applies the endpoint's filter to the events it missed", async () => {
       const t = await boot(dialect);
       const hook = await webhook(t, null);
@@ -1116,8 +1287,16 @@ describe.each(getConfiguredTestDialects())(
       // or a second after.
       const atEnd = await event(t);
       await eventAt(t, atEnd, { createdAt: from, fannedOutAt: until });
+      // Recorded a second after it was turned back on.
       const afterEnd = await event(t);
       await eventAt(t, afterEnd, {
+        createdAt: new Date(until.getTime() + 1000),
+        fannedOutAt: new Date(until.getTime() + 1000),
+      });
+      // Recorded while off, but fanned out after it was turned back on by a
+      // pass that read it as off: no delivery was made for it.
+      const lateFanOut = await event(t);
+      await eventAt(t, lateFanOut, {
         createdAt: from,
         fannedOutAt: new Date(until.getTime() + 1000),
       });
@@ -1125,6 +1304,7 @@ describe.each(getConfiguredTestDialects())(
       const missed = await missedOf(t, hook);
       expect(missed).toContain(atStart);
       expect(missed).toContain(atEnd);
+      expect(missed).toContain(lateFanOut);
       expect(missed).not.toContain(beforeStart);
       expect(missed).not.toContain(afterEnd);
     });

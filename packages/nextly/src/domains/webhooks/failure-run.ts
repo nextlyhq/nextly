@@ -25,6 +25,9 @@ import { STATUS_CODES } from "node:http";
 
 import type { SelectOptions, SqlParam } from "@nextlyhq/adapter-drizzle/types";
 
+import { container } from "../../di/container";
+import type { NextlyServiceConfig } from "../../di/register";
+import { getPublicOrigin } from "../../shared/lib/get-base-url";
 import { storedInstant } from "../auth/api-key-expiry-notice";
 import { enqueueInTransaction } from "../jobs/jobs-repository";
 
@@ -52,7 +55,7 @@ export const WEBHOOK_DISABLED_EMAIL_JOB = "webhooks:disabled-email";
  * only: the jobs table keeps no path or query, which may be a secret.
  */
 export interface SwitchedOffEmailJobInput {
-  [key: string]: string | number;
+  [key: string]: string | number | boolean | null;
   webhookId: string;
   name: string;
   host: string;
@@ -62,6 +65,24 @@ export interface SwitchedOffEmailJobInput {
   failingSince: string;
   failures: number;
   reason: string;
+  /**
+   * The site's public address and how long events are kept (`false` for
+   * kept for good), as they were at the switch-off: the email is made from
+   * these alone, so every attempt at it, to every person, says the same.
+   */
+  origin: string | null;
+  keptForMs: number | false;
+}
+
+/**
+ * How long the site keeps the events a webhook can be sent, as configured:
+ * the webhook class's window, or `false` where they are kept for good
+ * (retention turned off, or not set up on this install).
+ */
+function configuredEventsRetention(): number | false {
+  if (!container.has("config")) return false;
+  const policy = container.get<NextlyServiceConfig>("config").webhookRetention;
+  return policy ? policy.eventsMaxAgeMs : false;
 }
 
 /** The endpoint's row, as the run reads it under its lock. */
@@ -288,6 +309,8 @@ export async function recordFailureForGood(
     failingSince: run.since.toISOString(),
     failures: run.count,
     reason,
+    origin: getPublicOrigin(),
+    keptForMs: configuredEventsRetention(),
   };
   await enqueueInTransaction(tx, {
     slug: WEBHOOK_DISABLED_EMAIL_JOB,

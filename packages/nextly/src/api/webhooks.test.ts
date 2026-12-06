@@ -28,6 +28,8 @@ vi.mock("../di", () => ({
 }));
 
 import { isErrorResponse, requireAnyPermission } from "../auth/middleware";
+import { toNextlyAuthError } from "../auth/middleware/to-nextly-error";
+import { NextlyError } from "../errors/nextly-error";
 import { container } from "../di";
 import { publishWebhookEventTypes } from "../domains/webhooks/event-type-registry";
 
@@ -588,6 +590,17 @@ describe("redeliverWebhookDelivery", () => {
 });
 
 describe("resending and declining an endpoint's missed events", () => {
+  /** The next refusal converted as production converts a 403 refusal. */
+  const refusedAsForbidden = () =>
+    (toNextlyAuthError as ReturnType<typeof vi.fn>).mockImplementationOnce(() =>
+      NextlyError.forbidden()
+    );
+  /** A response that refuses for want of permission, and says so. */
+  const expectForbidden = async (res: Response) => {
+    expect(res.status).toBe(403);
+    const body = (await res.json()) as { error: { code: string } };
+    expect(body.error.code).toBe("FORBIDDEN");
+  };
   const post = (path: string) =>
     new Request(`http://x/api/webhooks/wh_1/missed-events/${path}`, {
       method: "POST",
@@ -639,12 +652,13 @@ describe("resending and declining an endpoint's missed events", () => {
       new Response(null, { status: 403 })
     );
     (isErrorResponse as ReturnType<typeof vi.fn>).mockReturnValueOnce(true);
+    refusedAsForbidden();
     const resendMissedEvents = vi.fn();
     withServices({ webhookEndpointService: { resendMissedEvents } });
 
     const res = await resendMissedWebhookEvents(post("resend"), "wh_1");
 
-    expect(res.status).not.toBe(200);
+    await expectForbidden(res);
     expect(resendMissedEvents).not.toHaveBeenCalled();
   });
 
@@ -653,12 +667,13 @@ describe("resending and declining an endpoint's missed events", () => {
       new Response(null, { status: 403 })
     );
     (isErrorResponse as ReturnType<typeof vi.fn>).mockReturnValueOnce(true);
+    refusedAsForbidden();
     const declineMissedEvents = vi.fn();
     withServices({ webhookEndpointService: { declineMissedEvents } });
 
     const res = await declineMissedWebhookEvents(post("decline"), "wh_1");
 
-    expect(res.status).not.toBe(200);
+    await expectForbidden(res);
     expect(declineMissedEvents).not.toHaveBeenCalled();
   });
 

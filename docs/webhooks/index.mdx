@@ -321,9 +321,9 @@ deliveries may not go to). Nextly keeps count of an endpoint's deliveries that f
 good in a row. The run starts with its first failure, and any delivery that arrives ends it.
 
 - **Failing.** Once a run has lasted 12 hours with no delivery arriving, the endpoint is
-  marked failing, with `switchOffAt`, the earliest time it can be disabled: a day after the
-  run's first failure, or now once that has passed. It is disabled at the first delivery
-  that fails for good from then on, once 5 in a row have. This is worked out whenever the
+  marked failing, with `switchOffAt`, the earliest time it can be disabled: the later of a
+  day after the run's first failure and the time the endpoint is read. It is disabled at
+  the first delivery that fails for good from then on, once 5 in a row have. This is worked out whenever the
   endpoint is read, so it shows even if nothing was sent in between.
 - **Disabled after failing.** When a delivery fails for good, at least 5 in a row have, and
   the run began 24 hours ago or more, Nextly disables the endpoint. It records when and why,
@@ -351,20 +351,25 @@ These limits are fixed. A delivery that was never sent doesn't count: a test sen
 endpoint that is already disabled or deleted, and one whose event can't be sent.
 
 After an upgrade, the count starts with the first delivery that fails for good from then on:
-deliveries that failed before the upgrade are not counted. An endpoint that was already
-failing every delivery is therefore marked failing 12 hours after the upgrade and disabled at
-the first delivery that fails for good a day or more after it, once 5 have in a row. Run
+deliveries that failed before the upgrade are not counted. The run starts at that failure, so
+an endpoint that was already failing every delivery is marked failing 12 hours into that new
+run, and disabled at a delivery that fails for good at least 24 hours into it, once 5 in a
+row have. Run
 `nextly migrate` after upgrading: it adds the columns the count is kept in.
 
 ### Missed events and turning it back on
 
-While an endpoint is disabled after failing, the events it would have received are kept in
-the outbox and counted as **missed events**: the deliveries that were waiting or retrying
-when it was disabled, any made for it while it was off, and every later event its
-subscription matches. If it is disabled again before an offer to resend was answered, the
-earlier missed events stay in the offer. Turn it back on with **Enable** (or by setting
-`enabled: true`): the failing mark and the count start again from nothing, and nothing is
-resent by itself. You are then offered, once, to resend the missed events:
+While an endpoint is disabled after failing, the events it would have received are kept in the
+outbox and counted as **missed events**: the deliveries that were waiting or retrying when it
+was disabled, any made for it while it was off, and every later event its subscription
+matches. If it is disabled again before an offer to resend was answered, the earlier missed
+events stay in the offer. Turn it back on with **Enable** (or by setting `enabled: true`): the
+failing mark and the count start again from nothing, and nothing is resent by itself. Missed
+events are judged by when they were fanned out to endpoints. An event recorded while it was
+off but still waiting to be fanned out when it is turned back on is delivered as usual when
+the next run fans it out; until then it may be counted in the offer, and it is sent once
+either way. You are then offered, once, to resend the missed events. Declining stops only that
+resend, never the ordinary delivery of other events:
 
 | Request                                              | What it does                    |
 | ---------------------------------------------------- | ------------------------------- |
@@ -392,7 +397,9 @@ type WebhookStatesJson = {
   // Set while the endpoint is on and its run has lasted 12 hours or more.
   failing: { since: string; switchOffAt: string } | null;
   // Set while Nextly has it disabled, and after Enable until the offer is answered.
-  // `until` is when it was enabled again, or null while it is still disabled.
+  // `until` is when it was enabled again (the window's end), or null while it is still
+  // disabled; it stays set if a person disables it again before answering, so read
+  // `enabled` to know whether the offer can be answered now.
   switchedOff: {
     at: string;
     reason: string;

@@ -427,7 +427,16 @@ function windowEventsWhere(
     { column: "createdAt", op: ">=", value: endpoint.createdAt },
   ];
   if (window.until !== null) {
-    conditions.push({ column: "fannedOutAt", op: "<=", value: window.until });
+    // Recorded or fanned out by the time it was turned back on. One recorded
+    // while it was off but fanned out after, by a pass that read it as off,
+    // got no delivery and is missed; one that got an ordinary delivery is
+    // left out by that delivery, whichever came first.
+    conditions.push({
+      or: [
+        { column: "createdAt", op: "<=", value: window.until },
+        { column: "fannedOutAt", op: "<=", value: window.until },
+      ],
+    });
   }
   if (types !== null) {
     conditions.push({ column: "type", op: "IN", value: [...types] });
@@ -558,7 +567,8 @@ export async function resendMissedEvents(
   );
   for (let at = 0; at < rearm.length; at += ID_CHUNK) {
     // As a redelivery re-arms a delivery: due now, its attempts reset, its
-    // history kept.
+    // history kept. Only a row still ended because the endpoint was off: one
+    // a person has redelivered since, which a worker may hold, is left to it.
     await tx.update(
       "nextly_webhook_deliveries",
       {
@@ -577,6 +587,8 @@ export async function resendMissedEvents(
             op: "IN" as const,
             value: rearm.slice(at, at + ID_CHUNK),
           },
+          { column: "status", op: "=" as const, value: "failed" },
+          { column: "lastError", op: "=" as const, value: ENDPOINT_OFF_ERROR },
         ],
       }
     );
