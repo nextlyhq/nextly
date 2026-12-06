@@ -1202,15 +1202,35 @@ function readContexts(node: SyntaxNode, bound: Bound): void {
   }
   if (!bound.importsFromNextly || node.type !== "CallExpression") return;
   if (calleeName(node) !== "definePlugin") return;
-  for (const argument of (node.arguments as unknown[]) ?? []) {
-    if (!isNode(argument)) continue;
-    walk(argument, inner => {
-      if (!FUNCTION_TYPES.has(inner.type)) return;
-      for (const param of (inner.params as unknown[]) ?? []) {
-        for (const name of bindingNames(param)) bound.contexts.add(name);
-      }
-    });
+  const hooks = ((node.arguments as unknown[]) ?? []).flatMap(definitionHooks);
+  for (const name of hooks.flatMap(paramNames)) bound.contexts.add(name);
+}
+
+/** Every name a function's parameters declare. */
+function paramNames(fn: SyntaxNode): string[] {
+  return ((fn.params as unknown[]) ?? []).flatMap(bindingNames);
+}
+
+/**
+ * The functions a plugin's definition holds, in its objects and lists: the
+ * hooks Nextly calls with the context. A function inside one of them is not
+ * one: what its own caller hands it may be anything (`clients.map(client =>
+ * …)`), so its parameters are never read as the context.
+ */
+function definitionHooks(node: unknown): SyntaxNode[] {
+  if (!isNode(node)) return [];
+  if (FUNCTION_TYPES.has(node.type)) return [node];
+  if (node.type === "ArrayExpression") {
+    return ((node.elements as unknown[]) ?? []).flatMap(definitionHooks);
   }
+  if (node.type !== "ObjectExpression") return [];
+  return ((node.properties as unknown[]) ?? []).flatMap(property => {
+    if (!isNode(property)) return [];
+    if (property.type === "ObjectMethod") return [property];
+    return property.type === "ObjectProperty"
+      ? definitionHooks(property.value)
+      : [];
+  });
 }
 
 /**

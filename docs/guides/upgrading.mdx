@@ -120,8 +120,9 @@ from Nextly, it lists the call instead of rewriting it. Change those by hand:
 - `collections.<method>` called outside `.services`;
 - a `.services` call in a file that imports nothing from Nextly (`nextly`, a `nextly/...` subpath
   or an `@nextlyhq` package), or on anything the file doesn't tie to a plugin's own context, since
-  it may be another API's: the context is a `ctx` typed `PluginContext`, a hook's parameter inside
-  `definePlugin(...)`, or a name your code gives either;
+  it may be another API's: the context is a `ctx` typed `PluginContext`, the parameter of a hook
+  the `definePlugin(...)` definition holds (not of a callback inside that hook), or a name your
+  code gives either;
 - a call on what a function named `getNextly`, `getCachedNextly` or `requireNextly` returns when
   the file doesn't import it from `nextly` or `nextly/runtime`: a function of your own, another
   library's, or another object's (`client.getNextly()`), when its method is one only the Direct

@@ -572,6 +572,24 @@ describe("a plugin service call that relied on the trusted default", () => {
     ]) {
       expect(run(source).output, source).toBe(expected);
     }
+    // Only a hook the definition holds is handed the context: a callback
+    // inside a hook is handed whatever its own caller passes, so a call on
+    // its parameter is listed, never given trust.
+    const nested = `import { definePlugin } from "nextly";\nexport default definePlugin({ init(ctx) { clients.map(client => client.services.users.findById(id)); } });`;
+    const inner = run(nested);
+    expect(inner.output).toBe(nested);
+    expect(inner.rewritten).toEqual([]);
+    expect(inner.unrewritable.map(site => site.reason)).toEqual([
+      expect.stringContaining("plugin's context"),
+    ]);
+    // A hook held deeper in the definition, in an object or a list, is.
+    expect(
+      run(
+        `import { definePlugin } from "nextly";\nexport default definePlugin({ hooks: [{ run: ctx => ctx.services.users.findById(id) }] });`
+      ).output
+    ).toBe(
+      `import { definePlugin } from "nextly";\nexport default definePlugin({ hooks: [{ run: ctx => ctx.services.users.findById(id, { as: "system" }) }] });`
+    );
   });
 
   it("binds a name whatever order the file declares it in", () => {
