@@ -244,6 +244,14 @@ describe("every shape the earlier rewrite was found to misjudge", () => {
       `import { nextly as api } from "nextly";\nfunction read(api) { const local = api; return local.find({ where }); }`,
     ],
     [
+      "a private method's parameter named for the instance",
+      `${NEXTLY}class Reader { #read(nextly) { return nextly.find({ where }); } }`,
+    ],
+    [
+      "options with a comment before the first key",
+      `${NEXTLY}await nextly.find({ /* All published\n  posts */ where });`,
+    ],
+    [
       "a loop variable named for the instance",
       `${NEXTLY}for (const nextly of clients) { await nextly.find({ where }); }`,
     ],

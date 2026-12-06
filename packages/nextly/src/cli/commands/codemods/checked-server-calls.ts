@@ -336,6 +336,7 @@ const FUNCTION_TYPES: ReadonlySet<string> = new Set([
   "ArrowFunctionExpression",
   "ObjectMethod",
   "ClassMethod",
+  "ClassPrivateMethod",
 ]);
 
 /** The plain type name a parameter is declared with: `PluginContext` of `(ctx: PluginContext) => …`. */
