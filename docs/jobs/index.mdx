@@ -339,11 +339,7 @@ gone) is a 409 whose message says why.
 ### From the Direct API
 
 ```ts
-import { getNextly } from "nextly";
-
-import config from "../../nextly.config";
-
-const nextly = await getNextly({ config });
+import { nextly } from "nextly";
 
 // As a person: checked for manage-background-jobs, and recorded as theirs.
 await nextly.jobs.retry({
