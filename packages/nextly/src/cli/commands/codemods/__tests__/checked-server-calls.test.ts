@@ -827,6 +827,52 @@ describe("access the codemod cannot be sure of", () => {
     }
   });
 
+  it("follows a request's `nextly` taken out by destructuring, under any name", () => {
+    // The shared instance, as `req.nextly` is: rewritten, never passed over.
+    for (const [source, expected] of [
+      [
+        `const { nextly: api } = req;\nawait api.create({ collection: "a", data });`,
+        `const { nextly: api } = req;\nawait api.create({ overrideAccess: true, collection: "a", data });`,
+      ],
+      [
+        `const { nextly } = args.req;\nawait nextly.find({ collection: "a" });`,
+        `const { nextly } = args.req;\nawait nextly.find({ overrideAccess: true, collection: "a" });`,
+      ],
+      [
+        `const hook = async ({ req: { nextly: cms } }) => {\n  await cms.update({ collection: "a", id, data });\n};`,
+        `const hook = async ({ req: { nextly: cms } }) => {\n  await cms.update({ overrideAccess: true, collection: "a", id, data });\n};`,
+      ],
+      [
+        `async function afterChange({ request: { nextly } }) {\n  await nextly.count({ collection: "a" });\n}`,
+        `async function afterChange({ request: { nextly } }) {\n  await nextly.count({ overrideAccess: true, collection: "a" });\n}`,
+      ],
+    ]) {
+      const { output, unrewritable } = run(source);
+      expect(output, source).toBe(expected);
+      expect(unrewritable, source).toEqual([]);
+    }
+    // With a default, the name may hold the default, which is not Nextly's;
+    // off anything but a request, it is a `nextly` passed in. Each is listed.
+    for (const source of [
+      `const { nextly: api = fallback } = req;\nawait api.find({ collection: "a" });`,
+      `const { nextly: api } = deps;\nawait api.find({ collection: "a" });`,
+      `const { nextly: { users } } = deps;\nawait users.find({});`,
+    ]) {
+      const { output, rewritten, unrewritable } = run(source);
+      expect(output, source).toBe(source);
+      expect(rewritten, source).toEqual([]);
+      expect(
+        unrewritable.map(site => site.reason),
+        source
+      ).toEqual([expect.stringContaining("a `nextly` passed in")]);
+    }
+    // A namespace taken off a request's `nextly` is listed, as one taken off
+    // `req.nextly` is.
+    const namespace = `const { nextly: { users } } = req;\nawait users.find({});`;
+    expect(run(namespace).output).toBe(namespace);
+    expect(run(namespace).unrewritable).toHaveLength(1);
+  });
+
   it("lists, rather than misses, a handle it cannot follow", () => {
     for (const source of [
       `const api = await getCms();\nawait api.findSingle({ slug: "s" });`,

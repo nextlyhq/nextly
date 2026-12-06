@@ -890,6 +890,91 @@ function heldSource(value: unknown, bound: Bound): string | undefined {
 }
 
 /**
+ * The names a destructuring pattern gives a `nextly`: `shared`, a request's
+ * own (`const { nextly: api } = req`, a hook's `({ req: { nextly } })`), which
+ * is the shared instance; `held`, one off anything else, or a request's
+ * given a default, which may be another instance or the default itself;
+ * `namespaces`, those taken off a request's (`{ req: { nextly: { users } } }`).
+ * `fromRequest` says the pattern takes a request apart; a nested `req` or
+ * `request` property's pattern does too.
+ */
+function nextlyHandles(pattern: unknown, fromRequest: boolean): Handles {
+  const found = emptyHandles();
+  const object =
+    isNode(pattern) && pattern.type === "AssignmentPattern"
+      ? pattern.left
+      : pattern;
+  if (!isNode(object) || object.type !== "ObjectPattern") return found;
+  for (const property of (object.properties as unknown[]) ?? []) {
+    if (isNode(property) && property.type === "ObjectProperty") {
+      addHandles(found, propertyHandles(property, fromRequest));
+    }
+  }
+  return found;
+}
+
+/**
+ * One destructured property's `nextly` handles: its own value where it is
+ * `nextly`, else those of the pattern it holds, which takes a request apart
+ * where the property is `req` or `request`.
+ */
+function propertyHandles(property: SyntaxNode, fromRequest: boolean): Handles {
+  const key = propertyName(property);
+  const value = property.value;
+  if (key !== "nextly") {
+    return nextlyHandles(value, key === "req" || key === "request");
+  }
+  const found = emptyHandles();
+  if (!isNode(value)) return found;
+  if (value.type === "Identifier") {
+    (fromRequest ? found.shared : found.held).push(value.name as string);
+  } else if (value.type === "ObjectPattern" && fromRequest) {
+    found.namespaces.push(...bindingNames(value));
+  } else {
+    found.held.push(...bindingNames(value));
+  }
+  return found;
+}
+
+/** What `nextlyHandles` finds, by what each name holds. */
+interface Handles {
+  shared: string[];
+  held: string[];
+  namespaces: string[];
+}
+
+function emptyHandles(): Handles {
+  return { shared: [], held: [], namespaces: [] };
+}
+
+function addHandles(into: Handles, from: Handles): void {
+  into.shared.push(...from.shared);
+  into.held.push(...from.held);
+  into.namespaces.push(...from.namespaces);
+}
+
+/** The `nextly` handles a function's parameters take apart (`nextlyHandles`). */
+function paramHandles(node: SyntaxNode): Handles {
+  const found = emptyHandles();
+  if (!FUNCTION_TYPES.has(node.type) || !Array.isArray(node.params)) {
+    return found;
+  }
+  for (const param of node.params)
+    addHandles(found, nextlyHandles(param, false));
+  return found;
+}
+
+/**
+ * Records what `nextlyHandles` found: a request's `nextly` as the shared
+ * instance, and any other as a `nextly` passed in, whose calls are listed.
+ */
+function bindHandles(handles: Handles, bound: Bound): void {
+  for (const name of handles.shared) bound.nextly.add(name);
+  for (const name of handles.held) bound.passed.add(name);
+  for (const name of handles.namespaces) bound.namespaces.add(name);
+}
+
+/**
  * `const { … } = value`: names taken out of `.services` are plugin services;
  * out of anything else, something else (`elsewhere`), and those taken off the
  * Direct API are its namespaces.
@@ -902,10 +987,16 @@ function readDestructure(
   if (node.type !== "VariableDeclarator" || !isNode(node.id)) return;
   serviceBindings(node.id, node.init, bound);
   if (isContainer(node.init, bound.containers)) return;
+  // `const { nextly: api } = req`: a request's `nextly`, under a name of its
+  // own, is the shared instance, as `req.nextly` is.
+  const handles = nextlyHandles(node.id, onRequest(node.init));
+  bindHandles(handles, bound);
   // `const [a, b] = …` and `const { a } = …`; a plain name is read by
   // `readAssignment`.
   const names = node.id.type === "Identifier" ? [] : bindingNames(node.id);
-  for (const name of names) elsewhere.add(name);
+  for (const name of names) {
+    if (!handles.shared.includes(name)) elsewhere.add(name);
+  }
   // `const { users } = deps.nextly`: namespaces of a `nextly` passed in.
   if (passedNextly(unwrapped(node.init), bound)) {
     for (const name of names) bound.passed.add(name);
@@ -1071,7 +1162,13 @@ function readBindings(
   const declaredElsewhere = new Set<string>();
   walk(root, node => {
     readAssignment(node, bound, constructed, declaredElsewhere);
-    for (const name of declaredNames(node)) declaredElsewhere.add(name);
+    // A hook's `({ req: { nextly } })`: the request's `nextly` is the shared
+    // instance; every other name a parameter declares is something else.
+    const handles = paramHandles(node);
+    bindHandles(handles, bound);
+    for (const name of declaredNames(node)) {
+      if (!handles.shared.includes(name)) declaredElsewhere.add(name);
+    }
     readImport(node, bound, declaredElsewhere);
     readContexts(node, bound);
     // A parameter, or any other name, declared `Nextly`.

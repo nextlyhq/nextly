@@ -132,8 +132,9 @@ from Nextly, it lists the call instead of rewriting it. Change those by hand:
   name;
 - a `nextly` imported from a module other than the `nextly` package, such as a site's own
   `@/lib/nextly`, and a parameter or object property named `nextly`, also under a name your code
-  gives it (`const cms = deps.nextly`) or a namespace taken off it. A request's `nextly`
-  (`req.nextly`) is the shared instance, and is rewritten.
+  gives it (`const cms = deps.nextly`, `const { nextly: cms } = deps`) or a namespace taken off
+  it. A request's `nextly` (`req.nextly`, `const { nextly: api } = req`, a hook's
+  `({ req: { nextly } })`) is the shared instance, and is rewritten.
 
 It rewrites calls made on `nextly`, on `getNextly()`, `getCachedNextly()` and `requireNextly()`
 imported from `nextly` or `nextly/runtime` (under any name: `import { requireNextly as loadCms }`,
