@@ -15,6 +15,8 @@
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { QueryClient } from "@tanstack/react-query";
+
 import {
   act,
   createTestQueryClient,
@@ -37,6 +39,24 @@ vi.mock("@admin/lib/api/fetcher", () => ({
     fetcher(path, init, isProtected),
 }));
 vi.mock("@admin/hooks/useCan", () => ({ useCan: (s: string) => canFor(s) }));
+vi.mock("@admin/hooks/useCurrentUserPermissions", async importOriginal => {
+  const real =
+    await importOriginal<
+      typeof import("@admin/hooks/useCurrentUserPermissions")
+    >();
+  return {
+    ...real,
+    useCurrentUserPermissions: () => ({
+      capabilities: real.buildCapabilities(
+        ["read-content-releases", "manage-background-jobs"].filter(slug =>
+          canFor(slug)
+        ),
+        false,
+        undefined
+      ),
+    }),
+  };
+});
 vi.mock("@admin/components/ui", async importOriginal => ({
   ...(await importOriginal<object>()),
   toast,
@@ -264,5 +284,89 @@ describe("Run now", () => {
     expect(screen.getByRole("button", { name: "Run now" })).not.toHaveAttribute(
       "aria-disabled"
     );
+  });
+});
+
+describe("Run now's outcome and focus", () => {
+  it("is told from the answers read again after the pass, not from one kept for a screen no longer open", async () => {
+    let answer: unknown = late;
+    serverAnswers(() => answer);
+    // Kept after its screen closed: a document's answer still saying it is
+    // held up, which nothing on this screen reads again.
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: Infinity } },
+    });
+    queryClient.setQueryData(
+      [
+        "scheduled-work",
+        "read",
+        { scopeKind: "collection", scopeSlug: "posts", entryId: "e1" },
+      ],
+      {
+        access: "document",
+        document: {
+          scopeKind: "collection",
+          scopeSlug: "posts",
+          entryId: "e1",
+        },
+        delayed: true,
+      }
+    );
+    const user = userEvent.setup();
+    render(<ScheduledWorkNotice />, { queryClient });
+    const button = await screen.findByRole("button", { name: "Run now" });
+
+    answer = none;
+    await user.click(button);
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith("Scheduled work ran", {
+        id: expect.any(String),
+        description: "4 jobs ran. The warning is gone.",
+      })
+    );
+  });
+
+  it("leaves focus where the person moved it while the pass ran", async () => {
+    let answer: unknown = late;
+    let finishPass: (value: unknown) => void = () => {};
+    serverAnswers(
+      () => answer,
+      () =>
+        new Promise(resolve => {
+          finishPass = resolve;
+        })
+    );
+    const queryClient = createTestQueryClient();
+    const user = userEvent.setup();
+    render(
+      <main>
+        <h1>Background Jobs</h1>
+        <ScheduledWorkNotice />
+        <button type="button">Elsewhere</button>
+      </main>,
+      { queryClient }
+    );
+    await user.click(await screen.findByRole("button", { name: "Run now" }));
+    const elsewhere = screen.getByRole("button", { name: "Elsewhere" });
+    await user.click(elsewhere);
+
+    // A scheduler clears the warning while this pass is still on its way,
+    // so the button goes before its pass answers.
+    answer = none;
+    await act(() =>
+      queryClient.invalidateQueries({ queryKey: ["scheduled-work"] })
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("scheduled-work-notice")).toBeNull()
+    );
+    await act(async () => {
+      finishPass({
+        message: "Background job pass completed.",
+        item: { claimed: 1, done: 1, failed: 0, retried: 0, unrecorded: 0 },
+      });
+    });
+    await waitFor(() => expect(toast.success).toHaveBeenCalled());
+    await act(async () => {});
+    expect(elsewhere).toHaveFocus();
   });
 });

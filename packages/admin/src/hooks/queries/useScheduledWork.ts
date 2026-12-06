@@ -29,6 +29,7 @@ import {
 import { useState } from "react";
 
 import { useCan } from "@admin/hooks/useCan";
+import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
 import { fetcher } from "@admin/lib/api/fetcher";
 import type { MutationResponse } from "@admin/lib/api/response-types";
 import type { ReleaseDocumentRef } from "@admin/types/releases";
@@ -184,7 +185,10 @@ export function useScheduledWork(
   options: { siteWide?: boolean } = {}
 ): UseQueryResult<ScheduledWorkAnswer | null, Error> {
   const canFix = useCan("manage-background-jobs");
-  const canReadReleases = useCan("read-content-releases");
+  // The admin's one answer to "may read releases": creating or publishing
+  // one implies reading them, as the server decides it.
+  const canReadReleases =
+    useCurrentUserPermissions().capabilities.canViewReleases;
   const question = questionFor(canFix, canReadReleases, document);
   const asked =
     question !== undefined && (question !== null || options.siteWide !== false);
@@ -254,16 +258,29 @@ export function useRunScheduledWork(): UseMutationResult<
         { method: "POST" },
         true
       );
+      // The answers a screen shows now, read again after the pass. Only
+      // these say whether the warning is gone: an answer kept for a screen
+      // no longer open is not read again, and would tell of a state from
+      // before the pass. Those are marked stale, so they are read again
+      // when their screen opens.
+      const shown = queryClient
+        .getQueryCache()
+        .findAll({ queryKey: scheduledWorkKeys.all(), type: "active" });
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: scheduledWorkKeys.all() }),
+        queryClient.invalidateQueries({
+          queryKey: scheduledWorkKeys.all(),
+          refetchType: "none",
+        }),
+        queryClient.refetchQueries({
+          queryKey: scheduledWorkKeys.all(),
+          type: "active",
+        }),
         queryClient.invalidateQueries({ queryKey: jobKeys.all() }),
         queryClient.invalidateQueries({ queryKey: releaseKeys.all() }),
       ]);
-      const stillWarns = queryClient
-        .getQueriesData<ScheduledWorkAnswer | null>({
-          queryKey: scheduledWorkKeys.all(),
-        })
-        .some(([, answer]) => answerWarns(answer ?? null));
+      const stillWarns = shown.some(query =>
+        answerWarns(readScheduledWorkAnswer(query.state.data))
+      );
       return { result: response.item, stillWarns };
     },
   });

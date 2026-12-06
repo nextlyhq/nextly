@@ -9,13 +9,13 @@
  * and a second press, on it or on another Run now on the screen, sends
  * nothing. Its outcome is told in a toast, which is read out politely: the
  * warning holding the button goes away when the pass clears it, so the
- * button cannot be where the outcome is said. Focus then moves to the
- * page's heading rather than being lost with the button.
+ * button cannot be where the outcome is said. If the button has focus when
+ * it goes, focus moves to the page's heading rather than being lost with it.
  *
  * @module components/features/background-jobs/ScheduledWorkActions
  */
 
-import { useEffect, useId, useRef, type JSX } from "react";
+import { useId, useLayoutEffect, useRef, type JSX } from "react";
 
 import { SCHEDULED_WORK_DOCS } from "@admin/components/features/dashboard/system-health-model";
 import { ExternalLink, Play } from "@admin/components/icons";
@@ -53,23 +53,18 @@ export function ScheduledWorkActions({
   const sending = useRef(false);
   const toastId = useId();
   const busy = running || run.isPending;
-  // Whether this button had focus when its pass answered. The warning holding
-  // it goes once the pass clears it, and focus would go with it to nowhere,
-  // so it is handed to the page's heading as the button goes; never when
-  // focus has already moved on elsewhere.
-  const focusAfterRun = useRef(false);
-  useEffect(
-    () => () => {
-      const active = document.activeElement;
-      if (
-        focusAfterRun.current &&
-        (active === null || active === document.body)
-      ) {
-        focusPageHeading();
+  // Focus that would go with this button is handed to the page's heading:
+  // the warning holding it goes once scheduled work runs again, whether by
+  // this pass or another. Decided as it is removed, while it is still in the
+  // page: only when it has focus then, never when the person has moved on.
+  useLayoutEffect(() => {
+    const own = button.current;
+    return () => {
+      if (own !== null && document.activeElement === own) {
+        queueMicrotask(focusPageHeading);
       }
-    },
-    []
-  );
+    };
+  }, []);
 
   const runNow = async () => {
     if (busy || sending.current) return;
@@ -84,9 +79,6 @@ export function ScheduledWorkActions({
         id: toastId,
         description: words.description,
       });
-      const own = button.current;
-      if (own === null || !own.isConnected) focusPageHeading();
-      else if (document.activeElement === own) focusAfterRun.current = true;
     } catch (error) {
       toast.error("Scheduled work could not be run", {
         id: toastId,

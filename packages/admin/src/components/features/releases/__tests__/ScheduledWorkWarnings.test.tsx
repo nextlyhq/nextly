@@ -27,6 +27,7 @@ import {
 import {
   ScheduledWorkDocumentStrip,
   ScheduledWorkReleasesStrip,
+  ScheduledWorkScheduleNote,
 } from "../ScheduledWorkWarnings";
 
 const { fetcher, grants } = vi.hoisted(() => ({
@@ -41,6 +42,20 @@ vi.mock("@admin/lib/api/fetcher", () => ({
 vi.mock("@admin/hooks/useCan", () => ({
   useCan: (slug: string) => grants.held.has(slug),
 }));
+// The capabilities as the product derives them from the same grants, so a
+// role holding only `create-content-releases` reads releases as it does.
+vi.mock("@admin/hooks/useCurrentUserPermissions", async importOriginal => {
+  const real =
+    await importOriginal<
+      typeof import("@admin/hooks/useCurrentUserPermissions")
+    >();
+  return {
+    ...real,
+    useCurrentUserPermissions: () => ({
+      capabilities: real.buildCapabilities([...grants.held], false, undefined),
+    }),
+  };
+});
 
 const NOW = new Date("2026-12-07T11:40:00.000Z");
 const DOC = {
@@ -297,5 +312,39 @@ describe("on a release's own page", () => {
     await settle();
     expect(asked()).toEqual([]);
     expect(releaseStrip()).toBeNull();
+  });
+});
+
+describe("a role that may create releases but holds no read grant", () => {
+  it("reads releases, as the server lets it, so Releases, a release's page and both schedule dialogs warn it", async () => {
+    // Creating or publishing a release implies reading releases, on the
+    // server and in the admin's capabilities; the read grant itself is absent.
+    grants.held = new Set(["create-content-releases"]);
+    answering(() => ({ access: "releases", level: "late" }));
+    render(
+      <>
+        <ScheduledWorkReleasesStrip />
+        <ScheduledWorkReleasesStrip release={{ state: "scheduled" }} />
+        {/* The one line both schedule dialogs draw. */}
+        <ScheduledWorkScheduleNote />
+      </>
+    );
+
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId("scheduled-work-releases-strip")
+      ).not.toBeNull()
+    );
+    for (const id of [
+      "scheduled-work-releases-strip",
+      "scheduled-work-release-strip",
+      "scheduled-work-schedule-note",
+    ]) {
+      expect(screen.getByTestId(id)).toHaveTextContent(
+        "Ask an administrator to fix it."
+      );
+    }
+    // Asked about the whole site, as a release reader asks.
+    expect(new Set(asked())).toEqual(new Set(["/scheduled-work"]));
   });
 });
