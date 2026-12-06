@@ -22,6 +22,19 @@
 /** The reserved key carrying the language filter. */
 export const TRANSLATED_KEY = "_translated";
 
+/**
+ * The reserved key carrying the translation queue's filter: per-field missing work and
+ * out-of-date fields, which the public `_translated` states cannot ask (they answer for a
+ * LANGUAGE, the queue for its FIELDS).
+ *
+ * Shape: `{ _translationQueue: { locale, work } }`, work ∈ missing | outOfDate | all. Built
+ * top level like `_translated`, for the same reason — it is a condition on the companion
+ * table, and the extractors below would drop or refuse a key they do not recognize.
+ *
+ * @experimental The translation queue is still landing.
+ */
+export const TRANSLATION_QUEUE_KEY = "_translationQueue";
+
 /** The reserved key keeping entries with unpublished changes. @experimental */
 export const PENDING_CHANGE_KEY = "_pendingChange";
 
@@ -65,6 +78,7 @@ export const WAITING_FOR_ME_KEY = "_waitingForMe";
  */
 export const RESERVED_TOP_LEVEL_KEYS = [
   TRANSLATED_KEY,
+  TRANSLATION_QUEUE_KEY,
   PENDING_CHANGE_KEY,
   IN_RELEASE_KEY,
   STRANDED_STAGE_KEY,

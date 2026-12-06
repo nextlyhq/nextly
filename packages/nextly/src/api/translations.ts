@@ -69,8 +69,8 @@ import {
 import { respondList } from "./response-shapes";
 import { withErrorHandler } from "./with-error-handler";
 
-const DEFAULT_LIMIT = 50;
-const MAX_LIMIT = 200;
+export const DEFAULT_LIMIT = 50;
+export const MAX_LIMIT = 200;
 
 /** The page asked for, at most the deepest one the worklist serves (`worklistMaxPage`). */
 function parsePage(raw: string | null, limit: number): number {
@@ -100,7 +100,7 @@ function parseState(raw: string | null): TranslationFilterState {
   return match;
 }
 
-function parseLimit(raw: string | null): number {
+export function parseLimit(raw: string | null): number {
   if (raw === null || raw === "") return DEFAULT_LIMIT;
   const n = Number(raw);
   if (!Number.isFinite(n)) return DEFAULT_LIMIT;
@@ -124,7 +124,7 @@ function parseLimit(raw: string | null): number {
  * back, and both are needed: this keeps unreadable collections out of the cap,
  * that keeps another author's titles out of the answer.
  */
-async function readableCollections(
+export async function readableCollections(
   caller: ReadCaller,
   slugs: readonly string[]
 ): Promise<Set<string>> {
@@ -179,7 +179,7 @@ function configuredLocalization(): SanitizedLocalizationConfig | undefined {
  * which is both alarming and completely wrong, and nothing in the response
  * would hint that the language was the problem.
  */
-function assertConfiguredLocale(locale: string): string {
+export function assertConfiguredLocale(locale: string): string {
   const localization = configuredLocalization();
   if (localization === undefined) {
     throw NextlyError.validation({
@@ -235,11 +235,13 @@ function assertConfiguredLocale(locale: string): string {
  * fields are already on the registry record, so this narrows the candidate set
  * before any authorization or query work is done.
  */
-async function localizedCollections(): Promise<
+export async function localizedCollections(): Promise<
   (LocalizedCollectionRef & {
     useAsTitle: string | undefined;
     hasStatus: boolean;
     tableName: string;
+    /** The collection's declared fields, as its labels and its companion are built from. */
+    fields: readonly unknown[];
   })[]
 > {
   const registry = container.get<CollectionRegistryService>(
@@ -256,6 +258,7 @@ async function localizedCollections(): Promise<
       // The physical main table, carried so the staleness probe can name the companion without
       // loading a schema. Required on the record, so there is nothing to fall back to.
       tableName: c.tableName,
+      fields: c.fields ?? [],
     }));
 }
 
@@ -286,7 +289,7 @@ const STALENESS_PROBE_CONCURRENCY = 3;
  * one bad catalogue read; letting it read as `false` would tell the operator to migrate a table
  * that is already migrated.
  */
-async function resolveStalenessCapability<
+export async function resolveStalenessCapability<
   T extends LocalizedCollectionRef & { tableName: string },
 >(
   collections: readonly T[],

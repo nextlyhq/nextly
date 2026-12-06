@@ -279,12 +279,18 @@ export function documentLanguageKey(entryId: string, locale: string): string {
  * Each document's fields' provenance, by language, for `entryIds` of one collection or Single:
  * one read of the live rows, each field's answer from {@link sourceValueComparedSql}, and each
  * text's beside its own field's.
+ *
+ * `partState` reads the other half of the table instead: a held draft's records, which say what
+ * drafted text stands in a language the live rows know nothing of. The translation queue asks
+ * for that half, to leave a field drafted text stands in out of its missing work, and to judge
+ * the draft by its own answer rather than by the live value that still shows.
  */
 export async function fieldProvenanceOf(
   db: ProvenanceSelectDb,
   dialect: SupportedDialect,
   scope: ProvenanceScope,
-  entryIds: readonly string[]
+  entryIds: readonly string[],
+  partState: "live" | "draft" = "live"
 ): Promise<Map<string, Record<string, FieldProvenance>>> {
   const out = new Map<string, Record<string, FieldProvenance>>();
   if (entryIds.length === 0) return out;
@@ -310,7 +316,7 @@ export async function fieldProvenanceOf(
         eq(table.scopeKind as never, scope.scopeKind),
         eq(table.scopeSlug as never, scope.scopeSlug),
         inArray(table.entryId as never, [...entryIds]),
-        eq(table.partState as never, "live")
+        eq(table.partState as never, partState)
       )
     );
   const textRows: Record<string, unknown>[] = [];
