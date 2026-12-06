@@ -39,6 +39,7 @@ import { createScratchDatabase } from "../../../__tests__/helpers/fresh-database
 import { readDialectUrl } from "../../../database/__tests__/integration/helpers/test-db";
 import { createAdapter } from "../../../database/factory";
 import { getDialectTables } from "../../../database/index";
+import { SchemaRegistry } from "../../../database/schema-registry";
 import {
   createTestNextly,
   getConfiguredTestDialects,
@@ -160,7 +161,9 @@ async function withSiteUser(
       url: siteUrl.toString(),
     } as Parameters<typeof createAdapter>[0])) as DrizzleAdapter;
     // The tables by name, as a booted site's adapter has them.
-    site.setTableResolver(owner.getService("schemaRegistry") as never);
+    const registry = new SchemaRegistry(dialect);
+    registry.registerStaticSchemas(getDialectTables(dialect));
+    site.setTableResolver(registry);
     siteSql = await connect(dialect, siteUrl.toString());
     await body({
       dialect,

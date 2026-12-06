@@ -321,8 +321,12 @@ describe.each(getConfiguredTestDialects())(
             let first = true;
             return {
               meta: {
-                getEntry: async (key, executor) => {
-                  const entry = await meta.getEntry(key, executor);
+                getEntry: async <T>(
+                  key: string,
+                  executor?: unknown,
+                  options?: { lock?: boolean }
+                ) => {
+                  const entry = await meta.getEntry<T>(key, executor, options);
                   if (first) {
                     first = false;
                     arrived += 1;
