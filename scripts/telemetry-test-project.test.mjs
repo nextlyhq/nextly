@@ -16,7 +16,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { afterAll, describe, expect, it } from "vitest";
 
@@ -206,7 +206,8 @@ async function freePort() {
 /** What the first child a launcher starts would receive, run under the recorder. */
 function firstChild(nodeArgs, name) {
   const record = path.join(scratch, `${name}.json`);
-  const run = spawnSync(process.execPath, ["--import", RECORDER, ...nodeArgs], {
+  // A file URL, not a path: on Windows Node reads `C:\...` as a URL scheme.
+  const run = spawnSync(process.execPath, ["--import", pathToFileURL(RECORDER).href, ...nodeArgs], {
     cwd: ROOT,
     encoding: "utf8",
     timeout: 60_000,
@@ -238,7 +239,7 @@ const RUNS = {
   },
   "scripts/visual-check/server.mjs": async () => {
     const port = await freePort();
-    const start = `import(${JSON.stringify(path.join(ROOT, "scripts/visual-check/server.mjs"))}).then(m => m.startProductionServer({ port: ${port}, keep: false, log() {} }))`;
+    const start = `import(${JSON.stringify(pathToFileURL(path.join(ROOT, "scripts/visual-check/server.mjs")).href)}).then(m => m.startProductionServer({ port: ${port}, keep: false, log() {} }))`;
     return firstChild(["--input-type=module", "-e", start], "visual-check-server");
   },
   "scripts/check-scaffold-cli-scripts.mjs": async () => {
