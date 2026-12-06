@@ -543,6 +543,24 @@ export async function keepCurrent(
     }
     await readableSource(document, caller, input, sourceLocale);
   }
+  // The source is named as the person read it: a text their read of the
+  // source withheld says nothing to them, so its record is not moved. Read
+  // before the transaction opens: a read here would run on another connection
+  // while the transaction holds the row.
+  const shape = store.companion.localizedFields.find(
+    ref => ref.name === input.field
+  )?.sharedStructure;
+  const shown = shownTextPaths(input.field, value, shape);
+  const sourceRead =
+    sourceLocale === undefined
+      ? null
+      : await readDocumentIn(document, caller, sourceLocale);
+  const sourceShown = new Map(
+    [...shownTextValues(input.field, sourceRead?.[input.field], shape)].map(
+      ([path, text]) => [path, valueFingerprint(text)]
+    )
+  );
+
   await adapter.transaction(async tx => {
     // Held as a save holds it, so the records cannot move between their read and their write.
     await tx.lockRow(store.mainTable, store.document.entryId);
@@ -573,21 +591,6 @@ export async function keepCurrent(
       },
       sources,
       now
-    );
-    // The source is named as the person read it: a text their read of the
-    // source withheld says nothing to them, so its record is not moved.
-    const shape = store.companion.localizedFields.find(
-      ref => ref.name === input.field
-    )?.sharedStructure;
-    const shown = shownTextPaths(input.field, value, shape);
-    const sourceRead =
-      sourceLocale === undefined
-        ? null
-        : await readDocumentIn(document, caller, sourceLocale);
-    const sourceShown = new Map(
-      [...shownTextValues(input.field, sourceRead?.[input.field], shape)].map(
-        ([path, text]) => [path, valueFingerprint(text)]
-      )
     );
     await reviewTexts(
       tx,

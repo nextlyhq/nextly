@@ -32,10 +32,15 @@ import { SettingsLayout } from "@admin/components/features/settings/SettingsLayo
 import { PageContainer } from "@admin/components/layout/page-container";
 import { PageErrorFallback } from "@admin/components/shared/error-fallbacks";
 import { QueryErrorBoundary } from "@admin/components/shared/query-error-boundary";
+import { Link } from "@admin/components/ui/link";
+import { ROUTES } from "@admin/constants/routes";
 import { JOBS_POLL_INTERVAL_MS, useJobs } from "@admin/hooks/queries/useJobs";
 import { useCan } from "@admin/hooks/useCan";
+import { useSearchParams } from "@admin/hooks/useSearchParams";
+import { getSearchParam, type SearchParams } from "@admin/lib/search-params";
 import {
   DEFAULT_JOB_RETENTION_DAYS,
+  JOB_DISPLAY_STATUSES,
   storedStatesFor,
   type JobDisplayStatus,
   type JobWindowSize,
@@ -50,6 +55,11 @@ const BACKGROUND_JOBS_PAGE = {
 } as const;
 
 const DEFAULT_WINDOW: JobWindowSize = 50;
+
+/** One kind of job as a query names it, or every kind when none is named. */
+function kindScope(slug: string | undefined): { slug?: string } {
+  return slug === undefined ? {} : { slug };
+}
 
 /**
  * What the table asks the server for.
@@ -66,16 +76,131 @@ const DEFAULT_WINDOW: JobWindowSize = 50;
  */
 export function jobsQueryFor(
   windowSize: JobWindowSize,
-  status: JobDisplayStatus | undefined
+  status: JobDisplayStatus | undefined,
+  slug?: string
 ): ListJobsParams {
-  if (status === undefined) return { limit: windowSize };
-  return { limit: windowSize, states: storedStatesFor(status) };
+  // One kind's jobs are asked of the server too, for the same reason: the
+  // window a busier kind filled would hide this kind's rows.
+  const kind = kindScope(slug);
+  if (status === undefined) return { limit: windowSize, ...kind };
+  return { limit: windowSize, states: storedStatesFor(status), ...kind };
+}
+
+/**
+ * The filter a link to this screen asks for: `?slug=` names one kind of job,
+ * and `?status=` one display status. A failed job's alert links here with
+ * both. A blank slug, or a status the screen does not show, asks for nothing
+ * rather than an empty table.
+ */
+export function jobsFilterFromUrl(params: SearchParams): {
+  slug?: string;
+  status?: JobDisplayStatus;
+} {
+  const slug = getSearchParam(params, "slug")?.trim() ?? "";
+  const status = getSearchParam(params, "status");
+  const shown = JOB_DISPLAY_STATUSES.find(known => known === status);
+  return {
+    ...(slug === "" ? {} : { slug }),
+    ...(shown === undefined ? {} : { status: shown }),
+  };
+}
+
+/**
+ * The status filter: the one the URL asks for, taken again whenever the URL
+ * asks for another filter, and the select's choice in between. Taken from the
+ * URL only when the screen first draws, a link followed while the screen is
+ * already open would narrow it to its kind but not its status.
+ *
+ * "Another filter" is the kind and the status together: two alerts' links can
+ * name the same status for different kinds, and following the second must
+ * reapply its status even if the select was changed by hand meanwhile.
+ */
+function useStatusFollowingUrl(fromUrl: {
+  slug?: string;
+  status?: JobDisplayStatus;
+}): [JobDisplayStatus | undefined, (status?: JobDisplayStatus) => void] {
+  const [status, setStatus] = useState(fromUrl.status);
+  // A string key, compared by value: the parsed filter is a new object on
+  // every draw.
+  const linked = JSON.stringify([fromUrl.slug ?? null, fromUrl.status ?? null]);
+  const [asked, setAsked] = useState(linked);
+  if (linked !== asked) {
+    // Adjusted while drawing rather than in an effect, so the screen never
+    // draws, or asks the server, with the status the URL just replaced.
+    setAsked(linked);
+    setStatus(fromUrl.status);
+  }
+  return [status, setStatus];
+}
+
+/**
+ * The line saying the screen shows one kind of job, with the way back to
+ * every kind. Nothing when no kind is named.
+ */
+function JobsKindNote({
+  slug,
+}: {
+  slug: string | undefined;
+}): React.JSX.Element | null {
+  if (slug === undefined) return null;
+  return (
+    <p className="text-sm text-muted-foreground" role="status">
+      Showing only <span className="font-medium text-foreground">{slug}</span>{" "}
+      jobs.{" "}
+      <Link
+        href={ROUTES.SETTINGS_BACKGROUND_JOBS}
+        className="font-medium underline underline-offset-4"
+      >
+        Show every kind
+      </Link>
+    </p>
+  );
+}
+
+/**
+ * What the window holds, said under the table: how many jobs it shows, that
+ * more exist when the server says so, and that finished jobs are pruned, so
+ * an absence is not read as a job that never ran.
+ */
+function JobsWindowNote({
+  status,
+  loaded,
+  shown,
+  hasMore,
+}: {
+  status: JobDisplayStatus | undefined;
+  loaded: number;
+  shown: number;
+  hasMore: boolean;
+}): React.JSX.Element {
+  return (
+    <p className="text-xs text-muted-foreground">
+      {status === undefined
+        ? `Showing ${loaded} of the most recently active jobs.`
+        : `Showing ${shown} of ${loaded} loaded jobs.`}{" "}
+      {hasMore && (
+        <>
+          More exist than this window holds — raise &ldquo;Show&rdquo; to load
+          them.{" "}
+        </>
+      )}
+      Finished jobs are pruned — after {DEFAULT_JOB_RETENTION_DAYS} days unless
+      this installation configured otherwise — so a job missing from this list
+      may have run and been cleaned up rather than never having run. Refreshes
+      every {Math.round(JOBS_POLL_INTERVAL_MS / 1000)} seconds while this tab is
+      open.
+    </p>
+  );
 }
 
 export const BackgroundJobsContent: React.FC = () => {
   const canRead = useCan("manage-background-jobs");
+  const fromUrl = jobsFilterFromUrl(useSearchParams());
+  // The kind is the URL's alone, so the way back to every kind is a link. The
+  // status follows the URL when it changes and is the select's otherwise.
+  const slug = fromUrl.slug;
   const [windowSize, setWindowSize] = useState<JobWindowSize>(DEFAULT_WINDOW);
-  const [status, setStatus] = useState<JobDisplayStatus | undefined>();
+  const [status, setStatus] = useStatusFollowingUrl(fromUrl);
 
   /*
    * The status filter is sent to the SERVER, not only applied to what came
@@ -89,7 +214,7 @@ export const BackgroundJobsContent: React.FC = () => {
    * below separates the ones sharing a state.
    */
   const { data, isLoading, isError, error, isPlaceholderData } = useJobs(
-    jobsQueryFor(windowSize, status),
+    jobsQueryFor(windowSize, status, slug),
     { enabled: canRead }
   );
 
@@ -127,7 +252,12 @@ export const BackgroundJobsContent: React.FC = () => {
     return <TableSkeleton columns={6} rowCount={8} />;
   }
 
-  const items = data?.items ?? [];
+  // While a new kind's request is in flight the query keeps the previous
+  // rows as placeholder data, which may be another kind's: they are never
+  // shown under the kind the screen says it shows.
+  const items = (data?.items ?? []).filter(
+    job => slug === undefined || job.slug === slug
+  );
   // The remaining refinement, and it is a property of the vocabulary rather
   // than a shortcut: `waiting` and `retrying` are the SAME stored state, and a
   // live lease makes any state display as `running`, so the column cannot
@@ -139,7 +269,13 @@ export const BackgroundJobsContent: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <JobFailureSummary linkToMonitor={false} limit={windowSize} />
+      <JobFailureSummary
+        linkToMonitor={false}
+        limit={windowSize}
+        {...kindScope(slug)}
+      />
+
+      <JobsKindNote slug={slug} />
 
       <JobsTable
         rows={visible}
@@ -151,22 +287,12 @@ export const BackgroundJobsContent: React.FC = () => {
         onWindowSizeChange={setWindowSize}
       />
 
-      <p className="text-xs text-muted-foreground">
-        {status === undefined
-          ? `Showing ${items.length} of the most recently active jobs.`
-          : `Showing ${visible.length} of ${items.length} loaded jobs.`}{" "}
-        {data?.meta.hasNext === true && (
-          <>
-            More exist than this window holds — raise &ldquo;Show&rdquo; to load
-            them.{" "}
-          </>
-        )}
-        Finished jobs are pruned — after {DEFAULT_JOB_RETENTION_DAYS} days
-        unless this installation configured otherwise — so a job missing from
-        this list may have run and been cleaned up rather than never having run.
-        Refreshes every {Math.round(JOBS_POLL_INTERVAL_MS / 1000)} seconds while
-        this tab is open.
-      </p>
+      <JobsWindowNote
+        status={status}
+        loaded={items.length}
+        shown={visible.length}
+        hasMore={data?.meta.hasNext === true}
+      />
     </div>
   );
 };

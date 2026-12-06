@@ -42,7 +42,94 @@ export const WEBHOOK_EVENT_TYPES = [
   "form.submission.created",
   // Workflows: a part's review stage or approval changed, about its entry or Single.
   "workflow.stage_changed",
+  // Releases: a release was scheduled (or rescheduled), published, stopped or
+  // cancelled. Experimental, as their payload (`ReleaseWebhookEventData`) is.
+  "release.scheduled",
+  "release.published",
+  "release.stopped",
+  "release.cancelled",
 ] as const;
+
+/**
+ * A release event type: one per change of a release an outside tool acts on,
+ * scheduled (again, for a reschedule), published, stopped or cancelled. Each
+ * carries {@link ReleaseWebhookEventData}. Read off the one list above, so a
+ * type cannot be a release event without being in it.
+ *
+ * @experimental
+ */
+export type ReleaseWebhookEventType = Extract<
+  WebhookEventType,
+  `release.${string}`
+>;
+
+/**
+ * One document a release holds, as a release event names it: where it lives,
+ * its id, and what the release does to it. Identifiers only, never the
+ * document's content.
+ *
+ * @experimental
+ */
+export interface ReleaseWebhookDocument {
+  /** `collection` for an entry of a collection, `single` for a Single. */
+  kind: "collection" | "single";
+  /** The collection's or Single's slug. */
+  slug: string;
+  id: string;
+  /** The language the release changes, or null for the whole document. */
+  locale: string | null;
+  action: "publish" | "unpublish";
+}
+
+/**
+ * Who a release event names: the person or API key who scheduled or cancelled
+ * the release, or asked for Publish now; the release itself for a run at its
+ * scheduled time; or the system, which stops a release.
+ *
+ * @experimental
+ */
+export type ReleaseWebhookActor =
+  | { kind: "person"; id: string }
+  | { kind: "apiKey"; id: string }
+  | { kind: "release"; id: string }
+  | { kind: "system" };
+
+/**
+ * Why a release stopped: a stable code to route on, and the same in plain
+ * words.
+ *
+ * @experimental
+ */
+export interface ReleaseWebhookStopReason {
+  code: "document-problem" | "not-approved" | "shares-documents";
+  message: string;
+}
+
+/**
+ * The `data` of a release event. Identifiers and the release's own fields
+ * only: never a document's content.
+ *
+ * @experimental
+ */
+export interface ReleaseWebhookEventData {
+  id: string;
+  /** The release's name when the change happened. */
+  name: string;
+  /** `single` for a document scheduled on its own, else `release`. */
+  kind: "release" | "single";
+  /** The release's state after the change (a stopped release is `blocked`). */
+  state: string;
+  /** When the release is scheduled for, ISO-8601, or null when it never was. */
+  scheduledAt: string | null;
+  /** When the change happened, ISO-8601. */
+  occurredAt: string;
+  documents: ReleaseWebhookDocument[];
+  actor: ReleaseWebhookActor;
+  /** `release.stopped` only. */
+  reason?: ReleaseWebhookStopReason;
+  /** `release.scheduled` for a reschedule only: the time it had before. */
+  previousScheduledAt?: string;
+}
 
 /**
  * What a stored static header's value is replaced with when an endpoint is
@@ -133,6 +220,25 @@ export type WebhookResource =
        */
       slug?: string;
       id?: string;
+      locale?: string;
+    }
+  | {
+      /**
+       * A release's own event (`release.*`), by the release's id. Kept out
+       * of `WEBHOOK_RESOURCE_KINDS`, as a plugin's kind is, so a collection's
+       * curated `emit` can never claim it. Never a
+       * `collection` or `slug`: the documents it holds are in the event's
+       * data, and a collection-scoped endpoint is matched against those
+       * (`matchesFilter`). A release names each document's language in its
+       * data and sets no `locale`; it stays optional, as on every other kind,
+       * so code that adds a language to any resource still types.
+       *
+       * @experimental
+       */
+      kind: "release";
+      id: string;
+      collection?: never;
+      slug?: never;
       locale?: string;
     }
   | {

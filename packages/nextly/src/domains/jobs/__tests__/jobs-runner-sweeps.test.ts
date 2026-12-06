@@ -23,13 +23,16 @@ function registryWith(...defs: ReturnType<typeof defineJob>[]): JobRegistry {
   return registry;
 }
 
-/** An adapter that records enqueues and claims nothing. */
+/**
+ * An adapter that records enqueues and claims nothing. Only rows of the jobs
+ * table are enqueues: a pass also records when it started, in `nextly_meta`.
+ */
 function adapterSpy() {
   const inserted: Array<Record<string, unknown>> = [];
   return {
     inserted,
-    insert: async (_table: string, row: Record<string, unknown>) => {
-      inserted.push(row);
+    insert: async (table: string, row: Record<string, unknown>) => {
+      if (table === "nextly_jobs") inserted.push(row);
       return row;
     },
     select: async () => [],
