@@ -28,7 +28,7 @@
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { z } from "zod";
 
-import { callerIsSuperAdmin } from "../auth/entity-read-access";
+import { callerIsSuperAdminOrRefuse } from "../auth/entity-read-access";
 import type { AuthContext } from "../auth/middleware";
 import { authorizeCallerForAny, isErrorResponse } from "../auth/middleware";
 import { container } from "../di/container";
@@ -112,9 +112,12 @@ function documentOf(
 /**
  * Whether the caller can fix scheduled work: a super-admin, or a holder of
  * the permission Run now asks for, by the same decision the jobs routes make.
+ * Roles that cannot be read end the request rather than answering "no": a
+ * super-admin would otherwise be handed a narrower answer, read as all they
+ * may see.
  */
 async function mayFix(auth: AuthContext, caller: ReadCaller): Promise<boolean> {
-  if (await callerIsSuperAdmin(readAccessCaller(caller))) return true;
+  if (await callerIsSuperAdminOrRefuse(readAccessCaller(caller))) return true;
   const verdict = await authorizeCallerForAny(auth, [
     { action: "manage", resource: "background-jobs" },
   ]);
