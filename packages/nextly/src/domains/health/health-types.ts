@@ -10,6 +10,9 @@
  */
 import type { ConnectionInspection } from "@nextlyhq/adapter-drizzle/types";
 
+// A type alone, erased from what runs: the rule's module is never loaded here.
+import type { ScheduledWorkLevel } from "./scheduled-work-state";
+
 /** The database line, as the card, Details and the report read it. */
 export interface DatabaseHealth {
   dialect: "postgresql" | "mysql" | "sqlite";
@@ -39,6 +42,19 @@ export interface JobsHealth {
   running: number;
   /** Failed for good within the last 24 hours. */
   failed: number;
+}
+
+/**
+ * Whether scheduled work is running, as the admin is handed it: the rule's
+ * answer (`scheduled-work-state`) in plain JSON.
+ */
+export interface ScheduledWorkHealth {
+  /** Nothing to report, late (a warning) or not running (critical). */
+  level: ScheduledWorkLevel;
+  /** When the last jobs pass started, as ISO text, or `null` for "never". */
+  lastPassStartedAt: string | null;
+  /** How many releases and single-document schedules are overdue: missed. */
+  missedReleases: number;
 }
 
 /**

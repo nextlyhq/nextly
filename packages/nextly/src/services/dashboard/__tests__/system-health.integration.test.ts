@@ -2,6 +2,9 @@
  * System health against a real database: each problem it reports, on the card
  * and as a Needs your attention item, for a super-admin; and nothing at all
  * for an editor, who is neither offered the card nor shown the items.
+ * Scheduled work at each level, on the card and as an item at its own level,
+ * read once for a batch that answers both cards, quiet under `next dev`, and
+ * gone on the next read once a pass has run what was due.
  *
  * What only a database can settle: that the ledger's own rows are read as the
  * schema domain writes them (a migration's apply or rollback that failed or
@@ -30,7 +33,12 @@ import { recordRollbackFailed } from "../../../cli/commands/plugin-module-rollba
 import { defineCollection, text } from "../../../config";
 import { SCHEMA_CHANGE_STALE_MS } from "../../../domains/schema/events/schema-problems";
 import { forgetLatestVersion } from "../../../domains/health/latest-version";
+import { JobRegistry, defineJob } from "../../../domains/jobs/job-registry";
 import { JobsRepository } from "../../../domains/jobs/jobs-repository";
+import { runJobsPass } from "../../../domains/jobs/jobs-runner";
+import { SCHEDULED_WORK_DOCS } from "../../../domains/health/scheduled-work-health";
+import { scheduleAsItStands } from "../../../domains/releases/__tests__/helpers/release-writes";
+import { ReleasesRepository } from "../../../domains/releases/releases-repository";
 import { SchemaEventsRepository } from "../../../domains/schema/events/schema-events-repository";
 import { runDigest } from "../../../domains/widgets/attention/digest";
 import { createBatchScope } from "../../../domains/widgets/batch-scope";
@@ -108,29 +116,38 @@ function servicesFor(caller: ReadCaller) {
   };
 }
 
-/** System health's answer for `caller`, as a batch answers the card. */
-function healthFor(caller: ReadCaller) {
+/**
+ * System health's answer for `caller`, as a batch answers the card; in the
+ * batch whose core cards share `scope` when one is given.
+ */
+function healthFor(
+  caller: ReadCaller,
+  scope = createBatchScope().forOwner("core")
+) {
   const { signal, now, services } = servicesFor(caller);
   return systemHealthWidget.load({
     settings: {},
     user: caller.user,
     signal,
     now,
-    scope: createBatchScope().forOwner("core"),
+    scope,
     size: { w: 4, h: 3, tier: "medium" },
     services,
   });
 }
 
 /** The Needs your attention card's system items for `caller`, by id. */
-async function systemItemsFor(caller: ReadCaller) {
+async function systemItemsFor(
+  caller: ReadCaller,
+  scope = createBatchScope().forOwner("core")
+) {
   const { signal, now, services } = servicesFor(caller);
   const answer = await needsAttentionWidget.load({
     settings: {},
     user: caller.user,
     signal,
     now,
-    scope: createBatchScope().forOwner("core"),
+    scope,
     size: { w: 8, h: 3, tier: "medium" },
     services,
   });
@@ -226,6 +243,11 @@ describe.each(getConfiguredTestDialects())(
         storage: { status: "ok", type: expect.any(String) },
         email: { provider: null },
         jobs: { queued: 0, running: 0, failed: 0 },
+        scheduledWork: {
+          level: "none",
+          lastPassStartedAt: null,
+          missedReleases: 0,
+        },
         runtime: expect.objectContaining({ node: process.versions.node }),
         plugins: [],
       });
@@ -620,6 +642,145 @@ describe.each(getConfiguredTestDialects())(
         type: expect.any(String),
       });
       expect(await systemItemsFor(admin)).toEqual([]);
+    });
+    describe("scheduled work", () => {
+      const minutes = (n: number): number => n * 60_000;
+      const TASK = "shi:scheduled-work";
+
+      /** A registry with one job that does nothing, as a real one would succeed. */
+      function registry(): JobRegistry {
+        const jobs = new JobRegistry();
+        jobs.register(defineJob({ slug: TASK, handler: async () => {} }));
+        return jobs;
+      }
+
+      /** A job queued 20 minutes ago, with no runner: due for more than 15. */
+      function lateJob(t: TestNextly) {
+        return new JobsRepository(t.adapter).enqueue({
+          slug: TASK,
+          input: {},
+          runAt: null,
+          runAsUserId: null,
+          dedupeKey: null,
+          now: new Date(Date.now() - minutes(20)),
+        });
+      }
+
+      /** An empty release that was due half an hour ago: missed. */
+      async function missedRelease(t: TestNextly) {
+        const repo = new ReleasesRepository(t.adapter);
+        const release = await repo.createRelease({
+          title: "Launch",
+          kind: "release",
+        });
+        expect(
+          await scheduleAsItStands(
+            repo,
+            release.id,
+            new Date(Date.now() - minutes(30)),
+            "UTC"
+          )
+        ).toBe(true);
+      }
+
+      const lateItem = {
+        id: "core/system-scheduled-work-late",
+        label: "Scheduled work is late",
+        count: 1,
+        severity: "warning",
+        help: SCHEDULED_WORK_DOCS,
+        single: true,
+      };
+      const notRunningItem = {
+        id: "core/system-scheduled-work-not-running",
+        label: "Scheduled work isn't running: a scheduled release was missed",
+        count: 1,
+        severity: "critical",
+        help: SCHEDULED_WORK_DOCS,
+        single: true,
+      };
+
+      it("reports late work at warning level, with no pass ever, to a super-admin alone", async () => {
+        const { t, admin, editor } = await boot();
+        await lateJob(t);
+        expect((await healthFor(admin)).scheduledWork).toEqual({
+          level: "late",
+          lastPassStartedAt: null,
+          missedReleases: 0,
+        });
+        expect(await systemItemsFor(admin)).toEqual([
+          expect.objectContaining(lateItem),
+        ]);
+        await editorSeesNothing(editor);
+      });
+
+      it("reports a missed release at critical level, naming how many, with an empty jobs queue", async () => {
+        const { t, admin, editor } = await boot();
+        await missedRelease(t);
+        await missedRelease(t);
+        expect((await healthFor(admin)).scheduledWork).toEqual({
+          level: "not-running",
+          lastPassStartedAt: null,
+          missedReleases: 2,
+        });
+        expect(await systemItemsFor(admin)).toEqual([
+          expect.objectContaining(notRunningItem),
+        ]);
+        await editorSeesNothing(editor);
+      });
+
+      it("stops reporting on the next read once a pass has run what was due", async () => {
+        const { t, admin } = await boot();
+        await lateJob(t);
+        expect((await systemItemsFor(admin)).map(item => item.id)).toEqual([
+          lateItem.id,
+        ]);
+        const before = Date.now();
+        await runJobsPass(t.adapter, registry());
+
+        const health = await healthFor(admin);
+        expect(health.scheduledWork).toMatchObject({
+          level: "none",
+          missedReleases: 0,
+        });
+        expect(
+          Date.parse(health.scheduledWork?.lastPassStartedAt ?? "")
+        ).toBeGreaterThanOrEqual(before - 1000);
+        expect(await systemItemsFor(admin)).toEqual([]);
+      });
+
+      it("reports nothing under next dev's mode flag", async () => {
+        const { t, admin } = await boot();
+        await lateJob(t);
+        await missedRelease(t);
+        vi.stubEnv("NODE_ENV", "development");
+        expect((await healthFor(admin)).scheduledWork?.level).toBe("none");
+        expect(await systemItemsFor(admin)).toEqual([]);
+        // The control: the same database is reported outside it.
+        vi.stubEnv("NODE_ENV", "test");
+        expect((await healthFor(admin)).scheduledWork?.level).toBe(
+          "not-running"
+        );
+      });
+
+      it("reads it once for a batch that answers both System health and Needs attention", async () => {
+        const { t, admin } = await boot();
+        await lateJob(t);
+        // The loader asks the job queue once per read.
+        const findDue = vi.spyOn(JobsRepository.prototype, "findDue");
+        const scope = createBatchScope().forOwner("core");
+        expect((await healthFor(admin, scope)).scheduledWork?.level).toBe(
+          "late"
+        );
+        expect((await systemItemsFor(admin, scope)).map(i => i.id)).toEqual([
+          lateItem.id,
+        ]);
+        expect(findDue).toHaveBeenCalledTimes(1);
+        // The control: two batches read it twice, so the count above is the
+        // shared read, not a spy that missed the second.
+        await healthFor(admin);
+        expect(findDue).toHaveBeenCalledTimes(2);
+      });
     });
   }
 );
