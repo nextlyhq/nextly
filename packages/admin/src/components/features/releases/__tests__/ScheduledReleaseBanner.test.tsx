@@ -24,6 +24,31 @@ const { canFor, containing, removeMember } = vi.hoisted(() => ({
 }));
 
 vi.mock("@admin/hooks/useCan", () => ({ useCan: (s: string) => canFor(s) }));
+// The capabilities as the product derives them from the grants `canFor`
+// holds, so creating or publishing releases reads them, as it does.
+vi.mock("@admin/hooks/useCurrentUserPermissions", async importOriginal => {
+  const real =
+    await importOriginal<
+      typeof import("@admin/hooks/useCurrentUserPermissions")
+    >();
+  return {
+    ...real,
+    useCurrentUserPermissions: () => ({
+      capabilities: real.buildCapabilities(
+        [
+          "read-content-releases",
+          "create-content-releases",
+          "publish-content-releases",
+        ].filter(slug => canFor(slug)),
+        false,
+        undefined
+      ),
+    }),
+  };
+});
+
+/** A role that holds none of the releases grants. */
+const NO_RELEASE_GRANT = (slug: string) => !slug.includes("content-releases");
 // The scheduled-work warning above the banner has its own read, answered
 // here: its tests are `ScheduledWorkWarnings.test.tsx`.
 const { scheduledWork } = vi.hoisted(() => ({
@@ -301,10 +326,10 @@ describe("when it should say nothing at all", () => {
     expect(container.textContent).toBe("");
   });
 
-  it("does not ask at all when the reader may not read releases", () => {
+  it("does not ask at all when the reader holds no releases grant", () => {
     // `/api/releases` is gated, so an unentitled reader would otherwise produce
     // a 403 under every document they open.
-    canFor.mockImplementation(slug => slug !== "read-content-releases");
+    canFor.mockImplementation(NO_RELEASE_GRANT);
     render(<ScheduledReleaseBanner document={DOC} onDefaultLocale />);
     expect(containing).toHaveBeenCalledWith(DOC, false);
   });
@@ -526,7 +551,7 @@ describe("while scheduled work isn't running", () => {
   });
 
   it("is drawn for a reader who may not read releases, from the document's own answer", () => {
-    canFor.mockImplementation(slug => slug !== "read-content-releases");
+    canFor.mockImplementation(NO_RELEASE_GRANT);
     scheduledWork.mockReturnValue({
       data: { access: "document", document: DOC, delayed: true },
     });
@@ -537,4 +562,19 @@ describe("while scheduled work isn't running", () => {
     // The releases list was never asked for that reader.
     expect(containing).toHaveBeenCalledWith(DOC, false);
   });
+});
+
+describe("a role that may create or publish releases, with no read grant", () => {
+  it.each(["create-content-releases", "publish-content-releases"])(
+    "sees the banner on a scheduled document with only %s, as reading is implied",
+    grant => {
+      canFor.mockImplementation(
+        slug => !slug.includes("content-releases") || slug === grant
+      );
+      showing([release()]);
+      render(<ScheduledReleaseBanner document={DOC} onDefaultLocale />);
+      expect(containing).toHaveBeenCalledWith(DOC, true);
+      expect(screen.getByText(/goes live/)).toBeInTheDocument();
+    }
+  );
 });

@@ -39,7 +39,7 @@ import { Badge } from "@admin/components/ui";
 import { Link } from "@admin/components/ui/link";
 import { buildRoute, ROUTES } from "@admin/constants/routes";
 import { useReleasesContaining } from "@admin/hooks/queries/useReleases";
-import { useCan } from "@admin/hooks/useCan";
+import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
 import type { Release, ReleaseDocumentRef } from "@admin/types/releases";
 
 import {
@@ -217,9 +217,11 @@ export interface ScheduledReleaseBannerProps {
 export function ScheduledReleaseBanner(
   props: ScheduledReleaseBannerProps
 ): JSX.Element {
-  // The list endpoint is gated, so a reader without the grant must not issue a
-  // request whose only outcome is a 403 under every document they open.
-  const canRead = useCan("read-content-releases");
+  // The list endpoint is gated, so a reader who may not read releases must
+  // not issue a request whose only outcome is a 403 under every document they
+  // open. Asked of the admin's one releases capability: creating or
+  // publishing a release implies reading them, as the server decides it.
+  const canRead = useCurrentUserPermissions().capabilities.canViewReleases;
   const { data } = useReleasesContaining(props.document, canRead);
   return (
     <>
