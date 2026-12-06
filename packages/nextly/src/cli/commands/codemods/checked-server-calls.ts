@@ -25,6 +25,7 @@
  */
 import type { parse } from "@babel/parser";
 
+import type { PluginVersionsService } from "../../../plugins/plugin-context";
 import {
   COLLECTION_OPTIONS_AT,
   MEDIA_OPTIONS_AT,
@@ -174,10 +175,24 @@ const SERVICES: ReadonlySet<string> = new Set([
   "versions",
 ]);
 
-/** Every method of a service in {@link SERVICE_OPTIONS_AT}, whichever service. */
-const SERVICE_METHODS: ReadonlySet<string> = new Set(
-  Object.values(SERVICE_OPTIONS_AT).flatMap(table => Object.keys(table))
-);
+/** The history service's methods, held to its type so a renamed one fails here. */
+const VERSION_METHODS = [
+  "list",
+  "get",
+  "getAutosave",
+  "pendingEditRows",
+  "listEvents",
+  "setLabel",
+  "deleteWorkingDraft",
+  "autosave",
+  "restore",
+] as const satisfies readonly (keyof PluginVersionsService)[];
+
+/** Every method of a service the default decides, whichever service: those in {@link SERVICE_OPTIONS_AT}, and the history service's. */
+const SERVICE_METHODS: ReadonlySet<string> = new Set([
+  ...Object.values(SERVICE_OPTIONS_AT).flatMap(table => Object.keys(table)),
+  ...VERSION_METHODS,
+]);
 
 /**
  * The collection service's methods no other API is likely to share, by which
@@ -753,27 +768,62 @@ function mayBeService(
   method: string,
   facts: FileFacts
 ): boolean {
-  const service = memberName(owner);
-  const ownerName = identifierName(owner);
-  const offServices =
-    service !== undefined &&
-    SERVICES.has(service) &&
-    mentionsServices(memberObject(owner), facts.mayHoldServices) &&
-    (service === "versions" ||
-      Object.hasOwn(SERVICE_OPTIONS_AT[service] ?? {}, method));
-  const held =
-    ownerName !== undefined &&
-    facts.mayHoldServices.has(ownerName) &&
-    SERVICE_METHODS.has(method);
-  const handedOn =
-    (service ?? ownerName) === "collections" &&
-    COLLECTION_OWN_METHODS.has(method);
-  if (!offServices && !held && !handedOn) return false;
-  const at =
-    service !== undefined && Object.hasOwn(SERVICE_OPTIONS_AT, service)
-      ? SERVICE_OPTIONS_AT[service][method]
-      : undefined;
+  if (
+    !offServices(owner, method, facts) &&
+    !heldService(owner, method, facts) &&
+    !collectionsHandedOn(owner, method)
+  ) {
+    return false;
+  }
+  const at = optionsAt(memberName(owner), method);
   return at === undefined || !statesAccess(call, at, "as");
+}
+
+/** `<anything>.services.<service>.method(…)`, or off a name that may hold the services. */
+function offServices(
+  owner: unknown,
+  method: string,
+  facts: FileFacts
+): boolean {
+  const service = memberName(owner);
+  if (service === undefined || !SERVICES.has(service)) return false;
+  if (!mentionsServices(memberObject(owner), facts.mayHoldServices)) {
+    return false;
+  }
+  return service === "versions"
+    ? (VERSION_METHODS as readonly string[]).includes(method)
+    : Object.hasOwn(SERVICE_OPTIONS_AT[service] ?? {}, method);
+}
+
+/** `files.findById(…)`, where `files` may hold a service. */
+function heldService(
+  owner: unknown,
+  method: string,
+  facts: FileFacts
+): boolean {
+  const name = identifierName(owner);
+  return (
+    name !== undefined &&
+    facts.mayHoldServices.has(name) &&
+    SERVICE_METHODS.has(method)
+  );
+}
+
+/** `deps.collections.updateEntry(…)`: likely the collection service handed on. */
+function collectionsHandedOn(owner: unknown, method: string): boolean {
+  const name = memberName(owner) ?? identifierName(owner);
+  return name === "collections" && COLLECTION_OWN_METHODS.has(method);
+}
+
+/** Where `service`'s `method` takes its options, where the table says. */
+function optionsAt(
+  service: string | undefined,
+  method: string
+): number | undefined {
+  if (service === undefined || !Object.hasOwn(SERVICE_OPTIONS_AT, service)) {
+    return undefined;
+  }
+  return SERVICE_OPTIONS_AT[service][method];
 }
 
 /** The member `call` calls, `owner.method(...)`, or undefined for any other call. */
@@ -806,30 +856,45 @@ function sharedDefaultEdit(
   call: SyntaxNode,
   facts: FileFacts
 ): string | undefined {
-  const callee = unwrapped(call.callee);
-  const name = identifierName(callee) ?? memberName(callee);
-  const imported =
-    name === undefined ? undefined : facts.nextlyImports.get(name);
-  if (name !== "requireNextly" && imported !== "requireNextly")
-    return undefined;
+  if (!callsRequireNextly(call, facts)) return undefined;
   const options = ((call.arguments as unknown[]) ?? [])[0];
   if (options === undefined) return undefined;
   const object = objectLiteral(options);
-  if (!object) return SHARED_DEFAULT_EDITS.unread;
+  return object ? refusedDefaultEdit(object) : SHARED_DEFAULT_EDITS.unread;
+}
+
+/** Whether `call` calls `requireNextly`, by its own name or one it is imported under. */
+function callsRequireNextly(call: SyntaxNode, facts: FileFacts): boolean {
+  const callee = unwrapped(call.callee);
+  const name = identifierName(callee) ?? memberName(callee);
+  if (name === undefined) return false;
+  return (
+    name === "requireNextly" ||
+    facts.nextlyImports.get(name) === "requireNextly"
+  );
+}
+
+/** What to do about defaults written as a literal: one the shared instance refuses, or one it cannot read. */
+function refusedDefaultEdit(object: SyntaxNode): string | undefined {
   const values = optionValues(object);
   if (values.has("user") || values.has("actor")) {
     return SHARED_DEFAULT_EDITS.person;
   }
-  const trust = values.get("overrideAccess");
-  const checked =
-    isLiteral(trust, "BooleanLiteral") &&
-    (unwrapped(trust) as SyntaxNode).value === false;
-  if (values.has("overrideAccess") && !checked)
+  if (values.has("overrideAccess") && !isFalse(values.get("overrideAccess"))) {
     return SHARED_DEFAULT_EDITS.trust;
+  }
   const unread = ((object.properties as unknown[]) ?? []).some(
     property => !isNode(property) || property.type !== "ObjectProperty"
   );
   return unread ? SHARED_DEFAULT_EDITS.unread : undefined;
+}
+
+/** Whether a value is the literal `false`. */
+function isFalse(value: unknown): boolean {
+  const plain = unwrapped(value);
+  return (
+    isNode(plain) && plain.type === "BooleanLiteral" && plain.value === false
+  );
 }
 
 /** What to do about `call`, or undefined for a call the report does not name. */

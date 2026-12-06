@@ -342,6 +342,18 @@ describe("every shape the earlier rewrite was found to misjudge", () => {
       ),
     ],
     [
+      "the history service under a name of its own",
+      plugin(
+        "const history = ctx.services.versions;\nawait history.list(ref);"
+      ),
+    ],
+    [
+      "the history service taken out of the services",
+      plugin(
+        "const { versions } = ctx.services;\nawait versions.getAutosave(ref, userId);"
+      ),
+    ],
+    [
       "the services under a name of their own",
       plugin(
         "const { services: s } = ctx;\nawait s.collections.createEntry(slug, data);"
