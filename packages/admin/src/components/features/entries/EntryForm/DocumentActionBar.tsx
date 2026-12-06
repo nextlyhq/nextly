@@ -661,8 +661,6 @@ function MainPress({
           escape={escape}
           panelMode={panelMode}
           pressRef={returnFocus.pressRef}
-          onInteractOutside={returnFocus.onInteractOutside}
-          onCloseAutoFocus={returnFocus.onCloseAutoFocus}
         />
       )}
     </>

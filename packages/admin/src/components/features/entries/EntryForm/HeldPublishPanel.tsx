@@ -15,14 +15,23 @@
  *   from Publish;
  * - sheet (a phone): a sheet from the bottom of the screen.
  *
- * Focus moves into it as it opens, so a screen reader says its name and what
- * blocks publishing; Escape and Close hand focus back to Publish.
+ * It is a modal dialog at every width, as WAI-ARIA's dialog pattern draws
+ * one: focus moves into it as it opens, so a screen reader says its name and
+ * what blocks publishing; Tab and Shift+Tab stay inside it; and Escape, Close,
+ * or a press outside it (Publish again among them) close it and hand focus
+ * back to Publish.
  *
  * @module components/features/entries/EntryForm/HeldPublishPanel
  */
 
 import { Popover, PopoverAnchor, PopoverContent } from "@nextlyhq/ui";
-import { useId, useRef, type JSX, type RefObject } from "react";
+import {
+  useId,
+  useRef,
+  type JSX,
+  type KeyboardEvent,
+  type RefObject,
+} from "react";
 
 import { Users, X, XCircle, Zap } from "@admin/components/icons";
 import {
@@ -55,10 +64,6 @@ export interface HeldPublishPanelProps {
   panelMode: DocumentPanelMode;
   /** Publish's own press, which it hangs from and hands focus back to. */
   pressRef: RefObject<HTMLButtonElement | null>;
-  /** Told that the person pressed somewhere outside it, so focus stays there. */
-  onInteractOutside: () => void;
-  /** Hands focus back as it closes; see `useReasonFocusReturn`. */
-  onCloseAutoFocus: (event: Event) => void;
 }
 
 /** How wide it opens beside Publish, as the design draws it, never past the screen. */
@@ -80,6 +85,32 @@ export function HeldPublishPanel(props: HeldPublishPanelProps): JSX.Element {
     contentRef.current?.focus();
   };
   const described = `${summaryId} ${blockId}`;
+  // Every way it closes hands focus back to Publish, the control that opened
+  // it: a modal dialog leaves nothing else focused to return to.
+  const backToPublish = (event: Event) => {
+    event.preventDefault();
+    props.pressRef.current?.focus();
+  };
+  // A press on Publish itself closes it by the press's own toggle; dismissed
+  // here as well, the same press would open it again.
+  const pressOnPublish = (event: Event) => {
+    const target = event.target;
+    if (target instanceof Node && props.pressRef.current?.contains(target)) {
+      event.preventDefault();
+    }
+  };
+  // Focus first lands on the panel itself, ahead of its controls: Shift+Tab
+  // from there goes round to the last of them, as Tab from the last comes
+  // round to the first.
+  const wrapFromPanel = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "Tab" || !event.shiftKey) return;
+    if (event.target !== contentRef.current) return;
+    const controls = tabbableIn(contentRef.current);
+    const last = controls[controls.length - 1];
+    if (last === undefined) return;
+    event.preventDefault();
+    last.focus();
+  };
 
   if (props.panelMode === "sheet") {
     return (
@@ -97,7 +128,8 @@ export function HeldPublishPanel(props: HeldPublishPanelProps): JSX.Element {
           // list scrolls between the heading and the buttons.
           className="flex max-h-[85dvh] flex-col gap-0 rounded-t-xl p-0 pb-[env(safe-area-inset-bottom)]"
           onOpenAutoFocus={focusPanel}
-          onCloseAutoFocus={props.onCloseAutoFocus}
+          onCloseAutoFocus={backToPublish}
+          onKeyDown={wrapFromPanel}
         >
           {body}
         </SheetContent>
@@ -106,7 +138,7 @@ export function HeldPublishPanel(props: HeldPublishPanelProps): JSX.Element {
   }
 
   return (
-    <Popover open={props.open} onOpenChange={props.onOpenChange}>
+    <Popover open={props.open} onOpenChange={props.onOpenChange} modal>
       <PopoverAnchor
         virtualRef={{
           current: {
@@ -129,8 +161,9 @@ export function HeldPublishPanel(props: HeldPublishPanelProps): JSX.Element {
         // on screen.
         className={`${PANEL_WIDTH} flex max-h-[var(--radix-popover-content-available-height)] flex-col p-0`}
         onOpenAutoFocus={focusPanel}
-        onInteractOutside={props.onInteractOutside}
-        onCloseAutoFocus={props.onCloseAutoFocus}
+        onInteractOutside={pressOnPublish}
+        onCloseAutoFocus={backToPublish}
+        onKeyDown={wrapFromPanel}
       >
         {body}
       </PopoverContent>
@@ -157,6 +190,16 @@ function anchorRect(
       : null;
   const top = line === null ? bottom : line.getBoundingClientRect().bottom;
   return new DOMRect(right, Math.max(top, bottom), 0, 0);
+}
+
+/** The controls inside `root` that Tab reaches, in order. */
+function tabbableIn(root: HTMLElement | null): HTMLElement[] {
+  if (root === null) return [];
+  return [
+    ...root.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'
+    ),
+  ];
 }
 
 /** The panel's words and controls, the same in the sheet and beside Publish. */
@@ -191,7 +234,8 @@ function PanelBody({
           variant="ghost"
           size="icon"
           className="-mr-2 -mt-1 h-8 w-8 shrink-0"
-          aria-label="Close"
+          // Named for what it closes: the footer's Close is the one "Close".
+          aria-label="Close Ready to publish?"
           onClick={close}
         >
           <X className="h-4 w-4" aria-hidden="true" />

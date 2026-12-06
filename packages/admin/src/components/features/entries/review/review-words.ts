@@ -108,7 +108,11 @@ export function whoCanMoveOn(
   if (waitingFor.kind === "user") {
     return `${waitingFor.name ?? "The assignee"} can ${act}.`;
   }
-  const names = waitingFor.roles.map(role => role.name ?? "a removed role");
+  // A role removed since names no one a person could ask: it is left out,
+  // and where none is left there is no one to name.
+  const names = waitingFor.roles.flatMap(role =>
+    role.name === null ? [] : [role.name]
+  );
   if (names.length === 0) return null;
   return `Anyone with the ${listWithOr(names)} role can ${act}.`;
 }

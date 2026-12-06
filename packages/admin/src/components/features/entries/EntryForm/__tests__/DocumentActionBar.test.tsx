@@ -796,10 +796,77 @@ describe("a Publish the workflow holds, pressed", () => {
     const panel = await screen.findByRole("dialog", {
       name: "Ready to publish?",
     });
-    const closes = within(panel).getAllByRole("button", { name: "Close" });
-    await user.click(closes[closes.length - 1]!);
+    await user.click(within(panel).getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("dialog")).toBeNull();
     await waitFor(() => expect(press).toHaveFocus());
+  });
+
+  it("closes once on a second press of Publish, handing focus back to it", async () => {
+    // The panel is modal: a press on Publish while it is open is a press
+    // outside it, which closes it, and must not open it again.
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    render(
+      <DocumentActionBar
+        actions={[heldPublish]}
+        bindings={{ publish: { onSelect: vi.fn() } }}
+      />
+    );
+    const press = screen.getByRole("button", { name: /^publish$/i });
+    await user.click(press);
+    await screen.findByRole("dialog", { name: "Ready to publish?" });
+    await user.click(press);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(press).toHaveFocus());
+  });
+
+  it("keeps Tab and Shift+Tab inside it, as a modal dialog does", async () => {
+    const user = userEvent.setup();
+    render(
+      <>
+        <button type="button">Before</button>
+        <DocumentActionBar
+          actions={[heldPublish, withoutReview]}
+          bindings={{
+            publish: { onSelect: vi.fn() },
+            "publish-without-review": { onSelect: vi.fn() },
+          }}
+        />
+        <button type="button">After</button>
+      </>
+    );
+    screen.getByRole("button", { name: /^publish$/i }).focus();
+    await user.keyboard("{Enter}");
+    const panel = await screen.findByRole("dialog", {
+      name: "Ready to publish?",
+    });
+    await waitFor(() => expect(panel).toHaveFocus());
+    const footerClose = within(panel).getByRole("button", { name: "Close" });
+    const headClose = within(panel).getByRole("button", {
+      name: "Close Ready to publish?",
+    });
+    // Shift+Tab from where focus first lands goes round to the last control.
+    await user.keyboard("{Shift>}{Tab}{/Shift}");
+    expect(footerClose).toHaveFocus();
+    // Tab from the last goes round to the first.
+    await user.tab();
+    expect(headClose).toHaveFocus();
+  });
+
+  it("has one control named Close, the other naming what it closes", async () => {
+    const user = userEvent.setup();
+    render(
+      <DocumentActionBar
+        actions={[heldPublish]}
+        bindings={{ publish: { onSelect: vi.fn() } }}
+      />
+    );
+    await user.click(screen.getByRole("button", { name: /^publish$/i }));
+    const panel = await screen.findByRole("dialog", {
+      name: "Ready to publish?",
+    });
+    expect(
+      within(panel).getAllByRole("button", { name: "Close" })
+    ).toHaveLength(1);
   });
 
   it("offers Publish without review… from the panel, where the menu holds it", async () => {

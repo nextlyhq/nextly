@@ -290,10 +290,10 @@ export function publishControl(page: Page): Locator {
  * Publish held until the note is approved, as the header draws it: an enabled
  * button with a lock, never `disabled` or `aria-disabled`, so it stays in the
  * Tab order, described by its reason. Pressed, by keyboard or pointer, it
- * opens "Ready to publish?" with what blocks publishing and who can approve
- * it, focus moved into the panel so that is what a screen reader says, and
- * publishes nothing; Escape, and the panel's Close, hand focus back to the
- * press. The panel is held to WCAG 2.2 AA while it is open, and the press's
+ * opens "Ready to publish?", a modal dialog, with what blocks publishing and
+ * who can approve it, focus moved into the panel so that is what a screen
+ * reader says, and publishes nothing; Tab stays inside it; Escape, the
+ * panel's Close, and a second press on Publish hand focus back to the press. The panel is held to WCAG 2.2 AA while it is open, and the press's
  * look by {@link expectEditorAccessible} like any enabled control.
  */
 export async function expectPublishHeldForReview(
@@ -322,7 +322,20 @@ export async function expectPublishHeldForReview(
   await expect(held).toBeFocused();
   await held.click();
   await expect(panel).toBeVisible();
-  await panel.getByRole("button", { name: "Close" }).last().click();
+  await panel.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(panel).toBeHidden();
+  await expect(held).toBeFocused();
+  // Modal: Tab stays inside it. And a second press where Publish is drawn
+  // closes it once, as a person's pointer would, rather than opening it again.
+  await held.click();
+  await expect(panel).toBeFocused();
+  for (let stop = 0; stop < 5; stop += 1) {
+    await page.keyboard.press("Tab");
+    await expect(panel.locator(":focus")).toHaveCount(1);
+  }
+  const box = await held.boundingBox();
+  expect(box, "Publish is drawn").not.toBeNull();
+  await page.mouse.click(box!.x + box!.width / 2, box!.y + box!.height / 2);
   await expect(panel).toBeHidden();
   await expect(held).toBeFocused();
 }

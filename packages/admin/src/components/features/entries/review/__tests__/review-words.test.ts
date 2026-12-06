@@ -69,6 +69,27 @@ describe("who can move a part on", () => {
     ).toBe("Anyone with the Writers role can submit it for review.");
   });
 
+  it("leaves a role removed since out of the list", () => {
+    const waitingFor: PartReview["waitingFor"] = {
+      kind: "roles",
+      roles: [
+        { id: "r0", name: "Editors" },
+        { id: "r1", name: null },
+      ],
+    };
+    expect(whoCanMoveOn({ waitingFor, steps: [APPROVE] })).toBe(
+      "Anyone with the Editors role can approve it."
+    );
+  });
+
+  it("says no sentence where every role it waits for was removed", () => {
+    const waitingFor: PartReview["waitingFor"] = {
+      kind: "roles",
+      roles: [{ id: "r1", name: null }],
+    };
+    expect(whoCanMoveOn({ waitingFor, steps: [APPROVE] })).toBeNull();
+  });
+
   it("names no one where the part waits for no one", () => {
     expect(whoCanMoveOn({ waitingFor: null, steps: [APPROVE] })).toBeNull();
   });
