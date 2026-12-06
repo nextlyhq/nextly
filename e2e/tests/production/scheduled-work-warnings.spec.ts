@@ -28,7 +28,8 @@ import { test } from "../support/visible";
  *
  * Then, as a reader of posts who may read neither releases nor background
  * jobs, that post shows only its own warning, asking for an administrator,
- * with no last-run time, Run now or setup guide. And as a super-admin,
+ * with no last-run time, Run now or setup guide. A scheduled release's own
+ * page says it won't go out on time. And as a super-admin,
  * Background Jobs says a release was missed and the queue never ran; Run now
  * runs a pass, says so, and the warning clears, on Background Jobs and on the
  * reader's post alike.
@@ -187,6 +188,25 @@ test("a reader of only the document sees its warning, and nothing operational", 
   );
 });
 
+/** The strip on a release's own page. */
+const releaseStrip = (page: Page) =>
+  page.getByTestId("scheduled-work-release-strip").filter({ visible: true });
+
+test("a scheduled release's own page says it won't go out on time", async () => {
+  // The post's own release, due tomorrow: held up all the same.
+  await admin.goto(`/admin/releases/${toCancel[0]}`);
+  await expect(releaseStrip(admin)).toBeVisible({ timeout: 60_000 });
+  await expect(
+    admin.getByRole("status", {
+      name: "Scheduled publishing isn’t running; this release won’t go out on time",
+    })
+  ).toBeVisible();
+  await expect(releaseStrip(admin)).toContainText("Never ran.");
+  await expect(
+    releaseStrip(admin).getByRole("button", { name: "Run now" })
+  ).toBeVisible();
+});
+
 test("Run now on Background Jobs runs a pass and the warning clears everywhere", async () => {
   await admin.goto("/admin/settings/background-jobs");
   const notice = admin.getByRole("status", {
@@ -222,6 +242,15 @@ test("Run now on Background Jobs runs a pass and the warning clears everywhere",
   expect(await scheduledWork(admin.request)).toMatchObject({
     level: "none",
   });
+  // The release's own page no longer warns either.
+  const releaseRead = admin.waitForResponse(
+    response =>
+      new URL(response.url()).pathname === "/admin/api/scheduled-work",
+    { timeout: 60_000 }
+  );
+  await admin.goto(`/admin/releases/${toCancel[0]}`);
+  expect(await (await releaseRead).json()).toMatchObject({ level: "none" });
+  await expect(releaseStrip(admin)).toHaveCount(0);
   // The reader's post, drawn again: its own read now says it is on time.
   const read = readerPage.waitForResponse(
     response =>

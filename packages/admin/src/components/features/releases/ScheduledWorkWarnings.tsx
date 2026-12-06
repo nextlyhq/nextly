@@ -2,7 +2,8 @@
 
 /**
  * The warnings an editor sees while scheduled work is late or not running:
- * on a scheduled document, on Releases, and in the two schedule dialogs.
+ * on a scheduled document, on Releases and a scheduled release's own page,
+ * and in the two schedule dialogs.
  *
  * Each says the same thing, "this won't go out on time", never that a
  * release is invisible: a due release can look applied to readers, but its
@@ -17,7 +18,7 @@
  * @module components/features/releases/ScheduledWorkWarnings
  */
 
-import type { JSX } from "react";
+import { useId, type JSX } from "react";
 
 import {
   ASK_AN_ADMINISTRATOR,
@@ -31,7 +32,7 @@ import { AlertTriangle } from "@admin/components/icons";
 import { Link } from "@admin/components/ui/link";
 import { ROUTES } from "@admin/constants/routes";
 import { useScheduledWork } from "@admin/hooks/queries/useScheduledWork";
-import type { ReleaseDocumentRef } from "@admin/types/releases";
+import type { Release, ReleaseDocumentRef } from "@admin/types/releases";
 
 import { useMinuteClock } from "./useMinuteClock";
 
@@ -82,36 +83,52 @@ export function ScheduledWorkDocumentStrip({
 
 /**
  * The strip at the top of the Releases page, above the strip of releases
- * needing attention.
+ * needing attention; and, given `release`, the same strip on that release's
+ * own page.
+ *
+ * On a release's page it is drawn only while the release is scheduled: a
+ * stopped one says so itself, and a draft or one that ran has no time to
+ * miss. There it speaks of the one release, and leaves the count of missed
+ * releases to the Releases page.
  */
-export function ScheduledWorkReleasesStrip(): JSX.Element | null {
-  const { data } = useScheduledWork();
-  const warning = scheduledWorkWarning(data);
+export function ScheduledWorkReleasesStrip({
+  release,
+}: {
+  release?: Pick<Release, "state">;
+} = {}): JSX.Element | null {
+  const scheduledHere = release === undefined || release.state === "scheduled";
+  const { data } = useScheduledWork(undefined, { siteWide: scheduledHere });
+  const warning = scheduledWorkWarning(data, scheduledHere);
   const now = useMinuteClock(warning?.canFix === true);
+  const headingId = useId();
   if (warning === null) return null;
 
+  const onePage = release !== undefined;
   return (
     <section
       role="status"
-      aria-labelledby="scheduled-work-releases-strip"
-      data-testid="scheduled-work-releases-strip"
-      className="mb-6 rounded-md border border-warning-border bg-warning-surface px-4 py-3 text-sm text-foreground"
+      aria-labelledby={headingId}
+      data-testid={
+        onePage
+          ? "scheduled-work-release-strip"
+          : "scheduled-work-releases-strip"
+      }
+      className={`${onePage ? "" : "mb-6 "}rounded-md border border-warning-border bg-warning-surface px-4 py-3 text-sm text-foreground`}
     >
-      <h2
-        id="scheduled-work-releases-strip"
-        className="flex items-start gap-2 font-semibold"
-      >
+      <h2 id={headingId} className="flex items-start gap-2 font-semibold">
         <AlertTriangle
           className="mt-0.5 size-4 shrink-0 text-warning-text"
           aria-hidden
         />
-        Scheduled publishing isn’t running; releases won’t go out on time
+        {onePage
+          ? "Scheduled publishing isn’t running; this release won’t go out on time"
+          : "Scheduled publishing isn’t running; releases won’t go out on time"}
       </h2>
       <div className="mt-1.5 flex flex-col gap-2">
         {warning.canFix ? (
           <>
             <p>
-              {warning.level === "not-running"
+              {!onePage && warning.level === "not-running"
                 ? `${missedSentence(warning.missedReleases)} `
                 : ""}
               {lastRanSentence(warning.lastPassStartedAt, now)}

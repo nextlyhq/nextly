@@ -239,3 +239,63 @@ describe("on Releases", () => {
     expect(screen.queryByTestId("scheduled-work-releases-strip")).toBeNull();
   });
 });
+
+describe("on a release's own page", () => {
+  const releaseStrip = () =>
+    screen.queryByTestId("scheduled-work-release-strip");
+
+  it("tells someone who can fix it when the queue last ran, with Run now, and no site-wide count", async () => {
+    grants.held = new Set(FIXER);
+    answering(() => ({
+      access: "manage",
+      level: "not-running",
+      lastPassStartedAt: null,
+      missedReleases: 2,
+    }));
+    render(<ScheduledWorkReleasesStrip release={{ state: "scheduled" }} />);
+
+    await waitFor(() => expect(releaseStrip()).not.toBeNull());
+    expect(
+      screen.getByRole("status", {
+        name: "Scheduled publishing isn’t running; this release won’t go out on time",
+      })
+    ).toBe(releaseStrip());
+    expect(releaseStrip()).toHaveTextContent("Never ran.");
+    expect(releaseStrip()).not.toHaveTextContent("haven’t gone out");
+    expect(
+      within(releaseStrip() as HTMLElement).getByRole("button", {
+        name: "Run now",
+      })
+    ).toBeInTheDocument();
+  });
+
+  it("asks an editor to tell an administrator", async () => {
+    grants.held = new Set(RELEASE_READER);
+    answering(() => ({ access: "releases", level: "late" }));
+    render(<ScheduledWorkReleasesStrip release={{ state: "scheduled" }} />);
+    await waitFor(() => expect(releaseStrip()).not.toBeNull());
+    expect(releaseStrip()).toHaveTextContent("Ask an administrator to fix it.");
+    expect(
+      within(releaseStrip() as HTMLElement).queryByRole("button")
+    ).toBeNull();
+  });
+
+  it("neither asks nor warns on a release that stopped, or one not scheduled", async () => {
+    grants.held = new Set(FIXER);
+    answering(() => ({
+      access: "manage",
+      level: "late",
+      lastPassStartedAt: null,
+      missedReleases: 0,
+    }));
+    const { unmount } = render(
+      <ScheduledWorkReleasesStrip release={{ state: "blocked" }} />
+    );
+    await settle();
+    unmount();
+    render(<ScheduledWorkReleasesStrip release={{ state: "draft" }} />);
+    await settle();
+    expect(asked()).toEqual([]);
+    expect(releaseStrip()).toBeNull();
+  });
+});
