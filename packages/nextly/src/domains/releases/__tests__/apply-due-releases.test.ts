@@ -1837,8 +1837,10 @@ describe("the reason each stopped release is given", () => {
 
   it("gives every release its own reason from one walk of the outcomes", () => {
     const outcomes = [
-      // Withdrawn approvals only: not approved.
+      // Withdrawn approvals, and one failure a retry could fix, which does not
+      // count against the release: still not approved.
       outcome("approval", "NOT_APPROVED"),
+      outcome("approval", "WRITE_FAILED"),
       outcome("approval", "NOT_APPROVED"),
       // A withdrawn approval beside another lasting failure: a document problem.
       outcome("mixed", "NOT_APPROVED"),
