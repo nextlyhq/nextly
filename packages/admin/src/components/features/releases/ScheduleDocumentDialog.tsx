@@ -66,6 +66,7 @@ import {
   scheduleTimeProblemText,
   type ScheduleWay,
 } from "./schedule-publish";
+import { ScheduledWorkScheduleNote } from "./ScheduledWorkWarnings";
 import { ScheduleMomentField } from "./ScheduleMomentField";
 import { useMinuteClock } from "./useMinuteClock";
 import { useScheduleTargets } from "./useScheduleTargets";
@@ -166,6 +167,10 @@ export function ScheduleDocumentDialog({
             languages={languages}
             hasUnsavedEdits={hasUnsavedEdits}
           />
+
+          {/* Said before the schedule is confirmed, and blocking nothing:
+              the document is kept and goes out once scheduled work runs. */}
+          <ScheduledWorkScheduleNote />
 
           <Refusal request={f.schedule} action={f.action} />
 
@@ -772,13 +777,12 @@ function Refusal({
   request: { isError: boolean; error: unknown };
   action: ReleaseMemberAction;
 }) {
-  const canReadReleases = useCan("read-content-releases");
   if (!request.isError) return null;
   const { error } = request;
   const lines = isDefiniteRefusal(error) ? refusalLines(error, action) : [];
   return (
     <div role="alert" className="flex flex-col gap-1 text-sm text-destructive">
-      <p>{failureText(error, canReadReleases)}</p>
+      <p>{failureText(error)}</p>
       {lines.length > 0 ? (
         <ul className="list-disc pl-5">
           {lines.map(line => (
@@ -905,15 +909,13 @@ function savingBeforeThen(savesGoLive: boolean): string {
 /**
  * What a failed request means. A refusal changed nothing, since the step is
  * all or nothing; a lost answer may have scheduled it, and the editor is told
- * where to look before trying again. A person who may schedule but not read
- * releases has nowhere to look, since the Publishing section and the banner
- * both read them, so they are told who can.
+ * where to look before trying again. Anyone who may schedule may read
+ * releases (creating or publishing one implies reading them), so the
+ * releases listed on the document are always theirs to check.
  */
-function failureText(error: unknown, canReadReleases: boolean): string {
+function failureText(error: unknown): string {
   if (!isDefiniteRefusal(error)) {
-    return canReadReleases
-      ? "No answer came back, so this may have been scheduled. Check the releases listed on this document before trying again."
-      : "No answer came back, so this may have been scheduled. Ask someone who can see releases to check before trying again, so it isn't scheduled twice.";
+    return "No answer came back, so this may have been scheduled. Check the releases listed on this document before trying again.";
   }
   return releaseErrorMessage(
     error,

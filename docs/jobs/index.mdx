@@ -259,6 +259,14 @@ attention for super-admins, with when the last pass ran (or "never") and, for no
 how many releases were missed. A pass that runs and leaves nothing due clears the warning
 on the next read.
 
+**Settings › Background Jobs** shows the same warning at the top, to super-admins and
+people who may manage background jobs: what is late or was missed, when the queue last ran
+(or "Never ran"), **Run now**, and a link to the setup guide below. Run now runs one pass
+at once, as a signed-in `POST` to the [jobs route](#running-the-queue), the same pass a
+scheduler runs. It is a fix for the moment, not a scheduler: set one up so the warning
+doesn't come back. Editors see the warning on their scheduled documents and on Releases
+instead ([Releases](/docs/releases#knowing-when-nothing-is-applying-them)).
+
 Nothing is reported in two cases:
 
 - **A new site.** For its first hour, while no pass has ever run, so there is time to set
