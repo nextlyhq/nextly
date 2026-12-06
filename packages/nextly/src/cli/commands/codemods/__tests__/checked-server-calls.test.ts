@@ -184,7 +184,7 @@ describe("a Direct API call that relied on the trusted default", () => {
       'import { requireNextly } from "nextly/runtime";',
       'import { getNextlyInstance } from "@/lib/nextly";',
       "await (await getCachedNextly()).findByID({ collection: 'a', id });",
-      "await req.nextly!.create({ collection: 'a', data });",
+      "export const hook = async ({ req }) => req.nextly!.create({ collection: 'a', data });",
       "await requireNextly().roles.find({ limit: 1 });",
       "await (await getNextlyInstance()).count({ collection: 'a' });",
     ].join("\n");
@@ -642,6 +642,11 @@ describe("a plugin service call that relied on the trusted default", () => {
       `import { definePlugin } from "nextly";\nexport default definePlugin({ init(ctx) { ctx = client; ctx.services.users.findById(id, {}); } });`,
       `import { definePlugin } from "nextly";\nlet saved;\nexport default definePlugin({ init(captured) { saved = captured; } });\nexport const read = () => saved.services.media.findById(id, {});`,
       `import { definePlugin } from "nextly";\nexport default definePlugin({ init(ctx) { const media = ctx.services.media; const files = media; return files.findById(id, {}); } });`,
+      // `definePlugin` that is not Nextly's, or `PluginContext` that is not.
+      `import type { NextlyConfig } from "nextly";\nfunction definePlugin(def) { return def.init(client); }\ndefinePlugin({ init(ctx) { return ctx.services.users.findById(id, {}); } });`,
+      `import { definePlugin as make } from "nextly";\nexport default make({ init(ctx) { return ctx.services.users.findById(id, {}); } });`,
+      `import type { NextlyConfig } from "nextly";\nimport type { PluginContext } from "./my-types";\nexport const read = (ctx: PluginContext) => ctx.services.users.findById(id, {});`,
+      `import { definePlugin } from "nextly";\nfor (const ctx of clients) use(ctx);\nexport default definePlugin({ init(ctx) { return ctx.services.users.findById(id, {}); } });`,
     ]) {
       const { output, rewritten, unrewritable } = run(source);
       expect(output, source).toBe(source);
@@ -872,11 +877,29 @@ describe("access the codemod cannot be sure of", () => {
     }
     // A hook's `req.nextly` is the shared instance, and is rewritten.
     expect(
-      run(`(req.nextly as Nextly).create({ collection: "a", data: {} });`)
-        .output
+      run(
+        `const hook = ({ req }) => (req.nextly as Nextly).create({ collection: "a", data: {} });`
+      ).output
     ).toBe(
-      `(req.nextly as Nextly).create({ overrideAccess: true, collection: "a", data: {} });`
+      `const hook = ({ req }) => (req.nextly as Nextly).create({ overrideAccess: true, collection: "a", data: {} });`
     );
+    // A request the file does not take as a hook's parameter, or reaches as
+    // a member, may hold any instance: listed.
+    for (const source of [
+      `const req = { nextly: new Nextly({ overrideAccess: false, user: editor }) };\nreq.nextly.find({ collection: "posts" });`,
+      `await req.nextly.find({ collection: "posts" });`,
+      `const hook = (args) => args.req.nextly.find({ collection: "posts" });`,
+      `function hook({ req }) { return req.nextly.find({ collection: "posts" }); }\nfunction other(req) { return req.nextly.count({ collection: "posts" }); }`,
+    ]) {
+      const { output, rewritten, unrewritable } = run(source);
+      expect(output, source).toBe(source);
+      expect(rewritten, source).toEqual([]);
+      expect(unrewritable.length, source).toBeGreaterThan(0);
+      expect(
+        unrewritable.every(site => site.reason?.includes("can't tell")),
+        source
+      ).toBe(true);
+    }
   });
 
   it("lists, rather than rewrites, calls through a name holding a `nextly`, a request's included", () => {
@@ -1215,6 +1238,9 @@ describe("access the codemod cannot be sure of", () => {
       `import { nextly } from "nextly";\nfunction f({ deps: { nextly } }) { return nextly.find({ collection: "a" }); }`,
       `import { nextly } from "nextly";\nconst [other, nextly2] = pair;\nlet x;\nx = nextly;\nawait x.find({ collection: "a" });`,
       `import { nextly } from "nextly";\ntry { run(); } catch ([nextly]) { await nextly.find({ collection: "a" }); }`,
+      // A loop gives its target a value each turn.
+      `import { nextly } from "nextly";\nfor (const nextly of clients) { await nextly.find({ collection: "posts" }); }`,
+      `import { nextly } from "nextly";\nlet n;\nfor (n of clients) { await n.find({ collection: "posts" }); }`,
       // A second name copied from a shadowed one is not followed either.
       `import { nextly as api } from "nextly";\nfunction read(api) { const local = api; return local.find({ collection: "posts" }); }`,
     ]) {

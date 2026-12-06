@@ -103,11 +103,12 @@ service):
   `nextly/runtime` under its own name; the result of `getNextly()`, `getCachedNextly()` or
   `requireNextly()` with no arguments, each imported from Nextly under its own name, or of the
   `getNextlyInstance()` helper `nextly init` writes, imported from your own module; and a hook's
-  `req.nextly` (`request.nextly`, `args.req.nextly`). Namespaces count:
+  `req.nextly` or `request.nextly`, where `req` is a parameter of your function
+  (`({ req, doc }) => ...`). Namespaces count:
   `nextly.users.find(...)`, `nextly.media.folders.list(...)`;
 - a plugin service call made directly on `ctx.services.<service>`, where `ctx` is a parameter of a
-  hook your `definePlugin(...)` definition holds, or a parameter typed `PluginContext`, in a file
-  that imports from Nextly;
+  hook your `definePlugin(...)` definition holds, or a parameter typed `PluginContext`, with
+  `definePlugin` or `PluginContext` imported from a Nextly package under its own name;
 - `new Nextly()` and `new Nextly({ ... })`, with `Nextly` imported from `nextly` under its own
   name.
 
@@ -121,8 +122,9 @@ It lists, with the file and line and the reason, for you to change by hand:
   `const s = ctx.services`, `const { media } = ctx.services`, `const files = media`, a name a
   hook saved the context under, and a getter imported under another name or reached through a
   whole-module import (`runtime.requireNextly()`);
-- a name given a value more than once in the file (a parameter, a variable or an assignment of the
-  same name, `ctx = client`), and a callback inside a hook;
+- a name given a value more than once in the file (a parameter, a variable, a loop variable or an
+  assignment of the same name, `ctx = client`), a callback inside a hook, and a request the file
+  builds or reaches as a member (`args.req.nextly`);
 - options held in a name, spread in, or written with a key that is not a plain name
   (`{ [key]: value }`, `{ ["user"]: editor }`), arguments spread into the call, and a method
   chosen at run time;

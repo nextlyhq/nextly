@@ -382,6 +382,11 @@ function givenIdentifiers(node: SyntaxNode): SyntaxNode[] {
       return node.init == null ? [] : bindingIdentifiers(node.id);
     case "AssignmentExpression":
       return bindingIdentifiers(node.left);
+    // `for (const x of xs)` and `for (x in xs)` give `x` a value each turn,
+    // though the declaration has no initializer and the loop no assignment.
+    case "ForOfStatement":
+    case "ForInStatement":
+      return loopTargets(node.left);
     case "ImportSpecifier":
     case "ImportDefaultSpecifier":
     case "ImportNamespaceSpecifier":
@@ -389,6 +394,16 @@ function givenIdentifiers(node: SyntaxNode): SyntaxNode[] {
     default:
       return [];
   }
+}
+
+/** What a loop's head gives values to: its declaration's names, or the target it assigns. */
+function loopTargets(left: unknown): SyntaxNode[] {
+  if (isNode(left) && left.type === "VariableDeclaration") {
+    return ((left.declarations as unknown[]) ?? []).flatMap(declarator =>
+      isNode(declarator) ? bindingIdentifiers(declarator.id) : []
+    );
+  }
+  return bindingIdentifiers(left);
 }
 
 /** The plain type name `id` is declared with: `PluginContext` of `(ctx: PluginContext) => …`. */
@@ -459,6 +474,13 @@ interface FileFacts {
   nextlyImports: ReadonlyMap<string, string>;
   /** The values it imports from a module of the site's own: `cms` of `import { cms } from "@/lib/cms"`. */
   siteImports: ReadonlySet<string>;
+  /**
+   * Every name it imports from one of Nextly's packages, a type included,
+   * with the name it is imported as: `definePlugin`, `PluginContext`.
+   */
+  fromNextlyPackages: ReadonlyMap<string, string>;
+  /** The names a function's parameter gives a value: `req` of `({ req, doc }) => …`. */
+  parameters: ReadonlySet<string>;
   /** The names of the parameters a plugin hook is handed its context by. */
   contexts: ReadonlySet<string>;
   /** Names that may hold the Direct API, read loosely, to list calls on them (never to rewrite). */
@@ -474,37 +496,73 @@ function factsOf(root: SyntaxNode): FileFacts {
   const given = new Map<string, number>();
   const nextlyImports = new Map<string, string>();
   const siteImports = new Set<string>();
-  const contexts = new Set<string>();
-  let importsFromNextly = false;
+  const fromNextlyPackages = new Map<string, string>();
+  const parameters = new Set<string>();
   walk(root, node => {
     for (const id of givenIdentifiers(node)) {
       const name = id.name as string;
       given.set(name, (given.get(name) ?? 0) + 1);
     }
+    for (const id of parameterIdentifiers(node))
+      parameters.add(id.name as string);
     if (node.type === "ImportDeclaration") {
       const module = isNode(node.source) ? String(node.source.value) : "";
-      if (isNextlyModule(module)) importsFromNextly = true;
       readImport(node, module, nextlyImports, siteImports);
-    }
-    for (const name of contextNames(node, importsFromNextly)) {
-      contexts.add(name);
+      if (isNextlyModule(module)) readPackageImport(node, fromNextlyPackages);
     }
   });
-  // A `definePlugin` call read before the file's import of Nextly is read
-  // again now that the import is known.
-  if (importsFromNextly) {
-    walk(root, node => {
-      for (const name of contextNames(node, true)) contexts.add(name);
-    });
-  }
-  const facts = {
-    importsFromNextly,
+  const known = {
+    importsFromNextly: fromNextlyPackages.size > 0 || importsAnyNextly(root),
     given,
     nextlyImports,
     siteImports,
-    contexts,
+    fromNextlyPackages,
+    parameters,
   };
+  const contexts = new Set<string>();
+  walk(root, node => {
+    for (const name of contextNames(node, known)) contexts.add(name);
+  });
+  const facts = { ...known, contexts };
   return { ...facts, ...mayHold(root, facts) };
+}
+
+/** Whether `root` imports anything from one of Nextly's packages, a bare `import "nextly/…"` included. */
+function importsAnyNextly(root: SyntaxNode): boolean {
+  let found = false;
+  walk(root, node => {
+    if (node.type !== "ImportDeclaration") return;
+    const module = isNode(node.source) ? String(node.source.value) : "";
+    if (isNextlyModule(module)) found = true;
+  });
+  return found;
+}
+
+/** Records the names an import from one of Nextly's packages brings in, types included. */
+function readPackageImport(node: SyntaxNode, into: Map<string, string>): void {
+  for (const specifier of (node.specifiers as unknown[]) ?? []) {
+    if (!isNode(specifier) || specifier.type !== "ImportSpecifier") continue;
+    const local = identifierName(specifier.local);
+    const imported = importedName(specifier);
+    if (local !== undefined && imported !== undefined)
+      into.set(local, imported);
+  }
+}
+
+/** The identifiers a function's parameters give values, through any pattern. */
+function parameterIdentifiers(node: SyntaxNode): SyntaxNode[] {
+  return FUNCTION_TYPES.has(node.type)
+    ? ((node.params as unknown[]) ?? []).flatMap(bindingIdentifiers)
+    : [];
+}
+
+/** Whether `local` is Nextly's own `name`, imported from one of its packages under its own name and given no other value. */
+function nextlysOwn(local: string, name: string, facts: ContextFacts): boolean {
+  return (
+    local === name &&
+    facts.fromNextlyPackages.get(local) === name &&
+    givenOnce(local, facts)
+  );
 }
 
 /** Records an import declaration's names: Nextly's own values, and the site's. */
@@ -549,24 +607,35 @@ function specifierNames(
     : { local, imported };
 }
 
+/** What reading a plugin's context needs of the file. */
+type ContextFacts = Pick<
+  FileFacts,
+  "importsFromNextly" | "given" | "fromNextlyPackages"
+>;
+
 /**
  * The names `node` gives a plugin's context: a parameter typed
  * `PluginContext`, or a parameter of a hook a `definePlugin(…)` call holds,
- * in a file that imports from Nextly. Destructured parameters give none: a
+ * each of them imported from one of Nextly's packages under its own name and
+ * given no other value in the file. Destructured parameters give none: a
  * service taken out of the context is not the context.
  */
-function contextNames(node: SyntaxNode, importsFromNextly: boolean): string[] {
+function contextNames(node: SyntaxNode, facts: ContextFacts): string[] {
   if (FUNCTION_TYPES.has(node.type)) {
     return ((node.params as unknown[]) ?? []).flatMap(param =>
       isNode(param) &&
       param.type === "Identifier" &&
-      typeNameOf(param) === "PluginContext"
+      typeNameOf(param) === "PluginContext" &&
+      nextlysOwn("PluginContext", "PluginContext", facts)
         ? [param.name as string]
         : []
     );
   }
-  if (!importsFromNextly || node.type !== "CallExpression") return [];
-  if (identifierName(unwrapped(node.callee)) !== "definePlugin") return [];
+  if (node.type !== "CallExpression") return [];
+  const callee = identifierName(unwrapped(node.callee));
+  if (callee === undefined || !nextlysOwn(callee, "definePlugin", facts)) {
+    return [];
+  }
   return ((node.arguments as unknown[]) ?? [])
     .flatMap(definitionHooks)
     .flatMap(hook =>
@@ -578,7 +647,7 @@ function contextNames(node: SyntaxNode, importsFromNextly: boolean): string[] {
 }
 
 /** Whether `name` is given exactly one value in the file, so every use of it reaches that one. */
-function givenOnce(name: string, facts: FileFacts): boolean {
+function givenOnce(name: string, facts: Pick<FileFacts, "given">): boolean {
   return facts.given.get(name) === 1;
 }
 
@@ -756,7 +825,9 @@ function sharedInstance(node: unknown, facts: FileFacts): boolean {
       givenOnce(name, facts)
     );
   }
-  if (memberName(value) === "nextly") return onRequest(memberObject(value));
+  if (memberName(value) === "nextly") {
+    return hookRequest(memberObject(value), facts);
+  }
   const call = callOf(value);
   if (!call || ((call.arguments as unknown[]) ?? []).length > 0) return false;
   const getter = identifierName(unwrapped(call.callee));
@@ -768,11 +839,19 @@ function sharedInstance(node: unknown, facts: FileFacts): boolean {
   );
 }
 
-/** Whether `node` is a request, whose `nextly` a hook is handed: `req`, `request`, or any `.req`. */
-function onRequest(node: unknown): boolean {
-  const value = unwrapped(node);
-  const name = identifierName(value) ?? memberName(value);
-  return name === "req" || name === "request";
+/**
+ * Whether `node` is the request a hook is handed: `req` or `request`, given
+ * its one value in the file by a function's parameter (`({ req, doc }) => …`).
+ * An object of that name the file builds, or one reached as a member
+ * (`args.req`), may hold any instance.
+ */
+function hookRequest(node: unknown, facts: FileFacts): boolean {
+  const name = identifierName(unwrapped(node));
+  return (
+    (name === "req" || name === "request") &&
+    facts.parameters.has(name) &&
+    givenOnce(name, facts)
+  );
 }
 
 /** Whether `node` is `requireNextly(config)`, by any name it is imported under: an instance whose default is set where it was first built. */
