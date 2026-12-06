@@ -36,8 +36,6 @@ import {
   publishedPastReview,
   saveIn,
   seedState,
-  stateOf,
-  versionOf,
 } from "./helpers/step-harness";
 import { editorial } from "./helpers/step-workflows";
 
@@ -106,7 +104,10 @@ const circulars = defineCollection({
   fields: [text({ name: "title" }), text({ name: "team" })],
 });
 
-/** Takes `name` on one part of a document, as `caller`, who just read it. */
+/**
+ * Takes `name` on one part of a document, as `caller`, seeing it as the document's review read
+ * gives it: the revision and version a caller who just read it sends.
+ */
 async function take(
   app: TestNextly,
   slug: string,
@@ -116,7 +117,10 @@ async function take(
   options: { part?: string | null; comment?: string } = {}
 ): Promise<void> {
   const part = options.part ?? null;
-  const state = await stateOf(app, partOf(slug, entryId, part));
+  const review = (await app.nextly.workflows.reviewState({
+    document: { collection: slug, id: entryId },
+  })) as unknown as { parts: Doc[] };
+  const read = review.parts.find(each => each.part === part);
   await takeWorkflowStep(app.adapter, {
     document: { scopeKind: "collection", scopeSlug: slug, entryId },
     step: name,
@@ -124,8 +128,8 @@ async function take(
     seen: [
       {
         part,
-        revision: state?.revision ?? 0,
-        version: await versionOf(app, slug, entryId, part),
+        revision: Number(read?.revision ?? 0),
+        version: String(read?.version),
       },
     ],
     comment: options.comment ?? null,
@@ -375,6 +379,9 @@ describe.each(getConfiguredTestDialects())(
           limit,
         } as never);
 
+      // Read once first, so the reader's roles and permissions, which a request caches, are read
+      // by neither count: what is left is what the page itself costs.
+      await listOf(1);
       let fifty: { items: unknown[] } = { items: [] };
       const fiftyRows = await statementsOf(dialect, async () => {
         fifty = await listOf(50);
