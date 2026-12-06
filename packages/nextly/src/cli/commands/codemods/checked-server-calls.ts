@@ -390,6 +390,12 @@ interface Bound {
    * instance exported under a name of the site's own.
    */
   imported: Map<string, string>;
+  /**
+   * Names a plugin's context is given that the file also declares as
+   * something else (`init(ctx) { list.map(ctx => …) }`): which a call reaches
+   * is not known here, so none of them is read as the context.
+   */
+  shadowed: ReadonlySet<string>;
 }
 
 /** Whether `node` is `new Nextly(…)`: an instance whose default its own options set. */
@@ -751,14 +757,20 @@ const GETTER_MODULES: ReadonlySet<string> = new Set([
  * `node`: names that may be something other than the Direct API.
  */
 function declaredNames(node: SyntaxNode): string[] {
+  return scopeIdentifiers(node).map(id => id.name as string);
+}
+
+/** The identifiers `declaredNames` names. */
+function scopeIdentifiers(node: SyntaxNode): SyntaxNode[] {
   const own =
     node.type === "FunctionDeclaration" || node.type === "ClassDeclaration"
-      ? bindingNames(node.id)
+      ? bindingIdentifiers(node.id)
       : [];
   const params = Array.isArray(node.params)
-    ? node.params.flatMap(param => bindingNames(param))
+    ? node.params.flatMap(param => bindingIdentifiers(param))
     : [];
-  const caught = node.type === "CatchClause" ? bindingNames(node.param) : [];
+  const caught =
+    node.type === "CatchClause" ? bindingIdentifiers(node.param) : [];
   return [...own, ...params, ...caught];
 }
 
@@ -767,22 +779,29 @@ function declaredNames(node: SyntaxNode): string[] {
  * `...a`, `[a, b]`, `{ a, b: { c } }`, and a constructor's `private a`.
  */
 function bindingNames(pattern: unknown): string[] {
+  return bindingIdentifiers(pattern).map(id => id.name as string);
+}
+
+/** The identifiers a binding declares, as `bindingNames` names them. */
+function bindingIdentifiers(pattern: unknown): SyntaxNode[] {
   if (!isNode(pattern)) return [];
   switch (pattern.type) {
     case "Identifier":
-      return [pattern.name as string];
+      return [pattern];
     case "AssignmentPattern":
-      return bindingNames(pattern.left);
+      return bindingIdentifiers(pattern.left);
     case "RestElement":
-      return bindingNames(pattern.argument);
+      return bindingIdentifiers(pattern.argument);
     case "TSParameterProperty":
-      return bindingNames(pattern.parameter);
+      return bindingIdentifiers(pattern.parameter);
     case "ArrayPattern":
-      return ((pattern.elements as unknown[]) ?? []).flatMap(bindingNames);
+      return ((pattern.elements as unknown[]) ?? []).flatMap(
+        bindingIdentifiers
+      );
     case "ObjectPattern":
       return ((pattern.properties as unknown[]) ?? []).flatMap(property =>
         isNode(property)
-          ? bindingNames(
+          ? bindingIdentifiers(
               property.type === "RestElement"
                 ? property.argument
                 : property.value
@@ -1060,7 +1079,9 @@ function boundNames(root: SyntaxNode): Bound {
     getters: gettersOf(root),
     importsFromNextly: importsFromNextlyIn(root),
     imported: new Map(),
+    shadowed: new Set(),
   };
+  bound.shadowed = shadowedContexts(root, bound.importsFromNextly);
   // A name ever given an instance of its own (`api = new Nextly(…)`): that
   // instance's options set its default, so its calls are not read as relying
   // on the shared one's; the construction itself is rewritten instead.
@@ -1196,19 +1217,68 @@ const FUNCTION_TYPES: ReadonlySet<string> = new Set([
  * file that imports from Nextly, where each hook is handed the context.
  */
 function readContexts(node: SyntaxNode, bound: Bound): void {
-  if (node.type === "Identifier" && typeNameOf(node) === "PluginContext") {
-    bound.contexts.add(node.name as string);
-    return;
+  for (const id of contextIdentifiers(node, bound.importsFromNextly)) {
+    const name = id.name as string;
+    if (!bound.shadowed.has(name)) bound.contexts.add(name);
   }
-  if (!bound.importsFromNextly || node.type !== "CallExpression") return;
-  if (calleeName(node) !== "definePlugin") return;
-  const hooks = ((node.arguments as unknown[]) ?? []).flatMap(definitionHooks);
-  for (const name of hooks.flatMap(paramNames)) bound.contexts.add(name);
 }
 
-/** Every name a function's parameters declare. */
-function paramNames(fn: SyntaxNode): string[] {
-  return ((fn.params as unknown[]) ?? []).flatMap(bindingNames);
+/**
+ * The identifiers `node` gives a plugin's context: itself, where it is typed
+ * `PluginContext`, or the parameters of the hooks a `definePlugin(…)` call
+ * holds, in a file that imports from Nextly.
+ */
+function contextIdentifiers(
+  node: SyntaxNode,
+  importsFromNextly: boolean
+): SyntaxNode[] {
+  if (node.type === "Identifier" && typeNameOf(node) === "PluginContext") {
+    return [node];
+  }
+  if (!importsFromNextly || node.type !== "CallExpression") return [];
+  if (calleeName(node) !== "definePlugin") return [];
+  return ((node.arguments as unknown[]) ?? [])
+    .flatMap(definitionHooks)
+    .flatMap(hook =>
+      ((hook.params as unknown[]) ?? []).flatMap(bindingIdentifiers)
+    );
+}
+
+/**
+ * The names a plugin's context is given that the file also declares as
+ * something else (`Bound.shadowed`): declared more often than as a context.
+ */
+function shadowedContexts(
+  root: SyntaxNode,
+  importsFromNextly: boolean
+): Set<string> {
+  const contexts = new Set<SyntaxNode>();
+  const declared = new Map<string, Set<SyntaxNode>>();
+  const declare = (id: SyntaxNode) => {
+    const name = id.name as string;
+    declared.set(name, (declared.get(name) ?? new Set()).add(id));
+  };
+  walk(root, node => {
+    for (const id of contextIdentifiers(node, importsFromNextly)) {
+      contexts.add(id);
+      declare(id);
+    }
+    for (const id of declaredIdentifiers(node)) declare(id);
+  });
+  const shadowed = new Set<string>();
+  for (const id of contexts) {
+    const name = id.name as string;
+    const all = declared.get(name) ?? new Set();
+    if ([...all].some(other => !contexts.has(other))) shadowed.add(name);
+  }
+  return shadowed;
+}
+
+/** The identifiers `node` declares: a function's, class's or catch's names and parameters, a variable's. */
+function declaredIdentifiers(node: SyntaxNode): SyntaxNode[] {
+  const variable =
+    node.type === "VariableDeclarator" ? bindingIdentifiers(node.id) : [];
+  return [...scopeIdentifiers(node), ...variable];
 }
 
 /**
@@ -1268,7 +1338,11 @@ function walk(root: SyntaxNode, visit: (node: SyntaxNode) => void): void {
   }
 }
 
-/** The property names an object literal writes itself, and whether it spreads anything in. */
+/**
+ * The property names an object literal writes itself, and whether it spreads
+ * anything in. A key it cannot read (`[key]: value`) may be any option, so it
+ * counts as a spread: what it sets is not known.
+ */
 function keysOf(object: SyntaxNode): {
   keys: Set<string>;
   spreads: boolean;
@@ -1287,17 +1361,34 @@ function keysOf(object: SyntaxNode): {
     if (name !== undefined) {
       keys.add(name);
       values.set(name, property.value);
+    } else {
+      spreads = true;
     }
   }
   return { keys, spreads, values };
 }
 
-/** A property's written name: `{ key: … }` or `{ "key": … }`; none for a computed one. */
+/**
+ * A property's written name: `{ key: … }`, `{ "key": … }`, or a computed key
+ * that is a literal (`{ ["key"]: … }`, ``{ [`key`]: … }``); none for any other
+ * computed key, whose name is known only at run time.
+ */
 function propertyName(property: SyntaxNode): string | undefined {
   const key = property.key;
-  if (property.computed === true || !isNode(key)) return undefined;
-  if (key.type === "Identifier") return key.name as string;
+  if (!isNode(key)) return undefined;
+  if (property.computed !== true && key.type === "Identifier") {
+    return key.name as string;
+  }
   if (key.type === "StringLiteral") return key.value as string;
+  if (property.computed === true && key.type === "TemplateLiteral") {
+    const quasis = (key.quasis as SyntaxNode[] | undefined) ?? [];
+    const expressions = (key.expressions as unknown[] | undefined) ?? [];
+    if (expressions.length === 0 && quasis.length === 1) {
+      const cooked = (quasis[0]?.value as { cooked?: unknown } | undefined)
+        ?.cooked;
+      return typeof cooked === "string" ? cooked : undefined;
+    }
+  }
   return undefined;
 }
 

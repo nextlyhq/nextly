@@ -98,6 +98,22 @@ describe("nextly codemods run", () => {
       "under an alias imported from Nextly",
       'import { requireNextly as getCms } from "nextly/runtime";\nexport const boot = () => getCms({ overrideAccess: false });\n',
     ],
+    [
+      "with a comment before its arguments",
+      "export const boot = () => requireNextly /* keep callers checked */ ({ overrideAccess: false });\n",
+    ],
+    [
+      "with a type argument",
+      "export const boot = () => requireNextly<Config>({ overrideAccess: false });\n",
+    ],
+    [
+      "in a file written without semicolons, before an import",
+      'export const boot = () => requireNextly({ overrideAccess: false })\nimport { x } from "y"\n',
+    ],
+    [
+      "through a second name for the getter",
+      "const get = requireNextly;\nexport const boot = () => get({ overrideAccess: false });\n",
+    ],
   ])(
     "lists the shared instance's calls in every file when one file configures it %s",
     async (_how, configuring) => {
@@ -121,6 +137,19 @@ describe("nextly codemods run", () => {
       ]);
     }
   );
+
+  it("reads a file that only imports the getter, or calls it with nothing, as configuring nothing", async () => {
+    await project({
+      "lib/cms.ts":
+        'import { requireNextly } from "nextly/runtime";\n// requireNextly(config) is never called here.\nexport const cms = () => requireNextly( /* no defaults */ );\n',
+      "app/page.ts": TRUSTED_READ,
+    });
+    const report = JSON.parse(await run({ dryRun: true, json: true })) as {
+      files: { path: string; rewritten: unknown[] }[];
+    };
+    const page = report.files.find(file => file.path === "app/page.ts");
+    expect(page?.rewritten).toHaveLength(1);
+  });
 
   it("finds the file that configures the shared instance anywhere in the project, when only some paths are rewritten", async () => {
     // A boot file outside the paths named still sets the default the shared

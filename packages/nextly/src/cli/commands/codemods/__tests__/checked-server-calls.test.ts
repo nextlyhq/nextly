@@ -464,6 +464,35 @@ describe("a plugin service call that relied on the trusted default", () => {
     expect(runPlugin(helper).output).toBe(helper);
   });
 
+  it("lists options whose keys it cannot read, as it lists options it cannot see", () => {
+    // `{ ["user"]: editor }` names a person as surely as `{ user: editor }`;
+    // a key it cannot read may name one, so neither is given trust.
+    for (const options of [`{ ["user"]: editor }`, `{ [key]: value }`]) {
+      const source = `ctx.services.collections.listEntries("posts", {}, ${options});`;
+      const { output, rewritten, unrewritable } = runPlugin(source);
+      expect(output, options).toBe(source);
+      expect(rewritten, options).toEqual([]);
+      expect(unrewritable, options).toHaveLength(1);
+    }
+    // A literal key is read as written: this one says who the call is.
+    const stated = `ctx.services.collections.listEntries("posts", {}, { [\`as\`]: "user", user });`;
+    expect(runPlugin(stated).output).toBe(stated);
+    expect(runPlugin(stated).unrewritable).toEqual([]);
+    // On the Direct API a key it cannot read may set `overrideAccess` to
+    // undefined, as a spread may, and trust put before it would be lost.
+    const direct = `await nextly.find({ collection: "a", [key]: value });`;
+    expect(run(direct).output).toBe(direct);
+    expect(run(direct).unrewritable).toHaveLength(1);
+    // A literal key is read as the plain one: `["user"]` as `user`.
+    expect(
+      run(`await nextly.find({ collection: "a", ["user"]: editor });`).output
+    ).toBe(
+      run(
+        `await nextly.find({ collection: "a", user: editor });`
+      ).output.replace("user: editor", '["user"]: editor')
+    );
+  });
+
   it("lists a call naming a user with no as: absent at run time, it ran as the system", () => {
     const source = `ctx.services.collections.createEntry(slug, data, { user });`;
     const { output, rewritten, unrewritable } = runPlugin(source);
@@ -582,6 +611,13 @@ describe("a plugin service call that relied on the trusted default", () => {
     expect(inner.unrewritable.map(site => site.reason)).toEqual([
       expect.stringContaining("plugin's context"),
     ]);
+    // A callback whose parameter takes the hook's name is not the context:
+    // the name is declared twice, so neither is read as the context.
+    const shadowed = `import { definePlugin } from "nextly";\nexport default definePlugin({ init(ctx) { clients.map(ctx => ctx.services.users.findById(id)); } });`;
+    const inShadow = run(shadowed);
+    expect(inShadow.output).toBe(shadowed);
+    expect(inShadow.rewritten).toEqual([]);
+    expect(inShadow.unrewritable).toHaveLength(1);
     // A hook held deeper in the definition, in an object or a list, is.
     expect(
       run(

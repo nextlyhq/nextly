@@ -104,7 +104,11 @@ from Nextly, it lists the call instead of rewriting it. Change those by hand:
   variable, whose default the codemod cannot see. Where any file in the project calls
   `requireNextly(config)`, every call on the shared instance is listed, since that call sets the
   default they all follow. The project is searched for that file even when you name paths to
-  rewrite;
+  rewrite. The search reads text and errs toward listing: any mention of `requireNextly` outside
+  comments and imports counts, unless it is an empty call `requireNextly()`, so a getter handed on
+  under another name (`const get = requireNextly`) counts too;
+- options with a computed key the codemod cannot read (`{ [key]: value }`), which may set any
+  option; a key written as a literal (`{ ["user"]: editor }`) is read as the plain one;
 - a call on a name declared as `Nextly`, or on what a function of your own returns, directly or
   through a name holding it (`(await instance()).findSingle(...)`,
   `const api = await getCms(); api.find({ collection: "posts" })`), when its method is one only
