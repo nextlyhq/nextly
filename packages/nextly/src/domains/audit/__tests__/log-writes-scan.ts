@@ -287,7 +287,7 @@ export class LogWritesScan {
         file,
         line: lineOf(source, node.start),
         ...(table ? { table } : {}),
-        ...this.classify(source, node, ancestors, aliases),
+        ...this.classify(source, node, ancestors),
       });
       return false;
     });
@@ -434,75 +434,98 @@ export class LogWritesScan {
       walk(source.program, (node, ancestors) => {
         if (TYPE_ONLY.has(node.type)) return false;
         const scope = scopeOf(ancestors, source.program);
-        const imported =
-          node.type === "ImportSpecifier"
-            ? this.bundleKeys.get(keyName(node.imported) ?? "")
-            : undefined;
-        if (node.type === "ImportSpecifier" && imported !== undefined) {
-          changed =
-            add({
-              name: node.local.name,
-              start: source.program.start,
-              end: source.program.end,
-              table: imported,
-            }) || changed;
-        }
-        if (
-          node.type === "VariableDeclarator" &&
-          node.id.type === "Identifier" &&
-          node.init &&
-          this.referencesIn(node.init, [...ancestors, node], aliases)
-        ) {
-          changed =
-            add({
-              name: node.id.name,
-              ...scope,
-              table: this.tableOf(node.init, aliases),
-            }) || changed;
-        }
-        if (node.type === "ObjectPattern") {
-          for (const property of node.properties) {
-            if (property.type !== "Property") continue;
-            const name = keyName(property.key);
-            if (name === null || !this.bundleKeys.has(name)) continue;
-            const bound =
-              property.value.type === "AssignmentPattern"
-                ? property.value.left
-                : property.value;
-            if (bound.type === "Identifier") {
-              changed =
-                add({
-                  name: bound.name,
-                  ...scope,
-                  table: this.bundleKeys.get(name),
-                }) || changed;
-            }
-          }
-        }
-        if (
-          node.type === "CallExpression" &&
-          node.callee.type === "Identifier"
-        ) {
-          const fn = functions.get(node.callee.name);
-          if (fn && fn.type === "FunctionDeclaration") {
-            node.arguments.forEach((argument, index) => {
-              const param = fn.params[index];
-              if (param?.type !== "Identifier") return;
-              if (this.referencesIn(argument, [...ancestors, node], aliases)) {
-                changed =
-                  add({
-                    name: param.name,
-                    start: fn.start,
-                    end: fn.end,
-                    table: this.tableOf(argument, aliases),
-                  }) || changed;
-              }
-            });
-          }
+        for (const bound of this.bindingsAt(node, ancestors, scope, {
+          aliases,
+          functions,
+          program: source.program,
+        })) {
+          changed = add(bound) || changed;
         }
       });
     }
     return aliases;
+  }
+
+  /**
+   * The names `node` binds to a table: an import of a bundle key, a
+   * `const` holding a reference, a destructured bundle key, or the
+   * parameters of a function in this file that a call hands a reference to.
+   */
+  private bindingsAt(
+    node: Node,
+    ancestors: readonly Node[],
+    scope: { start: number; end: number },
+    file: {
+      aliases: readonly Alias[];
+      functions: ReadonlyMap<string, Node>;
+      program: Program;
+    }
+  ): Alias[] {
+    const { aliases, functions, program } = file;
+    const inside = [...ancestors, node];
+    switch (node.type) {
+      case "ImportSpecifier": {
+        const table = this.bundleKeys.get(keyName(node.imported) ?? "");
+        return table === undefined
+          ? []
+          : [
+              {
+                name: node.local.name,
+                start: program.start,
+                end: program.end,
+                table,
+              },
+            ];
+      }
+      case "VariableDeclarator":
+        return node.id.type === "Identifier" &&
+          node.init &&
+          this.referencesIn(node.init, inside, aliases)
+          ? [
+              {
+                name: node.id.name,
+                ...scope,
+                table: this.tableOf(node.init, aliases),
+              },
+            ]
+          : [];
+      case "ObjectPattern":
+        return node.properties.flatMap(property => {
+          if (property.type !== "Property") return [];
+          const name = keyName(property.key);
+          const table = name === null ? undefined : this.bundleKeys.get(name);
+          const bound =
+            property.value.type === "AssignmentPattern"
+              ? property.value.left
+              : property.value;
+          return table !== undefined && bound.type === "Identifier"
+            ? [{ name: bound.name, ...scope, table }]
+            : [];
+        });
+      case "CallExpression": {
+        const fn =
+          node.callee.type === "Identifier"
+            ? functions.get(node.callee.name)
+            : undefined;
+        if (fn?.type !== "FunctionDeclaration") return [];
+        return node.arguments.flatMap((argument, index) => {
+          const param = fn.params[index];
+          return param?.type === "Identifier" &&
+            this.referencesIn(argument, inside, aliases)
+            ? [
+                {
+                  name: param.name,
+                  start: fn.start,
+                  end: fn.end,
+                  table: this.tableOf(argument, aliases),
+                },
+              ]
+            : [];
+        });
+      }
+      default:
+        return [];
+    }
   }
 
   /**
@@ -534,94 +557,56 @@ export class LogWritesScan {
   private classify(
     source: Source,
     node: Node,
-    ancestors: readonly Node[],
-    aliases: readonly Alias[]
+    ancestors: readonly Node[]
   ): Omit<LogReference, "file" | "line"> {
-    // The value as it is used: through any wrapper or choice that passes it
-    // on unchanged.
-    let at = node;
-    let i = ancestors.length - 1;
-    while (i >= 0) {
-      const up = ancestors[i];
-      const passes =
-        TRANSPARENT.has(up.type) ||
-        (up.type === "ConditionalExpression" && up.test !== at) ||
-        up.type === "LogicalExpression";
-      if (!passes) break;
-      at = up;
-      i--;
-    }
-    const parent = ancestors[i];
-    const statement = (n: Node) => textOf(source, n).slice(0, 240);
+    const { at, depth } = usedValue(node, ancestors);
+    const parent = ancestors[depth];
+    const text = (n: Node) => textOf(source, n).slice(0, 240);
 
-    // A column of the table (`auditLog.createdAt`), or an object key placing
-    // the table itself.
+    // An object key placing the table itself (`{ audit_log: … }`).
     if (node.type === "Property") {
-      return { use: "handed-on", to: "an object", text: statement(node) };
+      return { use: "handed-on", to: "an object", text: text(node) };
     }
-    if (parent?.type === "MemberExpression" && parent.object === at) {
-      return { use: "column", text: statement(parent) };
-    }
-    if (parent?.type === "VariableDeclarator" && parent.init === at) {
-      // Bound to a name, which is followed as an alias of its own.
-      return { use: "bound", text: statement(parent) };
-    }
-    // Compared, tested or asked its type: a question about it, never a use.
-    const tested =
-      parent?.type === "BinaryExpression" ||
-      parent?.type === "SwitchCase" ||
-      parent?.type === "UnaryExpression" ||
-      ((parent?.type === "IfStatement" ||
-        parent?.type === "ConditionalExpression") &&
-        parent.test === at);
-    if (tested) return { use: "read", text: statement(parent) };
+    const quiet = quietUse(at, parent);
+    if (quiet && parent) return { use: quiet, text: text(parent) };
     if (parent?.type === "CallExpression" && parent.callee !== at) {
-      const callee = parent.callee;
-      const method =
-        callee.type === "MemberExpression" &&
-        !callee.computed &&
-        callee.property.type === "Identifier"
-          ? callee.property.name
-          : callee.type === "Identifier"
-            ? callee.name
-            : null;
-      const first = parent.arguments[0] === at;
-      if (method !== null && first && method in WRITE_CALLS) {
-        const use = WRITE_CALLS[method];
-        return {
-          use,
-          ...(use === "update"
-            ? { sets: this.updatedKeys(parent, ancestors.slice(0, i)) }
-            : {}),
-          text: statement(parent),
-        };
-      }
-      if (method !== null && READ_CALLS.has(method)) {
-        return { use: "read", text: statement(parent) };
-      }
-      // A function of this file that the table is passed to is followed
-      // through its parameter (`aliasesIn`), so what it does there is
-      // reported where it does it.
-      if (
-        callee.type === "Identifier" &&
-        this.isLocalFunction(source, callee.name)
-      ) {
-        return { use: "followed", text: statement(parent) };
-      }
       return {
-        use: "handed-on",
-        to: method ?? textOf(source, callee),
-        text: statement(parent),
+        ...this.callUse(source, parent, at, ancestors.slice(0, depth)),
+        text: text(parent),
       };
-    }
-    if (parent?.type === "TaggedTemplateExpression") {
-      return { use: "read", text: statement(parent) };
     }
     return {
       use: "handed-on",
       to: HANDED_TO[parent?.type ?? ""] ?? parent?.type ?? "the file",
-      text: statement(parent ?? node),
+      text: text(parent ?? node),
     };
+  }
+
+  /** What a call does with the table it is handed as `at`. */
+  private callUse(
+    source: Source,
+    call: Node & { type: "CallExpression" },
+    at: Node,
+    above: readonly Node[]
+  ): Pick<LogReference, "use" | "sets" | "to"> {
+    const method = calledName(call.callee);
+    if (method !== null && call.arguments[0] === at && method in WRITE_CALLS) {
+      const use = WRITE_CALLS[method];
+      return use === "update"
+        ? { use, sets: this.updatedKeys(call, above) }
+        : { use };
+    }
+    if (method !== null && READ_CALLS.has(method)) return { use: "read" };
+    // A function of this file that the table is passed to is followed
+    // through its parameter (`aliasesIn`), so what it does there is
+    // reported where it does it.
+    if (
+      call.callee.type === "Identifier" &&
+      this.isLocalFunction(source, call.callee.name)
+    ) {
+      return { use: "followed" };
+    }
+    return { use: "handed-on", to: method ?? textOf(source, call.callee) };
   }
 
   private isLocalFunction(source: Source, name: string): boolean {
@@ -661,6 +646,66 @@ export class LogWritesScan {
     }
     return undefined;
   }
+}
+
+/**
+ * The value a reference is used as: itself, or the wrapper or choice that
+ * passes it on unchanged, with the index of what encloses that.
+ */
+function usedValue(
+  node: Node,
+  ancestors: readonly Node[]
+): { at: Node; depth: number } {
+  let at = node;
+  let depth = ancestors.length - 1;
+  while (depth >= 0) {
+    const up = ancestors[depth];
+    const passes =
+      TRANSPARENT.has(up.type) ||
+      (up.type === "ConditionalExpression" && up.test !== at) ||
+      up.type === "LogicalExpression";
+    if (!passes) break;
+    at = up;
+    depth--;
+  }
+  return { at, depth };
+}
+
+/**
+ * A use that neither writes nor hands the table on: a column of it
+ * (`auditLog.createdAt`), a name bound to it (followed as an alias of its
+ * own), or a question about it (compared, tested, asked its type, or an
+ * operand of a SQL template).
+ */
+function quietUse(at: Node, parent: Node | undefined): LogUse | null {
+  if (!parent) return null;
+  if (parent.type === "MemberExpression" && parent.object === at) {
+    return "column";
+  }
+  if (parent.type === "VariableDeclarator" && parent.init === at) {
+    return "bound";
+  }
+  const tested =
+    parent.type === "BinaryExpression" ||
+    parent.type === "SwitchCase" ||
+    parent.type === "UnaryExpression" ||
+    parent.type === "TaggedTemplateExpression" ||
+    ((parent.type === "IfStatement" ||
+      parent.type === "ConditionalExpression") &&
+      parent.test === at);
+  return tested ? "read" : null;
+}
+
+/** The name a call is made by: a method's, or a plain function's. */
+function calledName(callee: Node): string | null {
+  if (
+    callee.type === "MemberExpression" &&
+    !callee.computed &&
+    callee.property.type === "Identifier"
+  ) {
+    return callee.property.name;
+  }
+  return callee.type === "Identifier" ? callee.name : null;
 }
 
 /** Whether an identifier here is a value being read, not a name being bound. */
