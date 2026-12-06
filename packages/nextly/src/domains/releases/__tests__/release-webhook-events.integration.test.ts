@@ -22,6 +22,8 @@
  * one of its documents is in one of them. No document's content reaches any
  * payload.
  */
+import { AsyncResource } from "node:async_hooks";
+
 import { afterEach, describe, expect, it } from "vitest";
 
 import { defineCollection, text } from "../../../config";
@@ -675,6 +677,94 @@ describe.each(getConfiguredTestDialects())(
         actor: { kind: "person", id: founder },
       });
     });
+
+    // SQLite runs one writer at a time: a Publish now cannot commit while the
+    // settle's transaction is open, so there is nothing to interleave there.
+    it.skipIf(dialect === "sqlite")(
+      "names who asked for Publish now on a later release of a component, when it commits while the settle is under way",
+      async () => {
+        await boot(dialect);
+        await subscribe("all");
+        const shared = await draft();
+        const ids = [
+          await releaseOf("First", [{ collection: "posts", id: shared }]),
+          await releaseOf("Second", [{ collection: "posts", id: shared }]),
+        ];
+        const repo = new ReleasesRepository(app().adapter);
+        for (const id of ids) await scheduleAsItStands(repo, id, PAST, "UTC");
+        // The settle moves a component in id order; the Publish now is on the
+        // release it reaches second.
+        const [first, later] = [...ids].sort();
+        const due = await repo.findReleases({ ids });
+        const revisionOf = (id: string): number => {
+          const row = due.find(each => each.id === id);
+          if (row === undefined) throw new Error(`no release ${id}`);
+          return row.revision;
+        };
+
+        // The Publish now commits from another connection once the settle's
+        // transaction has read the first release, which fixes MySQL's snapshot,
+        // and before it locks the later one. Publish now on a due release moves
+        // nothing (`recordPublishNow`), so the settle's revision fence passes.
+        // Bound to this context, outside the settle: called from inside it,
+        // the adapter would join it to the settle's own transaction.
+        const askNow = AsyncResource.bind(() =>
+          repo.recordPublishNow(
+            later,
+            { kind: "person", userId: founder },
+            revisionOf(later)
+          )
+        );
+        let askedNow: boolean | undefined;
+        const base = app().adapter as unknown as ReleasesDbApi;
+        const askNowBeforeLocking = (tx: ReleasesTxApi): ReleasesTxApi =>
+          new Proxy(tx, {
+            get(target, prop) {
+              if (prop === "lockRow") {
+                return async (table: string, id: string) => {
+                  if (id === later && askedNow === undefined) {
+                    askedNow = await askNow();
+                  }
+                  return target.lockRow(table, id);
+                };
+              }
+              const value: unknown = Reflect.get(target, prop, target);
+              return typeof value === "function" ? value.bind(target) : value;
+            },
+          });
+        const db = new Proxy(base, {
+          get(target, prop) {
+            if (prop === "transaction") {
+              return (work: (tx: ReleasesTxApi) => Promise<unknown>) =>
+                target.transaction(tx => work(askNowBeforeLocking(tx)));
+            }
+            const value: unknown = Reflect.get(target, prop, target);
+            return typeof value === "function" ? value.bind(target) : value;
+          },
+        });
+
+        const settled = await new ReleasesRepository(db).markReleasesPublished(
+          ids.map(id => ({
+            id,
+            revision: revisionOf(id),
+            scheduledAt: PAST,
+          })),
+          new Date()
+        );
+
+        // Positive control: the Publish now landed inside the settle's window.
+        expect(askedNow).toBe(true);
+        expect([...settled].sort()).toEqual([first, later]);
+        const published = (await releaseEvents()).filter(
+          event => event.type === "release.published"
+        );
+        const actorOf = (id: string) =>
+          published.find(event => event.data.id === id)?.data.actor;
+        expect(published).toHaveLength(2);
+        expect(actorOf(first)).toEqual({ kind: "release", id: first });
+        expect(actorOf(later)).toEqual({ kind: "person", id: founder });
+      }
+    );
 
     it("leaves out the documents of a collection that opted out of webhooks, and still sends the event", async () => {
       await boot(dialect);
