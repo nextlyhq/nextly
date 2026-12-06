@@ -201,7 +201,8 @@ export function addOperationCommands<Op extends BuiltOperation>(
         `Nextly can't start: ${taken.length === 1 ? "a command" : `${taken.length} commands`} from the operation list would take words already in use.`,
         ...taken.map(problem => `- ${problem}`),
       ].join("\n"),
-      logContext: { problems: taken },
+      // The reason the CLI's error shape reads, to name every problem and what to change.
+      logContext: { reason: "operation-words-taken", problems: taken },
     });
   }
 }

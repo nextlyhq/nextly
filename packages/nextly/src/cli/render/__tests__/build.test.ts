@@ -17,6 +17,7 @@ import { Command, CommanderError } from "commander";
 import { describe, expect, it, vi } from "vitest";
 
 import { NextlyError } from "../../../errors/nextly-error";
+import { toCliError } from "../../errors/from-thrown";
 import { createProgram } from "../../program";
 import {
   addOperationCommands,
@@ -264,6 +265,25 @@ describe("words already taken", () => {
       'Operation "widgets.list" would be "nextly widgets list", which "nextly widgets list" already answers to',
       'Operation "doctor" would be "nextly doctor", which "nextly doctor" already answers to',
     ]);
+  });
+
+  it("are printed in the CLI's error shape, each one named, with what to change", () => {
+    let thrown: unknown;
+    try {
+      built([WIDGETS_LIST, WIDGETS_LIST, DOCTOR, DOCTOR]);
+    } catch (error) {
+      thrown = error;
+    }
+    const printed = toCliError(thrown);
+    expect(printed.code).toBe("INPUT_REFUSED");
+    expect(printed.what).toBe(
+      "2 commands from the operation list would take words other commands already answer to."
+    );
+    // Each problem is named, not only the first; a generic reading of the message would keep the
+    // opening sentence alone as what happened.
+    expect(printed.why).toContain('"nextly widgets list" already answers to');
+    expect(printed.why).toContain('"nextly doctor" already answers to');
+    expect(printed.next).toMatch(/plugin/);
   });
 });
 

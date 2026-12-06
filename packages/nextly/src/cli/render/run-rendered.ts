@@ -88,9 +88,6 @@ function writeToStandardOutput(line: string): Promise<void> {
   });
 }
 
-/** The exit status of a run interrupted by Ctrl+C (128 + SIGINT), as a shell reports it. */
-const INTERRUPTED = 130;
-
 /**
  * `work`, with the document still written when the process ends before `work` does. Ctrl+C where
  * nothing else listens for it ends the run with 130 through `process.exit`, as the CLI's own
@@ -106,7 +103,8 @@ async function withDocumentOnEarlyExit<T>(
     writeSync(1, documentAt(code));
   };
   const onInterrupt = (): void => {
-    if (process.listenerCount("SIGINT") === 1) process.exit(INTERRUPTED);
+    // 130 is 128 + SIGINT, the status a shell reports for a run interrupted by Ctrl+C.
+    if (process.listenerCount("SIGINT") === 1) process.exit(130);
   };
   process.once("exit", onExit);
   process.on("SIGINT", onInterrupt);

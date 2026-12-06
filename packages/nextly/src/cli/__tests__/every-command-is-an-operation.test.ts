@@ -43,6 +43,7 @@ const REGISTERED_BY_HAND: readonly string[] = [
   "i18n:convert-zoned-dates",
   "i18n:restore",
   "init",
+  "media move-uploads",
   "media orphans",
   "media reindex-usage",
   "media remove-sizes",
