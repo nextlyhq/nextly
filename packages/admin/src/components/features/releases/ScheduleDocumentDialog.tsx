@@ -66,6 +66,7 @@ import {
   scheduleTimeProblemText,
   type ScheduleWay,
 } from "./schedule-publish";
+import { ScheduledWorkScheduleNote } from "./ScheduledWorkWarnings";
 import { ScheduleMomentField } from "./ScheduleMomentField";
 import { useMinuteClock } from "./useMinuteClock";
 import { useScheduleTargets } from "./useScheduleTargets";
@@ -166,6 +167,10 @@ export function ScheduleDocumentDialog({
             languages={languages}
             hasUnsavedEdits={hasUnsavedEdits}
           />
+
+          {/* Said before the schedule is confirmed, and blocking nothing:
+              the document is kept and goes out once scheduled work runs. */}
+          <ScheduledWorkScheduleNote />
 
           <Refusal request={f.schedule} action={f.action} />
 
