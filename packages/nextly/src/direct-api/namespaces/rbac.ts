@@ -65,6 +65,7 @@ import {
   checkedRoleChange,
   checkRead,
   checkWrite,
+  directApiSecurityActor,
   mapPermission,
   mapRole,
 } from "./helpers";
@@ -552,13 +553,17 @@ export function createApiKeysNamespace(ctx: NextlyContext): ApiKeysNamespace {
         }
       }
 
-      const { meta, key } = await ctx.apiKeyService.createApiKey(args.userId, {
-        name: args.name,
-        description: args.description ?? undefined,
-        tokenType: args.tokenType,
-        roleId: args.roleId ?? undefined,
-        expiresIn: args.expiresIn,
-      });
+      const { meta, key } = await ctx.apiKeyService.createApiKey(
+        args.userId,
+        {
+          name: args.name,
+          description: args.description ?? undefined,
+          tokenType: args.tokenType,
+          roleId: args.roleId ?? undefined,
+          expiresIn: args.expiresIn,
+        },
+        { by: directApiSecurityActor(ctx.defaultConfig, args) }
+      );
       return { doc: meta, key };
     },
 
@@ -571,7 +576,7 @@ export function createApiKeysNamespace(ctx: NextlyContext): ApiKeysNamespace {
         args.id,
         caller?.userId ?? "",
         { name: args.name, description: args.description ?? undefined },
-        { allUsers: true }
+        { allUsers: true, by: directApiSecurityActor(ctx.defaultConfig, args) }
       );
       if (!caller) return updated;
       return (await apiKeyViewer(caller))(updated);
@@ -583,6 +588,7 @@ export function createApiKeysNamespace(ctx: NextlyContext): ApiKeysNamespace {
       // As `update`: the permission to revoke keys reaches every key.
       await ctx.apiKeyService.revokeApiKey(args.id, caller?.userId ?? "", {
         allUsers: true,
+        by: directApiSecurityActor(ctx.defaultConfig, args),
       });
       return { success: true };
     },

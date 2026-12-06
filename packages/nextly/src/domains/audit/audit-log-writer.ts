@@ -5,10 +5,13 @@
  *
  * Behaviour contract:
  *
- *   - **Never throws.** Auth handlers must not fail-open or fail-closed
- *     because the audit table is unreachable. A DB failure logs a
- *     structured warning via `getNextlyLogger()` and the request
- *     continues.
+ *   - **Never throws, but for one case.** Auth handlers must not fail-open
+ *     or fail-closed because the audit table is unreachable. A DB failure
+ *     logs a structured warning via `getNextlyLogger()` and the request
+ *     continues. The exception is a row written in the caller's transaction
+ *     whose failure ended that transaction (a MySQL deadlock, say): it
+ *     escapes, so the change fails rather than report success for work the
+ *     database already undid.
  *   - **Append-only by application convention.** This writer never offers an
  *     update path, but the application holds two privileges an operator
  *     hardening the table must allow for: a column-scoped UPDATE that erases a
@@ -34,7 +37,7 @@
 import { randomUUID } from "crypto";
 
 import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
-import { getColumns } from "drizzle-orm";
+import { getColumns, sql, type SQL } from "drizzle-orm";
 
 import type { RequestActor } from "../../auth/request-actor";
 import { getDialectTables } from "../../database/index";
@@ -42,8 +45,10 @@ import { NEXTLY_ERROR_STATUS } from "../../errors/error-codes";
 import { NextlyError } from "../../errors/nextly-error";
 import { env } from "../../lib/env";
 import { getNextlyLogger } from "../../observability/logger";
+import { pluginTransactionInFlow } from "../../plugins/database/plugin-transaction-in-flow";
 import type { PrincipalRef } from "../../plugins/principals/types";
 import type { RowLockServer } from "../../shared/lib/row-lock";
+import type { SerializingAdapter } from "../../shared/lib/run-adapter-transaction";
 import { isValidUUID } from "../auth/services/role/utils";
 import { pluginSettingsSecrets } from "../plugins/settings-service";
 
@@ -59,6 +64,7 @@ import {
 } from "./erasure-aware-insert";
 import { runLockedWrite } from "./person-write";
 import {
+  holdsDeletionLock,
   principalDigestTablesOf,
   readPrincipalDigests,
   type PrincipalDigestDb,
@@ -90,8 +96,31 @@ export type AuditEventKind =
    * one document when the row names one, otherwise every link ever issued.
    */
   | "preview-links-revoked"
+  /**
+   * A role was given to a person. Names who gave it and the person, with the
+   * role in metadata: `roleId`, `role` (its slug) and `expiresAt` where the
+   * assignment ends, plus `apiKeyId` when a key made the change.
+   */
   | "role-assigned"
+  /**
+   * A role was taken from a person, with the same parties and metadata as
+   * `role-assigned`, less the expiry.
+   */
   | "role-revoked"
+  /**
+   * An API key was created. Metadata: `apiKeyId`, `name`, `tokenType` (its
+   * access), `roleId` for a role-based key, and `expiresAt` (null for a key
+   * that never expires). Never the key, its hash or its prefix.
+   */
+  | "api-key-created"
+  /**
+   * An API key's name or description was changed. The same metadata as
+   * `api-key-created`, with `name` as it is now and `changed`, the names of
+   * the fields the request set. Never a description's text.
+   */
+  | "api-key-updated"
+  /** An API key was revoked, with the same metadata as `api-key-created`. */
+  | "api-key-revoked"
   /**
    * A collection was closed to super-admin, or opened to it again: from the
    * admin, by the super-admin who re-entered their password, or from the
@@ -416,8 +445,21 @@ export interface AuditEvent {
   attribution?: ActorAttribution;
 }
 
+/** How one row is written, as opposed to what it records. */
+export interface AuditWriteOptions {
+  /**
+   * The transaction of the change the row records. The row is then written
+   * inside it, whoever the actor, so it commits with the change and a change
+   * rolled back leaves no row. A row that cannot be stored is undone alone
+   * and the change goes on; a failure that ended the transaction itself
+   * escapes `write`. Without one, a row is written as it always was: a
+   * sign-in that fails keeps its row although its request fails.
+   */
+  tx?: unknown;
+}
+
 export interface AuditLogWriter {
-  write(event: AuditEvent): Promise<void>;
+  write(event: AuditEvent, options?: AuditWriteOptions): Promise<void>;
 }
 
 /**
@@ -722,6 +764,322 @@ export interface AuditLogWriterOptions {
   secrets?: () => readonly string[];
 }
 
+/** What a row is written through: the adapter, its dialect and its tables. */
+interface AuditTarget {
+  adapter: SerializingAdapter & { getDrizzle(): unknown };
+  dialect: SupportedDialect;
+  schema: ReturnType<typeof getDialectTables>;
+  table: unknown;
+  usersTable: unknown;
+}
+
+/**
+ * The adapter, dialect and tables a row is written through, or undefined
+ * when there is nothing to write it to.
+ */
+function auditTargetOf(
+  adapter: unknown,
+  event: AuditEvent
+): AuditTarget | undefined {
+  // Resolve tables from the adapter actually being written through, not
+  // from the process-wide DB_DIALECT: env.ts caches that on first read,
+  // so a process whose cache was populated by a different dialect would
+  // build rows in the wrong shape for this connection.
+  const dialect = adapterDialect(adapter);
+  if (!dialect) {
+    // Falling back to the environment here would restore exactly the
+    // coupling above, and silently: the row would be built for whatever
+    // dialect happened to be validated first and the insert would fail
+    // inside the catch below. Skipping loudly is the lesser harm.
+    getNextlyLogger().warn({
+      kind: "audit-log-write-skipped",
+      eventKind: event.kind,
+      reason: "adapter did not report a dialect",
+    });
+    return undefined;
+  }
+  const schema = getDialectTables(dialect);
+  const table = (schema as { auditLog?: unknown }).auditLog;
+  // The accounts table the attribution is checked against. Absent on the
+  // same older schema bundles that lack `auditLog`, and the erasure
+  // decision cannot be made without it.
+  const usersTable = (schema as { users?: unknown }).users;
+  // Dialect tables may not include auditLog if the consumer is running
+  // against an older schema bundle. Don't throw.
+  if (!table || !usersTable) return undefined;
+  return {
+    adapter: adapter as AuditTarget["adapter"],
+    dialect,
+    schema,
+    table,
+    usersTable,
+  };
+}
+
+/**
+ * Write one row: in the caller's transaction `tx` when one is handed over,
+ * otherwise in the transaction its decision needs (`runLockedWrite`).
+ */
+async function writeRow(
+  target: AuditTarget,
+  event: AuditEvent,
+  tx: unknown,
+  secrets: () => readonly string[]
+): Promise<ErasureAwareOutcome> {
+  const { adapter, dialect, schema, table, usersTable } = target;
+  const input = auditRowInput(event, table, usersTable);
+  const server = rowLockServer(adapter, dialect);
+  const namesPerson = Boolean(event.actorPrincipal || event.targetPrincipal);
+  const write = (executor: ErasureAwareDb) =>
+    namesPerson
+      ? writeNamingPerson(
+          executor as ErasureAwareDb & PrincipalDigestDb,
+          server,
+          principalDigestTablesOf(schema),
+          event,
+          input,
+          secrets()
+        )
+      : insertErasureAware(executor, server, input);
+  const joinsCaller = tx !== undefined;
+  if (
+    joinsCaller &&
+    dialect === "mysql" &&
+    savepointLandsInTransaction(adapter, tx)
+  ) {
+    return writeInMysqlSavepoint(tx, () => write(tx as ErasureAwareDb));
+  }
+  if (joinsCaller && namesPerson) {
+    refuseRowLeavingItsTransaction(adapter, dialect, tx);
+  }
+  return runLockedWrite(
+    adapter,
+    joinsCaller ? tx : adapter.getDrizzle(),
+    dialect,
+    write,
+    // A row joining the caller's transaction always takes the transaction
+    // path, which is what joins it, as a savepoint on PostgreSQL and SQLite:
+    // a row naming no account would otherwise go straight to the pool, on a
+    // connection of its own, and outlive the change's rollback.
+    { namesPerson, needsLock: joinsCaller || erasureNeedsLock(input) },
+    "audit write"
+  );
+}
+
+/**
+ * Refuse a row naming a person, joined to the caller's transaction `tx`,
+ * while the calling flow is inside a plugin transaction that holds the
+ * deleted-people lock and `tx` is not that transaction. Such a row is
+ * written in the plugin's transaction, so as not to wait on the lock it
+ * holds (`runLockedWrite`), and would then commit with the plugin's work
+ * even when the change it records, in `tx`, rolls back. Nothing in Nextly
+ * passes `tx` with a person named; the refusal keeps the row from ever
+ * outliving its change. Escapes the writer, so the change fails.
+ */
+function refuseRowLeavingItsTransaction(
+  adapter: unknown,
+  dialect: SupportedDialect,
+  tx: unknown
+): void {
+  if (dialect === "sqlite") return;
+  const flow = pluginTransactionInFlow();
+  if (flow === undefined || !holdsDeletionLock(flow)) return;
+  if (runsOnOpenTransaction(adapter, tx)) return;
+  throw escaping(
+    NextlyError.internal({
+      logContext: {
+        reason: "audit-row-outside-its-transaction",
+        message:
+          "A security row naming a person was written with `tx` while the flow is in a plugin transaction holding the deleted-people lock, and `tx` is not that transaction. It would commit with the plugin's transaction, not the change.",
+      },
+    })
+  );
+}
+
+/**
+ * Whether a savepoint sent through `tx` lands in a transaction, so the row
+ * can be written in a savepoint of its own (MySQL).
+ *
+ * Drizzle's own transaction handle ({@link isDrizzleTransaction}) always
+ * runs inside the transaction it was opened for, on that transaction's one
+ * connection, whether or not the adapter knows of it: one an outermost
+ * transaction opened through a Drizzle handle gives its work, which the
+ * adapter does not record, or one opened outside any of the adapter's
+ * transactions. Any other handle does only when the adapter built it for
+ * the transaction the calling flow has open ({@link runsOnOpenTransaction}).
+ * A handle on the pool is neither: each statement sent through it could run
+ * on a connection of its own.
+ */
+function savepointLandsInTransaction(adapter: unknown, tx: unknown): boolean {
+  return isDrizzleTransaction(tx) || runsOnOpenTransaction(adapter, tx);
+}
+
+/**
+ * Whether `tx` runs on the transaction the calling flow has open on
+ * `adapter`. Only when the flow has one open: then either the adapter
+ * built `tx` for it, which it records for the handles a joined part or a
+ * transaction context is given (`runsOn`), or `tx` is Drizzle's own
+ * transaction handle ({@link isDrizzleTransaction}), taken to be the one
+ * the flow's outermost transaction gave its work, which the adapter does not
+ * record. With no transaction open, or an adapter that cannot say, false.
+ */
+function runsOnOpenTransaction(adapter: unknown, tx: unknown): boolean {
+  const inFlow = (
+    adapter as {
+      transactionInFlow?: () =>
+        | { runsOn(executor: unknown): boolean }
+        | undefined;
+    }
+  ).transactionInFlow;
+  if (typeof inFlow !== "function") return false;
+  const open = inFlow.call(adapter as object);
+  if (open === undefined) return false;
+  return open.runsOn(tx) || isDrizzleTransaction(tx);
+}
+
+/**
+ * Whether `tx` is a Drizzle transaction handle rather than a database
+ * handle. Drizzle gives `rollback()` to its transaction class alone, the
+ * object a `transaction(work)` call hands `work`, and never to the database
+ * handle a pool or a single connection is wrapped in: having it is what
+ * makes a handle one that runs inside a transaction. Should an upgrade of
+ * Drizzle drop it, a joined row on MySQL takes the flat path again and the
+ * failed insert fails the whole change, which the MySQL integration test of
+ * a security log behind the code catches.
+ */
+function isDrizzleTransaction(tx: unknown): boolean {
+  return (
+    typeof tx === "object" &&
+    tx !== null &&
+    typeof (tx as { rollback?: unknown }).rollback === "function"
+  );
+}
+
+/**
+ * Errors the writer lets escape: they ended the caller's transaction, so the
+ * change it records cannot report success.
+ */
+const endsCallersTransaction = new WeakSet<object>();
+
+/**
+ * MySQL errors after which InnoDB has rolled back the whole transaction,
+ * not only the failed statement, or the connection holding it is gone: a
+ * deadlock (1213), the lock table full (1206), and the server gone or the
+ * connection lost (2006, 2013). A lock wait that timed out (1205) is not
+ * here: it undoes the whole transaction only where the server is set to,
+ * and then the savepoint is gone too, which the rollback to it finds.
+ */
+const MYSQL_TRANSACTION_ENDING_ERRNOS: ReadonlySet<number> = new Set([
+  1206, 1213, 2006, 2013,
+]);
+
+/** Driver codes for a connection that is gone. */
+const CONNECTION_LOST_CODES: ReadonlySet<string> = new Set([
+  "PROTOCOL_CONNECTION_LOST",
+  "ECONNRESET",
+  "EPIPE",
+]);
+
+/**
+ * Whether `error`, or an error it was caused by, ended the MySQL transaction
+ * it happened in. Drizzle wraps the driver's error, and the driver's carries
+ * the number.
+ */
+function endsMysqlTransaction(error: unknown): boolean {
+  let current: unknown = error;
+  for (let depth = 0; depth < 5 && current; depth += 1) {
+    const { errno, code, cause } = current as {
+      errno?: unknown;
+      code?: unknown;
+      cause?: unknown;
+    };
+    if (typeof errno === "number" && MYSQL_TRANSACTION_ENDING_ERRNOS.has(errno))
+      return true;
+    if (typeof code === "string" && CONNECTION_LOST_CODES.has(code))
+      return true;
+    current = cause;
+  }
+  return false;
+}
+
+/** `error`, marked to escape the writer (see {@link endsCallersTransaction}). */
+function escaping(error: unknown): unknown {
+  if (typeof error === "object" && error !== null) {
+    endsCallersTransaction.add(error);
+    return error;
+  }
+  const wrapped = NextlyError.internal({
+    logContext: { reason: "audit-write-ended-transaction" },
+  });
+  endsCallersTransaction.add(wrapped);
+  return wrapped;
+}
+
+/** The Drizzle surface a MySQL savepoint is set through. */
+interface StatementDb {
+  execute(query: SQL): Promise<unknown>;
+}
+
+/**
+ * Run `write` in a savepoint of the caller's MySQL transaction `tx`.
+ *
+ * A nested transaction joins MySQL's flat, and any failure inside one fails
+ * the whole change at its commit, so the row is written in a savepoint the
+ * writer sets itself. A row that cannot be stored (a missing column, a
+ * missing table) is rolled back to the savepoint, alone, and the change
+ * commits without it, as PostgreSQL's savepoint and SQLite's already let
+ * it. But a deadlock or a lost connection has already rolled the whole
+ * transaction back, and so has anything after which the savepoint can no
+ * longer be rolled back to: those escape the writer, so the change fails
+ * rather than report success for work that is gone.
+ */
+async function writeInMysqlSavepoint<R>(
+  tx: unknown,
+  write: () => Promise<R>
+): Promise<R> {
+  const run = (query: SQL) => (tx as StatementDb).execute(query);
+  const name = sql.identifier(`audit_row_${randomUUID().replaceAll("-", "")}`);
+  try {
+    await run(sql`SAVEPOINT ${name}`);
+  } catch (error) {
+    throw endsMysqlTransaction(error) ? escaping(error) : error;
+  }
+  let result: R;
+  try {
+    result = await write();
+  } catch (error) {
+    if (endsMysqlTransaction(error)) throw escaping(error);
+    try {
+      await run(sql`ROLLBACK TO SAVEPOINT ${name}`);
+    } catch {
+      throw escaping(error);
+    }
+    throw error;
+  }
+  try {
+    await run(sql`RELEASE SAVEPOINT ${name}`);
+  } catch (error) {
+    throw escaping(error);
+  }
+  return result;
+}
+
+/** Whether `err` was marked to escape the writer ({@link escaping}). */
+function escapesWriter(err: unknown): boolean {
+  return (
+    typeof err === "object" && err !== null && endsCallersTransaction.has(err)
+  );
+}
+
+/** Report a row that could not be written, which the change goes on without. */
+function reportWriteFailure(event: AuditEvent, err: unknown): void {
+  getNextlyLogger().warn({
+    kind: "audit-log-write-failed",
+    eventKind: event.kind,
+    error: err instanceof Error ? err.message : String(err),
+  });
+}
+
 export function buildAuditLogWriter(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   getService: (name: string) => any,
@@ -729,63 +1087,14 @@ export function buildAuditLogWriter(
 ): AuditLogWriter {
   const secrets = options.secrets ?? (() => pluginSettingsSecrets(env));
   return {
-    async write(event: AuditEvent): Promise<void> {
+    async write(
+      event: AuditEvent,
+      options: AuditWriteOptions = {}
+    ): Promise<void> {
       try {
-        const adapter = getService("adapter");
-        const db = adapter.getDrizzle();
-        // Resolve tables from the adapter actually being written through, not
-        // from the process-wide DB_DIALECT: env.ts caches that on first read,
-        // so a process whose cache was populated by a different dialect would
-        // build rows in the wrong shape for this connection.
-        const dialect = adapterDialect(adapter);
-        if (!dialect) {
-          // Falling back to the environment here would restore exactly the
-          // coupling above, and silently: the row would be built for whatever
-          // dialect happened to be validated first and the insert would fail
-          // inside the catch below. Skipping loudly is the lesser harm.
-          getNextlyLogger().warn({
-            kind: "audit-log-write-skipped",
-            eventKind: event.kind,
-            reason: "adapter did not report a dialect",
-          });
-          return;
-        }
-        const schema = getDialectTables(dialect);
-        const table = (schema as { auditLog?: unknown }).auditLog;
-        // The accounts table the attribution is checked against. Absent on the
-        // same older schema bundles that lack `auditLog`, and the erasure
-        // decision cannot be made without it.
-        const usersTable = (schema as { users?: unknown }).users;
-        if (!table || !usersTable) {
-          // Dialect tables may not include auditLog if the consumer is
-          // running against an older schema bundle. Don't throw.
-          return;
-        }
-        const input = auditRowInput(event, table, usersTable);
-        const server = rowLockServer(adapter, dialect);
-        const namesPerson = Boolean(
-          event.actorPrincipal || event.targetPrincipal
-        );
-        const write = namesPerson
-          ? (executor: ErasureAwareDb) =>
-              writeNamingPerson(
-                executor as ErasureAwareDb & PrincipalDigestDb,
-                server,
-                principalDigestTablesOf(schema),
-                event,
-                input,
-                secrets()
-              )
-          : (executor: ErasureAwareDb) =>
-              insertErasureAware(executor, server, input);
-        const outcome = await runLockedWrite(
-          adapter,
-          db,
-          dialect,
-          write,
-          { namesPerson, needsLock: erasureNeedsLock(input) },
-          "audit write"
-        );
+        const target = auditTargetOf(getService("adapter"), event);
+        if (!target) return;
+        const outcome = await writeRow(target, event, options.tx, secrets);
         if (outcome.targetAbsent) reportTargetAbsent(event);
 
         // Offer a retention pass, for the same reason content writes do: there
@@ -798,11 +1107,9 @@ export function buildAuditLogWriter(
         // must not fail because housekeeping could not run.
         await offerRetentionPass(getService);
       } catch (err) {
-        getNextlyLogger().warn({
-          kind: "audit-log-write-failed",
-          eventKind: event.kind,
-          error: err instanceof Error ? err.message : String(err),
-        });
+        // The one failure that escapes: the caller's transaction is gone.
+        if (escapesWriter(err)) throw err;
+        reportWriteFailure(event, err);
       }
     },
   };
