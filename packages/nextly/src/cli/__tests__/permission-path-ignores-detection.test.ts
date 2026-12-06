@@ -13,7 +13,7 @@
  * past the entry points, so an empty walk cannot pass for a clean one.
  */
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, relative, resolve } from "node:path";
+import { dirname, relative, resolve, sep } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
@@ -85,9 +85,18 @@ function walk(entries: readonly string[]): Map<string, string[]> {
   return reached;
 }
 
+/**
+ * `file` as named from the source folder, with `/` between its parts on every system: the names
+ * compared against are written that way, and Windows backslashes would let `not.toContain` pass
+ * on a name it can never match.
+ */
+function fromSrc(file: string): string {
+  return relative(SRC, file).split(sep).join("/");
+}
+
 describe("the permission path", () => {
   const reached = walk(PERMISSION_PATH);
-  const files = [...reached.keys()].map(file => relative(SRC, file));
+  const files = [...reached.keys()].map(fromSrc);
 
   it("is walked past its entry points (the control)", () => {
     for (const entry of PERMISSION_PATH) expect(files).toContain(entry);
@@ -103,7 +112,7 @@ describe("the permission path", () => {
   it("never imports the telemetry root, where detectAgent lives", () => {
     const importers = [...reached]
       .filter(([, bare]) => bare.includes("@nextlyhq/telemetry"))
-      .map(([file]) => relative(SRC, file));
+      .map(([file]) => fromSrc(file));
     expect(importers).toEqual([]);
   });
 
@@ -112,7 +121,7 @@ describe("the permission path", () => {
       .filter(file =>
         /\bdetectAgent\b|\bAI_AGENT\b/.test(readFileSync(file, "utf8"))
       )
-      .map(file => relative(SRC, file));
+      .map(fromSrc);
     expect(naming).toEqual([]);
   });
 });

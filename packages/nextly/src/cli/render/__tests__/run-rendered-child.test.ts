@@ -94,6 +94,16 @@ describe("a run in a process of its own", () => {
   }, 60_000);
 });
 
+/**
+ * Ctrl+C, as the child's own SIGINT listeners hear it. Elsewhere a real signal to the process;
+ * on Windows, which has no POSIX signals, `process.kill` with SIGINT ends a process outright
+ * (exit 1), while Node hands a console's Ctrl+C to the same SIGINT listeners. There the event is
+ * raised in the process, so the listeners, and what they decide, are the ones under test.
+ */
+const CTRL_C = `process.platform === "win32"
+  ? process.emit("SIGINT", "SIGINT")
+  : process.kill(process.pid, "SIGINT");`;
+
 /** Runs `body` as a fixture operation's run under --json in a process of its own, after `before`. */
 function runJsonIn(body: string, before = "") {
   const script = `
@@ -129,7 +139,7 @@ function onlyDocument(stdout: string): Record<string, unknown> {
 describe("a run under --json the process ends early", () => {
   it("Ctrl+C with nothing else listening: exit 130, and one document saying so", () => {
     const ran = runJsonIn(`
-      process.kill(process.pid, "SIGINT");
+      ${CTRL_C}
       await new Promise(() => {});
     `);
 
@@ -155,7 +165,7 @@ describe("a run under --json the process ends early", () => {
   it("Ctrl+C taken by another listener, which then ends the run: still one document", () => {
     const ran = runJsonIn(
       `
-        process.kill(process.pid, "SIGINT");
+        ${CTRL_C}
         await new Promise(() => {});
       `,
       // As a held schema lock does: it hears the signal, lets go, then ends the run.
@@ -176,7 +186,7 @@ describe("a run under --json the process ends early", () => {
   it("Ctrl+C taken by a listener that detaches itself before letting go: its cleanup still finishes", () => {
     const ran = runJsonIn(
       `
-        process.kill(process.pid, "SIGINT");
+        ${CTRL_C}
         await new Promise(() => {});
       `,
       // As the schema lock's own handler does: it takes its listener off first, then lets go

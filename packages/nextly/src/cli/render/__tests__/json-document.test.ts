@@ -3,6 +3,8 @@
  * present, an absent fact null; the result's shape named from the operation's ID and version; and
  * each error and warning in the CLI's error shape, a failure included.
  */
+import { resolve } from "node:path";
+
 import { describe, expect, it } from "vitest";
 
 import { NextlyError } from "../../../errors/nextly-error";
@@ -204,7 +206,8 @@ describe("documentTargetOf", () => {
       )
     ).toEqual({
       door: "local",
-      database: "/srv/app/data/nextly.db · SQLite",
+      // The file's full path on this system: a drive letter and backslashes on Windows.
+      database: `${resolve("/srv/app", "data", "nextly.db")} · SQLite`,
       place: "local",
     });
   });
