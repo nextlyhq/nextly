@@ -36,7 +36,7 @@ export type { JobPersonAction } from "../domains/jobs/job-person-action-record";
  *
  * @experimental
  */
-export type { JobActionRefusalReason } from "../domains/jobs/job-person-actions";
+export type { JobActionRefusalReason } from "../domains/jobs/job-action-refusal";
 
 /**
  * How long a finished job is kept BY DEFAULT.

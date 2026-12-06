@@ -64,6 +64,7 @@ import type { Logger } from "../../services/shared";
 import { resolveRunAs, type RunAsDeps } from "../../shared/lib/resolve-run-as";
 import type { SystemPermission } from "../auth/system-write-policy";
 
+import type { JobActionRefusalReason } from "./job-action-refusal";
 import { jobFailureAlerts, type JobFailureAlerts } from "./job-failed-notice";
 import {
   lastPersonAction,
@@ -153,31 +154,6 @@ async function jobOrRefuse(
   if (job === null) throw NextlyError.notFound({ logContext: { jobId: id } });
   return job;
 }
-
-/**
- * Why a Retry or a Cancel was refused, as a client reads it in the error's
- * `data.reason` (and the log records it): one list, so a client can tell the
- * refusals apart without reading their words. Each says no more than its
- * message does: `run-as-inactive` and `run-as-missing` name nobody.
- *
- * - `sweep`: one of the site's recurring sweeps, which every pass queues again;
- * - `not-failed`: Retry of a job that is not failed;
- * - `run-as-inactive`, `run-as-missing`: Retry of a job whose run-as person is
- *   deactivated, or no longer exists;
- * - `finished`: Cancel of a job that already succeeded;
- * - `not-cancellable`: Cancel of a job in a state no rule covers;
- * - `changed`: the job kept changing under the action; read it again.
- *
- * @experimental
- */
-export type JobActionRefusalReason =
-  | "sweep"
-  | "not-failed"
-  | "run-as-inactive"
-  | "run-as-missing"
-  | "finished"
-  | "not-cancellable"
-  | "changed";
 
 /**
  * A refusal, with words a person can act on and its reason for a client. The

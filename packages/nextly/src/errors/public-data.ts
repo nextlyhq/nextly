@@ -6,7 +6,7 @@
  * the caller didn't already provide, or operator-only context.
  */
 
-import type { JobActionRefusalReason } from "../domains/jobs/job-person-actions";
+import type { JobActionRefusalReason } from "../domains/jobs/job-action-refusal";
 
 export type ValidationPublicData = {
   errors: Array<{
