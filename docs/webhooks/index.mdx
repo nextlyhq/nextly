@@ -27,7 +27,8 @@ one. Core's are `entry.created`, `entry.updated`, `entry.deleted`, `entry.publis
 `entry.unpublished`, `entry.status_changed`, `single.updated`, `single.published`,
 `single.unpublished`, `media.uploaded`, `media.updated`, `media.deleted`, `user.created`,
 `user.deleted`, `workflow.stage_changed` (a part of a document changed its workflow stage or lost
-its approval; see [Workflows: Events](/docs/workflows#events)) and the form builder's
+its approval; see [Workflows: Events](/docs/workflows#events)), `release.scheduled`,
+`release.published`, `release.stopped`, `release.cancelled` and the form builder's
 `form.submission.created`. `*` is the only wildcard. `GET /admin/api/webhooks/event-types` lists every type an endpoint may
 subscribe to, with the plugin or `core` that declares it, to anyone who may read, create or update
 webhooks.
@@ -74,6 +75,133 @@ one limited to a collection with the same slug as the plugin. The delivery log s
 `plugin acme-shop · <id>`. `previous` is optional, and the event's changed fields are worked out from
 it as core's are. Like core's events, nothing is recorded while no endpoint exists and the audit trail
 is off. This surface is experimental.
+
+## Release events
+
+A [release](/docs/releases) sends an event of its own when it is scheduled, published, stopped or
+cancelled, so another system can act on the release as a whole, not one document at a time. Each is
+recorded in the same transaction as the change it describes: a change that fails sends nothing.
+
+| Type                | When                                                                                 | `actor` in `data`                                  |
+| ------------------- | ------------------------------------------------------------------------------------ | -------------------------------------------------- |
+| `release.scheduled` | It is scheduled, or rescheduled: a new time, or a stopped release scheduled again    | The person or API key who scheduled it             |
+| `release.published` | It ran, at its time or by **Publish now**                                            | The release for a run at its time; for Publish now, who asked |
+| `release.stopped`   | It can't go ahead: a document has a problem, is no longer approved, or is shared with a release that has one | The system                                        |
+| `release.cancelled` | It is cancelled                                                                      | The person or API key who cancelled it             |
+
+Its resource is `{ "kind": "release", "id": "…" }`. Its `data` holds the release's id, name, kind
+(`single` for a document scheduled on its own, otherwise `release`), its state after the change (a
+stopped release is `blocked`), the time it is scheduled for, when the change happened, its documents
+and who made the change. It names each document by where it lives, its id and whether the release
+publishes or unpublishes it, never by its content:
+
+```json
+{
+  "type": "release.scheduled",
+  "resource": { "kind": "release", "id": "01937c2e-5b1a-7f00-8a00-000000000001" },
+  "actor": { "type": "user", "id": "user_42" },
+  "data": {
+    "id": "01937c2e-5b1a-7f00-8a00-000000000001",
+    "name": "Spring launch",
+    "kind": "release",
+    "state": "scheduled",
+    "scheduledAt": "2027-03-01T09:00:00.000Z",
+    "occurredAt": "2027-02-20T14:12:05.000Z",
+    "documents": [
+      { "kind": "collection", "slug": "posts", "id": "post_1", "locale": null, "action": "publish" },
+      { "kind": "single", "slug": "homepage", "id": "home_1", "locale": null, "action": "unpublish" }
+    ],
+    "actor": { "kind": "person", "id": "user_42" },
+    "previousScheduledAt": "2027-02-25T09:00:00.000Z"
+  }
+}
+```
+
+`previousScheduledAt` is on a reschedule only: the time the release had before. A first schedule has
+none. The other three carry the same fields without it:
+
+```json
+{
+  "type": "release.published",
+  "data": {
+    "id": "01937c2e-5b1a-7f00-8a00-000000000001",
+    "name": "Spring launch",
+    "kind": "release",
+    "state": "published",
+    "scheduledAt": "2027-03-01T09:00:00.000Z",
+    "occurredAt": "2027-03-01T09:00:02.000Z",
+    "documents": [
+      { "kind": "collection", "slug": "posts", "id": "post_1", "locale": null, "action": "publish" }
+    ],
+    "actor": { "kind": "release", "id": "01937c2e-5b1a-7f00-8a00-000000000001" }
+  }
+}
+```
+
+```json
+{
+  "type": "release.stopped",
+  "data": {
+    "id": "01937c2e-5b1a-7f00-8a00-000000000001",
+    "name": "Spring launch",
+    "kind": "release",
+    "state": "blocked",
+    "scheduledAt": "2027-03-01T09:00:00.000Z",
+    "occurredAt": "2027-03-01T09:00:01.000Z",
+    "documents": [
+      { "kind": "collection", "slug": "posts", "id": "post_1", "locale": null, "action": "publish" }
+    ],
+    "actor": { "kind": "system" },
+    "reason": {
+      "code": "document-problem",
+      "message": "One of its documents has a problem that keeps it from going ahead."
+    }
+  }
+}
+```
+
+```json
+{
+  "type": "release.cancelled",
+  "data": {
+    "id": "01937c2e-5b1a-7f00-8a00-000000000001",
+    "name": "Spring launch",
+    "kind": "release",
+    "state": "cancelled",
+    "scheduledAt": "2027-03-01T09:00:00.000Z",
+    "occurredAt": "2027-02-27T16:40:00.000Z",
+    "documents": [
+      { "kind": "collection", "slug": "posts", "id": "post_1", "locale": null, "action": "publish" }
+    ],
+    "actor": { "kind": "person", "id": "user_42" }
+  }
+}
+```
+
+A stop's `reason.code` is `document-problem`, `not-approved` (a document it publishes is no longer
+approved) or `shares-documents` (it shares a document with a release that can't go ahead), and
+`reason.message` says the same in plain words. A release whose own documents are fine but which
+shares a document with one that can't go ahead is stopped with it, and says `shares-documents`.
+
+The envelope's own `actor` is `user` for a person, `apiKey` for a key, and `system` for the release
+itself and for a stop; `data.actor` names which. A release scheduled or cancelled by your own server
+code, with no person or key behind the call, names `{ "kind": "system" }` as its actor.
+
+A few cases send less than you might expect:
+
+- **Publish now** that moves a release's time to now sends no `release.scheduled`: only the
+  `release.published` that follows when it runs.
+- Cancelling a release that was never scheduled still sends `release.cancelled`, with `scheduledAt`
+  set to `null`.
+- A document in a collection or Single with `webhooks: false` is left out of `documents`, so the
+  release's event never names it and an endpoint limited to that collection doesn't get the event
+  because of it. The release's event is still sent, naming its other documents.
+
+An endpoint limited to certain collections gets a release's event when at least one of its documents
+is an entry of one of them; a Single in the release never matches, as a Single's own events don't.
+Each document the release publishes or unpublishes still sends its own event (`entry.published`,
+`single.unpublished` and the rest) beside the release's. An endpoint subscribed to `*` receives the
+release events too. They are experimental: their payloads may change before they are marked stable.
 
 ## Signing
 

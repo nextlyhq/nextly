@@ -82,6 +82,124 @@ describe("matchesFilter", () => {
       ).toBe(false);
     });
 
+    describe("a release's event", () => {
+      /** A release event holding these documents. */
+      const releaseEvent = (
+        documents: { kind: string; slug: string }[]
+      ): WebhookEvent =>
+        envelope({
+          type: "release.scheduled",
+          resource: { kind: "release", id: "rel-1" },
+          data: {
+            id: "rel-1",
+            documents: documents.map((document, n) => ({
+              ...document,
+              id: `doc-${n}`,
+              locale: null,
+              action: "publish",
+            })),
+          },
+        });
+
+      it("matches when one of its documents is in a listed collection", () => {
+        const f: FilterSpec = { version: 1, collections: ["posts"] };
+        expect(
+          matchesFilter(
+            f,
+            releaseEvent([
+              { kind: "collection", slug: "pages" },
+              { kind: "collection", slug: "posts" },
+            ])
+          )
+        ).toBe(true);
+      });
+
+      it("rejects when none of its documents is in a listed collection", () => {
+        const f: FilterSpec = { version: 1, collections: ["authors"] };
+        expect(
+          matchesFilter(
+            f,
+            releaseEvent([
+              { kind: "collection", slug: "pages" },
+              { kind: "collection", slug: "posts" },
+            ])
+          )
+        ).toBe(false);
+      });
+
+      it("never matches a collection by a Single's slug, as a Single's own event does not", () => {
+        const f: FilterSpec = { version: 1, collections: ["homepage"] };
+        expect(
+          matchesFilter(f, releaseEvent([{ kind: "single", slug: "homepage" }]))
+        ).toBe(false);
+      });
+
+      it("rejects, without throwing, a stored event whose data is not an object", () => {
+        const f: FilterSpec = { version: 1, collections: ["posts"] };
+        for (const data of [null, "posts", 3, ["posts"]]) {
+          expect(
+            matchesFilter(
+              f,
+              envelope({
+                type: "release.scheduled",
+                resource: { kind: "release", id: "rel-1" },
+                // A stored payload read back in a shape it was never written in.
+                data: data as unknown as Record<string, unknown>,
+              })
+            )
+          ).toBe(false);
+        }
+      });
+
+      it("rejects documents that are not a list", () => {
+        const f: FilterSpec = { version: 1, collections: ["posts"] };
+        expect(
+          matchesFilter(
+            f,
+            envelope({
+              type: "release.scheduled",
+              resource: { kind: "release", id: "rel-1" },
+              data: { documents: { kind: "collection", slug: "posts" } },
+            })
+          )
+        ).toBe(false);
+      });
+
+      it("skips entries that are not documents, and slugs that are not text", () => {
+        const f: FilterSpec = { version: 1, collections: ["posts", "3"] };
+        const withDocuments = (documents: unknown[]): WebhookEvent =>
+          envelope({
+            type: "release.scheduled",
+            resource: { kind: "release", id: "rel-1" },
+            data: { documents },
+          });
+        expect(
+          matchesFilter(
+            f,
+            withDocuments([null, "posts", 7, { kind: "collection", slug: 3 }])
+          )
+        ).toBe(false);
+        // Positive control: the same list with one real entry of `posts`.
+        expect(
+          matchesFilter(
+            f,
+            withDocuments([
+              null,
+              "posts",
+              7,
+              { kind: "collection", slug: 3 },
+              { kind: "collection", slug: "posts" },
+            ])
+          )
+        ).toBe(true);
+      });
+
+      it("rejects a release holding no documents", () => {
+        const f: FilterSpec = { version: 1, collections: ["posts"] };
+        expect(matchesFilter(f, releaseEvent([]))).toBe(false);
+      });
+    });
+
     it("rejects a collection filter when the envelope has no collection", () => {
       const f: FilterSpec = { version: 1, collections: ["posts"] };
       expect(matchesFilter(f, envelope({ resource: { kind: "single" } }))).toBe(
