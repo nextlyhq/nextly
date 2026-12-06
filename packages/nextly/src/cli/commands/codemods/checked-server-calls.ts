@@ -396,6 +396,12 @@ interface Bound {
    * is not known here, so none of them is read as the context.
    */
   shadowed: ReadonlySet<string>;
+  /**
+   * Names the file declares more than once (`const s = ctx.services` beside
+   * `list.map(s => …)`): which declaration a use reaches is not read here,
+   * so none of them is proven a plugin's own context, container or service.
+   */
+  reused: ReadonlySet<string>;
 }
 
 /** Whether `node` is `new Nextly(…)`: an instance whose default its own options set. */
@@ -647,7 +653,7 @@ function serviceBindings(id: SyntaxNode, init: unknown, bound: Bound): void {
   const proven = isContext(init, bound);
   for (const name of containerNames(id)) {
     bound.containers.add(name);
-    if (proven) bound.provenContainers.add(name);
+    if (proven && !bound.reused.has(name)) bound.provenContainers.add(name);
   }
   bindServicePattern(id, init, bound);
 }
@@ -658,7 +664,9 @@ function bindServiceMember(name: string, init: unknown, bound: Bound): void {
   if (service === undefined) return;
   bound.services.set(name, service);
   const container = (unwrapped(init) as SyntaxNode).object;
-  if (containerProven(container, bound)) bound.provenServices.add(name);
+  if (containerProven(container, bound) && !bound.reused.has(name)) {
+    bound.provenServices.add(name);
+  }
 }
 
 /** `const { collections, media: files } = ctx.services`: services, by the names given them. */
@@ -669,7 +677,9 @@ function bindServicePattern(id: SyntaxNode, init: unknown, bound: Bound): void {
   for (const property of (id.properties as unknown[]) ?? []) {
     const named = renamedProperty(property);
     if (named) bound.services.set(named.value, named.key);
-    if (named && proven) bound.provenServices.add(named.value);
+    if (named && proven && !bound.reused.has(named.value)) {
+      bound.provenServices.add(named.value);
+    }
     for (const name of defaultedNames(property)) bound.defaulted.add(name);
   }
 }
@@ -848,12 +858,14 @@ function readAssignment(
 function bindsServices(name: string, value: unknown, bound: Bound): boolean {
   // `saved = captured`: a second name for a plugin's own context.
   if (isContext(value, bound)) {
-    bound.contexts.add(name);
+    if (!bound.reused.has(name)) bound.contexts.add(name);
     return true;
   }
   if (isContainer(value, bound.containers)) {
     bound.containers.add(name);
-    if (containerProven(value, bound)) bound.provenContainers.add(name);
+    if (containerProven(value, bound) && !bound.reused.has(name)) {
+      bound.provenContainers.add(name);
+    }
     return true;
   }
   return isNode(value) && isContainer(value.object, bound.containers);
@@ -1080,8 +1092,10 @@ function boundNames(root: SyntaxNode): Bound {
     importsFromNextly: importsFromNextlyIn(root),
     imported: new Map(),
     shadowed: new Set(),
+    reused: new Set(),
   };
   bound.shadowed = shadowedContexts(root, bound.importsFromNextly);
+  bound.reused = reusedNames(root);
   // A name ever given an instance of its own (`api = new Nextly(…)`): that
   // instance's options set its default, so its calls are not read as relying
   // on the shared one's; the construction itself is rewritten instead.
@@ -1272,6 +1286,20 @@ function shadowedContexts(
     if ([...all].some(other => !contexts.has(other))) shadowed.add(name);
   }
   return shadowed;
+}
+
+/** The names `root` declares more than once, by any declaration (`Bound.reused`). */
+function reusedNames(root: SyntaxNode): Set<string> {
+  const seen = new Set<string>();
+  const reused = new Set<string>();
+  walk(root, node => {
+    for (const id of declaredIdentifiers(node)) {
+      const name = id.name as string;
+      if (seen.has(name)) reused.add(name);
+      seen.add(name);
+    }
+  });
+  return reused;
 }
 
 /** The identifiers `node` declares: a function's, class's or catch's names and parameters, a variable's. */
@@ -2182,6 +2210,82 @@ function parserPlugins(file: string): ("typescript" | "jsx")[] {
   if (/\.(tsx)$/.test(file)) return ["typescript", "jsx"];
   if (/\.(ts|mts|cts)$/.test(file)) return ["typescript"];
   return ["jsx"];
+}
+
+/**
+ * Whether `source` may hand the shared instance a configuration: whether it
+ * names `requireNextly`, or a name it imports it under (`import {
+ * requireNextly as getCms }`), anywhere but in an import, an export list or
+ * an empty call, `requireNextly()`. Read from the parsed file, so a comment or
+ * a string naming it is not code. It errs toward yes: a call with arguments,
+ * the getter handed on as a value (`const get = requireNextly`), or a file
+ * that does not parse all count, since each may configure it, and every call
+ * on the shared instance is then listed rather than given trust.
+ */
+export function configuresSharedInstance(
+  source: string,
+  file: string,
+  parser: typeof parse
+): boolean {
+  if (!source.includes("requireNextly")) return false;
+  let root: SyntaxNode;
+  try {
+    root = parser(source, {
+      sourceType: "unambiguous",
+      plugins: parserPlugins(file),
+    }) as unknown as SyntaxNode;
+  } catch {
+    return true;
+  }
+  const names = new Set(["requireNextly"]);
+  const quiet = new Set<unknown>();
+  walk(root, node => {
+    for (const id of quietIdentifiers(node)) quiet.add(id);
+    const alias = getterAlias(node);
+    if (alias !== undefined) names.add(alias);
+  });
+  let mentioned = false;
+  walk(root, node => {
+    if (
+      node.type === "Identifier" &&
+      names.has(node.name as string) &&
+      !quiet.has(node)
+    ) {
+      mentioned = true;
+    }
+  });
+  return mentioned;
+}
+
+/**
+ * The identifiers in `node` that hand the shared instance nothing: an import
+ * or export specifier's names, and the callee of an empty call (`name()`,
+ * `runtime.name()`).
+ */
+function quietIdentifiers(node: SyntaxNode): unknown[] {
+  if (node.type === "ImportSpecifier" || node.type === "ExportSpecifier") {
+    return [node.imported, node.local, node.exported];
+  }
+  if (
+    node.type !== "CallExpression" ||
+    ((node.arguments as unknown[]) ?? []).length > 0
+  ) {
+    return [];
+  }
+  const callee = node.callee;
+  if (!isNode(callee)) return [];
+  return callee.type === "MemberExpression" && callee.computed !== true
+    ? [callee.property]
+    : [callee];
+}
+
+/** The name an import gives `requireNextly`: `getCms` of `{ requireNextly as getCms }`. */
+function getterAlias(node: SyntaxNode): string | undefined {
+  if (node.type !== "ImportSpecifier") return undefined;
+  const { imported, local } = node;
+  if (!isNode(imported) || !isNode(local)) return undefined;
+  const name = imported.type === "Identifier" ? imported.name : imported.value;
+  return name === "requireNextly" ? (local.name as string) : undefined;
 }
 
 /**

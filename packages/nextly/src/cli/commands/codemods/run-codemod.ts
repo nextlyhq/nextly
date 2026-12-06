@@ -16,6 +16,7 @@
 import { readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
 
+import type { parse } from "@babel/parser";
 import type { Command } from "commander";
 
 import { createContext } from "../../context";
@@ -24,6 +25,7 @@ import { exitWithError } from "../../errors";
 import type { CodemodName } from "../codemods.command";
 
 import {
+  configuresSharedInstance,
   rewriteCheckedServerCalls,
   type CallSite,
 } from "./checked-server-calls";
@@ -133,61 +135,16 @@ type Ran = Awaited<ReturnType<typeof runOver>>;
  */
 async function configuringFile(
   files: string[],
-  root: string
+  root: string,
+  parser: typeof parse
 ): Promise<string | undefined> {
   for (const file of files) {
     const source = await readFile(file, "utf8");
-    if (configuresShared(source)) return projectPath(root, file);
+    if (configuresSharedInstance(source, file, parser)) {
+      return projectPath(root, file);
+    }
   }
   return undefined;
-}
-
-/**
- * Whether `source` may hand `requireNextly` a configuration, by its own name or
- * an alias it imports it under (`import { requireNextly as getCms }`), so a
- * renamed getter configures the shared instance as the plain one does.
- *
- * Read from the text, erring the safe way: comments and import declarations
- * are set aside, and every other mention counts unless it is a call with
- * nothing between its parentheses. So a call with arguments counts whatever
- * stands between the name and them (a comment, a type argument), and so does
- * the getter handed on as a value (`const get = requireNextly`), whose calls
- * cannot be followed here.
- */
-function configuresShared(source: string): boolean {
-  const aliases = [...source.matchAll(/\brequireNextly\s+as\s+([\w$]+)/g)];
-  const names = ["requireNextly", ...aliases.map(alias => alias[1]!)];
-  const code = withoutImports(withoutComments(source));
-  return names.some(name => mentionsBeyondEmptyCall(code, name));
-}
-
-/** `source` with its comments blanked, so nothing in one is read as code. */
-function withoutComments(source: string): string {
-  return source.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, " ");
-}
-
-/** `source` with its import declarations, and re-exports from a module, removed. */
-function withoutImports(source: string): string {
-  // Each form spelled out, so a match cannot run on past the declaration
-  // into the code after it: `import a, { b as c } from "m"`, `import * as n
-  // from "m"`, `export { b } from "m"` and `export * from "m"`.
-  return source.replace(
-    /\bimport\s+(?:type\s+)?[\w$*\s,]*(?:\{[^{}]*\})?\s*from\s*(['"])[^'"\n]*\1|\bexport\s+(?:type\s+)?(?:\{[^{}]*\}|\*(?:\s+as\s+[\w$]+)?)\s*from\s*(['"])[^'"\n]*\2/g,
-    " "
-  );
-}
-
-/** Whether `code` names `name` anywhere but in an empty call, `name()`. */
-function mentionsBeyondEmptyCall(code: string, name: string): boolean {
-  const escaped = name.replace(/\$/g, "\\$");
-  const mention = new RegExp(`(?<![\\w$])${escaped}(?![\\w$])`, "g");
-  // An empty call: the name, an optional type argument, and `()`.
-  const emptyCall = /^\s*(?:<[^<>()]*>\s*)?\(\s*\)/;
-  for (const found of code.matchAll(mention)) {
-    const after = code.slice(found.index + name.length);
-    if (!emptyCall.test(after)) return true;
-  }
-  return false;
 }
 
 async function runOver(
@@ -207,7 +164,8 @@ async function runOver(
   // rewrites, so every project file is read for it, skipping the same folders.
   const sharedConfiguredIn = await configuringFile(
     await sourceFiles(root),
-    root
+    root,
+    parse
   );
   for (const file of files) {
     const source = await readFile(file, "utf8");

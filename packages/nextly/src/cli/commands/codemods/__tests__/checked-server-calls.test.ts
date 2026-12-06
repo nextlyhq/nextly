@@ -618,6 +618,17 @@ describe("a plugin service call that relied on the trusted default", () => {
     expect(inShadow.output).toBe(shadowed);
     expect(inShadow.rewritten).toEqual([]);
     expect(inShadow.unrewritable).toHaveLength(1);
+    // The same for a second name for the container, or a service, that a
+    // callback's parameter shadows: the call is listed, never given trust.
+    for (const source of [
+      `import { definePlugin } from "nextly";\nexport default definePlugin({ init(ctx) { const s = ctx.services; clients.map(s => s.users.findById(id)); } });`,
+      `import { definePlugin } from "nextly";\nexport default definePlugin({ init(ctx) { const users = ctx.services.users; clients.map(users => users.findById(id)); } });`,
+    ]) {
+      const { output, rewritten, unrewritable } = run(source);
+      expect(output, source).toBe(source);
+      expect(rewritten, source).toEqual([]);
+      expect(unrewritable, source).toHaveLength(1);
+    }
     // A hook held deeper in the definition, in an object or a list, is.
     expect(
       run(

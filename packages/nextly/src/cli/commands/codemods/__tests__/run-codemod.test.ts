@@ -111,6 +111,10 @@ describe("nextly codemods run", () => {
       'export const boot = () => requireNextly({ overrideAccess: false })\nimport { x } from "y"\n',
     ],
     [
+      "on a line after a string holding //",
+      'const url = "https://example.com"; export const boot = () => requireNextly({ overrideAccess: false });\n',
+    ],
+    [
       "through a second name for the getter",
       "const get = requireNextly;\nexport const boot = () => get({ overrideAccess: false });\n",
     ],
@@ -141,7 +145,7 @@ describe("nextly codemods run", () => {
   it("reads a file that only imports the getter, or calls it with nothing, as configuring nothing", async () => {
     await project({
       "lib/cms.ts":
-        'import { requireNextly } from "nextly/runtime";\n// requireNextly(config) is never called here.\nexport const cms = () => requireNextly( /* no defaults */ );\n',
+        'import { requireNextly } from "nextly/runtime";\n// requireNextly(config) is never called here.\nconst note = "requireNextly(config)";\nexport const cms = () => requireNextly( /* no defaults */ );\n',
       "app/page.ts": TRUSTED_READ,
     });
     const report = JSON.parse(await run({ dryRun: true, json: true })) as {
