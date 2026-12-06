@@ -156,9 +156,17 @@ each stands in a stage of its own: Spanish can be approved while French is still
 - **The header** leads with the step this person may take next: Submit for review for a writer,
   Approve for a reviewer, with Request changes beside it. A person who may publish sees Publish,
   held with a lock and why ("Needs approval: In review, waiting for Editors") until the content
-  is approved. The held Publish stays reachable by keyboard and touch: pressing it shows why
-  beside it, and publishes nothing. "Choose what to publish…", in the menu beside Publish, lists
-  what holds each part and who can unblock it.
+  is approved. The held Publish stays reachable by keyboard and touch. Pressing it opens
+  **Ready to publish?**, which publishes nothing. It says what blocks publishing ("Not approved
+  yet"), the stage the document waits in and since when, who it waits for and when it is due,
+  and who can approve it ("Anyone with the Editors role can approve it."). It also offers
+  **Publish without review…** to people allowed to use it. It closes with Escape or Close, and
+  focus goes back to Publish. "Choose what to publish…", in the menu beside Publish, lists what
+  holds each part and who can unblock it.
+- **Right after a save** the editor reads the review state again, because a save can move it:
+  an edit to approved content sends it back to review. Until that read is back, every step
+  and Publish shows as busy and does nothing when pressed. Press it again once the read is
+  back; it then acts on the document as it now stands.
 - **The line under the title** says where the document stands: "Draft · In review · waiting for
   Editors", or "Published · Changes in review" for a live page whose changes wait. Each stage is
   drawn as its words with a shape for its kind, never as a button. A live page whose changes
