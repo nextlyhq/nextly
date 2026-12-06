@@ -48,6 +48,10 @@ import {
   validateExternalUrl,
 } from "../../../utils/validate-external-url";
 import type { DeliverTransport } from "../deliver";
+import {
+  deliveryFailureAlerts,
+  openFailuresOfDelivery,
+} from "../delivery-failed-notice";
 import type { WebhookEndpointRegistry } from "../endpoint-registry";
 import { refreshEndpointPresence } from "../recording-activation";
 import { decryptWebhookSecret, generateWebhookSecret } from "../secret";
@@ -453,6 +457,10 @@ export class WebhookEndpointService extends BaseService {
       await this.query(() =>
         this.cancelQueuedDeliveries(this.db, id, "webhook disabled")
       );
+      // Turned off, its failures are no longer anyone's to fix. After the
+      // write, and never failing it: an alert left open is closed as soon as
+      // anyone reads it, since the alert finds the webhook off.
+      await deliveryFailureAlerts(this.logger).fixed(id);
     }
 
     const updated = await this.getEndpoint(id);
@@ -562,6 +570,10 @@ export class WebhookEndpointService extends BaseService {
       })
     );
     await this.refreshRecordingGate();
+    // Deleted, its failures are no longer anyone's to fix. After the delete
+    // commits, and never failing it: an alert left open is closed as soon as
+    // anyone reads it, since the alert finds the webhook deleted.
+    await deliveryFailureAlerts(this.logger).fixed(id);
   }
 
   /**
@@ -841,6 +853,16 @@ export class WebhookEndpointService extends BaseService {
     webhookId: string,
     deliveryId: string
   ): Promise<void> {
+    // The failure alerts this redelivery acts on, read before the delivery is
+    // made runnable: once the re-arm commits, a runner may send it, fail it
+    // and record a new failure before the alert is told, and that one must
+    // stay open. Read outside the transaction, so a failed read can never
+    // abort the re-arm.
+    const actedOn = await openFailuresOfDelivery(
+      webhookId,
+      deliveryId,
+      this.logger
+    );
     const outcome = await this.query(() =>
       this.adapter.transaction(async tx => {
         const rows = await tx.select<{ lockedUntil: Date | null }>(
@@ -932,6 +954,13 @@ export class WebhookEndpointService extends BaseService {
         logContext: { entity: "webhook-endpoint", id: webhookId },
       });
     }
+    // Re-sent, its failure is being acted on: its open alert is fixed, after
+    // the re-arm commits and never failing it.
+    await deliveryFailureAlerts(this.logger).redelivered(
+      webhookId,
+      deliveryId,
+      actedOn
+    );
   }
 
   private notFound(id: string): NextlyError {
