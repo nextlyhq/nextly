@@ -1,0 +1,177 @@
+/**
+ * The retention windows a site last started with, and the security row a
+ * start writes when they changed.
+ *
+ * Retention is the one way rows leave the two logs, and the windows are set
+ * only in configuration. A shorter window is therefore the one change that
+ * deletes recorded history, and it arrives as a deploy rather than as anything
+ * a person does in the admin. So each start compares the windows it runs with
+ * against the ones recorded in `nextly_meta`, and a start whose windows differ
+ * writes one `audit-retention-changed` row naming the windows before and
+ * after, as the System.
+ *
+ * A first start that records windows at all writes a row only when they are
+ * not the defaults: an existing site on the defaults has nothing to report,
+ * and one already running a custom window has its window recorded once, with
+ * no `…Before` facts, since nothing says what it ran with earlier.
+ *
+ * @module domains/audit/retention-window-check
+ */
+import type { MetaService } from "../meta/services/meta-service";
+
+import type { AuditLogWriter } from "./audit-log-writer";
+import {
+  DEFAULT_AGENT_READ_MAX_AGE_MS,
+  resolveAuditRetentionConfig,
+  type ResolvedAuditRetentionConfig,
+} from "./retention-config";
+
+/** The `nextly_meta` key holding the windows the site last started with. */
+export const RETENTION_WINDOWS_META_KEY = "audit.retention.windows";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * One window as recorded: a number of days, or `"forever"` for a window that
+ * keeps every row. Whole for every window set in days, and a fraction of a
+ * day for one that is not, so two different windows never read the same.
+ */
+type RecordedWindow = number | "forever";
+
+/** The three windows, as recorded and as a row's facts give them. */
+interface RetentionWindows {
+  /** The activity log (`activity_log`). */
+  activity: RecordedWindow;
+  /** Sign-ins and security (`audit_log`). */
+  auth: RecordedWindow;
+  /** Agents' read rows, built in rather than configured. */
+  agentReads: RecordedWindow;
+}
+
+function recordedWindow(maxAgeMs: number | false): RecordedWindow {
+  return maxAgeMs === false ? "forever" : maxAgeMs / DAY_MS;
+}
+
+/** The windows a resolved policy runs with. */
+function retentionWindowsOf(
+  policy: ResolvedAuditRetentionConfig
+): RetentionWindows {
+  return {
+    activity: recordedWindow(policy.activityMaxAgeMs),
+    auth: recordedWindow(policy.authMaxAgeMs),
+    agentReads: recordedWindow(DEFAULT_AGENT_READ_MAX_AGE_MS),
+  };
+}
+
+function isRecordedWindow(value: unknown): value is RecordedWindow {
+  return (
+    value === "forever" ||
+    (typeof value === "number" && Number.isFinite(value) && value > 0)
+  );
+}
+
+/**
+ * A stored value read back as windows, or `undefined` for none: no row, the
+ * placeholder a first start makes, or a value nothing here wrote, which is
+ * treated as never recorded rather than trusted.
+ */
+function readRecordedWindows(value: unknown): RetentionWindows | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const { activity, auth, agentReads } = value as Record<string, unknown>;
+  return isRecordedWindow(activity) &&
+    isRecordedWindow(auth) &&
+    isRecordedWindow(agentReads)
+    ? { activity, auth, agentReads }
+    : undefined;
+}
+
+function sameWindows(a: RetentionWindows, b: RetentionWindows): boolean {
+  return (
+    a.activity === b.activity &&
+    a.auth === b.auth &&
+    a.agentReads === b.agentReads
+  );
+}
+
+/** What a start found, for the caller's log and for tests. */
+export type RetentionWindowOutcome =
+  /** The windows are the ones recorded: nothing written. */
+  | "unchanged"
+  /** No windows were recorded and these are the defaults: recorded, no row. */
+  | "first-recorded"
+  /** The windows were recorded and a row written. */
+  | "recorded"
+  /** Another start recorded them first; it wrote any row there was. */
+  | "taken";
+
+/** What {@link recordRetentionWindowChange} reads and writes through. */
+export interface RetentionWindowCheckDeps {
+  meta: Pick<MetaService, "getEntry" | "insertIfAbsent" | "compareAndSet">;
+  /** Runs `work` in one transaction, handing it the transaction's executor. */
+  transaction: <T>(work: (executor: unknown) => Promise<T>) => Promise<T>;
+  audit: AuditLogWriter;
+}
+
+/**
+ * Compare the windows `policy` runs with against the ones recorded, record
+ * them, and write an `audit-retention-changed` row when they differ.
+ *
+ * One transaction holds the record and the row, so a start that dies between
+ * them leaves neither. Several instances starting at once write one row: the
+ * record moves by compare-and-set from the exact value each read, so only the
+ * start that moves it writes the row, and every other finds it moved
+ * (`"taken"`). A start with no record makes an empty one first, so even the
+ * first start of several has a value to compare against.
+ */
+export async function recordRetentionWindowChange(
+  deps: RetentionWindowCheckDeps,
+  policy: ResolvedAuditRetentionConfig
+): Promise<RetentionWindowOutcome> {
+  const after = retentionWindowsOf(policy);
+  return deps.transaction(async executor => {
+    let entry = await deps.meta.getEntry(RETENTION_WINDOWS_META_KEY, executor);
+    if (!entry.present) {
+      await deps.meta.insertIfAbsent(
+        RETENTION_WINDOWS_META_KEY,
+        null,
+        executor
+      );
+      entry = await deps.meta.getEntry(RETENTION_WINDOWS_META_KEY, executor);
+    }
+    const stored = entry.present ? entry.value : null;
+    const before = readRecordedWindows(stored);
+    if (before && sameWindows(before, after)) return "unchanged";
+
+    const moved = await deps.meta.compareAndSet(
+      RETENTION_WINDOWS_META_KEY,
+      stored,
+      after,
+      executor
+    );
+    if (!moved) return "taken";
+
+    const defaults = retentionWindowsOf(resolveAuditRetentionConfig());
+    if (!before && sameWindows(after, defaults)) return "first-recorded";
+
+    await deps.audit.write(
+      {
+        kind: "audit-retention-changed",
+        actorKind: "system",
+        metadata: {
+          ...(before
+            ? {
+                activityBefore: before.activity,
+                authBefore: before.auth,
+                agentReadsBefore: before.agentReads,
+              }
+            : {}),
+          activityAfter: after.activity,
+          authAfter: after.auth,
+          agentReadsAfter: after.agentReads,
+        },
+      },
+      { tx: executor }
+    );
+    return "recorded";
+  });
+}

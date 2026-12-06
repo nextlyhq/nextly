@@ -1,0 +1,212 @@
+---
+title: Keeping the log append-only
+description: The database permissions that stop the site itself from editing or clearing its activity and security records.
+---
+
+Nextly adds activity and security records and never rewrites them. Three things change a record
+after it is written, and nothing else does:
+
+| What | Changes | Why |
+|---|---|---|
+| The retention pass | Deletes records older than their window | Keeps the log to the window your configuration sets (see [Retention](/docs/audit-log#retention)) |
+| Erasing a person | Clears the columns that identify them | A deletion request removes the person and keeps the record (see [Erasing a person](/docs/audit-log#erasing-a-person-without-erasing-the-record)) |
+| Renaming a collection or Single | Moves its activity records to the new name | A record names its collection by its slug, and who may read a record is judged by that collection. Only the slug changes: never who acted, when, what they did or which fields changed |
+
+No button, route, Direct API call, CLI command or agent operation clears, deletes or edits a
+record, and Nextly's own tests fail on any code that would.
+
+That is a promise about Nextly's code. The permissions on this page make the database keep it
+too, so that a bug, a plugin or someone holding the site's database password can't quietly
+rewrite the log.
+
+## What the database can and can't protect
+
+Run your site with two database users:
+
+- **The owner** creates the tables. Run `nextly migrate` as the owner, and the development schema
+  push if you use one against this database.
+- **The site's user** is the one in the site's `DATABASE_URL` in production. It reads and writes
+  rows, and it can't create, change or drop tables.
+
+The permissions below protect the log from the site's user. They don't protect it from the owner
+or from a database superuser, who can change any permission back: keep the owner's password out
+of the deployed site. Migrations at start (`db.runMigrationsOnBoot`) change tables, so they need
+the owner; leave them off when the site runs as its own user.
+
+## PostgreSQL
+
+Run this as the owner, after `nextly migrate` has created the tables. Replace `site_user`, the
+password and `your_database` with your own, and `public` with your schema if you set
+`db.postgres.schema`.
+
+```sql title="PostgreSQL"
+CREATE ROLE site_user LOGIN PASSWORD 'choose-a-password';
+GRANT CONNECT ON DATABASE your_database TO site_user;
+GRANT USAGE ON SCHEMA public TO site_user;
+
+-- Every table: read and write rows, and nothing else.
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO site_user;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO site_user;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO site_user;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO site_user;
+
+-- The two logs: read and add records, delete for retention, and edit only
+-- the columns erasure and a rename change.
+REVOKE ALL ON activity_log, audit_log FROM site_user;
+GRANT SELECT, INSERT, DELETE ON activity_log, audit_log TO site_user;
+GRANT UPDATE (user_name, user_email, identity_erased_at, collection) ON activity_log TO site_user;
+GRANT UPDATE (ip_address, user_agent, identity_erased_at, metadata, actor_principal_id, target_principal_id) ON audit_log TO site_user;
+```
+
+`ALTER DEFAULT PRIVILEGES` gives the site's user the tables the owner creates later, such as a new
+collection's, so it holds for every later migration. An update of any other column of either log
+is refused with `permission denied`.
+
+The columns the site may change, and why:
+
+| Table | Column | Changed by |
+|---|---|---|
+| `activity_log` | `user_name`, `user_email`, `identity_erased_at` | Erasing a person |
+| `activity_log` | `collection` | Renaming a collection or Single |
+| `audit_log` | `ip_address`, `user_agent`, `identity_erased_at`, `metadata` | Erasing a person (`metadata` on a plugin's records only) |
+| `audit_log` | `actor_principal_id`, `target_principal_id` | Erasing a person a plugin defines, whose id is replaced by a digest |
+
+Without the column grants, deleting a user fails, because erasing them is part of the deletion.
+Without `DELETE`, retention stops: each pass fails, the failure is logged and the site carries on,
+so the log grows while the configuration says otherwise. If you keep the log forever
+(`retention: false`), you can revoke `DELETE` on both tables.
+
+## MySQL
+
+A MySQL grant on the whole database can't be narrowed for one table, so the site's user gets
+row access to every table, and two triggers refuse its edits of either log. Run this as the
+owner, after `nextly migrate`, replacing `site_user`, the password and `your_database`. In the
+`mysql` client, the `DELIMITER` lines let a trigger's body hold `;`.
+
+```sql title="MySQL"
+CREATE USER 'site_user'@'%' IDENTIFIED BY 'choose-a-password';
+GRANT SELECT, INSERT, UPDATE, DELETE ON your_database.* TO 'site_user'@'%';
+USE your_database;
+
+DELIMITER //
+CREATE TRIGGER activity_log_append_only BEFORE UPDATE ON activity_log FOR EACH ROW
+BEGIN
+  IF SUBSTRING_INDEX(USER(), '@', 1) = 'site_user' AND NOT (
+    NEW.id <=> OLD.id AND NEW.user_id <=> OLD.user_id AND NEW.actor_type <=> OLD.actor_type
+    AND NEW.action <=> OLD.action AND NEW.entry_id <=> OLD.entry_id
+    AND NEW.entry_title <=> OLD.entry_title AND NEW.locale <=> OLD.locale
+    AND NEW.subject_kind <=> OLD.subject_kind AND NEW.metadata <=> OLD.metadata
+    AND NEW.created_at <=> OLD.created_at AND NEW.agent_name <=> OLD.agent_name
+    AND NEW.agent_session_id <=> OLD.agent_session_id AND NEW.door <=> OLD.door
+    AND NEW.credential_id <=> OLD.credential_id
+    AND NEW.approval_request_id <=> OLD.approval_request_id
+    AND NEW.approved_by_user_id <=> OLD.approved_by_user_id
+    AND NEW.approved_via <=> OLD.approved_via
+    AND NEW.approval_decision <=> OLD.approval_decision AND NEW.grant_id <=> OLD.grant_id
+    AND NEW.undoes_session_id <=> OLD.undoes_session_id
+    AND NEW.deployment_host <=> OLD.deployment_host
+    AND NEW.deployment_commit <=> OLD.deployment_commit
+  ) THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'activity_log: only erasure and a rename edit a record';
+  END IF;
+END//
+
+CREATE TRIGGER audit_log_append_only BEFORE UPDATE ON audit_log FOR EACH ROW
+BEGIN
+  IF SUBSTRING_INDEX(USER(), '@', 1) = 'site_user' AND NOT (
+    NEW.id <=> OLD.id AND NEW.kind <=> OLD.kind AND NEW.actor_user_id <=> OLD.actor_user_id
+    AND NEW.target_user_id <=> OLD.target_user_id AND NEW.created_at <=> OLD.created_at
+    AND NEW.actor_kind <=> OLD.actor_kind
+    AND NEW.actor_principal_kind <=> OLD.actor_principal_kind
+    AND NEW.target_principal_kind <=> OLD.target_principal_kind
+    AND NEW.agent_name <=> OLD.agent_name AND NEW.agent_session_id <=> OLD.agent_session_id
+    AND NEW.door <=> OLD.door AND NEW.credential_id <=> OLD.credential_id
+    AND NEW.approval_request_id <=> OLD.approval_request_id
+    AND NEW.approved_by_user_id <=> OLD.approved_by_user_id
+    AND NEW.approved_via <=> OLD.approved_via
+    AND NEW.approval_decision <=> OLD.approval_decision AND NEW.grant_id <=> OLD.grant_id
+    AND NEW.undoes_session_id <=> OLD.undoes_session_id
+    AND NEW.deployment_host <=> OLD.deployment_host
+    AND NEW.deployment_commit <=> OLD.deployment_commit
+  ) THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'audit_log: only erasure edits a record';
+  END IF;
+END//
+DELIMITER ;
+```
+
+Each trigger lists every column the site may not change, and leaves out the ones in the
+PostgreSQL table above. The site's user can't drop the triggers (that needs the `TRIGGER`
+privilege) or empty a table with `TRUNCATE` (that needs `DROP`). A trigger doesn't fire for the
+owner, so `nextly migrate` is unaffected.
+
+A few things to know:
+
+- Creating a trigger needs the `TRIGGER` privilege, and while binary logging is on, as it is by
+  default, also `SUPER` or the server setting `log_bin_trust_function_creators`. Some hosted MySQL
+  services grant neither; there, set `log_bin_trust_function_creators` in the service's settings.
+- A column a later Nextly release adds to either log isn't in the trigger, so the site's user
+  could change it. When the release notes say a log gained a column, drop both triggers and
+  create them again from this page.
+
+## Deleting only what is past the window
+
+The permissions above let the site's user delete any record, since that is how retention works.
+You can also make the database refuse to delete a record younger than its window, so that
+nothing but an aged record can ever be deleted, even by someone holding the site's password. The
+cost: the number of days below must match your configured window, or be smaller. When you
+lengthen a window, change it here first; when you shorten one, the database keeps the records
+the new window no longer wants until you change it here too.
+
+```sql title="PostgreSQL, optional"
+ALTER TABLE activity_log ENABLE ROW LEVEL SECURITY;
+CREATE POLICY site_reads ON activity_log FOR SELECT TO site_user USING (true);
+CREATE POLICY site_writes ON activity_log FOR INSERT TO site_user WITH CHECK (true);
+CREATE POLICY site_edits ON activity_log FOR UPDATE TO site_user USING (true) WITH CHECK (true);
+CREATE POLICY site_prunes ON activity_log FOR DELETE TO site_user
+  USING (created_at < (now() AT TIME ZONE 'UTC') - interval '90 days');
+
+ALTER TABLE audit_log ENABLE ROW LEVEL SECURITY;
+CREATE POLICY site_reads ON audit_log FOR SELECT TO site_user USING (true);
+CREATE POLICY site_writes ON audit_log FOR INSERT TO site_user WITH CHECK (true);
+CREATE POLICY site_edits ON audit_log FOR UPDATE TO site_user USING (true) WITH CHECK (true);
+CREATE POLICY site_prunes ON audit_log FOR DELETE TO site_user
+  USING (created_at < (now() AT TIME ZONE 'UTC') - interval '180 days');
+```
+
+On PostgreSQL a delete of a younger record removes nothing, without an error.
+
+```sql title="MySQL, optional"
+DELIMITER //
+CREATE TRIGGER activity_log_past_window BEFORE DELETE ON activity_log FOR EACH ROW
+BEGIN
+  IF SUBSTRING_INDEX(USER(), '@', 1) = 'site_user' AND OLD.created_at > NOW() - INTERVAL 90 DAY THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'activity_log: a record is deleted only past its window';
+  END IF;
+END//
+
+CREATE TRIGGER audit_log_past_window BEFORE DELETE ON audit_log FOR EACH ROW
+BEGIN
+  IF SUBSTRING_INDEX(USER(), '@', 1) = 'site_user' AND OLD.created_at > UTC_TIMESTAMP() - INTERVAL 180 DAY THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'audit_log: a record is deleted only past its window';
+  END IF;
+END//
+DELIMITER ;
+```
+
+On MySQL a delete that reaches a younger record fails. A window set to `false` keeps every record,
+so for it revoke `DELETE` instead.
+
+## SQLite
+
+SQLite has no database users and no permissions: whatever can open the database file can change
+any record in it, so the database can't keep the log append-only. Nextly's own code still never
+edits or deletes a record outside the three cases above.
+
+## A copy nobody on the site can edit
+
+The permissions keep the site from rewriting its log, and the owner still can. For a copy that
+nobody with access to the site can change, keep one outside it: export the log regularly and
+store the exports where the site's users and owner can't write, and later, stream each record
+to another system as it is written. Until the Activity log page's export arrives, a regular
+database backup kept the same way serves.

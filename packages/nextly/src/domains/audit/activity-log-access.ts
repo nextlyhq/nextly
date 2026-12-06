@@ -358,10 +358,14 @@ const DOCUMENT_AUDIT_KINDS: ReadonlySet<string> = new Set([
  * The security rows an owner alone reads, named rather than left to the
  * fall-through: a request refused by the cross-site check names nobody and no
  * document, so no one's own read rule can judge it. Typed against the kinds,
- * so a renamed kind fails to compile here.
+ * so a renamed kind fails to compile here. A retention window changing is
+ * configuration taking effect rather than anything a person did, and it names
+ * no person, list or document whose read rule could judge it, so the record of
+ * the change is the owners'.
  */
 const OWNER_AUDIT_KINDS: ReadonlySet<string> = new Set<SecurityKind>([
   "csrf-failed",
+  "audit-retention-changed",
 ]);
 
 /** The rule a security kind is named under, with what that rule needs. */

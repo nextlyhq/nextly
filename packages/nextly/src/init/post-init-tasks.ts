@@ -135,6 +135,60 @@ export async function recordSiteFirstStartAtStart(
     // Meta may not be registered, or its table may not exist yet: the next
     // start records it.
   }
+  // Every start's other fact of its own, taken by both cold boots from here.
+  await recordRetentionWindowsAtStart();
+}
+
+/**
+ * Record the retention windows this start runs with, and write a security
+ * row when they differ from the ones the site last started with
+ * (`recordRetentionWindowChange`). The windows are the ones the retention
+ * pass deletes on, so a shorter one arriving with a deploy is recorded by the
+ * first start that runs with it. A production start makes it as one of the
+ * start's own writes (`init/production-start`). Never throws: a failure is
+ * logged and the next start compares again.
+ */
+async function recordRetentionWindowsAtStart(): Promise<void> {
+  try {
+    const [
+      { activeAuditRetention },
+      { recordRetentionWindowChange },
+      { buildAuditLogWriter },
+      { runAdapterTransaction },
+    ] = await Promise.all([
+      import("../domains/audit/retention-config"),
+      import("../domains/audit/retention-window-check"),
+      import("../domains/audit/audit-log-writer"),
+      import("../shared/lib/run-adapter-transaction"),
+    ]);
+    // The policy a pass prunes with. None when services were registered
+    // without a resolved configuration, which prunes nothing and so has no
+    // window to record.
+    const policy = activeAuditRetention(getService("config").auditRetention);
+    if (!policy) return;
+    const adapter = getService("adapter");
+    await recordRetentionWindowChange(
+      {
+        meta: getService("metaService"),
+        transaction: work =>
+          runAdapterTransaction(adapter.transaction.bind(adapter), tx =>
+            work(tx.getDrizzle())
+          ),
+        audit: buildAuditLogWriter(name =>
+          getService(name as Parameters<typeof getService>[0])
+        ),
+      },
+      policy
+    );
+  } catch (error) {
+    try {
+      getService("logger").warn("Could not record the retention windows", {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    } catch {
+      // No logger registered: there is nowhere to say it.
+    }
+  }
 }
 
 /**

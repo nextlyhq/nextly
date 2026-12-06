@@ -178,8 +178,52 @@ writes naming a person and deletion reports fail, and each failure is logged.
 
 ## Retention
 
-Audit entries are pruned on a schedule, so the log holds a useful window rather than
-growing forever.
+Records are kept for a window and then deleted, so the log holds a useful history rather than
+growing forever:
+
+| Records | Kept for | Set by |
+|---|---|---|
+| Activity: changes to content and settings | 90 days | `audit.retention.activityMaxAgeMs` |
+| Sign-ins and security | 180 days | `audit.retention.authMaxAgeMs` |
+| Agents' reads | 30 days | Built in |
+
+The windows are set in your configuration and nowhere else: no admin setting, route or command
+changes them, and nothing in the admin deletes records.
+
+```ts title="nextly.config.ts"
+import { defineConfig } from "nextly/config";
+
+const DAY = 24 * 60 * 60 * 1000;
+
+export default defineConfig({
+  audit: {
+    retention: {
+      activityMaxAgeMs: 30 * DAY,
+      // `false` keeps a log's records forever.
+      authMaxAgeMs: false,
+    },
+  },
+});
+```
+
+`audit: { retention: false }` keeps both logs forever. A window of zero is treated as a mistake
+and the default applies.
+
+### A change of window is recorded
+
+Each start compares the windows it runs with to the ones the site last started with. When they
+differ, it adds a security record, **Log retention changed**, by the System, holding each window
+before and after, in days or as "forever". Only owners can read it. The first start that records
+windows at all adds one only when they aren't the defaults, without the "before" windows.
+
+The comparison happens at a start, so a window changed by a development hot reload is recorded
+at the next start.
+
+### Nothing else removes or edits a record
+
+Retention is the only thing that deletes records, and erasing a person and renaming a collection
+are the only things that edit them. [Keeping the log append-only](/docs/audit-log/append-only)
+gives the database permissions that make PostgreSQL and MySQL hold the site to that.
 
 ## Related
 

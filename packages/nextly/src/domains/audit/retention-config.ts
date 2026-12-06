@@ -41,6 +41,18 @@ export const DEFAULT_ACTIVITY_MAX_AGE_MS = 90 * DAY_MS;
  */
 export const DEFAULT_AUTH_MAX_AGE_MS = 180 * DAY_MS;
 
+/**
+ * Agents' read rows: 30 days, built in rather than configured.
+ *
+ * A read by an agent is recorded so a person can see what was looked at, and
+ * agents read far more often than anyone writes, which makes these the
+ * largest rows the site keeps. A month answers "what did it look at" for any
+ * session someone still remembers. The windows are read here and nowhere
+ * else, so the pass that prunes these rows takes the number from this
+ * constant.
+ */
+export const DEFAULT_AGENT_READ_MAX_AGE_MS = 30 * DAY_MS;
+
 /** How often a pass may run. Matches the webhook default. */
 export const DEFAULT_AUDIT_RETENTION_INTERVAL_MS = 60 * 60 * 1000;
 

@@ -26,11 +26,11 @@ import {
 } from "../_internal/core-indexes-sqlite";
 import { sqliteTimestamp } from "../_internal/sqlite-timestamp";
 
-// Append-only by application convention. SQLite has no GRANT, so the posture is
-// enforced by the application rather than the engine here; on Postgres and MySQL
-// the guidance is to revoke DELETE and to scope UPDATE to the three columns an
-// erasure touches, because a blanket revoke would make deleting a user fail —
-// see the PostgreSQL definition. metadata is JSON-encoded text since SQLite has no native
+// Append-only, held by the application alone here: SQLite has no database
+// users and no GRANT, so whatever opens the file can change any row, and
+// `docs/audit-log/append-only.mdx` says so. Rows are inserted, deleted only by
+// the retention pass and edited only by erasure and a collection's rename,
+// which `domains/audit/__tests__/append-only.test.ts` holds. metadata is JSON-encoded text since SQLite has no native
 // JSON column. NULL actor_user_id covers events with no authenticated
 // actor (failed login, failed CSRF). NULL target_user_id covers
 // non-target events (failed CSRF on a non-account-scoped path).

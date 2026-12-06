@@ -12,23 +12,26 @@
  *     whose failure ended that transaction (a MySQL deadlock, say): it
  *     escapes, so the change fails rather than report success for work the
  *     database already undid.
- *   - **Append-only by application convention.** This writer never offers an
- *     update path, but the application holds two privileges an operator
- *     hardening the table must allow for: a column-scoped UPDATE that erases a
- *     deleted account's request identifiers, and DELETE, which retention needs
- *     to prune rows past their window. A blanket UPDATE revoke stops
+ *   - **Append-only.** This writer never offers an update path. Rows are
+ *     deleted only by the retention pass and edited only by erasure, which a
+ *     source test holds (`__tests__/append-only.test.ts`), and
+ *     `docs/audit-log/append-only.mdx` gives the database permissions that
+ *     hold the site's database user to the same: a column-scoped UPDATE for
+ *     erasure, and DELETE for retention. A blanket UPDATE revoke stops
  *     `eraseActorPersonalData`, which runs inside the user-deletion
  *     transaction, and so stops account deletion outright; revoking DELETE
  *     stops retention silently, since a pass must never fail the request that
- *     offered it. See the dialect schema definitions for the exact grants.
+ *     offered it.
  *   - **Metadata is opaque JSON.** The `metadata` field stays generic
  *     so we can extend coverage without a migration each time. Callers
  *     pass dialect-portable JSON-serialisable values only.
  *
- * Hash-chained tamper-evidence (each row signs (prev_hash, this_row))
- * is intentionally deferred — under concurrent auth events the chain
- * needs a lock-around-write that complicates the hot path. Operators
- * who need cryptographic integrity right now should rely on DB-level
+ * There is no hash chain (each row signing the one before it): under
+ * concurrent auth events a chain needs a lock around every write on the hot
+ * path, and it would only show a rewrite after the fact. The database
+ * permissions above stop the site rewriting rows, and a copy nobody on the
+ * site can edit comes from keeping one outside it, which the same page
+ * describes.
  *
  * @module domains/audit/audit-log-writer
  * @since 1.0.0
