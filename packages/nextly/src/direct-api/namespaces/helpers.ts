@@ -26,6 +26,7 @@ import { refusedInsideNamedQuery } from "../../auth/named-query-scope";
 import { runAsPrincipal } from "../../auth/principal-scope";
 import type { RequestActor } from "../../auth/request-actor";
 import { visitorReadsSystemResource } from "../../auth/resource-readable";
+import type { SecurityActor } from "../../domains/auth/services/api-key-service";
 import {
   builtInMarkOf,
   isAssignableRole,
@@ -951,4 +952,33 @@ export function buildMutationMessage(
 ): string {
   const noun = collection.charAt(0).toUpperCase() + collection.slice(1);
   return `${noun} ${verb}.`;
+}
+
+/**
+ * Who a Direct API change is recorded as made by, for its security row: the
+ * call's user over the instance's default, read as {@link checkedCaller}
+ * reads them, so the row names who the call is authorized as. As a key, by
+ * that user as its maker, when the effective scope is a key's; a call naming
+ * a user without a key drops the instance's key scope, as it does for its
+ * authorization. The scope carries no key id, so none is recorded. No user,
+ * from the call or the instance, or one cleared by the call: null, recorded
+ * as trusted server code's.
+ */
+export function directApiSecurityActor(
+  defaultConfig: DirectAPIConfig,
+  args: DirectAPIConfig
+): SecurityActor | null {
+  const access = accessOptions(
+    mergeConfig(defaultConfig, suppliedByCall(args))
+  );
+  const id = access.user?.id;
+  if (id === undefined || id === null || String(id) === "") return null;
+  const userId = String(id);
+  return {
+    userId,
+    actor:
+      access.authenticatedScope?.actorType === "apiKey"
+        ? { type: "apiKey" }
+        : { type: "user", id: userId },
+  };
 }
