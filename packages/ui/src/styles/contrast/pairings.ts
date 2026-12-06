@@ -229,6 +229,15 @@ const STATUS_TEXT: Pairing[] = STATUSES.flatMap((s): Pairing[] => [
     label: `${s} text on page container`,
   },
 ]);
+// A destructive menu item (`variant="destructive"`) keeps its red when it is
+// highlighted, on the faint danger surface rather than the muted one other
+// items take, so the warning stays visible at the moment it is chosen.
+const DESTRUCTIVE_ON_DANGER_SURFACE: Pairing = {
+  fg: "--color-destructive",
+  bg: "--color-danger-surface",
+  kind: "text",
+  label: "destructive text on a highlighted destructive menu item",
+};
 const STATUS_ON_SOLID: Pairing[] = [
   ...["destructive", "success"].map(
     (s): Pairing => ({
@@ -640,6 +649,7 @@ export const PAIRINGS: Pairing[] = [
   ...CODE_TEXT,
   ...STATUS_TEXT,
   ...STATUS_ON_SOLID,
+  DESTRUCTIVE_ON_DANGER_SURFACE,
   ...TOAST,
   ...STATUS_SHADE_ON_SURFACE,
   ...DESTRUCTIVE_TEXT_ON_LIGHT_SURFACE,

@@ -48,6 +48,8 @@ export const PLUGIN_MEDIA_READS = [
   "isImage",
   "validateImage",
   "getImageDimensions",
+  // An item's stored bytes, capped, for a plugin copying a file elsewhere.
+  "readBytes",
 ] as const satisfies readonly (keyof MediaService)[];
 
 /**

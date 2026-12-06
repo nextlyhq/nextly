@@ -42,6 +42,7 @@ export const FIRST_LINE_ARGUMENTS: Readonly<Record<string, readonly string[]>> =
     "i18n:restore": ["--collection", "fl_posts"],
     init: [],
     media: [],
+    "media move-uploads": [],
     "media orphans": [],
     "media reindex-usage": [],
     "media remove-sizes": [],

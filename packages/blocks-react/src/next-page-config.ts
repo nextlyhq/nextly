@@ -512,7 +512,8 @@ export interface BlocksPageConfig
    * Metadata never reads the regions: a header's `<h1>` does not become the
    * page's title.
    *
-   * Not offered on a Single's route, which has no Layout of its own to name.
+   * A Single's route takes the same provider and draws the site's default
+   * around the Single: see {@link BlocksSinglePageConfig.layouts}.
    *
    * @experimental New public surface: its name and shape may change before it
    * is marked stable.
@@ -578,12 +579,37 @@ export interface BlocksSinglePageConfig
     | "status"
     | "draft"
     | "buildMetadata"
-    // A Single is not a page drawn inside a Layout: it has no Layout field of
-    // its own to name one, and its route is not where the site's pages live.
+    // Re-declared below: a Single has no Layout of its own to name, so the
+    // same provider means "the site's default" there.
     | "layouts"
   > {
   /** Which Single to serve, by its slug. */
   slug: string;
+
+  /**
+   * Draw the Single inside the site's default header and footer: the header
+   * region, the Single, then the footer region. OFF unless given, and a route
+   * without it renders exactly what it did before.
+   *
+   * The same provider a page route takes, read through the same path:
+   *
+   * ```ts
+   * import { pageBuilderLayouts } from "@nextlyhq/plugin-page-builder";
+   *
+   * createSinglePage({ slug: "landing-page", field: "content", layouts: pageBuilderLayouts() });
+   * ```
+   *
+   * A Single has no picker: it always follows the site's default, and never
+   * reads a `layout` or `noHeaderFooter` field of its own, whatever its
+   * fields are called. With no usable default it is drawn with no regions,
+   * as a page that follows the default is. A change of default, or a publish
+   * of the default or a component its regions draw, refreshes the cached
+   * Single as it refreshes those pages.
+   *
+   * @experimental New public surface: its name and shape may change before it
+   * is marked stable.
+   */
+  layouts?: BlocksLayoutsProvider;
 
   /**
    * Whether this request may read the Single's pending working draft.
@@ -655,6 +681,14 @@ export interface ContentAddressHolder {
    * rather than its own address. Absent means its own address.
    */
   readonly kind?: "address" | "space";
+  /**
+   * Set where the holder is the site's homepage and the path is its own
+   * address: the route answers it with a permanent redirect to the home
+   * root of the request's language.
+   *
+   * @experimental Settles with the homepage.
+   */
+  readonly home?: boolean;
 }
 
 /**
@@ -807,4 +841,35 @@ export interface ContentPageConfig {
    * @experimental Its name and shape may change before 1.0.
    */
   readonly notFound?: () => never | Promise<never>;
+  /**
+   * What the site's home root (`/`, and `/<locale>` under a `[locale]`
+   * segment) shows while no page is the home page, or while the home page is
+   * unpublished: a welcome page, say, rather than "Page not found".
+   *
+   * The home page itself needs no option: it is whichever page holds the
+   * site's root in the address store (the page builder's "Set as home
+   * page"), drawn as the pages route draws a page, at the root.
+   *
+   * ```tsx
+   * createPublicContentPage({
+   *   ...pageBuilderContent(),
+   *   pages,
+   *   home: { fallback: () => <Welcome />, metadata: { title: "Welcome" } },
+   * });
+   * ```
+   *
+   * Asked only of a route at the site's root (no `pages.mountPath`).
+   *
+   * @experimental Settles with the home page.
+   */
+  readonly home?: {
+    /** What the home root draws while there is no home page to draw. */
+    readonly fallback?: () => ReactElement | Promise<ReactElement>;
+    /**
+     * Its head, where the fallback is drawn: the head itself, or a function
+     * answering it, such as a Single route's `generateMetadata` where the
+     * fallback is that Single's page.
+     */
+    readonly metadata?: Metadata | (() => Metadata | Promise<Metadata>);
+  };
 }

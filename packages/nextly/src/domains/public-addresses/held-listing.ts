@@ -24,10 +24,12 @@ import type { HeldAddressUpdate } from "./participants";
 import { participationCount } from "./participation";
 import {
   declaredFor,
+  rootFor,
   siteTypes,
   startedNextly,
   type PublicAddressType,
 } from "./public-address";
+import { hasSiteRoot } from "./site-root";
 
 /**
  * @experimental One page of a listing: what it holds now, and when it was
@@ -82,7 +84,8 @@ async function heldNow(
   type: PublicAddressType,
   collection: string,
   id: string,
-  document: Record<string, unknown>
+  document: Record<string, unknown>,
+  roots?: ReadonlyMap<string, string | null>
 ) {
   return container.get<DrizzleAdapter>("adapter").transaction(async tx =>
     heldIn(
@@ -93,9 +96,27 @@ async function heldNow(
         data: document,
         operation: "update",
       }),
-      tx
+      tx,
+      roots
     )
   );
+}
+
+/**
+ * The entry `type` serves at the home root, by language, read once for a
+ * page of documents rather than once for each; empty where no plugin
+ * chooses one for it.
+ */
+async function rootsOf(
+  type: PublicAddressType
+): Promise<Map<string, string | null>> {
+  const roots = new Map<string, string | null>();
+  if (type.kind !== "collection" || !hasSiteRoot(type.slug)) return roots;
+  for (const language of addressLanguages()) {
+    const declared = await declaredFor(type, language);
+    roots.set(language, await rootFor(type, declared, language));
+  }
+  return roots;
 }
 
 /**
@@ -162,13 +183,14 @@ export async function heldPage(args: {
 
   // Each document read exactly as a save reads it, so a catch-up records
   // what the save path would, never what a read reaches through fallback.
+  const roots = await rootsOf(type);
   const items: HeldDocument[] = [];
   for (const document of documents) {
     const id = String(document.id);
     items.push({
       holder: { collection: type.slug, id, ...labelOf(document) },
       ...createdAtOf(document),
-      holds: await heldNow(type, type.slug, id, document),
+      holds: await heldNow(type, type.slug, id, document, roots),
     });
   }
   const more = page.items.length > limit;
@@ -215,6 +237,13 @@ export async function addressFingerprint(): Promise<string> {
       `${type.kind}:${type.slug}|translated:${[...translated].sort().join(",")}`,
       `${type.kind}:${type.slug}|status:${row.status === true}`
     );
+    // An entry served at the home root holds the root in place of its own
+    // address, so a plugin starting or ceasing to choose one changes what
+    // the type's documents hold. Added only where one is chosen, so every
+    // other type keeps the fingerprint it had.
+    if (type.kind === "collection" && hasSiteRoot(type.slug)) {
+      parts.push(`${type.kind}:${type.slug}|root`);
+    }
     for (const language of languages) {
       const declared = await declaredFor(type, language, row);
       parts.push(

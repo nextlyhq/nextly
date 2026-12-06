@@ -43,7 +43,7 @@ export default defineConfig({
     migrationsDir: "./src/db/migrations",
   },
 
-  // Cloud storage (optional — defaults to local disk under ./public/uploads/)
+  // Cloud storage (optional — defaults to local disk under ./.nextly/uploads/)
   storage: [
     s3Storage({
       bucket: process.env.S3_BUCKET!,
@@ -121,7 +121,7 @@ export default defineConfig({
 | `rateLimit` | `RateLimitingConfig` | Enabled (100 read / 30 write per minute) | Global API rate limiting. |
 | `apiKeys` | `ApiKeysConfig` | 1000 req/hour, 1-hour window | Per-API-key rate limit (applies when `Authorization: Bearer nx_live_...` is used). |
 | `auth` | `AuthConfig` | `{ revealRegistrationConflict: false, allowRegistration: false }` | Auth-related opt-in flags. |
-| `storage` | `StoragePlugin[]` | `[]` (local disk used) | Cloud storage plugins. Default storage is local disk under `./public/uploads/`. |
+| `storage` | `StoragePlugin[]` | `[]` (local disk used) | Cloud storage plugins. Default storage is local disk under `./.nextly/uploads/`. |
 | `plugins` | `PluginDefinition[]` | `[]` | Plugins extending Nextly with collections, hooks, sidebar items, etc. |
 | `email` | `EmailConfig` | `undefined` | Email provider for password resets and notifications. |
 | `security` | `SecurityConfig` | Secure defaults | CORS, security headers, upload restrictions, sanitization, auth-rate-limit, body-size limits. |
@@ -228,15 +228,20 @@ export default defineConfig({
 ### `typescript`
 
 ```ts
-typescript?: { outputFile?: string; declare?: boolean };
+typescript?: { outputFile?: string; declare?: boolean; zod?: boolean };
 ```
 
-Controls TypeScript type generation.
+Controls TypeScript type generation, for `nextly generate:types` and `nextly build` alike.
 
 | Property | Type | Default | Description |
 |---|---|---|---|
 | `outputFile` | `string` | `"./src/types/generated/nextly-types.ts"` | Path the generator writes types to. |
-| `declare` | `boolean` | `true` | Whether to add `declare module` blocks for runtime type inference. |
+| `declare` | `boolean` | `true` | Whether to add the `declare module "nextly"` block, which narrows Direct API slugs and return types to your schema. |
+| `zod` | `boolean` | `false` | Whether to also write a Zod schema for each collection, in `zod/` under `db.schemasDir`. |
+
+Both commands follow `declare` and `zod` on every run. For one run, `--declare` / `--no-declare` and `--zod` / `--no-zod` win over them.
+
+The generated types cover every collection, Single and field group the site serves: those in your config, those plugins add, and those made in the [Visual Schema Builder](/docs/schema-builder), read from `db.uiSchemaFile`. A code-first entity wins over a Schema Builder one of the same kind and slug.
 
 Earlier versions wrote the default file as `payload-types.ts`. If your config doesn't set `outputFile` and that file is still there, the generator writes `nextly-types.ts` and leaves `payload-types.ts` as it is, telling you what to do with it:
 
@@ -349,7 +354,7 @@ Authentication is custom: email + password, JWT access/refresh tokens, sessions,
 storage?: StoragePlugin[];
 ```
 
-Cloud storage plugins. **The default is local disk** — Nextly writes uploads to `./public/uploads/` if `storage` is empty or omitted.
+Cloud storage plugins. **The default is local disk** — Nextly writes uploads to `./.nextly/uploads/` if `storage` is empty or omitted.
 
 Available adapters:
 

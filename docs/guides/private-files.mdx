@@ -52,7 +52,7 @@ export default defineConfig({
 });
 ```
 
-`defineCollection` adds the fields every file needs: `filename`, `mimeType`, `size`, `sha256`, `storageKey`, `uploadKey`, `fileStatus` (`pending`, `ready` or `rejected`), `rejectReason`, `uploadedByKind` and `uploadedById`. Nextly alone writes them. `storageKey` and `uploadKey`, which say where the bytes are, are never returned to any caller.
+`defineCollection` adds the fields every file needs (a plugin's collection gains them too, see [In a plugin's collection](#in-a-plugins-collection)): `filename`, `mimeType`, `size`, `sha256`, `storageKey`, `uploadKey`, `fileStatus` (`pending`, `ready` or `rejected`), `rejectReason`, `uploadedByKind` and `uploadedById`. Nextly alone writes them. `storageKey` and `uploadKey`, which say where the bytes are, are never returned to any caller.
 
 | Option           | Meaning                                                                                                                                                        |
 | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -67,9 +67,166 @@ Such a collection has no drafts, versions, localization or public address, and a
 
 ### Storage
 
-The storage that takes the collection must be able to keep files private. With `@nextlyhq/storage-s3` that means **no `publicUrl`**: a public URL serves every key in its bucket, so a site that has one for its media keeps private files in a second `s3Storage` without one, ideally on its own bucket. On Cloudflare R2, keep public access off for that bucket. An app whose private collection has no such storage refuses to start, rather than writing the files to the local disk, which serves everything publicly.
+The storage that takes the collection must be able to keep files private. A private collection goes to:
+
+1. the storage plugin that lists it in `collections`;
+2. otherwise, the storage plugin marked `defaultForPrivateFiles: true`, which takes every private collection no plugin lists, a plugin's own among them;
+3. otherwise, the [local disk](#on-the-local-disk).
+
+An app whose private collection lands on storage that cannot keep files private refuses to start, and the log says what to change. So does an app with two plugins marked `defaultForPrivateFiles`.
+
+#### S3 and R2
+
+With `@nextlyhq/storage-s3` that means **no `publicUrl`**: a public URL serves every key in its bucket, so a site that has one for its media keeps private files in a second `s3Storage` without one, ideally on its own bucket. On Cloudflare R2, keep public access off for that bucket. Mark it `defaultForPrivateFiles: true` to send it every private collection, a plugin's too, without listing their slugs:
+
+```ts title="nextly.config.ts"
+import { defineConfig } from "nextly/config";
+import { s3Storage } from "@nextlyhq/storage-s3";
+
+export default defineConfig({
+  storage: [
+    s3Storage({
+      bucket: process.env.MEDIA_BUCKET!,
+      region: "auto",
+      endpoint: process.env.R2_ENDPOINT,
+      publicUrl: process.env.MEDIA_PUBLIC_URL,
+      collections: { media: true },
+    }),
+    s3Storage({
+      bucket: process.env.PRIVATE_BUCKET!,
+      region: "auto",
+      endpoint: process.env.R2_ENDPOINT,
+      collections: {},
+      defaultForPrivateFiles: true,
+    }),
+  ],
+});
+```
+
+#### Vercel Blob
+
+A Vercel Blob store is public or private from the day it is created, so a site on Vercel keeps its media in a public store and private files in a second, private one:
+
+1. In your project on Vercel, open **Storage**, select **Create Storage**, choose **Blob**, and set the access to **Private**.
+2. Connect it to the project. Vercel signs in to a connected store with the deployment's own short-lived identity token and adds the store's id as an environment variable. Your media store already uses the default names, so set a **Custom Environment Variable Prefix** when you connect this one, and pass its store id variable (listed under the project's **Settings**, **Environment Variables**) as `storeId`. To use a read-write token instead, tick **Add a read-write token env var** and pass that variable as `token`.
+3. Add a second `vercelBlobStorage` with `access: "private"`:
+
+```ts title="nextly.config.ts"
+import { defineConfig } from "nextly/config";
+import { vercelBlobStorage } from "@nextlyhq/storage-vercel-blob";
+
+export default defineConfig({
+  storage: [
+    // Public media, as before.
+    vercelBlobStorage({ collections: { media: true } }),
+    // Private files: every private collection, a plugin's too.
+    vercelBlobStorage({
+      access: "private",
+      storeId: process.env.PRIVATE_BLOB_STORE_ID,
+    }),
+  ],
+});
+```
+
+A private store is the home of private files by default (`defaultForPrivateFiles`), so it needs no `collections`. List collections in it, and set `defaultForPrivateFiles: false`, to send it only those. It takes private files only: a public upload to it is refused.
+
+- Files are written with no public address and the shortest cache time Vercel Blob allows (one minute), and read from the store itself rather than a cached copy.
+- Upload links last at most five minutes and are bound to the file's key and type, and to its size at most. A smaller body is refused when the upload is confirmed.
+- Keep `delivery: "stream"`, the default. Vercel Blob cannot set the headers of its own links, so with `"redirect"` the file is saved under its random id rather than its name, without Nextly's download headers.
+- Each link is signed with its own short token, one request to Vercel Blob. Requires `@nextlyhq/storage-vercel-blob` with `@vercel/blob` 2.4 or later, which it installs.
+
+### On the local disk
+
+A private collection that no storage plugin lists, with no plugin marked `defaultForPrivateFiles`, is kept on the local disk, in `.nextly/private` below your app's root: beside `public/`, never inside it, so Next.js never serves what it holds. Media uploads go beside it, to `.nextly/uploads`, served by your app's uploads route (see [Media & Storage](/docs/guides/media-storage#how-local-uploads-are-served)); persist and back up `.nextly/`.
+
+The links a bucket would sign are Nextly's own here, all to one route, `/admin/api/files/local/:token`:
+
+- the upload link is a `PUT` to it, lasting at most five minutes and bound to the file's key, type and exact size. More bytes than that stop the write, fewer are refused, and the file appears only once all of it has arrived;
+- with `delivery: "redirect"`, the download link is a `GET` to it, lasting at most 60 seconds and answering as the checked download does.
+
+Each token is signed with a key derived from `NEXTLY_SECRET`; an expired or altered one, or one used for the other method, is refused with `403`. Rotating `NEXTLY_SECRET` ends every link already handed out, which lasts minutes at most.
+
+`.nextly/` is git-ignored in new apps. Back up `.nextly/private` with your database, since the files are only there. The local disk suits a single server with a lasting disk; a serverless host, whose disk does not outlast a request, needs a storage plugin instead.
 
 Keys name no file and no person: `files/<collection>/<random id>`, or `<prefix>/<collection>/<random id>` under the collection's storage `prefix`.
+
+## In a plugin's collection
+
+<Callout type="warn">
+  Collections of files in a plugin, and `ctx.files`, are **experimental**.
+</Callout>
+
+A plugin's collection may declare `files` as an app's does. It gains the same fields and is held to the same rules, whether the plugin writes it as a plain object or with `defineCollection`; an option the app's collection would be refused for stops the start, naming the plugin. Its storage is decided as above: a storage plugin that lists it, the plugin marked `defaultForPrivateFiles`, or the local disk.
+
+A plugin with such a collection gets `ctx.files`, for storing files from its own server code, such as a file it received in a form it handles itself:
+
+```ts title="vault-plugin.ts"
+import { definePlugin, type PluginContext } from "@nextlyhq/plugin-sdk";
+
+export const vault = definePlugin({
+  name: "vault",
+  version: "1.0.0",
+  nextly: "*",
+  contributes: {
+    collections: [
+      {
+        slug: "vault-documents",
+        files: {
+          visibility: "private",
+          accept: ["application/pdf"],
+          maxSize: 5 * 1024 * 1024,
+        },
+        fields: [{ type: "text", name: "reference" }],
+      },
+    ],
+  },
+});
+
+/** Keep a statement the plugin made, and answer its entry's id. */
+export async function keepStatement(
+  ctx: PluginContext,
+  bytes: Uint8Array
+): Promise<string> {
+  const files = ctx.files;
+  if (files === undefined) {
+    throw new Error("The vault plugin declares no collection of files.");
+  }
+  const documents = ctx.self.collections["vault-documents"];
+  const stored = await files.store(documents, {
+    bytes,
+    filename: "statement.pdf",
+    data: { reference: "2026-11" },
+  });
+  // stored: { id, filename, mimeType, size }
+  const read = await files.read(documents, stored.id);
+  // read: { filename, mimeType, size, bytes }, or null
+  return read === null ? "" : stored.id;
+}
+```
+
+- `store(collection, { bytes, filename, mimeType?, data? })` judges the file as a confirmed upload is judged: its name, its type (`mimeType`, or from the name's extension) against `accept`, its size against `maxSize`, and its bytes against that type. Nothing is written before that. The file is then kept and its entry created as `ready`, with `uploadedByKind: "plugin"` and the plugin's name as `uploadedById`; `data` fills the collection's own fields. Should the entry not be written, the bytes are removed again.
+- `read(collection, id)` answers a ready file with its bytes, or `null`.
+- `delete(collection, id)` deletes the entry, and its bytes with it. Deleting one that is not there is not an error.
+- `storageOf(collection)` answers where the collection's files are kept, `{ type, local }`: the storage's type, as the start's log names it, and whether it is the server's own disk. A plugin can then say when that disk will not keep them, on a serverless host for instance, and refuse files rather than lose them. It is refused, as `store` is, when the collection's storage cannot keep files private.
+
+Each call takes only the plugin's own collections, as `ctx.self.collections` names them; another plugin's or the app's is refused with `403`. People still open these files only through the checked download below, under the collection's `access`.
+
+### Attaching a file to an email
+
+A plugin's sends (`ctx.services.email`) may attach one of its own collection's files, named by collection and id beside the media items an attachment names by `mediaId`:
+
+```ts
+await ctx.services.email.queueWithTemplate("statement-ready", to, variables, {
+  attachments: [
+    {
+      file: { collection: ctx.self.collections["vault-documents"], id },
+      filename: "statement.pdf",
+    },
+  ],
+});
+```
+
+The file's bytes are read from its storage when the email is sent, and count toward the attachment limits as a media item's do: a file larger than the email's total limit is refused (`EMAIL_ATTACHMENT_SIZE_EXCEEDED`) before its bytes are read, even where its collection takes larger files. A send naming another plugin's or the app's collection is refused with a validation error (`EMAIL_ATTACHMENT_NOT_ALLOWED`) before anything is read or queued, and so is a template's default attachments naming any private file: a template is site content, and a private file goes only with a send that names it. A file no longer there, or not ready, is refused as a missing media item is. This shape is **experimental**.
 
 ## Who may call
 
@@ -79,7 +236,7 @@ A write carrying a session cookie must come from your site or an origin in `NEXT
 
 ## Uploading
 
-An upload takes three steps, so the bytes can go straight to storage, whatever the size limit of your host's requests.
+An upload takes three steps, so the bytes can go straight to storage, whatever the size limit of your host's requests. On the local disk they go to Nextly's own upload link instead (see [On the local disk](#on-the-local-disk)).
 
 **1. Start.** `POST /admin/api/files/:slug/uploads`
 

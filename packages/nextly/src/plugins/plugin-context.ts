@@ -149,6 +149,11 @@ import {
 } from "./plugin-consent";
 import { currentDependencies } from "./plugin-dependencies";
 import { createPluginFetchFor } from "./plugin-fetch-provider";
+import {
+  createPluginFiles,
+  declaresFiles,
+  type PluginFilesApi,
+} from "./plugin-files";
 import { mediaForPlugin, type PluginMediaService } from "./plugin-media";
 import {
   pluginPublicAddresses,
@@ -681,6 +686,15 @@ const PLUGIN_EMAIL_METHODS = [
 export type { PluginUserService } from "./plugin-users";
 /** @experimental `ctx.services.media`. */
 export type { PluginMediaService } from "./plugin-media";
+// `ctx.files` and what its calls take and answer, under the names the
+// package exports.
+export type {
+  PluginFilesApi,
+  PrivateFileStorageInfo,
+  StoredFileContent,
+  StoredFileInfo,
+  StoreFileInput,
+} from "./plugin-files";
 /** @experimental `ctx.services.email`. */
 export type PluginEmailService = Pick<
   EmailService,
@@ -1087,6 +1101,17 @@ export interface PluginContext {
    * stored would be the worse outcome.
    */
   audit?: PluginAuditApi;
+
+  /**
+   * @experimental Storing, reading and deleting files in this plugin's own
+   * collections of private files, as trusted server code: `store` judges the
+   * bytes by the collection's `accept` and `maxSize` and keeps them as a
+   * ready file, `read` answers a ready file's bytes, `delete` removes the
+   * entry and its bytes. Any collection but the plugin's own is refused.
+   *
+   * Present only when the plugin declares a collection with `files`.
+   */
+  files?: PluginFilesApi;
 
   /**
    * @experimental Recognising a person of this plugin's own kinds of
@@ -3157,8 +3182,14 @@ export function createPluginContext(
       // A plugin's keys are its own: scoped to its name, so two plugins, or a
       // plugin and the site, never name one send with the same key.
       email: Object.freeze({
+        // Its sends attach private files from its own collections only, the
+        // ones `ctx.files` reaches: `self` names both, so they agree.
         ...methodFacade(
-          scopedSender(emailService, emailScope),
+          scopedSender(
+            emailService,
+            emailScope,
+            Object.values(self.collections)
+          ),
           PLUGIN_EMAIL_METHODS
         ),
         // Its own queued emails only, and its own digests, by its scope.
@@ -3261,6 +3292,7 @@ export function createPluginContext(
       onTeardown: undo => {
         if (pluginName) recordPluginSubscription(pluginName, undo);
       },
+      config,
     }),
     filters: pluginFilters,
     actions: pluginActions,
@@ -3344,6 +3376,9 @@ export function createPluginContext(
       : {}),
     ...(pluginFetch ? { fetch: pluginFetch } : {}),
     ...(plugin?.contributes?.audit ? { audit: createPluginAudit(plugin) } : {}),
+    // Only for a plugin with a collection of files, bound to the collections
+    // `self` names, so `ctx.files` reaches exactly the plugin's own.
+    ...(declaresFiles(plugin) ? { files: createPluginFiles(self, owner) } : {}),
     // Only for a plugin that registers kinds: a context with nothing of its
     // own to recognise has no use for it, as one with no settings has none
     // for `settings`.

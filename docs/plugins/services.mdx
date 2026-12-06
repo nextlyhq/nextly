@@ -150,7 +150,7 @@ its methods.
 | ------------- | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `collections` | `PluginCollectionService` | the methods above                                                                                                                                                                                                                                                                                                          |
 | `users`       | `PluginUserService`       | `create`, `findById`, `listUsersByIds`, `findByEmail`, `listUsers`, `update`, `delete`, `authenticate`, `changePassword`, `hasPassword`, `updateProfile`                                                                                                                                                                   |
-| `media`       | `PluginMediaService`      | `upload`, `findById`, `listMedia`, `update`, `delete`, `bulkUpload`, `bulkDelete`, `moveToFolder`, `getStorageType`, `hasStorage`, `createFolder`, `findFolderById`, `listRootFolders`, `listSubfolders`, `getFolderContents`, `updateFolder`, `deleteFolder`, `isImage`, `validateImage`, `getImageDimensions`, `isInUse` |
+| `media`       | `PluginMediaService`      | `upload`, `findById`, `listMedia`, `update`, `delete`, `bulkUpload`, `bulkDelete`, `moveToFolder`, `getStorageType`, `hasStorage`, `createFolder`, `findFolderById`, `listRootFolders`, `listSubfolders`, `getFolderContents`, `updateFolder`, `deleteFolder`, `isImage`, `validateImage`, `getImageDimensions`, `isInUse`, `readBytes` |
 | `email`       | `PluginEmailService`      | `send`, `sendWithTemplate`, `queue`, `queueWithTemplate`, `forgetSends`, `onQueuedEmailChange`, `readQueued`, `recipientDigest`, `sendPasswordResetEmail`, `sendEmailVerificationEmail`, `sendWelcomeEmail`, `isConfigured`, `canSendTemplate`                                                                             |
 | `versions`    | `PluginVersionsService`   | `list`, `get`, `setLabel`, `deleteWorkingDraft`, `autosave`, `getAutosave`, `pendingEditRows`, and `pins` (version pins on the plugin's own transaction; see [Pinning a version](/docs/versions#from-a-plugin))                                                                                                            |
 
@@ -974,6 +974,16 @@ export async function srcsetOf(
     .flatMap(copy => (copy === null ? [] : [`${copy.url} ${copy.width}w`]))
     .join(", ");
 }
+```
+
+## Reading a media item's bytes
+
+`ctx.services.media.readBytes(mediaId, { maxBytes })` (`@experimental`) reads an item's stored file as it was uploaded, never a resized copy: for a plugin that copies a file elsewhere, such as into a collection of [private files](/docs/guides/private-files). It reads at most `maxBytes`: an item larger than that is refused with `STORAGE_READ_TOO_LARGE` by the size the library records, before any of it is read. It answers `null` when the item's record is there and its file is not, and a missing item is not found, as `findById` answers. It reads as trusted code: whoever calls it has decided the file may be read.
+
+```ts
+const bytes = await ctx.services.media.readBytes(mediaId, {
+  maxBytes: 10 * 1024 * 1024,
+});
 ```
 
 ## Freeing media nothing uses

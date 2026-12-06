@@ -36,6 +36,7 @@
   },
   "dependencies": {
     "@babel/parser": "^7.29.7",
+    "@clack/core": "1.1.0",
     "@clack/prompts": "^1.1.0",
     "commander": "^14.0.2",
     "dotenv-expand": "10.0.0",

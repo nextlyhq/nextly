@@ -53,6 +53,7 @@ import {
   ONE_RESPONSE_FIELD_REASON,
 } from "../../../utils/one-response-field";
 import { useFormBuilder } from "../../context/FormBuilderContext";
+import { UploadsStatusAlert } from "../uploads-status-alert";
 
 import { ConditionalLogicEditor } from "./ConditionalLogicEditor";
 import { fromPanelField, toPanelField, withFormOnly } from "./panel-field";
@@ -530,6 +531,9 @@ function FileSettings(props: FieldSettingsSurfaceControlProps): JSX.Element {
       {/* Which notifications carry its files is chosen on each
           notification's page (Attach files from); a field's earlier switch
           stays stored as what a notification saved before attaches. */}
+      {/* Said beside the field that takes files, where the author decides
+          to ask for one, when the site cannot keep them. */}
+      <UploadsStatusAlert />
     </div>
   );
 }
@@ -609,6 +613,13 @@ export const FORMS_FIELD_SURFACE: FieldSettingsSurface = {
   ],
   extraSettings: { general: FormTypeSettings, validation: FileSizeSetting },
   conditions: FormConditions,
+  // Visitors fill a form's fields in, and each submission keeps the answers.
+  words: {
+    labelHelp:
+      "What visitors see above the field. Left blank, the name is shown.",
+    requiredHelp: "Visitors can't submit the form without it",
+    defaultValueHelp: "Filled in when a visitor opens the form.",
+  },
   // Offered only where the form's checks read the rule for that type: a rule
   // nothing enforces would let an author set a limit visitors never meet.
   validationRules: (type, allowed) => {

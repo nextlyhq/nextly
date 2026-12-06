@@ -33,6 +33,7 @@ import {
   DELETE_COMPONENT_REPLACEMENT_COMPONENT,
   ENTRY_DESIGN_SECTION_COMPONENT,
   FONTS_PAGE_COMPONENT,
+  HOMEPAGE_BADGE_CELL_COMPONENT,
   LAYOUT_LIST_TOOLS_COMPONENT,
   LINKED_MARK_CELL_COMPONENT,
   NEW_PAGE_DIALOG_COMPONENT,
@@ -40,6 +41,7 @@ import {
   OVERVIEW_PAGE_COMPONENT,
   REMOVE_LAYOUT_ACTION_COMPONENT,
   SET_BUILDER_VIEW_COMPONENT,
+  SET_HOMEPAGE_ROW_ACTION_COMPONENT,
   TEMPLATE_DELETE_COMPONENT,
   TEMPLATE_DESIGN_DETAILS_COMPONENT,
   TEMPLATE_OWN_DESIGNS_COMPONENT,
@@ -60,6 +62,10 @@ import type { SetBuilderView as SetBuilderViewPart } from "./editor/set-builder-
 import { registerEntryDesignColumn } from "./entry-design-column";
 import type { EntryDesignSection as EntryDesignSectionPart } from "./EntryDesignSection";
 import type { FontsPage as FontsPagePart } from "./fonts/FontsPage";
+import type {
+  HomepageBadgeCell as HomepageBadgeCellPart,
+  SetHomepageRowAction as SetHomepageRowActionPart,
+} from "./home-page-list";
 import type { LayoutAreasField as LayoutAreasFieldPart } from "./layout-areas-field";
 import { lazyPart, preloadPart, withEditorStylesheet } from "./lazy-part";
 import type { LayoutListTools as LayoutListToolsPart } from "./make-default-action";
@@ -188,6 +194,13 @@ const LinkedMarkCell: typeof LinkedMarkCellPart = lazyPart(() =>
 const CopyMarkCell: typeof CopyMarkCellPart = lazyPart(() =>
   withEditorStylesheet(import("./reuse-mark-cell")).then(m => m.CopyMarkCell)
 );
+// The Pages list's homepage: its badge, and "Set as homepage…".
+const HomepageBadgeCell: typeof HomepageBadgeCellPart = lazyPart(() =>
+  import("./home-page-list").then(m => m.HomepageBadgeCell)
+);
+const SetHomepageRowAction: typeof SetHomepageRowActionPart = lazyPart(() =>
+  import("./home-page-list").then(m => m.SetHomepageRowAction)
+);
 
 /**
  * The blocks field's editor-form control.
@@ -281,6 +294,9 @@ const COMPONENTS = {
   // Each row's family on the libraries' lists: Linked, or Copy.
   [LINKED_MARK_CELL_COMPONENT]: LinkedMarkCell,
   [COPY_MARK_CELL_COMPONENT]: CopyMarkCell,
+  // The Pages list's homepage badge and "Set as homepage…".
+  [HOMEPAGE_BADGE_CELL_COMPONENT]: HomepageBadgeCell,
+  [SET_HOMEPAGE_ROW_ACTION_COMPONENT]: SetHomepageRowAction,
 };
 
 // Eager registration on module load.
@@ -318,6 +334,7 @@ export {
   DeleteComponentReplacement,
   EntryDesignSection,
   FontsPage,
+  HomepageBadgeCell,
   LayoutAreasField,
   LayoutListTools,
   LinkedMarkCell,
@@ -327,6 +344,7 @@ export {
   RemoveLayoutToolbarSlot,
   SavedSectionSizeField,
   SetBuilderView,
+  SetHomepageRowAction,
   ShownOnSection,
   TemplateAddressField,
   TemplateCollectionField,
@@ -346,3 +364,10 @@ export { registerBlockEditorModules } from "./block-editor-modules";
 export type { BindingsToFixCardData } from "./bindings-report/BindingsToFixCard";
 export type { BlockEditorModules } from "./block-editor-modules";
 export type { BlocksFieldProps } from "./BlocksField";
+// The Pages list's homepage cell and row action props, named so an app's
+// generated component map, which holds both registered parts, can name them
+// when the app emits declarations.
+export type {
+  HomepageBadgeCellProps,
+  SetHomepageRowActionProps,
+} from "./home-page-list";

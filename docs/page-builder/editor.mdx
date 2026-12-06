@@ -1133,6 +1133,12 @@ every file you add are fetched by your server, from `api.fontsource.org` and
 **Upload a font file.** Choose **+**, then **Upload a font file**: a `.woff2` or `.woff`
 file, its family, weight and style, and a confirmation that you may use it on the web.
 
+**Replace a font file** in the media library to change a font everywhere it's used. Every
+font file is stored in your media library and served from your own site. A published page
+loads it at an address that names the file's version (`/api/media/<id>/raw?v=<version>`),
+so browsers and CDNs keep it for a year, and replacing the file gives the page a new
+address: visitors get the new font on the next page load.
+
 **In the inspector**, Style → Text → **Font** offers only the site's font
 variables, the fonts on this site and the system fonts. **Manage fonts…** opens
 the Fonts screen.

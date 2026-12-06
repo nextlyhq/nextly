@@ -28,6 +28,7 @@ import {
   KITCHEN_SINK_SLUG,
   KITCHEN_SINK_TITLE,
 } from "../seed/kitchen-sink";
+import { seedHomePage, type HomePageStore } from "../seed/home-page";
 import { seedSampleForms, type SampleFormsStore } from "../seed/sample-forms";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -476,6 +477,13 @@ export async function seedForce(): Promise<SeedResult> {
 
   const demo = await seedDemoSite(nextly);
   result.demoPagesCreated = demo.created;
+
+  // The Home page, set as the homepage, so `/` shows a page built in the Page
+  // Builder. Left unset under the browser suite's fixtures, whose specs read
+  // the Homepage Single at `/`.
+  await seedHomePage(nextly as unknown as HomePageStore, {
+    setAsHome: process.env.NEXTLY_E2E_STYLE_FIXTURE !== "1",
+  });
 
   const forms = await seedForms(nextly);
   result.formsCreated = forms.formsCreated;

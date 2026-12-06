@@ -77,6 +77,34 @@ export interface FixedFieldSetting {
 }
 
 /**
+ * @experimental The panel's words that depend on who fills the field in, and
+ * where: an editor in an entry, a visitor in a form, an admin on the user
+ * form. Each surface says its own; the panel never branches on which surface
+ * it is on.
+ */
+export interface FieldSettingsWords {
+  /** Under Label: who sees the label, and where. */
+  labelHelp: string;
+  /** In the Required card: what a required field stops. */
+  requiredHelp: string;
+  /** Under Default value: when the default is used. */
+  defaultValueHelp: string;
+  /** Under Display's Hidden switch: where a hidden field is not shown. */
+  hiddenHelp: string;
+}
+
+/**
+ * @experimental The words a surface that names none of its own is given:
+ * true of a field wherever it is filled in.
+ */
+export const NEUTRAL_FIELD_SETTINGS_WORDS: FieldSettingsWords = {
+  labelHelp: "What people see above the field. Left blank, the name is shown.",
+  requiredHelp: "It can't be saved without a value",
+  defaultValueHelp: "Filled in when no value is given.",
+  hiddenHelp: "Not shown where the field is filled in.",
+};
+
+/**
  * How one surface configures the panel. A surface adds behaviour only through
  * this object; the panel never asks which surface it is on.
  */
@@ -107,6 +135,18 @@ export interface FieldSettingsSurface {
    * hide on several conditions, say).
    */
   conditions: "sibling" | "none" | ComponentType<FieldSettingsConditionsProps>;
+  /**
+   * @experimental The tabs this surface fills. The panel shows these, always
+   * in its own order (General, Validation, Display, Conditions, Advanced), and
+   * leaves the rest out rather than opening a tab onto a placeholder. General
+   * is always shown. Absent, all five.
+   */
+  tabs?: readonly FieldSettingsTab[];
+  /**
+   * @experimental The surface's own words for who fills the field in, and
+   * where (`FieldSettingsWords`). Any it leaves out are the neutral ones.
+   */
+  words?: Partial<FieldSettingsWords>;
   /**
    * @experimental Narrows the validation rules the Validation tab offers for a
    * type to those this surface enforces. Given the rules core allows for the
@@ -165,4 +205,9 @@ export interface FieldSettingsPanelProps {
   onClose?: () => void;
   /** The host's own actions, drawn in the header (Delete, say). */
   actions?: ReactNode;
+  /**
+   * @experimental The host's control drawn beside the field's name in
+   * General: the Schema Builder's Rename… for a saved field.
+   */
+  nameAction?: ReactNode;
 }

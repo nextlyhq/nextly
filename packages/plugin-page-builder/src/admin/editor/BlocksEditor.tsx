@@ -86,6 +86,7 @@ import { EditorSearch } from "./editor-search";
 import { useEditorSettings, usePageFacts } from "./editor-settings";
 import { useEditorTopBar } from "./editor-top-bar";
 import type { CardVerbs, EditorView } from "./editor-view";
+import { FieldAllowContext, type FieldAllow } from "./field-allow";
 import { EditorHiddenColours } from "./hidden-colours";
 import {
   useMediaSearchReader,
@@ -176,6 +177,11 @@ interface BlocksEditorProps<TFieldValues extends FieldValues> {
   initialValue: unknown;
   /** The kinds the field accepts, so a seeded document is one it will take. */
   kinds: readonly DocumentKind[] | undefined;
+  /**
+   * The blocks the field accepts (`blocks.allow`), or undefined for every
+   * block: the panels offer only what the field's save accepts.
+   */
+  allow?: FieldAllow;
   onCommit: (value: BlockDocument) => void;
   onClose: () => void;
   /**
@@ -258,18 +264,25 @@ export function BlocksEditor<TFieldValues extends FieldValues = FieldValues>(
               */}
               <UsageHereField.Provider value={props.name}>
                 {/*
+                The field's allow-list, read by the panels that offer blocks,
+                components and saved sections, so nothing offered is refused
+                on save.
+              */}
+                <FieldAllowContext.Provider value={props.allow}>
+                  {/*
                 A template is drawn with an entry of the collection it names,
                 chosen in the strip above its canvas: read around the editor,
                 so the canvas, the inspector and the strip all read the one
                 answer. Any other document is drawn as itself.
               */}
-                {isTemplate ? (
-                  <TemplatePreviewScope control={props.control}>
+                  {isTemplate ? (
+                    <TemplatePreviewScope control={props.control}>
+                      <EditorBody {...props} place={fieldPlace(props)} />
+                    </TemplatePreviewScope>
+                  ) : (
                     <EditorBody {...props} place={fieldPlace(props)} />
-                  </TemplatePreviewScope>
-                ) : (
-                  <EditorBody {...props} place={fieldPlace(props)} />
-                )}
+                  )}
+                </FieldAllowContext.Provider>
               </UsageHereField.Provider>
             </CanvasFrameProvider>
           </ConnectStyleHistoryContext.Provider>
@@ -321,6 +334,8 @@ function searchInsertSources(
   return {
     components: panels.offered.components,
     componentDefinitions: panels.offered.definitions,
+    // The blocks the field accepts, where it names them.
+    ...(panels.palette === undefined ? {} : { definitions: panels.palette }),
     ...(panels.insertInside === undefined
       ? {}
       : { inside: panels.insertInside }),
@@ -1051,9 +1066,12 @@ function selectedRegionKeys(
 } {
   const area = region.selection.area;
   if (area === null) return {};
-  // On a set's own screen, the header is the set's to change, not a page's.
+  // On a set's own screen, the header is the set's to change, not a page's;
+  // on a Single, which always shows the default, the list of sets'.
   const refusal =
-    set === undefined ? regionRefusal(area) : setRegionRefusal(area);
+    set === undefined
+      ? regionRefusal(area, { single: region.card?.single === true })
+      : setRegionRefusal(area);
   return { selectedRegion: { refusal } };
 }
 

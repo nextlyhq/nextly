@@ -16,7 +16,9 @@ import {
   type UseQueryResult,
 } from "@tanstack/react-query";
 
-import { toast } from "@admin/components/ui";
+// From its own module: the kit's index also brings the form parts, which the
+// admin's shell, where the Inbox lives, must not carry.
+import { toast } from "@admin/components/ui/toaster";
 
 import {
   noticesApi,

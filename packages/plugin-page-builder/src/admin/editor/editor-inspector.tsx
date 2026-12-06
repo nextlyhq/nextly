@@ -286,6 +286,9 @@ function regionCardOf(view: EditorView): { regionCard?: React.ReactNode } {
             ? undefined
             : view.selectedRegion.selection.clear
         }
+        // A Single's header is chosen in the list of sets, which its card
+        // links to; a page's card never shows the link.
+        onShowSets={() => openBuilderSets(view)}
       />
     ),
   };

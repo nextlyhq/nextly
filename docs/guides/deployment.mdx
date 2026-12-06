@@ -62,7 +62,7 @@ If you'd rather run migrations in a separate CI job before the Vercel deploy pro
 
 ### 4. Storage on Vercel
 
-The default zero-config local-disk adapter does **not** work on Vercel -- serverless function instances are ephemeral, so `./public/uploads/` is wiped on cold start. Pick one of:
+The default zero-config local-disk adapter does **not** work on Vercel -- serverless function instances are ephemeral, so `./.nextly/uploads/` is wiped on cold start. Pick one of:
 
 - **Vercel Blob** (easiest) -- install `@nextlyhq/storage-vercel-blob`, set `BLOB_READ_WRITE_TOKEN`. The auto-detection picks it up:
 
@@ -121,7 +121,7 @@ SQLite is great on your own machine and on a single server; on Vercel, choose Po
 
 A Vercel function instance serves many requests and is suspended between them, and a suspended instance keeps the database connections it holds open. A pool sized for a long-running server, ten connections kept for thirty seconds, can then use up a small database's connection limit across a handful of instances, and new connections fail with "too many connections".
 
-So on Vercel (where `VERCEL` is set, in functions and builds) the PostgreSQL and MySQL adapters default to a small pool: at most 3 connections, none kept open, an idle connection closed after 5 seconds, and a request that finds all three held waiting at most 5 seconds for one (`pool.connectionTimeoutMs`; a Neon database keeps its 20). Install `@vercel/functions` in the app as well:
+So on Vercel (where `VERCEL` is set, in functions and builds) the PostgreSQL and MySQL adapters default to a small pool: at most 3 connections, none kept open, an idle connection closed after 5 seconds, and, in a function, a request that finds all three held waiting at most 5 seconds for one (`pool.connectionTimeoutMs`; a Neon database keeps its 20). Install `@vercel/functions` in the app as well:
 
 ```bash
 pnpm add @vercel/functions
@@ -129,9 +129,29 @@ pnpm add @vercel/functions
 
 With it installed, the adapter hands its pool to [`attachDatabasePool`](https://vercel.com/docs/functions/functions-api-reference/vercel-functions-package#attachdatabasepool), which keeps an instance alive until its idle connections have closed, rather than suspending it with them open. Without it the adapter logs one warning when it connects and relies on the short idle timeout alone.
 
-To size the pool yourself, set `DB_POOL_MAX`, `DB_POOL_MIN` or `DB_POOL_IDLE_TIMEOUT`, or pass `pool` to the adapter. Each setting replaces only its own default, so `DB_POOL_MAX=10` gives a larger pool that still closes idle connections after 5 seconds. Setting all three (`DB_POOL_MAX=10`, `DB_POOL_MIN=0`, `DB_POOL_IDLE_TIMEOUT=30000`) returns to the defaults of a long-running server, on PostgreSQL and MySQL alike.
+To size the pool yourself, set `DB_POOL_MAX`, `DB_POOL_MIN`, `DB_POOL_IDLE_TIMEOUT` or `DB_POOL_CONNECTION_TIMEOUT`, or pass `pool` to the adapter. Each setting replaces only its own default, so `DB_POOL_MAX=10` gives a larger pool that still closes idle connections after 5 seconds. Setting the first three (`DB_POOL_MAX=10`, `DB_POOL_MIN=0`, `DB_POOL_IDLE_TIMEOUT=30000`) returns to the defaults of a long-running server, on PostgreSQL and MySQL alike.
 
 To check the budget, multiply the pool's maximum by the function instances you expect at peak, and add the build: each Next.js build worker opens its own pool while it prerenders. Keep the total under your database's connection limit, with room for migrations and your own tools.
+
+#### The pool during `next build`
+
+`next build` prerenders several pages at once in each build worker (eight in Next.js 16), and each page reads the database many times, all on that worker's pool of 3 connections. Reads queue for a connection there, and on a slow or distant database the queue can pass 5 seconds without anything being wrong. So while `next build` runs (`NEXT_PHASE` is `phase-production-build`), a read waits up to 45 seconds for a connection instead, on Vercel and on any other machine, and on Neon too. The pool keeps its size, so the build uses no more of your database's connections than before; only the wait changes. Functions serving requests keep the 5-second wait.
+
+A database that refuses the connection still fails the build at once, with the database-unavailable error: a page is never prerendered without its content. One that does not answer at all fails a page after the 45 seconds.
+
+`DB_POOL_CONNECTION_TIMEOUT` (milliseconds, at least 1000), or `pool.connectionTimeoutMs` in code, replaces the wait everywhere, the build included. Keep it under 60000 for the build: Next.js abandons and retries a page that takes longer than 60 seconds.
+
+If a build still waits too long on a very slow database, you can prerender fewer pages at once in `next.config`. Nextly does not set this for you, since it slows every build:
+
+```ts title="next.config.ts"
+const nextConfig = {
+  experimental: {
+    staticGenerationMaxConcurrency: 2,
+  },
+};
+
+export default nextConfig;
+```
 
 Nextly does not ship a connection pooler. When the budget does not fit, because traffic runs many instances or the plan allows few connections, put the provider's pooler in front of the database and point `DATABASE_URL` at it:
 
@@ -174,6 +194,16 @@ Configure the same variables listed in the production checklist above. On most h
 Use a process manager (pm2, systemd, Docker, etc.) and a reverse proxy (nginx, Caddy, etc.) -- consult their documentation for setup specific to your distribution. The Nextly process is a plain Next.js server; nothing about it requires special configuration beyond ensuring the proxy forwards `Host` and `X-Forwarded-Proto` so callbacks resolve correctly.
 
 To rate-limit sign-in per client and record real client addresses, let Nextly read the address your proxy reports: see [Client addresses and the auth rate limit](#client-addresses-and-the-auth-rate-limit).
+
+### Local disk storage
+
+With no cloud storage configured, Nextly keeps your site's files below the app's folder in `.nextly/`: uploads in `.nextly/uploads`, [private files](/docs/guides/private-files) in `.nextly/private`. **Persist and back up `.nextly/`**: it is your site's data, not a cache, and a deploy must never replace or empty it.
+
+- On a server you deploy to in place (pm2, systemd), keep `.nextly/` out of whatever your deploy wipes, and add it to your backups.
+- In Docker, mount a volume at the app's `.nextly/` folder, as you would for a database file: `docker run -v nextly-data:/app/.nextly ...`, or in Compose, `volumes: ["nextly-data:/app/.nextly"]`.
+- With `output: "standalone"`, the server changes into its own folder as it starts, so `.nextly/` is read below the folder `server.js` is in: `.next/standalone/.nextly`, or `/app/.nextly` in an image that copies the standalone output to `/app`. Mount the volume there.
+
+Uploads are served by your app's `src/app/uploads/[...path]/route.ts`, not as static files, so a CDN in front of the site caches them by the headers the route sends (see [How local uploads are served](/docs/guides/media-storage#how-local-uploads-are-served)). Each request the route answers itself costs a little more than a static file (about a millisecond on one process), so for heavy media traffic put a CDN in front: it keeps each uploaded file for a year and your server sends it once per CDN location. If you move `.nextly/uploads` to another disk while the server runs, restart it. A site upgraded from a version that kept uploads in `public/uploads` moves them with `nextly media move-uploads`: see [Moving uploads out of `public/`](/docs/guides/media-storage#moving-uploads-out-of-public-on-an-existing-site).
 
 ### Migrations on deploy
 
@@ -280,7 +310,7 @@ Before going live, verify:
 - [ ] `DATABASE_URL` points to your production database, not one on your own machine. SQLite is great on your own machine and on a single server; on Vercel, choose PostgreSQL.
 - [ ] `NEXT_PUBLIC_APP_URL` is the public URL of your deployment.
 - [ ] `NEXTLY_ALLOWED_ORIGINS` lists the origin browsers use whenever it differs from the address the self-hosted server listens on (behind a proxy, by IP or hostname, or in a container), and any additional CSRF origins (separate frontend domain, mobile bundle, etc.).
-- [ ] Storage adapter is configured for non-ephemeral filesystems (no local disk on serverless).
+- [ ] Storage adapter is configured for non-ephemeral filesystems (no local disk on serverless). On local disk, `.nextly/` is on a persistent volume and in your backups.
 - [ ] An email provider is configured (Resend, SMTP, or SendLayer) -- without one, password-reset and verification tokens are returned in the API response as a development fallback.
 - [ ] The first administrator exists: created at `/admin/setup` with the setup token, or with `nextly users:create-admin`.
 - [ ] All pending migrations have been applied (`nextly migrate:status` reports zero pending and zero unfinished), by a `nextly migrate --mode production` that runs before each deploy serves: a production start writes no registry rows, permissions or role grants itself, and creates or changes no table.

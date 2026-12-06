@@ -1,5 +1,7 @@
-// The General tab: the settings that make a field its type first, then what
-// every field has (label, name, description, required, default value, width).
+// The General tab, laid out as the agreed board draws it: the settings that
+// make a field its type first, then what every field has: Label; Name in the
+// database and API; Help text; Required, as a card saying what it stops; Width
+// in the form, as one row of buttons; and the default value.
 //
 // A field's name follows its label only until the field is first saved. After
 // that the name is its column and API key, so relabelling it must not rename
@@ -8,14 +10,11 @@
 // the input is disabled and says why. System fields (title, slug) keep their
 // name whatever the surface says, and read-only disables every input so a
 // code-first entity can be inspected but not changed.
+import { Input, Label, Switch, Textarea } from "@nextlyhq/ui";
 import {
-  Input,
-  Label,
-  RadioGroup,
-  RadioGroupItem,
-  Switch,
-  Textarea,
-} from "@nextlyhq/ui";
+  Item as RadioItem,
+  Root as RadioRoot,
+} from "@radix-ui/react-radio-group";
 import type { JSX, ReactNode } from "react";
 import { useId } from "react";
 
@@ -25,8 +24,15 @@ import {
   type FieldWidth,
 } from "@admin/components/features/schema-builder/types";
 import { toSnakeName } from "@admin/lib/builder";
+import { cn } from "@admin/lib/utils";
+
+import {
+  NEUTRAL_FIELD_SETTINGS_WORDS,
+  type FieldSettingsWords,
+} from "../types";
 
 import { DefaultValueField } from "./DefaultValueField";
+import { DRAWER_CONTROL } from "./drawer-control";
 
 type Props = {
   field: BuilderField;
@@ -40,8 +46,10 @@ type Props = {
   deriveName?: (label: string) => string;
   /** Why the surface fixes the name, when it does. */
   nameFixedReason?: string;
-  /** The path the API returns the field by, shown under its name. */
-  apiPath?: string;
+  /** The surface's words for who fills the field in, and where. */
+  words?: FieldSettingsWords;
+  /** Drawn beside the name: the host's way to rename a saved field. */
+  nameAction?: ReactNode;
   /** The type's defining settings, drawn before everything else. */
   defining?: ReactNode;
   /** What the defining settings are called, as a group ("Dropdown settings"). */
@@ -100,7 +108,8 @@ export function GeneralTab({
   checkName,
   deriveName = toSnakeName,
   nameFixedReason,
-  apiPath,
+  words = NEUTRAL_FIELD_SETTINGS_WORDS,
+  nameAction,
   defining,
   definingLabel,
   width = true,
@@ -135,34 +144,45 @@ export function GeneralTab({
         checkName={checkName}
         deriveName={deriveName}
         nameFixedReason={nameFixedReason}
-        apiPath={apiPath}
+        labelHelp={words.labelHelp}
+        nameAction={nameAction}
         onChange={onChange}
       />
 
       <div className="space-y-1">
-        <Label htmlFor="field-description">Description</Label>
+        <Label htmlFor="field-description">Help text</Label>
+        {/* One line high, as the board draws it, but a text area: help text
+            may hold line breaks, which a single-line input would drop. */}
         <Textarea
           id="field-description"
-          rows={2}
+          rows={1}
+          className={cn("min-h-9 resize-y", DRAWER_CONTROL)}
+          placeholder="Shown under the field"
           value={field.admin?.description ?? ""}
           disabled={readOnly}
           onChange={e => setAdmin({ description: e.target.value })}
         />
       </div>
 
-      <div className="flex items-center gap-3">
-        <Switch
-          aria-label="Required"
-          checked={field.validation?.required === true}
-          disabled={readOnly}
-          onCheckedChange={v => setValidation({ required: v })}
+      <RequiredCard
+        checked={field.validation?.required === true}
+        readOnly={readOnly}
+        help={words.requiredHelp}
+        onChange={required => setValidation({ required })}
+      />
+
+      {width && (
+        <WidthChoice
+          value={field.admin?.width ?? "100%"}
+          readOnly={readOnly}
+          onChange={next => setAdmin({ width: next })}
         />
-        <Label>Required</Label>
-      </div>
+      )}
 
       <DefaultValueField
         field={field}
         readOnly={readOnly}
+        help={words.defaultValueHelp}
         onChange={v => {
           if (v === null) {
             const { defaultValue: _drop, ...rest } = field;
@@ -173,14 +193,6 @@ export function GeneralTab({
           }
         }}
       />
-
-      {width && (
-        <WidthChoice
-          value={field.admin?.width ?? "100%"}
-          readOnly={readOnly}
-          onChange={next => setAdmin({ width: next })}
-        />
-      )}
 
       {children}
     </div>
@@ -208,7 +220,7 @@ function NameProblem({
   );
 }
 
-/** The label, the name it gives, and the path the API returns the field by. */
+/** The label, and the name it gives the field in the database and API. */
 function LabelAndName({
   field,
   readOnly,
@@ -216,7 +228,8 @@ function LabelAndName({
   checkName,
   deriveName,
   nameFixedReason,
-  apiPath,
+  labelHelp,
+  nameAction,
   onChange,
 }: {
   field: BuilderField;
@@ -225,11 +238,11 @@ function LabelAndName({
   checkName?: (name: string) => string | null;
   deriveName: (label: string) => string;
   nameFixedReason?: string;
-  apiPath?: string;
+  labelHelp: string;
+  nameAction?: ReactNode;
   onChange: (next: BuilderField) => void;
 }): JSX.Element {
   const nameHelpId = useId();
-  const pathId = useId();
   const problemId = useId();
   // System fields (title, slug) keep their name whatever the surface says.
   const nameDisabled =
@@ -241,56 +254,59 @@ function LabelAndName({
     readOnly || field.isSystem === true || !checkName
       ? null
       : checkName(field.name);
-  const describedBy = idList([
-    nameHelpId,
-    problem !== null && problemId,
-    Boolean(apiPath) && pathId,
-  ]);
+  const describedBy = idList([nameHelpId, problem !== null && problemId]);
 
   return (
     <>
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <div className="space-y-1">
-          <Label htmlFor="field-label">Label</Label>
-          <Input
-            id="field-label"
-            value={field.label}
-            disabled={readOnly}
-            onChange={e =>
-              onChange({
-                ...field,
-                label: e.target.value,
-                name: nameAfterRelabel(field, e.target.value, {
-                  saved,
-                  nameLocked: nameDisabled,
-                  deriveName,
-                }),
-              })
-            }
-          />
-          {/* Optional: the record editor names a field with no label by its
-              name made readable, so a blank label is not a mistake. */}
-          <p className="text-xs text-muted-foreground">
-            What content authors see in the record editor. Left blank, the name
-            is shown.
-          </p>
-        </div>
+      <div className="space-y-1">
+        <Label htmlFor="field-label">Label</Label>
+        <Input
+          id="field-label"
+          className={DRAWER_CONTROL}
+          value={field.label}
+          disabled={readOnly}
+          onChange={e =>
+            onChange({
+              ...field,
+              label: e.target.value,
+              name: nameAfterRelabel(field, e.target.value, {
+                saved,
+                nameLocked: nameDisabled,
+                deriveName,
+              }),
+            })
+          }
+        />
+        {/* Optional: a field with no label is named by its name made
+              readable, so a blank label is not a mistake. Who reads it, and
+              where, is the surface's to say. */}
+        <p className="text-xs text-muted-foreground">{labelHelp}</p>
+      </div>
 
-        <div className="space-y-1">
-          <Label htmlFor="field-name">
-            Name
-            {/* Marked where it can be typed: a field cannot be kept without a
+      <div className="space-y-1">
+        <Label htmlFor="field-name">
+          Name in the database and API
+          {/* Marked where it can be typed: a field cannot be kept without a
                 name, which the problem below says the moment it is empty. In
                 the entry form's own required mark, hidden from the accessible
                 name; the input's `required` says it to assistive technology. */}
-            {!nameDisabled && (
-              <span className="text-danger-text ml-1" aria-hidden="true">
-                *
-              </span>
-            )}
-          </Label>
+          {!nameDisabled && (
+            <span className="text-danger-text ml-1" aria-hidden="true">
+              *
+            </span>
+          )}
+        </Label>
+        {/* The host's Rename… sits beside the name it changes. */}
+        <div className="flex items-center gap-2">
           <Input
             id="field-name"
+            // A fixed name is drawn as the board draws it, full-strength text
+            // on the muted surface, rather than faded to half: it is read, so
+            // it keeps 4.5:1 in both schemes.
+            className={cn(
+              "min-w-0 flex-1 font-mono disabled:bg-muted disabled:text-foreground disabled:opacity-100",
+              DRAWER_CONTROL
+            )}
             required={!nameDisabled}
             value={field.name}
             disabled={nameDisabled}
@@ -298,26 +314,56 @@ function LabelAndName({
             aria-describedby={describedBy}
             onChange={e => onChange({ ...field, name: e.target.value })}
           />
-          <p id={nameHelpId} className="text-xs text-muted-foreground">
-            {nameHelpText(saved, nameFixedReason)}
-          </p>
-          <NameProblem id={problemId} problem={problem} />
+          {nameAction}
         </div>
-      </div>
-
-      {apiPath && (
-        <p id={pathId} className="text-xs text-muted-foreground">
-          API path: <code className="text-foreground">{apiPath}</code>
+        <p id={nameHelpId} className="text-xs text-muted-foreground">
+          {nameHelpText(saved, nameFixedReason)}
         </p>
-      )}
+        <NameProblem id={problemId} problem={problem} />
+      </div>
     </>
   );
 }
 
+/** Required, as a card saying what it stops, with its switch. */
+function RequiredCard({
+  checked,
+  readOnly,
+  help,
+  onChange,
+}: {
+  checked: boolean;
+  readOnly: boolean;
+  help: string;
+  onChange: (required: boolean) => void;
+}): JSX.Element {
+  const labelId = useId();
+  const helpId = useId();
+  return (
+    <div className="flex items-center justify-between gap-3 rounded-md border border-border px-3 py-2.5">
+      <div className="min-w-0">
+        <div id={labelId} className="text-sm font-semibold">
+          Required
+        </div>
+        <div id={helpId} className="text-xs text-muted-foreground">
+          {help}
+        </div>
+      </div>
+      <Switch
+        aria-labelledby={labelId}
+        aria-describedby={helpId}
+        checked={checked}
+        disabled={readOnly}
+        onCheckedChange={onChange}
+      />
+    </div>
+  );
+}
+
 /**
- * The field's width in the entry form, one of the widths stored schemas use.
- * A radio group, so the chosen width is announced as chosen and arrow keys
- * move between widths.
+ * The field's width in the form: one row of buttons, one per width stored
+ * schemas use, the chosen one filled. A radio group underneath, so the chosen
+ * width is announced as chosen and the arrow keys move between widths.
  */
 function WidthChoice({
   value,
@@ -331,26 +377,30 @@ function WidthChoice({
   const id = useId();
   return (
     <div className="space-y-1">
-      <Label id={`${id}-label`}>Width</Label>
-      <RadioGroup
+      <Label id={`${id}-label`}>Width in the form</Label>
+      <RadioRoot
         aria-labelledby={`${id}-label`}
         value={value}
         disabled={readOnly}
+        orientation="horizontal"
         onValueChange={next => {
           const width = FIELD_WIDTH_OPTIONS.find(o => o.value === next);
           if (width) onChange(width.value);
         }}
-        className="flex flex-wrap gap-x-4 gap-y-2"
+        // The row's edge and the lines between its buttons at the controls'
+        // 3:1 boundary colour, as a text box's.
+        className="flex overflow-hidden rounded-md border border-control-border"
       >
         {FIELD_WIDTH_OPTIONS.map(option => (
-          <div key={option.value} className="flex items-center gap-1.5">
-            <RadioGroupItem value={option.value} id={`${id}-${option.value}`} />
-            <Label htmlFor={`${id}-${option.value}`} className="font-normal">
-              {option.label}
-            </Label>
-          </div>
+          <RadioItem
+            key={option.value}
+            value={option.value}
+            className="h-8 min-w-0 flex-1 border-r border-control-border text-xs font-medium text-foreground last:border-r-0 hover:bg-muted focus-visible:relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:bg-primary data-[state=checked]:text-primary-foreground"
+          >
+            {option.label}
+          </RadioItem>
         ))}
-      </RadioGroup>
+      </RadioRoot>
     </div>
   );
 }

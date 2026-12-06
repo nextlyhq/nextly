@@ -80,6 +80,8 @@ export interface ResendDeps {
     emails: FormEmailNotification[];
     key: string;
     tx: InTransactionContext["db"];
+    /** The same transaction, for reading the plugin's records in it. */
+    transaction: InTransactionContext["transaction"];
     excludeRecipients: readonly string[];
     record: (sent: RecordedSend, email: FormEmailNotification) => Promise<void>;
   }) => Promise<void>;
@@ -438,6 +440,7 @@ async function resendInTransaction(
     emails: await deps.filter([email], form, submission),
     key: `${request.submission}:resend:${String(write.id)}`,
     tx: write.db,
+    transaction: write.transaction,
     excludeRecipients: exclude,
     record: async (sent, queued) => {
       recorded += 1;

@@ -9,11 +9,15 @@
  * it is no larger than the field takes (`maxFileSize`, never above the
  * plugin's `uploads.maxFileSize`), and its name and claimed type match what
  * the field takes (`accept`, or the plugin's `uploads.allowedMimeTypes`).
- * The media library then judges it as it judges every upload: its contents
- * against its claimed type, blocked types, and its name. Its type is checked
- * against the field again on what the library kept, and the upload is
- * recorded (`form-uploads`) for its form and field, so a submission may
- * claim it (`upload-claims`). A file refused after it was stored is deleted.
+ * It is then kept as a private file (`form-files`, through `ctx.files`),
+ * never in the media library: Nextly judges it by the collection's types and
+ * by what its bytes are. Its type is checked against the field again on what
+ * was kept, and the upload is recorded (`form-uploads`) for its form and
+ * field, so a submission may claim it (`upload-claims`). A file refused
+ * after it was stored is deleted.
+ *
+ * Where the site cannot keep a private file (`visitor-file-store`), every
+ * file is refused with `503` before anything is written.
  *
  * Every upload is counted against the visitor's limit for the form, in the
  * window submissions are, at {@link UPLOADS_PER_SUBMISSION} times their
@@ -45,6 +49,13 @@ import {
 } from "../utils/upload-rules";
 
 import { countAgainstLimit } from "./spam-detection";
+import {
+  fileStoreProblem,
+  fileStoreRefusal,
+  fileStoreWarning,
+  formFilesSlug,
+  noteStoreOutcome,
+} from "./visitor-file-store";
 
 /** How many uploads a visitor may make per submission the limit allows. */
 const UPLOADS_PER_SUBMISSION = 5;
@@ -61,7 +72,7 @@ const TYPE_REFUSED = "This type of file is not accepted here.";
 /** What storing a visitor's file needs of the plugin's context. */
 export type VisitorUploadContext = Pick<
   PluginContext,
-  "services" | "self" | "logger"
+  "services" | "self" | "logger" | "files"
 >;
 
 /** A file field of a form, as the form stores it. */
@@ -80,10 +91,11 @@ export interface UploadRefusal {
   readonly message: string;
 }
 
-/** A file the media library kept and the plugin recorded. */
+/** A file kept as a private file and recorded by the plugin. */
 export interface StoredUpload {
   readonly ok: true;
-  readonly mediaId: string;
+  /** The private file's id, as a file answer names it. */
+  readonly fileId: string;
   readonly filename: string;
   readonly mimeType: string;
   readonly size: number;
@@ -140,13 +152,21 @@ export async function holdUploadRate(
   });
 }
 
-/** Delete a stored file; one already gone is fine. */
-async function deleteMedia(
+/** The plugin's files, which every install that takes files has. */
+function filesOf(
+  ctx: VisitorUploadContext
+): NonNullable<VisitorUploadContext["files"]> {
+  if (!ctx.files) throw fileStoreRefusal({ kind: "not-private" });
+  return ctx.files;
+}
+
+/** Delete a stored private file; one already gone is fine. */
+async function deleteFile(
   ctx: VisitorUploadContext,
-  mediaId: string
+  fileId: string
 ): Promise<void> {
   try {
-    await ctx.services.media.delete(mediaId, { as: "system" });
+    await filesOf(ctx).delete(formFilesSlug(ctx), fileId);
   } catch (error) {
     if (!NextlyError.isNotFound(error)) throw error;
   }
@@ -158,7 +178,7 @@ function uploadsSlug(ctx: VisitorUploadContext): string {
 }
 
 /**
- * Take back the uploads among `mediaIds` no submission claimed: each file,
+ * Take back the uploads among `fileIds` no submission claimed: each file,
  * then its record, as the nightly pass frees one. For a plain form post
  * whose submission was refused, or turned away by the submission limit
  * while answered as sent, after its files were kept, so they are not left
@@ -168,20 +188,20 @@ function uploadsSlug(ctx: VisitorUploadContext): string {
  */
 export async function discardUploads(
   ctx: VisitorUploadContext,
-  mediaIds: readonly string[]
+  fileIds: readonly string[]
 ): Promise<void> {
-  if (mediaIds.length === 0) return;
+  if (fileIds.length === 0) return;
   const slug = uploadsSlug(ctx);
   const records = await ctx.services.ownCollections.listEntries(slug, {
-    where: { media: { in: [...mediaIds] }, submission: { exists: false } },
-    pagination: { limit: mediaIds.length },
+    where: { file: { in: [...fileIds] }, submission: { exists: false } },
+    pagination: { limit: fileIds.length },
   });
   for (const record of (records.data ?? []) as {
     id?: unknown;
-    media?: unknown;
+    file?: unknown;
   }[]) {
     try {
-      await deleteMedia(ctx, String(record.media));
+      await deleteFile(ctx, String(record.file));
     } catch {
       continue;
     }
@@ -192,9 +212,49 @@ export async function discardUploads(
 }
 
 /**
+ * Keep `bytes` as a private file of the form's field, or refuse it: with
+ * `503` where the site cannot keep one, before anything is written, and
+ * where storing fails for any reason but the file itself, its reason logged
+ * and remembered for the admin. Nextly refusing the file (its bytes not the
+ * type it claims, a type the collection does not take) is a validation
+ * error, passed on as it is.
+ */
+async function keepPrivately(
+  ctx: VisitorUploadContext,
+  upload: { formId: string; field: FileField; file: File },
+  bytes: Uint8Array
+) {
+  const problem = fileStoreProblem(ctx);
+  if (problem !== undefined) {
+    // Logged here, as a plain form post turns the refusal into its own
+    // answer and the reason would otherwise reach no log.
+    ctx.logger.error(fileStoreWarning(problem));
+    throw fileStoreRefusal(problem);
+  }
+  try {
+    const stored = await filesOf(ctx).store(formFilesSlug(ctx), {
+      bytes,
+      filename: safeUploadName(upload.file.name),
+      ...(upload.file.type ? { mimeType: upload.file.type } : {}),
+      data: { form: upload.formId, field: upload.field.name },
+    });
+    noteStoreOutcome(true);
+    return stored;
+  } catch (error) {
+    if (NextlyError.isValidation(error)) throw error;
+    noteStoreOutcome(false);
+    ctx.logger.error("[form-builder] A visitor's file could not be stored.", {
+      formId: upload.formId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    throw fileStoreRefusal({ kind: "store-failed" }, error);
+  }
+}
+
+/**
  * Judge, store and record one visitor's file for `field` of the form
- * `formId`. Refused files are never kept: one the library stored and the
- * field then refuses, or whose record cannot be written, is deleted.
+ * `formId`. Refused files are never kept: one stored that the field then
+ * refuses, or whose record cannot be written, is deleted.
  */
 export async function storeVisitorFile(
   ctx: VisitorUploadContext,
@@ -217,19 +277,11 @@ export async function storeVisitorFile(
   if (!fileMatchesAccept({ name: file.name, type: file.type }, patterns)) {
     return { ok: false, code: "INVALID_TYPE", message: TYPE_REFUSED };
   }
-  const buffer = Buffer.from(await file.arrayBuffer());
-  const stored = await ctx.services.media.upload(
-    {
-      buffer,
-      filename: safeUploadName(file.name),
-      mimeType: file.type,
-      size: buffer.length,
-    },
-    { as: "system" }
-  );
-  const kept = { name: stored.originalFilename, type: stored.mimeType };
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const stored = await keepPrivately(ctx, upload, bytes);
+  const kept = { name: stored.filename, type: stored.mimeType };
   if (!fileMatchesAccept(kept, patterns)) {
-    await deleteMedia(ctx, stored.id);
+    await deleteFile(ctx, stored.id);
     return { ok: false, code: "INVALID_TYPE", message: TYPE_REFUSED };
   }
   try {
@@ -239,7 +291,7 @@ export async function storeVisitorFile(
     await ctx.services.collections.createEntry(
       uploadsSlug(ctx),
       {
-        media: stored.id,
+        file: stored.id,
         form: formId,
         field: field.name,
         submission: null,
@@ -250,18 +302,18 @@ export async function storeVisitorFile(
     // The record could not be written, so no upload record tracks the file
     // and no cleanup pass will find it: it is deleted now, and where that
     // fails too, a warning names it, so it can be deleted by hand.
-    await deleteMedia(ctx, stored.id).catch(() => {
+    await deleteFile(ctx, stored.id).catch(() => {
       ctx.logger.warn(
-        "[form-builder] A visitor's file was stored but could not be recorded, and could not be deleted. Delete it from the media library.",
-        { mediaId: stored.id }
+        "[form-builder] A visitor's file was stored but could not be recorded, and could not be deleted. Delete it from the form files collection.",
+        { fileId: stored.id }
       );
     });
     throw error;
   }
   return {
     ok: true,
-    mediaId: stored.id,
-    filename: stored.originalFilename,
+    fileId: stored.id,
+    filename: stored.filename,
     mimeType: stored.mimeType,
     size: stored.size,
   };
@@ -277,10 +329,10 @@ interface FileIssue {
 export type SentFiles =
   | {
       readonly kind: "kept";
-      /** Each file field's answer: its media id, or ids where it takes several. */
+      /** Each file field's answer: its file id, or ids where it takes several. */
       readonly answers: Record<string, string | string[]>;
       /** Every file kept, to take back if the submission is refused. */
-      readonly mediaIds: readonly string[];
+      readonly fileIds: readonly string[];
     }
   | { readonly kind: "invalid"; readonly issues: readonly FileIssue[] }
   | { readonly kind: "failed" };
@@ -342,7 +394,7 @@ function refusedBeforeKeeping(
 
 /**
  * Keep one field's files, each id added to `kept` as it is stored: their
- * ids, or why the field's file was refused. The media library refusing a
+ * ids, or why the field's file was refused. Nextly refusing a
  * file itself (its contents not the type it claims, a blocked type) is a
  * refused answer; anything else thrown, such as the visitor's upload limit,
  * is left to fail the post.
@@ -373,8 +425,8 @@ async function keepFieldFiles(
         issues: [{ field: field.name, message: stored.message }],
       };
     }
-    kept.push(stored.mediaId);
-    ids.push(stored.mediaId);
+    kept.push(stored.fileId);
+    ids.push(stored.fileId);
   }
   return ids;
 }
@@ -390,7 +442,7 @@ export async function keepSentFiles(input: SentFilesInput): Promise<SentFiles> {
     field => (files?.get(field.name)?.length ?? 0) > 0
   );
   if (files === undefined || fields.length === 0) {
-    return { kind: "kept", answers: {}, mediaIds: [] };
+    return { kind: "kept", answers: {}, fileIds: [] };
   }
   // Every count checked before a file is kept, so none is kept for a post
   // that is refused for sending too many.
@@ -410,7 +462,7 @@ export async function keepSentFiles(input: SentFilesInput): Promise<SentFiles> {
   } catch {
     outcome = { kind: "failed" };
   }
-  if (Array.isArray(outcome)) return { kind: "kept", answers, mediaIds: kept };
+  if (Array.isArray(outcome)) return { kind: "kept", answers, fileIds: kept };
   await discardUploads(input.ctx, kept).catch(() => undefined);
   return outcome;
 }

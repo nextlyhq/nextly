@@ -2,8 +2,9 @@
 
 How much a production start and the admin's main screens cost, counted on
 SQLite, PostgreSQL and MySQL against the playground's production build, and
-held to the numbers in `pins.json`. The `Admin speed` workflow runs it on every
-pull request that touches the packages, the playground or the templates.
+held to the numbers in `pins.json`. The `Admin speed` workflow runs it on a push
+to `main` and nightly on `dev`, and on a pull request that touches the packages,
+the playground or the templates when it carries the `ci:advisory-checks` label.
 
 ```sh
 pnpm build                                        # the packages, first
@@ -114,12 +115,16 @@ than one page and its first screen is the 36 others'. The newest page's worth (2
 is uploaded more than a second after the rest, and the newest 12 more than a
 second after that, so the first page and the first screen hold the same images
 on every run, whatever order the uploads within a group finished in. The server is then
-restarted, as a deploy restarts it: a production server serves the files
-`public/` held when it started as they are, and those uploaded since through
-Nextly's own route, with other cache headers. A library's pictures are mostly
-older than its server, so they are counted as served after a restart. The
-fixture's files, and only those, are removed from the playground's
-`public/uploads` when the dialect's run ends: each file's name carries the
+restarted, as a deploy restarts it. Uploads are kept in `.nextly/uploads`,
+outside `public/`, so Nextly's own route serves every one of them, before a
+restart and after. A playground whose files are still in `public/uploads`
+(not yet moved by `nextly media move-uploads`) keeps writing there, and a
+production server serves the files `public/` held when it started as static
+files, with other cache headers: a library's pictures are mostly older than
+its server, so they are counted as served after a restart. The fixture's
+files, and only those, are removed from the playground's uploads folders
+(`.nextly/uploads`, and `public/uploads` until moved) when the dialect's run
+ends: each file's name carries the
 run's port (`speed-root-3103-001`), so a timing run sharing the folder keeps
 its own.
 

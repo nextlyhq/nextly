@@ -21,7 +21,6 @@ import { extractFieldGroupReferences } from "nextly/field-group-type";
 import { type JSX, useId } from "react";
 
 import { MoreHorizontal } from "@admin/components/icons";
-import { canFocus } from "@admin/lib/builder/outline/focus-view";
 import {
   describeReadOnly,
   isFieldGroupOwnRow,
@@ -96,6 +95,10 @@ export function OutlineRowMenu({
         <button
           type="button"
           aria-hidden="true"
+          // The menu is named from its trigger (Radix points the menu's
+          // labelling at it, ahead of the menu's own label), so the trigger
+          // carries the name a screen reader hears for the open menu.
+          aria-label={`Actions for ${subject}`}
           tabIndex={-1}
           className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent"
         >
@@ -123,7 +126,7 @@ export function OutlineRowMenu({
         )}
         {/* Showing a container on its own changes nothing, so a read-only
             one offers it too. */}
-        {actions.focusContainer && canFocus(node) && (
+        {actions.focusContainer && actions.canFocusContainer?.(id) && (
           <DropdownMenuItem onSelect={() => actions.focusContainer?.(id)}>
             Focus
           </DropdownMenuItem>
@@ -187,8 +190,12 @@ function EditableItems({
           Add a field inside
         </DropdownMenuItem>
       )}
+      {/* Adding beside the row, above or below it, in its own container. */}
+      <DropdownMenuItem onSelect={() => actions.addBefore(id)}>
+        Add field above
+      </DropdownMenuItem>
       <DropdownMenuItem onSelect={() => actions.addAfter(id)}>
-        Add a field after
+        Add field below
       </DropdownMenuItem>
       <DropdownMenuItem
         disabled={!actions.canMove(id, "up")}
@@ -227,7 +234,7 @@ function EditableItems({
       </DropdownMenuItem>
       <DropdownMenuSeparator />
       <DropdownMenuItem
-        className="text-destructive"
+        variant="destructive"
         onSelect={() => actions.remove(id)}
       >
         Delete

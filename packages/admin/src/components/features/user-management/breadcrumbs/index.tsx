@@ -25,7 +25,7 @@ const PAGE_LABELS = {
   create: "Create User",
   edit: "Edit User",
   list: "Users",
-  fields: "Fields",
+  fields: "User fields",
   "fields-create": "Create Field",
   "fields-edit": "Edit Field",
 } as const;
@@ -52,26 +52,39 @@ export function UserBreadcrumbs({
   const builderOn = useBranding()?.showBuilder === true;
   const items: BreadcrumbItem[] = [
     { label: "Dashboard", href: ROUTES.DASHBOARD, isDashboard: true },
-    { label: "Settings", href: settingsHref },
   ];
 
-  if (currentPage === "list") {
-    items.push({ label: "Users" });
-  } else {
-    items.push({ label: "Users", href: ROUTES.USERS });
-
-    // The user fields screens are reached from the Users page, so their
-    // trail runs Settings › Users › Fields; the create and edit screens add
-    // their own crumb under Fields.
-    // Fields links to its page only where the schema builder is on, as that
-    // page is offered; elsewhere it is a plain label.
-    if (["fields-create", "fields-edit"].includes(currentPage)) {
+  // The user fields screens live under Builders, so their trail runs
+  // Builders › User fields, and the create and edit screens add their own
+  // crumb under User fields. Builders leads where the rail's Builders entry
+  // does, and User fields to its page, only where the schema builder is on,
+  // as those pages are offered; elsewhere each is a plain label.
+  if (
+    currentPage === "fields" ||
+    currentPage === "fields-create" ||
+    currentPage === "fields-edit"
+  ) {
+    items.push({
+      label: "Builders",
+      href: builderOn ? ROUTES.BUILDER_COLLECTIONS : undefined,
+    });
+    if (currentPage === "fields") {
+      items.push({ label: PAGE_LABELS.fields });
+    } else {
       items.push({
         label: PAGE_LABELS.fields,
         href: builderOn ? ROUTES.USERS_FIELDS : undefined,
       });
+      items.push({ label: currentLabel });
     }
+    return <Breadcrumbs items={items} />;
+  }
 
+  items.push({ label: "Settings", href: settingsHref });
+  if (currentPage === "list") {
+    items.push({ label: "Users" });
+  } else {
+    items.push({ label: "Users", href: ROUTES.USERS });
     items.push({ label: currentLabel });
   }
 

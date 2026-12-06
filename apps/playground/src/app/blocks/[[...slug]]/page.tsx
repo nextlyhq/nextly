@@ -13,7 +13,7 @@
  * The difference is who WRITES it. `block-pages` holds its document in a plain
  * `json` field, so it is authored in code or by an API client and has no editor
  * attached — which is the path a developer takes who wants blocks without the
- * page builder installed. `(frontend)/[...slug]` reads the plugin's `pages`
+ * page builder installed. `(frontend)/[[...slug]]` reads the plugin's `pages`
  * collection, whose `blocks()` field mounts the visual editor.
  *
  * Keeping both is deliberate: converting this collection's field would leave

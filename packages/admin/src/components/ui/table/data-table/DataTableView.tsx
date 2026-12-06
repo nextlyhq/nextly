@@ -36,6 +36,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@nextlyhq/ui";
 import { MoreHorizontal } from "lucide-react";
@@ -151,6 +152,13 @@ export interface DataTableViewProps<Row extends object> {
    * merged in. Examples: a collection slug, `"users"`, `"media"`.
    */
   registryKey?: string;
+  /**
+   * Whether `registryKey` is a collection's slug and this its entry list,
+   * told to the column providers (`ctx.collection`): `true` for an entry
+   * list, `false` for a list that is not one. Left out, the list does not
+   * say, and providers treat it as they always have.
+   */
+  registryCollection?: boolean;
   loading?: boolean;
   error?: string | null;
   /**
@@ -618,17 +626,43 @@ function RowActionsMenu<Row extends object>({
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent ref={contentRef} align="end">
-        {actions.map(a => (
-          <DropdownMenuItem
-            key={a.id}
-            disabled={a.isDisabled?.(row) ?? false}
-            onSelect={() => a.onSelect(row)}
-            className={cn(a.destructive && "text-destructive")}
-          >
-            {a.icon}
-            {a.label}
-          </DropdownMenuItem>
-        ))}
+        {actions.map((a, index) => {
+          const reason = a.disabledReason?.(row);
+          // A destructive action after others is set apart by a divider, so
+          // it is not chosen in passing on the way down the menu.
+          const apart =
+            a.destructive === true &&
+            index > 0 &&
+            actions[index - 1]?.destructive !== true;
+          return (
+            <Fragment key={a.id}>
+              {apart ? <DropdownMenuSeparator /> : null}
+              <DropdownMenuItem
+                disabled={
+                  reason !== undefined || (a.isDisabled?.(row) ?? false)
+                }
+                onSelect={() => a.onSelect(row)}
+                variant={a.destructive ? "destructive" : undefined}
+                className={cn(reason !== undefined && "items-start")}
+              >
+                {a.icon}
+                {reason === undefined ? (
+                  a.label
+                ) : (
+                  // The reason under the action, in the menu's muted text, so
+                  // the author reads why it can't run rather than meeting a
+                  // dimmed item with nothing to say.
+                  <span className="flex flex-col gap-0.5">
+                    <span>{a.label}</span>
+                    <span className="text-xs text-muted-foreground">
+                      {reason}
+                    </span>
+                  </span>
+                )}
+              </DropdownMenuItem>
+            </Fragment>
+          );
+        })}
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -650,6 +684,7 @@ export function DataTableView<Row extends object>({
   sort,
   onSortChange,
   registryKey,
+  registryCollection,
   loading = false,
   error = null,
   footer,
@@ -667,9 +702,15 @@ export function DataTableView<Row extends object>({
   const resolvedColumns = useMemo(
     () =>
       registryKey
-        ? resolvePluginColumns(registryKey, columns, registered, pass)
+        ? resolvePluginColumns(
+            registryKey,
+            columns,
+            registered,
+            pass,
+            registryCollection
+          )
         : columns,
-    [registryKey, columns, registered, pass]
+    [registryKey, registryCollection, columns, registered, pass]
   );
   const pluginRowActions = useMemo(
     () =>

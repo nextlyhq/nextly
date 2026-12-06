@@ -830,12 +830,14 @@
    * light enough to read as text on the page is too light for white text, so
    * success splits the fill and destructive flips its ink to black instead.
    * The on-color token is what varies, not just the fill. */
-  /* red-500 itself, the reference palette's red. It is lighter than the 4.5:1
-   * text minimum allows; darkening it to pass reads as a different colour, and
-   * the palette is built around this one. `contrast/accepted.ts` records the
-   * affected pairings with their measured ratios. */
-  --nx-destructive: oklch(0.63 0.19 23.03);
-  --nx-destructive-solid: oklch(0.63 0.19 23.03);
+  /* A deeper red than the palette's red-500, which read at 3.73:1
+   * as text and 3.84:1 under a white label; GitHub Primer's danger red is
+   * about the same. It reads at 4.93:1 on muted, the darkest light surface
+   * this ink lands on, 4.98:1 on the danger surface a highlighted destructive
+   * menu item paints, and 5.38:1 under the confirm button's white label, so
+   * one value still serves both roles in light mode. */
+  --nx-destructive: oklch(0.55 0.2 25);
+  --nx-destructive-solid: oklch(0.55 0.2 25);
   /* Hover deepens the fill toward black, which its white label reads better on. */
   --nx-destructive-hover: color-mix(
     in srgb,

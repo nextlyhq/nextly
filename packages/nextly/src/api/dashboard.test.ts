@@ -40,6 +40,15 @@ const { containerGet, containerHas } = vi.hoisted(() => ({
 // reporting an empty candidate list as though the install had no collections.
 vi.mock("../di", () => ({
   container: { get: containerGet, has: containerHas },
+  // What the dashboard's kept-off rule asks before it reads the configuration
+  // (`declaredInternal` in `kept-off-dashboard`): no services are registered
+  // here, so it reads none and leaves nothing out by it, as before a boot.
+  // Left out of the mock, the import fails inside the registry read and the
+  // read reports itself incomplete.
+  isServicesRegistered: () => false,
+  getService: () => {
+    throw new Error("no services are registered in this test");
+  },
 }));
 vi.mock("../di/container", () => ({
   container: { get: containerGet, has: containerHas },

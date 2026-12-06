@@ -25,6 +25,7 @@ import {
   runningBlocks,
 } from "./blocks/registration-service";
 import { collectionReach } from "./collection-reach";
+import { ensureCompositionGraphRow } from "./composition-graph-lock";
 import {
   SITE_CSS_SERVICE,
   siteCssReader,
@@ -427,6 +428,10 @@ export const pageBuilder = (
     // has one before its first page is drawn. Deliberately not awaited:
     // `seedDefaultLayoutAtStart` says why, and catches every failure itself.
     onReady: async ctx => {
+      // The graph lock's row, where no data migration put it, in place before
+      // the site serves a write and before the seed below writes, so the
+      // first writes made at once take turns at it.
+      await ensureCompositionGraphRow(ctx.db, ctx.dialect);
       await judgeDesignStarter(ctx, def);
       await startAddressClaims(state);
       const setup = state.defaultLayoutSetup;
@@ -587,6 +592,7 @@ export const pageBuilder = (
         pages.pageAddress,
         pages.addressWaiting,
         ...pages.pagesWrite,
+        ...pages.homePage,
         // The starter pages an empty page offers.
         starterPages.starterPages,
         layouts.makeDefault,
