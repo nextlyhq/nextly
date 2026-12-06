@@ -14,7 +14,7 @@ import {
   scheduleDocument,
   type Requester,
 } from "../support/releases-api";
-import { test } from "../support/visible";
+import { includingHidden, test } from "../support/visible";
 
 /**
  * Scheduled work that isn't running, on a PRODUCTION build with no scheduler:
@@ -182,7 +182,9 @@ test("a reader of only the document sees its warning, and nothing operational", 
   );
   await expect(strip(readerPage).getByRole("button")).toHaveCount(0);
   await expect(strip(readerPage).getByRole("link")).toHaveCount(0);
-  await expect(readerPage.getByText(/Last ran|Never ran/)).toHaveCount(0);
+  await expect(
+    includingHidden(readerPage).getByText(/Last ran|Never ran/)
+  ).toHaveCount(0);
   await expect(readerPage.getByRole("button", { name: "Run now" })).toHaveCount(
     0
   );
@@ -261,6 +263,6 @@ test("Run now on Background Jobs runs a pass and the warning clears everywhere",
   expect(await (await read).json()).toMatchObject({ delayed: false });
   await expect(strip(readerPage)).toHaveCount(0);
   await expect(
-    readerPage.getByText("Scheduled publishing isn’t running")
+    includingHidden(readerPage).getByText("Scheduled publishing isn’t running")
   ).toHaveCount(0);
 });

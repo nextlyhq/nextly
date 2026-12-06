@@ -69,6 +69,7 @@ import {
   withoutDocument,
 } from "./activity-subject";
 import { CORE_DOTTED_AUDIT_KINDS } from "./core-dotted-kinds";
+import type { SecurityKind } from "./security-kinds";
 import { SETTINGS_ACTIVITY_NAMESPACES } from "./settings-activity-namespaces";
 
 /**
@@ -354,6 +355,48 @@ const DOCUMENT_AUDIT_KINDS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * The security rows an owner alone reads, named rather than left to the
+ * fall-through: a request refused by the cross-site check names nobody and no
+ * document, so no one's own read rule can judge it. Typed against the kinds,
+ * so a renamed kind fails to compile here.
+ */
+const OWNER_AUDIT_KINDS: ReadonlySet<string> = new Set<SecurityKind>([
+  "csrf-failed",
+]);
+
+/** The rule a security kind is named under, with what that rule needs. */
+type SecurityKindRule =
+  | { readonly rule: "lists"; readonly lists: readonly SystemList[] }
+  | { readonly rule: "document" }
+  | { readonly rule: "owner" };
+
+/**
+ * Which rule reads a security kind: a list's read, a document's read rule, an
+ * owner's alone, or `undefined` for a kind no rule here names. The one
+ * classification: the reader's dispatch ({@link auditNeed}) and the summary a
+ * test reads ({@link securityKindReadRule}) both take it from here.
+ */
+function securityKindRule(kind: string): SecurityKindRule | undefined {
+  const lists = AUDIT_KINDS_BY_LISTS.get(kind);
+  if (lists) return { rule: "lists", lists };
+  if (DOCUMENT_AUDIT_KINDS.has(kind)) return { rule: "document" };
+  if (OWNER_AUDIT_KINDS.has(kind)) return { rule: "owner" };
+  return undefined;
+}
+
+/**
+ * The name of the rule that reads a security kind, or `undefined` for one
+ * that falls through to owners only. Derived from {@link securityKindRule},
+ * which the reader dispatches on, and exported so a test holds every declared
+ * security kind to a rule of its own: a kind added without one fails it.
+ */
+export function securityKindReadRule(
+  kind: string
+): SecurityKindRule["rule"] | undefined {
+  return securityKindRule(kind)?.rule;
+}
+
+/**
  * Whether a row's recorded language can be judged: none recorded, a site
  * without languages, or one the site still configures. A language the site no
  * longer has is not read as its default, as the document checks do not.
@@ -453,10 +496,22 @@ function auditNeed(
   documents: DocumentVisibilityScope
 ): RowNeed {
   const kind = textOf(row.kind) ?? "";
-  const lists = AUDIT_KINDS_BY_LISTS.get(kind);
-  if (lists) return { kind: "lists", lists };
-  if (DOCUMENT_AUDIT_KINDS.has(kind)) {
-    return documentRowNeed(kind, row, documents);
+  // A kind named under a rule is read by that rule; the switch is exhaustive,
+  // so a rule added to the classification without a dispatch fails to build.
+  const named = securityKindRule(kind);
+  if (named !== undefined) {
+    switch (named.rule) {
+      case "lists":
+        return { kind: "lists", lists: named.lists };
+      case "document":
+        return documentRowNeed(kind, row, documents);
+      case "owner":
+        return { kind: "owner" };
+      default: {
+        const unhandled: never = named;
+        return unhandled;
+      }
+    }
   }
   // A plugin's kind (`<plugin>.<name>`): plugins declare no permission for
   // their kinds, so the site settings read decides.
