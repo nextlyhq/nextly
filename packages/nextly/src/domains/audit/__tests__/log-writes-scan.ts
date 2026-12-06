@@ -1,0 +1,753 @@
+/**
+ * Every place the source reaches either log table, and what it does there.
+ *
+ * The instrument behind `append-only.test.ts`, kept apart so the test can run
+ * it over the real source and over a planted one through the same code.
+ *
+ * What counts as reaching a log is decided by structure, not by a list of
+ * files or functions:
+ *
+ * - the table's name in the database, as a string anywhere (an adapter call,
+ *   a table-driven list such as the rename's, a guard's list), or as an
+ *   object key;
+ * - the Drizzle table object, by the property the dialect bundles expose it
+ *   under, wherever it is read from (`tables.auditLog`, an import, a
+ *   destructuring);
+ * - any name bound to one of those (`const TABLE = "activity_log"`,
+ *   `const { activityLog: log } = tables`), within the function or file that
+ *   binds it, and a local function's parameter that one is passed to;
+ * - raw SQL text that writes either table.
+ *
+ * Both lists of names are handed in, read from the schema by the caller, so
+ * a table renamed in the schema is followed here.
+ *
+ * Each reference is then classified by where it stands: the target of an
+ * insert, an update or a delete, a read, a column of the table, or HANDED ON
+ * (an argument to another module's function, a value in a list or an object)
+ * where this file cannot see what happens to it. Handed-on references are
+ * reported rather than assumed harmless, so the test has to name each one and
+ * say why: that is how a table-driven writer such as the rename's is seen at
+ * all.
+ *
+ * What it cannot see, stated rather than covered badly: code that reaches a
+ * table without naming it, as a loop over every table of a bundle would. The
+ * database permissions on the docs page are what stand against that.
+ *
+ * @module domains/audit/__tests__/log-writes-scan
+ */
+import { readdirSync, readFileSync } from "node:fs";
+import { join, relative, sep } from "node:path";
+
+import { parseSource, walk } from "@nextlyhq/module-specifiers/parse-source";
+import type { Node, Program } from "oxc-parser";
+
+/** What a reference does with the table. */
+export type LogUse =
+  | "insert"
+  | "update"
+  | "delete"
+  | "read"
+  | "column"
+  | "bound"
+  | "followed"
+  | "handed-on"
+  | "raw-write";
+
+/** One place a file reaches a log table. */
+export interface LogReference {
+  /** The file, from the scanned root, with `/` separators. */
+  file: string;
+  line: number;
+  use: LogUse;
+  /** The table, by its name in the database, where the scan can tell. */
+  table?: string;
+  /**
+   * For an update, the columns it sets by SQL name, or the property names
+   * where the table is unknown; `undefined` when they cannot be read.
+   */
+  sets?: string[];
+  /** For a handed-on reference, what it is handed to. */
+  to?: string;
+  /** The source text of the reference's enclosing statement or call. */
+  text: string;
+}
+
+/** What the scan needs to recognise the two tables. */
+export interface LogTableNames {
+  /** The tables' names in the database: `activity_log`, `audit_log`. */
+  sqlNames: readonly string[];
+  /**
+   * The properties the dialect bundles expose the Drizzle tables under, each
+   * with the table's name in the database.
+   */
+  bundleKeys: Readonly<Record<string, string>>;
+}
+
+/** Every `.ts` file under `root` that is product code: no tests, no fixtures. */
+export function productSourceFiles(root: string): string[] {
+  return readdirSync(root, { withFileTypes: true }).flatMap(entry => {
+    const full = join(root, entry.name);
+    if (entry.isDirectory()) {
+      return entry.name === "__tests__" ? [] : productSourceFiles(full);
+    }
+    return entry.name.endsWith(".ts") &&
+      !entry.name.endsWith(".d.ts") &&
+      !/\.(test|integration\.test)(-d)?\.ts$/.test(entry.name)
+      ? [full]
+      : [];
+  });
+}
+
+/** Methods that only read the table they are handed. */
+const READ_CALLS = new Set([
+  "select",
+  "selectDistinct",
+  "from",
+  "innerJoin",
+  "leftJoin",
+  "rightJoin",
+  "fullJoin",
+  "count",
+  "tableExists",
+  "tableExistsThrough",
+  "getTableName",
+  "getColumns",
+  "getTableColumns",
+  "getTableConfig",
+]);
+
+/** Methods that write to the table they are handed, by what they do. */
+const WRITE_CALLS: Readonly<Record<string, LogUse>> = {
+  insert: "insert",
+  update: "update",
+  delete: "delete",
+  upsert: "update",
+};
+
+/** Raw SQL writing to a named table. */
+function rawWritePattern(sqlNames: readonly string[]): RegExp {
+  return new RegExp(
+    `\\b(?:UPDATE|DELETE\\s+FROM|TRUNCATE(?:\\s+TABLE)?|DROP\\s+TABLE(?:\\s+IF\\s+EXISTS)?)\\s+[\`"']?(?:${sqlNames.join("|")})\\b`,
+    "i"
+  );
+}
+
+/** A write verb that ends a raw SQL fragment, so the next value is its target. */
+const RAW_WRITE_TAIL =
+  /\b(?:UPDATE|DELETE\s+FROM|TRUNCATE(?:\s+TABLE)?|DROP\s+TABLE(?:\s+IF\s+EXISTS)?)\s*$/i;
+
+/** Wrappers that change a value's type or grouping, never the value. */
+const TRANSPARENT = new Set([
+  "ParenthesizedExpression",
+  "TSAsExpression",
+  "TSNonNullExpression",
+  "TSSatisfiesExpression",
+  "TSTypeAssertion",
+  "ChainExpression",
+]);
+
+/** Where a value handed on goes, as a reader names it. */
+const HANDED_TO: Readonly<Record<string, string>> = {
+  Property: "an object",
+  ArrayExpression: "a list",
+  ReturnStatement: "the caller",
+};
+
+/** Type-level nodes: a table's name there is a type, never a value. */
+const TYPE_ONLY = new Set([
+  "TSTypeAnnotation",
+  "TSInterfaceDeclaration",
+  "TSTypeAliasDeclaration",
+  "TSTypeParameterInstantiation",
+  "TSTypeLiteral",
+  "TSPropertySignature",
+  "TSIndexedAccessType",
+  "TSTypeReference",
+]);
+
+interface Source {
+  text: string;
+  program: Program;
+}
+
+function textOf(source: Source, node: Node): string {
+  return source.text.slice(node.start, node.end);
+}
+
+function lineOf(source: Source, offset: number): number {
+  let line = 1;
+  for (let i = 0; i < offset; i++) if (source.text[i] === "\n") line++;
+  return line;
+}
+
+/** A string's value, for a quoted string or a template with no substitutions. */
+function stringValue(node: Node): string | null {
+  if (node.type === "Literal" && typeof node.value === "string") {
+    return node.value;
+  }
+  if (node.type === "TemplateLiteral" && node.expressions.length === 0) {
+    return node.quasis[0]?.value.cooked ?? null;
+  }
+  return null;
+}
+
+/** A property key's name: an identifier or a string. */
+function keyName(node: Node): string | null {
+  if (node.type === "Identifier") return node.name;
+  return stringValue(node);
+}
+
+/** A name bound to a table, valid between `start` and `end`. */
+interface Alias {
+  name: string;
+  start: number;
+  end: number;
+  /** The table it holds; `undefined` where it may hold either. */
+  table: string | undefined;
+}
+
+/** The function (or the whole file) a binding at `ancestors` is visible in. */
+function scopeOf(
+  ancestors: readonly Node[],
+  program: Program
+): { start: number; end: number } {
+  for (let i = ancestors.length - 1; i >= 0; i--) {
+    const a = ancestors[i];
+    if (
+      a.type === "FunctionDeclaration" ||
+      a.type === "FunctionExpression" ||
+      a.type === "ArrowFunctionExpression"
+    ) {
+      return { start: a.start, end: a.end };
+    }
+  }
+  return { start: program.start, end: program.end };
+}
+
+/** The scanner for one pair of table names. */
+export class LogWritesScan {
+  private readonly sqlNames: ReadonlySet<string>;
+  private readonly bundleKeys: ReadonlyMap<string, string>;
+  private readonly rawWrite: RegExp;
+
+  constructor(private readonly names: LogTableNames) {
+    this.sqlNames = new Set(names.sqlNames);
+    this.bundleKeys = new Map(Object.entries(names.bundleKeys));
+    this.rawWrite = rawWritePattern(names.sqlNames);
+  }
+
+  /**
+   * Every reference under `root`, and the files read, so a caller can show
+   * the scan read the files it means to judge.
+   */
+  scanTree(root: string): { files: string[]; references: LogReference[] } {
+    const files = productSourceFiles(root);
+    const references: LogReference[] = [];
+    for (const file of files) {
+      const text = readFileSync(file, "utf8");
+      const where = relative(root, file).split(sep).join("/");
+      references.push(...this.scanText(text, where));
+    }
+    return {
+      files: files.map(file => relative(root, file).split(sep).join("/")),
+      references,
+    };
+  }
+
+  /** Every reference in one file's text. */
+  scanText(text: string, file: string): LogReference[] {
+    // Cheap reject: a file naming neither table, by either spelling, cannot
+    // reach one through anything this scan follows.
+    const spellings = [...this.sqlNames, ...this.bundleKeys.keys()];
+    if (!spellings.some(spelling => text.includes(spelling))) return [];
+    const source: Source = {
+      text,
+      program: parseSource(text, file).program,
+    };
+    const aliases = this.aliasesIn(source);
+    const found: LogReference[] = [];
+    const seen = new Set<number>();
+    walk(source.program, (node, ancestors) => {
+      if (TYPE_ONLY.has(node.type)) return false;
+      const raw = this.rawWriteAt(source, node);
+      if (raw) {
+        found.push({
+          file,
+          line: lineOf(source, node.start),
+          use: "raw-write",
+          text: raw,
+        });
+        return false;
+      }
+      if (!this.isReference(node, ancestors, aliases)) return;
+      if (seen.has(node.start)) return false;
+      seen.add(node.start);
+      const table = this.tableOf(node, aliases);
+      found.push({
+        file,
+        line: lineOf(source, node.start),
+        ...(table ? { table } : {}),
+        ...this.classify(source, node, ancestors, aliases),
+      });
+      return false;
+    });
+    return found;
+  }
+
+  /**
+   * Raw SQL writing a log: a string or template naming one after a write
+   * verb, or a template whose value after a write verb is a reference.
+   */
+  private rawWriteAt(source: Source, node: Node): string | null {
+    if (node.type === "Literal" && typeof node.value === "string") {
+      return this.rawWrite.test(node.value) ? node.value : null;
+    }
+    if (node.type === "TemplateLiteral") {
+      const parts = node.quasis.map(q => q.value.cooked ?? q.value.raw);
+      if (parts.some(part => this.rawWrite.test(part))) {
+        return textOf(source, node);
+      }
+      for (let i = 0; i < node.expressions.length; i++) {
+        if (!RAW_WRITE_TAIL.test(parts[i] ?? "")) continue;
+        const value = textOf(source, node.expressions[i]);
+        if (this.namesTable(value)) return textOf(source, node);
+      }
+    }
+    return null;
+  }
+
+  /** Whether an expression's text spells a table outright. */
+  private namesTable(value: string): boolean {
+    const trimmed = value.trim().replace(/^sql\.identifier\((.*)\)$/, "$1");
+    const quoted = /^["'`](\w+)["'`]$/.exec(trimmed);
+    if (quoted) return this.sqlNames.has(quoted[1]);
+    const last = /(?:^|\.)(\w+)$/.exec(trimmed);
+    return last !== null && this.bundleKeys.has(last[1]);
+  }
+
+  /** Whether `node` evaluates to a log table or its name. */
+  private isReference(
+    node: Node,
+    ancestors: readonly Node[],
+    aliases: readonly Alias[]
+  ): boolean {
+    const parent = ancestors[ancestors.length - 1];
+    const value = stringValue(node);
+    if (value !== null) {
+      // A computed member's string is the member, read below.
+      if (parent?.type === "MemberExpression" && parent.property === node) {
+        return false;
+      }
+      // A string key of an object is a key, read below.
+      if (parent?.type === "Property" && parent.key === node) return false;
+      if (parent?.type === "ImportDeclaration") return false;
+      if (parent?.type === "ExportNamedDeclaration") return false;
+      return this.sqlNames.has(value);
+    }
+    if (node.type === "MemberExpression") {
+      const name = node.computed
+        ? stringValue(node.property)
+        : node.property.type === "Identifier"
+          ? node.property.name
+          : null;
+      return name !== null && this.bundleKeys.has(name);
+    }
+    if (node.type === "Property" && parent?.type === "ObjectExpression") {
+      // `{ audit_log: … }`: an object keyed by the table's name, such as the
+      // schema's own list of what each table holds. A key spelled as a
+      // bundle property is not enough on its own (`{ auditLog: writer }`
+      // names a writer): its value is read as a reference if it is one.
+      const name = keyName(node.key);
+      return name !== null && this.sqlNames.has(name);
+    }
+    if (node.type === "Identifier") {
+      if (!isValuePosition(node, ancestors)) return false;
+      return aliasAt(node, aliases) !== undefined;
+    }
+    return false;
+  }
+
+  /**
+   * Which table a reference holds, by its name in the database, or
+   * `undefined` where it may hold either (`cond ? a : b` over both).
+   */
+  private tableOf(node: Node, aliases: readonly Alias[]): string | undefined {
+    const bare = unwrap(node);
+    if (bare.type === "ConditionalExpression") {
+      const a = this.tableOf(bare.consequent, aliases);
+      return a === this.tableOf(bare.alternate, aliases) ? a : undefined;
+    }
+    if (bare.type === "LogicalExpression") {
+      const a = this.tableOf(bare.left, aliases);
+      return a === this.tableOf(bare.right, aliases) ? a : undefined;
+    }
+    const value = stringValue(bare);
+    if (value !== null) return this.sqlNames.has(value) ? value : undefined;
+    if (bare.type === "MemberExpression") {
+      const name = bare.computed
+        ? stringValue(bare.property)
+        : bare.property.type === "Identifier"
+          ? bare.property.name
+          : null;
+      return name === null ? undefined : this.bundleKeys.get(name);
+    }
+    if (bare.type === "Property") {
+      const name = keyName(bare.key);
+      return name !== null && this.sqlNames.has(name) ? name : undefined;
+    }
+    if (bare.type === "Identifier") return aliasAt(bare, aliases)?.table;
+    return undefined;
+  }
+
+  /**
+   * Names bound to a table within one file, to a fixed point, so a name
+   * bound from another bound name counts too: imports of a bundle key,
+   * `const x = <reference>`, a destructured bundle key, and the parameter of
+   * a function in this file that a reference is passed to.
+   */
+  private aliasesIn(source: Source): Alias[] {
+    const aliases: Alias[] = [];
+    // One binding holding different tables at different calls holds either,
+    // which is recorded as unknown rather than as the first one seen.
+    const add = (a: Alias): boolean => {
+      const same = aliases.find(
+        b => b.name === a.name && b.start === a.start && b.end === a.end
+      );
+      if (!same) {
+        aliases.push(a);
+        return true;
+      }
+      if (same.table !== undefined && same.table !== a.table) {
+        same.table = undefined;
+        return true;
+      }
+      return false;
+    };
+    const functions = new Map<string, Node>();
+    walk(source.program, node => {
+      if (node.type === "FunctionDeclaration" && node.id) {
+        functions.set(node.id.name, node);
+      }
+    });
+    for (let changed = true; changed; ) {
+      changed = false;
+      walk(source.program, (node, ancestors) => {
+        if (TYPE_ONLY.has(node.type)) return false;
+        const scope = scopeOf(ancestors, source.program);
+        const imported =
+          node.type === "ImportSpecifier"
+            ? this.bundleKeys.get(keyName(node.imported) ?? "")
+            : undefined;
+        if (node.type === "ImportSpecifier" && imported !== undefined) {
+          changed =
+            add({
+              name: node.local.name,
+              start: source.program.start,
+              end: source.program.end,
+              table: imported,
+            }) || changed;
+        }
+        if (
+          node.type === "VariableDeclarator" &&
+          node.id.type === "Identifier" &&
+          node.init &&
+          this.referencesIn(node.init, [...ancestors, node], aliases)
+        ) {
+          changed =
+            add({
+              name: node.id.name,
+              ...scope,
+              table: this.tableOf(node.init, aliases),
+            }) || changed;
+        }
+        if (node.type === "ObjectPattern") {
+          for (const property of node.properties) {
+            if (property.type !== "Property") continue;
+            const name = keyName(property.key);
+            if (name === null || !this.bundleKeys.has(name)) continue;
+            const bound =
+              property.value.type === "AssignmentPattern"
+                ? property.value.left
+                : property.value;
+            if (bound.type === "Identifier") {
+              changed =
+                add({
+                  name: bound.name,
+                  ...scope,
+                  table: this.bundleKeys.get(name),
+                }) || changed;
+            }
+          }
+        }
+        if (
+          node.type === "CallExpression" &&
+          node.callee.type === "Identifier"
+        ) {
+          const fn = functions.get(node.callee.name);
+          if (fn && fn.type === "FunctionDeclaration") {
+            node.arguments.forEach((argument, index) => {
+              const param = fn.params[index];
+              if (param?.type !== "Identifier") return;
+              if (this.referencesIn(argument, [...ancestors, node], aliases)) {
+                changed =
+                  add({
+                    name: param.name,
+                    start: fn.start,
+                    end: fn.end,
+                    table: this.tableOf(argument, aliases),
+                  }) || changed;
+              }
+            });
+          }
+        }
+      });
+    }
+    return aliases;
+  }
+
+  /**
+   * Whether an argument is a reference, or a choice between values one of
+   * which is (`cond ? ACTIVITY_TABLE : AUTH_TABLE`).
+   */
+  private referencesIn(
+    node: Node,
+    ancestors: readonly Node[],
+    aliases: readonly Alias[]
+  ): boolean {
+    const bare = unwrap(node);
+    if (bare.type === "ConditionalExpression") {
+      return (
+        this.referencesIn(bare.consequent, ancestors, aliases) ||
+        this.referencesIn(bare.alternate, ancestors, aliases)
+      );
+    }
+    if (bare.type === "LogicalExpression") {
+      return (
+        this.referencesIn(bare.left, ancestors, aliases) ||
+        this.referencesIn(bare.right, ancestors, aliases)
+      );
+    }
+    return this.isReference(bare, ancestors, aliases);
+  }
+
+  /** What a reference does with the table, read from what encloses it. */
+  private classify(
+    source: Source,
+    node: Node,
+    ancestors: readonly Node[],
+    aliases: readonly Alias[]
+  ): Omit<LogReference, "file" | "line"> {
+    // The value as it is used: through any wrapper or choice that passes it
+    // on unchanged.
+    let at = node;
+    let i = ancestors.length - 1;
+    while (i >= 0) {
+      const up = ancestors[i];
+      const passes =
+        TRANSPARENT.has(up.type) ||
+        (up.type === "ConditionalExpression" && up.test !== at) ||
+        up.type === "LogicalExpression";
+      if (!passes) break;
+      at = up;
+      i--;
+    }
+    const parent = ancestors[i];
+    const statement = (n: Node) => textOf(source, n).slice(0, 240);
+
+    // A column of the table (`auditLog.createdAt`), or an object key placing
+    // the table itself.
+    if (node.type === "Property") {
+      return { use: "handed-on", to: "an object", text: statement(node) };
+    }
+    if (parent?.type === "MemberExpression" && parent.object === at) {
+      return { use: "column", text: statement(parent) };
+    }
+    if (parent?.type === "VariableDeclarator" && parent.init === at) {
+      // Bound to a name, which is followed as an alias of its own.
+      return { use: "bound", text: statement(parent) };
+    }
+    // Compared, tested or asked its type: a question about it, never a use.
+    const tested =
+      parent?.type === "BinaryExpression" ||
+      parent?.type === "SwitchCase" ||
+      parent?.type === "UnaryExpression" ||
+      ((parent?.type === "IfStatement" ||
+        parent?.type === "ConditionalExpression") &&
+        parent.test === at);
+    if (tested) return { use: "read", text: statement(parent) };
+    if (parent?.type === "CallExpression" && parent.callee !== at) {
+      const callee = parent.callee;
+      const method =
+        callee.type === "MemberExpression" &&
+        !callee.computed &&
+        callee.property.type === "Identifier"
+          ? callee.property.name
+          : callee.type === "Identifier"
+            ? callee.name
+            : null;
+      const first = parent.arguments[0] === at;
+      if (method !== null && first && method in WRITE_CALLS) {
+        const use = WRITE_CALLS[method];
+        return {
+          use,
+          ...(use === "update"
+            ? { sets: this.updatedKeys(parent, ancestors.slice(0, i)) }
+            : {}),
+          text: statement(parent),
+        };
+      }
+      if (method !== null && READ_CALLS.has(method)) {
+        return { use: "read", text: statement(parent) };
+      }
+      // A function of this file that the table is passed to is followed
+      // through its parameter (`aliasesIn`), so what it does there is
+      // reported where it does it.
+      if (
+        callee.type === "Identifier" &&
+        this.isLocalFunction(source, callee.name)
+      ) {
+        return { use: "followed", text: statement(parent) };
+      }
+      return {
+        use: "handed-on",
+        to: method ?? textOf(source, callee),
+        text: statement(parent),
+      };
+    }
+    if (parent?.type === "TaggedTemplateExpression") {
+      return { use: "read", text: statement(parent) };
+    }
+    return {
+      use: "handed-on",
+      to: HANDED_TO[parent?.type ?? ""] ?? parent?.type ?? "the file",
+      text: statement(parent ?? node),
+    };
+  }
+
+  private isLocalFunction(source: Source, name: string): boolean {
+    let found = false;
+    walk(source.program, node => {
+      if (node.type === "FunctionDeclaration" && node.id?.name === name) {
+        found = true;
+      }
+      return !found;
+    });
+    return found;
+  }
+
+  /**
+   * The keys an update sets: Drizzle's `.update(t).set({…})`, or an
+   * adapter's `update(t, {…})`. Spreads of object literals and of a choice
+   * between them are read through; anything else makes the keys unknown.
+   */
+  private updatedKeys(
+    call: Node,
+    above: readonly Node[]
+  ): string[] | undefined {
+    if (call.type !== "CallExpression") return undefined;
+    const data = call.arguments[1];
+    if (data) return keysOf(data);
+    const member = above[above.length - 1];
+    const setCall = above[above.length - 2];
+    if (
+      member?.type === "MemberExpression" &&
+      member.object === call &&
+      member.property.type === "Identifier" &&
+      member.property.name === "set" &&
+      setCall?.type === "CallExpression" &&
+      setCall.arguments[0]
+    ) {
+      return keysOf(setCall.arguments[0]);
+    }
+    return undefined;
+  }
+}
+
+/** Whether an identifier here is a value being read, not a name being bound. */
+function isValuePosition(node: Node, ancestors: readonly Node[]): boolean {
+  const parent = ancestors[ancestors.length - 1];
+  if (!parent) return false;
+  switch (parent.type) {
+    case "VariableDeclarator":
+      return parent.init === node;
+    case "MemberExpression":
+      return parent.object === node || parent.computed;
+    case "Property": {
+      // In a destructuring the names are bindings; in an object literal the
+      // value is read, and a shorthand's one name is that value.
+      if (ancestors[ancestors.length - 2]?.type === "ObjectPattern") {
+        return false;
+      }
+      return parent.shorthand || parent.value === node;
+    }
+    case "ImportSpecifier":
+    case "ImportDefaultSpecifier":
+    case "ImportNamespaceSpecifier":
+    case "ExportSpecifier":
+    case "FunctionDeclaration":
+    case "FunctionExpression":
+    case "ArrowFunctionExpression":
+    case "AssignmentPattern":
+    case "ObjectPattern":
+    case "ArrayPattern":
+    case "RestElement":
+    case "LabeledStatement":
+    case "BreakStatement":
+    case "ContinueStatement":
+    case "MethodDefinition":
+    case "PropertyDefinition":
+      return false;
+    default:
+      return true;
+  }
+}
+
+/**
+ * The binding an identifier reads: the innermost in-scope alias of its name,
+ * so a function's own binding wins over the file's.
+ */
+function aliasAt(node: Node, aliases: readonly Alias[]): Alias | undefined {
+  if (node.type !== "Identifier") return undefined;
+  let found: Alias | undefined;
+  for (const a of aliases) {
+    if (a.name !== node.name || node.start < a.start || node.end > a.end) {
+      continue;
+    }
+    if (!found || a.end - a.start < found.end - found.start) found = a;
+  }
+  return found;
+}
+
+/** A value through the wrappers that only retype it. */
+function unwrap(node: Node): Node {
+  let at = node;
+  while (TRANSPARENT.has(at.type)) {
+    at = (at as Node & { expression: Node }).expression;
+  }
+  return at;
+}
+
+/** The keys an object literal sets, through spreads it can read. */
+function keysOf(node: Node): string[] | undefined {
+  const bare = unwrap(node);
+  if (bare.type === "ConditionalExpression") {
+    const a = keysOf(bare.consequent);
+    const b = keysOf(bare.alternate);
+    return a && b ? [...new Set([...a, ...b])] : undefined;
+  }
+  if (bare.type !== "ObjectExpression") return undefined;
+  const keys: string[] = [];
+  for (const property of bare.properties) {
+    if (property.type === "SpreadElement") {
+      const spread = keysOf(property.argument);
+      if (!spread) return undefined;
+      keys.push(...spread);
+      continue;
+    }
+    if (property.computed) return undefined;
+    const name = keyName(property.key);
+    if (name === null) return undefined;
+    keys.push(name);
+  }
+  return keys;
+}
