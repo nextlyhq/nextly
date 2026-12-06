@@ -350,6 +350,37 @@ describe.each(getConfiguredTestDialects())("JobsRepository (%s)", dialect => {
     ).toEqual(["b"]);
   });
 
+  it("marks a running job's cancel only for the runner holding its live lease, and once", async () => {
+    const app = await boot(dialect);
+    const repo = new JobsRepository(app.adapter);
+    const { id } = await repo.enqueue({
+      slug: "m",
+      input: {},
+      runAt: null,
+      runAsUserId: null,
+      dedupeKey: null,
+      now: NOW,
+    });
+    await repo.claim(id, "holder", NOW, 30_000);
+    const mark = (runnerId: string, now: Date) =>
+      repo.requestCancel({
+        id,
+        runnerId,
+        personActions: "[]",
+        readPersonActions: null,
+        now,
+      });
+
+    // Another runner's name, or a lease that lapsed, marks nothing.
+    expect(await mark("someone-else", NOW)).toBe(false);
+    expect(await mark("holder", new Date(NOW.getTime() + 60_000))).toBe(false);
+    expect((await repo.findById(id))?.cancelRequestedAt).toBeNull();
+    // The holder's live lease: marked, and only once.
+    expect(await mark("holder", NOW)).toBe(true);
+    expect((await repo.findById(id))?.cancelRequestedAt).not.toBeNull();
+    expect(await mark("holder", NOW)).toBe(false);
+  });
+
   it("keeps a failed job retried between the batch's read and its delete", async () => {
     // The batch is read, then a person retries one of its jobs, then the
     // delete runs: the retried job is outstanding work again and must stay.
