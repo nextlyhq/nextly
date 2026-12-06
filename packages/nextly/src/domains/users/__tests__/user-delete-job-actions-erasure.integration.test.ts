@@ -140,6 +140,30 @@ describe.each(getConfiguredTestDialects())(
       ]);
     });
 
+    // MySQL's usual collation finds an account by any letter case of its id;
+    // the entries record the id as stored, so the erasure must use that.
+    it.runIf(dialect === "mysql")(
+      "erases by the stored id when the account is deleted by another letter case of it",
+      async () => {
+        const gone = await person("cased-erasure@test.local", "Di Cased");
+        // The control: the id has letters, so its upper case is another spelling.
+        expect(gone.toUpperCase()).not.toBe(gone);
+        const job = await jobWith([
+          { action: "retry", at: AT, by: by(gone, "Di Cased") },
+        ]);
+
+        await users.deleteUser(gone.toUpperCase());
+
+        expect(await actionsOf(job)).toEqual([
+          {
+            action: "retry",
+            at: AT,
+            by: { type: "user", id: null, name: null, erased: true },
+          },
+        ]);
+      }
+    );
+
     it("leaves every entry as it was when the deletion rolls back", async () => {
       const kept = await person("rolled-back-jobs@test.local", "Cy Kept");
       const actions: JobPersonAction[] = [

@@ -3346,9 +3346,15 @@ export class UserMutationService extends BaseService {
         }
         // The background jobs they retried or cancelled keep the action and
         // when, without saying it was them. In the transaction for the same
-        // reason.
+        // reason. By the id as stored, read from the locked preimage: an action
+        // records that spelling, and MySQL's usual collation finds an account
+        // by any letter case of it.
         if (await this.jobPersonActionsStored(txDb)) {
-          await erasePersonFromJobActions(txDb, String(userId), this.dialect);
+          await erasePersonFromJobActions(
+            txDb,
+            String(preimage.id),
+            this.dialect
+          );
         }
 
         // Detach the account's uploads before the row goes.

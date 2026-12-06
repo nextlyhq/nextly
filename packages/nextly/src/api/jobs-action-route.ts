@@ -17,6 +17,7 @@
  * @module api/jobs-action-route
  */
 
+import { crossSiteSessionWrite } from "../auth/csrf/cross-site-session-write";
 import { actorFromAuthContext } from "../auth/request-actor";
 import { toJobListRow } from "../domains/jobs/job-list-row";
 import {
@@ -49,6 +50,16 @@ export function jobActionRoute(
 ): (request: Request) => Promise<Response> {
   return withErrorHandler(async (request: Request): Promise<Response> => {
     const auth = await requireRouteAuthentication(request);
+    // A precondition, before anything is read or changed: a write the session
+    // cookie authenticated must come from the app's own origin, as an
+    // identity's unlink must. An API key is exempt.
+    const crossSite = crossSiteSessionWrite(
+      request,
+      request.method,
+      auth,
+      "job-action-cross-site"
+    );
+    if (crossSite !== null) throw crossSite;
     await getCachedNextly();
     const deps = installedJobPersonActionDeps();
     const { message, job } = await ACTIONS[method](deps, {

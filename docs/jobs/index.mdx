@@ -416,7 +416,9 @@ before it failed recognises its own earlier work.
 
 Retry is refused, with the reason, when:
 
-- the job is not failed (only a failed job can be retried);
+- the job is not failed (only a failed job can be retried). One case is not refused: a job an
+  earlier Retry already queued again, and that has not finished since, answers with the job
+  as it is and changes nothing, so a client that lost a response can send the Retry again;
 - the user it runs as has been deleted or deactivated, since it would only fail again;
 - it is one of the site's recurring sweeps, which run automatically on every pass, so the
   next pass queues one anyway;
@@ -486,7 +488,8 @@ await nextly.jobs.retry({
   overrideAccess: false,
 });
 
-// As your own code: trusted, and recorded as nobody's.
+// As your own code: trusted. Recorded as the `user` the call names, and as
+// nobody's when it names none, as here.
 await nextly.jobs.cancel({ id: "a-waiting-job-id" });
 ```
 

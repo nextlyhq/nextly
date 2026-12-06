@@ -63,6 +63,35 @@ export interface JobsTx {
     where: WhereClause,
     options?: UpdateOptions
   ): Promise<T[]>;
+  /** As {@link JobsDatabase.updateCount}, on the transaction's connection. */
+  updateCount(
+    table: string,
+    data: Record<string, unknown>,
+    where: WhereClause
+  ): Promise<number>;
+  insert<T = unknown>(
+    table: string,
+    data: Record<string, unknown>,
+    options?: { returning?: string[] | "*" }
+  ): Promise<T>;
+  delete(table: string, where: WhereClause): Promise<number>;
+}
+
+/**
+ * A transaction as the repository's own database: its reads and writes on
+ * the transaction's connection, and a nested transaction that is the same
+ * one. What a caller holding a transaction builds a repository on.
+ */
+export function jobsDatabaseIn(tx: JobsTx): JobsDatabase {
+  return {
+    select: (table, options) => tx.select(table, options),
+    update: (table, data, where, options) =>
+      tx.update(table, data, where, options),
+    updateCount: (table, data, where) => tx.updateCount(table, data, where),
+    insert: (table, data, options) => tx.insert(table, data, options),
+    delete: (table, where) => tx.delete(table, where),
+    transaction: fn => fn(tx),
+  };
 }
 
 /**
@@ -216,6 +245,13 @@ export interface FinalizeInput {
   nextAttemptAt: Date | null;
   lastError: string | null;
   now: Date;
+  /**
+   * The attempt count to put back should the failure end the job as
+   * `cancelled` (a person cancelled it): set when the attempt failed before
+   * its handler started, which charges no attempt. Absent: the attempt ran,
+   * and the count stays charged.
+   */
+  attemptCountIfCancelled?: number;
   /**
    * The dedupe key the claimed job holds, as it was read. A failure for good
    * keeps it as the released key, so a person's Retry can give the same job
@@ -845,7 +881,13 @@ export class JobsRepository {
     if (recorded) return input.outcome;
     const cancelled = await this.db.updateCount(
       JOBS,
-      { ...cancelledRow(input.now), last_error: input.lastError },
+      {
+        ...cancelledRow(input.now),
+        last_error: input.lastError,
+        ...(input.attemptCountIfCancelled === undefined
+          ? {}
+          : { attempt_count: input.attemptCountIfCancelled }),
+      },
       {
         and: [
           ...fence,

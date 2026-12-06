@@ -76,6 +76,7 @@ import { isSweepJob, type JobRegistry } from "./job-registry";
 import { databaseRunAs, type UsersReadDb } from "./job-run-as";
 import {
   JobsRepository,
+  jobsDatabaseIn,
   type JobRow,
   type JobsDatabase,
 } from "./jobs-repository";
@@ -190,18 +191,26 @@ function changedTooOften(id: string): NextlyError {
   return refused(undefined, "changed", { jobId: id });
 }
 
-/** A person's name, else their email, or `null` for no such person. */
+/**
+ * A person's name, else their email; `null` for a person with neither; and
+ * `undefined` for no such person. Read with a share lock inside the action's
+ * transaction, so the person's deletion, which locks their row, either ends
+ * before (they are gone here) or waits until the action is written (and its
+ * erasure then finds it).
+ */
 async function personName(
   db: JobsDatabase,
   id: string
-): Promise<string | null> {
+): Promise<string | null | undefined> {
   const [user] = await db.select<{ name: unknown; email: unknown }>("users", {
     columns: ["name", "email"],
     where: { and: [{ column: "id", op: "=", value: id }] },
     limit: 1,
+    forShare: true,
   });
-  if (typeof user?.name === "string" && user.name.length > 0) return user.name;
-  return typeof user?.email === "string" ? user.email : null;
+  if (user === undefined) return undefined;
+  if (typeof user.name === "string" && user.name.length > 0) return user.name;
+  return typeof user.email === "string" ? user.email : null;
 }
 
 /** An API key's label, or `null` for no such key. */
@@ -216,16 +225,20 @@ async function keyName(db: JobsDatabase, id: string): Promise<string | null> {
 
 /**
  * Who acted, as the job keeps it: a person's name (else their email) or a
- * key's label, read once now, so the row still says who after a rename or a
- * deletion, for as long as the job is kept. The site's own code, or an actor
- * that is neither a person nor a key, is nobody.
+ * key's label, read once now, so the row still says who after a rename, for
+ * as long as the job is kept. A person whose account is already deleted is
+ * recorded as erased, as their deletion would have left the entry. The site's
+ * own code, or an actor that is neither a person nor a key, is nobody.
  */
 async function whoActed(
   db: JobsDatabase,
   actor: RequestActor | undefined
 ): Promise<JobPersonAction["by"]> {
   if (actor?.type === "user" && actor.id !== undefined) {
-    return { type: "user", id: actor.id, name: await personName(db, actor.id) };
+    const name = await personName(db, actor.id);
+    return name === undefined
+      ? { type: "user", id: null, name: null, erased: true }
+      : { type: "user", id: actor.id, name };
   }
   if (actor?.type === "apiKey") {
     const id = actor.id ?? null;
@@ -236,6 +249,24 @@ async function whoActed(
     };
   }
   return null;
+}
+
+/**
+ * Record who acts and write the action in one transaction: the actor's row is
+ * read under a share lock there (see `personName`), so the person's deletion
+ * and this write are serialized, and a deleted person's name never lands
+ * after their deletion's erasure ran. `write` gets the transaction as the
+ * jobs repository's database and who acted.
+ */
+function inActionTransaction<T>(
+  deps: JobPersonActionDeps,
+  call: JobPersonActionCall,
+  write: (repository: JobsRepository, by: JobPersonAction["by"]) => Promise<T>
+): Promise<T> {
+  return deps.db.transaction(async tx => {
+    const db = jobsDatabaseIn(tx);
+    return write(new JobsRepository(db), await whoActed(db, call.actor));
+  });
 }
 
 /** Whether an attempt holds the job right now. */
@@ -317,49 +348,30 @@ export function retryJob(
   call: JobPersonActionCall
 ): Promise<JobPersonActionResult> {
   return act(deps, call, async (job, repository, at) => {
-    refuseSweep(deps, job, "retried");
-    // Already queued again by a Retry, and not finished since: the request
-    // is a repeat, and repeating it changes nothing.
-    if (
-      job.state === "pending" &&
-      lastPersonAction(job.personActions)?.action === "retry"
-    ) {
-      return { message: "This job is already queued or running again.", job };
-    }
-    if (job.state !== "failed") {
-      throw refuse("Only a failed job can be retried.", job, "not-failed");
-    }
-    // The runner's own rule for the person a job runs as, so a job it would
-    // refuse to run is refused here rather than queued to fail again.
-    const identity = await resolveRunAs(deps.runAs, job.runAsUserId);
-    if (!identity.ok) {
-      throw refuse(
-        identity.reason === "JOB_IDENTITY_DISABLED"
-          ? "This job can't be retried: the person it runs as is deactivated."
-          : "This job can't be retried: the person it runs as no longer exists.",
-        job,
-        identity.reason === "JOB_IDENTITY_DISABLED"
-          ? "run-as-inactive"
-          : "run-as-missing"
-      );
-    }
-    const by = await whoActed(deps.db, call.actor);
-    const requeued = await repository.requeueFailed({
-      id: job.id,
-      // The key the job held, as its failure kept it: the same value, given
-      // back, never one worked out again.
-      dedupeKey: job.releasedDedupeKey,
-      personActions: withPersonAction(job.personActions, "retry", by, at),
-      readPersonActions: job.personActions,
-      now: at,
+    const settled = await retrySettled(deps, job);
+    if (settled !== undefined) return settled;
+    const requeued = await inActionTransaction(deps, call, async (inTx, by) => {
+      const written = await inTx.requeueFailed({
+        id: job.id,
+        // The key the job held, as its failure kept it: the same value,
+        // given back, never one worked out again.
+        dedupeKey: job.releasedDedupeKey,
+        personActions: withPersonAction(job.personActions, "retry", by, at),
+        readPersonActions: job.personActions,
+        now: at,
+      });
+      // Thrown inside, so the transaction rolls back (on PostgreSQL the
+      // refused write has already ended it); the refusal reaches the caller
+      // as it was thrown.
+      if (written === "superseded") {
+        throw refuse(
+          "A newer run of the same work is already queued.",
+          job,
+          "superseded"
+        );
+      }
+      return written;
     });
-    if (requeued === "superseded") {
-      throw refuse(
-        "A newer run of the same work is already queued.",
-        job,
-        "superseded"
-      );
-    }
     return requeued === "requeued"
       ? landed(
           repository,
@@ -368,6 +380,42 @@ export function retryJob(
         )
       : null;
   });
+}
+
+/**
+ * What Retry answers before it writes anything: refused for a sweep, a job
+ * that is not failed, or one whose run-as person the runner would refuse;
+ * the job itself for a repeat of a Retry that already took effect; or
+ * `undefined` to go on.
+ */
+async function retrySettled(
+  deps: JobPersonActionDeps,
+  job: JobRow
+): Promise<JobPersonActionResult | undefined> {
+  refuseSweep(deps, job, "retried");
+  // Already queued again by a Retry, and not finished since: the request is
+  // a repeat, and repeating it changes nothing.
+  if (
+    job.state === "pending" &&
+    lastPersonAction(job.personActions)?.action === "retry"
+  ) {
+    return { message: "This job is already queued or running again.", job };
+  }
+  if (job.state !== "failed") {
+    throw refuse("Only a failed job can be retried.", job, "not-failed");
+  }
+  // The runner's own rule for the person a job runs as, so a job it would
+  // refuse to run is refused here rather than queued to fail again.
+  const identity = await resolveRunAs(deps.runAs, job.runAsUserId);
+  if (identity.ok) return undefined;
+  const inactive = identity.reason === "JOB_IDENTITY_DISABLED";
+  throw refuse(
+    inactive
+      ? "This job can't be retried: the person it runs as is deactivated."
+      : "This job can't be retried: the person it runs as no longer exists.",
+    job,
+    inactive ? "run-as-inactive" : "run-as-missing"
+  );
 }
 
 /**
@@ -401,22 +449,26 @@ function cancelSettled(
  * attempt in flight and starts no other. A repeat changes nothing.
  */
 async function requestCancelOf(
+  deps: JobPersonActionDeps,
+  call: JobPersonActionCall,
   job: JobRow,
   repository: JobsRepository,
-  personActions: string,
   at: Date
 ): Promise<JobPersonActionResult | null> {
   if (job.cancelRequestedAt !== null) {
     return { message: "Cancel is already requested for this job.", job };
   }
-  if (job.lockedBy === null) return null;
-  const marked = await repository.requestCancel({
-    id: job.id,
-    runnerId: job.lockedBy,
-    personActions,
-    readPersonActions: job.personActions,
-    now: at,
-  });
+  const runnerId = job.lockedBy;
+  if (runnerId === null) return null;
+  const marked = await inActionTransaction(deps, call, (inTx, by) =>
+    inTx.requestCancel({
+      id: job.id,
+      runnerId,
+      personActions: withPersonAction(job.personActions, "cancel", by, at),
+      readPersonActions: job.personActions,
+      now: at,
+    })
+  );
   return marked
     ? landed(
         repository,
@@ -442,23 +494,19 @@ export function cancelJob(
   return act(deps, call, async (job, repository, at) => {
     const settled = cancelSettled(deps, job);
     if (settled !== undefined) return settled;
-    const personActions = withPersonAction(
-      job.personActions,
-      "cancel",
-      await whoActed(deps.db, call.actor),
-      at
-    );
     if (job.state === "pending" && isRunning(job, at)) {
-      return requestCancelOf(job, repository, personActions, at);
+      return requestCancelOf(deps, call, job, repository, at);
     }
     const from = job.state === "failed" ? "failed" : "pending";
-    const cancelled = await repository.cancelNotRunning({
-      id: job.id,
-      from,
-      personActions,
-      readPersonActions: job.personActions,
-      now: at,
-    });
+    const cancelled = await inActionTransaction(deps, call, (inTx, by) =>
+      inTx.cancelNotRunning({
+        id: job.id,
+        from,
+        personActions: withPersonAction(job.personActions, "cancel", by, at),
+        readPersonActions: job.personActions,
+        now: at,
+      })
+    );
     // Changed between the read and the write (claimed, finished, or acted on
     // by someone else): read it again and decide anew.
     if (!cancelled) return null;

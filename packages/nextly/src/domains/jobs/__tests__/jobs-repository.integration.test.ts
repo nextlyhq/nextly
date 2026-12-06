@@ -416,6 +416,8 @@ describe.each(getConfiguredTestDialects())("JobsRepository (%s)", dialect => {
     const app = await boot(dialect);
     const repo = new JobsRepository(app.adapter);
     const old = new Date(NOW.getTime() - 30 * 24 * 3_600_000);
+    // Both queued long ago, so only when each was cancelled tells them
+    // apart: retention starts at the cancel, not at the queueing.
     const cancelAt = async (at: Date) => {
       const { id } = await repo.enqueue({
         slug: "c",
@@ -423,7 +425,7 @@ describe.each(getConfiguredTestDialects())("JobsRepository (%s)", dialect => {
         runAt: null,
         runAsUserId: null,
         dedupeKey: null,
-        now: at,
+        now: old,
       });
       expect(
         await repo.cancelNotRunning({

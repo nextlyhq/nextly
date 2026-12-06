@@ -720,6 +720,12 @@ describe("runJobs tells the failure alert what it recorded", () => {
     // retry it would ask nothing (the case below); with it, its own alert is
     // found and fixed by the runner when the retry succeeds.
     const a = alerts();
+    // Its own alert, by the subject and occurrence that identify it.
+    const own = { subjectId: "job:j10", occurrence: "j10" };
+    a.earlierFailures.mockImplementationOnce(async (job: { id: string }) => {
+      a.calls.push(["earlier", job.id]);
+      return [own];
+    });
     await runJobs({
       store: store([
         row({
@@ -744,8 +750,10 @@ describe("runJobs tells the failure alert what it recorded", () => {
     });
     expect(a.calls).toEqual([
       ["earlier", "j10"],
-      ["finished", "j10", "j-old"],
+      ["finished", "j10", "j10"],
     ]);
+    // The exact item found is the one handed on to be fixed, subject and all.
+    expect(a.finished.mock.calls[0]?.[1]).toEqual([own]);
   });
 
   it("says nothing of an outcome the fence refused to record", async () => {

@@ -67,6 +67,12 @@ const failedJobData = z.object({
   slug: z.string(),
   /** The first line of its last error, with credentials taken out. */
   error: z.string(),
+  /**
+   * When a retried job failed for good again, set only where its earlier
+   * alert was already fixed: a new failure, so the alert opens again even
+   * when its words are the same as before.
+   */
+  failedAt: z.string().optional(),
 });
 
 export type FailedJobNoticeData = z.infer<typeof failedJobData>;
@@ -404,11 +410,24 @@ export function jobFailureAlerts(
         // check asks it: a Retry landing in between is not a recovery, and the
         // alert stays open until the retried job finishes.
         if (db !== undefined && !(await failureUnfinished(db, job.id))) return;
+        // A retried job whose earlier alert was fixed meanwhile (later work
+        // under its key finished) fails again: a new failure. The Inbox keeps
+        // an item whose words did not change as it is, closed or not, so the
+        // failure's time is added to open it again. An alert still open is
+        // left as it is, read or not.
+        const reopen =
+          job.retried === true &&
+          db !== undefined &&
+          (await itemsOfJob(db, job.id)).length === 0;
         await service.recordForAudience({
           kind: JOB_FAILED_NOTICE,
           subjectId: await failureSubject(job),
           occurrence: job.id,
-          data: { slug: job.slug, error: failedJobErrorLine(lastError) },
+          data: {
+            slug: job.slug,
+            error: failedJobErrorLine(lastError),
+            ...(reopen ? { failedAt: new Date().toISOString() } : {}),
+          },
           // The site's own runner, not anyone's act.
           actor: null,
         });

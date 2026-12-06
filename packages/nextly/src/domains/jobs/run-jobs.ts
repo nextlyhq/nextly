@@ -495,15 +495,22 @@ async function runOne(
   // lease until expiry, later candidates are never reached, and a persistent
   // lookup failure on an early row aborts every scheduled drain instead of
   // exhausting one job's retry budget.
+  // An exit before the handler starts: should a person have cancelled the job
+  // meanwhile, it ends cancelled with the attempt that never ran given back,
+  // as `cancelBeforeStart` gives it back.
+  const notStarted = (input: FinalizeInput): FinalizeInput => ({
+    ...input,
+    attemptCountIfCancelled: job.attemptCount,
+  });
   let identity: Awaited<ReturnType<typeof resolveRunAs>>;
   try {
     identity = await resolveRunAs(deps.runAs, job.runAsUserId);
   } catch (error) {
-    return failed(error);
+    return notStarted(failed(error));
   }
   // Terminal, not retried: a deleted or deactivated user does not come back on
   // the next pass, and retrying would cycle an unrunnable row forever.
-  if (!identity.ok) return terminal(identity.reason);
+  if (!identity.ok) return notStarted(terminal(identity.reason));
 
   // Re-prove ownership before starting the handler. `markAttempt` fenced the
   // row, but resolving the identity above is two database reads, and a lease
@@ -529,7 +536,7 @@ async function runOne(
     // and skipping every later candidate in the batch. One unlucky write would
     // stop the whole drain. Charged as an ordinary attempt instead, so the job
     // retries on its own backoff.
-    return failed(error);
+    return notStarted(failed(error));
   }
   if (start === "lost") return LEASE_LOST;
   if (start === "cancelled") return CANCELLED_BEFORE_START;

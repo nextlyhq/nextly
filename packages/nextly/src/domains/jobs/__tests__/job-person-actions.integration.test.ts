@@ -213,21 +213,22 @@ function readInbox(userId: string) {
 
 /**
  * The rule's deps with one competing write landed just before the rule's own
- * first write: `before` runs once, when the rule first writes, after its read.
- * What happens when two requests interleave, made deterministic.
+ * first write: `before` runs once, when the rule opens the transaction it
+ * writes in, after its read of the job. What happens when two requests
+ * interleave, made deterministic.
  */
 function interleaved(before: () => Promise<unknown>): JobPersonActionDeps {
   const deps = installedJobPersonActionDeps();
   let fired = false;
   const db = new Proxy(deps.db, {
     get(target, prop, receiver) {
-      if (prop === "updateCount") {
-        return async (...args: Parameters<typeof target.updateCount>) => {
+      if (prop === "transaction") {
+        return async (...args: Parameters<typeof target.transaction>) => {
           if (!fired) {
             fired = true;
             await before();
           }
-          return target.updateCount(...args);
+          return target.transaction(...args);
         };
       }
       const value: unknown = Reflect.get(target, prop, receiver);
@@ -405,14 +406,30 @@ describe.each(getConfiguredTestDialects())(
           runAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
         });
 
+        // The control: an uncancelled job on the same schedule, which a pass
+        // past that schedule finds due and runs.
+        const twin = await queue(t, slug, {
+          runAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+        });
+
         const { item } = await t.nextly.jobs.cancel({ id, ...as(operator) });
         expect(item).toMatchObject({ state: "cancelled", status: "cancelled" });
 
-        // Due now, so only the state keeps it from running.
+        // Past both jobs' schedule, so only the state keeps the cancelled one
+        // from running.
+        const later = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000);
         const repo = new JobsRepository(t.adapter);
-        expect(await repo.findDue({ now: new Date(), limit: 10 })).toEqual([]);
-        expect(await run(t, id)).toMatchObject({ claimed: 0 });
+        expect(
+          (await repo.findDue({ now: later, limit: 10 })).map(job => job.id)
+        ).toEqual([twin]);
+        expect(
+          await runJobNow(t.adapter, registry(), id, { now: () => later })
+        ).toMatchObject({ claimed: 0 });
         expect(control.ran).toEqual([]);
+        expect(
+          await runJobNow(t.adapter, registry(), twin, { now: () => later })
+        ).toMatchObject({ claimed: 1 });
+        expect(control.ran).toEqual([twin]);
         expect((await stored(t, id)).state).toBe("cancelled");
       });
 
@@ -953,6 +970,182 @@ describe.each(getConfiguredTestDialects())(
       });
     });
 
+    describe("review round 3", () => {
+      it("refuses a session's Retry from a foreign origin before anything changes, and lets the app's origin and an API key through", async () => {
+        const t = await boot(dialect);
+        const { operator } = await people(t);
+        const { slug } = kind();
+        const foreign = await queue(t, slug);
+        const own = await queue(t, slug);
+        const keyed = await queue(t, slug);
+        for (const id of [foreign, own, keyed]) await run(t, id);
+
+        const refused = await post(["jobs", foreign, "retry"], {
+          ...(await sessionOf(operator)),
+          origin: "https://evil.example",
+        });
+        expect(refused.status).toBe(403);
+        expect((refused.body.error as { code?: string }).code).toBe(
+          "CSRF_FAILED"
+        );
+        expect(await stored(t, foreign)).toMatchObject({
+          state: "failed",
+          personActions: null,
+        });
+
+        // The control: the same request from the app's own origin.
+        const allowed = await post(
+          ["jobs", own, "retry"],
+          await sessionOf(operator)
+        );
+        expect(allowed.status).toBe(200);
+        expect((await stored(t, own)).state).toBe("pending");
+
+        // An API key carries no ambient cookie and sends no origin.
+        const [manage] = await t.adapter.select<{ id: unknown }>(
+          "permissions",
+          {
+            columns: ["id"],
+            where: {
+              and: [
+                {
+                  column: "slug",
+                  op: "=",
+                  value: "manage-background-jobs",
+                },
+              ],
+            },
+          }
+        );
+        const role = await (
+          t.nextly as unknown as {
+            roles: {
+              create(a: {
+                data: Record<string, unknown>;
+              }): Promise<{ item: { id: string } }>;
+            };
+          }
+        ).roles.create({
+          data: {
+            name: `Jobs key ${seq}`,
+            slug: `jobs-key-${seq}`,
+            permissionIds: [String(manage?.id)],
+          },
+        });
+        const { key } = await (
+          t.getService("apiKeyService") as unknown as {
+            createApiKey(
+              userId: string,
+              input: {
+                name: string;
+                tokenType: string;
+                roleId: string;
+                expiresIn: string;
+              }
+            ): Promise<{ key: string }>;
+          }
+        ).createApiKey(operator, {
+          name: "jobs",
+          tokenType: "role-based",
+          roleId: role.item.id,
+          expiresIn: "unlimited",
+        });
+        const viaKey = await createDynamicHandlers().POST(
+          new Request(`http://localhost/api/jobs/${keyed}/retry`, {
+            method: "POST",
+            headers: { authorization: `Bearer ${key}` },
+          }),
+          { params: Promise.resolve({ params: ["jobs", keyed, "retry"] }) }
+        );
+        expect(viaKey.status).toBe(200);
+        expect((await stored(t, keyed)).state).toBe("pending");
+      });
+
+      it("records a person deleted between the action's read and write as erased, never by name", async () => {
+        const t = await boot(dialect);
+        const { editor } = await people(t);
+        const { slug } = kind();
+        const id = await queue(t, slug);
+        await run(t, id);
+        // The person's account is deleted after the action read the job and
+        // before it writes.
+        const deps = interleaved(() =>
+          (
+            t.nextly as unknown as {
+              users: { delete(a: { id: string }): Promise<unknown> };
+            }
+          ).users.delete({ id: editor })
+        );
+
+        await retryJob(deps, {
+          id,
+          caller: null,
+          actor: { type: "user", id: editor },
+        });
+
+        const actions = readPersonActions((await stored(t, id)).personActions);
+        expect(actions).toEqual([
+          {
+            action: "retry",
+            at: expect.any(String),
+            by: { type: "user", id: null, name: null, erased: true },
+          },
+        ]);
+      });
+
+      it("gives back the attempt when a cancel lands while the run-as person is resolved, and the job stops there", async () => {
+        const t = await boot(dialect);
+        const { operator, editor } = await people(t);
+        const { slug, control } = kind(3);
+        const id = await queue(t, slug, { runAs: editor });
+        const real = databaseRunAs(t.adapter);
+
+        const result = await runJobs({
+          store: storeOf(t),
+          registry: registry(),
+          runAs: {
+            ...real,
+            // The cancel lands while the runner resolves who the job runs
+            // as, and that person turns out to be deactivated.
+            findUser: async userId => {
+              await t.nextly.jobs.cancel({ id, ...as(operator) });
+              const user = await real.findUser(userId);
+              return user === null ? null : { ...user, isActive: false };
+            },
+          },
+          contentApi: directApi,
+          failureAlerts: jobFailureAlerts(undefined),
+        });
+
+        expect(control.ran).toEqual([]);
+        expect(result).toMatchObject({ cancelled: 1 });
+        expect(await stored(t, id)).toMatchObject({
+          state: "cancelled",
+          attemptCount: 0,
+        });
+      });
+
+      it("opens a fixed alert again when a retried job fails for good with the same error", async () => {
+        const t = await boot(dialect);
+        const { operator } = await people(t);
+        const key = `order-${seq}`;
+        const { slug, control } = kind();
+        const first = await queue(t, slug, { dedupeKey: key });
+        await run(t, first);
+        // Later work under the same key finishes, fixing the first's alert.
+        control.fail = false;
+        await run(t, await queue(t, slug, { dedupeKey: key }));
+        expect(await openAlertsFor(t, first)).toBe(0);
+
+        control.fail = true;
+        await t.nextly.jobs.retry({ id: first, ...as(operator) });
+        await run(t, first);
+
+        expect((await stored(t, first)).state).toBe("failed");
+        expect(await openAlertsFor(t, first)).toBe(1);
+      });
+    });
+
     describe("a retried job's dedupe key", () => {
       it("is the same key it was queued with, and its success closes the work's earlier failures", async () => {
         const t = await boot(dialect);
@@ -1175,9 +1368,9 @@ describe.each(getConfiguredTestDialects())(
         expect(response.status).toBe(200);
         const body = (await response.json()) as {
           items?: Record<string, unknown>[];
-          data?: { items: Record<string, unknown>[] };
         };
-        const [row] = body.items ?? body.data?.items ?? [];
+        // The canonical list envelope: `items` at the top.
+        const [row] = body.items ?? [];
         expect(row).toMatchObject({ id, status: "cancelled", sweep: false });
         const actions = row?.personActions as {
           action: string;
@@ -1241,10 +1434,8 @@ describe.each(getConfiguredTestDialects())(
           ...as(operator),
         });
         expect(rest.status).toBe(200);
-        const restItem = (rest.body.item ??
-          (rest.body.data as Record<string, unknown> | undefined)?.item) as
-          | Record<string, unknown>
-          | undefined;
+        // The canonical mutation envelope: `item` at the top.
+        const restItem = rest.body.item as Record<string, unknown> | undefined;
         expect(rest.body.message).toBe(direct.message);
         for (const item of [restItem, direct.item]) {
           expect(item).toMatchObject({
@@ -1264,6 +1455,17 @@ describe.each(getConfiguredTestDialects())(
         });
         expect(restCancel.status).toBe(200);
         expect(restCancel.body.message).toBe(directCancel.message);
+        // Each door answers with its own job, as it now stands.
+        expect(restCancel.body.item).toMatchObject({
+          id: viaRest,
+          state: "cancelled",
+          status: "cancelled",
+        });
+        expect(directCancel.item).toMatchObject({
+          id: viaDirect,
+          state: "cancelled",
+          status: "cancelled",
+        });
         for (const id of [viaRest, viaDirect]) {
           expect((await stored(t, id)).state).toBe("cancelled");
         }
