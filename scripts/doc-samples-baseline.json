@@ -13,8 +13,8 @@
       "compiled": 3
     },
     "docs/api-reference/direct-api.mdx": {
-      "samples": 47,
-      "compiled": 46
+      "samples": 48,
+      "compiled": 47
     },
     "docs/api-reference/rest-api.mdx": {
       "samples": 3,
@@ -153,7 +153,7 @@
       "compiled": 15
     },
     "docs/guides/upgrading.mdx": {
-      "samples": 1,
+      "samples": 2,
       "compiled": 1
     },
     "docs/jobs/index.mdx": {
@@ -492,19 +492,19 @@
       "reader-name #0 error TS2304: Cannot find name 'MyCanvas'.": 1
     },
     "docs/api-reference/direct-api.mdx": {
-      "#10 error TS18004: No value exists in scope for the shorthand property 'id'. Either declare one or provide an initializer.": 2,
-      "#10 error TS18047: 'page' is possibly 'null'.": 1,
-      "suppressed #46 error TS2322: Type 'unknown' is not assignable to type 'Key | null | undefined'.": 1,
-      "suppressed #46 error TS2322: Type 'unknown' is not assignable to type 'ReactNode'.": 1,
-      "suppressed #46 error TS2322: Type 'unknown' is not assignable to type 'string | TrustedHTML'.": 1,
-      "suppressed #10 error TS2322: Type 'unknown' is not assignable to type 'string'.": 2,
+      "#11 error TS18004: No value exists in scope for the shorthand property 'id'. Either declare one or provide an initializer.": 2,
+      "#11 error TS18047: 'page' is possibly 'null'.": 1,
+      "suppressed #47 error TS2322: Type 'unknown' is not assignable to type 'Key | null | undefined'.": 1,
+      "suppressed #47 error TS2322: Type 'unknown' is not assignable to type 'ReactNode'.": 1,
+      "suppressed #47 error TS2322: Type 'unknown' is not assignable to type 'string | TrustedHTML'.": 1,
       "suppressed #11 error TS2322: Type 'unknown' is not assignable to type 'string'.": 2,
-      "suppressed #15 error TS2322: Type 'unknown' is not assignable to type 'string'.": 2,
+      "suppressed #12 error TS2322: Type 'unknown' is not assignable to type 'string'.": 2,
       "suppressed #16 error TS2322: Type 'unknown' is not assignable to type 'string'.": 2,
-      "context #10 error TS18004: No value exists in scope for the shorthand property 'id'. Either declare one or provide an initializer.": 2,
-      "context #10 error TS18047: 'page' is possibly 'null'.": 1,
+      "suppressed #17 error TS2322: Type 'unknown' is not assignable to type 'string'.": 2,
+      "context #11 error TS18004: No value exists in scope for the shorthand property 'id'. Either declare one or provide an initializer.": 2,
+      "context #11 error TS18047: 'page' is possibly 'null'.": 1,
       "reader-file #0 error TS2307: Cannot find module '../../nextly.config' or its corresponding type declarations.": 1,
-      "reader-file #46 error TS2307: Cannot find module '../../nextly.config' or its corresponding type declarations.": 1
+      "reader-file #47 error TS2307: Cannot find module '../../nextly.config' or its corresponding type declarations.": 1
     },
     "docs/database/mysql.mdx": {
       "#6 error TS2304: Cannot find name 'orderData'.": 1,
