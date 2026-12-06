@@ -261,6 +261,9 @@ describe("an authorization value is a credential; words after a scheme's name ar
     expect(await keyRowNamed(basic)).not.toHaveProperty("name");
     const bearer = ["Bearer", "5f0c2a8e3d414b7a9c551e2f3a4b5c6d"].join(" ");
     expect(await keyRowNamed(bearer)).not.toHaveProperty("name");
+    // An opaque token of letters alone is a token all the same.
+    const lettersOnly = ["Bearer", "abcdefghijklmnopqrstuvwxyz"].join(" ");
+    expect(await keyRowNamed(lettersOnly)).not.toHaveProperty("name");
     expect(warn).toHaveBeenCalledWith(
       expect.objectContaining({ reason: "credential", facts: ["name"] })
     );

@@ -302,14 +302,41 @@ const APPROVAL_PLACES: Readonly<Record<string, string>> = Object.freeze({
   admin: "in the admin",
 });
 
-/** ", approved on phone", or nothing for a row no approval stands behind. */
+/**
+ * What was decided, as the row's words say it. A row that recorded no
+ * decision reads as approved, as rows written before decisions were kept do.
+ */
+const APPROVAL_DECISIONS: Readonly<Record<string, string>> = Object.freeze({
+  approved: "approved",
+  refused: "refused",
+});
+
+/**
+ * The word a table has for a stored value, read only from the table's own
+ * entries, so a stored "toString" or "constructor" finds no word.
+ */
+function wordFor(
+  words: Readonly<Record<string, string>>,
+  key: string | null
+): string | undefined {
+  return key !== null && Object.hasOwn(words, key) ? words[key] : undefined;
+}
+
+/**
+ * ", approved on phone", or nothing for a row no approval stands behind, and
+ * nothing for a place or a decision this build has no word for, rather than
+ * calling an unknown decision an approval. The admin's history sentence reads
+ * the same stored values the same way.
+ */
 function approvalWords(actor: RowActor): string {
-  const place = actor.approvedVia
-    ? APPROVAL_PLACES[actor.approvedVia]
-    : undefined;
-  if (place === undefined) return "";
-  const decided = actor.approvalDecision === "refused" ? "refused" : "approved";
-  return `, ${decided} ${place}`;
+  const place = wordFor(APPROVAL_PLACES, actor.approvedVia);
+  const decided = wordFor(
+    APPROVAL_DECISIONS,
+    actor.approvalDecision ?? "approved"
+  );
+  return place !== undefined && decided !== undefined
+    ? `, ${decided} ${place}`
+    : "";
 }
 
 /** The commit as a reader is shown it: its first seven digits. */

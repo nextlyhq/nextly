@@ -258,6 +258,26 @@ describe("the rest of the wording", () => {
     expect(actorWording(rowActor(base), names)).toBe("Cursor, for Sara Malik");
   });
 
+  it("says nothing of an approval whose decision or place it has no word for", () => {
+    const base = { actorType: "user", actorId: PERSON_ID, agentName: "Cursor" };
+    const names = { name: "Sara Malik" };
+    // An unknown decision is not called an approval.
+    expect(
+      actorWording(
+        rowActor({
+          ...base,
+          approvedVia: "phone",
+          approvalDecision: "expired",
+        }),
+        names
+      )
+    ).toBe("Cursor, for Sara Malik");
+    // A place read from the table's own entries only, not its prototype.
+    expect(
+      actorWording(rowActor({ ...base, approvedVia: "toString" }), names)
+    ).toBe("Cursor, for Sara Malik");
+  });
+
   it("names an agent through a key for the key's maker", () => {
     const actor = rowActor({
       actorType: "apiKey",

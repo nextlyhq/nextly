@@ -216,6 +216,9 @@ describe("attribution columns", () => {
       // An authorization value after ordinary text, as the repository's
       // running-text scanner finds one in a log line.
       "runner Bearer abcdef0123456789",
+      // An opaque Bearer token of letters alone: no digit marks it, its
+      // length after the scheme does.
+      "Bearer abcdefghijklmnopqrstuvwxyz",
     ]) {
       const { columns, refused } = attributionColumns({
         agent: { name: secret },

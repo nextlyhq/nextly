@@ -238,8 +238,8 @@ function holdsCredential(name: string): boolean {
  * credential, which would drop ordinary text such as an API key named "Basic
  * reporting". So the scheme words are taken out before the shared shapes
  * read the text, and an authorization value counts only when it carries a
- * token: a Bearer token of {@link BEARER_TOKEN_MIN} characters holding a
- * digit, or Basic credentials that decode to `user:password`.
+ * token: a Bearer token of {@link BEARER_TOKEN_MIN} or more characters, or
+ * Basic credentials that decode to `user:password`.
  */
 export function holdsKnownCredential(text: string): boolean {
   const withoutSchemes = text.replace(AUTH_SCHEME_WORD, "");
@@ -262,9 +262,14 @@ const AUTH_SCHEME_WORD = /\b(?:bearer|basic)\s+/gi;
 /** The shortest value after `Bearer` read as a token. */
 const BEARER_TOKEN_MIN = 16;
 
-/** `Bearer` and a token: a run of token characters holding a digit. */
+/**
+ * `Bearer` and a token: an unbroken run of the token characters RFC 6750
+ * allows, however it is made up. An opaque token may be letters alone, so no
+ * digit is asked for; the length alone tells a token from a word such as
+ * "bearer bot".
+ */
 const BEARER_TOKEN = new RegExp(
-  `\\bbearer\\s+(?=[A-Za-z0-9._~+/=-]*\\d)[A-Za-z0-9._~+/=-]{${BEARER_TOKEN_MIN},}`,
+  `\\bbearer\\s+[A-Za-z0-9._~+/=-]{${BEARER_TOKEN_MIN},}`,
   "i"
 );
 
