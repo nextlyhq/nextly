@@ -46,7 +46,7 @@
     "pg": "^8.16.3",
     "picocolors": "^1.1.1",
     "picomatch": "^4.0.5",
-    "tar": "^7.5.19",
+    "tar": "^8.0.2",
     "yaml": "^2.8.3"
   },
   "devDependencies": {
