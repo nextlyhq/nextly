@@ -68,7 +68,9 @@ export function waitingForWords(
 
 /**
  * What changes whenever the document is stored, for the review state to be
- * asked again: a save, a publish or a discard each moves it.
+ * asked again: a save, a publish or a discard each moves it. The document's
+ * version (`_rev`) moves with every store, so a save made within the second
+ * of the last one, where a stored time counts in seconds, still moves it.
  */
 export function storedStampOf(
   entry:
@@ -77,6 +79,7 @@ export function storedStampOf(
         updated_at?: unknown;
         status?: unknown;
         _isWorkingDraft?: unknown;
+        _rev?: unknown;
       }
     | null
     | undefined
@@ -85,6 +88,7 @@ export function storedStampOf(
     entry?.updatedAt ?? entry?.updated_at ?? null,
     entry?.status ?? null,
     entry?._isWorkingDraft ?? null,
+    entry?._rev ?? null,
   ]);
 }
 
