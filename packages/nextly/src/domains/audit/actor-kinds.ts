@@ -12,8 +12,30 @@
  * Pure: the names a row is worded with (a person's, a key's, a job's) are
  * resolved by the read and handed in, so this decides the words alone.
  *
+ * What a writer stores for each kind, the contract this reading relies on.
+ * The actor columns are `activity_log.user_id` and, on the security log,
+ * `audit_log.actor_user_id` and `actor_principal_kind` / `actor_principal_id`:
+ *
+ * - Person: the account's id (`user`, `staff`), or a plugin-defined person in
+ *   the principal columns.
+ * - Agent: the person (or the key) it acted for, as above, with the agent in
+ *   `agent_name`.
+ * - API key: on the activity log the key's own id; on the security log its
+ *   maker, with the key's id in the row's facts.
+ * - Automation (`automation`) and Release (`release`): the PERSON BEHIND THE
+ *   RUN, in `user_id` / `actor_user_id`: whoever the job or schedule runs as,
+ *   or whoever scheduled the release. So erasing that person reaches the row,
+ *   as it reaches their own. The job's, schedule's or release's own name is
+ *   the row's title. Never in the principal columns.
+ * - Plugin (`plugin`), Deployment and System (`system`, `core`): NO PERSON.
+ *   `user_id` holds the plugin's name, or `system` or the system caller's
+ *   name; `actor_user_id` and the principal columns stay NULL. A deployment
+ *   adds `deployment_host` and `deployment_commit`.
+ *
  * @module domains/audit/actor-kinds
  */
+
+import type { SecurityKind } from "./security-kinds";
 
 /** The eight kinds of actor, by id. */
 export const ACTOR_KINDS = [
@@ -86,8 +108,18 @@ export const ACTOR_KIND_SOURCES: Readonly<Record<ActorKind, ActivitySource>> =
 export interface StoredActorColumns {
   /** `activity_log.actor_type` or `audit_log.actor_kind`; NULL on older rows. */
   actorType: string | null | undefined;
-  /** `activity_log.user_id` or `audit_log.actor_user_id`. */
+  /**
+   * `activity_log.user_id` or `audit_log.actor_user_id`: for Automation and
+   * Release the person behind the run, for Plugin the plugin's name, for
+   * System and Deployment `system` or nothing (see the module's contract).
+   */
   actorId: string | null | undefined;
+  /**
+   * `audit_log.kind`, for a security row: who a row naming nobody is depends
+   * on it (a failed sign-in is someone who never signed in; any other row
+   * naming nobody recorded no actor). Absent on an activity row.
+   */
+  kind?: string | null;
   /** `audit_log.actor_principal_kind`: a plugin-defined person's kind. */
   actorPrincipalKind?: string | null;
   /** The agent that acted for the actor, by name. */
@@ -135,7 +167,6 @@ const STORED_ACTOR_VALUES: Readonly<Record<string, BaseActor>> = Object.freeze({
   user: PERSON,
   staff: PERSON,
   principal: PERSON,
-  anonymous: { kind: "person", variant: "anonymous" },
   apiKey: { kind: "api-key", variant: "named" },
   automation: { kind: "automation", variant: "named" },
   release: { kind: "release", variant: "named" },
@@ -144,6 +175,30 @@ const STORED_ACTOR_VALUES: Readonly<Record<string, BaseActor>> = Object.freeze({
   system: { kind: "system", variant: "named" },
   core: { kind: "system", variant: "named" },
 });
+
+/** The stored value of a row that identified nobody. */
+const ANONYMOUS_VALUE = "anonymous";
+
+/**
+ * The security kinds whose rows naming nobody are someone who tried to sign
+ * in and did not: "Someone (not signed in)". Typed against the kinds, so a
+ * renamed kind fails to compile here.
+ */
+const SIGN_IN_FAILURE_KINDS: ReadonlySet<string> = new Set<SecurityKind>([
+  "login-failed",
+]);
+
+/**
+ * Who a row naming nobody is. A failed sign-in is a person who never signed
+ * in. Any other such row (a request refused by the cross-site check, say,
+ * which may well come from a signed-in browser) recorded no actor, and says
+ * so rather than claiming nobody was signed in.
+ */
+function anonymousActorOf(kind: string | null | undefined): BaseActor {
+  return typeof kind === "string" && SIGN_IN_FAILURE_KINDS.has(kind)
+    ? { kind: "person", variant: "anonymous" }
+    : UNRECORDED;
+}
 
 /** Non-empty text, or null. */
 function present(value: string | null | undefined): string | null {
@@ -160,6 +215,7 @@ function present(value: string | null | undefined): string | null {
  */
 function baseActorOf(stored: StoredActorColumns): BaseActor {
   const value = present(stored.actorType);
+  if (value === ANONYMOUS_VALUE) return anonymousActorOf(stored.kind);
   if (value === null) {
     return present(stored.actorId) !== null ||
       present(stored.actorPrincipalKind) !== null
@@ -242,7 +298,7 @@ const ANONYMOUS_ACTOR = "Someone (not signed in)";
 /** Where an approval was given, as the row's words say it. */
 const APPROVAL_PLACES: Readonly<Record<string, string>> = Object.freeze({
   phone: "on phone",
-  browser: "in a browser",
+  browser: "in the browser",
   admin: "in the admin",
 });
 

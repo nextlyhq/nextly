@@ -181,9 +181,11 @@ describe("the settings recorder keeps a row to its namespace's facts", () => {
   });
 
   it("keeps no facts, not even the changed field names, on a namespace nothing declares", async () => {
+    // Past the types, as a JavaScript caller passes it: a namespace nothing
+    // declares does not compile.
     await recordSettingsActivity({
       action: "update",
-      collection: "not-a-namespace",
+      collection: "not-a-namespace" as never,
       entityId: "x",
       entityTitle: "X",
       changedFields: ["a"],
@@ -229,5 +231,55 @@ describe("keepDeclaredFacts", () => {
     expect(
       keepDeclaredFacts(undefined, ["a"], { trail: "audit", kind: "k" })
     ).toBeUndefined();
+  });
+});
+
+describe("an authorization value is a credential; words after a scheme's name are not", () => {
+  /** An API key row's facts as its writer passes them, with `name`. */
+  async function keyRowNamed(name: string) {
+    const { writer, tx, inserted } = writerOverStandIn();
+    await writer.write(
+      {
+        kind: "api-key-created",
+        actorKind: "core",
+        metadata: { apiKeyId: "k1", name, tokenType: "read-only" },
+      },
+      { tx }
+    );
+    return inserted[0]?.metadata as Record<string, unknown>;
+  }
+
+  it("keeps an API key's name that starts with Basic or Bearer, with no warning", async () => {
+    expect((await keyRowNamed("Basic reporting")).name).toBe("Basic reporting");
+    expect((await keyRowNamed("bearer bot")).name).toBe("bearer bot");
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("drops a Basic value that decodes to user:password, and a Bearer token", async () => {
+    // `admin:password`, as a Basic header carries it.
+    const basic = ["Basic", "YWRtaW46cGFzc3dvcmQ="].join(" ");
+    expect(await keyRowNamed(basic)).not.toHaveProperty("name");
+    const bearer = ["Bearer", "5f0c2a8e3d414b7a9c551e2f3a4b5c6d"].join(" ");
+    expect(await keyRowNamed(bearer)).not.toHaveProperty("name");
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({ reason: "credential", facts: ["name"] })
+    );
+  });
+
+  it("still finds an authorization value nested in a list fact", () => {
+    expect(
+      keepDeclaredFacts(
+        { changedFields: ["title", "Basic YWRtaW46cGFzc3dvcmQ="] },
+        ["changedFields"],
+        { trail: "activity", kind: "k" }
+      )
+    ).toEqual({});
+    expect(
+      keepDeclaredFacts(
+        { changedFields: ["title", "Basic reporting"] },
+        ["changedFields"],
+        { trail: "activity", kind: "k" }
+      )
+    ).toEqual({ changedFields: ["title", "Basic reporting"] });
   });
 });

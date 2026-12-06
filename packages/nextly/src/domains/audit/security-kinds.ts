@@ -15,6 +15,31 @@
  */
 import type { ActivityKindDeclaration } from "./activity-types";
 
+/**
+ * The only `logContext` keys an audit row may carry.
+ *
+ * A `NextlyError`'s `logContext` is an open channel written for operator triage,
+ * and the auth failures put an attempted email address and a user id in it. Both
+ * identify a person, and a failure event is recorded with NO actor precisely so
+ * it cannot say which account was reached — so nothing links such a row to
+ * anyone, and the deletion that erases a person's other rows cannot find it.
+ * Storing the identifier and then trying to erase it later is the wrong order:
+ * it never enters.
+ *
+ * Default-deny, mirroring how webhook payloads are projected. The keys kept are
+ * the ones that describe WHAT happened rather than TO WHOM.
+ *
+ * Here, beside the kinds, because a failed sign-in's facts are these keys:
+ * `login-failed` spreads them rather than listing them again, so a key the
+ * failure projection keeps is a fact the row keeps.
+ */
+export const AUDIT_METADATA_KEYS = [
+  "reason",
+  "originalCode",
+  "legacyCode",
+  "strategy",
+] as const;
+
 /** The facts that place a preview link: what it opens, and in which language. */
 const PREVIEW_SCOPE_FACTS = [
   "scope",
@@ -48,19 +73,18 @@ export const SECURITY_KINDS = {
    */
   "csrf-failed": {
     type: "security",
-    label: "Security check failed",
+    label: "Cross-site request blocked",
     facts: ["path", "method"],
   },
   /**
    * A sign-in failed. No actor, so the row cannot say which account was
-   * reached. Facts: the canonical `code`, and the projected diagnostic keys
-   * (`reason`, `originalCode`, `legacyCode`, `strategy`), and `via` for a
-   * Direct API sign-in.
+   * reached. Facts: the canonical `code`, the projected diagnostic keys
+   * ({@link AUDIT_METADATA_KEYS}), and `via` for a Direct API sign-in.
    */
   "login-failed": {
     type: "security",
     label: "Failed sign-in",
-    facts: ["code", "reason", "originalCode", "legacyCode", "strategy", "via"],
+    facts: ["code", ...AUDIT_METADATA_KEYS, "via"],
   },
   /** A person signed in. Facts: the `strategy` used, and `via` for the Direct API. */
   "login-succeeded": {
@@ -142,7 +166,7 @@ export const SECURITY_KINDS = {
    */
   "api-key-created": {
     type: "people",
-    label: "API key made",
+    label: "API key created",
     facts: API_KEY_FACTS,
   },
   /**
@@ -169,8 +193,8 @@ export const SECURITY_KINDS = {
    * (`"closed"` or `"open"`), and `source` (`"admin"` or `"code"`).
    */
   "collection-super-admin-access-changed": {
-    type: "security",
-    label: "Collection closed or opened to owners",
+    type: "people",
+    label: "Owner access to a collection changed",
     facts: ["collection", "before", "after", "source"],
   },
   /**

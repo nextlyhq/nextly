@@ -756,3 +756,92 @@ describe("an older plugin's kind keeps what it kept before Types existed", () =>
     expect(projected?.metadata).toEqual({});
   });
 });
+
+describe("a label alone does not opt a plugin into Types", () => {
+  afterEach(() => {
+    resolvePlugins([], { coreVersion: "1.0.0" });
+  });
+  beforeEach(() => warn.mockClear());
+
+  it("starts a JavaScript plugin whose kind carries a stray label and no Type, ignores the label once, and files the kind by its raw name", () => {
+    expect(
+      refusal(() =>
+        start(
+          auditPlugin([
+            // Past the types: a JavaScript plugin may carry it.
+            { kind: `${SLUG}.identity-linked`, label: "Linked" } as never,
+            { kind: `${SLUG}.identity-unlinked` },
+          ])
+        )
+      )
+    ).toBeUndefined();
+    expect(auditKindReading(`${SLUG}.identity-linked`)).toEqual({
+      type: "data",
+      label: `${SLUG}.identity-linked`,
+    });
+    const ignored = warn.mock.calls.filter(
+      ([payload]) =>
+        (payload as { kind?: string }).kind === "plugin-audit-label-ignored"
+    );
+    expect(ignored).toEqual([
+      [
+        expect.objectContaining({
+          plugin: "@acme/auth",
+          auditKinds: [`${SLUG}.identity-linked`],
+        }),
+      ],
+    ]);
+  });
+
+  it("still refuses a label-only kind once another kind gives a Type", () => {
+    const caught = refusal(() =>
+      start(
+        auditPlugin([
+          {
+            kind: `${SLUG}.identity-linked`,
+            type: "security",
+            label: "Identity linked",
+          },
+          { kind: `${SLUG}.identity-unlinked`, label: "Unlinked" } as never,
+        ])
+      )
+    );
+    expect(caught?.logContext).toMatchObject({
+      reason: "plugin-audit-kind-type-missing",
+      auditKind: `${SLUG}.identity-unlinked`,
+    });
+  });
+});
+
+describe("an older plugin's undeclared facts are reported once per kind", () => {
+  beforeEach(() => warn.mockClear());
+
+  /** How many fact-drop warnings `writes` writes of one kind give. */
+  function dropsAfter(writes: number, reportUndeclaredOnce: boolean): number {
+    const declared = kinds();
+    for (let n = 0; n < writes; n += 1) {
+      projectPluginAuditEvent(
+        {
+          kind: `${SLUG}.identity-linked`,
+          metadata: { provider: "google", email: "someone@example.com" },
+        },
+        declared,
+        "@acme/auth",
+        { reportUndeclaredOnce }
+      );
+    }
+    return warn.mock.calls.filter(
+      ([payload]) =>
+        (payload as { kind?: string }).kind === "activity-fact-dropped"
+    ).length;
+  }
+
+  it("warns once however many times an older plugin writes the key", () => {
+    expect(dropsAfter(3, true)).toBe(1);
+  });
+
+  it("warns on every write of a plugin on the newer contract", () => {
+    // The control: a projection that never warned would pass the case above.
+    expect(dropsAfter(3, false)).toBe(3);
+  });
+});

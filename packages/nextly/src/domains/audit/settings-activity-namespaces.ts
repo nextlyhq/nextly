@@ -100,10 +100,11 @@ export const SETTINGS_ACTIVITY_KINDS = {
     facts: ["state", CHANGED_FIELDS],
   },
   // Searches of the delivery log by address, and a queued email retried or
-  // cancelled. Read under `read-email-deliveries`, the permission the search
+  // cancelled: work on the delivery log, not a settings change, so Data and
+  // system. Read under `read-email-deliveries`, the permission the search
   // itself asks.
   "email-deliveries": {
-    type: "settings",
+    type: "data",
     label: "Email delivery log",
     facts: ["found", "operation", CHANGED_FIELDS],
   },

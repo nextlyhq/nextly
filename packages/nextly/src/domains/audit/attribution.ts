@@ -226,18 +226,70 @@ function holdsCredential(name: string): boolean {
 
 /**
  * Whether `text` holds a credential of a known shape anywhere in it: one the
- * running-text scanner finds, a whole value with a credential's shape, or a
- * Nextly API key. The part of {@link holdsCredential} that judges by shape
- * alone, without the long-run rule a name is held to, so a row's short facts
- * (a request path, a collection's slug) are judged by the same shapes without
- * a long path being taken for a token.
+ * running-text scanner finds, a whole value with a credential's shape, a
+ * Nextly API key, or an authorization value. The part of
+ * {@link holdsCredential} that judges by shape alone, without the long-run
+ * rule a name is held to, so a row's short facts (a request path, a
+ * collection's slug) are judged by the same shapes without a long path being
+ * taken for a token.
+ *
+ * An authorization value is judged by what follows its scheme, not by the
+ * scheme word: the shared shapes take any `Basic …` or `Bearer …` for a
+ * credential, which would drop ordinary text such as an API key named "Basic
+ * reporting". So the scheme words are taken out before the shared shapes
+ * read the text, and an authorization value counts only when it carries a
+ * token: a Bearer token of {@link BEARER_TOKEN_MIN} characters holding a
+ * digit, or Basic credentials that decode to `user:password`.
  */
 export function holdsKnownCredential(text: string): boolean {
+  const withoutSchemes = text.replace(AUTH_SCHEME_WORD, "");
   return (
-    looksLikeSecret(text) ||
-    redactCredentialsInText(text) !== text ||
+    holdsBearerToken(text) ||
+    holdsBasicCredentials(text) ||
+    looksLikeSecret(withoutSchemes) ||
+    redactCredentialsInText(withoutSchemes) !== withoutSchemes ||
     NEXTLY_KEY.test(text)
   );
+}
+
+/**
+ * An authorization scheme's word with the space after it, taken out whole so
+ * the value that followed is read as the start of the text, as the shared
+ * whole-value shapes read a value: "Bearer ghp_…" is read as "ghp_…".
+ */
+const AUTH_SCHEME_WORD = /\b(?:bearer|basic)\s+/gi;
+
+/** The shortest value after `Bearer` read as a token. */
+const BEARER_TOKEN_MIN = 16;
+
+/** `Bearer` and a token: a run of token characters holding a digit. */
+const BEARER_TOKEN = new RegExp(
+  `\\bbearer\\s+(?=[A-Za-z0-9._~+/=-]*\\d)[A-Za-z0-9._~+/=-]{${BEARER_TOKEN_MIN},}`,
+  "i"
+);
+
+/** `Basic` and a base64 value, each one found in the text. */
+const BASIC_VALUE = /\bbasic\s+([A-Za-z0-9+/]{4,}={0,2})(?![A-Za-z0-9+/=])/gi;
+
+/** Whether `text` holds `Bearer` followed by a token. */
+function holdsBearerToken(text: string): boolean {
+  return BEARER_TOKEN.test(text);
+}
+
+/**
+ * Whether `text` holds `Basic` followed by base64 that decodes to
+ * `user:password`, which is what Basic credentials are. A word that merely
+ * uses base64's letters ("Basic reporting") decodes to bytes holding no
+ * colon, or none of them printable, and is kept.
+ */
+function holdsBasicCredentials(text: string): boolean {
+  for (const match of text.matchAll(BASIC_VALUE)) {
+    const value = match[1];
+    if (value.length % 4 !== 0) continue;
+    const decoded = Buffer.from(value, "base64").toString("utf8");
+    if (/^[\x20-\x7e]+:[\x20-\x7e]*$/.test(decoded)) return true;
+  }
+  return false;
 }
 
 /** A Nextly API key's documented prefix, followed by its id. */

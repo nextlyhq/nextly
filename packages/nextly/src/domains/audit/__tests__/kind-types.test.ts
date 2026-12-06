@@ -89,13 +89,14 @@ describe("every core kind declares its Type and label", () => {
     expect(SECURITY_KINDS["preview-link-minted"].type).toBe("security");
     expect(SECURITY_KINDS["file.downloaded"].type).toBe("security");
     expect(SECURITY_KINDS["collection-super-admin-access-changed"].type).toBe(
-      "security"
+      "people"
     );
     expect(SECURITY_KINDS["role-assigned"].type).toBe("people");
     expect(SECURITY_KINDS["role-revoked"].type).toBe("people");
     expect(SECURITY_KINDS["user-deleted"].type).toBe("people");
     expect(SECURITY_KINDS["api-key-created"].type).toBe("people");
     expect(SETTINGS_ACTIVITY_KINDS["email-providers"].type).toBe("settings");
+    expect(SETTINGS_ACTIVITY_KINDS["email-deliveries"].type).toBe("data");
     expect(SETTINGS_ACTIVITY_KINDS["content-releases"].type).toBe("content");
     expect(CONTENT_ACTIVITY_KINDS.collection.type).toBe("content");
     expect(CONTENT_ACTIVITY_KINDS.single.type).toBe("content");

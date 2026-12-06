@@ -10,6 +10,7 @@
  * @module domains/audit/plugin-audit-kinds
  * @since 1.0.0
  */
+import { getNextlyLogger } from "../../observability/logger";
 import { resolutionError } from "../../plugins/resolution-error";
 import { AUDIT_KIND_LENGTH } from "../../schemas/audit/widths";
 
@@ -37,9 +38,11 @@ interface PluginAuditKindBase {
  *
  * Both or neither: a kind giving a `type` without a `label`, or the reverse,
  * matches no member and does not compile. A plugin that gives any kind a Type
- * must give every kind one, which is checked when the app starts (for a
- * plugin written in JavaScript too). A kind declared the older way is filed
- * under "Data and system" by its raw name.
+ * must give every kind one and a label, which is checked when the app starts
+ * (for a plugin written in JavaScript too). A `label` alone does not put a
+ * plugin on that contract: in JavaScript, where nothing stops it, it is
+ * ignored with a warning. A kind declared the older way is filed under "Data
+ * and system" by its raw name.
  */
 export type PluginAuditKindDeclaration =
   | (PluginAuditKindBase & {
@@ -102,7 +105,7 @@ export function collectPluginAuditKinds(
   pluginName: string = pluginSlug
 ): Map<string, Set<string>> {
   const kinds = new Map<string, Set<string>>();
-  const declaresTypes = declared.some(declaresTypeOrLabel);
+  const declaresTypes = pluginUsesAuditTypes(declared);
   for (const entry of declared) {
     // A kind core writes itself is never a plugin's, whatever its prefix, so
     // no plugin row can read as one of core's.
@@ -169,10 +172,41 @@ export function collectPluginAuditKinds(
   return kinds;
 }
 
-/** Whether a kind gives a Type or a label, which puts its plugin on the newer contract. */
-function declaresTypeOrLabel(entry: PluginAuditKind): boolean {
-  const { type, label } = entry as { type?: unknown; label?: unknown };
-  return type !== undefined || label !== undefined;
+/**
+ * Whether a plugin is on the newer contract: some kind of it gives a Type.
+ * Only a Type opts in. A `label` alone, which a JavaScript plugin may carry
+ * from before the field meant anything, leaves the plugin on the older
+ * contract, so a stray property cannot stop an app from starting.
+ */
+export function pluginUsesAuditTypes(
+  declared: readonly PluginAuditKind[]
+): boolean {
+  return declared.some(
+    entry => (entry as { type?: unknown }).type !== undefined
+  );
+}
+
+/**
+ * Say, once per resolution, that a plugin on the older contract carries a
+ * `label` on some kinds and gives no Type, so the labels are ignored: its
+ * kinds are filed under "Data and system" by their raw names. Names the
+ * plugin and the kinds, never the labels.
+ */
+export function reportIgnoredAuditLabels(
+  pluginName: string,
+  declared: readonly PluginAuditKind[]
+): void {
+  if (pluginUsesAuditTypes(declared)) return;
+  const labelled = declared
+    .filter(entry => (entry as { label?: unknown }).label !== undefined)
+    .map(entry => entry.kind);
+  if (labelled.length === 0) return;
+  getNextlyLogger().warn({
+    kind: "plugin-audit-label-ignored",
+    plugin: pluginName,
+    auditKinds: labelled,
+    reason: "a label is read only beside a type",
+  });
 }
 
 /**

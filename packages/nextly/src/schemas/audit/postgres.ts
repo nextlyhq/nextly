@@ -126,10 +126,14 @@ export function auditLogColumns() {
     // identified, as on a failed sign-in), or a plugin's kind of signed-in
     // person ("<plugin>:<name>"). Also, for the machinery that acts on its
     // own: "automation", "release", "plugin", "deployment", and "system",
-    // read as "core" is. NULL on rows written before the column existed,
-    // which read as they always did. Each value is read as one of the eight
-    // actor kinds by `domains/audit/actor-kinds`, which is where a new value
-    // is given its kind.
+    // read as "core" is. An automation's or a release's row names the person
+    // behind the run (who it runs as, who scheduled it) in `actor_user_id`,
+    // so erasing them reaches it; a plugin's, a deployment's or the system's
+    // names no person there or in the principal columns. NULL on rows
+    // written before the column existed, which read as they always did. Each
+    // value is read as one of the eight actor kinds by
+    // `domains/audit/actor-kinds`, which is where a new value is given its
+    // kind and where this contract is set out.
     actorKind: varchar("actor_kind", { length: AUDIT_ACTOR_KIND_LENGTH }),
     // A plugin-defined person, named apart from the staff columns above: a
     // person's id in `actor_user_id` would be read as a staff user's, and
@@ -185,9 +189,14 @@ export function activityLogColumns() {
      * owner, which the keys table holds and outlives this row.
      *
      * Beside `user`, `apiKey`, `system` and `principal`, the machinery that
-     * acts on its own has a value of its own: `automation` (a job or a schedule),
-     * `release` (a scheduled publish), `plugin` and `deployment`. Each value is read as one of the eight actor kinds by
-     * `domains/audit/actor-kinds`; every value fits MySQL's 16 characters.
+     * acts on its own has a value of its own: `automation` (a job or a
+     * schedule), `release` (a scheduled publish), `plugin` and `deployment`.
+     * For an automation or a release, `user_id` holds the person behind the
+     * run (who it runs as, who scheduled it), so erasing them reaches the row;
+     * for a plugin it holds the plugin's name, and for the system or a
+     * deployment `system`, never a person. Each value is read as one of the
+     * eight actor kinds by `domains/audit/actor-kinds`, where this contract
+     * is set out; every value fits MySQL's 16 characters.
      *
      * NULL on rows written before this existed. Those are all user writes, since
      * no other kind was recordable — a fact about the old gate rather than an

@@ -1,16 +1,24 @@
 /**
- * No row of any kind stores a value, content, a password, a token or a key.
+ * No row of any kind stores a value, content, a password, a token or a key,
+ * and no real writer loses a fact it writes.
  *
- * Every declared kind is written once, by a driver of its own: through its
- * real path where this harness reaches it (an entry's and a Single's saves, a
+ * Every declared kind is written by a driver of its own, through its real
+ * call site wherever this harness reaches one: an entry's and a Single's
+ * saves, every settings recorder, a sign-in and a failed one, a password
+ * change and a change refused by the cross-site check (through the auth
+ * router), a preview link made and revoked one way and every way (REST), a
  * role given and taken, an API key made, changed and revoked, an account
- * deleted, a sign-in and a failed one), and otherwise through the writer its
- * call site uses (the security writer, the settings recorder, a plugin's
- * `ctx.audit`) with the event its call site builds. Each is handed a marker
- * in every input that is a value: a field's content, a password, a key's
- * description, and facts its kind does not declare, some shaped as a
- * credential. Then every column of every row of both trails is searched for
- * the marker.
+ * deleted, a collection closed to owners from the configuration, and a
+ * plugin's `ctx.audit`. Only the private-file download is written through the
+ * security writer with the event its call site builds, as the harness serves
+ * no private files. Markers go into every input that is a value: a field's
+ * content, a password, a key's description. A few writes through the seams
+ * add facts no kind declares, some credential-shaped, to show the seams drop
+ * them. Then every column of every row of both trails is searched for the
+ * marker.
+ *
+ * Every fact-drop warning the run gives is held to exactly the deliberate
+ * ones, so a real call site whose fact is dropped fails here.
  *
  * Names, ids, counts and titles are a row's own facts and carry no marker
  * here. The suite fails when a declared kind has no driver, so a kind added
@@ -25,7 +33,11 @@ process.env.NEXTLY_SECRET =
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { buildAuthRouterDeps } from "../../../auth/handlers/deps-bridge";
+import { routeAuthRequest } from "../../../auth/handlers/router";
 import { defineCollection, defineSingle, text } from "../../../config";
+import { recordDeclaredClosedMarks } from "../../../init/record-declared-closed-marks";
+import { getNextlyLogger } from "../../../observability/logger";
 import { createPluginAudit } from "../../../plugins/plugin-audit-provider";
 import {
   createTestNextly,
@@ -33,7 +45,14 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../../../plugins/test-nextly";
+import { createDynamicHandlers } from "../../../routeHandler";
 import { ServiceContainer } from "../../../services/index";
+import { recordAddressSearch } from "../../email/address-search-activity";
+import { recordProviderActivity } from "../../email/provider-activity";
+import { recordQueuedEmailActivity } from "../../email/queued-email-activity";
+import { recordTemplateActivity } from "../../email/template-activity";
+import { announcePluginSettingsChange } from "../../plugins/settings-activity";
+import { recordReleaseActivity } from "../../releases/release-activity";
 import { buildAuditLogWriter, type AuditEvent } from "../audit-log-writer";
 import { CONTENT_ACTIVITY_KINDS } from "../record-activity";
 import { recordSettingsActivity } from "../record-settings-activity";
@@ -43,7 +62,12 @@ import {
   type SettingsActivityNamespace,
 } from "../settings-activity-namespaces";
 
-import { makeRole, makeUser, rest } from "./security-rows-fixture";
+import {
+  makeRole,
+  makeUser,
+  rest,
+  sessionCookie,
+} from "./security-rows-fixture";
 
 /** What no stored column may hold, in any spelling the inputs use. */
 const MARKER = /marker-?7f3c/i;
@@ -67,6 +91,8 @@ interface Install {
   person: string;
   personEmail: string;
   role: string;
+  /** An entry a preview link is made for. */
+  page: { collection: string; entryId: string };
 }
 
 async function boot(dialect: TestDialect): Promise<Install> {
@@ -76,6 +102,14 @@ async function boot(dialect: TestDialect): Promise<Install> {
       defineCollection({
         slug: "posts",
         fields: [text({ name: "title" }), text({ name: "body" })],
+      }),
+      // Kept in drafts with a preview, so a preview link can be made for it.
+      defineCollection({
+        slug: "pages",
+        status: true,
+        versions: { drafts: true },
+        fields: [text({ name: "slug" }), text({ name: "title" })],
+        admin: { preview: { url: entry => `/pages/${String(entry.slug)}` } },
       }),
     ],
     singles: [
@@ -97,12 +131,25 @@ async function boot(dialect: TestDialect): Promise<Install> {
     isActive: true,
     emailVerification: "admin-vouched",
   });
+  const page = await t.getService("collectionsHandler").createEntry(
+    {
+      collectionName: "pages",
+      overrideAccess: true,
+      user: { id: admin, email: "admin@example.com" },
+      actor: { type: "user", id: admin },
+    },
+    { slug: "about", title: "About" }
+  );
   return {
     t,
     admin,
     person: String(person.id),
     personEmail,
     role: await makeRole(t, "desk-editor"),
+    page: {
+      collection: "pages",
+      entryId: (page.data as { id: string }).id,
+    },
   };
 }
 
@@ -135,37 +182,74 @@ async function expectStatus(res: Response, status: number): Promise<Response> {
 
 type Driver = (i: Install) => Promise<void>;
 
-/** A settings row of `namespace`, with its own facts and the undeclared ones. */
-function settingsDriver(
-  namespace: SettingsActivityNamespace,
-  own: Record<string, unknown>
-): Driver {
-  return async i => {
-    await recordSettingsActivity({
-      action: "update",
-      collection: namespace,
-      entityId: "e1",
-      entityTitle: "Settings entry",
-      changedFields: ["host"],
-      metadata: { ...own, ...UNDECLARED },
-      actor: { type: "user", id: i.admin },
-      required: true,
-    });
-  };
+/** The origin the auth router's requests come from, its own. */
+const ORIGIN = "http://localhost";
+
+/**
+ * A password change through the auth router, as the admin's form sends it:
+ * signed in as the person, with the cross-site token pair when `csrf`.
+ */
+async function changePassword(i: Install, csrf: boolean): Promise<Response> {
+  const session = await sessionCookie(i.person);
+  const response = await routeAuthRequest(
+    new Request(`${ORIGIN}/admin/api/auth/change-password`, {
+      method: "PATCH",
+      headers: {
+        "content-type": "application/json",
+        origin: ORIGIN,
+        cookie: csrf ? `${session}; nextly_csrf=tok` : session,
+      },
+      body: JSON.stringify({
+        ...(csrf ? { csrfToken: "tok" } : {}),
+        currentPassword: PASSWORD,
+        newPassword: `${PASSWORD}-next`,
+      }),
+    }),
+    "change-password",
+    buildAuthRouterDeps(name =>
+      i.t.getService(name as Parameters<TestNextly["getService"]>[0])
+    )
+  );
+  expect(response).not.toBeNull();
+  return response as Response;
 }
 
-const PREVIEW_SCOPE = {
-  scope: "collection",
-  collection: "posts",
-  entryId: "p1",
+/** A preview-links call through the route handler, as the admin makes it. */
+async function previewLinks(
+  i: Install,
+  segments: string[],
+  body: unknown
+): Promise<Response> {
+  const path = ["preview-links", ...segments];
+  return createDynamicHandlers().POST(
+    new Request(`${ORIGIN}/api/${path.join("/")}`, {
+      method: "POST",
+      headers: {
+        cookie: await sessionCookie(i.admin),
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(body),
+    }),
+    { params: Promise.resolve({ params: path }) }
+  );
+}
+
+/** The link the mint driver made, revoked by the next driver. */
+let mintedLink = { id: "", token: "" };
+
+/** A logger that says nothing, for a start step that takes one. */
+const silentLogger = {
+  debug: () => {},
+  info: () => {},
+  warn: () => {},
+  error: () => {},
 };
 
-/** One driver per declared security kind. */
+/** One driver per declared security kind, in the order they run. */
 const SECURITY_DRIVERS: Record<SecurityKind, Driver> = {
+  // A change refused by the cross-site check: the router records it.
   "csrf-failed": async i => {
-    await auditWriter(i.t).write(
-      seamEvent("csrf-failed", { path: "auth/login", method: "POST" })
-    );
+    expect((await changePassword(i, false)).status).toBe(403);
   },
   "login-failed": async i => {
     await expect(
@@ -175,41 +259,27 @@ const SECURITY_DRIVERS: Record<SecurityKind, Driver> = {
   "login-succeeded": async i => {
     await i.t.nextly.login({ email: i.personEmail, password: PASSWORD });
   },
+  // After both sign-ins, which use the password this changes.
   "password-changed": async i => {
-    await auditWriter(i.t).write(
-      seamEvent(
-        "password-changed",
-        {},
-        { actorUserId: i.person, targetUserId: i.person }
-      )
-    );
+    await expectStatus(await changePassword(i, true), 200);
   },
   "preview-link-minted": async i => {
-    await auditWriter(i.t).write(
-      seamEvent(
-        "preview-link-minted",
-        { ...PREVIEW_SCOPE, linkId: TOKEN, generation: 1 },
-        { actorUserId: i.admin }
-      )
-    );
+    const res = await expectStatus(await previewLinks(i, [], i.page), 200);
+    const { item } = (await res.json()) as {
+      item: { id: string; token: string };
+    };
+    mintedLink = { id: item.id, token: item.token };
   },
   "preview-link-revoked": async i => {
-    await auditWriter(i.t).write(
-      seamEvent(
-        "preview-link-revoked",
-        { ...PREVIEW_SCOPE, linkId: "l1" },
-        { actorUserId: i.admin }
-      )
+    await expectStatus(
+      await previewLinks(i, [mintedLink.id, "revoke"], i.page),
+      200
     );
   },
+  // Both of its call sites: one document's links, then every link.
   "preview-links-revoked": async i => {
-    await auditWriter(i.t).write(
-      seamEvent(
-        "preview-links-revoked",
-        { generation: 2, authMethod: "session" },
-        { actorUserId: i.admin }
-      )
-    );
+    await expectStatus(await previewLinks(i, ["revoke"], i.page), 200);
+    await expectStatus(await previewLinks(i, ["revoke"], {}), 200);
   },
   "role-assigned": async i => {
     await expectStatus(
@@ -232,7 +302,7 @@ const SECURITY_DRIVERS: Record<SecurityKind, Driver> = {
   },
   // The key's own three rows: made with a marked description, changed to
   // another, and revoked. The key itself, which the create answers with, is
-  // searched for by `keyParts` below.
+  // searched for below.
   "api-key-created": async i => {
     const res = await expectStatus(
       await rest({ session: i.admin }, "POST", ["api-keys"], {
@@ -263,25 +333,23 @@ const SECURITY_DRIVERS: Record<SecurityKind, Driver> = {
       200
     );
   },
+  // After the preview drivers: it closes their collection to owners.
   "collection-super-admin-access-changed": async i => {
-    await auditWriter(i.t).write(
-      seamEvent(
-        "collection-super-admin-access-changed",
-        {
-          collection: "posts",
-          before: "open",
-          after: "closed",
-          source: "admin",
-        },
-        { actorUserId: i.admin }
-      )
+    await recordDeclaredClosedMarks(
+      i.t.adapter as never,
+      silentLogger,
+      [{ slug: "pages", closedToSuperAdmin: true }],
+      () => i.t.adapter as never
     );
   },
+  // Through the security writer, with the event its call site builds: the
+  // harness serves no private files. It also carries the facts no kind
+  // declares, and a credential in a declared fact, which the writer drops.
   "file.downloaded": async i => {
     await auditWriter(i.t).write(
       seamEvent(
         "file.downloaded",
-        { collection: "posts", id: "f1", delivery: "redirect" },
+        { collection: "posts", id: TOKEN, delivery: "redirect" },
         { actorUserId: i.admin, actorKind: "staff" }
       )
     );
@@ -299,17 +367,74 @@ const SECURITY_DRIVERS: Record<SecurityKind, Driver> = {
 let createdKey = "";
 let createdKeyId = "";
 
-/** One driver per declared settings namespace. */
+/** The admin, as each settings recorder is handed its actor. */
+const adminActor = (i: Install) => ({ type: "user" as const, id: i.admin });
+
+/** One driver per declared settings namespace, each its real recorder. */
 const SETTINGS_DRIVERS: Record<SettingsActivityNamespace, Driver> = {
-  "email-providers": settingsDriver("email-providers", {
-    providerType: "smtp",
-  }),
-  "email-templates": settingsDriver("email-templates", {
-    templateKind: "auth",
-  }),
-  settings: settingsDriver("settings", { plugin: "seo" }),
-  "content-releases": settingsDriver("content-releases", { state: "draft" }),
-  "email-deliveries": settingsDriver("email-deliveries", { found: true }),
+  "email-providers": async i => {
+    await recordProviderActivity({
+      action: "update",
+      providerId: "p1",
+      providerName: "Main SMTP",
+      providerType: "smtp",
+      changedFields: ["host", "password"],
+      actor: adminActor(i),
+    });
+  },
+  "email-templates": async i => {
+    await recordTemplateActivity({
+      action: "update",
+      templateId: "t1",
+      templateName: "Welcome",
+      templateKind: "auth",
+      changedFields: ["subject"],
+      operation: "override",
+      actor: adminActor(i),
+    });
+  },
+  settings: async i => {
+    await announcePluginSettingsChange({
+      plugin: "seo",
+      changedKeys: ["apiKey", "siteName"],
+      actor: adminActor(i),
+    });
+  },
+  "content-releases": async i => {
+    await recordReleaseActivity({
+      action: "update",
+      release: { id: "r1", title: "Spring launch", state: "draft" },
+      changedFields: ["title"],
+      actor: adminActor(i),
+    });
+  },
+  // Both of its writers: a search by address, and a queued email retried.
+  "email-deliveries": async i => {
+    await recordAddressSearch({ actor: adminActor(i), found: 2 });
+    await recordQueuedEmailActivity({
+      operation: "retry",
+      queuedId: "q1",
+      changedFields: ["status"],
+      actor: adminActor(i),
+    });
+  },
+};
+
+/**
+ * The settings recorder's seam, handed the facts no kind declares beside a
+ * namespace's own, which it drops.
+ */
+const settingsSeamDriver: Driver = async i => {
+  await recordSettingsActivity({
+    action: "update",
+    collection: "email-providers",
+    entityId: "p2",
+    entityTitle: "Backup SMTP",
+    changedFields: ["host"],
+    metadata: { providerType: "smtp", ...UNDECLARED },
+    actor: adminActor(i),
+    required: true,
+  });
 };
 
 const AS_ADMIN = (i: Install) => ({
@@ -396,12 +521,16 @@ const olderPluginDriver: Driver = async i => {
       },
     },
   });
-  await audit.write({
-    kind: OLDER_KIND,
-    actorUserId: i.admin,
-    targetUserId: i.admin,
-    metadata: { provider: "github", note: VALUE },
-  });
+  // Twice, with the same undeclared key: an older plugin's undeclared facts
+  // are reported once per kind, not on every write.
+  for (let write = 0; write < 2; write += 1) {
+    await audit.write({
+      kind: OLDER_KIND,
+      actorUserId: i.admin,
+      targetUserId: i.admin,
+      metadata: { provider: "github", note: VALUE },
+    });
+  }
   await audit.write({
     kind: OLDER_BARE_KIND,
     actorUserId: i.admin,
@@ -429,6 +558,93 @@ async function storedText(t: TestNextly, table: string): Promise<string[]> {
   );
 }
 
+/** Run `work`, returning every warning the core logger received meanwhile. */
+async function warningsDuring(work: () => Promise<void>): Promise<unknown[]> {
+  const warnings: unknown[] = [];
+  const logger = getNextlyLogger();
+  const originalWarn = logger.warn.bind(logger);
+  logger.warn = (payload: unknown) => {
+    warnings.push(payload);
+    return originalWarn(payload as never);
+  };
+  try {
+    await work();
+  } finally {
+    logger.warn = originalWarn;
+  }
+  return warnings;
+}
+
+/** One fact-drop warning, as the run gave it. */
+interface FactDrop {
+  trail: string;
+  activityKind: string;
+  reason: string;
+  facts: string[];
+  unnamedFacts?: number;
+}
+
+/** The fact-drop warnings among `warnings`. */
+function factDrops(warnings: unknown[]): FactDrop[] {
+  return warnings
+    .filter(w => (w as { kind?: string }).kind === "activity-fact-dropped")
+    .map(w => {
+      const { kind: _kind, ...drop } = w as FactDrop & { kind: string };
+      return drop;
+    });
+}
+
+/** The marker keys the seams were handed, which no kind declares. */
+const UNDECLARED_KEYS = Object.keys(UNDECLARED);
+
+/**
+ * Every fact-drop warning the run must give, and no other: the seams' marker
+ * keys (the settings recorder's, the security writer's, two plugins'), the
+ * credential in the download's declared `id`, the older plugin's undeclared
+ * key once although it was written twice, and the key its bare kind is
+ * handed.
+ */
+const EXPECTED_DROPS: readonly FactDrop[] = [
+  {
+    trail: "activity",
+    activityKind: "email-providers",
+    reason: "undeclared",
+    facts: UNDECLARED_KEYS,
+  },
+  {
+    trail: "audit",
+    activityKind: "file.downloaded",
+    reason: "undeclared",
+    facts: UNDECLARED_KEYS,
+  },
+  {
+    trail: "audit",
+    activityKind: "file.downloaded",
+    reason: "credential",
+    facts: ["id"],
+  },
+  {
+    trail: "audit",
+    activityKind: PLUGIN_KIND,
+    reason: "undeclared",
+    facts: ["note"],
+  },
+  {
+    trail: "audit",
+    activityKind: "acme-legacy.linked",
+    reason: "undeclared",
+    facts: ["note"],
+  },
+  // The older plugin's kind that declared no keys drops the one it is
+  // handed, as it always has.
+  {
+    trail: "audit",
+    activityKind: "acme-legacy.unlinked",
+    reason: "undeclared",
+    facts: ["provider"],
+  },
+];
+
 describe("every declared kind has a driver", () => {
   it("covers each security kind, settings namespace and content kind", () => {
     expect(Object.keys(SECURITY_DRIVERS).sort()).toEqual(
@@ -448,15 +664,26 @@ describe.each(getConfiguredTestDialects())(
   dialect => {
     it("stores no marker in any column of any row, of every kind", async () => {
       const i = await boot(dialect);
-      for (const drive of [
-        ...Object.values(CONTENT_DRIVERS),
-        ...Object.values(SETTINGS_DRIVERS),
-        pluginDriver,
-        olderPluginDriver,
-        ...Object.values(SECURITY_DRIVERS),
-      ]) {
-        await drive(i);
-      }
+      const warnings = await warningsDuring(async () => {
+        for (const drive of [
+          ...Object.values(CONTENT_DRIVERS),
+          ...Object.values(SETTINGS_DRIVERS),
+          settingsSeamDriver,
+          pluginDriver,
+          olderPluginDriver,
+          ...Object.values(SECURITY_DRIVERS),
+        ]) {
+          await drive(i);
+        }
+      });
+
+      // Every fact dropped was dropped on purpose: the undeclared marker keys
+      // the seams were handed, and the credential put in a declared fact. A
+      // real call site whose fact its kind does not declare adds a warning
+      // this does not expect.
+      const drops = factDrops(warnings);
+      expect(drops).toEqual(expect.arrayContaining([...EXPECTED_DROPS]));
+      expect(drops).toHaveLength(EXPECTED_DROPS.length);
 
       // The control: each kind wrote its row, so the search below is over
       // rows that exist rather than satisfied by their absence.
@@ -495,6 +722,12 @@ describe.each(getConfiguredTestDialects())(
         const secret = createdKey.split("_").at(-1) ?? createdKey;
         expect(
           text.filter(row => row.includes(createdKey) || row.includes(secret)),
+          table
+        ).toEqual([]);
+        // Nor the preview link's own token, which only its holder keeps.
+        expect(mintedLink.token).not.toBe("");
+        expect(
+          text.filter(row => row.includes(mintedLink.token)),
           table
         ).toEqual([]);
       }

@@ -138,6 +138,12 @@ export function auditLogColumns() {
     identityErasedAt: datetime("identity_erased_at"),
     // Who acted, and a plugin-defined person in columns of their own: see
     // the PostgreSQL definition.
+    // Who acted, by kind, as on PostgreSQL: "staff", "apiKey", "core",
+    // "anonymous", a plugin person's "<plugin>:<name>", and "automation",
+    // "release", "plugin", "deployment" and "system" for the machinery that
+    // acts on its own. An automation or a release names the person behind the
+    // run in `actor_user_id`; a plugin, a deployment or the system names no
+    // person. See the PostgreSQL definition and `domains/audit/actor-kinds`.
     actorKind: varchar("actor_kind", { length: AUDIT_ACTOR_KIND_LENGTH }),
     actorPrincipalKind: varchar("actor_principal_kind", {
       length: AUDIT_ACTOR_PRINCIPAL_KIND_LENGTH,
@@ -169,7 +175,13 @@ export function activityLogColumns() {
   return {
     id: varchar("id", { length: 191 }).primaryKey(),
     userId: varchar("user_id", { length: 191 }).notNull(),
-    /** What KIND of caller `user_id` refers to; see the PostgreSQL definition. */
+    /**
+     * What KIND of caller `user_id` refers to; see the PostgreSQL definition.
+     * Beside `user`, `apiKey`, `system` and `principal`: `automation` and
+     * `release`, whose `user_id` is the person behind the run (who it runs
+     * as, who scheduled it) so erasing them reaches the row, and `plugin` and
+     * `deployment`, whose `user_id` names no person.
+     */
     actorType: varchar("actor_type", { length: 16 }),
     userName: varchar("user_name", { length: 255 }),
     userEmail: varchar("user_email", { length: 255 }),

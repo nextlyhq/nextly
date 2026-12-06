@@ -72,6 +72,7 @@ import {
   type PrincipalDigestTables,
 } from "./principal-digest";
 import {
+  AUDIT_METADATA_KEYS,
   isSecurityKind,
   securityKindDeclaration,
   type SecurityKind,
@@ -83,27 +84,6 @@ import {
  * kept for every caller that already imports it from here.
  */
 export type AuditEventKind = SecurityKind;
-
-/**
- * The only `logContext` keys an audit row may carry.
- *
- * A `NextlyError`'s `logContext` is an open channel written for operator triage,
- * and the auth failures put an attempted email address and a user id in it. Both
- * identify a person, and a failure event is recorded with NO actor precisely so
- * it cannot say which account was reached — so nothing links such a row to
- * anyone, and the deletion that erases a person's other rows cannot find it.
- * Storing the identifier and then trying to erase it later is the wrong order:
- * it never enters.
- *
- * Default-deny, mirroring how webhook payloads are projected. The keys kept are
- * the ones that describe WHAT happened rather than TO WHOM.
- */
-const AUDIT_METADATA_KEYS = [
-  "reason",
-  "originalCode",
-  "legacyCode",
-  "strategy",
-] as const;
 
 /**
  * Whether a retained value is one this package controls.

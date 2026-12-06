@@ -4,6 +4,7 @@ import {
   collectPluginAuditKinds,
   pluginAuditKindReadings,
   publishPluginAuditKindReadings,
+  reportIgnoredAuditLabels,
 } from "../domains/audit/plugin-audit-kinds";
 import {
   assertModuleKeysFit,
@@ -151,6 +152,9 @@ export function assertPluginManifests(plugins: PluginDefinition[]): void {
     for (const [kind, reading] of pluginAuditKindReadings(declared)) {
       kindReadings.set(kind, reading);
     }
+    // A label with no Type is ignored rather than refused; said once here,
+    // where the declaration is read, rather than on every write.
+    reportIgnoredAuditLabels(plugin.name, declared);
   }
   publishPluginAuditKindReadings(kindReadings);
   // Before anything reads it. A `clientConfig` that cannot be delivered is a

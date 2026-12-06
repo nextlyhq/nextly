@@ -39,6 +39,7 @@ import type { ActorAttribution } from "./attribution";
 import {
   isSettingsActivityNamespace,
   SETTINGS_ACTIVITY_KINDS,
+  type SettingsActivityNamespace,
 } from "./settings-activity-namespaces";
 
 /**
@@ -105,8 +106,13 @@ export interface SettingsActivityInput {
    * Not a content collection. The column is a free string and the feed groups
    * by it, so a settings resource gets a name of the same shape rather than a
    * new mechanism — the alternative is a second trail with its own reader.
+   *
+   * One of the declared namespaces, so a writer filing under a new one does
+   * not compile until the namespace is declared with its Type, its label and
+   * its facts (`settings-activity-namespaces.ts`): an undeclared namespace
+   * would keep no facts on its rows.
    */
-  collection: string;
+  collection: SettingsActivityNamespace;
   /** The row's id. */
   entityId: string;
   /**

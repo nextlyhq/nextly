@@ -178,10 +178,27 @@ describe("rows that name nobody", () => {
   });
 
   it("a failed sign-in reads Someone (not signed in), under People", () => {
-    const actor = rowActor({ actorType: "anonymous", actorId: null });
+    const actor = rowActor({
+      actorType: "anonymous",
+      actorId: null,
+      kind: "login-failed",
+    });
     expect(actor.kind).toBe("person");
     expect(actor.source).toBe("people");
     expect(actorWording(actor)).toBe("Someone (not signed in)");
+  });
+
+  it("a request refused by the cross-site check, naming nobody, reads Unknown (not recorded), under System", () => {
+    // It may well come from a signed-in browser, so "not signed in" would
+    // claim what the row cannot know.
+    const actor = rowActor({
+      actorType: "anonymous",
+      actorId: null,
+      kind: "csrf-failed",
+    });
+    expect(actor.kind).toBe("system");
+    expect(actor.source).toBe("system");
+    expect(actorWording(actor)).toBe("Unknown (not recorded)");
   });
 
   it("a value this version does not know is never guessed, and never blank", () => {
@@ -227,7 +244,7 @@ describe("the rest of the wording", () => {
     const names = { name: "Sara Malik" };
     expect(
       actorWording(rowActor({ ...base, approvedVia: "browser" }), names)
-    ).toBe("Cursor, for Sara Malik, approved in a browser");
+    ).toBe("Cursor, for Sara Malik, approved in the browser");
     expect(
       actorWording(
         rowActor({
