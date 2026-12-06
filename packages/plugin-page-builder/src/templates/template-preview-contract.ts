@@ -114,9 +114,19 @@ export interface PreviewBlocksField {
 }
 
 /**
+ * One rich-text field of the template's collection, stored on the entry
+ * itself, which a Rich text block may be connected to where the collection
+ * has no blocks field: its name, and what the admin calls it.
+ */
+export interface PreviewRichTextField {
+  readonly name: string;
+  readonly label: string;
+}
+
+/**
  * The list's meta: its pagination, whether the author may create an entry
- * of the collection, the collection's names, and its top-level blocks
- * fields.
+ * of the collection, the collection's names, its top-level blocks fields
+ * and its rich-text fields.
  */
 export interface PreviewEntriesMeta {
   readonly total: number;
@@ -129,6 +139,8 @@ export interface PreviewEntriesMeta {
   readonly labels: PreviewCollectionLabels;
   /** The collection's top-level blocks fields, in its order. */
   readonly blocksFields: readonly PreviewBlocksField[];
+  /** The collection's rich-text fields stored on the entry, in its order. */
+  readonly richTextFields: readonly PreviewRichTextField[];
 }
 
 /** What the list answers: the canonical list envelope. */

@@ -109,6 +109,7 @@ export {
   templateActionJsonSchema,
   templateActionSchema,
   type TemplateAction,
+  type TemplateStart,
 } from "./template-actions";
 
 /**

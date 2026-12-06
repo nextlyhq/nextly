@@ -109,6 +109,14 @@ export function useLanguageAddressRedirect({
   // open: the editor clears the request once it has offered it, while the
   // copied values are still unsaved in its form.
   const [copied, setCopied] = useState<string | null>(null);
+  // The copy belongs to the document it was asked on: the router keeps this
+  // component mounted when only the address's document changes, so a state
+  // left from one would suppress the next document's move.
+  const documentKey =
+    document === undefined ? undefined : JSON.stringify(document);
+  useEffect(() => {
+    setCopied(null);
+  }, [documentKey]);
   const copyingIn =
     copyingFrom !== undefined || copied === locale ? locale : null;
   if (copyingIn !== copied) setCopied(copyingIn);

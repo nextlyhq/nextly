@@ -24,8 +24,8 @@ import {
   useVersionConflict,
   type VersionConflict,
 } from "@admin/components/features/entries/EntryForm/useVersionConflict";
-import { relaxRequired } from "@admin/components/features/singles/identity-fields";
 import type { EditorRestore } from "@admin/components/features/versions/editor-restore";
+import { sameFieldValue } from "@admin/components/features/versions/same-form-value";
 import { useFormRestore } from "@admin/components/features/versions/useEditorRestoreSurface";
 import { toast } from "@admin/components/ui";
 import { drawnFieldPath } from "@admin/hooks/queries/drawn-field-path";
@@ -33,8 +33,14 @@ import { useUpdateSingleDocument } from "@admin/hooks/queries/useSingles";
 import { useUpdateEntry } from "@admin/hooks/queries/useUpdateEntry";
 import { apiErrorMessage } from "@admin/lib/api/parseApiError";
 import { staleVersionOf } from "@admin/lib/document-version";
-import { placeServerRefusal } from "@admin/lib/errors/error-mapping";
-import { generateClientSchema } from "@admin/lib/field-validation";
+import {
+  parseServerErrors,
+  placeServerRefusal,
+} from "@admin/lib/errors/error-mapping";
+import {
+  generateClientSchema,
+  getBaseFieldSchema,
+} from "@admin/lib/field-validation";
 import { getDefaultValues } from "@admin/lib/form/default-values";
 import {
   toastMutationResult,
@@ -44,12 +50,20 @@ import type { TranslatedDocument } from "@admin/lib/navigation/translation-addre
 import { addressableFieldsWithin } from "@admin/lib/plugins/document-view-registry";
 import type { UpdateEntryPayload } from "@admin/services/entryApi";
 
-import { nestedPayload, ontoCurrent, type NestedPayload } from "./nested-text";
+import {
+  formValues,
+  nestedPayload,
+  ontoCurrent,
+  textLevel,
+  textsIn,
+  type NestedPayload,
+} from "./nested-text";
 import type { TranslationField } from "./translation-fields";
 import {
   changedRows,
   PROVENANCE_KEY,
   translationPayload,
+  type TextClaim,
 } from "./translation-save";
 import type { DocumentRow } from "./useTranslationDocument";
 
@@ -66,10 +80,10 @@ export interface TranslationFormOptions {
   /** The document in the language, as it was read. */
   written: DocumentRow;
   /**
-   * The language the source of a field, or of a text inside a container, is
-   * shown in, by its path in the form; undefined where it has none.
+   * What a save says of a field, or of a text inside a container, by its path
+   * in the form.
    */
-  sourceOf: (name: string) => string | undefined;
+  claimOf: (path: string) => TextClaim;
   /** Read the document again. */
   reload: () => Promise<DocumentRow | undefined>;
 }
@@ -152,6 +166,13 @@ function afterSave(
   };
 }
 
+/** Whether a save was refused for where a text was said to come from. */
+function refusedForItsSource(error: unknown): boolean {
+  return (parseServerErrors(error) ?? []).some(({ path }) =>
+    path.startsWith(`${PROVENANCE_KEY}.`)
+  );
+}
+
 /** The save's body: the fields of their own, and the containers' text. */
 function together(
   own: Record<string, unknown>,
@@ -168,6 +189,19 @@ function together(
   };
 }
 
+/** The value at a full form path, rows by their place between the steps. */
+function valueAt(
+  values: Readonly<Record<string, unknown>>,
+  path: string
+): unknown {
+  let at: unknown = values;
+  for (const step of path.split(".")) {
+    if (typeof at !== "object" || at === null) return undefined;
+    at = (at as Record<string, unknown>)[step];
+  }
+  return at;
+}
+
 export function useTranslationForm({
   document,
   target,
@@ -175,7 +209,7 @@ export function useTranslationForm({
   rows,
   nested,
   written,
-  sourceOf,
+  claimOf,
   reload,
 }: TranslationFormOptions): TranslationForm {
   // The fields as the form addresses them, an unnamed group's among them.
@@ -187,11 +221,22 @@ export function useTranslationForm({
     [fields]
   );
   const startingValues = useMemo(
-    () => getDefaultValues(named, written),
-    [named, written]
+    () => formValues(named, nested, written),
+    [named, nested, written]
   );
   // A language other than the default may leave any field empty: its readers
   // are shown another language's. What a field does hold is still checked.
+  // `field` marked not-required, at both the flat (`field.required`) and
+  // nested (`field.validation.required`) shapes `generateClientSchema` reads.
+  const relaxRequired = (field: FieldConfig): FieldConfig => {
+    const validation = (field as { validation?: Record<string, unknown> })
+      .validation;
+    return {
+      ...field,
+      required: false,
+      ...(validation ? { validation: { ...validation, required: false } } : {}),
+    } as FieldConfig;
+  };
   const resolver = useMemo(
     () =>
       zodResolver(
@@ -246,6 +291,9 @@ export function useTranslationForm({
   const fail = (error: unknown) => {
     // The conflict is said by its own dialog.
     if (staleVersionOf(error) !== undefined) return;
+    // Its source moved on since it was read: what there is to translate from is
+    // read again, beside the words being written.
+    if (refusedForItsSource(error)) void reload();
     const placed = placeServerRefusal(error, form.setError, {
       isFormField: drawnFieldPath(
         [...rows, ...nested].map(row => row.field),
@@ -261,9 +309,12 @@ export function useTranslationForm({
 
   const save = async () => {
     // Read here rather than as the form started: an earlier save moved it.
+    // A copy, not the form's own object: its containers are references the
+    // form edits in place, and what this save is made from must stay as it
+    // was while the request is on its way.
     const startedFrom = form.formState.defaultValues ?? {};
-    const shown = form.getValues();
-    const inside = nestedPayload(nested, shown, startedFrom, sourceOf);
+    const shown = structuredClone(form.getValues());
+    const inside = nestedPayload(nested, shown, startedFrom, claimOf);
     if (
       changedRows(rows, shown, startedFrom).length === 0 &&
       Object.keys(inside.values).length === 0
@@ -272,6 +323,35 @@ export function useTranslationForm({
       form.reset(startedFrom);
       return true;
     }
+    // The texts inside containers that this save sends are held to their own
+    // rules here: the flat schema cannot reach them by their paths. Only what
+    // changed is judged — what the translator did not touch is the server's
+    // to judge, and a text the reader may not change must not hold the save
+    // of the fields beside it.
+    const broken: { path: string; message: string }[] = [];
+    for (const container of nested) {
+      const level = textLevel(container, shown[container.name]);
+      for (const text of textsIn(level)) {
+        const before = valueAt(startedFrom, text.path);
+        const now = valueAt(shown, text.path);
+        if (sameFieldValue(text.field.type, before, now)) continue;
+        const check = getBaseFieldSchema(relaxRequired(text.field)).safeParse(
+          now
+        );
+        if (!check.success) {
+          broken.push({
+            path: text.path,
+            message: check.error.issues[0]?.message ?? "This value is invalid.",
+          });
+        }
+      }
+    }
+    if (broken.length > 0) {
+      for (const { path, message } of broken) {
+        form.setError(path, { type: "validation", message });
+      }
+      return false;
+    }
     const write = version.writeFor();
     const outcome = await submitDocument({
       form,
@@ -279,7 +359,7 @@ export function useTranslationForm({
       restore,
       toPayload: values =>
         together(
-          translationPayload(rows, values, startedFrom, sourceOf),
+          translationPayload(rows, values, startedFrom, claimOf),
           inside
         ),
       write: async payload => {
@@ -310,7 +390,7 @@ export function useTranslationForm({
     }
     version.release();
     version.adoptRead(current);
-    form.reset(getDefaultValues(named, current));
+    form.reset(formValues(named, nested, current));
   };
 
   /**
@@ -331,8 +411,8 @@ export function useTranslationForm({
     if (current === undefined) {
       throw new Error("The current version couldn't be loaded.");
     }
-    const payload = ontoCurrent(nested, refused, sent, current);
-    const starting = getDefaultValues(named, current);
+    const payload = ontoCurrent(nested, refused, sent, current, claimOf);
+    const starting = formValues(named, nested, current);
     return {
       payload,
       containers: Object.fromEntries(

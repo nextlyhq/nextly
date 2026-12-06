@@ -53,6 +53,18 @@ const SETTLED = {
   isBrandingUnavailable: false,
 };
 
+// The panel's details read, answered with nothing, so the panel is drawn on
+// the first render: holding it until the read answers is the sidebar's own
+// test.
+vi.mock(
+  "@admin/components/features/entries/EntryForm/entry-details-read",
+  async importOriginal => ({
+    ...(await importOriginal<
+      typeof import("@admin/components/features/entries/EntryForm/entry-details-read")
+    >()),
+    useEntryDetailsRead: () => ({ details: undefined, settled: true }),
+  })
+);
 vi.mock("@admin/hooks/queries/useDocumentLock", () => ({ useDocumentLock }));
 vi.mock("@admin/hooks/queries/useUpdateEntry", () => ({
   useUpdateEntry: () => ({ mutateAsync: vi.fn(), isPending: false }),
@@ -1093,7 +1105,7 @@ describe("before the admin knows what plugins change", () => {
 });
 
 describe("a plugin's document panel section", () => {
-  it("is drawn after Details on its collection only", async () => {
+  it("is drawn just before Details on its collection only", async () => {
     renderEditor("layouts");
     const panel = await screen.findByRole("complementary", {
       name: "Document panel",
@@ -1101,8 +1113,10 @@ describe("a plugin's document panel section", () => {
     const titles = within(panel)
       .getAllByRole("region")
       .map(region => region.getAttribute("data-panel-section"));
-    expect(titles.at(-1)).toBe("Used by");
-    expect(titles.at(-2)).toBe("Details");
+    // Details ends the panel, so the document's ID stays at its foot; a
+    // plugin's section stands right above it.
+    expect(titles.at(-1)).toBe("Details");
+    expect(titles.at(-2)).toBe("Used by");
     expect(within(panel).getByText("Used by 2 pages")).toBeVisible();
     expect(section.current).toMatchObject({
       collectionSlug: "layouts",

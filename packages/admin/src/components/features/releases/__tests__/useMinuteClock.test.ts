@@ -8,6 +8,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { relativeTime } from "../release-time";
 import { useMinuteClock } from "../useMinuteClock";
 
 afterEach(() => {
@@ -57,5 +58,42 @@ describe("the minute clock", () => {
       vi.advanceTimersByTime(60_000);
     });
     expect(result.current).toBe(150_000);
+  });
+
+  it("reads the time again whenever the screen is drawn while it ticks", () => {
+    // A release runs between two ticks, and its screen is drawn again when
+    // its new state arrives. The time it says must be read then, not at the
+    // last tick, or a release that just ran reads as still to come.
+    vi.useFakeTimers();
+    const ran = Date.parse("2026-11-25T23:43:00.000Z");
+    vi.setSystemTime(ran - 50_000);
+    const { result, rerender } = renderHook(() =>
+      relativeTime(ran, useMinuteClock())
+    );
+    // The clock is held still from here: no tick falls between the reads.
+    const at = (offset: number) => {
+      vi.setSystemTime(ran + offset);
+      rerender();
+      return result.current;
+    };
+    expect(at(-30_000)).toBe("in under a minute");
+    expect(at(0)).toBe("just now");
+    expect(at(30_000)).toBe("just now");
+    expect(at(59_000)).toBe("just now");
+  });
+
+  it("holds one time across draws less than a second apart", () => {
+    // Query keys are built from this time, so two draws close together must
+    // see one value, not a new one each, or each draw adds a cache entry.
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000_000);
+    const { result, rerender } = renderHook(() => useMinuteClock());
+    const first = result.current;
+    vi.setSystemTime(1_000_400);
+    rerender();
+    expect(result.current).toBe(first);
+    vi.setSystemTime(1_000_900);
+    rerender();
+    expect(result.current).toBe(first);
   });
 });

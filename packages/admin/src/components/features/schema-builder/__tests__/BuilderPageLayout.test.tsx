@@ -325,6 +325,23 @@ describe("BuilderPageLayout", () => {
     ).toHaveTextContent("Excerpt cannot move yet.");
   });
 
+  // The page hands its Change type… to the field's settings, which open it on the field.
+  it("opens Change type… on the field from its settings", async () => {
+    const user = userEvent.setup();
+    const { onActiveChange } = renderLayout({
+      active: { kind: "edit", fieldId: "u1" },
+    });
+    await user.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Change type…",
+      })
+    );
+    expect(onActiveChange).toHaveBeenCalledWith({
+      kind: "change-type",
+      fieldId: "u1",
+    });
+  });
+
   it("carries the lock through to the field list", () => {
     renderLayout({ locked: true });
     // Every editing affordance on a row is gone when the entity is code-first.
@@ -334,16 +351,35 @@ describe("BuilderPageLayout", () => {
   });
 
   describe("the settings panel while a field is edited", () => {
-    /** A screen that matches only the wide-layout query. */
-    function asWideScreen() {
+    /** A window as wide as `width`, as the drawer's two queries read it. */
+    function asWindow(width: number) {
       const original = window.matchMedia;
-      window.matchMedia = (query: string) =>
-        ({
+      window.matchMedia = (query: string) => {
+        const floor = /min-width: (\d+)px/.exec(query);
+        return {
           ...original(query),
-          matches: query === "(min-width: 1024px)",
-        }) as MediaQueryList;
+          matches: floor !== null && width >= Number(floor[1]),
+        } as MediaQueryList;
+      };
       return () => {
         window.matchMedia = original;
+      };
+    }
+
+    /** A window 1440px wide: docking from 1280. */
+    const asWideScreen = () => asWindow(1440);
+
+    /**
+     * The outline and the drawer's shared room as `width`: what the admin's
+     * own columns (the rail, an open Builders panel) leave of the window.
+     */
+    function withWorkspaceWidth(width: number) {
+      const original = HTMLElement.prototype.getBoundingClientRect;
+      HTMLElement.prototype.getBoundingClientRect = function () {
+        return { ...original.call(this), width } as DOMRect;
+      };
+      return () => {
+        HTMLElement.prototype.getBoundingClientRect = original;
       };
     }
 
@@ -384,13 +420,81 @@ describe("BuilderPageLayout", () => {
       }
     });
 
-    it("opens as a sheet on a narrow screen", () => {
-      renderLayout({ active: { kind: "edit", fieldId: "u1" } });
-      expect(
-        within(screen.getByRole("dialog")).getByRole("heading", {
-          name: "Excerpt",
-        })
-      ).toBeInTheDocument();
+    it("opens over the list below 1280px, closed by its ✕", async () => {
+      const restore = asWindow(1024);
+      try {
+        const user = userEvent.setup();
+        const { props } = renderLayout({
+          active: { kind: "edit", fieldId: "u1" },
+        });
+        const over = screen.getByRole("dialog");
+        expect(
+          within(over).getByRole("heading", { name: "Excerpt" })
+        ).toBeInTheDocument();
+        expect(screen.queryByRole("complementary")).toBeNull();
+        // Not the phone's sheet: no back control.
+        expect(
+          within(over).queryByRole("button", { name: "Back to fields" })
+        ).toBeNull();
+        await user.click(
+          within(over).getByRole("button", { name: "Close field settings" })
+        );
+        expect(props.onActiveChange).toHaveBeenLastCalledWith({ kind: "none" });
+      } finally {
+        restore();
+      }
+    });
+
+    it("opens over the list on a wide window whose columns leave the list under 480px", () => {
+      // 1280px with the Builders panel open: about 950px for the outline and
+      // a 480px drawer, which would leave the outline 470.
+      const restoreWindow = asWindow(1280);
+      const restoreWidth = withWorkspaceWidth(950);
+      try {
+        renderLayout({ active: { kind: "edit", fieldId: "u1" } });
+        expect(screen.getByRole("dialog")).toBeInTheDocument();
+        expect(screen.queryByRole("complementary")).toBeNull();
+      } finally {
+        restoreWidth();
+        restoreWindow();
+      }
+    });
+
+    it("docks on a wide window whose columns leave the list 480px or more", () => {
+      const restoreWindow = asWindow(1280);
+      const restoreWidth = withWorkspaceWidth(960);
+      try {
+        renderLayout({ active: { kind: "edit", fieldId: "u1" } });
+        expect(screen.getByRole("complementary")).toBeInTheDocument();
+        expect(screen.queryByRole("dialog")).toBeNull();
+      } finally {
+        restoreWidth();
+        restoreWindow();
+      }
+    });
+
+    it("opens as a full-screen sheet with a back control on a phone", async () => {
+      const restore = asWindow(390);
+      try {
+        const user = userEvent.setup();
+        const { props } = renderLayout({
+          active: { kind: "edit", fieldId: "u1" },
+        });
+        const sheet = screen.getByRole("dialog");
+        expect(
+          within(sheet).getByRole("heading", { name: "Excerpt" })
+        ).toBeInTheDocument();
+        // The back control closes it; there is no second ✕ beside it.
+        expect(
+          within(sheet).queryByRole("button", { name: "Close field settings" })
+        ).toBeNull();
+        await user.click(
+          within(sheet).getByRole("button", { name: "Back to fields" })
+        );
+        expect(props.onActiveChange).toHaveBeenLastCalledWith({ kind: "none" });
+      } finally {
+        restore();
+      }
     });
 
     it("hands each edit to the builder at once", async () => {
@@ -403,14 +507,20 @@ describe("BuilderPageLayout", () => {
     });
 
     it("closes when asked", async () => {
-      const user = userEvent.setup();
-      const { onActiveChange } = renderLayout({
-        active: { kind: "edit", fieldId: "u1" },
-      });
-      await user.click(
-        screen.getByRole("button", { name: "Close field settings" })
-      );
-      expect(onActiveChange).toHaveBeenCalledWith({ kind: "none" });
+      // Docked, where the panel's own ✕ closes it.
+      const restore = asWideScreen();
+      try {
+        const user = userEvent.setup();
+        const { onActiveChange } = renderLayout({
+          active: { kind: "edit", fieldId: "u1" },
+        });
+        await user.click(
+          screen.getByRole("button", { name: "Close field settings" })
+        );
+        expect(onActiveChange).toHaveBeenCalledWith({ kind: "none" });
+      } finally {
+        restore();
+      }
     });
   });
 

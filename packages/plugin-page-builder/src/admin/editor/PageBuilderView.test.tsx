@@ -246,6 +246,10 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
     slug: "pages",
     documentId: "p1",
   }),
+  // The template's live address, read by the publish question: none here.
+  useDocumentValues: () => null,
+  useDocumentFieldsOfType: () => null,
+  usePublishPartsSection: () => undefined,
   navigateTo: vi.fn(),
   // Where the page's collection opens, as each case sets it.
   useDocumentOpensIn: () => opensIn,
@@ -673,10 +677,12 @@ describe("the Previewing strip", () => {
   });
 });
 
-/** Picks "Open as form" in the top bar's ⋯ menu. */
+/** Picks "Open in the content editor" in the top bar's ⋯ menu. */
 async function openAsForm(): Promise<void> {
   await userEvent.click(screen.getByRole("button", { name: "More actions" }));
-  await userEvent.click(screen.getByRole("menuitem", { name: "Open as form" }));
+  await userEvent.click(
+    screen.getByRole("menuitem", { name: "Open in the content editor" })
+  );
 }
 
 describe("leaving a page whose collection opens in the builder", () => {
@@ -734,7 +740,7 @@ describe("leaving a Single that opens in the builder", () => {
 });
 
 describe("leaving a page whose collection opens as a form", () => {
-  it("keeps the arrow going to the form, and Open as form in the menu", async () => {
+  it("keeps the arrow going to the form, and Open in the content editor in the menu", async () => {
     // The control for the case above: the same page, with its collection
     // opening elsewhere, names no list and leaves for the form.
     opensIn = {

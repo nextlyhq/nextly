@@ -28,9 +28,9 @@ import { useCallback, useMemo, useRef, type ReactNode } from "react";
 
 import { readSiteStyleRecord } from "../site-style-record";
 
-import { usePictureContext } from "./editor/canvas-page-context";
-import { usePictureRender } from "./editor/section-pictures";
-import { PLUGIN_SOURCE } from "./editor/stored-document";
+import { usePictureContext } from "./editor/canvas/canvas-page-context";
+import { PLUGIN_SOURCE } from "./editor/mount/stored-document";
+import { usePictureRender } from "./editor/panels/section-pictures";
 import { useSiteStyle } from "./site-style-client";
 
 /** The icon a set's picture shows when it can't be drawn. */
@@ -73,6 +73,9 @@ export function useDocumentPictures(
           render={render}
           icon={SET_ICON}
           session={session}
+          // Drawn inside a row or a menu item that is itself a link or a
+          // control, so the header's own links are drawn as plain text.
+          linksAsText
         />
       );
     },

@@ -21,7 +21,11 @@ import { Link } from "@admin/components/ui/link";
 import { buildRoute, ROUTES } from "@admin/constants/routes";
 import { useReleaseBoardColumn } from "@admin/hooks/queries/useReleases";
 import { useDashboardUser } from "@admin/hooks/useDashboardUser";
-import type { Release, ReleaseListTab } from "@admin/types/releases";
+import type {
+  Release,
+  ReleaseKind,
+  ReleaseListTab,
+} from "@admin/types/releases";
 
 import {
   RELEASE_BOARD_COLUMNS,
@@ -29,37 +33,92 @@ import {
   releaseBoardMore,
   releaseBoardWhen,
 } from "./release-board";
+import type { ReleaseZoneChoice } from "./release-calendar-zones";
 import {
   documentCount,
   releaseOwnerView,
   releaseRowStatus,
+  releaseScheduledZones,
 } from "./release-list";
-import { readerZone } from "./release-timezone";
-import { ReleaseStatusBadge } from "./ReleaseListCells";
+import { ReleaseCalendarZoneControl } from "./ReleaseCalendarZoneControl";
+import {
+  ReleaseStatusBadge,
+  SINGLES_HIDDEN_EMPTY,
+  SingleDocumentMark,
+} from "./ReleaseListCells";
 import { useMinuteClock } from "./useMinuteClock";
 
 export interface ReleaseBoardProps {
   /** Turns the page to the List view, on `tab`: where a column's rest is. */
   onShowTab: (tab: ReleaseListTab) => void;
+  /**
+   * The zone the board's times are read in: the page's one choice, shared
+   * with the List and the Calendar.
+   */
+  zoneChoice: ReleaseZoneChoice;
+  /**
+   * Only releases of this kind, as the list is filtered: `release` while
+   * "Hide single documents" is on. Asked of the server, so each column
+   * count and its "+N more" count only what the column can show.
+   */
+  kind?: ReleaseKind;
 }
 
-export function ReleaseBoard({ onShowTab }: ReleaseBoardProps): JSX.Element {
-  const zone = useMemo(() => readerZone(), []);
+export function ReleaseBoard({
+  onShowTab,
+  kind,
+  zoneChoice,
+}: ReleaseBoardProps): JSX.Element {
   const now = useMinuteClock();
+  // The zones the board's scheduled releases were set in, offered first in
+  // the zone control. The same reads the Scheduled and Needs attention
+  // columns make, so they cost no request of their own.
+  const upcoming = useReleaseBoardColumn("upcoming", RELEASE_BOARD_LIMIT, kind);
+  const attention = useReleaseBoardColumn(
+    "attention",
+    RELEASE_BOARD_LIMIT,
+    kind
+  );
+  // One instant per minute, so the open zone list's offsets are not worked
+  // out again on every render.
+  const at = useMemo(() => new Date(now), [now]);
+  const scheduledZones = useMemo(
+    () =>
+      releaseScheduledZones({
+        upcoming: upcoming.data?.items ?? [],
+        attention: attention.data?.items ?? [],
+      }),
+    [upcoming.data, attention.data]
+  );
   return (
-    // Four columns where there is room, two on a tablet, one on a phone: each
-    // column stands on its own, so a narrow screen stacks them in order.
-    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-      {RELEASE_BOARD_COLUMNS.map(column => (
-        <BoardColumn
-          key={column.tab}
-          tab={column.tab}
-          label={column.label}
-          zone={zone}
-          now={now}
-          onShowTab={onShowTab}
+    <div className="flex flex-col gap-3">
+      {/* The calendar's own control, above the board: the zone it names is
+          the one every tile's time is read in. */}
+      <div className="flex justify-end">
+        <ReleaseCalendarZoneControl
+          zone={zoneChoice.zone}
+          readerZone={zoneChoice.reader}
+          scheduledZones={scheduledZones}
+          at={at}
+          onChange={zoneChoice.onChange}
         />
-      ))}
+      </div>
+      {/* Four columns where there is room, two on a tablet, one on a phone:
+          each column stands on its own, so a narrow screen stacks them in
+          order. */}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {RELEASE_BOARD_COLUMNS.map(column => (
+          <BoardColumn
+            key={column.tab}
+            tab={column.tab}
+            label={column.label}
+            kind={kind}
+            zone={zoneChoice}
+            now={now}
+            onShowTab={onShowTab}
+          />
+        ))}
+      </div>
     </div>
   );
 }
@@ -67,19 +126,21 @@ export function ReleaseBoard({ onShowTab }: ReleaseBoardProps): JSX.Element {
 function BoardColumn({
   tab,
   label,
+  kind,
   zone,
   now,
   onShowTab,
 }: {
   tab: ReleaseListTab;
   label: string;
-  zone: string;
+  kind: ReleaseKind | undefined;
+  zone: ReleaseZoneChoice;
   now: number;
   onShowTab: (tab: ReleaseListTab) => void;
 }) {
   // The list's own read of this tab, every column on the fast cadence, so a
   // release moves column on the board as soon as it moves tab in the list.
-  const read = useReleaseBoardColumn(tab, RELEASE_BOARD_LIMIT);
+  const read = useReleaseBoardColumn(tab, RELEASE_BOARD_LIMIT, kind);
   const releases = read.data?.items ?? [];
   const total = read.data?.meta.total;
   const more =
@@ -97,36 +158,13 @@ function BoardColumn({
           </span>
         ) : null}
       </h2>
-      {read.isLoading ? (
-        <div className="flex flex-col gap-2" aria-busy="true">
-          <Skeleton className="h-16 w-full" />
-          <Skeleton className="h-16 w-full" />
-        </div>
-      ) : read.isError && read.data === undefined ? (
-        <div className="flex flex-col items-start gap-2 px-1 py-2">
-          <p className="text-sm text-muted-foreground">
-            These releases could not be loaded.
-          </p>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => void read.refetch()}
-          >
-            Try again
-          </Button>
-        </div>
-      ) : releases.length === 0 ? (
-        <p className="px-1 py-2 text-sm text-muted-foreground">Nothing here</p>
-      ) : (
-        <ul className="flex flex-col gap-2">
-          {releases.map(release => (
-            <li key={release.id}>
-              <BoardTile release={release} tab={tab} zone={zone} now={now} />
-            </li>
-          ))}
-        </ul>
-      )}
+      <BoardColumnBody
+        read={read}
+        tab={tab}
+        kind={kind}
+        zone={zone}
+        now={now}
+      />
       {more > 0 ? (
         <Button
           type="button"
@@ -143,7 +181,71 @@ function BoardColumn({
 }
 
 /**
- * One release: its title, when it moves, its documents and its owner. Where
+ * What a column holds under its heading: its releases, or why there are
+ * none to draw (still loading, not loaded, or nothing in the tab).
+ */
+function BoardColumnBody({
+  read,
+  tab,
+  kind,
+  zone,
+  now,
+}: {
+  read: ReturnType<typeof useReleaseBoardColumn>;
+  tab: ReleaseListTab;
+  kind: ReleaseKind | undefined;
+  zone: ReleaseZoneChoice;
+  now: number;
+}) {
+  const releases = read.data?.items ?? [];
+  if (read.isLoading) {
+    return (
+      <div className="flex flex-col gap-2" aria-busy="true">
+        <Skeleton className="h-16 w-full" />
+        <Skeleton className="h-16 w-full" />
+      </div>
+    );
+  }
+  if (read.isError && read.data === undefined) {
+    return (
+      <div className="flex flex-col items-start gap-2 px-1 py-2">
+        <p className="text-sm text-muted-foreground">
+          These releases could not be loaded.
+        </p>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => void read.refetch()}
+        >
+          Try again
+        </Button>
+      </div>
+    );
+  }
+  if (releases.length === 0) {
+    return (
+      <p className="px-1 py-2 text-sm text-muted-foreground">
+        {/* With single documents hidden, the List's words: the column is
+              not empty for want of releases, and says what left them out. */}
+        {kind === "release" ? SINGLES_HIDDEN_EMPTY : "Nothing here"}
+      </p>
+    );
+  }
+  return (
+    <ul className="flex flex-col gap-2">
+      {releases.map(release => (
+        <li key={release.id}>
+          <BoardTile release={release} tab={tab} zone={zone} now={now} />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/**
+ * One release: its title (marked when it holds one document, as its row in
+ * the list is), when it moves, its documents and its owner. Where
  * the column alone does not say how it stands (stopped or overdue, published
  * or cancelled), its status as the list draws it.
  */
@@ -155,7 +257,7 @@ function BoardTile({
 }: {
   release: Release;
   tab: ReleaseListTab;
-  zone: string;
+  zone: ReleaseZoneChoice;
   now: number;
 }) {
   const { user: me } = useDashboardUser();
@@ -173,20 +275,25 @@ function BoardTile({
   return (
     <Link
       href={buildRoute(ROUTES.RELEASES_DETAIL, { id: release.id })}
-      className="flex flex-col gap-1 rounded-md border border-border bg-background p-2.5 text-sm outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+      // Hovered in the muted surface the calendar's chips use: the accent
+      // surface takes a site's brand colour, which the tile's muted text
+      // does not hold its contrast on.
+      className="flex flex-col gap-1 rounded-md border border-border bg-background p-2.5 text-sm outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
     >
-      <span className="font-medium text-foreground">{release.title}</span>
+      {/* The title and the mark on one line where they fit. The space
+          between them is for the link name: without it a screen reader
+          runs the title and the mark together as one word. */}
+      <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <span className="font-medium text-foreground">{release.title}</span>{" "}
+        {release.kind === "single" ? <SingleDocumentMark /> : null}
+      </span>{" "}
       {showsStatus ? (
         <span className="self-start">
           <ReleaseStatusBadge status={status} />
         </span>
       ) : null}
       <span className="text-xs text-muted-foreground">
-        {releaseBoardWhen(release, tab, {
-          readerZone: zone,
-          scheduledZone: release.timezone,
-          now,
-        })}
+        {releaseBoardWhen(release, tab, zone, now)}
       </span>
       <span className="text-xs text-muted-foreground">
         {[documents, owner.label].filter(Boolean).join(" · ")}

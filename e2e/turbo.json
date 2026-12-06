@@ -9,12 +9,15 @@
       // package's program. Inputs are package-scoped, so it is named here:
       // without it, editing the rule would leave this hash unchanged. The
       // blog template's two library files the post-page specs import are
-      // named for the same reason.
+      // named for the same reason. So is the page renderer's source:
+      // `tests/menu-dropdowns.spec.ts` draws the Menu with it in Node, so
+      // that its browsers test the markup a published page is served.
       "inputs": [
         "$TURBO_EXTENDS$",
         "$TURBO_ROOT$/apps/playground/cache-components.ts",
         "$TURBO_ROOT$/templates/blog/src/lib/extract-toc.ts",
-        "$TURBO_ROOT$/templates/blog/src/lib/format-date.ts"
+        "$TURBO_ROOT$/templates/blog/src/lib/format-date.ts",
+        "$TURBO_ROOT$/packages/blocks-react/src/**"
       ]
     },
     // The page builder's speed runs, against a production build: where it is

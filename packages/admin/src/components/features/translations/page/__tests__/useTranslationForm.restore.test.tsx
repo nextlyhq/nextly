@@ -37,7 +37,7 @@ const OPTIONS = {
   rows: [{ field: FIELD, name: "bio", label: "Biography" }],
   nested: [],
   written: { id: "a1", bio: "Una pionera", _rev: "7.es:3" },
-  sourceOf: () => "en",
+  claimOf: name => ({ name, claim: undefined }),
   reload: () => reload(),
 } satisfies Parameters<typeof useTranslationForm>[0];
 

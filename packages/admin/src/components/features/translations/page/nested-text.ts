@@ -28,10 +28,17 @@ import { fieldAdminGates } from "@admin/components/features/entries/fields/field
 import { isFieldTranslated } from "@admin/components/features/entries/translation-meta";
 import { sameFieldValue } from "@admin/components/features/versions/same-form-value";
 import { fieldLabel } from "@admin/lib/field-label";
-import { getDefaultValues } from "@admin/lib/form/default-values";
+import {
+  getDefaultValues,
+  storedValueOf,
+} from "@admin/lib/form/default-values";
 
 import type { TranslationField } from "./translation-fields";
-import type { ProvenanceClaim } from "./translation-save";
+import {
+  PROVENANCE_KEY,
+  type ProvenanceClaim,
+  type TextClaim,
+} from "./translation-save";
 
 /** One text inside a container: the form's path to it, and what it is called. */
 export interface NestedText {
@@ -73,6 +80,12 @@ interface ContainerShape {
   componentFields?: FieldConfig[];
   componentSchemas?: Record<string, { fields?: FieldConfig[] } | undefined>;
 }
+
+/**
+ * Field types whose text is written in an editor of its own. The walk leaves
+ * them to that editor wherever they stand, as the top of the document does.
+ */
+export const OWN_EDITOR_TYPES: ReadonlySet<string> = new Set(["blocks"]);
 
 const shapeOf = (field: FieldConfig): ContainerShape =>
   field as unknown as ContainerShape;
@@ -196,6 +209,11 @@ function contentsOf(
   const contents: Contents = { texts: [], levels: [] };
   fields.forEach((field, index) => {
     if (fieldAdminGates(field).hidden || !holdsText(field)) return;
+    // A field whose text is written in an editor of its own is named for it,
+    // wherever it stands — inside a container as at the top — and is no text
+    // of this page's to draw or to send.
+    const { type } = shapeOf(field);
+    if (typeof type === "string" && OWN_EDITOR_TYPES.has(type)) return;
     const { name } = shapeOf(field);
     if (name) addNamed(contents, field, name, value, basePath, reading);
     else {
@@ -277,14 +295,57 @@ function rowsOf(
 }
 
 /**
+ * A group nothing was ever written in: its texts, empty. Nothing every language
+ * shares is in it, so writing a text there writes no default beside it.
+ */
+function emptyGroup(field: FieldConfig): Record<string, unknown> {
+  const value: Record<string, unknown> = {};
+  for (const child of shapeOf(field).fields ?? []) {
+    if (!holdsText(child)) continue;
+    const { name, type } = shapeOf(child);
+    if (type === "group") {
+      const inside = emptyGroup(child);
+      if (name) value[name] = inside;
+      else Object.assign(value, inside);
+    } else if (name && !isContainer(shapeOf(child))) {
+      value[name] = null;
+    }
+  }
+  return value;
+}
+
+/**
  * A container's value as the form holds it: the one instance of a component
  * that holds one, which a read may answer as a list of one. Nothing stays
- * nothing, where the form would draw an empty group.
+ * nothing but for a group, whose texts can be written all the same.
  */
 export function heldValue(field: FieldConfig, value: unknown): unknown {
-  const { name } = shapeOf(field);
-  if (value === null || value === undefined || !name) return null;
+  const { name, type } = shapeOf(field);
+  if (!name) return null;
+  if (value === null || value === undefined) {
+    return type === "group" ? emptyGroup(field) : null;
+  }
   return getDefaultValues([field], { [name]: value })[name];
+}
+
+/**
+ * A document's values as the form starts from them. A group nothing was written
+ * in holds its texts, empty, where the form's own start would hold the defaults
+ * declared inside it.
+ */
+export function formValues(
+  fields: FieldConfig[],
+  containers: readonly TranslationField[],
+  document: Readonly<Record<string, unknown>>
+): Record<string, unknown> {
+  const values = getDefaultValues(fields, document);
+  for (const { name, field } of containers) {
+    const stored = storedValueOf(document, name);
+    if (stored !== null && stored !== undefined) continue;
+    if (shapeOf(field).type === "group")
+      values[name] = heldValue(field, stored);
+  }
+  return values;
 }
 
 /** The text inside a container's `value`, or undefined where it holds none. */
@@ -327,8 +388,8 @@ export interface WrittenContainer {
   value: unknown;
   /** The texts that differ from `base`. */
   changed: NestedText[];
-  /** Whether any of them holds something. */
-  wrote: boolean;
+  /** Those of them that hold something. */
+  wrote: NestedText[];
 }
 
 /**
@@ -345,7 +406,7 @@ export function writtenContainer(
   const { name } = container;
   const root = { [name]: base };
   let value = base;
-  let wrote = false;
+  const wrote: NestedText[] = [];
   const changed = textsIn(textLevel(container, base)).filter(text => {
     const now = sourceValueAt(shown, root, text.path);
     const was = sourceValueAt(root, root, text.path);
@@ -355,7 +416,7 @@ export function writtenContainer(
     if (sameFieldValue(type, now, was)) return false;
     const stored = now === "" ? null : now;
     value = withValueAt(value, text.path.split(".").slice(1), stored);
-    wrote ||= isFieldTranslated(stored);
+    if (isFieldTranslated(stored)) wrote.push(text);
     return true;
   });
   return { value, changed, wrote };
@@ -368,16 +429,43 @@ export interface NestedPayload {
 }
 
 /**
+ * What is claimed of the texts written in a container: each by its own name.
+ * Where none of its texts has one, the container is claimed as original, and
+ * only where none of its text had a source to be made from, since the claim
+ * then speaks for the whole of it.
+ */
+function containerClaims(
+  container: TranslationField,
+  base: unknown,
+  wrote: readonly NestedText[],
+  claimOf: (path: string) => TextClaim
+): Record<string, ProvenanceClaim> {
+  const all = textsIn(textLevel(container, base)).map(text =>
+    claimOf(text.path)
+  );
+  if (all.every(({ name }) => name === undefined)) {
+    const original = all.every(({ claim }) => claim?.origin === "original");
+    return wrote.length > 0 && original
+      ? { [container.name]: { origin: "original" } }
+      : {};
+  }
+  const claims: Record<string, ProvenanceClaim> = {};
+  for (const { path } of wrote) {
+    const { name, claim } = claimOf(path);
+    if (name !== undefined && claim !== undefined) claims[name] = claim;
+  }
+  return claims;
+}
+
+/**
  * The containers whose text changed, each whole, since a container is written
- * whole: `startedFrom`'s with its changed text. One is claimed as original only
- * where none of its text had a source to be made from, since the claim speaks
- * for the whole of it.
+ * whole: `startedFrom`'s with its changed text, and what is claimed of it.
  */
 export function nestedPayload(
   containers: readonly TranslationField[],
   shown: Readonly<Record<string, unknown>>,
   startedFrom: Readonly<Record<string, unknown>>,
-  sourceOf: (path: string) => string | undefined
+  claimOf: (path: string) => TextClaim
 ): NestedPayload {
   const payload: NestedPayload = { values: {}, claims: {} };
   for (const container of containers) {
@@ -385,37 +473,69 @@ export function nestedPayload(
     const written = writtenContainer(container, base, shown);
     if (written.changed.length === 0) continue;
     payload.values[container.name] = written.value;
-    const hasSource = textsIn(textLevel(container, base)).some(
-      text => sourceOf(text.path) !== undefined
+    Object.assign(
+      payload.claims,
+      containerClaims(container, base, written.wrote, claimOf)
     );
-    if (written.wrote && !hasSource) {
-      payload.claims[container.name] = { origin: "original" };
-    }
   }
   return payload;
+}
+
+/** What a claim names the texts by that `held`, a container as it stands now, lacks. */
+function namesGone(
+  container: TranslationField,
+  held: unknown,
+  shown: Readonly<Record<string, unknown>>,
+  claimOf: (path: string) => TextClaim
+): string[] {
+  const now = { [container.name]: held };
+  return textsIn(textLevel(container, shown[container.name]))
+    .filter(({ path }) => sourceValueAt(now, shown, path) === undefined)
+    .flatMap(({ path }) => claimOf(path).name ?? []);
+}
+
+/** `values` without its claims under `names`. */
+function withoutClaims(
+  values: Readonly<Record<string, unknown>>,
+  names: readonly string[]
+): Record<string, unknown> {
+  const { [PROVENANCE_KEY]: claims, ...rest } = values;
+  if (!isRow(claims)) return rest;
+  const kept = Object.entries(claims).filter(([name]) => !names.includes(name));
+  return kept.length === 0
+    ? rest
+    : { ...rest, [PROVENANCE_KEY]: Object.fromEntries(kept) };
 }
 
 /**
  * `values`, what a refused save sent, with the text of each container `shown`
  * holds written into that container as it stands now (`current`), so a row
  * someone added or moved since stays. A container gone since is left out: there
- * is nothing left to write its text on.
+ * is nothing left to write its text on. Nothing is claimed of a text that is
+ * gone.
  */
 export function ontoCurrent(
   containers: readonly TranslationField[],
   values: Readonly<Record<string, unknown>>,
   shown: Readonly<Record<string, unknown>>,
-  current: Readonly<Record<string, unknown>>
+  current: Readonly<Record<string, unknown>>,
+  claimOf: (path: string) => TextClaim
 ): Record<string, unknown> {
   const out: Record<string, unknown> = { ...values };
+  const gone: string[] = [];
   for (const container of containers) {
     const { name, field } = container;
     if (!Object.hasOwn(out, name)) continue;
     const held = heldValue(field, current[name]);
-    if (held === null) delete out[name];
-    else out[name] = writtenContainer(container, held, shown).value;
+    gone.push(...namesGone(container, held, shown, claimOf));
+    if (held === null) {
+      delete out[name];
+      gone.push(name);
+    } else {
+      out[name] = writtenContainer(container, held, shown).value;
+    }
   }
-  return out;
+  return withoutClaims(out, gone);
 }
 
 /** One text's value in each language the reader may read the container in. */

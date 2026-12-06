@@ -32,6 +32,7 @@ import {
   type PublishPartsDirection,
   type PublishPartsResult,
 } from "./publishParts";
+import { readTranslationUnits, type TranslationUnit } from "./translationUnits";
 
 /** The canonical mutation envelope, exactly as the server sends it. */
 interface MutationResponse<T> {
@@ -934,6 +935,22 @@ export const entryApi = {
     );
     return result.item;
   },
+
+  /**
+   * The entry's translatable texts in one language, as this reader may know them.
+   * Hits `GET /api/collections/{slug}/entries/{id}/translation-units`.
+   *
+   * @experimental
+   */
+  translationUnits: (
+    collectionSlug: string,
+    id: string,
+    locale: string
+  ): Promise<readonly TranslationUnit[]> =>
+    readTranslationUnits(
+      `/collections/${collectionSlug}/entries/${id}`,
+      locale
+    ),
 
   // ===========================================================================
   // Legacy Methods (for backwards compatibility with internal table components)

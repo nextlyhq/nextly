@@ -255,4 +255,33 @@ describe("TranslationFieldRow", () => {
       expect(within(block).queryByRole("button")).not.toBeInTheDocument();
     });
   });
+
+  describe("a required field's control", () => {
+    const REQUIRED: TranslationField = {
+      field: {
+        name: "color",
+        type: "select",
+        label: "Colour",
+        required: true,
+        options: [
+          { label: "Red", value: "red" },
+          { label: "Blue", value: "blue" },
+        ],
+      } as unknown as TranslationField["field"],
+      name: "color",
+      label: "Colour",
+    };
+
+    it("offers to be cleared, as the save's schema allows empty", () => {
+      renderRow({ translated: REQUIRED }, { color: "red" });
+      expect(screen.getByRole("button", { name: /Clear/ })).toBeInTheDocument();
+    });
+
+    it("is closed where a container around it disables the field", () => {
+      renderRow({
+        inherited: { shown: true, readOnly: false, disabled: true },
+      });
+      expect(control()).toBeDisabled();
+    });
+  });
 });

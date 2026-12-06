@@ -46,7 +46,6 @@ import {
   pressOrigin,
   returnFocusToCanvas,
 } from "../canvas/canvas-escape";
-import { useCanvasFrame } from "../canvas/canvas-frame-context";
 import {
   keyboardMovePosition,
   type MoveDirection,
@@ -69,17 +68,17 @@ import {
   type MovePosition,
 } from "../canvas/toolbar-actions";
 import { runTurnInto, turnIntoOffers } from "../canvas/turn-into-verb";
-import type { EditorState } from "../editor-state";
-import { escapeFieldEdit } from "../field-edit";
+import type { EditorState } from "../store/editor-state";
+import { escapeFieldEdit } from "../store/field-edit";
 import { lockViewOf } from "../inspector/inspector";
 import { placedComponentId } from "../inspector/instance-inspector";
-import { lockedBlockWording, lockRefusalWording } from "../lock-refusal";
-import { lockBlockingMove } from "../locking";
+import { lockedBlockWording, lockRefusalWording } from "../store/lock-refusal";
+import { lockBlockingMove } from "../store/locking";
 import {
   nestingRefusalForMove,
   refusalAnnouncement,
   unmovedAnnouncement,
-} from "../move-refusal";
+} from "../store/move-refusal";
 import { pathTo } from "../panels/layers/layers";
 import { useStyleClipboardVerbs } from "../styles/style-clipboard-verbs";
 
@@ -99,6 +98,8 @@ import {
   type CanvasFrameSlot,
   type ComponentVerbId,
   componentVerbRunner,
+  focusTakesDeleteKeys,
+  focusTakesSelectAll,
   type SharedBlockVerbs,
 } from "./keyboard-actions-options";
 import {
@@ -108,6 +109,7 @@ import {
   MOVE_KEYS,
   UNDO_KEYS_SPOKEN,
 } from "./keyboard-announcements";
+import { CanvasFrameReader } from "./shell-active";
 
 // The keys and what is announced, the contexts the toolbar and menus read,
 // and what the hook takes and returns live in modules of their own beside
@@ -549,12 +551,26 @@ export function useBlockKeyboardActions({
   );
 
   // Whether Delete has a subject: a block, or a header or footer, which it
-  // refuses aloud.
+  // refuses aloud. And whether focus is where the key is the editor's, not
+  // on a control in the right panel that happened to have it.
   const deletes = React.useCallback(
     (): boolean =>
-      latest.current.selectedId !== null || latestRegion.current !== undefined,
+      (latest.current.selectedId !== null ||
+        latestRegion.current !== undefined) &&
+      focusTakesDeleteKeys(latestFrame.current),
     []
   );
+  // Every block at the page's top level, which is every block: one selected
+  // and the run to the last added, as a Shift-click there selects it.
+  const selectAll = React.useCallback(() => {
+    const editorNow = latest.current;
+    const { nodes } = editorNow.document;
+    const first = nodes[0];
+    const last = nodes[nodes.length - 1];
+    if (first === undefined || last === undefined) return;
+    editorNow.select(first.id);
+    if (last !== first) editorNow.select(last.id, "extend");
+  }, []);
   const editing = React.useMemo(
     () => [
       {
@@ -595,6 +611,17 @@ export function useBlockKeyboardActions({
         when: () => deletes(),
         whenTyping: false,
         run: () => deleteSelected(),
+      },
+      {
+        // Only from the canvas: anywhere else Ctrl/Cmd+A is the browser's,
+        // and in a field it selects the field's text.
+        keys: "mod+a",
+        description: "Select all blocks",
+        when: () =>
+          latest.current.document.nodes.length > 0 &&
+          focusTakesSelectAll(latestFrame.current),
+        whenTyping: false,
+        run: () => selectAll(),
       },
       {
         /*
@@ -673,7 +700,7 @@ export function useBlockKeyboardActions({
         },
       },
     ],
-    [announce, deleteSelected, deletes, duplicateSelected]
+    [announce, deleteSelected, deletes, duplicateSelected, selectAll]
   );
 
   /*
@@ -1067,24 +1094,6 @@ export function useBlockKeyboardActions({
     canvasFrame: latestFrame,
     clipboard,
   };
-}
-
-/**
- * Keeps an editor's canvas frame slot pointing at the frame the canvas has
- * registered, and draws nothing. Its own component so that the canvas
- * reporting a new zoom or size re-renders this and not the editor's bindings.
- */
-function CanvasFrameReader({ into }: { into: CanvasFrameSlot }): null {
-  const frame = useCanvasFrame().frame;
-  useIsomorphicLayoutEffect(() => {
-    into.current = frame;
-    return () => {
-      // Cleared with the frame, so a slot never points at a frame that has
-      // left the page.
-      if (into.current === frame) into.current = null;
-    };
-  }, [into, frame]);
-  return null;
 }
 
 /**

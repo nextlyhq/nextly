@@ -20,10 +20,10 @@ import {
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@nextlyhq/ui";
-import { Ellipsis, Plus } from "lucide-react";
+import { Ellipsis, Pencil, Plus, Trash2 } from "lucide-react";
 import * as React from "react";
 
 import {
@@ -33,6 +33,7 @@ import {
   removeColourGroup,
   renameColourGroup,
 } from "./colour-groups";
+import { DesignMenuItem } from "./design-menu-item";
 import { useInPlaceField } from "./in-place-field";
 
 /** What the Colours tab's groups share: the set, its writes, and the drafts. */
@@ -48,7 +49,8 @@ export interface ColourGroupHost {
   /** The group whose ⋯ takes focus back once its rename is ended by a key. */
   readonly refocus: string | null;
   readonly setRefocus: (name: string | null) => void;
-  readonly addPending: () => void;
+  /** Adds a group to name, and says the name it starts with. */
+  readonly addPending: () => string;
   readonly renamePending: (from: string, to: string) => void;
   readonly dropPending: (name: string) => void;
   /** The colour being dragged, by identity. */
@@ -62,6 +64,11 @@ export interface ColourGroupHost {
     row: { readonly key: string; readonly identity: string },
     next: SiteTokenSet
   ) => void;
+  /**
+   * After a group is made (`from` absent) or renamed: the panel opens the
+   * group under its new name where it was open, as a new one is.
+   */
+  readonly onNamed?: (from: string | undefined, to: string) => void;
 }
 
 export const ColourGroupHostContext: React.Context<
@@ -106,6 +113,7 @@ export function useColourGroupHost(
       const name = newGroupName([...real, ...pending]);
       setDrafts([...pending, name]);
       setRenaming(name);
+      return name;
     },
     renamePending: (from, to) =>
       setDrafts(pending.map(name => (name === from ? to : name))),
@@ -243,7 +251,10 @@ export function ColourGroupHead({
   );
 }
 
-/** The group's ⋯: "Rename group" and "Remove group". */
+/** Why "Remove group" is grayed: a kit's colors are always in a group. */
+const ONLY_GROUP = "The only group can't be removed";
+
+/** The group's ⋯: "Rename group" and "Remove group", drawn as Design's are. */
 function GroupMenu({
   host,
   name,
@@ -285,23 +296,27 @@ function GroupMenu({
           event.preventDefault();
         }}
       >
-        <DropdownMenuItem
+        <DesignMenuItem
+          icon={Pencil}
           onSelect={() => {
             renamed.current = true;
             host.setRenaming(name);
           }}
         >
           Rename group
-        </DropdownMenuItem>
-        <DropdownMenuItem
-          disabled={only}
+        </DesignMenuItem>
+        <DropdownMenuSeparator />
+        <DesignMenuItem
+          icon={Trash2}
+          danger
+          reason={only ? ONLY_GROUP : undefined}
           onSelect={() => {
             if (pending) host.dropPending(name);
             else host.commit(removeColourGroup(host.tokens, name));
           }}
         >
           Remove group
-        </DropdownMenuItem>
+        </DesignMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -325,6 +340,13 @@ function acceptedName(
   return refused || next === name || taken.includes(next) ? undefined : next;
 }
 
+/** A group's new name kept: a draft's in the drafts, any other's in the set. */
+function keepName(host: ColourGroupHost, name: string, next: string): void {
+  if (host.pending.includes(name)) host.renamePending(name, next);
+  else host.commit(renameColourGroup(host.tokens, name, next));
+  host.onNamed?.(name, next);
+}
+
 /**
  * The group's name in place: Enter or leaving keeps it, Escape keeps the old
  * one. An empty name, or one another group has, keeps the old one too.
@@ -345,11 +367,7 @@ function GroupNameField({
     done.current = true;
     host.setRenaming(null);
     const next = keep ? acceptedName(host, name, draft) : undefined;
-    if (next !== undefined && host.pending.includes(name)) {
-      host.renamePending(name, next);
-    } else if (next !== undefined) {
-      host.commit(renameColourGroup(host.tokens, name, next));
-    }
+    if (next !== undefined) keepName(host, name, next);
     if (byKey) host.setRefocus(next ?? name);
   };
   return (
@@ -390,7 +408,11 @@ export function NewGroupButton(): React.JSX.Element | null {
     <button
       type="button"
       className="nx-vars__add-row nx-colour-group__new"
-      onClick={host.addPending}
+      onClick={() => {
+        // Made first, whether or not anything is told of it.
+        const name = host.addPending();
+        host.onNamed?.(undefined, name);
+      }}
     >
       <Plus aria-hidden="true" size={14} />
       New group

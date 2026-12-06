@@ -82,6 +82,11 @@
       "nextly/core-widget-data": [
         "../nextly/src/domains/widgets/core-widgets/data.ts"
       ],
+      // Same reason: the AI contract's status and run-target shapes. Reached
+      // through `nextly/runtime` instead, the admin would take that entry's
+      // declarations and with them Next's global types, whose read-only
+      // `NODE_ENV` the admin's tests assign to.
+      "nextly/ai-contract": ["../nextly/src/domains/ai/ai-contract.ts"],
       "@admin/*": ["./src/*"]
     }
   },

@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { NAV_SECTIONS, isNavSection } from "@admin/constants/nav-sections";
+import {
+  NAV_SECTIONS,
+  NO_RAIL_SECTION,
+  isNavSection,
+} from "@admin/constants/nav-sections";
+import { ROUTES } from "@admin/constants/routes";
 import { evaluateRouteSection } from "@admin/components/layout/sidebar/lib/resolve-section";
 import type { RouteSectionContext } from "@admin/types/route-section";
 
@@ -14,8 +19,21 @@ import { routeConfig } from "../registry";
  * that exists, for every route, under the runtime shapes the sidebar passes.
  */
 
+/**
+ * The pages that belong to no rail entry, named one by one: the person's own
+ * account page and their Inbox each sit on their own, lighting nothing (the
+ * Inbox is reached from its button at the rail's foot, not from a rail
+ * entry). Any other route answering "no section" is a mistake these tests
+ * still catch.
+ */
+const ROUTES_IN_NO_SECTION: ReadonlySet<string> = new Set([
+  ROUTES.ACCOUNT,
+  ROUTES.INBOX,
+]);
+
 const privateRoutes = Object.entries(routeConfig).filter(
-  ([, config]) => config.type === "private"
+  ([path, config]) =>
+    config.type === "private" && !ROUTES_IN_NO_SECTION.has(path)
 );
 
 function context(
@@ -63,6 +81,24 @@ describe("every private route's declared section", () => {
         context({ pathname: path, showBuilder: false })
       );
       expect(NAV_SECTIONS).toContain(resolved);
+    }
+  );
+});
+
+describe("the pages that belong to no rail entry", () => {
+  it.each([...ROUTES_IN_NO_SECTION])(
+    "%s declares no rail section, with the builder shown or hidden",
+    path => {
+      const config = routeConfig[path];
+      if (config?.type !== "private") throw new Error(`${path} is private`);
+      for (const showBuilder of [true, false]) {
+        expect(
+          evaluateRouteSection(
+            config.section,
+            context({ pathname: path, showBuilder })
+          )
+        ).toBe(NO_RAIL_SECTION);
+      }
     }
   );
 });

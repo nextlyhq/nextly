@@ -343,7 +343,17 @@ test.describe("writing a translation", () => {
       bio: SPANISH_BIOGRAPHY,
       jobTitle: "Matemática",
     });
-    expect(sent._provenance).toEqual({ jobTitle: { origin: "original" } });
+    // The translation's origin travels with it: what it was made from, with
+    // the fingerprint of what was shown, so a source that moves since puts it
+    // out of date rather than current.
+    expect(sent._provenance).toEqual({
+      bio: {
+        origin: "translated",
+        sourceLocale: "en",
+        sourceFingerprint: expect.any(String),
+      },
+      jobTitle: { origin: "original" },
+    });
 
     const origins = await originsIn(page, id, "es");
     expect(origins.jobTitle?.origin).toBe("original");
@@ -427,7 +437,8 @@ test.describe("text inside rows", () => {
     const response = await saved;
     expect(response.ok(), await response.text()).toBe(true);
     const sent = response.request().postDataJSON() as Record<string, unknown>;
-    expect(Object.keys(sent).sort()).toEqual(["_rev", "slides"]);
+    // Each row's text saves with where it came from, as a flat field's does.
+    expect(Object.keys(sent).sort()).toEqual(["_provenance", "_rev", "slides"]);
 
     const arabic = await slidesIn(page, id, "ar");
     expect(arabic.map(slide => slide.caption ?? null)).toEqual([
@@ -483,6 +494,24 @@ test.describe("publishing a language", () => {
     return (await read.json()) as Record<string, unknown>;
   }
 
+  /**
+   * A visitor of that language is served nothing: what is not live answers
+   * not found, the same "not found" its readers are told of before an
+   * offline is taken.
+   */
+  async function spanishReadersAreServedNothing(
+    page: Page,
+    id: string
+  ): Promise<void> {
+    const read = await page.request.get(
+      `${AUTHORS}/${id}?locale=es&fallback-locale=none&status=published`
+    );
+    expect(
+      read.status(),
+      "a language that is not live is served as not found"
+    ).toBe(404);
+  }
+
   test("is told first, done to it alone, and says what stayed as it was", async ({
     page,
   }) => {
@@ -503,7 +532,7 @@ test.describe("publishing a language", () => {
     await expect(dialog.getByRole("listitem")).toHaveText([
       "Role / Title: English is shown",
     ]);
-    expect((await servedInSpanish(page, id)).bio ?? null).toBeNull();
+    await spanishReadersAreServedNothing(page, id);
 
     await dialog
       .getByRole("button", { name: "Publish Spanish", exact: true })
@@ -580,7 +609,7 @@ test.describe("publishing a language", () => {
     await expect(
       page.getByRole("menuitem", { name: "Take offline…" })
     ).toHaveCount(0);
-    expect((await servedInSpanish(page, id)).bio ?? null).toBeNull();
+    await spanishReadersAreServedNothing(page, id);
     // The text is kept, and English is still served.
     expect((await storedIn(page, id, "es")).bio).toBe(SPANISH_BIOGRAPHY);
     const english = await page.request.get(

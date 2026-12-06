@@ -18,6 +18,35 @@ import type { SharedStyleUsageKind } from "./shared-style-usage-contract";
  */
 export const VARIABLE_USAGE_ROUTE_PATH = "/variables/usage";
 
+/**
+ * Where the Colours tab's clean-up asks which of some variables the pages the
+ * usage index cannot cover use, on a site whose index stays a floor (a blocks
+ * field the index cannot address, or a page too large to read whole). Each
+ * variable named by its identity with its own `id` parameter; at most
+ * {@link VARIABLE_USAGE_IDS_MAX}.
+ *
+ * @experimental Settles with the Colours tab's clean-up.
+ */
+export const VARIABLE_UNCOUNTED_ROUTE_PATH = "/variables/uncounted";
+
+/**
+ * What the uncounted read answers: the variables asked about that a page the
+ * index does not cover uses, by identity; or `checked` false where those
+ * pages could not all be read in its time, so none can be called unused.
+ *
+ * @experimental Settles with the Colours tab's clean-up.
+ */
+export type VariablesUncountedResponse =
+  | { readonly checked: true; readonly used: readonly string[] }
+  | { readonly checked: false };
+
+/** The uncounted read's path for some variables, by identity. */
+export function variableUncountedPath(ids: readonly string[]): string {
+  const params = new URLSearchParams();
+  for (const id of ids) params.append(VARIABLE_ID_PARAM, id);
+  return `${VARIABLE_UNCOUNTED_ROUTE_PATH}?${params.toString()}`;
+}
+
 /** The query parameter naming one variable, by identity; repeated for several. */
 export const VARIABLE_ID_PARAM = "id";
 

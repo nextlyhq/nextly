@@ -103,12 +103,19 @@ vi.mock("@admin/hooks/useDashboardUser", () => ({
   }),
 }));
 vi.mock("@admin/lib/navigation", () => ({ navigateTo: mocks.navigateTo }));
+// The picker itself has its own tests; here it is the one dialog every
+// "Add documents" on the page opens, seen by whether it is open.
+vi.mock("../LazyAddDocumentsDialog", () => ({
+  LazyAddDocumentsDialog: ({ open }: { open: boolean }) =>
+    open ? <div role="dialog" aria-label="Add documents picker" /> : null,
+}));
 vi.mock("../release-timezone", async importOriginal => ({
   ...(await importOriginal<typeof import("../release-timezone")>()),
   readerZone: () => "America/New_York",
 }));
 
 import { ReleaseDetail } from "../ReleaseDetail";
+import { ReleaseTitleCell } from "../ReleaseListCells";
 
 const NOTHING: ReleaseCapabilities = {
   schedule: false,
@@ -195,10 +202,12 @@ function setUp({
   can = NOTHING,
   readiness = READY,
   members = MEMBERS,
+  hidden = HIDDEN,
   ...overrides
 }: Partial<Release> & {
   readiness?: ReleaseReadiness;
   members?: ReleaseMember[];
+  hidden?: typeof HIDDEN;
 } = {}) {
   mocks.release.mockReturnValue({
     data: release({ can, ...overrides }),
@@ -208,7 +217,7 @@ function setUp({
   mocks.members.mockReturnValue({
     data: {
       items: members,
-      meta: { total: members.length, hasNext: false, hidden: HIDDEN },
+      meta: { total: members.length, hasNext: false, hidden },
     },
     isPending: false,
     isError: false,
@@ -409,8 +418,73 @@ describe("the actions each permission set is offered", () => {
   });
 });
 
+describe("an empty release", () => {
+  /** The empty state: what it says, and what it offers. */
+  function emptyState() {
+    const text = screen.getByText("Nothing has been added yet.");
+    return within(text.closest("[data-empty-documents]") as HTMLElement);
+  }
+
+  it("offers Add documents right there to a reader who may add, opening the picker", async () => {
+    const user = userEvent.setup();
+    setUp({
+      can: { ...NOTHING, addMember: true },
+      members: [],
+      hidden: [],
+      readiness: { ...READY, hidden: [] },
+    });
+    render(<ReleaseDetail id="r1" />);
+
+    const empty = emptyState();
+    expect(empty.queryByText(/Open a document/)).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await user.click(empty.getByRole("button", { name: "Add documents" }));
+    expect(
+      screen.getByRole("dialog", { name: "Add documents picker" })
+    ).toBeInTheDocument();
+    // The empty state goes once documents arrive, so focus is handed to the
+    // heading's Add documents, which stays, for the picker to return to.
+    const heading = screen
+      .getAllByRole("button", { name: "Add documents" })
+      .find(button => !button.closest("[data-empty-documents]"));
+    expect(document.activeElement).toBe(heading);
+  });
+
+  it("says only that nothing has been added to a reader who may not add", () => {
+    setUp({ members: [], hidden: [], readiness: { ...READY, hidden: [] } });
+    render(<ReleaseDetail id="r1" />);
+
+    const empty = emptyState();
+    expect(empty.queryByRole("button")).toBeNull();
+    expect(empty.queryByText(/Open a document/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add documents" })).toBeNull();
+  });
+});
+
 describe("a single-document release", () => {
   const single = [member("m1", "posts", "e1")];
+
+  it("is marked on its page with the mark the list draws", () => {
+    setUp({ kind: "single", members: single, can: NOTHING });
+    render(<ReleaseDetail id="r1" />);
+    const header = within(screen.getByRole("banner"));
+    // The words sit in their own span inside the mark, so it can end them
+    // in an ellipsis where it is narrow; the mark is that span's parent.
+    const words = header.getByText("Single document");
+    const mark = words.parentElement;
+    expect(words.className).toContain("truncate");
+    // The list's mark: the same words after the same icon, which no one
+    // hears.
+    const { container } = render(
+      <ReleaseTitleCell release={{ ...release(), kind: "single" }} />
+    );
+    const listMark = within(container).getByText("Single document")
+      .parentElement as HTMLElement;
+    expect(mark?.textContent).toBe(listMark.textContent);
+    expect(mark?.querySelector("svg")?.outerHTML).toBe(
+      listMark.querySelector("svg")?.outerHTML
+    );
+  });
 
   it("says that taking its document out cancels it", async () => {
     const user = userEvent.setup();
@@ -547,11 +621,52 @@ describe("where a release stands", () => {
     );
   });
 
+  it("says in its readiness panel why an overdue release needs attention", () => {
+    mocks.overdue.mockReturnValue({ data: ["r1"], isError: false });
+    setUp(past);
+    render(<ReleaseDetail id="r1" />);
+    const panel = within(screen.getByRole("status", { name: "" }));
+    expect(
+      panel.getByText("This release missed its time and hasn't gone live.")
+    ).toBeTruthy();
+    expect(panel.getByText("Publish it now, or reschedule it.")).toBeTruthy();
+  });
+
+  it("says an overdue release with no documents missed its time too", () => {
+    mocks.overdue.mockReturnValue({ data: ["r1"], isError: false });
+    // Nothing in it at all, hidden or not.
+    setUp({ ...past, members: [], hidden: [] });
+    render(<ReleaseDetail id="r1" />);
+    expect(
+      screen.getByText("This release missed its time and hasn't gone live.")
+    ).toBeTruthy();
+    // Nothing to count, so no bar of how many are ready.
+    expect(screen.queryByRole("progressbar")).toBeNull();
+  });
+
+  it("gives an overdue release no guidance until its documents are read", () => {
+    mocks.overdue.mockReturnValue({ data: ["r1"], isError: false });
+    // The checks found a document to fix, which the documents not yet read
+    // cannot count: "Publish it now" would be wrong guidance.
+    for (const read of [
+      { data: undefined, isPending: true, isError: false },
+      { data: undefined, isPending: false, isError: true },
+    ]) {
+      setUp({ ...past, readiness: ONE_HARD });
+      mocks.members.mockReturnValue(read);
+      const { unmount } = render(<ReleaseDetail id="r1" />);
+      expect(screen.queryByText(/Publish it now/)).toBeNull();
+      expect(screen.queryByText(/missed its time/)).toBeNull();
+      unmount();
+    }
+  });
+
   it("says Scheduled when the read does not hold it", () => {
     mocks.overdue.mockReturnValue({ data: ["someone-else"], isError: false });
     setUp(past);
     render(<ReleaseDetail id="r1" />);
     expect(screen.getByText("Scheduled")).toBeTruthy();
+    expect(screen.queryByText(/missed its time/)).toBeNull();
   });
 
   it("claims no state while overdue is unknown, loading or failed", () => {

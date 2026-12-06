@@ -2,13 +2,14 @@
 
 /**
  * What a translation page reads: the collection or Single's fields, the
- * document as one language holds it, and every language's stored value of its
- * translatable fields.
+ * document as one language holds it, every language's stored value of its
+ * translatable fields, and the server's list of its texts.
  *
- * Two reads of one document, because they answer different questions. The
+ * Three reads of one document, because they answer different questions. The
  * language being written is read with its held draft, which is what a save of
- * it builds on. The sources are read without one: a draft of the Spanish is not
- * the Spanish a translator works from.
+ * it builds on. The other languages are read without one: a draft of the
+ * Spanish is not the Spanish a translator works from. The list says of each
+ * text what it may be translated from and whether the reader may change it.
  *
  * An entry and a Single are addressed differently and answer the same, so what
  * differs between them ends here.
@@ -17,8 +18,8 @@
  */
 
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
-import type { FieldConfig } from "nextly/config";
 import { useMemo } from "react";
+import type { FieldConfig } from "nextly/config";
 
 import type { LocaleTranslationMeta } from "@admin/components/features/entries/translation-meta";
 import {
@@ -36,10 +37,10 @@ import { readsHeldDraft } from "@admin/lib/held-draft";
 import type { TranslatedDocument } from "@admin/lib/navigation/translation-address";
 import { entryApi, entryKeys } from "@admin/services/entryApi";
 import { singleApi } from "@admin/services/singleApi";
+import type { TranslationUnit } from "@admin/services/translationUnits";
 import { getCollectionFields } from "@admin/types/collection";
-import type { RemovedFromCodeMark } from "@admin/types/removed-from-code";
-
 import { fieldsWrittenPerLanguage } from "./translation-fields";
+import type { RemovedFromCodeMark } from "@admin/types/removed-from-code";
 
 /** A document as a read answers it. */
 export type DocumentRow = Record<string, unknown>;
@@ -74,12 +75,14 @@ export interface TranslationDocument {
   target: DocumentRow | undefined;
   /** The document as it is served, with every language's values. */
   live: DocumentRow | undefined;
+  /** The texts the server lists of the language being written. */
+  units: readonly TranslationUnit[] | undefined;
   /** Each language's standing, where the reader may read it. */
   translations: Record<string, LocaleTranslationMeta> | undefined;
   isLoading: boolean;
   error: Error | null;
   /**
-   * Read both again, for the document as it now is: the language being
+   * Read it all again, for the document as it now is: the language being
    * written, or undefined where it couldn't be read.
    */
   reload: () => Promise<DocumentRow | undefined>;
@@ -88,23 +91,11 @@ export interface TranslationDocument {
 /** One list for a collection or Single with no fields, as its own is one. */
 const NO_FIELDS: FieldConfig[] = [];
 
-/**
- * A schema read's fields, the same list for as long as it is the same read. The
- * admin declares the read more loosely than the config it is of.
- */
-export function fieldsOf(
-  declared: readonly object[] | undefined
-): FieldConfig[] {
+/** A declaration's fields, the same list for as long as it is the same read. */
+function fieldsOf(declared: readonly object[] | undefined): FieldConfig[] {
   return declared === undefined || declared.length === 0
     ? NO_FIELDS
     : (declared as unknown as FieldConfig[]);
-}
-
-/** The schema hook's answer for either kind, and whether it is still coming. */
-interface SchemaAnswer {
-  schema: TranslationSchema | undefined;
-  isLoading: boolean;
-  error: Error | null;
 }
 
 /** What the schema says of history, read as the editor reads it. */
@@ -134,6 +125,13 @@ export function useFieldsWrittenPerLanguage<T>(
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [read]
   );
+}
+
+/** The schema hook's answer for either kind, and whether it is still coming. */
+interface SchemaAnswer {
+  schema: TranslationSchema | undefined;
+  isLoading: boolean;
+  error: Error | null;
 }
 
 type CollectionRead = NonNullable<
@@ -222,10 +220,10 @@ async function readDocument(
   return entryApi.findByID(document.slug, document.id, { ...options, draft });
 }
 
-/** Under the document's own key, so a save of it anywhere reads both again. */
+/** Under the document's own key, so a save of it anywhere reads it all again. */
 function readKey(
   document: TranslatedDocument,
-  read: DocumentRead
+  read: DocumentRead | { units: string }
 ): readonly unknown[] {
   const key =
     document.kind === "single"
@@ -245,6 +243,33 @@ function useDocumentRead(
     enabled,
     staleTime: 60_000,
   });
+}
+
+/** The texts the server lists of the document in `locale`. */
+function useUnitsRead(
+  document: TranslatedDocument,
+  locale: string,
+  enabled: boolean
+): UseQueryResult<readonly TranslationUnit[], Error> {
+  return useQuery<readonly TranslationUnit[], Error>({
+    queryKey: readKey(document, { units: locale }),
+    queryFn: () =>
+      document.kind === "single"
+        ? singleApi.translationUnits(document.slug, locale)
+        : entryApi.translationUnits(document.slug, document.id, locale),
+    enabled,
+    staleTime: 60_000,
+  });
+}
+
+/** What keeps the page from being drawn: a failed re-read leaves it what it has. */
+function firstFailure(
+  reads: readonly UseQueryResult<unknown, Error>[]
+): Error | null {
+  const failed = reads.find(
+    read => read.data === undefined && read.error !== null
+  );
+  return failed?.error ?? null;
 }
 
 function translationsOf(
@@ -283,24 +308,30 @@ export function useTranslationDocument(
     { locale: target, everyLanguage: true },
     enabled
   );
+  const units = useUnitsRead(document, target, enabled);
+  const reads = [written, live, units];
   return {
     schema,
     target: written.data,
     live: live.data,
+    units: units.data,
     translations: translationsOf(written.data),
     isLoading:
       schemaAnswer.isLoading ||
-      (enabled && (written.isLoading || live.isLoading)) ||
+      (enabled && reads.some(read => read.isLoading)) ||
       (schema?.localized === true && !permissionsKnown),
-    // A failed re-read keeps the page on what it has.
-    error:
-      schemaAnswer.error ??
-      (written.data === undefined ? written.error : null) ??
-      (live.data === undefined ? live.error : null),
+    error: schemaAnswer.error ?? firstFailure(reads),
     reload: async () => {
-      const [read] = await Promise.all([written.refetch(), live.refetch()]);
-      // A failed read keeps the last one's data beside it.
-      return read.isError ? undefined : read.data;
+      const results = await Promise.all([
+        written.refetch(),
+        live.refetch(),
+        units.refetch(),
+      ]);
+      // A failed read keeps the last one's data beside it, and one of the
+      // three failing is the read not having happened: the page says so
+      // rather than reporting a success over what stayed cached.
+      const [read] = results;
+      return results.some(result => result.isError) ? undefined : read.data;
     },
   };
 }

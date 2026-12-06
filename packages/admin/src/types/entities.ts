@@ -185,12 +185,22 @@ export interface ApiCollection extends RemovedFromCodeMark {
 
   /** Admin UI configuration */
   admin?: {
+    /**
+     * The Content menu group the collection is listed under, as shown. The
+     * server answers it resolved: the collection's own `group`, or its
+     * deprecated `sidebarGroup` named through the site's custom groups.
+     */
     group?: string;
     icon?: string;
     hidden?: boolean;
     /** Sort order within sidebar group (lower = higher position, default: 100) */
     order?: number;
-    /** Custom sidebar group slug. When set, item moves from its default section to this custom group */
+    /**
+     * A custom group's slug, as stored. Not read for the Content menu group,
+     * which `group` answers resolved; still read where it names a section.
+     *
+     * @deprecated Read `group`.
+     */
     sidebarGroup?: string;
     defaultColumns?: string[];
     useAsTitle?: string;
@@ -259,7 +269,11 @@ export type SingleMigrationStatus =
  * Admin options for displaying the Single in the Admin UI.
  */
 export interface SingleAdminOptions {
-  /** Group name for organizing Singles in the sidebar */
+  /**
+   * The Content menu group the Single is listed under, as shown. The server
+   * answers it resolved: the Single's own `group`, or its deprecated
+   * `sidebarGroup` named through the site's custom groups.
+   */
   group?: string;
   /** Icon identifier for the Single */
   icon?: string;
@@ -267,7 +281,12 @@ export interface SingleAdminOptions {
   hidden?: boolean;
   /** Sort order within sidebar group (lower = higher position, default: 100) */
   order?: number;
-  /** Custom sidebar group slug. When set, item moves from its default section to this custom group */
+  /**
+   * A custom group's slug, as stored. Not read for the Content menu group,
+   * which `group` answers resolved.
+   *
+   * @deprecated Read `group`.
+   */
   sidebarGroup?: string;
   /** Description text displayed below the Single title */
   description?: string;
@@ -307,6 +326,22 @@ export interface CustomSidebarGroup {
   name: string;
   /** Optional Lucide icon name */
   icon?: string;
+}
+
+/**
+ * Whether a Single's preview link must name a language, from its schema read.
+ *
+ * @experimental
+ */
+export interface SinglePreviewLinkLanguage {
+  /** Whether a link must name a language: the server refuses one naming none. */
+  readonly required: boolean;
+  /**
+   * The language a link names where the editor names none: the site's
+   * default, as the server knows it. `null` where none is required, or the
+   * server has none to name.
+   */
+  readonly defaultLocale: string | null;
 }
 
 /**
@@ -350,6 +385,15 @@ export interface ApiSingle extends RemovedFromCodeMark {
    * shows the per-language switcher. Backed by `dynamic_singles.localized`.
    */
   localized?: boolean;
+
+  /**
+   * Whether a preview link of this Single names a language, and which one
+   * where the editor names none, as the server's mint decides it. Absent from
+   * an older server, where the `localized` flag decides as it did.
+   *
+   * @experimental
+   */
+  previewLinkLanguage?: SinglePreviewLinkLanguage;
 
   /**
    * Whether a status-less save on this Single is HELD as a pending change

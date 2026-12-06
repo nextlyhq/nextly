@@ -87,9 +87,17 @@ export function vercelBlobStorage(
   // Handle disabled plugin
   // When disabled, return a plugin with no collections and null adapter
   // MediaStorage.registerPlugin() checks for null adapter and skips registration
+  // A private store's plugin has its own name, so it reads apart from the
+  // public one in logs and messages.
+  const isPrivate = config.access === "private";
+  const name = isPrivate
+    ? "vercel-blob-storage-private"
+    : "vercel-blob-storage";
+  const collections = config.collections ?? {};
+
   if (config.enabled === false) {
     return {
-      name: "vercel-blob-storage",
+      name,
       type: "vercel-blob",
       collections: {},
       adapter: null as unknown as StoragePlugin["adapter"],
@@ -102,10 +110,16 @@ export function vercelBlobStorage(
 
   // Build and return the plugin
   const plugin: StoragePlugin = {
-    name: "vercel-blob-storage",
+    name,
     type: "vercel-blob",
-    collections: config.collections,
+    collections,
     adapter,
+    // A private store holds only private files, so by default it is their
+    // home: a plugin's private collection, which the site never lists, goes
+    // there rather than to the local disk, which does not last on Vercel.
+    ...((config.defaultForPrivateFiles ?? isPrivate)
+      ? { defaultForPrivateFiles: true }
+      : {}),
 
     /**
      * Generate upload URL for client-side uploads.
@@ -147,6 +161,15 @@ export function vercelBlobStorage(
      * @returns The same URL (Vercel Blob URLs are public)
      */
     getSignedDownloadUrl(path: string): Promise<string> {
+      // A private store's blob URL opens nothing without a credential, and a
+      // private file's link comes only from core's checked download.
+      if (isPrivate) {
+        return Promise.reject(
+          new Error(
+            "@nextly/storage-vercel-blob: a private Blob store has no public download URLs."
+          )
+        );
+      }
       // Vercel Blob URLs are public by default
       // No signed URL support - just return the public URL
       return Promise.resolve(path);

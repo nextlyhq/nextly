@@ -12,6 +12,7 @@ import { includingHidden, test } from "./support/test";
 import { STORAGE_STATE } from "../global-setup";
 
 import { gotoAdmin, tableRow } from "./support/admin";
+import { mainMenuRow } from "./support/document-bar";
 import { signInAsLimitedUser, type LimitedUser } from "./support/limited-user";
 import { createEntry } from "./support/runtime-collection";
 
@@ -117,9 +118,11 @@ for (const [width, height, screenName] of [
 
 test("offers the preview of a page it may change", async () => {
   await gotoAdmin(page, `/collections/block-pages/${blockPageId}`);
-  await expect(
-    page.getByRole("button", { name: /preview options$/i })
-  ).toBeVisible();
+  // The preview is offered among the main button's rows, by whichever name
+  // the collection and the editor's width give it.
+  const preview = await mainMenuRow(page, /preview/i);
+  await expect(preview.first()).toBeVisible();
+  await page.keyboard.press("Escape");
 });
 
 test("offers Delete in a row's actions", async () => {

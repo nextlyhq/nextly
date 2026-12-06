@@ -244,7 +244,7 @@ describe("renaming a field", () => {
     const { at } = context(start);
     expect(renameField(at, "title", "  ")).toEqual({
       applied: false,
-      reason: "Give the field a name.",
+      reason: "Give the property a name.",
     });
   });
 });
@@ -324,7 +324,7 @@ describe("removing a field", () => {
         { count: 3, complete: false }
       ).placements
     ).toMatch(
-      /^When you publish this component, every use of it that set this field loses its value\. .*placed directly in at least 3 documents\.$/
+      /^When you publish this component, every use of it that set this property loses its value\. .*placed directly in at least 3 documents\.$/
     );
     expect(
       removalSentences(planned, { kind: "field" }, { count: 1, complete: true })

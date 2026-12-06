@@ -334,7 +334,7 @@ describe("the panel's filter chips", () => {
   async function addFilter(field: string, value: string) {
     await userEvent.click(screen.getByRole("button", { name: "+ Add filter" }));
     await userEvent.click(
-      screen.getByRole("combobox", { name: "Condition field" })
+      screen.getByRole("combobox", { name: /^Condition field/ })
     );
     await userEvent.click(screen.getByRole("option", { name: field }));
     await userEvent.type(
@@ -360,7 +360,7 @@ describe("the panel's filter chips", () => {
     const { onDone } = panel({ collection: "posts" });
     await userEvent.click(screen.getByRole("button", { name: "+ Add filter" }));
     await userEvent.click(
-      screen.getByRole("combobox", { name: "Condition field" })
+      screen.getByRole("combobox", { name: /^Condition field/ })
     );
     await userEvent.click(screen.getByRole("option", { name: "Title" }));
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -391,7 +391,7 @@ describe("the panel's filter chips", () => {
     await userEvent.click(add());
     // Focus goes to the new row, where it is built, and a second row cannot be begun.
     expect(
-      screen.getByRole("combobox", { name: "Condition field" })
+      screen.getByRole("combobox", { name: /^Condition field/ })
     ).toHaveFocus();
     expect(add()).toBeDisabled();
     // Opening a finished chip meanwhile leaves the unfinished row the one shown.
@@ -401,11 +401,11 @@ describe("the panel's filter chips", () => {
       screen.getByRole("button", { name: "Title is Hello" })
     );
     expect(
-      screen.getByRole("combobox", { name: "Condition field" })
+      screen.getByRole("combobox", { name: /^Condition field/ })
     ).toHaveTextContent(/Choose a field/);
     // Finished, the row is a chip, Add is back, and Done keeps both.
     await userEvent.click(
-      screen.getByRole("combobox", { name: "Condition field" })
+      screen.getByRole("combobox", { name: /^Condition field/ })
     );
     await userEvent.click(screen.getByRole("option", { name: "Title" }));
     await userEvent.type(
@@ -422,7 +422,7 @@ describe("the panel's filter chips", () => {
     /** Finishes the row already open: its field, then its value. */
     async function addFilterAfter(field: string, value: string) {
       await userEvent.click(
-        screen.getByRole("combobox", { name: "Condition field" })
+        screen.getByRole("combobox", { name: /^Condition field/ })
       );
       await userEvent.click(screen.getByRole("option", { name: field }));
       await userEvent.type(
@@ -489,7 +489,7 @@ describe("the panel's filter chips", () => {
     panel({ collection: "pages" });
     await userEvent.click(screen.getByRole("button", { name: "+ Add filter" }));
     await userEvent.click(
-      screen.getByRole("combobox", { name: "Condition field" })
+      screen.getByRole("combobox", { name: /^Condition field/ })
     );
     expect(
       screen.getAllByRole("option").map(option => option.textContent)
@@ -562,7 +562,7 @@ describe("leaving with changes still in the panel", () => {
     // A chip begun and not finished: Done refuses it, so the prompt's Save must too.
     await userEvent.click(screen.getByRole("button", { name: "+ Add filter" }));
     await userEvent.click(
-      screen.getByRole("combobox", { name: "Condition field" })
+      screen.getByRole("combobox", { name: /^Condition field/ })
     );
     await userEvent.click(screen.getByRole("option", { name: "Title" }));
     await userEvent.type(screen.getByLabelText("Title"), "Mine");

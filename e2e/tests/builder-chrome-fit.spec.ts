@@ -17,6 +17,11 @@
  *   keeps Preview's name; nothing else shortens or overlaps. A Preview that
  *   drops its word at a fixed width drops it while the short title is still
  *   whole.
+ * - At 1280, 1366 and 1440 with the bar at its fullest (a published page, an
+ *   unsaved change, and the last visit's changes on offer beside Save), and
+ *   at 1280 with Retry save and twelve checks besides, no two controls overlap, each is what a pointer at its centre lands on, and
+ *   Undo and Redo act on a real click. A bar whose start column cannot shrink
+ *   enough spills Undo and Redo under the screen sizes beside it.
  * - At 1280×800 on an empty page, the canvas is at least 480px wide and the
  *   start area is wholly inside it; the picker opened from "＋ Add a block"
  *   is wholly inside it too; and the line naming where a highlighted block
@@ -31,13 +36,17 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 
 import {
+  created,
   createPage,
   longTitle,
   openBuilder,
   openWithMeter,
+  PAGES,
   readingLists,
+  stamp,
   topBar,
 } from "./support/builder-chrome";
+import { canvasFrame } from "./support/canvas-frame";
 import { ownSeat, test } from "./support/test";
 
 const HEADING = "00000000-0000-4000-8000-0000001980a1";
@@ -208,10 +217,12 @@ test.describe("the top bar on a laptop", () => {
     const { count, limit } = await openWithMeter(page, id, { width: 1440 });
     // The meter, the side panels and the bar's ends are all there before
     // anything is measured, so a missing one cannot pass as fitting.
-    await expect(meter(page)).toContainText(`Page data: ${count} of ${limit}`);
+    await expect(meter(page)).toContainText(
+      `Content this page loads: ${count} of ${limit}`
+    );
     await openLeftPanel(page);
     await expect(
-      page.getByRole("complementary", { name: "Inspector" })
+      page.getByRole("complementary", { name: "Right panel" })
     ).toBeVisible();
     const save = topBar(page).locator('[data-action="save"]');
     const publish = topBar(page).locator('[data-action="publish"]');
@@ -242,7 +253,39 @@ test.describe("the top bar on a laptop", () => {
       const active = topBar(page).locator("[data-nx-active-width]");
       await expect(active).toHaveText(/^\d+px$/);
       await expect(meter(page)).toBeVisible();
+      // Its name keeps the whole words however much of them the bar draws.
+      await expect(meter(page)).toHaveAttribute(
+        "aria-label",
+        new RegExp(`^Content this page loads: ${count} of ${limit}, `)
+      );
     }
+  });
+
+  test("draws the meter's whole words where there is room, and only the count where the bar is crowded", async ({
+    page,
+  }) => {
+    const { id } = await createPage(page.request, {
+      title: "Spring sale",
+      nodes: CONTENT,
+    });
+    const { count, limit } = await openWithMeter(page, id, { width: 1600 });
+    const prefix = meter(page).locator("[data-topbar-word]").first();
+    const drawnWidth = () =>
+      prefix.evaluate(element => element.getBoundingClientRect().width);
+    // Wide: "Content this page loads: 5 of 6" is drawn whole.
+    await expect(prefix).toHaveText("Content this page loads: ");
+    expect(await drawnWidth()).toBeGreaterThan(50);
+    // At the editor's narrowest, with the left panel open, the bar is
+    // crowded: the prefix steps aside, the count stays, nothing overlaps.
+    await openLeftPanel(page);
+    await windowWidth(page, 1280);
+    await expect.poll(drawnWidth).toBeLessThanOrEqual(1);
+    await expect(meter(page)).toHaveAttribute(
+      "aria-label",
+      new RegExp(`^Content this page loads: ${count} of ${limit}, `)
+    );
+    const measured = await measureBar(topBar(page));
+    expect(overlaps(measured), "overlapping at 1280").toEqual([]);
   });
 
   test("shortens the title first, then Preview's word, and nothing else", async ({
@@ -304,7 +347,159 @@ test.describe("the top bar on a laptop", () => {
     // Both steps happened on at least one title, so the order was seen.
     expect(ordered, seen.join("\n")).toBeGreaterThan(0);
   });
+
+  test("keeps undo, redo and every other control reachable at 1280 with an unsaved change, earlier changes on offer, Retry save and 12 checks", async ({
+    page,
+  }) => {
+    // The bar at its fullest: a published page (its pill and "Publish
+    // changes" at their widest), an unsaved change, the last visit's changes
+    // still on offer beside Save, then a refused save ("Retry save") and
+    // twelve pictures with no alt text ("12 checks").
+    const t = stamp();
+    const id = await created(page.request, PAGES, {
+      title: `Spring sale ${t}`,
+      slug: `chrome-crowded-${t}`,
+      status: "published",
+      noHeaderFooter: true,
+      content: {
+        formatVersion: 1,
+        kind: "page",
+        nodes: [...CONTENT, ...PICTURES],
+      },
+    });
+    await openBuilder(page, id, { width: 1440 });
+    await openLeftPanel(page);
+
+    // One change, stored as the author's recovery point; the page opened
+    // again offers it, and that offer is put aside.
+    const recorded = page.waitForRequest(
+      request =>
+        request.method() === "PUT" &&
+        new URL(request.url()).pathname.endsWith("/autosave")
+    );
+    await canvasBlock(page, TEXT).click();
+    await page.keyboard.press("Delete");
+    await expect(canvasBlock(page, TEXT)).toHaveCount(0);
+    await recorded;
+    await page.reload();
+    await expect(canvasBlock(page, TEXT)).toBeVisible({ timeout: 90_000 });
+    const offer = page.getByRole("dialog");
+    await expect(
+      offer.getByText("Changes from your last visit aren't saved yet.")
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(offer).toHaveCount(0);
+
+    // A second change: unsaved work, with the earlier changes beside Save.
+    await canvasBlock(page, HEADING).click();
+    await page.keyboard.press("Delete");
+    await expect(canvasBlock(page, HEADING)).toHaveCount(0);
+    await expect(
+      topBar(page).getByRole("button", { name: /^Earlier changes/ })
+    ).toBeVisible();
+    const undo = topBar(page).getByRole("button", {
+      name: "Undo",
+      exact: true,
+    });
+    const redo = topBar(page).getByRole("button", {
+      name: "Redo",
+      exact: true,
+    });
+    await expect(undo).toBeEnabled();
+
+    for (const width of [1440, 1366, 1280]) {
+      await windowWidth(page, width);
+      await expectEveryControlReachable(page, `${width}`);
+    }
+
+    // Fuller still at 1280: Save refused, so it reads Retry save, beside
+    // twelve checks. The bar sets the checks' word aside, keeping the count.
+    const write = new RegExp(`/collections/pages/entries/${id}(\\?|$)`);
+    await page.route(write, async route => {
+      try {
+        if (["PATCH", "PUT"].includes(route.request().method())) {
+          await route.abort("internetdisconnected");
+        } else {
+          await route.continue();
+        }
+      } catch {
+        // The page moved on; nothing is left to answer.
+      }
+    });
+    const save = topBar(page).locator('[data-action="save"]');
+    await save.click();
+    await expect(save).toHaveText("Retry save");
+    await expect(
+      topBar(page).getByRole("button", { name: /^(1[2-9]|[2-9]\d) checks$/ })
+    ).toBeVisible();
+    await expect(
+      topBar(page).getByRole("button", { name: /^Earlier changes/ })
+    ).toBeVisible();
+    await expectEveryControlReachable(page, "1280, Retry save and 12 checks");
+
+    // At 1280, Undo and Redo take real clicks and act on the page.
+    await undo.click();
+    await expect(canvasBlock(page, HEADING)).toBeVisible();
+    await expect(redo).toBeEnabled();
+    await redo.click();
+    await expect(canvasBlock(page, HEADING)).toHaveCount(0);
+    await page.unroute(write);
+    // The page's status keeps its name for a screen reader, drawn or not.
+    await expect(topBar(page).locator("[data-status]")).toContainText(
+      "Page status: Published"
+    );
+  });
 });
+
+/** Twelve pictures with no alt text: twelve page checks. */
+const PICTURES = Array.from({ length: 12 }, (_, index) => ({
+  id: `00000000-0000-4000-8000-0000001981${String(index).padStart(2, "0")}`,
+  type: "core/image",
+  version: 1,
+  props: { src: `https://images.example/picture-${index}.png` },
+}));
+
+/**
+ * Every top-bar control on one row inside the bar, overlapping no other,
+ * and what a pointer at its centre lands on: the trial click runs the hit
+ * test a real click does, pressing nothing.
+ */
+async function expectEveryControlReachable(
+  page: Page,
+  where: string
+): Promise<void> {
+  const measured = await measureBar(topBar(page));
+  expect(measured.controls.length, `controls at ${where}`).toBeGreaterThan(10);
+  expect(outside(measured), `off the row at ${where}`).toEqual([]);
+  expect(overlaps(measured), `overlapping at ${where}`).toEqual([]);
+  const controls = topBar(page).locator(
+    "button, [role=button], input, a[href]"
+  );
+  const unreachable: string[] = [];
+  for (let index = 0; index < (await controls.count()); index += 1) {
+    const control = controls.nth(index);
+    const box = await control.boundingBox();
+    if (box === null || box.width === 0 || box.height === 0) continue;
+    if (await control.isDisabled()) continue;
+    const reached = await control.click({ trial: true, timeout: 2_000 }).then(
+      () => true,
+      () => false
+    );
+    if (!reached) {
+      unreachable.push(
+        (await control.getAttribute("aria-label")) ??
+          (await control.textContent()) ??
+          `control ${index}`
+      );
+    }
+  }
+  expect(unreachable, `not reachable by pointer at ${where}`).toEqual([]);
+}
+
+/** A block on the canvas, by its id. */
+function canvasBlock(page: Page, id: string): Locator {
+  return canvasFrame(page).locator(`.nx-canvas [data-nx-node="${id}"]`).first();
+}
 
 /** Open the left panel on Add, as an author working on the page has it. */
 async function openLeftPanel(page: Page): Promise<void> {
@@ -354,7 +549,7 @@ test.describe("the canvas at 1280×800", () => {
     const { id } = await createPage(page.request, { title: longTitle() });
     await openBuilder(page, id, { width: 1280, height: 800 });
     await expect(
-      page.getByRole("complementary", { name: "Inspector" })
+      page.getByRole("complementary", { name: "Right panel" })
     ).toBeVisible();
     const start = page.locator(".nx-page-start");
     await expect(start).toBeVisible({ timeout: 60_000 });

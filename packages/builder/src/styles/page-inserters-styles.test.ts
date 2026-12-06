@@ -133,6 +133,26 @@ describe("the start area of an empty page", () => {
     );
   });
 
+  it("lets a starter tile be pressed anywhere, its button covering the picture beside it", () => {
+    // The picture is beside the button, not in it, so the button is laid
+    // over the whole tile and the picture takes no pointer.
+    expect(ruleExactly(".nx-page-start__tile")).toMatch(/position: relative;/);
+    const cover = ruleExactly(".nx-page-start__tile-button::after");
+    expect(cover).toMatch(/position: absolute;/);
+    expect(cover).toMatch(/inset: 0;/);
+    expect(ruleExactly(".nx-page-start__tile-button")).toMatch(
+      /pointer-events: auto;/
+    );
+    expect(
+      ruleExactly(".nx-page-start__tile-picture,\n.nx-page-start__tile-thumb")
+    ).toMatch(/pointer-events: none;/);
+    // The tile, not the title inside it, draws the button's focus ring.
+    const ring = rulesNaming(
+      ".nx-page-start__tile:has(.nx-page-start__tile-button:focus-visible)"
+    ).join("");
+    expect(ring).toMatch(/outline: 2px solid var\(--nx-ring\)/);
+  });
+
   it("has no gradient, shadow or image of its own", () => {
     for (const body of rulesNaming("nx-page-start")) {
       expect(body).not.toMatch(/gradient|box-shadow|url\(/);

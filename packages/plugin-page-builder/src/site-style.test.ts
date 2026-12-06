@@ -1,4 +1,5 @@
 import {
+  BUILT_IN_BREAKPOINTS,
   DEFAULT_FLUID_RANGE,
   fluidValue,
   type BreakpointSet,
@@ -209,8 +210,24 @@ describe("resolveSiteStyle", () => {
 });
 
 describe("siteBreakpoints", () => {
-  it("answers the empty set with no style, so unwired callers stay permissive", () => {
-    expect(siteBreakpoints()).toEqual({ viewport: [], container: [] });
+  it("answers the built-in screen sizes for a site that states none", () => {
+    // The one shared set, by identity, so the canvas and the published page
+    // compile under the same object rather than two spellings of it.
+    expect(siteBreakpoints()).toBe(BUILT_IN_BREAKPOINTS);
+    expect(siteBreakpoints({})).toBe(BUILT_IN_BREAKPOINTS);
+  });
+
+  it("answers the built-in sizes where the record stores an empty set and the code states none", () => {
+    // A stored empty set is "not configured", so nothing is stated.
+    const merged = resolveSiteStyle(undefined, {
+      breakpoints: { viewport: [], container: [] },
+    });
+    expect(siteBreakpoints(merged)).toBe(BUILT_IN_BREAKPOINTS);
+  });
+
+  it("keeps a set the site's code states as its own, even an empty one", () => {
+    const none = { viewport: [], container: [] };
+    expect(siteBreakpoints(resolveSiteStyle({ breakpoints: none }))).toBe(none);
   });
 
   it("answers the merged style's set when one is defined", () => {
@@ -221,10 +238,10 @@ describe("siteBreakpoints", () => {
 describe("siteSheet", () => {
   it("omits undefined sections rather than defaulting them", () => {
     // An invented section would preview a design no published page has; the
-    // sheet compiler treats an absent key as "the site defines none".
-    expect(siteSheet()).toStrictEqual({
-      breakpoints: { viewport: [], container: [] },
-    });
+    // sheet compiler treats an absent key as "the site defines none". The
+    // breakpoints are the one exception: a site stating none draws at the
+    // built-in screen sizes, on the canvas as on its published pages.
+    expect(siteSheet()).toStrictEqual({ breakpoints: BUILT_IN_BREAKPOINTS });
   });
 
   it("carries every defined section through to the sheet input", () => {

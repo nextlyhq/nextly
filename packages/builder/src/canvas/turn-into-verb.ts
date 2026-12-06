@@ -38,9 +38,9 @@ import {
   lockedBlockWording,
   lockRefusalWording,
   type LockRefusalFacts,
-} from "../lock-refusal";
-import { lockBlockingDelete } from "../locking";
-import { refusalAnnouncement } from "../move-refusal";
+} from "../store/lock-refusal";
+import { lockBlockingDelete } from "../store/locking";
+import { refusalAnnouncement } from "../store/move-refusal";
 import { blockLabel } from "../panels/add/inserter-catalog";
 
 import { placementWording } from "./drag-refusal";
@@ -64,7 +64,7 @@ export function isTurnIntoAction(id: string): id is TurnIntoActionId {
 const TURN_INTO_WORDS = {
   menu: "Turn into",
   /** Said when a binding cannot move to the new block. */
-  unbound: "Its bound field is removed",
+  unbound: "Its connected field is removed",
   /** Said when part of a block style gives way to a shared style. */
   lookTrimmed: "Part of its block style gives way to its other styles",
   /** Said when the block takes the new type's default block style. */

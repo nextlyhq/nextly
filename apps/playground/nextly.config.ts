@@ -24,6 +24,7 @@
  */
 
 import { formBuilder } from "@nextlyhq/plugin-form-builder";
+import { mcpPlugin } from "@nextlyhq/plugin-mcp";
 import { blocks, pageBuilder } from "@nextlyhq/plugin-page-builder";
 import { seoPlugin } from "@nextlyhq/plugin-seo";
 import {
@@ -42,6 +43,7 @@ import { Authors } from "./src/collections/authors";
 import { BlockPages } from "./src/collections/block-pages";
 import { BoundEntries } from "./src/collections/bound-entries";
 import { BuilderFirstPages } from "./src/collections/builder-first-pages";
+import { FoldedBlocksPages } from "./src/collections/folded-blocks-pages";
 import { EntryArticles } from "./src/collections/entry-articles";
 import { ContributionStories } from "./src/collections/contribution-stories";
 import { ListStories } from "./src/collections/list-stories";
@@ -395,6 +397,12 @@ export default definePlaygroundConfig({
     ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1"
       ? [BuilderFirstPages]
       : []),
+    // A collection whose blocks fields are all folded out of sight, for the
+    // browser test of the publish question asked about fields not drawn;
+    // registered for the e2e run only, by the same switch.
+    ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1"
+      ? [FoldedBlocksPages]
+      : []),
     // A collection embedding field groups that hold a relationship and an
     // upload, for the browser test of a related item the editor cannot read
     // inside one; registered for the e2e run only, by the same switch.
@@ -482,18 +490,23 @@ export default definePlaygroundConfig({
     // `pagePreviewPath` states where those pages are served, which is what lets
     // an editor mint a shareable preview link for one. It has no default and
     // cannot have one: the plugin can neither install this app's preview route
-    // nor discover that `(frontend)/[...slug]` is mounted at the site root, so
+    // nor discover that `(frontend)/[[...slug]]` is mounted at the site root, so
     // passing it is the only signal available that a minted link will land.
     // Without it every page-builder share is refused at the click.
     pageBuilderPlugin,
     // `redirectRelationships` states where each collection's documents are
     // served, for the same reason `pagePreviewPath` above does and in the same
     // syntax: the plugin cannot discover that this app mounts
-    // `(frontend)/[...slug]` at the site root. Without it a form can still
+    // `(frontend)/[[...slug]]` at the site root. Without it a form can still
     // show a message or redirect to a typed URL, but "redirect to a page" is
     // not offered, because choosing it could only produce a form with nowhere
     // to send anyone.
     formBuilder({ redirectRelationships: { pages: "/{slug}" } }).plugin,
+    // The MCP endpoint, on, so an agent client can be pointed at a local
+    // install at `/admin/api/mcp` with a key from Settings › API keys. It
+    // answers on the hostname of NEXT_PUBLIC_APP_URL, or on localhost when that
+    // is unset, which is how the dev server and the e2e run are reached.
+    mcpPlugin({ enabled: true }),
     ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1"
       ? [styleFixturePlugin]
       : []),

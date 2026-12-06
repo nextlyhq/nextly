@@ -84,6 +84,12 @@ export function followsSetting(binding: unknown): boolean {
 }
 
 /**
+ * The setting types that drive their block itself, not a value: whether it
+ * is shown, and its block style. No other block follows one.
+ */
+const DRIVES_THE_BLOCK: ReadonlySet<unknown> = new Set(["visibility", "style"]);
+
+/**
  * The settings of a component a block may follow, by id: each whose pointer
  * is readable and which holds a value, so not a visibility setting, which
  * decides whether its block is shown. The first of two sharing an id, as the
@@ -102,7 +108,7 @@ function followableSettings(
     if (typeof id !== "string" || settings.has(id)) continue;
     if (typeof nodeId !== "string" || nodeId === "") continue;
     if (typeof propPath !== "string" || propPath === "") continue;
-    if (type === "visibility") continue;
+    if (DRIVES_THE_BLOCK.has(type)) continue;
     settings.set(id, entry as unknown as ExposedProperty);
   }
   return settings;

@@ -41,7 +41,7 @@ const posts = await nextly.find({ collection: "posts", limit: 10 });
 
 ## TypeScript support
 
-Run `nextly generate:types` after defining your collections to get full type inference on every Direct API call:
+Run `nextly generate:types` after defining your collections, in code or in the Visual Schema Builder, to get full type inference on every Direct API call:
 
 ```typescript
 const posts = await nextly.find({ collection: "posts" });
@@ -52,6 +52,21 @@ const invalid = await nextly.find({ collection: "nonexistent" });
 ```
 
 The generator writes a `nextly-types.ts` (or whatever path you set in `typescript.outputFile`) that augments the runtime's `GeneratedTypes` interface via `declare module "nextly"`. See [Configuration → typescript](/docs/configuration/nextly-config) for the config surface.
+
+### Slugs held in a variable
+
+Once the types are generated, `collection` and a Single's `slug` take only the slugs your site declares, so a helper that passes one through types its parameter as `CollectionSlug` or `SingleSlug` rather than `string`:
+
+```typescript
+import { nextly, type CollectionSlug, type SingleSlug } from "nextly";
+
+export const listOf = (collection: CollectionSlug) =>
+  nextly.find({ collection });
+
+export const settingsOf = (slug: SingleSlug) => nextly.findSingle({ slug });
+```
+
+A plain `string` there is refused, as an unknown slug literal is. Before the types are generated, both are `string`.
 
 ## Access control
 
@@ -594,7 +609,7 @@ const settingsLike = await nextly.findSingles({ search: "settings" });
 
 | Argument          | Type                                                            | Default | Description                                  |
 | ----------------- | --------------------------------------------------------------- | ------- | -------------------------------------------- |
-| `source`          | `"code" \| "ui" \| "built-in"`                                  | —       | Filter by definition source.                 |
+| `source`          | `"code" \| "ui" \| "built-in" \| "plugin:<name>"`               | —       | Filter by definition source.                 |
 | `migrationStatus` | `"synced" \| "pending" \| "generated" \| "applied" \| "failed"` | —       | Filter by current schema state.              |
 | `locked`          | `boolean`                                                       | —       | Return only locked or only unlocked singles. |
 | `search`          | `string`                                                        | —       | Substring match on slug or label.            |

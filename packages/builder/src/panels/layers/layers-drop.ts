@@ -58,8 +58,8 @@ import {
   lockedBlockWording,
   lockRefusalWording,
   type LockRefusalFacts,
-} from "../../lock-refusal";
-import { lockBlockingMove } from "../../locking";
+} from "../../store/lock-refusal";
+import { lockBlockingMove } from "../../store/locking";
 import type { BuilderOp, OpPosition, SlotAddress } from "../../op-vocabulary";
 
 import { pathTo } from "./layers";

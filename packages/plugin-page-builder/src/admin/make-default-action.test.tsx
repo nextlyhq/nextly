@@ -158,18 +158,18 @@ describe("making a set the default", () => {
     ]);
     expect(writes[0]?.body).toEqual({ documents: [], layout: "landing" });
     expect(toasts.success).toHaveBeenCalledWith(
-      "Landing is now the site default header & footer."
+      "Header & footer: Landing is now the site default."
     );
     expect(refetch).toHaveBeenCalled();
   });
 
   it("says why when the route refuses", async () => {
     makeDefault = () =>
-      Promise.reject(new Error("This header & footer set is being removed."));
+      Promise.reject(new Error("This header & footer is being removed."));
     renderTools(<MakeDefaultListTools collectionSlug="layouts" />);
     await select(MAKE, LANDING);
     expect(toasts.error).toHaveBeenCalledWith(
-      "This header & footer set is being removed."
+      "This header & footer is being removed."
     );
     expect(toasts.success).not.toHaveBeenCalled();
   });
@@ -194,7 +194,7 @@ describe("making a set the default", () => {
       await select(MAKE, LANDING);
       const question = await screen.findByRole("alertdialog");
       expect(question.textContent).toContain(
-        "This header & footer set uses 1 component that isn't published"
+        "This header & footer uses 1 component that isn't published"
       );
       expect(writes.map(write => write.path)).toEqual(["/publish-readiness"]);
     });
@@ -293,7 +293,7 @@ describe("making a set the default", () => {
       "/publish-dependencies",
     ]);
     expect(toasts.error).toHaveBeenCalledWith(
-      "Campaign wasn't published: It has a required field."
+      "Header & footer: Campaign wasn't published: It has a required field."
     );
   });
 

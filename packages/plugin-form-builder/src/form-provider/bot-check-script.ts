@@ -16,6 +16,9 @@
  */
 import type { PluginRoute } from "nextly";
 
+import { CHOICE_SCRIPT } from "./choice-script";
+import { UPLOAD_SCRIPT } from "./upload-script";
+
 /** Where the module is served, within the plugin's routes. */
 export const BOT_CHECK_SCRIPT_PATH = "/page-forms/bot-check.js";
 
@@ -24,8 +27,31 @@ export const BOT_CHECK_SCRIPT_PATH = "/page-forms/bot-check.js";
  * `data-forms-*` values the form's description put on its hidden answer.
  */
 export const BOT_CHECK_SCRIPT = `
-// The form's own submit, called on it: a control named \`submit\` is the
-// form's \`submit\` property, and would be called in its place.
+// The form's own send, called on it: a control named \`submit\` or
+// \`requestSubmit\` is the form's property of that name, and would be called
+// in its place. Made as a send (\`requestSubmit\`), so every other check on
+// the form (a file still uploading) is asked again; posted directly only in
+// a browser without it.
+function resume(form) {
+  if (HTMLFormElement.prototype.requestSubmit) HTMLFormElement.prototype.requestSubmit.call(form);
+  else HTMLFormElement.prototype.submit.call(form);
+}
+// A token is spent by the send it went with: the provider checks it once. A
+// page that answers a send in place, leaving the visitor on the form, would
+// otherwise post the spent token again, and its send be kept as spam. So once
+// a send goes with a token (nothing held it before this listener), the token
+// is cleared, after the send has read the form's answers: a plain post has
+// left the page by then, and a page answering in place reads them as the
+// send starts. \`renew\` asks for the next token.
+function spentOnSend(form, input, renew) {
+  form.addEventListener("submit", event => {
+    if (event.defaultPrevented || input.value === "") return;
+    setTimeout(() => {
+      input.value = "";
+      renew();
+    }, 0);
+  });
+}
 const loaded = new Map();
 function load(src) {
   if (!loaded.has(src)) {
@@ -47,22 +73,26 @@ function turnstile(input, siteKey) {
   // A send made before the widget gives its token is held, then sent once
   // the token arrives: a send without one is kept as spam.
   let held = false;
+  let widget;
   if (form) {
     form.addEventListener("submit", event => {
       if (input.value !== "") return;
       event.preventDefault();
       held = true;
     });
+    spentOnSend(form, input, () => {
+      if (widget !== undefined && window.turnstile) window.turnstile.reset(widget);
+    });
   }
   load("https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit").then(() => {
-    window.turnstile.render(box, {
+    widget = window.turnstile.render(box, {
       sitekey: siteKey,
       "response-field": false,
       callback: token => {
         input.value = token;
         if (held && form) {
           held = false;
-          HTMLFormElement.prototype.submit.call(form);
+          resume(form);
         }
       },
       // A lapsed or failed token is cleared, so a send made before the
@@ -80,6 +110,8 @@ function turnstile(input, siteKey) {
 function recaptcha(input, siteKey) {
   const form = input.form;
   if (!form) return;
+  // The next send makes its own token, as a first one does.
+  spentOnSend(form, input, () => undefined);
   const ready = load("https://www.google.com/recaptcha/api.js?render=" + encodeURIComponent(siteKey));
   form.addEventListener("submit", event => {
     if (input.value !== "") return;
@@ -91,7 +123,7 @@ function recaptcha(input, siteKey) {
       .then(() => window.grecaptcha.execute(siteKey, { action: "submit" }))
       .then(token => {
         input.value = token;
-        HTMLFormElement.prototype.submit.call(form);
+        resume(form);
       });
   });
 }
@@ -128,14 +160,19 @@ ready();
 new MutationObserver(ready).observe(document.documentElement, { childList: true, subtree: true });
 `;
 
-/** The public route serving {@link BOT_CHECK_SCRIPT}. */
+/**
+ * The public route serving the plugin's one page module: the bot check and
+ * browser token ({@link BOT_CHECK_SCRIPT}), then the file uploads
+ * (`upload-script`), then the choices' order and count (`choice-script`). Each part readies only the inputs it is for, so one
+ * module serves every form that needs any of them.
+ */
 export function botCheckScriptRoute(): PluginRoute {
   return {
     method: "GET",
     path: BOT_CHECK_SCRIPT_PATH,
     public: true,
     handler: () =>
-      new Response(BOT_CHECK_SCRIPT, {
+      new Response(`${BOT_CHECK_SCRIPT}${UPLOAD_SCRIPT}${CHOICE_SCRIPT}`, {
         status: 200,
         headers: {
           "content-type": "text/javascript; charset=utf-8",

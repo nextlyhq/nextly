@@ -2,8 +2,11 @@
  * Form Uploads collection
  *
  * Every file a visitor uploaded through a form's upload route
- * (`POST /api/forms/:slug/upload`): the media item, the form and file field
- * it was uploaded for, and the submission that claimed it, if one has. A
+ * (`POST /api/forms/:slug/upload`) or sent with a form: the private file
+ * (`form-files`), the form and file field it was uploaded for, and the
+ * submission that claimed it, if one has. Uploads from before visitors'
+ * files were private name a media item instead (`media`), and are claimed,
+ * kept and deleted as before. A
  * submission a trusted write stored naming a file another already holds is
  * recorded beside it, one row per holder, so the file stays while any of
  * them is left. A
@@ -39,7 +42,7 @@ export function formUploadsCollection(): CollectionConfig {
     slug: FORM_UPLOADS_SLUG,
     labels: { singular: "Form upload", plural: "Form uploads" },
     internal: true,
-    // A media id and a form's field name are of no use to a delivery
+    // A file's id and a form's field name are of no use to a delivery
     // subscriber, and a visitor's upload is not an event a site announces.
     webhooks: false,
     // `createdAt` is how old an upload no submission claimed is.
@@ -51,10 +54,15 @@ export function formUploadsCollection(): CollectionConfig {
       delete: nobody,
     },
     fields: [
-      // The media item's id, as a file answer names it. It, the form's id
-      // and the submission's id are indexed, and an index is built on the
-      // main table, so they are kept once for every language.
-      text({ name: "media", required: true, localized: false }),
+      // The private file's id (`form-files`), as a file answer names it.
+      // It, the media id, the form's id and the submission's id are
+      // indexed, and an index is built on the main table, so they are kept
+      // once for every language.
+      text({ name: "file", localized: false }),
+      // An upload from before visitors' files were private: the media
+      // item's id. Empty on every upload since; a row names one or the
+      // other. Optional now, so a new upload's row may leave it out.
+      text({ name: "media", localized: false }),
       // The form's id and the file field's name it was uploaded for. The
       // field's name is a key, not content written in a language, so it is
       // kept once for every language too.
@@ -67,7 +75,8 @@ export function formUploadsCollection(): CollectionConfig {
     ],
     indexes: [
       // One record per file and holder: a submission holds a file once. Led
-      // by `media`, so it serves every lookup of a file's records too.
+      // by the file, so each serves every lookup of a file's records too.
+      { fields: ["file", "submission"], unique: true },
       { fields: ["media", "submission"], unique: true },
       { fields: ["submission"] },
       { fields: ["form"] },

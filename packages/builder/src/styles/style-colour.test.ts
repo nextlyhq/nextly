@@ -24,6 +24,9 @@ import {
   contrastObscuredAbove,
   colourHexOf,
   colourShowable,
+  colourVariablesMatching,
+  offersNoColour,
+  searchedColour,
   variableFor,
   variableLabel,
   variablesFor,
@@ -1018,5 +1021,247 @@ describe("a colour picker's order", () => {
       .map(variable => variable.name)
       .filter(name => ["color.a", "color.b", "color.c"].includes(name));
     expect(names).toEqual(["color.c", "color.a", "color.b"]);
+  });
+});
+
+describe("the colour variables a typed colour box suggests", () => {
+  /** A colour variable as a field is offered it, light and dark. */
+  const colour = (
+    label: string,
+    light: string,
+    dark: string = light
+  ): SiteVariable => ({
+    identity: `color.${label.toLowerCase().replace(/\s+/g, ".")}`,
+    name: `color.${label.toLowerCase().replace(/\s+/g, ".")}`,
+    label,
+    pair: { light, dark },
+    kind: "color",
+    value: light,
+    swatch: light,
+  });
+  const YELLOW_500 = colour("Yellow 500", "#f5c518", "#e0b000");
+  const YELLOW_300 = colour("Yellow 300", "#fde68a");
+  const BRAND = colour("Brand", "#2563eb");
+  const OFFERED = [YELLOW_300, YELLOW_500, BRAND];
+  const labels = (text: string): string[] =>
+    colourVariablesMatching(text, OFFERED).map(match => match.variable.label);
+
+  it('lists both yellows for "yellow 5", the one it starts first', () => {
+    expect(labels("yellow 5")).toEqual(["Yellow 500", "Yellow 300"]);
+  });
+
+  it("ignores case, spaces and hyphens", () => {
+    expect(labels("YELLOW-500")[0]).toBe("Yellow 500");
+    expect(labels("yellow500")[0]).toBe("Yellow 500");
+    expect(labels("  Yellow   500 ")[0]).toBe("Yellow 500");
+  });
+
+  it("says which match is the variable's whole name", () => {
+    const [first, second] = colourVariablesMatching("yellow-500", OFFERED);
+    expect(first?.exact).toBe(true);
+    expect(second?.exact).toBe(false);
+    expect(colourVariablesMatching("yellow 5", OFFERED)[0]?.exact).toBe(false);
+  });
+
+  it("lists the variables holding a typed hex colour, in either mode", () => {
+    expect(labels("#f5c518")).toEqual(["Yellow 500"]);
+    expect(labels("#F5C518")).toEqual(["Yellow 500"]);
+    expect(labels("#e0b000")).toEqual(["Yellow 500"]);
+  });
+
+  it("lists by the colour a typed colour is, however it is written", () => {
+    expect(labels("rgb(37 99 235)")).toEqual(["Brand"]);
+  });
+
+  it("lists the yellows for a colour word that starts their names", () => {
+    expect(labels("yellow")).toEqual(["Yellow 300", "Yellow 500"]);
+  });
+
+  it("lists nothing for text no name or colour answers", () => {
+    expect(labels("teal")).toEqual([]);
+    expect(labels("")).toEqual([]);
+    expect(labels("   ")).toEqual([]);
+  });
+
+  it("matches the qualified label two variables of one name are shown by", () => {
+    const one = colour("Accent", "#111111");
+    const two = {
+      ...colour("Accent", "#222222"),
+      identity: "color.accent.two",
+    };
+    const both = colourVariablesMatching("accent", [one, two]);
+    expect(both.map(match => match.variable.identity)).toEqual([
+      one.identity,
+      two.identity,
+    ]);
+    // Each is a whole-name match only by its qualified label.
+    expect(both.every(match => match.exact)).toBe(false);
+    expect(both.every(match => match.whole)).toBe(true);
+    expect(
+      colourVariablesMatching("Accent (color.accent.two)", [one, two])[0]
+    ).toEqual({ variable: two, whole: true, exact: true });
+  });
+});
+
+describe("a colour a picker's search reads as a value", () => {
+  /** A colour variable as a picker is offered it, light and dark. */
+  const colour = (
+    label: string,
+    light: string,
+    dark = light
+  ): SiteVariable => ({
+    identity: `color.${label.toLowerCase()}`,
+    name: `color.${label.toLowerCase()}`,
+    label,
+    pair: { light, dark },
+    kind: "color",
+    value: light,
+    swatch: light,
+  });
+  const PAPER = colour("Paper", "#ffffff", "#111111");
+  const SNOW = colour("Snow", "#FFFFFF");
+  const INK = colour("Ink", "#000000");
+  const OFFERED = [PAPER, SNOW, INK];
+
+  it.each([
+    ["white", "#FFFFFF", "White"],
+    ["White", "#FFFFFF", "White"],
+    ["black", "#000000", "Black"],
+    ["#fff", "#FFFFFF", "#FFFFFF"],
+    ["#FFFFFF", "#FFFFFF", "#FFFFFF"],
+    [" #ffffff ", "#FFFFFF", "#FFFFFF"],
+    ["rgb(0 0 0)", "#000000", "#000000"],
+    ["rgb(0, 0, 0)", "#000000", "#000000"],
+    ["hsl(0 0% 100%)", "#FFFFFF", "#FFFFFF"],
+    ["hsl(217 91% 60%)", "#3C83F6", "#3C83F6"],
+    ["#1e40af80", "#1E40AF80", "#1E40AF80"],
+  ])("reads %j as %s, named %j", (text, value, name) => {
+    expect(searchedColour(text, OFFERED)).toMatchObject({ value, name });
+  });
+
+  it("reads transparent as itself", () => {
+    expect(searchedColour("transparent", OFFERED)).toMatchObject({
+      value: "transparent",
+      name: "Transparent",
+    });
+  });
+
+  it("offers the saved colours that are exactly that colour, in either mode", () => {
+    const holding = (text: string): string[] =>
+      (searchedColour(text, OFFERED)?.saved ?? []).map(
+        variable => variable.label
+      );
+    expect(holding("white")).toEqual(["Paper", "Snow"]);
+    expect(holding("#fff")).toEqual(["Paper", "Snow"]);
+    expect(holding("hsl(0 0% 100%)")).toEqual(["Paper", "Snow"]);
+    expect(holding("rgb(0 0 0)")).toEqual(["Ink"]);
+    // Paper's dark value.
+    expect(holding("#111")).toEqual(["Paper"]);
+    expect(holding("#fffffe")).toEqual([]);
+  });
+
+  it.each(["constructor", "__proto__", "toString", "hasOwnProperty"])(
+    "reads %j as a name, not as a colour word it inherits",
+    text => {
+      expect(searchedColour(text, OFFERED)).toBeUndefined();
+      expect(() => colourVariablesMatching(text, OFFERED)).not.toThrow();
+    }
+  );
+
+  it("finds a saved colour by its value in the mode not shown, as written", () => {
+    const set: SiteTokenSet = {
+      tokens: [
+        {
+          name: "color.ink-on-night",
+          kind: "color",
+          values: { light: "#111111", dark: "hsl(0 0% 100%)" },
+        },
+        {
+          name: "color.flip",
+          kind: "color",
+          values: { light: "white", dark: "#000000" },
+        },
+      ],
+    };
+    const own = (mode: "light" | "dark") =>
+      variablesFor(COLOR, set, mode).filter(variable =>
+        ["color.ink-on-night", "color.flip"].includes(variable.name)
+      );
+    for (const mode of ["light", "dark"] as const) {
+      expect(
+        searchedColour("white", own(mode))?.saved.map(variable => variable.name)
+      ).toEqual(["color.ink-on-night", "color.flip"]);
+    }
+  });
+
+  it("finds a saved colour written as hsl() or a colour word, which no swatch reads", () => {
+    const unread = (label: string, value: string): SiteVariable => ({
+      ...colour(label, value),
+      pair: { light: undefined, dark: undefined },
+      swatch: undefined,
+    });
+    const offered = [
+      unread("Chalk", "hsl(0 0% 100%)"),
+      unread("Snowy", "white"),
+      unread("Clear", "transparent"),
+    ];
+    expect(
+      searchedColour("#fff", offered)?.saved.map(variable => variable.label)
+    ).toEqual(["Chalk", "Snowy"]);
+    expect(
+      searchedColour("transparent", offered)?.saved.map(
+        variable => variable.label
+      )
+    ).toEqual(["Clear"]);
+  });
+
+  it.each([
+    "yellow 500",
+    "yellow",
+    "red",
+    "Paper",
+    "#ff",
+    "rgb(0 0)",
+    "",
+    "acc",
+    "bad",
+    "fff",
+    "cafe12",
+  ])("reads %j as no colour: names are the list's to match", text => {
+    expect(searchedColour(text, OFFERED)).toBeUndefined();
+  });
+
+  it("finds the variables holding a colour word for a typed box too", () => {
+    expect(
+      colourVariablesMatching("white", OFFERED).map(
+        match => match.variable.label
+      )
+    ).toEqual(["Paper", "Snow"]);
+    expect(
+      colourVariablesMatching("hsl(0 0% 0%)", OFFERED).map(
+        match => match.variable.label
+      )
+    ).toEqual(["Ink"]);
+  });
+});
+
+describe("which colours a picker offers None on", () => {
+  it.each([
+    ["background-color", true],
+    ["border-color", true],
+    ["outline-color", true],
+    ["box-shadow", true],
+    ["color", false],
+  ])("%s: %s", (cssProperty, offered) => {
+    expect(
+      offersNoColour({ kind: "color", cssProperty, tokenKinds: ["color"] })
+    ).toBe(offered);
+  });
+
+  it("offers it on the catalog's own background, border and outline colours", () => {
+    expect(offersNoColour(BACKGROUND_COLOR)).toBe(true);
+    expect(offersNoColour(BORDER_COLOR)).toBe(true);
+    expect(offersNoColour(field("outline", "color"))).toBe(true);
+    expect(offersNoColour(COLOR)).toBe(false);
   });
 });

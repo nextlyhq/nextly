@@ -17,6 +17,9 @@ const api = vi.hoisted(() => ({
   update: vi.fn(),
   getDocument: vi.fn(),
   updateDocument: vi.fn(),
+  entryUnits: vi.fn(),
+  singleUnits: vi.fn(),
+  dismissSuggestion: vi.fn(),
 }));
 const schemas = vi.hoisted(() => ({
   collection: undefined as unknown,
@@ -47,7 +50,16 @@ vi.mock("@admin/services/entryApi", async importOriginal => {
       ...actual.entryApi,
       findByID: api.findByID,
       update: api.update,
+      translationUnits: api.entryUnits,
     },
+  };
+});
+vi.mock("@admin/services/translationUnits", async importOriginal => {
+  const actual =
+    await importOriginal<typeof import("@admin/services/translationUnits")>();
+  return {
+    ...actual,
+    dismissTranslationSuggestion: api.dismissSuggestion,
   };
 });
 vi.mock("@admin/services/singleApi", async importOriginal => {
@@ -59,6 +71,7 @@ vi.mock("@admin/services/singleApi", async importOriginal => {
       ...actual.singleApi,
       getDocument: api.getDocument,
       updateDocument: api.updateDocument,
+      translationUnits: api.singleUnits,
     },
   };
 });
@@ -193,6 +206,9 @@ beforeEach(() => {
   reader.readsTranslations = true;
   schemas.collection = COLLECTION;
   schemas.single = undefined;
+  // A document whose texts the server lists none of is judged by its reads.
+  api.entryUnits.mockResolvedValue([]);
+  api.singleUnits.mockResolvedValue([]);
   api.findByID.mockImplementation((_slug: string, _id: string, read: Read) =>
     Promise.resolve(read.everyLanguage ? LIVE : WRITTEN)
   );
@@ -200,6 +216,7 @@ beforeEach(() => {
     (_slug: string, _id: string, payload: Record<string, unknown>) =>
       Promise.resolve({ item: { ...WRITTEN, ...payload, _rev: "7.es:4" } })
   );
+  api.dismissSuggestion.mockResolvedValue(undefined);
 });
 
 describe("what the page reads", () => {
@@ -274,6 +291,375 @@ describe("what the page reads", () => {
       within(await field("Headline")).getByText("Welcome")
     ).toBeInTheDocument();
     expect(api.findByID).not.toHaveBeenCalled();
+    expect(api.singleUnits).toHaveBeenCalledWith("banner", "es");
+    expect(api.entryUnits).not.toHaveBeenCalled();
+  });
+
+  it("reads the texts the server lists, in the language being written", async () => {
+    renderWithProviders(<TranslationPage document={ENTRY} />);
+    await field("Biography");
+    expect(api.entryUnits).toHaveBeenCalledWith("authors", "a1", "es");
+  });
+
+  it("waits for the list, so no field is offered that may not be changed", async () => {
+    api.entryUnits.mockReturnValue(new Promise(() => undefined));
+    renderWithProviders(<TranslationPage document={ENTRY} />);
+    await waitFor(() => expect(api.findByID).toHaveBeenCalledTimes(2));
+    expect(
+      screen.getByRole("status", { name: "Loading the translation" })
+    ).toBeInTheDocument();
+  });
+
+  it("says why the list could not be read, in the server's words", async () => {
+    api.entryUnits.mockRejectedValue(
+      parseApiError(
+        { error: { code: "NOT_FOUND", message: "Not found." } },
+        404
+      )
+    );
+    renderWithProviders(<TranslationPage document={ENTRY} />);
+    expect(await screen.findByText("Not found.")).toBeInTheDocument();
+  });
+});
+
+describe("what the server lists of a text", () => {
+  const ENGLISH = {
+    locale: "en",
+    value: "A pioneer, listed",
+    fingerprint: "e".repeat(64),
+  };
+  const FRENCH = {
+    locale: "fr",
+    value: "Une pionnière, listed",
+    fingerprint: "f".repeat(64),
+  };
+  const listed = (unit: object) =>
+    api.entryUnits.mockResolvedValue([
+      {
+        address: [{ field: "bio" }],
+        path: "bio",
+        canEdit: true,
+        sources: [ENGLISH, FRENCH],
+        ...unit,
+      },
+    ]);
+  const chooseFrench = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(
+      within(await field("Biography")).getByRole("combobox", {
+        name: "Source language for Biography",
+      })
+    );
+    await user.click(screen.getByRole("option", { name: "French" }));
+  };
+  const sent = () => api.update.mock.calls[0]?.[2] as Record<string, unknown>;
+
+  it("is what it is translated from, over what the page's reads say", async () => {
+    listed({ sources: [FRENCH] });
+    renderWithProviders(<TranslationPage document={ENTRY} />);
+    const row = await field("Biography");
+    expect(within(row).getByText("Une pionnière, listed")).toBeInTheDocument();
+    expect(within(row).queryByText("A pioneer")).not.toBeInTheDocument();
+  });
+
+  it("is written as original where the list has no source of it", async () => {
+    listed({ sources: [] });
+    const user = userEvent.setup();
+    renderWithProviders(<TranslationPage document={ENTRY} />);
+    expect(
+      within(await field("Biography")).getByText(
+        /written here as original Spanish/
+      )
+    ).toBeInTheDocument();
+    await user.type(await bio(), "!");
+    await user.click(saveButton());
+    await waitFor(() => expect(api.update).toHaveBeenCalledOnce());
+    expect(sent()).toMatchObject({
+      _provenance: { bio: { origin: "original" } },
+    });
+  });
+
+  it("is not called original where its source is only being saved", async () => {
+    listed({ sources: undefined });
+    const user = userEvent.setup();
+    renderWithProviders(<TranslationPage document={ENTRY} />);
+    expect(
+      within(await field("Biography")).getByText("A pioneer")
+    ).toBeInTheDocument();
+    await user.type(await bio(), "!");
+    await user.click(saveButton());
+    await waitFor(() => expect(api.update).toHaveBeenCalledOnce());
+    expect(sent()).toEqual({ bio: "Una pionera!", _rev: "7.es:3" });
+  });
+
+  it("is not called original where its first source is being saved", async () => {
+    listed({ sources: undefined });
+    api.findByID.mockImplementation((_s: string, _i: string, read: Read) =>
+      Promise.resolve(
+        read.everyLanguage
+          ? { ...LIVE, _allLocales: { bio: { en: null, es: "Una pionera" } } }
+          : WRITTEN
+      )
+    );
+    const user = userEvent.setup();
+    renderWithProviders(<TranslationPage document={ENTRY} />);
+    await user.type(await bio(), "!");
+    await user.click(saveButton());
+    await waitFor(() => expect(api.update).toHaveBeenCalledOnce());
+    expect(sent()).toEqual({ bio: "Una pionera!", _rev: "7.es:3" });
+  });
+
+  it("holds a text the reader may not change, and no other", async () => {
+    listed({ canEdit: false });
+    renderWithProviders(<TranslationPage document={ENTRY} />);
+    expect(await bio()).toHaveAttribute("readonly");
+    expect(
+      within(await field("Role / Title")).getByRole("textbox")
+    ).not.toHaveAttribute("readonly");
+  });
+
+  it.each([
+    [true, 1],
+    [false, 0],
+  ])("is out of date as the list says: %s", async (outOfDate, marks) => {
+    listed({ outOfDate });
+    renderWithProviders(<TranslationPage document={ENTRY} />);
+    expect(
+      within(await field("Biography")).queryAllByText("out of date")
+    ).toHaveLength(marks);
+  });
+
+  it("is claimed as made from the source shown, as it was shown", async () => {
+    listed({});
+    const user = userEvent.setup();
+    renderWithProviders(<TranslationPage document={ENTRY} />);
+    await chooseFrench(user);
+    await user.type(await bio(), "!");
+    await user.click(saveButton());
+    await waitFor(() => expect(api.update).toHaveBeenCalledOnce());
+    expect(sent()).toEqual({
+      bio: "Una pionera!",
+      _provenance: {
+        bio: {
+          origin: "translated",
+          sourceLocale: "fr",
+          sourceFingerprint: FRENCH.fingerprint,
+        },
+      },
+      _rev: "7.es:3",
+    });
+  });
+
+  it("is claimed so of the default language's text too", async () => {
+    listed({});
+    const user = userEvent.setup();
+    renderWithProviders(<TranslationPage document={ENTRY} />);
+    await user.type(await bio(), "!");
+    await user.click(saveButton());
+    await waitFor(() => expect(api.update).toHaveBeenCalledOnce());
+    expect(sent()).toMatchObject({
+      _provenance: {
+        bio: {
+          origin: "translated",
+          sourceLocale: "en",
+          sourceFingerprint: ENGLISH.fingerprint,
+        },
+      },
+    });
+  });
+
+  it("is read again where a save is refused for its source, and keeps the words", async () => {
+    listed({});
+    const user = userEvent.setup();
+    api.update.mockRejectedValue(
+      parseApiError(
+        {
+          error: {
+            code: "VALIDATION_ERROR",
+            message: "Validation failed.",
+            data: {
+              errors: [
+                {
+                  path: "_provenance.bio.sourceLocale",
+                  code: "PROVENANCE_SOURCE_NOT_ELIGIBLE",
+                  message: "The source isn't published.",
+                },
+              ],
+            },
+          },
+        },
+        400
+      )
+    );
+    renderWithProviders(<TranslationPage document={ENTRY} />);
+    await chooseFrench(user);
+    await user.type(await bio(), "!");
+    // French was taken offline meanwhile.
+    listed({ sources: [ENGLISH] });
+    await user.click(saveButton());
+    const row = await field("Biography");
+    expect(await within(row).findByText(ENGLISH.value)).toBeInTheDocument();
+    expect(within(row).queryByText(FRENCH.value)).not.toBeInTheDocument();
+    expect(toast.error).toHaveBeenCalledOnce();
+    expect(await bio()).toHaveValue("Una pionera!");
+    expect(saveButton()).toBeEnabled();
+  });
+});
+
+describe("a suggestion the server holds for a text", () => {
+  const suggestion = {
+    id: "s1",
+    value: "Una pionera, sugerida",
+    origin: "ai",
+    sourceLocale: "en",
+    sourceFingerprint: "a".repeat(64),
+    createdAt: "2026-12-04T10:00:00.000Z",
+  };
+  const listed = (unit: object) =>
+    api.entryUnits.mockResolvedValue([
+      {
+        address: [{ field: "bio" }],
+        path: "bio",
+        canEdit: true,
+        sources: [
+          {
+            locale: "en",
+            value: "A pioneer, listed",
+            fingerprint: "e".repeat(64),
+          },
+        ],
+        ...unit,
+      },
+    ]);
+  const shown = () =>
+    screen.findByRole("group", { name: "Suggestion for Biography" });
+
+  it("is shown beside the field, and Use puts it in the field", async () => {
+    listed({ suggestion });
+    const user = userEvent.setup();
+    renderWithProviders(<TranslationPage document={ENTRY} />);
+    const block = await shown();
+    expect(
+      within(block).getByText("Una pionera, sugerida")
+    ).toBeInTheDocument();
+    await user.click(
+      within(block).getByRole("button", {
+        name: /Use the suggestion for Biography/,
+      })
+    );
+    expect(await bio()).toHaveValue("Una pionera, sugerida");
+    expect(api.update).not.toHaveBeenCalled();
+  });
+
+  it("goes into the field by Edit, and the save sends it as written there", async () => {
+    listed({ suggestion });
+    const user = userEvent.setup();
+    renderWithProviders(<TranslationPage document={ENTRY} />);
+    const block = await shown();
+    await user.click(
+      within(block).getByRole("button", {
+        name: /Edit the suggestion for Biography/,
+      })
+    );
+    await user.type(await bio(), "!");
+    await user.click(saveButton());
+    await waitFor(() => expect(api.update).toHaveBeenCalledOnce());
+    expect(api.update.mock.calls[0]?.[2]).toMatchObject({
+      bio: "Una pionera, sugerida!",
+    });
+  });
+
+  it("says what the suggestion was made from, not the source on screen", async () => {
+    // The suggestion was made from the published French; the page shows
+    // English beside the field.
+    const fromFrench = {
+      ...suggestion,
+      sourceLocale: "fr",
+      sourceFingerprint: "c".repeat(64),
+    };
+    listed({
+      sources: [
+        {
+          locale: "en",
+          value: "A pioneer, listed",
+          fingerprint: "e".repeat(64),
+        },
+        {
+          locale: "fr",
+          value: "Une pionnière, listée",
+          fingerprint: "d".repeat(64),
+        },
+      ],
+      suggestion: fromFrench,
+    });
+    const user = userEvent.setup();
+    renderWithProviders(<TranslationPage document={ENTRY} />);
+    const block = await shown();
+    await user.click(
+      within(block).getByRole("button", {
+        name: /Use the suggestion for Biography/,
+      })
+    );
+    await user.click(saveButton());
+    await waitFor(() => expect(api.update).toHaveBeenCalledOnce());
+    expect(api.update.mock.calls[0]?.[2]).toMatchObject({
+      _provenance: {
+        bio: {
+          origin: "translated",
+          sourceLocale: "fr",
+          sourceFingerprint: "c".repeat(64),
+        },
+      },
+    });
+  });
+
+  it("is taken off the document where the translator dismisses it", async () => {
+    // The list answers the suggestion once, and after it is dismissed it
+    // answers the text without one — so the test holds that the block leaves
+    // the page, not only that the request went out.
+    const bare = {
+      address: [{ field: "bio" }],
+      path: "bio",
+      canEdit: true,
+      sources: [
+        {
+          locale: "en",
+          value: "A pioneer, listed",
+          fingerprint: "e".repeat(64),
+        },
+      ],
+    };
+    api.entryUnits
+      .mockResolvedValueOnce([{ ...bare, suggestion }])
+      .mockResolvedValue([bare]);
+    const user = userEvent.setup();
+    renderWithProviders(<TranslationPage document={ENTRY} />);
+    const block = await shown();
+    await user.click(
+      within(block).getByRole("button", {
+        name: /Dismiss the suggestion for Biography/,
+      })
+    );
+    await waitFor(() => expect(api.dismissSuggestion).toHaveBeenCalledOnce());
+    expect(api.dismissSuggestion).toHaveBeenCalledWith(
+      "/collections/authors/entries/a1",
+      "s1",
+      "es"
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("group", { name: "Suggestion for Biography" })
+      ).not.toBeInTheDocument()
+    );
+  });
+
+  it("offers none of its choices to a reader who may not change the text", async () => {
+    listed({ suggestion, canEdit: false });
+    renderWithProviders(<TranslationPage document={ENTRY} />);
+    const block = await shown();
+    expect(
+      within(block).getByText("Una pionera, sugerida")
+    ).toBeInTheDocument();
+    expect(within(block).queryByRole("button")).not.toBeInTheDocument();
   });
 });
 

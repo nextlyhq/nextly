@@ -18,6 +18,7 @@ const api = vi.hoisted(() => ({
   findByID: vi.fn(),
   update: vi.fn(),
   publishParts: vi.fn(),
+  translationUnits: vi.fn(),
 }));
 const reader = vi.hoisted(() => ({ update: "allowed" as string }));
 const schema = vi.hoisted(() => ({ value: {} as Record<string, unknown> }));
@@ -89,7 +90,7 @@ const COLLECTION = {
       label: "Slides",
       labels: { singular: "Slide", plural: "Slides" },
       fields: [
-        { name: "caption", type: "text", label: "Caption" },
+        { name: "caption", type: "text", label: "Caption", pattern: "^[A-Z]" },
         { name: "position", type: "number", label: "Position" },
       ],
     },
@@ -98,7 +99,16 @@ const COLLECTION = {
       name: "intro",
       type: "group",
       label: "Introduction",
-      fields: [{ name: "lead", type: "textarea", label: "Lead" }],
+      fields: [
+        { name: "lead", type: "textarea", label: "Lead" },
+        {
+          name: "pages",
+          type: "blocks",
+          label: "Pages",
+          localized: true,
+          fields: [{ name: "title", type: "text", label: "Page title" }],
+        },
+      ],
     },
     {
       name: "seo",
@@ -126,7 +136,7 @@ const written = () => ({
   status: "published",
   title: "Nota",
   slides: SPANISH_SLIDES,
-  intro: { lead: null },
+  intro: { lead: null, pages: [{ title: "Página uno" }] },
   seo: [{ id: "s1", summary: "Resumen" }],
   _rev: "7.es:3",
   _translations: {
@@ -144,7 +154,10 @@ const live = () => ({
   _allLocales: {
     title: { en: "Note", es: "Nota" },
     slides: { en: ENGLISH_SLIDES, es: SPANISH_SLIDES },
-    intro: { en: { lead: "Lead in English" }, es: { lead: null } },
+    intro: {
+      en: { lead: "Lead in English", pages: [{ title: "Page one" }] },
+      es: { lead: null, pages: [{ title: "Página uno" }] },
+    },
     seo: {
       en: [{ id: "s1", summary: "Summary in English" }],
       es: [{ id: "s1", summary: "Resumen" }],
@@ -178,6 +191,8 @@ beforeEach(() => {
   );
   reader.update = "allowed";
   schema.value = COLLECTION;
+  // A document whose texts the server lists none of is judged by its reads.
+  api.translationUnits.mockResolvedValue([]);
   stored = written();
   served = live();
   api.findByID.mockImplementation(
@@ -283,12 +298,60 @@ describe("the text inside a container", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("is drawn for nothing where a group holds nothing in any language", async () => {
+  it("is written in a group nothing was ever written in, with no default beside it", async () => {
+    schema.value = {
+      ...COLLECTION,
+      fields: COLLECTION.fields.map(field =>
+        field.name === "intro"
+          ? {
+              ...field,
+              fields: [
+                { name: "lead", type: "textarea", defaultValue: "Declared" },
+                { name: "level", type: "number", defaultValue: 3 },
+              ],
+            }
+          : field
+      ),
+    };
     stored = { ...stored, intro: null as never };
+    served._allLocales.intro = { en: null as never, es: null as never };
+    const user = userEvent.setup();
+    render();
+    const lead = await control("Introduction, Lead");
+    expect(lead).toHaveValue("");
+    expect(save()).toBeDisabled();
+    await user.type(lead, "Hola");
+    await user.click(save());
+    await waitFor(() => expect(api.update).toHaveBeenCalledOnce());
+    expect(body()).toMatchObject({ intro: { lead: "Hola" } });
+    expect(body().intro).not.toHaveProperty("level");
+  });
+
+  it("keeps a nested page-builder field out of the rows", async () => {
+    const user = userEvent.setup();
+    render();
+    const intro = await screen.findByRole("group", { name: "Introduction" });
+    expect(
+      within(intro).getByRole("textbox", { name: /Lead/ })
+    ).toBeInTheDocument();
+    expect(
+      within(intro).queryByRole("textbox", { name: /Pages/ })
+    ).not.toBeInTheDocument();
+    await user.type(within(intro).getByRole("textbox"), "Hola");
+    await user.click(save());
+    await waitFor(() => expect(api.update).toHaveBeenCalledOnce());
+    expect(body().intro).toEqual({
+      lead: "Hola",
+      pages: [{ title: "Página uno" }],
+    });
+  });
+
+  it("is drawn for nothing where a component holds nothing", async () => {
+    stored = { ...stored, seo: null as never };
     render();
     await text("Slide 1, Caption");
     expect(
-      screen.queryByRole("group", { name: "Introduction" })
+      screen.queryByRole("group", { name: "Search" })
     ).not.toBeInTheDocument();
   });
 
@@ -312,6 +375,18 @@ describe("saving the text inside a container", () => {
       slides: [SPANISH_SLIDES[0], row("b", "Dos", 2)],
       _rev: "7.es:3",
     });
+  });
+
+  it("is stopped by the form where a text breaks its own rule", async () => {
+    const user = userEvent.setup();
+    render();
+    const caption = await control("Slide 2, Caption");
+    await user.type(caption, "dos");
+    await user.click(save());
+    expect(
+      await screen.findByText("Caption does not match the required format.")
+    ).toBeInTheDocument();
+    expect(api.update).not.toHaveBeenCalled();
   });
 
   it("sends a component as the one instance it is", async () => {
@@ -343,7 +418,7 @@ describe("saving the text inside a container", () => {
     await user.click(save());
     await waitFor(() => expect(api.update).toHaveBeenCalledOnce());
     expect(body()).toEqual({
-      intro: { lead: "Hola" },
+      intro: { lead: "Hola", pages: [{ title: "Página uno" }] },
       _provenance: { intro: { origin: "original" } },
       _rev: "7.es:3",
     });
@@ -445,6 +520,71 @@ describe("saving the text inside a container", () => {
       expect(await control("Slide 1, Caption")).toHaveValue("Tres")
     );
     expect(await control("Slide 2, Caption")).toHaveValue("Dos");
+  });
+});
+
+describe("the texts the server lists inside a container", () => {
+  const FINGERPRINT = "f".repeat(64);
+  const caption = (id: string, unit: object = {}) => ({
+    address: [{ field: "slides" }, { row: id }, { field: "caption" }],
+    path: `slides#${id}.caption`,
+    canEdit: true,
+    sources: [
+      { locale: "en", value: `Listed ${id}`, fingerprint: FINGERPRINT },
+    ],
+    ...unit,
+  });
+
+  it("are drawn beside their own sources, each marked and held for itself", async () => {
+    api.translationUnits.mockResolvedValue([
+      caption("b", { outOfDate: true }),
+      caption("a", { canEdit: false }),
+    ]);
+    render();
+    const first = await text("Slide 1, Caption");
+    const second = await text("Slide 2, Caption");
+    expect(within(first).getByText("Listed a")).toBeInTheDocument();
+    expect(within(first).getByRole("textbox")).toHaveAttribute("readonly");
+    expect(within(first).queryByText("out of date")).not.toBeInTheDocument();
+    expect(within(second).getByText("Listed b")).toBeInTheDocument();
+    expect(within(second).getByRole("textbox")).not.toHaveAttribute("readonly");
+    // Said of the text, and no second time of the container.
+    expect(within(second).getByText("out of date")).toBeInTheDocument();
+    expect(screen.getAllByText("out of date")).toHaveLength(1);
+  });
+
+  it("are claimed each by its own name", async () => {
+    api.translationUnits.mockResolvedValue([
+      caption("a"),
+      caption("b", { sources: [] }),
+    ]);
+    const user = userEvent.setup();
+    render();
+    await user.type(await control("Slide 1, Caption"), "!");
+    await user.type(await control("Slide 2, Caption"), "Dos");
+    await user.click(save());
+    await waitFor(() => expect(api.update).toHaveBeenCalledOnce());
+    expect(body()).toEqual({
+      slides: [row("a", "Uno!", 1), row("b", "Dos", 2)],
+      _provenance: {
+        "slides#a.caption": {
+          origin: "translated",
+          sourceLocale: "en",
+          sourceFingerprint: FINGERPRINT,
+        },
+        "slides#b.caption": { origin: "original" },
+      },
+      _rev: "7.es:3",
+    });
+  });
+
+  it("leave a container it does not list as it was", async () => {
+    api.translationUnits.mockResolvedValue([caption("a"), caption("b")]);
+    render();
+    expect(
+      within(await text("Search, Summary")).getByText("Summary in English")
+    ).toBeInTheDocument();
+    expect(await control("Search, Summary")).not.toHaveAttribute("readonly");
   });
 });
 

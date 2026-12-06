@@ -228,7 +228,7 @@ export const LINK_PROPS = {
   },
   // How the page relates to where it links: an HTML-level detail, so in
   // Advanced › HTML with the block's other HTML settings.
-  rel: { label: "Link relationship", type: "text", group: "advanced" },
+  rel: { label: "Tell search engines", type: "text", group: "advanced" },
 } as const;
 
 /**

@@ -20,6 +20,7 @@ import {
   siteTextStyles,
   siteTextUses,
   tokenCustomProperty,
+  tokenIdentity,
   tokenRef,
   type SiteTextEntry,
   type SiteTextMap,
@@ -31,6 +32,7 @@ import {
   textStylesOf,
 } from "@nextlyhq/blocks-engine";
 
+import { EDITOR_WORDS, TEXT_PREVIEW_WORDS } from "../../glossary/editor-words";
 import { declarationsText } from "../../inspector/code-hints";
 import { fluidRange, lengthInPx } from "../../styles/fluid-size";
 import { sharedStyleName } from "../../styles/shared-style-library";
@@ -50,6 +52,8 @@ export interface TypeSizeChoice {
   readonly name: string;
   /** Its size and line height, as {@link pairWords} says them. */
   readonly pair: string;
+  /** Its size, as written, to draw a preview of it at its true size. */
+  readonly value: string;
 }
 
 /** One row as the panel draws it. */
@@ -65,6 +69,11 @@ export interface SiteTextRowView {
   readonly typeSize: TypeSizeChoice | undefined;
   /** The size the row's text is drawn at, in px, where it reads as one. */
   readonly px: number | undefined;
+  /**
+   * The size the row writes, as written, where it writes one: a fluid size
+   * is measured from it at the canvas's width.
+   */
+  readonly size: string | undefined;
   /** Whether the site states this row (it is not the built-in one). */
   readonly stated: boolean;
   /**
@@ -120,7 +129,217 @@ export function typeSizeChoices(
       lineHeight: entry.lineHeight?.identity,
       name: entry.label,
       pair: pairWords(entry.row.value, entry.lineHeight?.value),
+      value: entry.row.value,
     }));
+}
+
+/**
+ * A type size as a row pointing at it says it: its name, its size in px (a
+ * fluid size by its smallest and largest), then the line height the row
+ * writes: "H1 · 36 / 1.15", "H1 · 32 → 48 / 1.17".
+ */
+function typeSizeWords(
+  name: string,
+  size: string,
+  line: string | undefined
+): string {
+  const range = fluidRange(size);
+  const px = lengthInPx(size);
+  const sized =
+    range !== undefined
+      ? `${number(range.minPx)} → ${number(range.maxPx)}`
+      : px !== undefined
+        ? number(px)
+        : size;
+  return line === undefined || line === ""
+    ? `${name} · ${sized}`
+    : `${name} · ${sized} / ${line}`;
+}
+
+/** What the canvas measures a row's text at: its size, line height and font. */
+export interface MeasuredText {
+  /** The size in px. */
+  readonly px: number;
+  /** The line height as a ratio of the size, or none where it is `normal`. */
+  readonly line: number | undefined;
+  /** The font the page draws it in, as its stack. */
+  readonly family: string | undefined;
+  /** The weight the page draws it at. */
+  readonly weight: string | undefined;
+}
+
+/**
+ * What a row that writes nothing says: the size and line height the canvas
+ * measures, then that the site's own CSS sets them ("16 / 1.5 · site's
+ * own"), or only that, while nothing could be measured.
+ */
+export function measuredWords(measured: MeasuredText | undefined): string {
+  if (measured === undefined) return SITE_OWN_WORDS;
+  const pair =
+    measured.line === undefined
+      ? number(measured.px)
+      : `${number(measured.px)} / ${number(measured.line)}`;
+  return `${pair} · ${TEXT_PREVIEW_WORDS.siteOwn}`;
+}
+
+/** The element a probe for each row is, inside a copy of the page's root. */
+const PROBE: Readonly<Record<SiteTextRole, string | undefined>> = {
+  body: undefined,
+  h1: "h1",
+  h2: "h2",
+  h3: "h3",
+  h4: "h4",
+  h5: "h5",
+  h6: "h6",
+  link: "a",
+  button: "a",
+  caption: "figcaption",
+};
+
+/**
+ * What the page draws each row's text at, measured in the canvas's
+ * document: the page's root for Body, and for every other row an element of
+ * its kind inside an empty copy of the root, so the site's own CSS and the
+ * site text rules reach it as they reach the page. The copy is hidden and
+ * taken out again at once, and the page's own elements are never touched.
+ * `undefined` where the canvas has no page.
+ */
+export function measureSiteText(
+  doc: Document | null
+): Partial<Record<SiteTextRole, MeasuredText>> | undefined {
+  const root = doc?.querySelector<HTMLElement>(ROW_SELECTOR.body) ?? null;
+  const view = doc?.defaultView ?? null;
+  if (doc === null || root === null || view === null) return undefined;
+  const copy = root.cloneNode(false) as HTMLElement;
+  copy.removeAttribute("id");
+  copy.setAttribute("aria-hidden", "true");
+  // Hidden one property at a time, so the root's own inline style stays.
+  copy.style.setProperty("position", "absolute");
+  copy.style.setProperty("visibility", "hidden");
+  copy.style.setProperty("pointer-events", "none");
+  copy.style.setProperty("inset-inline-start", "-10000px");
+  (root.parentElement ?? doc.body).append(copy);
+  const out: Partial<Record<SiteTextRole, MeasuredText>> = {};
+  try {
+    for (const role of SITE_TEXT_ROLES) {
+      const tag = PROBE[role];
+      let probe: HTMLElement = root;
+      if (tag !== undefined) {
+        probe = doc.createElement(tag);
+        if (role === "button") probe.className = "nx-bt-core--button";
+        probe.textContent = "Ag";
+        copy.append(probe);
+      }
+      const read = measured(view.getComputedStyle(probe));
+      if (read !== undefined) out[role] = read;
+    }
+  } finally {
+    copy.remove();
+  }
+  return out;
+}
+
+/** A computed style's text size, line height and font, where it has a size. */
+function measured(style: CSSStyleDeclaration): MeasuredText | undefined {
+  const px = Number.parseFloat(style.fontSize);
+  if (!Number.isFinite(px) || px <= 0) return undefined;
+  const linePx = Number.parseFloat(style.lineHeight);
+  const family = style.fontFamily.trim();
+  const weight = style.fontWeight.trim();
+  return {
+    px,
+    line: Number.isFinite(linePx) ? linePx / px : undefined,
+    family: family === "" ? undefined : family,
+    weight: weight === "" ? undefined : weight,
+  };
+}
+
+/** The heading rows, whose font is the Headings font. */
+const HEADING_ROLES: ReadonlySet<SiteTextRole> = new Set([
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+]);
+
+/** A font value as a stack a preview can draw, or none that only the page resolves. */
+function drawableStack(value: string | undefined): string | undefined {
+  return value === undefined || value.trim() === "" || /var\s*\(/i.test(value)
+    ? undefined
+    : value;
+}
+
+/**
+ * The font a row itself writes, as a stack, or `undefined` for none: as the
+ * engine writes the row, so a row following a text style writes the style's
+ * font, not the one it keeps for when it stops following it.
+ *
+ * @param classes - the site's classes, where its text styles are
+ */
+export function rowOwnFontStack(
+  tokens: SiteTokenSet,
+  role: SiteTextRole,
+  mode: TokenMode,
+  classes?: readonly NamedClass[]
+): string | undefined {
+  const rows = resolveSiteText(tokens.siteText);
+  const written = siteTextStyles(role, rows[role], classes)?.base?.base;
+  return drawableStack(valueText(written?.fontFamily, tokens, mode));
+}
+
+/**
+ * The font a row is drawn in by what the site writes: its own, or for a
+ * heading, else the Body row's, as headings take the body text's font.
+ * `undefined` for a row that writes none, whose font is the site's own.
+ */
+export function rowFontStack(
+  tokens: SiteTokenSet,
+  role: SiteTextRole,
+  mode: TokenMode,
+  classes?: readonly NamedClass[]
+): string | undefined {
+  const own = rowOwnFontStack(tokens, role, mode, classes);
+  if (own !== undefined || !HEADING_ROLES.has(role)) return own;
+  return rowOwnFontStack(tokens, "body", mode, classes);
+}
+
+/**
+ * The font a type size's preview is drawn in: the Headings font where a
+ * heading row points at it (and does not follow a text style), else the
+ * Body font, and the site's body font variable while neither writes one.
+ */
+export function typeSizeFontStack(
+  tokens: SiteTokenSet,
+  identity: string,
+  mode: TokenMode
+): string | undefined {
+  const rows = resolveSiteText(tokens.siteText);
+  // A heading following a text style draws the style's size and font, so
+  // the size and font it keeps for later say nothing of this type size.
+  const heading = [...HEADING_ROLES].find(role => {
+    const entry = rows[role];
+    const size = entry?.fontSize;
+    return (
+      entry?.textStyle === undefined &&
+      isTokenRef(size) &&
+      size.$token === identity
+    );
+  });
+  const written = rowFontStack(tokens, heading ?? "body", mode);
+  if (written !== undefined) return written;
+  // By identity, the one a rename leaves alone.
+  const body = tokens.tokens.find(
+    token => tokenIdentity(token) === "font.body"
+  );
+  return drawableStack(
+    body === undefined
+      ? undefined
+      : mode === "dark"
+        ? (body.values.dark ?? body.values.light)
+        : body.values.light
+  );
 }
 
 /**
@@ -170,26 +389,29 @@ export function siteTextRowViews(
         pair: sharedStyleName(followed),
         typeSize: undefined,
         px: size === undefined ? undefined : lengthInPx(size),
+        size,
         stated: true,
         follows: { id: followed.id, name: sharedStyleName(followed) },
       };
     }
     const size = valueText(entry?.fontSize, tokens, mode);
+    const line = valueText(entry?.lineHeight, tokens, mode);
     const pointed = entry?.fontSize;
+    const typeSize = isTokenRef(pointed)
+      ? choices.find(choice => choice.size === pointed.$token)
+      : undefined;
     return {
       role,
       label: SITE_TEXT_LABELS[role],
       entry,
-      pair: rowPair(
-        role,
-        entry,
-        size,
-        valueText(entry?.lineHeight, tokens, mode)
-      ),
-      typeSize: isTokenRef(pointed)
-        ? choices.find(choice => choice.size === pointed.$token)
-        : undefined,
+      // A row pointing at a type size names it, with the values it writes.
+      pair:
+        typeSize === undefined
+          ? rowPair(role, entry, size, line)
+          : typeSizeWords(typeSize.name, typeSize.value, line),
+      typeSize,
       px: size === undefined ? undefined : lengthInPx(size),
+      size,
       stated:
         tokens.siteText !== undefined && Object.hasOwn(tokens.siteText, role),
     };
@@ -360,7 +582,7 @@ export function siteTextUseWords(
     identities.some(identity => usedBy(identity, role))
   );
   if (roles.length === 0) return undefined;
-  return `Site text: ${roles.map(role => SITE_TEXT_LABELS[role]).join(", ")}`;
+  return `${EDITOR_WORDS.siteText}: ${roles.map(role => SITE_TEXT_LABELS[role]).join(", ")}`;
 }
 
 /** The type size a value points at, where it points at one. */

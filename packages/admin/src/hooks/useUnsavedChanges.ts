@@ -189,7 +189,8 @@ function keysBeside(pathname: string): readonly string[] {
  * Whether a move changes nothing but what the form's page shows beside it: the
  * same address but for an editor's open tab, or for a translation page's
  * source and history. That keeps the same form mounted on every editor, a new
- * entry's among them, which has no document to stay on yet.
+ * entry's
+ * among them, which has no document to stay on yet.
  */
 function showsAnotherPart(
   from: { pathname: string; search: string },
@@ -210,7 +211,7 @@ function showsAnotherPart(
 /**
  * Whether a move is between one document's edit address and its own views,
  * opens or moves through its history beside it, opens another of its editor's
- * tabs, or shows another source or the history beside its translation. The same page answers
+ * tabs, or shows another source beside its translation. The same page answers
  * all of them and keeps the same form mounted, so nothing unsaved is left
  * behind. Any other query change — a language among them — still counts, and
  * so does another document's view.

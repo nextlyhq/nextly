@@ -1,5 +1,6 @@
 /**
- * Which languages a field can be translated from: those whose own value for
+ * Which languages a field can be translated from, where the server doesn't
+ * list its text and so doesn't say: those whose own value for
  * the field is published and known to be up to date, never the language being
  * written. Text nobody has published, or whose own source moved on, is not a
  * text to translate from.

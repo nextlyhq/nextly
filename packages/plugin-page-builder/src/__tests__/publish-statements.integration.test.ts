@@ -33,10 +33,9 @@ import { buildClaims, signAccessToken } from "nextly/auth";
 import { createDynamicHandlers } from "nextly/runtime";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { pageBuilder } from "../plugin";
-
 import { startupSettled } from "./entry-page-claims-harness";
 import { naming, openStatementLog } from "./statement-log";
+import { withSweepsHeld } from "./sweeps-held";
 
 const ORIGIN = "http://localhost";
 const CSRF = "c".repeat(64);
@@ -94,11 +93,22 @@ type Route = "direct" | "rest";
  * transaction takes the collection's named locks, reads its registry row for
  * share and lets the named locks go (`holdEntityForWrite`), measured as
  * exactly those three statements more on each route.
+ *
+ * On SQLite one more (from 78/87) and on PostgreSQL two more (from 83/93)
+ * since an entry write holds its collection there too: it reads its registry
+ * row's id and version under the hold, and on PostgreSQL takes the
+ * collection's advisory lock before it. Measured with the hold and without
+ * it, on each route.
+ *
+ * Two fewer on the REST save (from 88, 95 and 98) since a value sent as it was
+ * keeps the record of where it came from: the save sends the title and slug
+ * unchanged, so their records are read and not written again. Measured
+ * without the hold as two fewer too, on SQLite and PostgreSQL (85 and 91).
  */
 const PINS: Readonly<Record<TestDialect, Readonly<Record<Route, number>>>> = {
-  sqlite: { direct: 78, rest: 87 },
-  postgresql: { direct: 83, rest: 93 },
-  mysql: { direct: 89, rest: 98 },
+  sqlite: { direct: 79, rest: 86 },
+  postgresql: { direct: 85, rest: 93 },
+  mysql: { direct: 89, rest: 96 },
 };
 
 /**
@@ -155,48 +165,6 @@ function pageDocument(text: string, placed: readonly string[][]) {
         ids.map((id, use) => placing(`c${String(at)}-${String(use)}`, id))
       ),
     ],
-  };
-}
-
-/** The jobs service as the plugin's own context hands it over. */
-type JobsService = { runSweepNow(...args: unknown[]): Promise<unknown> };
-
-/**
- * The page builder, with each sweep it starts held until `release`: a sweep
- * is the jobs pass's work, started by a write at most once a second, so a
- * count it may or may not land in is a count no two runs agree on.
- */
-function withSweepsHeld(): {
-  plugin: ReturnType<typeof pageBuilder>;
-  release: () => Promise<void>;
-} {
-  const plugin = pageBuilder();
-  const held: (() => Promise<unknown>)[] = [];
-  const init = plugin.init;
-  if (init === undefined) throw new Error("the page builder has no init");
-  plugin.init = ctx => {
-    const services = ctx.services as unknown as { jobs: JobsService };
-    const own = Object.getOwnPropertyDescriptor(services, "jobs");
-    Object.defineProperty(services, "jobs", {
-      configurable: true,
-      get: () => {
-        const jobs = (own?.get?.call(services) ?? own?.value) as JobsService;
-        return {
-          ...jobs,
-          runSweepNow: (...args: unknown[]) => {
-            held.push(() => jobs.runSweepNow(...args));
-            return Promise.resolve({ claimed: 0 });
-          },
-        };
-      },
-    });
-    return init(ctx);
-  };
-  return {
-    plugin,
-    release: async () => {
-      while (held.length > 0) await held.shift()?.();
-    },
   };
 }
 

@@ -7,7 +7,9 @@
  * width, default value, the validation rules, placeholder); this module adds
  * what only a form has, and narrows what a form does not honour:
  * - a dropdown's and a radio group's choices, stored as plain label and value
- *   pairs, and whether a dropdown takes several;
+ *   pairs with a description line where they are drawn as radios or
+ *   checkboxes, whether a dropdown takes several, and a one-choice
+ *   dropdown's placeholder and whether it starts empty;
  * - a checkbox as one yes or no, with no list of choices;
  * - a text area's rows, a file's accepted types and several files, a date's
  *   bounds, a number's step and a hidden field's value;
@@ -26,6 +28,7 @@
 
 import {
   FieldOptionsEditor,
+  SegmentedChoice,
   withOptionIds,
   type FieldOptionsEditorProps,
   type FieldSettingsConditionsProps,
@@ -34,6 +37,7 @@ import {
   type FieldSettingsSurfaceControlProps,
 } from "@nextlyhq/plugin-sdk/admin";
 import {
+  Button,
   Checkbox,
   FormLabelWithTooltip,
   Input,
@@ -43,7 +47,13 @@ import {
 } from "@nextlyhq/ui";
 import { type JSX, type ReactNode, useCallback, useState } from "react";
 
-import type { AnyFieldValidation, AnyFormField } from "../../../types";
+import type {
+  AnyFieldValidation,
+  AnyFormField,
+  ChoiceExtras,
+  ChoiceLayout,
+  ChoiceLimits,
+} from "../../../types";
 import { enforcedValidationRules } from "../../../utils/enforced-validation";
 import { oneResponseEmailField } from "../../../utils/field-references";
 import {
@@ -51,6 +61,7 @@ import {
   ONE_RESPONSE_FIELD_REASON,
 } from "../../../utils/one-response-field";
 import { useFormBuilder } from "../../context/FormBuilderContext";
+import { UploadsStatusAlert } from "../uploads-status-alert";
 
 import { ConditionalLogicEditor } from "./ConditionalLogicEditor";
 import { fromPanelField, toPanelField, withFormOnly } from "./panel-field";
@@ -150,7 +161,16 @@ function FormChoices(props: FieldSettingsControlProps): JSX.Element {
   const changeRows = useCallback(
     (next: KitOption[]) => {
       setRows(next);
-      const options = next.map(({ label, value }) => ({ label, value }));
+      const options = next.map(
+        ({ label, value, description, image, icon, keepInPlace }) => ({
+          label,
+          value,
+          ...(description === undefined ? {} : { description }),
+          ...(image === undefined ? {} : { image }),
+          ...(icon === undefined ? {} : { icon }),
+          ...(keepInPlace === undefined ? {} : { keepInPlace }),
+        })
+      );
       const form = fromPanelField({ ...field, options });
       onChange(
         toPanelField(
@@ -167,11 +187,43 @@ function FormChoices(props: FieldSettingsControlProps): JSX.Element {
     },
     [field, onChange]
   );
+  // A radio list, or a dropdown taking several (drawn as checkboxes), shows
+  // a second line under each choice; a one-choice dropdown's options show
+  // one, and it has an empty first choice instead.
+  const several = field.type === "select" && field.hasMany === true;
+  // A radio list and a set of checkboxes draw each choice as its own control,
+  // so they take pictures, an Other choice and a layout too.
+  const listed = field.type === "radio" || several;
+  const extras = fromPanelField(field) as ChoiceExtras;
+  // The default is marked on its choice's row, one place for it: a radio
+  // where the field takes one answer, a checkbox on each where several.
+  // Several defaults are the form's own setting, which the panel's field
+  // has no place for, so they are written through the form field.
+  const setDefaults = (values: string[]) =>
+    onChange(withDefaults(field, values, several));
   return (
     <div className="space-y-4">
       <fieldset disabled={readOnly} className="contents">
-        <FieldOptionsEditor options={rows} onOptionsChange={changeRows} />
+        <FieldOptionsEditor
+          options={rows}
+          onOptionsChange={changeRows}
+          descriptions={listed}
+          {...(listed && extras.choicePictures !== undefined
+            ? { pictures: extras.choicePictures }
+            : {})}
+          defaults={{
+            several,
+            chosen: chosenDefaults(fromPanelField(field).defaultValue),
+            onDefaultsChange: setDefaults,
+          }}
+          // A value is taken from its label until the author asks to see it.
+          valuesSwitch
+          // A choice may keep its place only while the choices are shuffled;
+          // its place is kept, unread, while they aren't.
+          keepInPlace={listed && extras.shuffleChoices === true}
+        />
       </fieldset>
+      {listed && <ChoiceExtrasSettings {...props} />}
       {field.type === "select" && (
         <Toggle
           id={`${field.id}-several`}
@@ -179,9 +231,335 @@ function FormChoices(props: FieldSettingsControlProps): JSX.Element {
           help="A visitor may pick more than one option."
           checked={field.hasMany === true}
           readOnly={readOnly}
-          onChange={hasMany => onChange({ ...field, hasMany })}
+          // Several defaults become the first where one answer is taken.
+          onChange={hasMany =>
+            onChange(
+              withDefaults(
+                { ...field, hasMany },
+                chosenDefaults(fromPanelField(field).defaultValue),
+                hasMany
+              )
+            )
+          }
         />
       )}
+      {several && <PickLimitsSettings {...props} />}
+      {field.type === "select" && !several && <EmptyChoice {...props} />}
+    </div>
+  );
+}
+
+/** A choice field's default as the values chosen, none where it has none. */
+function chosenDefaults(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return value.filter(
+      (each): each is string => typeof each === "string" && each !== ""
+    );
+  }
+  return typeof value === "string" && value !== "" ? [value] : [];
+}
+
+/**
+ * `field` with `chosen` as its default, in the shape `several` takes: a list,
+ * or the first value alone; none where none is chosen.
+ */
+function withDefaults(
+  field: FieldSettingsControlProps["field"],
+  chosen: readonly string[],
+  several: boolean
+): FieldSettingsControlProps["field"] {
+  const { defaultValue: _dropped, ...form } = fromPanelField(field);
+  void _dropped;
+  const first = chosen[0];
+  if (first === undefined) return toPanelField(form, field.id);
+  return toPanelField(
+    { ...form, defaultValue: several ? [...chosen] : first },
+    field.id
+  );
+}
+
+/** The pictures a list's choices may carry, as the segmented choice offers them. */
+const PICTURE_CHOICES = [
+  { value: "none", label: "None" },
+  { value: "images", label: "Images" },
+  { value: "icons", label: "Icons" },
+] as const;
+
+/** How a list's choices may sit, as the segmented choice offers them. */
+const LAYOUT_CHOICES: readonly { value: ChoiceLayout; label: string }[] = [
+  { value: "list", label: "List" },
+  { value: "2-columns", label: "2 columns" },
+  { value: "3-columns", label: "3 columns" },
+  { value: "inline", label: "Inline" },
+];
+
+/**
+ * What a radio list and a set of checkboxes add to their choices, under
+ * them: a picture with each (set on the choice's own row), an "Other" choice
+ * with a box for the visitor's own answer, and how the choices sit. The
+ * defaults are stored as nothing, as a field saved before them is.
+ */
+function ChoiceExtrasSettings(props: FieldSettingsControlProps): JSX.Element {
+  const { field, readOnly, onChange } = props;
+  const extras = fromPanelField(field) as ChoiceExtras;
+  const set = (changes: Partial<ChoiceExtras>) =>
+    onChange(withFormOnly(field, changes));
+  const picturesId = `${field.id}-pictures`;
+  const layoutId = `${field.id}-layout`;
+  return (
+    <div className="space-y-4">
+      <div className="space-y-2">
+        <Label id={picturesId}>Pictures</Label>
+        <SegmentedChoice
+          aria-labelledby={picturesId}
+          size="bordered"
+          options={PICTURE_CHOICES}
+          value={extras.choicePictures ?? "none"}
+          disabled={readOnly}
+          onSelect={next =>
+            set({
+              choicePictures:
+                next === "images" || next === "icons" ? next : undefined,
+              // Pictures read best three to a row, until laid out otherwise.
+              ...(next === "images" && extras.choiceLayout === undefined
+                ? { choiceLayout: "3-columns" }
+                : {}),
+            })
+          }
+        />
+        <p className="text-xs text-muted-foreground">
+          An image or an icon above each choice, set on its row.
+        </p>
+      </div>
+      <OtherChoiceSettings {...props} />
+      <div className="space-y-2">
+        <Label id={layoutId}>Layout</Label>
+        <SegmentedChoice
+          aria-labelledby={layoutId}
+          size="bordered"
+          options={LAYOUT_CHOICES}
+          value={extras.choiceLayout ?? "list"}
+          disabled={readOnly}
+          onSelect={next =>
+            set({
+              choiceLayout:
+                next === "list" ? undefined : (next as ChoiceLayout),
+            })
+          }
+        />
+        <p className="text-xs text-muted-foreground">
+          Columns become one on a narrow screen.
+        </p>
+      </div>
+      <Toggle
+        id={`${field.id}-shuffle`}
+        label="Shuffle choices"
+        help="Each visitor sees the choices in a new order. Choices kept in place and “Other” stay where they are."
+        checked={extras.shuffleChoices === true}
+        readOnly={readOnly}
+        // Off is stored as nothing, as a field saved before the setting is.
+        onChange={on => set({ shuffleChoices: on ? true : undefined })}
+      />
+    </div>
+  );
+}
+
+/**
+ * How many choices a dropdown taking several asks for: two numbers, blank
+ * for no limit, the same in both for exactly that many. A pair that can't
+ * be met is said at once; the form's own check refuses to save it.
+ */
+function PickLimitsSettings(props: FieldSettingsControlProps): JSX.Element {
+  const { field, readOnly, onChange } = props;
+  const limits = (fromPanelField(field) as { choiceLimits?: ChoiceLimits })
+    .choiceLimits;
+  const setLimit = (key: "min" | "max", value: number | undefined) => {
+    const next = { ...limits, [key]: value };
+    // A bound left blank is stored as none, and no bounds as no setting.
+    const kept: ChoiceLimits = {
+      ...(next.min === undefined ? {} : { min: next.min }),
+      ...(next.max === undefined ? {} : { max: next.max }),
+    };
+    const choiceLimits =
+      kept.min === undefined && kept.max === undefined ? undefined : kept;
+    onChange(withFormOnly(field, { choiceLimits }));
+  };
+  const fewestId = `${field.id}-fewest-picks`;
+  const mostId = `${field.id}-most-picks`;
+  const unmet =
+    limits?.min !== undefined &&
+    limits.max !== undefined &&
+    limits.max < limits.min;
+  return (
+    <div className="space-y-2">
+      <div className="grid grid-cols-2 gap-3">
+        {[
+          { id: fewestId, label: "Fewest picks", key: "min" as const },
+          { id: mostId, label: "Most picks", key: "max" as const },
+        ].map(each => (
+          <div key={each.key} className="space-y-1">
+            <Label htmlFor={each.id}>{each.label}</Label>
+            <Input
+              id={each.id}
+              type="number"
+              min={1}
+              step={1}
+              inputMode="numeric"
+              value={limits?.[each.key] ?? ""}
+              disabled={readOnly}
+              aria-invalid={unmet}
+              onChange={e =>
+                setLimit(each.key, numberOrUndefined(e.target.value))
+              }
+            />
+          </div>
+        ))}
+      </div>
+      {unmet ? (
+        <p role="alert" className="text-xs text-destructive">
+          The most picks can&apos;t be fewer than the fewest.
+        </p>
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          Blank for no limit. The same in both asks for exactly that many.
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The "Other" choice: a quiet "Add “Other” choice" while there is none, and
+ * once there is, its words and its box's example text, and a way to take it
+ * away. Empty words store nothing, so the page says "Other" and "Please say".
+ */
+function OtherChoiceSettings(props: FieldSettingsControlProps): JSX.Element {
+  const { field, readOnly, onChange } = props;
+  const other = (fromPanelField(field) as ChoiceExtras).otherChoice;
+  const setOther = (next: ChoiceExtras["otherChoice"]) =>
+    onChange(withFormOnly(field, { otherChoice: next }));
+  if (other === undefined) {
+    return (
+      <button
+        type="button"
+        disabled={readOnly}
+        onClick={() => setOther({})}
+        className="rounded-sm text-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        <span aria-hidden="true">+ </span>
+        Add “Other” choice
+      </button>
+    );
+  }
+  const words = (value: string) => (value === "" ? undefined : value);
+  return (
+    <div className="space-y-2 rounded-md border border-border p-2">
+      <div className="flex items-center gap-2">
+        <Input
+          aria-label="Other choice's words"
+          value={other.label ?? ""}
+          placeholder="Other"
+          disabled={readOnly}
+          onChange={event =>
+            setOther({ ...other, label: words(event.target.value) })
+          }
+          className="h-7 flex-1 text-sm"
+        />
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          aria-label="Remove the Other choice"
+          disabled={readOnly}
+          onClick={() => setOther(undefined)}
+          className="h-7 px-2 text-xs"
+        >
+          Remove
+        </Button>
+      </div>
+      <Input
+        aria-label="Other box's example text"
+        value={other.placeholder ?? ""}
+        placeholder="Please say"
+        disabled={readOnly}
+        onChange={event =>
+          setOther({ ...other, placeholder: words(event.target.value) })
+        }
+        className="h-7 text-xs"
+      />
+      <p className="text-xs text-muted-foreground">
+        Last in the list, with a box for the visitor&rsquo;s own answer, which
+        is saved as they typed it.
+      </p>
+    </div>
+  );
+}
+
+/**
+ * A one-choice dropdown's empty first choice: its words (the placeholder,
+ * "Choose…" where there are none), and whether the dropdown starts on it at
+ * all. Off, it opens on the default choice, or the first one, and has no
+ * words to set.
+ */
+function EmptyChoice(props: FieldSettingsControlProps): JSX.Element {
+  const { field, readOnly, onChange } = props;
+  const form = fromPanelField(field) as Extract<
+    AnyFormField,
+    { type: "select" }
+  >;
+  const startEmpty = form.startEmpty !== false;
+  const placeholderId = `${field.id}-placeholder`;
+  const switchId = `${field.id}-start-empty`;
+  return (
+    <div className="space-y-4">
+      <div className="space-y-2">
+        <Label htmlFor={placeholderId}>Placeholder</Label>
+        <Input
+          id={placeholderId}
+          aria-describedby={`${placeholderId}-help`}
+          value={field.admin?.placeholder ?? ""}
+          placeholder="Choose…"
+          disabled={readOnly || !startEmpty}
+          onChange={event =>
+            onChange({
+              ...field,
+              admin: {
+                ...field.admin,
+                placeholder:
+                  event.target.value === "" ? undefined : event.target.value,
+              },
+            })
+          }
+        />
+        <p
+          id={`${placeholderId}-help`}
+          className="text-xs text-muted-foreground"
+        >
+          Shown until a choice is made. Not sent with the answer.
+        </p>
+      </div>
+      <div className="flex items-start justify-between gap-4">
+        <div className="space-y-1">
+          <Label htmlFor={switchId}>Start empty</Label>
+          <p id={`${switchId}-help`} className="text-xs text-muted-foreground">
+            Visitors must pick. Off: it opens on the default choice, or the
+            first one.
+          </p>
+        </div>
+        <Switch
+          id={switchId}
+          aria-describedby={`${switchId}-help`}
+          checked={startEmpty}
+          disabled={readOnly}
+          // On is the default, stored as nothing, as a dropdown saved before
+          // the setting is.
+          onCheckedChange={on =>
+            onChange(
+              withFormOnly(field, { startEmpty: on ? undefined : false })
+            )
+          }
+        />
+      </div>
     </div>
   );
 }
@@ -446,6 +824,9 @@ function FileSettings(props: FieldSettingsSurfaceControlProps): JSX.Element {
       {/* Which notifications carry its files is chosen on each
           notification's page (Attach files from); a field's earlier switch
           stays stored as what a notification saved before attaches. */}
+      {/* Said beside the field that takes files, where the author decides
+          to ask for one, when the site cannot keep them. */}
+      <UploadsStatusAlert />
     </div>
   );
 }
@@ -525,6 +906,13 @@ export const FORMS_FIELD_SURFACE: FieldSettingsSurface = {
   ],
   extraSettings: { general: FormTypeSettings, validation: FileSizeSetting },
   conditions: FormConditions,
+  // Visitors fill a form's fields in, and each submission keeps the answers.
+  words: {
+    labelHelp:
+      "What visitors see above the field. Left blank, the name is shown.",
+    requiredHelp: "Visitors can't submit the form without it",
+    defaultValueHelp: "Filled in when a visitor opens the form.",
+  },
   // Offered only where the form's checks read the rule for that type: a rule
   // nothing enforces would let an author set a limit visitors never meet.
   validationRules: (type, allowed) => {
@@ -537,7 +925,8 @@ export const FORMS_FIELD_SURFACE: FieldSettingsSurface = {
     checkbox: {},
     // What the visitor agrees to is what makes a consent, so it comes first.
     consent: { defining: ConsentText },
-    select: { defining: FormChoices },
-    radio: { defining: FormChoices },
+    // Each marks its default on the choice's own row.
+    select: { defining: FormChoices, definesDefault: true },
+    radio: { defining: FormChoices, definesDefault: true },
   },
 };

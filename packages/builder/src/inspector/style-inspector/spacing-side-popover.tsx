@@ -18,16 +18,17 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
-  PopoverContent,
 } from "@nextlyhq/ui";
 import { MoreHorizontal, X } from "lucide-react";
 import * as React from "react";
 
 import { isElement, isInput } from "../../canvas/dom-kind";
 import { useCanvasTokenMode } from "../../canvas/prefers-dark";
+import { BuilderPopoverContent } from "../../popups/builder-popover";
 import type { StyleControl } from "../../styles/style-controls";
 import { SegmentChoices } from "../segment-choices";
 
+import { InheritedValue } from "./inherited-value";
 import { CompactSides } from "./spacing-box";
 import {
   identityOfKey,
@@ -35,6 +36,7 @@ import {
   offeredPreset,
   presetKey,
   presetLabels,
+  presetSummaries,
   spacingPresets,
 } from "./spacing-presets";
 import type { ApplyTo } from "./spacing-side";
@@ -79,6 +81,11 @@ export interface SpacingSidePopoverProps {
   readonly control: StyleControl;
   readonly stored: StyleValue | undefined;
   readonly tokens: SiteTokenSet | undefined;
+  /**
+   * The value in force on the side while it holds none of its own, as its
+   * number shows it: a site variable by its value, never its CSS.
+   */
+  readonly inherited: string | undefined;
   /** The digit it opened typing, for quick entry. */
   readonly seed: string | undefined;
   readonly applyTo: ApplyTo;
@@ -152,7 +159,7 @@ export function SpacingSidePopover(
   // leaving it, and its refusal is still said under the side.
   const leave = (to: SideClose): void => props.onClose(to);
   return (
-    <PopoverContent
+    <BuilderPopoverContent
       ref={content}
       // Drawn at the page's end, outside the builder's element: the class
       // brings the builder's tokens (its borders, the shared green) with it.
@@ -235,6 +242,7 @@ export function SpacingSidePopover(
           options={[NONE, ...presets.map(preset => presetKey(preset.identity))]}
           on={offeredPreset(stored, presets)}
           labels={presetLabels(presets)}
+          summaries={presetSummaries(presets)}
           labelId={`${id}-presets`}
           onChoose={choice => {
             const identity = identityOfKey(choice);
@@ -247,6 +255,7 @@ export function SpacingSidePopover(
       </label>
       {/* With its unit menu, which the box's own sides have no room for. */}
       <CompactSides.Provider value={false}>
+        <InheritedValue.Provider value={props.inherited}>
         <NumericField
           id={`${id}-number`}
           control={control}
@@ -260,6 +269,7 @@ export function SpacingSidePopover(
             value === null ? record(props.onCommit(null)) : write(value)
           }
         />
+        </InheritedValue.Provider>
       </CompactSides.Provider>
       {props.refusal === null ? null : (
         <p
@@ -290,7 +300,7 @@ export function SpacingSidePopover(
           }
         }}
       />
-    </PopoverContent>
+    </BuilderPopoverContent>
   );
 }
 

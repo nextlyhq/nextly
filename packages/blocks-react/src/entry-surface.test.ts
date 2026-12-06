@@ -27,12 +27,16 @@ import * as embedModule from "./blocks/embed";
 import * as embedProvidersModule from "./blocks/embed-providers";
 import * as blocksEntry from "./blocks/index";
 import * as listReadModule from "./blocks/list-read";
+import * as menuModule from "./blocks/menu";
+import * as menuLinksModule from "./blocks/menu-links";
+import * as menuPhoneModule from "./blocks/menu-phone";
 import * as blockPropsModule from "./blocks/props";
 import * as typographyDefaultsModule from "./blocks/typography-defaults";
 import * as formModule from "./blocks/form";
 import * as formFieldsModule from "./blocks/form-fields";
 import * as headingAnchorsModule from "./blocks/heading-anchors";
 import * as containerRootModule from "./blocks/container-root";
+import * as stretchedLinkModule from "./blocks/stretched-link";
 import * as componentSourceModule from "./component-source";
 import * as contextModule from "./context";
 import * as imageSlotModule from "./image-slot";
@@ -175,10 +179,17 @@ const SOURCE_MODULES: ReadonlyArray<{
     // by `anchorsWithin`.
     internal: [
       "anchorsWithin",
+      // The renderer's own way to put a field on a host's context (the
+      // outline, a style's icon) without copying a class instance.
+      "contextWith",
       "contextBeforeOutline",
       "headingAnchors",
       "outlineAnchors",
+      "outlineAreaOf",
       "outlineForPart",
+      // The site's screen sizes a page part is compiled under, for a block
+      // here that places a rule at one of them (a Menu's phone menu).
+      "outlineScreenSizesOf",
       "passageAnchors",
       "withOutline",
     ],
@@ -195,9 +206,24 @@ const SOURCE_MODULES: ReadonlyArray<{
   {
     name: "blocks/container-root",
     module: containerRootModule,
-    // Its one value is the consumer surface: which element a Section or Box
-    // renders as its root, asked by an editor.
+    // Both values are the consumer surface: which element a Section or Box
+    // renders as its root, and whether a block draws a stretched link, each
+    // asked by an editor.
     internal: [],
+  },
+  {
+    name: "blocks/stretched-link",
+    module: stretchedLinkModule,
+    // The link's name is public, so the editor shows and checks the name the
+    // page gives; the markers, the stylesheet and the reading of a
+    // container's first heading are the renderer's own.
+    internal: [
+      "headingReadingOf",
+      "LINKED_ATTRIBUTE",
+      "STRETCHED_LINK_ATTRIBUTE",
+      "STRETCHED_LINK_CSS",
+      "STRETCHED_LINK_STYLE_KEY",
+    ],
   },
   {
     name: "image-slot",
@@ -231,6 +257,39 @@ const SOURCE_MODULES: ReadonlyArray<{
       "COMPONENT_TAG_COLLECTION",
       "EMPTY_DEFINITIONS",
       "MAX_DISCOVERED_COMPONENTS",
+    ],
+  },
+  {
+    name: "blocks/menu",
+    module: menuModule,
+    // `MENU_EMPTY_ATTRIBUTE` is public, for the editor's canvas to find an
+    // empty Menu's box. The block itself is published from `./blocks`.
+    internal: ["menu"],
+  },
+  {
+    name: "blocks/menu-links",
+    module: menuLinksModule,
+    // `menuLinksOf` is public, for the editor to read a Menu's links as the
+    // page does. The rest is the block's own declaration and how its read
+    // batches, which the block and the published routes drive.
+    internal: [
+      "MENU_LINKS_PROP",
+      "everyLink",
+      "idsByCollection",
+      "matchedRows",
+    ],
+  },
+  {
+    name: "blocks/menu-phone",
+    module: menuPhoneModule,
+    // Where "☰" shows is public, for the editor's panel to ask the rule the
+    // Menu's rules are written from. The rest is how the block draws its
+    // phone menu, which only the block drives.
+    internal: [
+      "MENU_PHONE_PARTS",
+      "MenuRules",
+      "PhoneMenu",
+      "menuLandmarkAttributes",
     ],
   },
   {
@@ -668,6 +727,9 @@ describe("the root entry", () => {
       // The box an Embed with no link draws on the editor's canvas, public so
       // the canvas draws its link field over the box the block writes.
       "EMBED_EMPTY_ATTRIBUTE",
+      // The action an Entry content block's note offers on the editor's
+      // canvas, public so the canvas acts on the name the renderer writes.
+      "ENTRY_CONTENT_ACTION_ATTRIBUTE",
       // The Entry content block's marks on the editor's canvas, public so the
       // canvas's sheet draws by the names the renderer writes.
       "ENTRY_CONTENT_DRAWN_ATTRIBUTE",
@@ -681,7 +743,15 @@ describe("the root entry", () => {
       // The log reference that note's copy button carries, public for the same
       // reason: the canvas copies the value the renderer wrote.
       "LIST_REF_ATTRIBUTE",
+      // Added deliberately: what marks an empty Menu's box on the canvas, so
+      // the editor finds it by the same string the block writes.
+      "MENU_EMPTY_ATTRIBUTE",
       "NODE_ID_ATTRIBUTE",
+      // Added deliberately: a Menu's "Show ☰ menu on" choices that name no
+      // screen size, and the width a choice shows "☰" at (below), so the
+      // editor's panel asks the rule the page's rules are written from.
+      "PHONE_MENU_ALWAYS",
+      "PHONE_MENU_NEVER",
       // The container names a preview compile aims its breakpoints at. Public
       // because the surface doing the previewing must put the same identifier
       // in its own `container-name`, and a name spelled twice can be spelled
@@ -741,6 +811,10 @@ describe("the root entry", () => {
       // Which provider an Embed's link is from, by the block's own table:
       // the editor says what it found and the thumbnail copy fetches from it.
       "detectEmbed",
+      // Added deliberately: whether a block draws a stretched link, so the
+      // editor says a linked container's Default Position is drawn as
+      // Relative, as the page's compile draws it.
+      "drawsStretchedLink",
       "emptyDataProvider",
       "fetchPolicyLabel",
       // The image and embed blocks' one filter on an address, public so a
@@ -768,6 +842,13 @@ describe("the root entry", () => {
       // The same walk with a binding run, so the editor's change check
       // watches the collection a bound list draws.
       "listCollectionsWhere",
+      // Added deliberately: a Menu's stored links read as the page reads
+      // them, so the editor's panel and page checks read the links it draws.
+      // Added deliberately: the name a Menu link's label goes by on the
+      // canvas, and the link read back from it, written in one place.
+      "menuLabelProp",
+      "menuLinkOfLabelProp",
+      "menuLinksOf",
       "migrationSourceFor",
       // Whether a recorded lookup found no field a visitor may read, so the
       // editor can say a whole source is hidden from visitors.
@@ -781,6 +862,8 @@ describe("the root entry", () => {
       // headings a page draws, for the editor's page checks to judge them by.
       "pageOutline",
       "pageStyleTrace",
+      "phoneMenuSizeOf",
+      "phoneMenuWidthOf",
       // Added deliberately: the one reading of the form a Form block names,
       // for the editor's page checks to judge it by.
       "pickedForm",
@@ -806,6 +889,9 @@ describe("the root entry", () => {
       "sharedStyleInputs",
       // The mark a site-bound value carries, read by the routes.
       "siteCopyOf",
+      // What a linked container's link is named, in the page's order, which
+      // the editor shows in its empty label and Page checks judge by.
+      "stretchedLinkName",
       "styleTextForInjection",
       // The render's own discovery, asked from outside the render. Public so a
       // publish-time check reports the components a VISITOR will not see,
@@ -816,6 +902,7 @@ describe("the root entry", () => {
       // editor's panel shows.
       "whenClickedOf",
       "withTypographyDefaults",
+      "writtenLinkName",
     ]);
   });
 
@@ -980,6 +1067,9 @@ describe("the blocks entry", () => {
       // Added deliberately: the editor's count of the entries a list draws,
       // read through the list's own read.
       "listShownCount",
+      // Added deliberately: the Menu block, a site's navigation, offered in
+      // the Add panel once the editor can pick and edit its links.
+      "menu",
       // Added deliberately: how a list's stored custom source reads, for the
       // editor's choice of it and the host that runs it.
       "namedListBase",
@@ -1053,6 +1143,10 @@ describe("the next entry", () => {
       // reader a route passes, so the editor's canvas reads its binding
       // sources by the published page's own implementation.
       "readBindingSources",
+      // Added deliberately: the site style a route draws a page with, the
+      // built-in screen sizes where the site states none, so the editor's
+      // canvas can be checked against the published page's own answer.
+      "routeSiteStyles",
     ]);
   });
 });

@@ -10,6 +10,7 @@
 import {
   BASE_BREAKPOINT,
   clearBlocks,
+  MAX_CLASSES_PER_NODE,
   registerBlocks,
   type BlockDocument,
   type BlockNode,
@@ -17,15 +18,24 @@ import {
   type NodeStyles,
 } from "@nextlyhq/blocks-engine";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
   screen,
   within,
 } from "@testing-library/react";
+import * as React from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
+import type { DesignTab } from "../../panels/design/tokens-studio";
+import { SAVE_AS_DRAWN_WAIT_MS } from "../../panels/design/shared-style-save-dialog";
+import type { ClassListEdit } from "../../styles/block-style-actions";
+import {
+  StyleGuideHost,
+  useStyleGuide,
+} from "../../style-guide/style-guide-state";
 import { InspectorPanel } from "../inspector-panel";
 import { describeProvenance } from "./style-inspector-panel";
 import type { SharedStylesHost } from "./style-target";
@@ -110,6 +120,11 @@ function mount(
     styles?: NodeStyles;
     locked?: boolean;
     library?: readonly NamedClass[];
+    /** The site's class write, lent for making a text style here. */
+    editClasses?: (edit: ClassListEdit) => Promise<string | undefined>;
+    mayChange?: boolean;
+    /** Design opened at a tab, as the shell does. */
+    showTab?: (tab: DesignTab) => void;
   } = {}
 ) {
   registerBlocks(
@@ -144,16 +159,26 @@ function mount(
   } as BlockDocument;
   const editor = editorFor(document);
   render(
-    <InspectorPanel
-      editor={editor}
-      classLibrary={options.library ?? [card, display, eyebrow]}
-      sharedStyles={{
-        mayChange: true,
-        writeStyles: vi.fn(
-          async () => undefined
-        ) as unknown as SharedStylesHost["writeStyles"],
-      }}
-    />
+    <StyleGuideHost showTab={options.showTab ?? (() => undefined)}>
+      <AskedItem />
+      <LibraryHost initial={options.library ?? [card, display, eyebrow]}>
+        {library => (
+          <InspectorPanel
+            editor={editor}
+            classLibrary={library}
+            sharedStyles={{
+              mayChange: options.mayChange ?? true,
+              writeStyles: vi.fn(
+                async () => undefined
+              ) as unknown as SharedStylesHost["writeStyles"],
+              ...(options.editClasses === undefined
+                ? {}
+                : { editClasses: options.editClasses }),
+            }}
+          />
+        )}
+      </LibraryHost>
+    </StyleGuideHost>
   );
   fireEvent.mouseDown(screen.getByRole("tab", { name: "Style" }));
   const header = globalThis.document.querySelector(
@@ -163,6 +188,34 @@ function mount(
   if (header.getAttribute("aria-expanded") !== "true") fireEvent.click(header);
   return editor;
 }
+
+/** Stores a new class library, as the host's stored list reaching the panel. */
+let storeLibrary: (library: readonly NamedClass[]) => void = () => undefined;
+
+/** The class library the panel is drawn with, changed by `storeLibrary`. */
+function LibraryHost({
+  initial,
+  children,
+}: {
+  initial: readonly NamedClass[];
+  children: (library: readonly NamedClass[]) => React.JSX.Element;
+}): React.JSX.Element {
+  const [library, setLibrary] = React.useState(initial);
+  storeLibrary = setLibrary;
+  return children(library);
+}
+
+/** The item Design is asked to open, as the style guide's state holds it. */
+function AskedItem(): React.JSX.Element {
+  const { request } = useStyleGuide();
+  return (
+    <output data-testid="asked">
+      {request === undefined ? "" : JSON.stringify(request.item)}
+    </output>
+  );
+}
+
+const asked = (): string => screen.getByTestId("asked").textContent ?? "";
 
 /** The picker's button, named with what the block wears. */
 const picker = () => screen.getByRole("button", { name: /^Text style, / });
@@ -309,8 +362,10 @@ describe("where a value came from", () => {
       editing as never
     );
     expect(said?.text).toBe("From text style: Eyebrow");
-    expect(said?.kind === "inherited" && said.source).toBe(
-      "From text style: Eyebrow"
+    // "Text style" on the tag, which one in its whole source.
+    expect(said?.kind === "inherited" && said.source).toBe("Text style");
+    expect(said?.kind === "inherited" && said.full).toBe(
+      "Comes from text style: Eyebrow"
     );
   });
 
@@ -325,5 +380,300 @@ describe("where a value came from", () => {
         { ...editing, sharedStyleName: () => "Card" } as never
       )?.text
     ).toBe("From Card");
+  });
+});
+
+describe("a text style made from the block", () => {
+  /** A class write that applies the edit to `library`, keeping what it made. */
+  function writer(library: readonly NamedClass[]) {
+    const stored: { classes?: readonly NamedClass[] } = {};
+    const editClasses = vi.fn(async (edit: ClassListEdit) => {
+      const answer = edit(library);
+      if ("reason" in answer) return answer.reason;
+      stored.classes = answer.classes;
+      storeLibrary(answer.classes);
+      return undefined;
+    });
+    return { editClasses, stored };
+  }
+
+  const LOOK = {
+    fontFamily: "Georgia, serif",
+    fontSize: "40px",
+    lineHeight: 1.2,
+    fontWeight: 700,
+    textTransform: "uppercase",
+    letterSpacing: "0.1em",
+  };
+
+  it("is offered last in the picker's menu", () => {
+    const { editClasses } = writer([card, display, eyebrow]);
+    mount({ editClasses });
+    const menu = openPicker();
+    const items = [...menu.querySelectorAll('[role^="menuitem"]')];
+    expect(items.at(-1)?.textContent).toBe("Create text style from this block");
+  });
+
+  it("holds the block's look, is worn in place of it, and opens in Design › Text", async () => {
+    const { editClasses, stored } = writer([card, display, eyebrow]);
+    const showTab = vi.fn();
+    const editor = mount({
+      editClasses,
+      showTab,
+      classes: ["c-card"],
+      styles: {
+        base: {
+          [BASE_BREAKPOINT]: { ...LOOK, opacity: 0.5 },
+          mobile: { fontSize: "28px" },
+        },
+      } as unknown as NodeStyles,
+    });
+    const item = within(openPicker()).getByRole("menuitem", {
+      name: "Create text style from this block",
+    });
+    await act(async () => {
+      fireEvent.click(item);
+    });
+    expect(editClasses).toHaveBeenCalledTimes(1);
+    const made = stored.classes?.at(-1);
+    expect(made?.label).toBe("Text text");
+    expect(made?.role).toBe("text");
+    expect(made?.styles).toEqual({
+      base: { [BASE_BREAKPOINT]: LOOK, mobile: { fontSize: "28px" } },
+    });
+    expect(editor.applyAll).toHaveBeenLastCalledWith([
+      {
+        kind: "update",
+        id: "a",
+        patch: {
+          classes: ["c-card", made?.id],
+          styles: { base: { [BASE_BREAKPOINT]: { opacity: 0.5 } } },
+        },
+      },
+    ]);
+    expect(showTab).toHaveBeenCalledWith("type");
+    // With the fold its Design group is kept under, which opens to show it.
+    expect(asked()).toBe(
+      JSON.stringify({ kind: "text-style", id: made?.id, fold: "text-styles" })
+    );
+  });
+
+  it("is offered on a site with no text styles yet, the picker saying None", () => {
+    const { editClasses } = writer([card]);
+    mount({ editClasses, library: [card] });
+    expect(picker().getAttribute("aria-label")).toBe("Text style, None");
+    expect(
+      within(openPicker()).getByRole("menuitem", {
+        name: "Create text style from this block",
+      })
+    ).toBeDefined();
+  });
+
+  it("is not offered to an author who may not change the site's design", () => {
+    const { editClasses } = writer([card, display, eyebrow]);
+    mount({ editClasses, mayChange: false });
+    expect(
+      within(openPicker()).queryByRole("menuitem", {
+        name: "Create text style from this block",
+      })
+    ).toBeNull();
+  });
+
+  it("says why when the site refuses it, and wears nothing", async () => {
+    const editClasses = vi.fn(
+      async () => "The site's styles could not be saved."
+    );
+    const editor = mount({ editClasses });
+    const item = within(openPicker()).getByRole("menuitem", {
+      name: "Create text style from this block",
+    });
+    await act(async () => {
+      fireEvent.click(item);
+    });
+    expect(screen.getByRole("alert").textContent).toBe(
+      "The site's styles could not be saved."
+    );
+    expect(editor.applyAll).not.toHaveBeenCalled();
+    expect(asked()).toBe("");
+  });
+});
+
+describe("a text style made from a block the canvas never draws", () => {
+  it("leaves the block as it was and says the style was saved", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      // Stored, but the library the panel draws from never gains it.
+      const editClasses = vi.fn(async (edit: ClassListEdit) => {
+        const answer = edit([card, display, eyebrow]);
+        return "reason" in answer ? answer.reason : undefined;
+      });
+      const editor = mount({
+        editClasses,
+        styles: base({ fontSize: "40px" }),
+      });
+      const item = within(openPicker()).getByRole("menuitem", {
+        name: "Create text style from this block",
+      });
+      await act(async () => {
+        fireEvent.click(item);
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(SAVE_AS_DRAWN_WAIT_MS + 100);
+      });
+      expect(editClasses).toHaveBeenCalledTimes(1);
+      expect(editor.applyAll).not.toHaveBeenCalled();
+      expect(screen.getByRole("alert").textContent).toBe(
+        "Text text was saved, but this block could not be changed to use it."
+      );
+      expect(asked()).toBe("");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("a text style made from a block changed while it is saved", () => {
+  it("wears nothing where the block's own value was taken off meanwhile", async () => {
+    let editor: ReturnType<typeof mount> | undefined;
+    const editClasses = vi.fn(async (edit: ClassListEdit) => {
+      const answer = edit([card, display, eyebrow]);
+      if ("reason" in answer) return answer.reason;
+      // The author resets the block's size while the style is saved.
+      if (editor !== undefined) {
+        const page = editor.document;
+        editor.document = {
+          ...page,
+          nodes: page.nodes.map(node => ({
+            ...node,
+            styles: base({ fontWeight: 700 }),
+          })),
+        } as typeof page;
+      }
+      storeLibrary(answer.classes);
+      return undefined;
+    });
+    editor = mount({
+      editClasses,
+      styles: base({ fontSize: "48px", fontWeight: 700 }),
+    });
+    const item = within(openPicker()).getByRole("menuitem", {
+      name: "Create text style from this block",
+    });
+    await act(async () => {
+      fireEvent.click(item);
+    });
+    expect(editor.applyAll).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert").textContent).toMatch(
+      /was saved, but this block could not be changed to use it/
+    );
+  });
+
+  it("wears nothing where another text style was picked meanwhile", async () => {
+    let editor: ReturnType<typeof mount> | undefined;
+    const editClasses = vi.fn(async (edit: ClassListEdit) => {
+      const answer = edit([card, display, eyebrow]);
+      if ("reason" in answer) return answer.reason;
+      // The author picks None while the style is saved.
+      if (editor !== undefined) {
+        const page = editor.document;
+        editor.document = {
+          ...page,
+          nodes: page.nodes.map(({ classes: _worn, ...node }) => node),
+        } as typeof page;
+      }
+      storeLibrary(answer.classes);
+      return undefined;
+    });
+    editor = mount({
+      editClasses,
+      classes: ["t-display"],
+      styles: base({ fontSize: "48px" }),
+    });
+    const item = within(openPicker()).getByRole("menuitem", {
+      name: "Create text style from this block",
+    });
+    await act(async () => {
+      fireEvent.click(item);
+    });
+    expect(editor.applyAll).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert").textContent).toMatch(
+      /was saved, but this block could not be changed to use it/
+    );
+  });
+
+  it("keeps the block's own value a shared style gained meanwhile would win over", async () => {
+    const editClasses = vi.fn(async (edit: ClassListEdit) => {
+      const answer = edit([card, display, eyebrow]);
+      if ("reason" in answer) return answer.reason;
+      // Card gains a font size while the style is saved.
+      storeLibrary(
+        answer.classes.map(entry =>
+          entry.id === "c-card"
+            ? { ...entry, styles: base({ opacity: 0.5, fontSize: "16px" }) }
+            : entry
+        )
+      );
+      return undefined;
+    });
+    const editor = mount({
+      editClasses,
+      classes: ["c-card"],
+      styles: base({ fontSize: "48px", fontWeight: 700 }),
+    });
+    const item = within(openPicker()).getByRole("menuitem", {
+      name: "Create text style from this block",
+    });
+    await act(async () => {
+      fireEvent.click(item);
+    });
+    const ops = editor.applyAll.mock.lastCall?.[0] as
+      | { patch: { styles?: NodeStyles } }[]
+      | undefined;
+    expect(ops?.[0]?.patch.styles).toEqual(base({ fontSize: "48px" }));
+  });
+});
+
+describe("a text style made from a block that can't wear one more class", () => {
+  it("is refused before anything is written", async () => {
+    const editClasses = vi.fn(async () => undefined);
+    const filler = Array.from(
+      { length: MAX_CLASSES_PER_NODE },
+      (_, index) => `x-${index}`
+    );
+    const editor = mount({ editClasses, classes: filler });
+    const item = within(openPicker()).getByRole("menuitem", {
+      name: "Create text style from this block",
+    });
+    await act(async () => {
+      fireEvent.click(item);
+    });
+    expect(editClasses).not.toHaveBeenCalled();
+    expect(editor.applyAll).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert").textContent).toMatch(/as many styles/);
+  });
+});
+
+describe("the tag of the text style a block wears", () => {
+  it("opens that text style in Design › Text", () => {
+    const showTab = vi.fn();
+    mount({ classes: ["t-eyebrow"], showTab });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Edit Eyebrow in Design › Text" })
+    );
+    expect(showTab).toHaveBeenCalledWith("type");
+    expect(asked()).toBe(
+      JSON.stringify({
+        kind: "text-style",
+        id: "t-eyebrow",
+        fold: "text-styles",
+      })
+    );
+  });
+
+  it("is not drawn while the block wears none", () => {
+    mount();
+    expect(
+      screen.queryByRole("button", { name: /^Edit .* in Design/ })
+    ).toBeNull();
   });
 });

@@ -20,14 +20,14 @@ import { usePluginClientConfig } from "@nextlyhq/plugin-sdk/admin";
 import { useId, useMemo, type JSX } from "react";
 
 import { readSiteStyleRecord } from "../../site-style-record";
-import { SiteFontsScreen } from "../editor/site-style-fonts";
+import { SiteFontsScreen } from "../editor/design/site-style-fonts";
 import {
   offerableFaces,
   offerableTokens,
   renderedTokens,
   TokensStudio,
-} from "../editor/site-style-studios";
-import { PLUGIN_SOURCE } from "../editor/stored-document";
+} from "../editor/design/site-style-studios";
+import { PLUGIN_SOURCE } from "../editor/mount/stored-document";
 import { PageBuilderBreadcrumb } from "../page-breadcrumb";
 import { useSiteStyle } from "../site-style-client";
 
@@ -61,7 +61,7 @@ export function FontsPage(): JSX.Element {
         </h1>
         <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
           The fonts your pages can use. The same screen opens in the builder
-          from Design → Type, “Manage fonts…”.
+          from Design → Text, “Manage fonts…”.
         </p>
       </div>
       {/* The builder's own tokens, so the screen draws as it does there. */}
