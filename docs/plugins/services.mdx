@@ -1034,12 +1034,14 @@ export async function srcsetOf(
 
 ## Reading a media item's bytes
 
-`ctx.services.media.readBytes(mediaId, { maxBytes })` (`@experimental`) reads an item's stored file as it was uploaded, never a resized copy: for a plugin that copies a file elsewhere, such as into a collection of [private files](/docs/guides/private-files). It reads at most `maxBytes`: an item larger than that is refused with `STORAGE_READ_TOO_LARGE` by the size the library records, before any of it is read. It answers `null` when the item's record is there and its file is not, and a missing item is not found, as `findById` answers. It reads as trusted code: whoever calls it has decided the file may be read.
+`ctx.services.media.readBytes(mediaId, { maxBytes })` (`@experimental`) reads an item's stored file as it was uploaded, never a resized copy: for a plugin that copies a file elsewhere, such as into a collection of [private files](/docs/guides/private-files). It reads at most `maxBytes`: an item larger than that is refused with `STORAGE_READ_TOO_LARGE` by the size the library records, before any of it is read. It answers `null` when the item's record is there and its file is not, and a missing item is not found, as `findById` answers. It is a media read, checked as `findById` is: a call that names nobody is answered as a visitor, by the Public role's `read-media`. Your plugin reading a file for its own work asks with `{ as: "system" }`, after the cap.
 
 ```ts
-const bytes = await ctx.services.media.readBytes(mediaId, {
-  maxBytes: 10 * 1024 * 1024,
-});
+const bytes = await ctx.services.media.readBytes(
+  mediaId,
+  { maxBytes: 10 * 1024 * 1024 },
+  { as: "system" }
+);
 ```
 
 ## Freeing media nothing uses

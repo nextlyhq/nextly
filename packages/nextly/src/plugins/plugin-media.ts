@@ -48,8 +48,6 @@ export const PLUGIN_MEDIA_READS = [
   "isImage",
   "validateImage",
   "getImageDimensions",
-  // An item's stored bytes, capped, for a plugin copying a file elsewhere.
-  "readBytes",
 ] as const satisfies readonly (keyof MediaService)[];
 
 /**
@@ -182,6 +180,15 @@ export interface PluginMediaReads {
   ): Result<"copiesOf">;
   /** @experimental Whether anything uses a file, for a plugin freeing its own uploads. */
   isInUse(mediaId: string, opts?: PluginMediaCaller): Result<"isInUse">;
+  /**
+   * @experimental A file's stored bytes as uploaded, at most `maxBytes`, for a
+   * plugin copying a file elsewhere.
+   */
+  readBytes(
+    mediaId: string,
+    options: Arg<"readBytes", 1>,
+    opts?: PluginMediaCaller
+  ): Result<"readBytes">;
 }
 
 /** `ctx.services.media`. */

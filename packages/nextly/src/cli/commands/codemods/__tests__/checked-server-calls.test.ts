@@ -448,6 +448,12 @@ describe("a plugin service call that relied on the trusted default", () => {
     expect(runPlugin(`await ctx.services.media.isInUse(id);`).output).toBe(
       `await ctx.services.media.isInUse(id, { as: "system" });`
     );
+    // The bytes read takes its options after the cap.
+    expect(
+      runPlugin(`await ctx.services.media.readBytes(id, { maxBytes });`).output
+    ).toBe(
+      `await ctx.services.media.readBytes(id, { maxBytes }, { as: "system" });`
+    );
     expect(
       runPlugin(`await ctx.services.media.listMedia();`).unrewritable
     ).toEqual([

@@ -89,6 +89,11 @@ interface PluginMediaReads {
   ): Promise<{ data: { id: string }[] }>;
   listRootFolders(opts?: ServiceOpts): Promise<unknown[]>;
   isInUse(id: string, opts?: ServiceOpts): Promise<boolean>;
+  readBytes(
+    id: string,
+    options: { maxBytes: number },
+    opts?: ServiceOpts
+  ): Promise<Buffer | null>;
 }
 
 /** The history reads this test relies on, as a plugin calls them. */
@@ -449,9 +454,20 @@ describe.each(getConfiguredTestDialects())(
           expect(await outcome(() => media.isInUse(fileId))).toBe(
             "AUTH_REQUIRED"
           );
+          expect(
+            await outcome(() =>
+              media.readBytes(fileId, { maxBytes: PDF.length })
+            )
+          ).toBe("AUTH_REQUIRED");
           // The plugin asking for the system still reads.
           expect((await media.findById(fileId, system)).id).toBe(fileId);
           expect(await media.isInUse(fileId, system)).toBe(false);
+          const bytes = await media.readBytes(
+            fileId,
+            { maxBytes: PDF.length },
+            system
+          );
+          expect(Buffer.from(bytes ?? []).equals(PDF)).toBe(true);
         } finally {
           await setPublic(held);
         }
@@ -464,6 +480,11 @@ describe.each(getConfiguredTestDialects())(
         expect(await outcome(() => media.listMedia({}, asUser(plainId)))).toBe(
           "FORBIDDEN"
         );
+        expect(
+          await outcome(() =>
+            media.readBytes(fileId, { maxBytes: PDF.length }, asUser(plainId))
+          )
+        ).toBe("FORBIDDEN");
         expect((await media.findById(fileId, asUser(ownerId))).id).toBe(fileId);
       });
     });

@@ -36,7 +36,7 @@ until it asks for trust.
   only those three; in JavaScript, check the spelling, since the codemod leaves such a call as it
   is.
 - `ctx.services.users`, the media reads (`findById`, `listMedia`, the folder reads, `copyOf`,
-  `copiesOf` and `isInUse`) and the history reads (`ctx.services.versions.list`, `get`,
+  `copiesOf`, `isInUse` and `readBytes`) and the history reads (`ctx.services.versions.list`, `get`,
   `getAutosave` and `pendingEditRows`) now take the same options, where some took a request
   context. A call that passed an empty context (`{}`) or none ran as the system, and is now a
   signed-out visitor's: a user call or a history read is refused, and a media read sees what

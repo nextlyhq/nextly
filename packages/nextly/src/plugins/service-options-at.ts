@@ -68,6 +68,8 @@ export const MEDIA_READ_OPTIONS_AT = {
   copyOf: 2,
   copiesOf: 2,
   isInUse: 1,
+  // After the cap: the bytes are read as the caller its options name.
+  readBytes: 2,
 } as const;
 
 /**
