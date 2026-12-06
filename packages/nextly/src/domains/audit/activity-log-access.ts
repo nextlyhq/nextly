@@ -28,9 +28,10 @@
 import { superAdminRefusedOn } from "../../auth/access/closed-to-super-admin-refusal";
 import { scopeHoldsSuperAdmin } from "../../auth/authenticated-scope";
 import {
+  authorizationGroups,
   callerIsSuperAdmin,
   canReadEntity,
-  readableEntities,
+  getRBACService,
   readAccessCaller,
 } from "../../auth/entity-read-access";
 import {
@@ -40,6 +41,7 @@ import {
 } from "../../auth/list-read-gates";
 import { isErrorResponse, type AuthContext } from "../../auth/middleware";
 import { toNextlyAuthError } from "../../auth/middleware/to-nextly-error";
+import { ruleCouldNotRunIn } from "../../errors/rule-could-not-run";
 import { getNextlyLogger } from "../../observability/logger";
 import {
   activityMetadataOf,
@@ -249,13 +251,15 @@ type RowNeed =
   /** The read of this settings area. */
   | { readonly kind: "area"; readonly area: string }
   /**
-   * The read rule of this collection or Single, with no document named. With
+   * The read rule of this collection or Single, with no document named,
+   * `expected` being which of the two the row was judged as. With
    * `linkForOwnersOnly`, anyone but an owner is shown the row without the
    * link it names.
    */
   | {
       readonly kind: "entity";
       readonly slug: string;
+      readonly expected: "collection" | "single";
       readonly linkForOwnersOnly?: true;
     }
   /** The read rule of this document. */
@@ -337,7 +341,7 @@ function singleRowNeed(
   documents: DocumentVisibilityScope
 ): RowNeed {
   return PREVIEW_LINK_KINDS.has(kind) && documents.kinds.get(slug) === "single"
-    ? { kind: "entity", slug, linkForOwnersOnly: true }
+    ? { kind: "entity", slug, expected: "single", linkForOwnersOnly: true }
     : { kind: "unjudgeable" };
 }
 
@@ -381,6 +385,37 @@ function auditNeed(
   return { kind: "owner" };
 }
 
+/**
+ * What an install-level activity row needs of its reader: a settings area's
+ * change, or a content read that names no document. Anything else names a
+ * namespace nothing here knows, such as a collection since removed.
+ */
+function installLevelNeed(
+  row: Record<string, unknown>,
+  documents: DocumentVisibilityScope
+): RowNeed {
+  const slug = textOf(row.collection);
+  if (slug === undefined) return { kind: "unjudgeable" };
+  if ((SETTINGS_ACTIVITY_NAMESPACES as readonly string[]).includes(slug)) {
+    // Only a row that says it is a settings change is read as one. A row from
+    // before rows stated their kind may be a document of a collection of that
+    // name, since removed, so nothing judges it.
+    return statedKindOf(row) === "settings"
+      ? { kind: "area", area: slug }
+      : { kind: "unjudgeable" };
+  }
+  const registered = documents.kinds.get(slug);
+  if (registered === undefined) return { kind: "unjudgeable" };
+  // A row naming no document is judged by its slug's rule only while the
+  // slug is still the kind the row was written for: a collection's row (a
+  // row from before rows stated their kind is a collection's) under a slug a
+  // Single now holds, or the reverse, is judged by nothing.
+  const stated = statedKindOf(row) ?? "collection";
+  return stated === registered
+    ? { kind: "entity", slug, expected: registered }
+    : { kind: "unjudgeable" };
+}
+
 /** What an activity row needs of its reader, by what it is about. */
 function activityNeed(
   row: Record<string, unknown>,
@@ -396,21 +431,7 @@ function activityNeed(
       : { kind: "unjudgeable" };
   }
   if (subject.kind === "undecidable") return { kind: "unjudgeable" };
-  // An install-level row: a settings area's change, or a content read that
-  // names no document. Anything else names a namespace nothing here knows,
-  // such as a collection since removed.
-  const slug = textOf(row.collection);
-  if (slug === undefined) return { kind: "unjudgeable" };
-  if ((SETTINGS_ACTIVITY_NAMESPACES as readonly string[]).includes(slug)) {
-    // Only a row that says it is a settings change is read as one. A row from
-    // before rows stated their kind may be a document of a collection of that
-    // name, since removed, so nothing judges it.
-    return statedKindOf(row) === "settings"
-      ? { kind: "area", area: slug }
-      : { kind: "unjudgeable" };
-  }
-  if (documents.kinds.has(slug)) return { kind: "entity", slug };
-  return { kind: "unjudgeable" };
+  return installLevelNeed(row, documents);
 }
 
 /** A reader resolved, with what it holds. */
@@ -459,6 +480,11 @@ function needsOf<T extends ActivityLogRow>(
 interface ContentVerdicts<T> {
   /** The collections and Singles whose read rule admits the reader. */
   entities: ReadonlySet<string>;
+  /**
+   * The collections and Singles whose read rule could not run: their rows are
+   * left out whole, with no other way to be shown.
+   */
+  failed: ReadonlySet<string>;
   /** Rows whose document the reader may read. */
   shown: ReadonlySet<T>;
   /** Security rows about a deleted entry, which an owner is shown without it. */
@@ -467,6 +493,81 @@ interface ContentVerdicts<T> {
   redacted: ReadonlyMap<Record<string, unknown>, Record<string, unknown>>;
   /** Collections refused to this reader only because they are closed to super-admin. */
   closedToOwner: ReadonlySet<string>;
+}
+
+/** Each slug's verdict: read, or a rule that could not run; refused otherwise. */
+interface EntityVerdicts {
+  readable: Set<string>;
+  failed: Set<string>;
+}
+
+/**
+ * Each slug's read verdict, asked of the one entity read decision
+ * (`canReadEntity`) slug by slug, in the bounded groups `readableEntities`
+ * asks in, and settled one by one. Where `readableEntities` ends the whole
+ * request when one rule cannot run, here that rule answers for its own slug
+ * alone, so the rest of the log is still shown. Any other failure refuses
+ * that slug, as there.
+ */
+async function entityVerdicts(
+  slugs: readonly string[],
+  viewer: ResolvedViewer
+): Promise<EntityVerdicts> {
+  const access = readAccessCaller(viewer.caller);
+  const verdicts: EntityVerdicts = { readable: new Set(), failed: new Set() };
+  for (const group of authorizationGroups([...new Set(slugs)])) {
+    const settled = await Promise.allSettled(
+      group.map(slug => canReadEntity(slug, access))
+    );
+    group.forEach((slug, index) => {
+      const outcome = settled[index];
+      if (outcome.status === "fulfilled") {
+        if (outcome.value) verdicts.readable.add(slug);
+      } else if (ruleCouldNotRunIn(outcome.reason)) {
+        verdicts.failed.add(slug);
+      }
+    });
+  }
+  return verdicts;
+}
+
+/**
+ * The document rows whose document the reader may read, asked per collection
+ * or Single, so a rule that cannot run, or any other failure, leaves out that
+ * one's rows (added to `failed`) and no others. The same reads as one call:
+ * each collection's documents are asked about together either way.
+ */
+async function readableDocuments<T extends ActivityLogRow>(
+  documentRows: readonly DocumentRow<T>[],
+  viewer: ResolvedViewer,
+  failed: Set<string>
+): Promise<Set<T>> {
+  const bySlug = new Map<string, DocumentRow<T>[]>();
+  for (const row of documentRows) {
+    if (failed.has(row.ref.slug)) continue;
+    const rows = bySlug.get(row.ref.slug);
+    if (rows) rows.push(row);
+    else bySlug.set(row.ref.slug, [row]);
+  }
+  const readable = new Set<T>();
+  for (const group of authorizationGroups([...bySlug.keys()])) {
+    const settled = await Promise.allSettled(
+      group.map(slug =>
+        visibleDocuments(
+          bySlug.get(slug) ?? [],
+          row => row.ref,
+          viewer.caller,
+          viewer.documents
+        )
+      )
+    );
+    group.forEach((slug, index) => {
+      const outcome = settled[index];
+      if (outcome.status === "rejected") failed.add(slug);
+      else for (const row of outcome.value) readable.add(row.entry);
+    });
+  }
+  return readable;
 }
 
 /**
@@ -489,22 +590,13 @@ async function contentVerdicts<T extends ActivityLogRow>(
   // A collection's read rule decides a row that names no document, and
   // whether a deleted document's row may be kept: the card keeps one only for
   // a reader of its collection.
-  const entities = await readableEntities(
-    slugs,
-    readAccessCaller(viewer.caller)
-  );
-  const readable = new Set(
-    (
-      await visibleDocuments(
-        documentRows,
-        row => row.ref,
-        viewer.caller,
-        viewer.documents
-      )
-    ).map(row => row.entry)
-  );
+  const { readable: entities, failed } = await entityVerdicts(slugs, viewer);
+  const readable = await readableDocuments(documentRows, viewer, failed);
   const refused = documentRows.filter(
-    row => !readable.has(row.entry) && entities.has(row.ref.slug)
+    row =>
+      !readable.has(row.entry) &&
+      entities.has(row.ref.slug) &&
+      !failed.has(row.ref.slug)
   );
   // A refused activity row whose document is gone is kept, redacted, by the
   // card's own rule; a refused security row whose document is gone is one
@@ -518,15 +610,21 @@ async function contentVerdicts<T extends ActivityLogRow>(
   const goneToOwner = viewer.owner
     ? await goneDocuments(refused.filter(row => row.entry.source === "audit"))
     : new Set<T>();
+  // Closure is a collection's: a Single's rows never take a closure mark,
+  // even one a removed collection of the same name left behind.
+  const refusedCollections = slugs.filter(
+    slug =>
+      !entities.has(slug) &&
+      !failed.has(slug) &&
+      viewer.documents.kinds.get(slug) === "collection"
+  );
   return {
     entities,
+    failed,
     shown: readable,
     goneToOwner,
     redacted,
-    closedToOwner: await closedToOwner(
-      slugs.filter(slug => !entities.has(slug)),
-      viewer
-    ),
+    closedToOwner: await closedToOwner(refusedCollections, viewer),
   };
 }
 
@@ -655,6 +753,21 @@ function refusedContent<T extends ActivityLogRow>(
 }
 
 /**
+ * Whether the access rules now hold `need.slug` as another kind than the row
+ * was judged as: a Single's slug a collection with rules of its own has
+ * taken since the registry was read, or the reverse. The rule the decision
+ * read is then not the one the row was judged for, so nothing judges it. A
+ * slug with no rules of its own is decided by its permission, which a
+ * collection and a Single of one name share, so it is the same either way.
+ */
+function rulesJudgeAnotherKind(
+  need: Extract<RowNeed, { kind: "entity" }>
+): boolean {
+  const target = getRBACService()?.getRegisteredTarget(need.slug);
+  return target !== undefined && target.kind !== need.expected;
+}
+
+/**
  * A row judged by a collection's or Single's read rule, with no document
  * named, as `viewer` is shown it: whole, without its link for anyone but an
  * owner where the row says so, or as a refused row may still be shown.
@@ -665,6 +778,9 @@ function shownForEntity<T extends ActivityLogRow>(
   viewer: ResolvedViewer,
   content: ContentVerdicts<T>
 ): T[] {
+  if (rulesJudgeAnotherKind(need)) {
+    return viewer.owner ? [withoutDocumentFor(entry)] : [];
+  }
   if (!content.entities.has(need.slug)) {
     return refusedContent(entry, need.slug, content);
   }
@@ -683,8 +799,10 @@ function shownAs<T extends ActivityLogRow>(
     case "unjudgeable":
       return viewer.owner ? [withoutDocumentFor(entry)] : [];
     case "entity":
+      if (content.failed.has(need.slug)) return [];
       return shownForEntity(entry, need, viewer, content);
     case "document":
+      if (content.failed.has(need.ref.slug)) return [];
       return content.shown.has(entry)
         ? [entry]
         : refusedContent(entry, need.ref.slug, content);

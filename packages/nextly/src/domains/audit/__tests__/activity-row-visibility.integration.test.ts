@@ -47,6 +47,9 @@ import {
 import { activityMetadataOf } from "../../../services/dashboard/activity-changes";
 import { apiKeyScopeFrom } from "../../../auth/authenticated-scope";
 import type { AuthContext } from "../../../auth/middleware";
+import { noteStoredClosedMark } from "../../../auth/access/closed-to-super-admin";
+import { getRBACService } from "../../../auth/entity-read-access";
+import { POOL_WAIT_TIMEOUT_CODE } from "../../../database/pool-wait-code";
 import { writeStoredClosedMark } from "../../meta/closed-to-super-admin-marks";
 import {
   resolveActivityViewer,
@@ -88,6 +91,22 @@ vi.mock("../../../services/lib/document-visibility", async importOriginal => {
  * One entity's read check, made to fail on demand: a settings area's check
  * then cannot be answered.
  */
+/**
+ * The fragile collection's and Single's read rules, made to wait out the
+ * database's connection bound on demand: their rule then cannot run.
+ */
+const ruleFailure = vi.hoisted(() => ({ on: false }));
+
+/** A read rule that answers yes, or cannot run while `ruleFailure` is on. */
+const fragileRead = (): boolean => {
+  if (ruleFailure.on) {
+    throw Object.assign(new Error("waited for a database connection"), {
+      code: POOL_WAIT_TIMEOUT_CODE,
+    });
+  }
+  return true;
+};
+
 const areaCheck = vi.hoisted(() => ({
   failsFor: undefined as string | undefined,
 }));
@@ -113,6 +132,9 @@ const CLOSED = "av_closed";
 const HOME = "av-home";
 /** A Single whose read rule refuses everyone a super admin is not. */
 const LOCKED = "av-locked";
+/** A collection and a Single whose read rule can be made unable to run. */
+const FRAGILE = "av_fragile";
+const FRAGILE_SINGLE = "av-brittle";
 /** Its read rule admits the entries titled "open", and no other. */
 const RULES = "av_rules";
 /** A collection since removed: no longer registered. */
@@ -132,6 +154,8 @@ let current: TestNextly | undefined;
 afterEach(async () => {
   scopeLookup.fails = undefined;
   areaCheck.failsFor = undefined;
+  ruleFailure.on = false;
+  vi.restoreAllMocks();
   await current?.destroy();
   current = undefined;
 });
@@ -226,6 +250,12 @@ async function boot(dialect: TestDialect): Promise<Fixture> {
         fields: [text({ name: "title" })],
       }),
       defineCollection({
+        slug: FRAGILE,
+        grants: opened,
+        access: { read: fragileRead },
+        fields: [text({ name: "title" })],
+      }),
+      defineCollection({
         slug: RULES,
         grants: opened,
         access: { read: () => ({ title: { equals: "open" } }) },
@@ -237,6 +267,11 @@ async function boot(dialect: TestDialect): Promise<Fixture> {
       defineSingle({
         slug: LOCKED,
         access: { read: () => false },
+        fields: [text({ name: "headline" })],
+      }),
+      defineSingle({
+        slug: FRAGILE_SINGLE,
+        access: { read: fragileRead },
         fields: [text({ name: "headline" })],
       }),
     ],
@@ -263,6 +298,7 @@ async function boot(dialect: TestDialect): Promise<Fixture> {
   const closed = await create(CLOSED, CLOSED_TITLE);
   const ruleOpen = await create(RULES, "open");
   const ruleHidden = await create(RULES, "hidden");
+  const fragile = await create(FRAGILE);
   // The removed collection was closed from the admin; its mark stays.
   await t.adapter.transaction(async tx => {
     await writeStoredClosedMark(
@@ -290,7 +326,7 @@ async function boot(dialect: TestDialect): Promise<Fixture> {
       {
         column: "collection",
         op: "IN",
-        value: [POSTS, PAGES, CLOSED, HOME, RULES],
+        value: [POSTS, PAGES, CLOSED, HOME, RULES, FRAGILE],
       },
     ],
   });
@@ -316,6 +352,13 @@ async function boot(dialect: TestDialect): Promise<Fixture> {
     ["legacy-providers", "email-providers", null, "lp1"],
     // A Single's row under a slug a collection now holds.
     ["single-under-collection", POSTS, "single", post],
+    // A collection's rows naming no document, under a slug a Single now
+    // holds: one that says so, and one from before rows said.
+    ["collection-row-under-single", HOME, "collection", undefined],
+    ["legacy-row-under-single", HOME, null, undefined],
+    // The fragile collection's rows.
+    ["fragile-entry", FRAGILE, "collection", fragile],
+    ["fragile-read", FRAGILE, "collection", undefined],
   ];
   const service = t.getService("activityLogService");
   for (const [label, collection, subjectKind, entryId] of activity) {
@@ -401,6 +444,11 @@ async function boot(dialect: TestDialect): Promise<Fixture> {
       "download-closed",
       "file.downloaded",
       { collection: CLOSED, id: closed, delivery: "stream" },
+    ],
+    [
+      "fragile-single-preview",
+      "preview-link-minted",
+      singlePreviewOf(FRAGILE_SINGLE, "pl-fragile"),
     ],
     [
       "closure",
@@ -512,6 +560,9 @@ const CONTENT = [
   "preview-home",
   "preview-home-revoked",
   "preview-home-all-revoked",
+  "fragile-entry",
+  "fragile-read",
+  "fragile-single-preview",
 ];
 /** The rows about the collection closed to super-admin's entries. */
 const CLOSED_ROWS = ["closed", "download-closed", "preview-closed"];
@@ -519,6 +570,8 @@ const CLOSED_ROWS = ["closed", "download-closed", "preview-closed"];
 const API_KEY_ROWS = ["api-key-created", "api-key-updated", "api-key-revoked"];
 /** Rows nothing can judge any more, shown to an owner without the document. */
 const UNJUDGEABLE = [
+  "collection-row-under-single",
+  "legacy-row-under-single",
   "legacy-providers",
   "single-under-collection",
   "preview-single-now-collection",
@@ -826,6 +879,123 @@ describe.each(getConfiguredTestDialects())(
       expect(
         activityMetadataOf(owner["preview-locked"]?.metadata)
       ).toHaveProperty("linkId", "pl-l");
+    });
+
+    it("keeps a collection's rows naming no document from the readers of a Single that took its slug", async () => {
+      const f = await boot(dialect);
+      for (const reader of [f.admin, f.editor]) {
+        const seen = await seenBy(f, reader);
+        expect(seen).not.toContain("collection-row-under-single");
+        expect(seen).not.toContain("legacy-row-under-single");
+        // The control: the Single's own row.
+        expect(seen).toContain("home");
+      }
+      const owner = Object.fromEntries(
+        (await visibleActivityRows(f.rows, await viewerOf(f.owner))).map(
+          entry => [f.labelOf(entry), entry.row]
+        )
+      );
+      for (const label of [
+        "collection-row-under-single",
+        "legacy-row-under-single",
+      ]) {
+        expect(owner[label], label).toMatchObject({
+          entryTitle: null,
+          metadata: null,
+        });
+      }
+    });
+
+    it("refuses a Single's preview-link row when the rules judge its slug as another kind", async () => {
+      const f = await boot(dialect);
+      // The control: the Single's reader sees it.
+      expect(await seenBy(f, f.admin)).toContain("preview-home");
+      // The rules now hold a collection under the Single's slug.
+      const rbac = getRBACService();
+      if (!rbac) throw new Error("no access-control service");
+      const registered = rbac.getRegisteredTarget.bind(rbac);
+      vi.spyOn(rbac, "getRegisteredTarget").mockImplementation(slug =>
+        slug === HOME
+          ? { kind: "collection", slug, access: { read: () => true } }
+          : registered(slug)
+      );
+      expect(await seenBy(f, f.admin)).not.toContain("preview-home");
+      const owner = Object.fromEntries(
+        (await visibleActivityRows(f.rows, await viewerOf(f.owner))).map(
+          entry => [f.labelOf(entry), entry.row]
+        )
+      );
+      const preview = activityMetadataOf(owner["preview-home"]?.metadata);
+      expect(preview).toMatchObject({ single: HOME });
+      expect(preview).not.toHaveProperty("linkId");
+    });
+
+    it("applies no collection's closure mark to a Single's rows", async () => {
+      const f = await boot(dialect);
+      // A collection closed to super-admin was removed; a Single took its
+      // slug, and the stored mark outlived it.
+      await f.t.adapter.transaction(async tx => {
+        await writeStoredClosedMark(
+          f.t.getService("metaService"),
+          tx.getDrizzle(),
+          HOME,
+          true
+        );
+      });
+      noteStoredClosedMark(HOME, true);
+      try {
+        const shown = await visibleActivityRows(
+          f.rows,
+          await viewerOf(f.owner)
+        );
+        const byLabel = new Map(
+          shown.map(entry => [f.labelOf(entry), entry.row])
+        );
+        // No row of the Single takes the mark or loses its link to it. The
+        // shared read check refuses the slug to a super admin while the mark
+        // stands, so the Single's preview-link rows are left out rather than
+        // shown as a closed collection's.
+        for (const [label, row] of byLabel) {
+          if (label !== "home" && !label.startsWith("preview-home")) continue;
+          expect(row, label).not.toHaveProperty("closedToOwners");
+        }
+        for (const label of [
+          "preview-home",
+          "preview-home-revoked",
+          "preview-home-all-revoked",
+        ]) {
+          expect(byLabel.has(label), label).toBe(false);
+        }
+        // The control: the closed collection's own rows keep their mark.
+        expect(byLabel.get("closed")).toHaveProperty("closedToOwners", true);
+      } finally {
+        noteStoredClosedMark(HOME, false);
+      }
+    });
+
+    it("leaves out only the rows of a collection or Single whose read rule cannot run", async () => {
+      const f = await boot(dialect);
+      const fragileRows = [
+        "fragile-entry",
+        "fragile-read",
+        "fragile-single-preview",
+      ];
+      // The control: with the rules answering, the Admin sees them.
+      const before = await seenBy(f, f.admin);
+      for (const label of fragileRows) expect(before).toContain(label);
+
+      ruleFailure.on = true;
+      const admin = await seenBy(f, f.admin);
+      for (const label of fragileRows) expect(admin).not.toContain(label);
+      expect(admin).toEqual(
+        before.filter(label => !fragileRows.includes(label))
+      );
+      // An owner is not held to read rules, so theirs never run: the owner's
+      // view is whole, and does not fail either.
+      const owner = await seenBy(f, f.owner);
+      for (const label of [...fragileRows, "post", "home"]) {
+        expect(owner).toContain(label);
+      }
     });
 
     it("shows no rows, the owner's included, when a settings area's check fails", async () => {
