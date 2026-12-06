@@ -60,7 +60,7 @@ import {
   usePartName,
   usePartPair,
 } from "./part-changes";
-import { REREADING_WORDS, rereadingProps } from "./rereading-busy";
+import { rereadingProps, rereadingWords } from "./rereading-busy";
 import { announceReview } from "./step-announcement";
 import { stepRefusalWords } from "./step-refusal";
 import { STEP_COMMENT_MAX_LENGTH } from "./StepCommentDialog";
@@ -261,9 +261,7 @@ export function ApproveAllDialog({
             {mutation.isPending ? (
               <Loader2 className="h-4 w-4 animate-spin" />
             ) : null}
-            <span className={rereading ? REREADING_WORDS : undefined}>
-              {label}
-            </span>
+            <span className={rereadingWords(rereading)}>{label}</span>
           </Button>
         </DialogFooter>
       </DialogContent>

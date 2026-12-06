@@ -16,6 +16,11 @@ export const REREADING_LOOK = "cursor-wait";
 /** The look of its words meanwhile: faded, as a disabled control's are. */
 export const REREADING_WORDS = "opacity-50";
 
+/** The classes of a control's words: faded while it waits, none otherwise. */
+export function rereadingWords(busy: boolean): string | undefined {
+  return busy ? REREADING_WORDS : undefined;
+}
+
 /** The attributes of a control waiting on the re-read; none otherwise. */
 export function rereadingAttributes(busy: boolean): {
   "aria-disabled"?: true;
