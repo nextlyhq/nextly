@@ -8,9 +8,11 @@
  * publish looks exactly like one that was not due yet. This screen is the place
  * that difference becomes visible.
  *
- * READ-ONLY, deliberately. No retry, cancel or requeue: each is a write on
- * already-authorized work and needs its own decision about who may perform it,
- * and offering them beside a read would settle those questions by omission.
+ * The list is READ-ONLY, deliberately. No retry, cancel or requeue: each is a
+ * write on already-authorized work and needs its own decision about who may
+ * perform it, and offering them beside a read would settle those questions by
+ * omission. The one write here is Run now, in the notice shown while scheduled
+ * work is late or not running: a whole pass, as a scheduler runs it.
  *
  * Two honesty rules shape the layout. Failures are stated ABOVE the table,
  * because an operator opening this page is nearly always answering "did the
@@ -28,6 +30,7 @@ import {
   JobFailureSummary,
   JobsTable,
 } from "@admin/components/features/background-jobs";
+import { ScheduledWorkNotice } from "@admin/components/features/background-jobs/ScheduledWorkNotice";
 import { SettingsLayout } from "@admin/components/features/settings/SettingsLayout";
 import { PageContainer } from "@admin/components/layout/page-container";
 import { PageErrorFallback } from "@admin/components/shared/error-fallbacks";
@@ -269,6 +272,10 @@ export const BackgroundJobsContent: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      {/* Above the failures: while nothing runs the queue, every row below
+          is waiting on it, and Run now is the fix. */}
+      <ScheduledWorkNotice />
+
       <JobFailureSummary
         linkToMonitor={false}
         limit={windowSize}

@@ -39,7 +39,7 @@ import {
 
 import { AlertTriangle, Check, Loader2 } from "@admin/components/icons";
 import { useReleasesContaining } from "@admin/hooks/queries/useReleasesContaining";
-import { useCan } from "@admin/hooks/useCan";
+import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
 import { useKeyboardShortcuts } from "@admin/hooks/useKeyboardShortcuts";
 import { cn } from "@admin/lib/utils";
 import type { Release, ReleaseDocumentRef } from "@admin/types/releases";
@@ -90,7 +90,9 @@ import {
  */
 export function useScheduledPublish(): ScheduledPublish | null {
   const identity = useDocumentIdentity();
-  const canRead = useCan("read-content-releases");
+  // The admin's one releases capability, as the banner asks it: creating or
+  // publishing a release implies reading them.
+  const canRead = useCurrentUserPermissions().capabilities.canViewReleases;
   const document: ReleaseDocumentRef | undefined =
     identity?.documentId === undefined
       ? undefined
