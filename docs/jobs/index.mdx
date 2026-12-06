@@ -303,7 +303,9 @@ before it failed recognises its own earlier work.
 Retry is refused, with the reason, when:
 
 - the job is not failed (only a failed job can be retried);
-- the user it runs as has been deleted or deactivated, since it would only fail again.
+- the user it runs as has been deleted or deactivated, since it would only fail again;
+- it is one of the site's recurring sweeps, which run automatically on every pass, so the
+  next pass queues one anyway.
 
 ### What Cancel does
 

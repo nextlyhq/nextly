@@ -280,6 +280,49 @@ describe.each(getConfiguredTestDialects())(
           t.nextly.jobs.retry({ id, ...as(operator) })
         ).rejects.toMatchObject({ code: "CONFLICT" });
       });
+      it("is refused for each of the site's recurring sweeps, even a failed one, saying it runs on every pass", async () => {
+        const t = await boot(dialect);
+        const { operator } = await people(t);
+        const sweeps = registry().sweeps();
+        // The control: the installed registry has sweeps, among them the
+        // releases drain, so the loop below is not satisfied by absence.
+        expect(sweeps.map(sweep => sweep.slug)).toContain("releases:drain");
+        const repo = new JobsRepository(t.adapter);
+        for (const sweep of sweeps) {
+          const { id } = await repo.enqueue({
+            slug: sweep.slug,
+            input: null,
+            runAt: null,
+            runAsUserId: null,
+            dedupeKey: sweepDedupeKey(sweep.slug),
+            now: new Date(),
+          });
+          // Failed for good, so a refusal is the sweep's, not its state's.
+          const at = new Date();
+          await repo.claim(id, "runner", at, 30_000);
+          await repo.finalize({
+            id,
+            runnerId: "runner",
+            outcome: "failed",
+            nextAttemptAt: null,
+            lastError: "down",
+            now: at,
+          });
+          expect((await stored(t, id)).state).toBe("failed");
+          await expect(
+            t.nextly.jobs.retry({ id, ...as(operator) })
+          ).rejects.toMatchObject({
+            code: "CONFLICT",
+            publicMessage: expect.stringContaining(
+              "runs automatically on every pass"
+            ),
+          });
+          expect(await stored(t, id)).toMatchObject({
+            state: "failed",
+            personActions: null,
+          });
+        }
+      });
     });
 
     describe("Cancel", () => {

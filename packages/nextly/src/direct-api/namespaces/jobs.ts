@@ -65,9 +65,9 @@ export interface JobsNamespace extends JobsQueueNamespace {
   /**
    * @experimental Queue a failed job again, as a person: the same job (same
    * id, input and run-as person) with a fresh set of attempts, due at once.
-   * Refused when its run-as person is deleted or deactivated, and for a job
-   * that is not failed; a repeat of a Retry that already took effect changes
-   * nothing. Answers the job as the jobs list shows it.
+   * Refused when its run-as person is deleted or deactivated, for a job that
+   * is not failed, and for one of the site's recurring sweeps; a repeat of a
+   * Retry that already took effect changes nothing. Answers the job as the jobs list shows it.
    */
   retry(args: JobActionArgs): Promise<MutationResult<JobListRow>>;
   /**

@@ -32,7 +32,8 @@
  * - Failed: ends as `cancelled`, kept until retention removes it, and its
  *   failure alert is fixed.
  * - A recurring sweep: refused, since the next pass queues it again and a
- *   cancel would mean nothing.
+ *   cancel would mean nothing. Retry refuses a sweep for the same reason: a
+ *   retried sweep would only run beside the copy the next pass queues.
  *
  * ## Repeated and simultaneous requests
  *
@@ -265,19 +266,39 @@ async function landed(
 }
 
 /**
+ * Refuse either action on one of the site's recurring sweeps: every pass
+ * queues it again, so a retry would only run a second copy beside the one
+ * queued, and a cancel would mean nothing. Asked before anything else about
+ * the job, so the answer does not depend on the sweep's state.
+ */
+function refuseSweep(
+  deps: JobPersonActionDeps,
+  job: JobRow,
+  done: "retried" | "cancelled"
+): void {
+  if (!isSweepJob(deps.registry, job.slug)) return;
+  throw refuse(
+    `This job runs automatically on every pass, so it can't be ${done}.`,
+    job,
+    "sweep"
+  );
+}
+
+/**
  * Queue a failed job again: the same job, with a fresh set of attempts, due
  * at once, and the person recorded as having retried it. See the module note.
  *
  * @throws {NextlyError} `FORBIDDEN` or `AUTH_REQUIRED` for a caller who may
  *   not manage background jobs, before anything is read; `NOT_FOUND` for no
- *   such job; `CONFLICT` for a job that is not failed, or whose run-as person
- *   is deleted or deactivated.
+ *   such job; `CONFLICT` for a recurring sweep, a job that is not failed, or
+ *   one whose run-as person is deleted or deactivated.
  */
 export function retryJob(
   deps: JobPersonActionDeps,
   call: JobPersonActionCall
 ): Promise<JobPersonActionResult> {
   return act(deps, call, async (job, repository, at) => {
+    refuseSweep(deps, job, "retried");
     // Already queued again by a Retry, and not finished since: the request
     // is a repeat, and repeating it changes nothing.
     if (
@@ -326,13 +347,7 @@ function cancelSettled(
   deps: JobPersonActionDeps,
   job: JobRow
 ): JobPersonActionResult | undefined {
-  if (isSweepJob(deps.registry, job.slug)) {
-    throw refuse(
-      "This job runs automatically on every pass, so it can't be cancelled.",
-      job,
-      "sweep"
-    );
-  }
+  refuseSweep(deps, job, "cancelled");
   if (job.state === "cancelled") {
     return { message: "This job is already cancelled.", job };
   }
