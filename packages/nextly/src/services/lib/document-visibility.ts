@@ -27,7 +27,10 @@
 import { authorizationGroups } from "../../auth/entity-read-access";
 import { configuredLocales } from "../../domains/i18n/configured-locales";
 import { NextlyError } from "../../errors/nextly-error";
-import { rethrowIfAnyRuleCouldNotRun } from "../../errors/rule-could-not-run";
+import {
+  rethrowIfAnyRuleCouldNotRun,
+  ruleCouldNotRunIn,
+} from "../../errors/rule-could-not-run";
 import type { ReadCaller } from "../dashboard/readable-resources";
 
 import { documentReadableIn } from "./document-readable-in";
@@ -83,13 +86,13 @@ export async function resolveDocumentVisibilityScope(): Promise<DocumentVisibili
 
 /**
  * Whether an error is the read path refusing the caller rather than failing:
- * a not-signed-in, forbidden or not-found answer, never a rule that could
- * not run.
+ * a not-signed-in, forbidden or not-found answer, never one carrying a rule
+ * that could not run anywhere in its causes.
  */
 function isRefusal(error: unknown): boolean {
   return (
     NextlyError.is(error) &&
-    error.code !== "RULE_COULD_NOT_RUN" &&
+    ruleCouldNotRunIn(error) === undefined &&
     [401, 403, 404].includes(error.statusCode)
   );
 }

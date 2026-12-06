@@ -243,7 +243,9 @@ export function withoutDocument(
  */
 export async function historyOfRemovedDocuments(
   refused: readonly Record<string, unknown>[],
-  scope: DocumentVisibilityScope
+  scope: DocumentVisibilityScope,
+  /** Told the collection of each probe that could not answer, where given. */
+  onProbeFailure?: (slug: string, error: unknown) => void
 ): Promise<Map<Record<string, unknown>, Record<string, unknown>>> {
   const kept = new Map<Record<string, unknown>, Record<string, unknown>>();
   if (refused.length === 0) return kept;
@@ -270,6 +272,14 @@ export async function historyOfRemovedDocuments(
         return { unit, existing };
       })
     );
+    settled.forEach((outcome, index) => {
+      if (outcome.status === "rejected") {
+        onProbeFailure?.(
+          (byKey.get(group[index]) as ProbeUnit).slug,
+          outcome.reason
+        );
+      }
+    });
     for (const outcome of settled) {
       // A probe that could not answer has told us nothing, and nothing must
       // not read as "deleted" -- that would publish a refused row.

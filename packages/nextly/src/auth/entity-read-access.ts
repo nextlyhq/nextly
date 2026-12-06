@@ -16,6 +16,7 @@
 import { NextlyError } from "../errors/nextly-error";
 import { ruleCouldNotRunIn } from "../errors/rule-could-not-run";
 import type { ReadCaller } from "../services/dashboard/readable-resources";
+import { isSuperAdminOrRefuse } from "../services/lib/permissions";
 
 import { isSuperAdmin } from "./access/actor";
 import { readsEntity } from "./access/entity-read";
@@ -198,6 +199,29 @@ export function callerHoldsPermission(
  * closed.
  */
 export function callerIsSuperAdmin(caller: ReadAccessCaller): Promise<boolean> {
+  return superAdminOf(caller, userIsSuperAdmin);
+}
+
+/**
+ * {@link callerIsSuperAdmin}, for a caller that must know when the answer
+ * could not be had: a session whose roles cannot be read throws, rather than
+ * answering false. An API key reads nothing, so it answers as there.
+ */
+export function callerIsSuperAdminOrRefuse(
+  caller: ReadAccessCaller
+): Promise<boolean> {
+  return superAdminOf(caller, userId => isSuperAdminOrRefuse(userId));
+}
+
+/**
+ * The one branching both super-admin questions share: no caller is none, a
+ * key by its own actor, and a session by `sessionHolds`, which says what a
+ * failed roles read answers.
+ */
+function superAdminOf(
+  caller: ReadAccessCaller,
+  sessionHolds: (userId: string) => Promise<boolean>
+): Promise<boolean> {
   if (!caller.userId) return Promise.resolve(false);
   if (caller.authMethod === "api-key") {
     const actor = actorForKey({
@@ -209,7 +233,7 @@ export function callerIsSuperAdmin(caller: ReadAccessCaller): Promise<boolean> {
     });
     return Promise.resolve(isSuperAdmin(actor));
   }
-  return userIsSuperAdmin(caller.userId);
+  return sessionHolds(caller.userId);
 }
 
 /**
@@ -319,12 +343,15 @@ export function authorizationScheduler(
 }
 
 /**
- * One entity's read, settled: the caller may read it, may not, or its rule
- * could not run, which is not an answer, with the error that says so.
+ * One entity's read, settled: the caller may read it, may not, or the check
+ * did not answer. A rule that could not run is kept apart, with its error;
+ * any other failed check is `unanswered`, read as a refusal everywhere, with
+ * the error a caller may report.
  */
 export type EntityReadVerdict =
   | { readonly kind: "readable" }
   | { readonly kind: "refused" }
+  | { readonly kind: "unanswered"; readonly error: unknown }
   | { readonly kind: "rule-could-not-run"; readonly error: NextlyError };
 
 const READABLE: EntityReadVerdict = { kind: "readable" };
@@ -377,7 +404,7 @@ async function settleEntityReads(
       // refusal.
       const error = ruleCouldNotRunIn(outcome.reason);
       if (error === undefined) {
-        verdicts.set(slug, REFUSED);
+        verdicts.set(slug, { kind: "unanswered", error: outcome.reason });
         return;
       }
       couldNotRun = true;

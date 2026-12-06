@@ -32,11 +32,12 @@ import {
 } from "../../auth/access/rule-language";
 import { scopeHoldsSuperAdmin } from "../../auth/authenticated-scope";
 import {
-  callerIsSuperAdmin,
+  callerIsSuperAdminOrRefuse,
   canReadEntity,
   entityReadVerdicts,
   getRBACService,
   readAccessCaller,
+  type EntityReadVerdict,
 } from "../../auth/entity-read-access";
 import {
   authorizeListRead,
@@ -59,7 +60,6 @@ import {
   type DocumentRef,
   type DocumentVisibilityScope,
 } from "../../services/lib/document-visibility";
-import { isSuperAdminOrRefuse } from "../../services/lib/permissions";
 import { existingDocumentIds } from "../../services/lib/readable-documents";
 
 import {
@@ -194,19 +194,14 @@ export async function resolveActivityViewer(
 
 /**
  * Whether the reader holds super-admin authority, and whether that could be
- * answered at all. A person's roles are read by the one super-admin decision,
- * in the form that says so when they cannot be read rather than answering
- * "no"; an API key carries its authority from authentication, so nothing is
- * read for one.
+ * answered at all: `callerIsSuperAdmin`'s question, in the form that says so
+ * when a person's roles cannot be read rather than answering "no".
  */
 async function ownerOf(
   access: ReturnType<typeof readAccessCaller>
 ): Promise<{ holds: boolean; unknown: boolean }> {
-  if (access.authMethod === "api-key") {
-    return { holds: await callerIsSuperAdmin(access), unknown: false };
-  }
   try {
-    return { holds: await isSuperAdminOrRefuse(access.userId), unknown: false };
+    return { holds: await callerIsSuperAdminOrRefuse(access), unknown: false };
   } catch {
     return { holds: false, unknown: true };
   }
@@ -447,11 +442,9 @@ function documentRowNeed(
   const ref = auditDocumentOf(metadata);
   // No document named (a site-wide revocation): an owner's.
   if (ref === undefined) return { kind: "owner" };
-  // One in a collection the site no longer has: nothing can judge it.
-  if (documents.kinds.get(ref.slug) !== ref.kind) {
-    return { kind: "unjudgeable" };
-  }
-  return { kind: "document", ref };
+  // One in a collection the site no longer has, or in a language it no
+  // longer has: nothing can judge it.
+  return documentNeed(ref, documents);
 }
 
 /** What a security row needs of its reader, by its kind. */
@@ -518,12 +511,25 @@ function activityNeed(
     // A row whose stated kind the registry no longer gives its slug (a
     // Single's row under a slug a collection has since taken) names a
     // document no read check can be asked about.
-    return documents.kinds.get(subject.ref.slug) === subject.ref.kind
-      ? { kind: "document", ref: subject.ref }
-      : { kind: "unjudgeable" };
+    return documentNeed(subject.ref, documents);
   }
   if (subject.kind === "undecidable") return { kind: "unjudgeable" };
   return installLevelNeed(row, documents);
+}
+
+/**
+ * A row naming one document, judged by that document's read rule only while
+ * the registry still gives its slug the kind the row names and the site
+ * still has the language it records; otherwise nothing judges it.
+ */
+function documentNeed(
+  ref: DocumentRef,
+  documents: DocumentVisibilityScope
+): RowNeed {
+  return documents.kinds.get(ref.slug) === ref.kind &&
+    languageKnown(ref.locale ?? null, documents)
+    ? { kind: "document", ref }
+    : { kind: "unjudgeable" };
 }
 
 /** A reader resolved, with what it holds. */
@@ -591,6 +597,12 @@ interface ContentVerdicts<T> {
   redacted: ReadonlyMap<Record<string, unknown>, Record<string, unknown>>;
   /** Collections refused to this reader only because they are closed to super-admin. */
   closedToOwner: ReadonlySet<string>;
+  /**
+   * By slug, with why: checks that did not answer, so their rows may be
+   * fewer than the reader may see (a read check that failed without a rule,
+   * or a deleted entry's existence probe).
+   */
+  unanswered: ReadonlyMap<string, string>;
 }
 
 /**
@@ -604,6 +616,11 @@ interface EntityVerdicts {
   readableSlugs: Set<string>;
   /** By slug: a rule that could not run in any language leaves out the slug. */
   failed: Set<string>;
+  /**
+   * By slug, with the failure's code: a check that failed without a rule.
+   * Read as a refusal, so it never shows more, but the answer is incomplete.
+   */
+  unanswered: Map<string, string>;
 }
 
 /**
@@ -638,6 +655,7 @@ async function entityVerdicts(
     readable: new Set(),
     readableSlugs: new Set(),
     failed: new Set(),
+    unanswered: new Map(),
   };
   for (const [locale, slugs] of byLocale) {
     const ask = () => entityReadVerdicts(slugs, access);
@@ -647,14 +665,27 @@ async function entityVerdicts(
         ? await ask()
         : await withRuleLanguage(registeredReadLanguagesFor(locale), ask);
     for (const [slug, verdict] of answered) {
-      if (verdict.kind === "readable") {
-        verdicts.readable.add(verdictKey(slug, locale));
-        verdicts.readableSlugs.add(slug);
-      }
-      if (verdict.kind === "rule-could-not-run") verdicts.failed.add(slug);
+      recordVerdict(verdicts, slug, locale, verdict);
     }
   }
   return verdicts;
+}
+
+/** One slug's verdict in one language, added to `verdicts`. */
+function recordVerdict(
+  verdicts: EntityVerdicts,
+  slug: string,
+  locale: string | null,
+  verdict: EntityReadVerdict
+): void {
+  if (verdict.kind === "readable") {
+    verdicts.readable.add(verdictKey(slug, locale));
+    verdicts.readableSlugs.add(slug);
+  }
+  if (verdict.kind === "rule-could-not-run") verdicts.failed.add(slug);
+  if (verdict.kind === "unanswered") {
+    verdicts.unanswered.set(slug, failureCode(verdict.error));
+  }
 }
 
 /** Why a check could not be answered, as a code only: never its message. */
@@ -723,7 +754,9 @@ async function contentVerdicts<T extends ActivityLogRow>(
       asked.push({ slug: need.slug, locale: need.locale });
     }
     if (need.kind === "document") {
-      asked.push({ slug: need.ref.slug, locale: null });
+      // In the row's language: a deleted document's history is kept for a
+      // reader of its collection in the language it was written in.
+      asked.push({ slug: need.ref.slug, locale: need.ref.locale ?? null });
       documentRows.push({ entry, ref: need.ref });
     }
   }
@@ -735,7 +768,12 @@ async function contentVerdicts<T extends ActivityLogRow>(
     readable: entities,
     readableSlugs,
     failed,
+    unanswered,
   } = await entityVerdicts(asked, viewer);
+  const noted = new Map(unanswered);
+  const probeFailed = (slug: string, error: unknown) => {
+    if (!noted.has(slug)) noted.set(slug, failureCode(error));
+  };
   const documentsFailed = new Map<string, string>();
   const readable = await readableDocuments(
     documentRows,
@@ -746,7 +784,7 @@ async function contentVerdicts<T extends ActivityLogRow>(
   const refused = documentRows.filter(
     row =>
       !readable.has(row.entry) &&
-      entities.has(row.ref.slug) &&
+      entities.has(groupKeyOf(row.ref)) &&
       !failed.has(row.ref.slug) &&
       !documentsFailed.has(groupKeyOf(row.ref))
   );
@@ -757,10 +795,14 @@ async function contentVerdicts<T extends ActivityLogRow>(
     refused.flatMap(row =>
       row.entry.source === "activity" ? [row.entry.row] : []
     ),
-    viewer.documents
+    viewer.documents,
+    probeFailed
   );
   const goneToOwner = viewer.owner
-    ? await goneDocuments(refused.filter(row => row.entry.source === "audit"))
+    ? await goneDocuments(
+        refused.filter(row => row.entry.source === "audit"),
+        probeFailed
+      )
     : new Set<T>();
   // Closure is a collection's: a Single's rows never take a closure mark,
   // even one a removed collection of the same name left behind.
@@ -778,6 +820,7 @@ async function contentVerdicts<T extends ActivityLogRow>(
     goneToOwner,
     redacted,
     closedToOwner: await closedToOwner(refusedCollections, viewer),
+    unanswered: noted,
   };
 }
 
@@ -1049,22 +1092,39 @@ function withheldRows<T extends ActivityLogRow>(
   content: ContentVerdicts<T>
 ): WithheldRows[] {
   const withheld = new Map<string, WithheldRows>();
-  const note = (slug: string, code: string) =>
-    withheld.set(`${slug} ${code}`, { slug, code });
   for (const { need } of judged) {
-    if (need.kind === "entity" && content.failed.has(need.slug)) {
-      note(need.slug, "RULE_COULD_NOT_RUN");
+    for (const entry of withheldBy(need, content)) {
+      withheld.set(`${entry.slug} ${entry.code}`, entry);
     }
-    if (need.kind !== "document") continue;
-    if (content.failed.has(need.ref.slug)) {
-      note(need.ref.slug, "RULE_COULD_NOT_RUN");
-    }
-    const code = content.documentsFailed.get(groupKeyOf(need.ref));
-    if (code !== undefined) note(need.ref.slug, code);
   }
   return [...withheld.values()].sort((a, b) =>
     `${a.slug} ${a.code}`.localeCompare(`${b.slug} ${b.code}`)
   );
+}
+
+/**
+ * Each check of one row that could not be answered, with its code: its
+ * collection's or Single's read, and for a document row its document's.
+ */
+function withheldBy<T extends ActivityLogRow>(
+  need: RowNeed,
+  content: ContentVerdicts<T>
+): WithheldRows[] {
+  const slug =
+    need.kind === "entity"
+      ? need.slug
+      : need.kind === "document"
+        ? need.ref.slug
+        : undefined;
+  if (slug === undefined) return [];
+  const codes = [
+    content.unanswered.get(slug),
+    content.failed.has(slug) ? "RULE_COULD_NOT_RUN" : undefined,
+    need.kind === "document"
+      ? content.documentsFailed.get(groupKeyOf(need.ref))
+      : undefined,
+  ];
+  return codes.flatMap(code => (code === undefined ? [] : [{ slug, code }]));
 }
 
 /**
@@ -1075,7 +1135,8 @@ function withheldRows<T extends ActivityLogRow>(
  * a probe that fails answers nothing, so nothing is kept on its strength.
  */
 async function goneDocuments<T>(
-  refused: readonly DocumentRow<T>[]
+  refused: readonly DocumentRow<T>[],
+  onProbeFailure: (slug: string, error: unknown) => void
 ): Promise<Set<T>> {
   const units = new Map<string, DocumentRow<T>[]>();
   for (const row of refused) {
@@ -1093,8 +1154,11 @@ async function goneDocuments<T>(
       slug,
       unit.map(row => row.ref.entryId),
       locale
-    ).catch(() => undefined);
-    // Told nothing: nothing is kept.
+    ).catch((error: unknown) => {
+      onProbeFailure(slug, error);
+      return undefined;
+    });
+    // Told nothing: nothing is kept, and the answer says it is incomplete.
     if (existing === undefined) continue;
     for (const row of unit) {
       if (!existing.has(row.ref.entryId)) gone.add(row.entry);

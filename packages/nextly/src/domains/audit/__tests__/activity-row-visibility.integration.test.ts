@@ -128,6 +128,29 @@ const fragileRead = (): boolean => {
   return true;
 };
 
+/** The existence probe made to fail on demand for one collection. */
+const probe = vi.hoisted(() => ({ failsFor: undefined as string | undefined }));
+
+vi.mock("../../../services/lib/readable-documents", async importOriginal => {
+  const actual =
+    await importOriginal<
+      typeof import("../../../services/lib/readable-documents")
+    >();
+  return {
+    ...actual,
+    existingDocumentIds: (
+      ...args: Parameters<typeof actual.existingDocumentIds>
+    ) =>
+      probe.failsFor !== undefined && args[0] === probe.failsFor
+        ? Promise.reject(
+            Object.assign(new Error("the probe could not read"), {
+              code: "PROBE_FAILED",
+            })
+          )
+        : actual.existingDocumentIds(...args),
+  };
+});
+
 const areaCheck = vi.hoisted(() => ({
   failsFor: undefined as string | undefined,
 }));
@@ -178,6 +201,7 @@ let current: TestNextly | undefined;
 afterEach(async () => {
   scopeLookup.fails = undefined;
   areaCheck.failsFor = undefined;
+  probe.failsFor = undefined;
   ruleFailure.on = false;
   ownerCheck.failNext = 0;
   vi.restoreAllMocks();
@@ -1110,6 +1134,229 @@ describe.each(getConfiguredTestDialects())(
           `ALTER TABLE ${q(moved)} RENAME TO ${q(table)}`
         );
       }
+    });
+
+    it("keeps a deleted entry's history for the reader of the language it was written in", async () => {
+      current = await createTestNextly({
+        dialect,
+        seedPublic: true,
+        localization: { locales: ["en", "fr"], defaultLocale: "en" },
+        collections: [
+          defineCollection({
+            slug: INTL_POSTS,
+            localized: true,
+            grants: { presets: ["admin"] },
+            access: {
+              read: ({ locale }: { locale?: string }) => locale === "fr",
+            },
+            fields: [text({ name: "title", localized: true })],
+          }),
+        ],
+      });
+      const t = current;
+      const owner = await superAdminUser(t, "av-history-owner");
+      const admin = await presetHolder(t, "admin");
+      const service = t.getService("activityLogService");
+      // Two entries since deleted, one edited in each language.
+      for (const locale of ["fr", "en"]) {
+        await service.logActivity({
+          actorType: "user",
+          userId: owner,
+          action: "delete",
+          collection: INTL_POSTS,
+          subjectKind: "collection",
+          entryId: `av-deleted-${locale}`,
+          locale,
+          entryTitle: `deleted-${locale}`,
+          metadata: { title: STORED_DETAIL },
+        });
+      }
+      const tables = getDialectTables(t.adapter.dialect);
+      const db = t.adapter.getDrizzle() as unknown as Selects;
+      const rows: ActivityLogRow[] = (
+        await db.select().from(tables.activityLog)
+      )
+        .filter(row => String(row.entryTitle).startsWith("deleted-"))
+        .map(row => ({ source: "activity" as const, row }));
+      expect(rows).toHaveLength(2);
+      const localeOf = (entry: ActivityLogRow) =>
+        rows.find(r => r.row.id === entry.row.id)?.row.locale;
+
+      // The reader of French keeps the French entry's history, redacted.
+      const shown = await visibleRowsOf(rows, await viewerOf(admin));
+      expect(shown.map(localeOf)).toEqual(["fr"]);
+      expect(shown[0]?.row).toMatchObject({
+        collection: INTL_POSTS,
+        entryId: null,
+        entryTitle: null,
+        metadata: null,
+      });
+    });
+
+    it("judges no document row in a language the site no longer has, but owners see it without the document", async () => {
+      current = await createTestNextly({
+        dialect,
+        seedPublic: true,
+        localization: { locales: ["en", "fr"], defaultLocale: "en" },
+        collections: [
+          defineCollection({
+            slug: INTL_POSTS,
+            localized: true,
+            grants: { presets: ["admin"] },
+            fields: [text({ name: "title", localized: true })],
+          }),
+        ],
+      });
+      const t = current;
+      const owner = await superAdminUser(t, "av-retired-owner");
+      const admin = await presetHolder(t, "admin");
+      const entry = String(
+        (
+          await t.nextly.create({
+            collection: INTL_POSTS,
+            data: { title: "kept" },
+          })
+        ).item.id
+      );
+      const service = t.getService("activityLogService");
+      const tables = getDialectTables(t.adapter.dialect);
+      const db = t.adapter.getDrizzle() as unknown as Inserts & Selects;
+      await t.adapter.delete("activity_log", {
+        and: [{ column: "collection", op: "=", value: INTL_POSTS }],
+      });
+      // `en` is the control; `de` is a language the site no longer has.
+      for (const locale of ["en", "de"]) {
+        await service.logActivity({
+          actorType: "user",
+          userId: owner,
+          action: "update",
+          collection: INTL_POSTS,
+          subjectKind: "collection",
+          entryId: entry,
+          locale,
+          entryTitle: `doc-${locale}`,
+        });
+        const metadata = {
+          collection: INTL_POSTS,
+          id: entry,
+          locale,
+          delivery: "stream",
+        };
+        await db.insert(tables.auditLog).values({
+          id: `av-retired-${locale}`,
+          kind: "file.downloaded",
+          actorUserId: owner,
+          metadata:
+            t.adapter.dialect === "sqlite"
+              ? JSON.stringify(metadata)
+              : metadata,
+          createdAt: new Date(),
+        });
+      }
+      const rows: ActivityLogRow[] = [
+        ...(await db.select().from(tables.activityLog))
+          .filter(row => String(row.entryTitle).startsWith("doc-"))
+          .map(row => ({ source: "activity" as const, row })),
+        ...(await db.select().from(tables.auditLog))
+          .filter(row => String(row.id).startsWith("av-retired-"))
+          .map(row => ({ source: "audit" as const, row })),
+      ];
+      expect(rows).toHaveLength(4);
+      const labelOf = (entry: ActivityLogRow) =>
+        entry.source === "audit"
+          ? String(entry.row.id)
+          : String(rows.find(r => r.row.id === entry.row.id)?.row.entryTitle);
+
+      // The reader is shown the `en` rows, whole.
+      const shown = await visibleRowsOf(rows, await viewerOf(admin));
+      expect(shown.map(labelOf).sort()).toEqual(["av-retired-en", "doc-en"]);
+      // The owner keeps the `de` rows, without the document.
+      const ownerRows = new Map(
+        (await visibleRowsOf(rows, await viewerOf(owner))).map(entry => [
+          labelOf(entry),
+          entry.row,
+        ])
+      );
+      expect([...ownerRows.keys()].sort()).toEqual([
+        "av-retired-de",
+        "av-retired-en",
+        "doc-de",
+        "doc-en",
+      ]);
+      expect(ownerRows.get("doc-de")).toMatchObject({
+        entryId: null,
+        entryTitle: null,
+      });
+      expect(
+        activityMetadataOf(ownerRows.get("av-retired-de")?.metadata)
+      ).not.toHaveProperty("id");
+      // The control: the owner's `en` rows are whole.
+      expect(ownerRows.get("doc-en")).toMatchObject({ entryId: entry });
+    });
+
+    it("says the answer is incomplete when a collection's read check fails without a rule", async () => {
+      const f = await boot(dialect);
+      const before = await visibleActivityRows(f.rows, await viewerOf(f.admin));
+      expect(before.rows.map(f.labelOf)).toContain("posts-read");
+      expect(before.incomplete).toBe(false);
+
+      areaCheck.failsFor = POSTS;
+      const warn = vi.spyOn(getNextlyLogger(), "warn");
+      const after = await visibleActivityRows(f.rows, await viewerOf(f.admin));
+      // Still a refusal: never shown, and the answer says it is partial.
+      expect(after.rows.map(f.labelOf)).not.toContain("posts-read");
+      expect(after.incomplete).toBe(true);
+      const withheld = warn.mock.calls.flatMap(([payload]) =>
+        Array.isArray((payload as { withheld?: unknown }).withheld)
+          ? (payload as { withheld: { slug: string; code: string }[] }).withheld
+          : []
+      );
+      expect(withheld).toContainEqual({ slug: POSTS, code: "Error" });
+    });
+
+    it("says the answer is incomplete when a deleted entry's existence probe fails", async () => {
+      const f = await boot(dialect);
+      // The controls: the reader keeps the deleted entry's history, and the
+      // owner keeps a deleted entry's download, both redacted.
+      const reader = await visibleActivityRows(
+        f.rows,
+        await viewerOf(f.custom)
+      );
+      expect(reader.rows.map(f.labelOf)).toContain("post-gone");
+      // The owner's security rows alone, so the probe of a deleted entry's
+      // download is the only probe the owner's answer asks.
+      const securityRows = f.rows.filter(entry => entry.source === "audit");
+      const owner = await visibleActivityRows(
+        securityRows,
+        await viewerOf(f.owner)
+      );
+      expect(owner.rows.map(f.labelOf)).toContain("download-gone");
+      expect(owner.incomplete).toBe(false);
+
+      probe.failsFor = POSTS;
+      const warn = vi.spyOn(getNextlyLogger(), "warn");
+      const withheld = () =>
+        warn.mock.calls.flatMap(([payload]) =>
+          Array.isArray((payload as { withheld?: unknown }).withheld)
+            ? (payload as { withheld: { slug: string; code: string }[] })
+                .withheld
+            : []
+        );
+      const readerAfter = await visibleActivityRows(
+        f.rows,
+        await viewerOf(f.custom)
+      );
+      expect(readerAfter.rows.map(f.labelOf)).not.toContain("post-gone");
+      expect(readerAfter.incomplete).toBe(true);
+      expect(withheld()).toContainEqual({ slug: POSTS, code: "PROBE_FAILED" });
+      warn.mockClear();
+      const ownerAfter = await visibleActivityRows(
+        securityRows,
+        await viewerOf(f.owner)
+      );
+      expect(ownerAfter.rows.map(f.labelOf)).not.toContain("download-gone");
+      expect(ownerAfter.incomplete).toBe(true);
+      expect(withheld()).toContainEqual({ slug: POSTS, code: "PROBE_FAILED" });
     });
 
     it("judges no row in a language the site no longer has, but owners see it without the document", async () => {
