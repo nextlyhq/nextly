@@ -282,17 +282,44 @@ function holdsBearerToken(text: string): boolean {
 }
 
 /**
- * Whether `text` holds `Basic` followed by base64 that decodes to
- * `user:password`, which is what Basic credentials are. A word that merely
- * uses base64's letters ("Basic reporting") decodes to bytes holding no
- * colon, or none of them printable, and is kept.
+ * Basic credentials as RFC 7617 defines them once decoded: a user id with no
+ * colon, which may be empty, a colon, and a password, neither holding a
+ * control character. Any script counts, so `admin:pässword` is one.
+ */
+const BASIC_CREDENTIALS = /^[^\p{Cc}:]*:[^\p{Cc}]*$/u;
+
+/** Decodes bytes as UTF-8, refusing any that are not valid UTF-8. */
+const STRICT_UTF8 = new TextDecoder("utf-8", { fatal: true });
+
+/** The text base64 decodes to, or `undefined` when it is not UTF-8 text. */
+function decodedText(base64: string): string | undefined {
+  try {
+    return STRICT_UTF8.decode(Buffer.from(base64, "base64"));
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Whether `text` holds `Basic` followed by base64, padded or not, that
+ * decodes to `user:password`, which is what Basic credentials are. A word
+ * that merely uses base64's letters ("Basic reporting") has a length base64
+ * never has, or decodes to bytes that are not text or hold no colon, and is
+ * kept.
  */
 function holdsBasicCredentials(text: string): boolean {
   for (const match of text.matchAll(BASIC_VALUE)) {
-    const value = match[1];
-    if (value.length % 4 !== 0) continue;
-    const decoded = Buffer.from(value, "base64").toString("utf8");
-    if (/^[\x20-\x7e]+:[\x20-\x7e]*$/.test(decoded)) return true;
+    const digits = match[1].replace(/=+$/, "");
+    // One digit past a whole group of four encodes no byte: not base64.
+    if (digits.length % 4 === 1) continue;
+    const decoded = decodedText(digits);
+    if (
+      decoded !== undefined &&
+      decoded.length > 1 &&
+      BASIC_CREDENTIALS.test(decoded)
+    ) {
+      return true;
+    }
   }
   return false;
 }

@@ -219,6 +219,8 @@ describe("attribution columns", () => {
       // An opaque Bearer token of letters alone: no digit marks it, its
       // length after the scheme does.
       "Bearer abcdefghijklmnopqrstuvwxyz",
+      // Basic credentials with a password outside ASCII (`admin:pässword`).
+      "Basic YWRtaW46cMOkc3N3b3Jk",
     ]) {
       const { columns, refused } = attributionColumns({
         agent: { name: secret },

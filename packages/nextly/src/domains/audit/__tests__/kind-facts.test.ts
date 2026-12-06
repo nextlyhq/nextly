@@ -252,7 +252,24 @@ describe("an authorization value is a credential; words after a scheme's name ar
   it("keeps an API key's name that starts with Basic or Bearer, with no warning", async () => {
     expect((await keyRowNamed("Basic reporting")).name).toBe("Basic reporting");
     expect((await keyRowNamed("bearer bot")).name).toBe("bearer bot");
+    // Words of base64's own letters that decode to bytes that are not text.
+    expect((await keyRowNamed("Basic report")).name).toBe("Basic report");
+    expect((await keyRowNamed("Basic access")).name).toBe("Basic access");
     expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("drops Basic credentials in any script, with an empty user, or unpadded", async () => {
+    for (const value of [
+      // `admin:pässword`: a password outside ASCII.
+      "YWRtaW46cMOkc3N3b3Jk",
+      // `:password`: RFC 7617 allows an empty user id.
+      "OnBhc3N3b3Jk",
+      // `admin:password` with its padding left off.
+      "YWRtaW46cGFzc3dvcmQ",
+    ]) {
+      const named = await keyRowNamed(["Basic", value].join(" "));
+      expect(named, value).not.toHaveProperty("name");
+    }
   });
 
   it("drops a Basic value that decodes to user:password, and a Bearer token", async () => {
