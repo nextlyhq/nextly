@@ -10,10 +10,9 @@
  * @module pages/dashboard/entries/[slug]/[id]/versions
  */
 
-import { useMemo, type JSX } from "react";
+import type { JSX } from "react";
 
-import { fieldsWrittenPerLanguage } from "@admin/components/features/translations/page/translation-fields";
-import { fieldsOf } from "@admin/components/features/translations/page/useTranslationDocument";
+import { useFieldsWrittenPerLanguage } from "@admin/components/features/translations/page/useTranslationDocument";
 import { useVersionDocumentTitle } from "@admin/components/features/versions/useVersionDocumentTitle";
 import {
   readLocaleParam,
@@ -59,12 +58,9 @@ export default function EntryVersionsPage({
     collection !== undefined &&
     "localized" in collection &&
     collection.localized === true;
-  const writtenPerLanguage = useMemo(
-    () =>
-      collection === undefined
-        ? undefined
-        : fieldsWrittenPerLanguage(fieldsOf(getCollectionFields(collection))),
-    [collection]
+  const writtenPerLanguage = useFieldsWrittenPerLanguage(
+    collection,
+    getCollectionFields
   );
 
   return (

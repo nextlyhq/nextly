@@ -224,6 +224,24 @@ function baselineRefusalOf(error: unknown): string | undefined {
 }
 
 /** What fills the comparison side: a failure, a reason there is no pair, or one. */
+/**
+ * Whether the page that restores a version can take one of its fields back:
+ * the editor takes every field of a version in no language or the default one,
+ * and a language's own page takes back only the fields it writes.
+ */
+function takesBackField(
+  name: string,
+  target: {
+    locale: string | null | undefined;
+    defaultLocale: string;
+    written: ReadonlySet<string> | undefined;
+  }
+): boolean {
+  const { locale, defaultLocale, written } = target;
+  if (written === undefined || locale == null) return true;
+  return locale === defaultLocale || written.has(name);
+}
+
 function ComparisonPane({
   scope,
   pair,
@@ -696,10 +714,11 @@ export function VersionComparePage({
   // Whether the page that restores the version can take the field back.
   const takesBack = useCallback(
     (name: string) =>
-      writtenPerLanguage === undefined ||
-      restoreTarget?.locale == null ||
-      restoreTarget.locale === defaultLocale ||
-      writtenPerLanguage.has(name),
+      takesBackField(name, {
+        locale: restoreTarget?.locale,
+        defaultLocale,
+        written: writtenPerLanguage,
+      }),
     [writtenPerLanguage, restoreTarget, defaultLocale]
   );
   // "Restore this field" on each field the version changed that the form

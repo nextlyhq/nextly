@@ -18,6 +18,7 @@
 
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import type { FieldConfig } from "nextly/config";
+import { useMemo } from "react";
 
 import type { LocaleTranslationMeta } from "@admin/components/features/entries/translation-meta";
 import {
@@ -37,6 +38,8 @@ import { entryApi, entryKeys } from "@admin/services/entryApi";
 import { singleApi } from "@admin/services/singleApi";
 import { getCollectionFields } from "@admin/types/collection";
 import type { RemovedFromCodeMark } from "@admin/types/removed-from-code";
+
+import { fieldsWrittenPerLanguage } from "./translation-fields";
 
 /** A document as a read answers it. */
 export type DocumentRow = Record<string, unknown>;
@@ -112,6 +115,25 @@ function historyOf(
     historyEnabled: historyEnabledFrom(schema),
     retention: historyRetentionFrom(schema),
   };
+}
+
+/**
+ * The fields a language's page writes, by the declarations of a schema read
+ * (`fieldsOf` picks them out of it); undefined until the read arrives.
+ */
+export function useFieldsWrittenPerLanguage<T>(
+  read: T | undefined,
+  declared: (read: T) => readonly object[] | undefined
+): ReadonlySet<string> | undefined {
+  return useMemo(
+    () =>
+      read === undefined
+        ? undefined
+        : fieldsWrittenPerLanguage(fieldsOf(declared(read))),
+    // The picker is the caller's own and reads the read alone.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [read]
+  );
 }
 
 type CollectionRead = NonNullable<
