@@ -32,7 +32,9 @@
 
 The review screens work better by keyboard and with a screen reader, and workflows have a guide.
 
-- Each workflow stage is shown as its words with a small shape for its kind (still being written, in review, approved, changes requested), drawn in the stage's colour, in the line under the title, the Review section and the Languages panel, so a stage never rests on colour alone.
+- Each workflow stage is shown as its words with a small shape for its kind, in place of the colour dot: a dashed ring while being written, a half-filled circle in review, a ticked disc once approved, and a triangle with an exclamation mark where changes were asked for, drawn in the stage's colour, in the line under the title, the Review section and the Languages panel, so a stage never rests on colour alone.
+- Pressing a Publish that waits for approval opens "Ready to publish?", which says what blocks it, where the part stands and since when, and who can approve it, with "Publish without review…" for those who may. It opens under the header on a wide screen, hangs from Publish on a narrower one, and is a sheet on a phone. Focus moves into it and Escape or Close puts focus back on Publish.
+- Right after a save the editor reads the review state again, and until that read is back every step and Publish show as busy and send nothing, still focusable. A step pressed then is not retried. Pressed again, it is sent with the parts as they now stand, so it is no longer refused as out of date.
 - A step taken, from the header, the Review section or "Ready to publish?", and approving every language at once, are said to screen readers as well as shown in a toast. A refused step is said once, by its alert.
 - The comment dialog and "Approve all languages" give focus back to what opened them when they close, or to the editor's main action where a step took that away. In "Choose what to publish…", asking for a reason to publish without review moves focus to the reason, and Back gives it to "Publish without review…" again.
 - Assigning a part from the Review section's Assign… menu keeps keyboard focus on Assign… instead of dropping it to the top of the page.
