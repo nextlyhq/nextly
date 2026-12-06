@@ -918,3 +918,54 @@ describe("an action waiting on the review state's re-read", () => {
     expect(onSelect).not.toHaveBeenCalled();
   });
 });
+
+describe("a step beside the main action, on a phone", () => {
+  const actions = [
+    {
+      id: "review-step:approve",
+      label: "Approve",
+      placement: "primary" as const,
+    },
+    {
+      id: "review-step:requestChanges",
+      label: "Request changes…",
+      placement: "toolbar" as const,
+    },
+  ];
+  const bindings = {
+    "review-step:approve": { onSelect: vi.fn() },
+    "review-step:requestChanges": { onSelect: vi.fn() },
+  };
+
+  it("is the first row of the main action's menu, so the bar keeps room for the rest", async () => {
+    const user = userEvent.setup();
+    render(
+      <DocumentActionBar
+        actions={actions}
+        bindings={bindings}
+        panelMode="sheet"
+      />
+    );
+    expect(
+      screen.queryByRole("button", { name: "Request changes…" })
+    ).toBeNull();
+    await user.click(
+      screen.getByRole("button", { name: "More ways to publish" })
+    );
+    const rows = await screen.findAllByRole("menuitem");
+    expect(rows[0]).toHaveTextContent("Request changes…");
+  });
+
+  it("stays a button beside it on a wider screen, which is the control", () => {
+    render(
+      <DocumentActionBar
+        actions={actions}
+        bindings={bindings}
+        panelMode="floating"
+      />
+    );
+    expect(
+      screen.getByRole("button", { name: "Request changes…" })
+    ).toBeInTheDocument();
+  });
+});

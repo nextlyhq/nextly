@@ -178,7 +178,8 @@ describe("the top bar's trail", () => {
     );
     const toList = within(trail()).getByRole("link", { name: long });
     expect(toList).toHaveAttribute("title", long);
-    expect(toList.className).toMatch(/(^|\s)min-w-0(\s|$)/);
+    // Its floor is a 24px target, not its words' width, so it still shrinks.
+    expect(toList.className).toMatch(/(^|\s)min-w-6(\s|$)/);
     const step = toList.closest("li")!;
     expect(step.className).toMatch(/(^|\s)min-w-0(\s|$)/);
     expect(step.className).not.toMatch(/(^|\s)shrink-0(\s|$)/);

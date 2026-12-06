@@ -363,3 +363,48 @@ const EDITOR_SCOPES = [
   '[data-testid="review-status-line"]',
   '[data-testid="document-panel-sections"]',
 ];
+
+/**
+ * The admin's top bar as an open document draws it: the bar holding the
+ * navigation menu's button, so a header drawn inside the page is not it.
+ */
+export function topBar(page: Page): Locator {
+  return page.locator("header", {
+    has: page.getByRole("button", { name: "Open the navigation menu" }),
+  });
+}
+
+/**
+ * Every visible control of the top bar (its buttons and links) stands apart
+ * from every other, and each is at least 24 by 24 px, WCAG 2.2's minimum
+ * target size: on a phone a control laid over another is one a person
+ * cannot reach, and one a screen shows half of. Names each overlap found.
+ */
+export async function expectTopBarControlsApart(page: Page): Promise<void> {
+  const controls = topBar(page).locator("button:visible, a:visible");
+  const drawn: { name: string; x: number; y: number; w: number; h: number }[] =
+    [];
+  for (const control of await controls.all()) {
+    const box = await control.boundingBox();
+    if (box === null) continue;
+    const name =
+      (await control.getAttribute("aria-label")) ??
+      ((await control.textContent()) ?? "").trim();
+    drawn.push({ name, x: box.x, y: box.y, w: box.width, h: box.height });
+  }
+  expect(drawn.length, "the top bar draws its controls").toBeGreaterThan(1);
+  const overlaps: string[] = [];
+  for (const [index, a] of drawn.entries()) {
+    for (const b of drawn.slice(index + 1)) {
+      const across = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+      const down = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+      // A shared edge is not an overlap: a split button's halves touch.
+      if (across > 1 && down > 1) overlaps.push(`${a.name} over ${b.name}`);
+    }
+  }
+  expect(overlaps, "top bar controls laid over one another").toEqual([]);
+  const small = drawn
+    .filter(each => each.w < 24 || each.h < 24)
+    .map(each => `${each.name} ${Math.round(each.w)}×${Math.round(each.h)}`);
+  expect(small, "top bar controls under 24 by 24 px").toEqual([]);
+}

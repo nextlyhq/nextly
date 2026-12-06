@@ -113,6 +113,18 @@ const NARROW_HIDDEN = "@max-[37.5rem]/topbar:hidden";
 const NARROW_SHOWN = "hidden @max-[37.5rem]/topbar:inline";
 
 /**
+ * On a phone, while an open document's controls hold the bar (they carry
+ * `DOCUMENT_ACTIONS_ATTRIBUTE`), the way back is its chevron alone, its words
+ * kept for assistive technology: the bar then has room for History, the main
+ * action, its arrow and ⋯ beside it, as the editor's phone header is drawn.
+ */
+const BACK_AS_ICON =
+  "@max-[37.5rem]/topbar:group-has-[[data-document-actions]]/topbar:sr-only";
+
+/** Marks an open document's controls in the bar, which turn the way back to its icon on a phone. */
+export const DOCUMENT_ACTIONS_ATTRIBUTE = "data-document-actions";
+
+/**
  * The registered trail, or nothing where no page registered one.
  */
 export function HeaderTrail(): JSX.Element | null {
@@ -161,11 +173,15 @@ export function BarTrail({
                   aria-hidden="true"
                 />
               ) : null}
-              <span className="truncate">{step.label}</span>
+              <span className={cn("truncate", isParent && BACK_AS_ICON)}>
+                {step.label}
+              </span>
             </>
           );
+          // At least 24px each way, WCAG 2.2's smallest target, also as the
+          // chevron alone on a phone.
           const stepClass =
-            "inline-flex min-w-0 items-center gap-1 whitespace-nowrap underline-offset-2 transition-colors hover:text-foreground hover:underline";
+            "inline-flex min-h-6 min-w-6 items-center gap-1 whitespace-nowrap underline-offset-2 transition-colors hover:text-foreground hover:underline";
           // The whole label for a pointer, where the parent's is cut short.
           const title =
             isParent && typeof step.label === "string" ? step.label : undefined;

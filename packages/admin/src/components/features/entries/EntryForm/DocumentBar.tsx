@@ -42,6 +42,7 @@ import {
   PanelRightClose,
 } from "@admin/components/icons";
 import { barFolds } from "@admin/components/layout/header/bar-fold";
+import { DOCUMENT_ACTIONS_ATTRIBUTE } from "@admin/components/layout/header/HeaderTrail";
 import {
   TopBarPlace,
   useInTopBar,
@@ -327,6 +328,9 @@ export function DocumentBar(props: DocumentBarProps): JSX.Element | null {
           // their words rather than wrap.
           inTopBar ? "flex-nowrap" : "flex-wrap"
         )}
+        // Marks the controls in the admin's bar, whose way back is then its
+        // icon alone on a phone, so the controls have the room they need.
+        {...(inTopBar ? { [DOCUMENT_ACTIONS_ATTRIBUTE]: "" } : {})}
       >
         {/* What a feature contributes, such as a takeover's mode switch:
           first, so the document's own verbs keep their place at the end. It

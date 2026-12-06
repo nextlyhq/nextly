@@ -358,7 +358,11 @@ export function DocumentActionBar({
 }: DocumentActionBarProps): JSX.Element {
   const inTopBar = useInTopBar();
   const { available, primary } = wiredActions(actions, bindings);
-  const toolbar = bound(actionsAt(available, "toolbar"), bindings);
+  const { beside: toolbar, inMenu: folded } = besideOrInMenu(
+    bound(actionsAt(available, "toolbar"), bindings),
+    panelMode,
+    primary !== undefined
+  );
   const groups = menuGroups(available);
   const publishItems = bound(actionsAt(available, "publish-menu"), bindings);
   // The main button's companions hang off whatever action leads, so a clean
@@ -366,7 +370,10 @@ export function DocumentActionBar({
   // down. Publishing past the review comes last, apart. The press itself is
   // not repeated as a row: nothing in the header is offered twice. With
   // nothing leading, they lead More's document rows instead.
-  const everyday = publishItems.filter(entry => !skipsReview(entry));
+  const everyday = [
+    ...folded,
+    ...publishItems.filter(entry => !skipsReview(entry)),
+  ];
   const escape = publishItems.filter(skipsReview);
   const documentItems =
     primary === undefined
@@ -456,6 +463,23 @@ export function DocumentActionBar({
       ) : null}
     </div>
   );
+}
+
+/**
+ * The actions drawn as buttons beside the main one, and those drawn as rows of
+ * its menu instead. On a phone the bar has room for the way back, History, the
+ * main action with its arrow, and ⋯: a step beside the main action (Request
+ * changes…) would lie over the others, so there it is the first row of the
+ * main action's menu. Anywhere else, and where nothing leads, it stays beside.
+ */
+function besideOrInMenu(
+  toolbar: Bound[],
+  panelMode: DocumentPanelMode,
+  hasPrimary: boolean
+): { beside: Bound[]; inMenu: Bound[] } {
+  return panelMode === "sheet" && hasPrimary
+    ? { beside: [], inMenu: toolbar }
+    : { beside: toolbar, inMenu: [] };
 }
 
 /** The built-in Publish's id, under both "Publish" and "Publish changes". */
