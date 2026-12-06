@@ -70,6 +70,8 @@ pnpm dev:app
 
 That is it. `pnpm dev:app` runs pre-flight checks, syncs the SQLite schema, seeds a small demo dataset (1 super-admin, 5 posts, 2 categories, 3 tags, 2 media), then spawns `next dev`. First request to `/admin` issues a session cookie automatically (devAutoLogin), so no login form, no setup wizard. Wall-clock time on a stock machine: roughly one minute from clone to logged-in dashboard.
 
+The repository's scripts send the playground's and the CLIs' anonymous usage data to Nextly's test project, never to production (`NEXTLY_TELEMETRY_PROJECT=test`, set by `scripts/usage-data-test-project.mjs`), so working on Nextly never counts as a real install.
+
 The dev super-admin is `dev@nextly.local` / `DevPassword123!` if you ever need to log in by hand.
 
 ### Dev commands
