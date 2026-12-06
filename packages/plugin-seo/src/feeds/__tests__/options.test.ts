@@ -27,6 +27,7 @@ describe("the feeds the options name", () => {
       code: [items],
       limit: 20,
       everyPage: true,
+      guid: "stable",
     });
     expect(blog).toMatchObject({
       path: "/blog/feed.xml",
@@ -45,6 +46,15 @@ describe("the feeds the options name", () => {
         },
       })[0]
     ).toMatchObject({ link: "/journal", limit: 50, everyPage: true });
+  });
+
+  it("keep each item's address as its guid where a feed asks for it, and a stable id where it does not", () => {
+    const [moved, stable] = checkedFeeds({
+      moved: { path: "/feed.xml", sources: ["posts"], guid: "link" },
+      stable: { path: "/blog/feed.xml", sources: ["posts"], guid: "stable" },
+    });
+    expect(moved?.guid).toBe("link");
+    expect(stable?.guid).toBe("stable");
   });
 
   it.each<[string, FeedOption, string]>([
@@ -94,6 +104,15 @@ describe("the feeds the options name", () => {
       "a listing page with no host",
       { path: "/feed.xml", sources: ["posts"], link: "//" },
       '"bad".link',
+    ],
+    [
+      "a guid that is neither an address nor a stable id",
+      {
+        path: "/feed.xml",
+        sources: ["posts"],
+        guid: "permalink" as unknown as "link",
+      },
+      '"bad".guid must be "link" or "stable"',
     ],
   ])("refuse a feed with %s", (_case, option, named) => {
     expect(() => checkedFeeds({ bad: option })).toThrow(named);

@@ -141,10 +141,11 @@ vi.mock("@admin/lib/api/protectedApi", () => {
   };
 });
 
-vi.mock("@admin/components/ui", async () => {
-  const actual = await vi.importActual<typeof import("@admin/components/ui")>(
-    "@admin/components/ui"
-  );
+// The Inbox takes toast from its own module, so that is the one watched.
+vi.mock("@admin/components/ui/toaster", async () => {
+  const actual = await vi.importActual<
+    typeof import("@admin/components/ui/toaster")
+  >("@admin/components/ui/toaster");
   return { ...actual, toast: { ...actual.toast, error: vi.fn() } };
 });
 vi.mock("@admin/lib/navigation", () => ({ navigateTo: vi.fn() }));
@@ -155,7 +156,7 @@ vi.mock("@admin/hooks/useCurrentUserPermissions", () => ({
   useCurrentUserPermissions: () => ({ isSuperAdmin: true, isLoading: false }),
 }));
 
-import { toast } from "@admin/components/ui";
+import { toast } from "@admin/components/ui/toaster";
 import { protectedApi } from "@admin/lib/api/protectedApi";
 import {
   getGlobalDateTimeConfig,
@@ -959,5 +960,41 @@ describe("Inbox alerts", () => {
     renderInbox();
     await button("Inbox");
     expect(screen.queryByTestId("inbox-critical-mark")).toBeNull();
+  });
+
+  it("leads to the Inbox page from 'Open Inbox' at the popover's foot, closing it", async () => {
+    fill("for-you", [item("f1", "Spring launch was assigned to you")]);
+    renderInbox();
+    await openInbox();
+    const open = screen.getByRole("link", { name: "Open Inbox" });
+    expect(open).toHaveAttribute("href", "/admin/inbox");
+    fireEvent.click(open);
+    expect(vi.mocked(navigateTo)).toHaveBeenCalledWith("/admin/inbox");
+    await waitFor(() =>
+      expect(screen.queryByRole("tablist", { name: "Inbox" })).toBeNull()
+    );
+    // Following it read nothing.
+    expect(unreadOnServer()).toBe(1);
+  });
+
+  it("is a link to the Inbox page on a phone, where the Inbox is in the menu drawer", async () => {
+    const original = window.matchMedia;
+    window.matchMedia = (query: string) =>
+      ({
+        ...original(query),
+        // Only the phone's width matches, so the button knows it is one.
+        matches: query === "(max-width: 767px)",
+      }) as MediaQueryList;
+    try {
+      fill("for-you", [item("f1", "Spring launch was assigned to you")]);
+      renderInbox();
+      const link = await screen.findByRole("link", {
+        name: "Inbox, 1 unread",
+      });
+      expect(link).toHaveAttribute("href", "/admin/inbox");
+      expect(screen.queryByRole("button", { name: /^Inbox/ })).toBeNull();
+    } finally {
+      window.matchMedia = original;
+    }
   });
 });

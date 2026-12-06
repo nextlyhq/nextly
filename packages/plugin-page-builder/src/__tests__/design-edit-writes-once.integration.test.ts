@@ -109,9 +109,9 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async importOriginal => ({
 async function loadEditor() {
   return {
     dom: await import("@testing-library/react"),
-    ...(await import("../admin/editor/design-panel")),
-    ...(await import("../admin/editor/site-style-history")),
-    ...(await import("../admin/editor/site-style-studios")),
+    ...(await import("../admin/editor/design/design-panel")),
+    ...(await import("../admin/editor/design/site-style-history")),
+    ...(await import("../admin/editor/design/site-style-studios")),
     ...(await import("../admin/site-style-client")),
   };
 }
@@ -247,9 +247,28 @@ async function pause(ms: number): Promise<void> {
   });
 }
 
-/** Open a variable's editor by its row's name. */
-async function openRow(name: RegExp): Promise<HTMLElement> {
+/**
+ * Open the Design group named `group`, as an author does: a tab opened for
+ * the first time shows only its first group, so a row in any other is drawn
+ * once its heading ("<group>, <count>") is pressed.
+ */
+function openGroup(group: string): void {
   const { act, fireEvent, screen } = ui.dom;
+  const heading = screen.getByRole("button", {
+    name: new RegExp(`^${group}, \\d+$`),
+  });
+  if (heading.getAttribute("aria-expanded") === "false") {
+    act(() => {
+      fireEvent.click(heading);
+    });
+  }
+  expect(heading.getAttribute("aria-expanded")).toBe("true");
+}
+
+/** Open a variable's editor by its row's name, in the group listing it. */
+async function openRow(name: RegExp, group: string): Promise<HTMLElement> {
+  const { act, fireEvent, screen } = ui.dom;
+  openGroup(group);
   act(() => {
     fireEvent.click(screen.getByRole("button", { name }));
   });
@@ -258,8 +277,10 @@ async function openRow(name: RegExp): Promise<HTMLElement> {
 
 /** Open Brand's editor. */
 function openBrand(): Promise<HTMLElement> {
-  // The row, not the "Brand" group's heading, which reads "Brand, <count>".
-  return openRow(/^Brand, (?!\d+$)/);
+  // The row, not a group's heading, which reads "<group>, <count>". Brand
+  // has no group of its own, so it is listed under the colour before it,
+  // the built-in "Text and surfaces" ones.
+  return openRow(/^Brand, (?!\d+$)/, "Text and surfaces");
 }
 
 /** A stored or written token set's light value for `name`. */
@@ -453,7 +474,7 @@ describe.each(getConfiguredTestDialects())(
       const stored = await boot();
       const { act, fireEvent, render, waitFor, within } = ui.dom;
       render(createElement(Editor, { tab: "spacing" }));
-      const editor = await openRow(/^Custom ratio/);
+      const editor = await openRow(/^Custom ratio/, "Other values");
       const field = within(editor).getByRole("textbox", { name: "Light" });
 
       const drawn: (string | null)[] = [];
@@ -483,7 +504,7 @@ describe.each(getConfiguredTestDialects())(
       const stored = await boot();
       const { act, fireEvent, render, waitFor, within } = ui.dom;
       render(createElement(Editor, { tab: "spacing" }));
-      const editor = await openRow(/^Section padding \(sides\),/);
+      const editor = await openRow(/^Section padding \(sides\),/, "Spacing");
       const field = within(editor).getByLabelText("Light");
 
       const drawn: (string | null)[] = [];
@@ -514,7 +535,7 @@ describe.each(getConfiguredTestDialects())(
       const stored = await boot();
       const { act, fireEvent, render, waitFor, within } = ui.dom;
       render(createElement(Editor, { tab: "spacing" }));
-      const editor = await openRow(/^Raised,/);
+      const editor = await openRow(/^Raised,/, "Shadows");
       const blur = within(editor).getByLabelText("Blur");
 
       const drawn: (string | null)[] = [];
@@ -550,7 +571,7 @@ describe.each(getConfiguredTestDialects())(
       const stored = await boot();
       const { act, fireEvent, render, screen, waitFor, within } = ui.dom;
       render(createElement(Editor, { tab: "type" }));
-      const editor = await openRow(/^Heading,/);
+      const editor = await openRow(/^Heading,/, "Fonts and weights");
       act(() => {
         fireEvent.click(
           within(editor).getByRole("button", { name: /^Font, / })

@@ -21,7 +21,7 @@
 import { COLLECTION_LIST_TYPE, findNode } from "@nextlyhq/blocks-engine";
 import * as React from "react";
 
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import type { Rect } from "../geometry";
 import { CANVAS_ROOT_CLASS } from "../shell-state";
 

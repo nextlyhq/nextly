@@ -16,7 +16,7 @@ import type {
   ToolbarActionId,
   TurnIntoChoice,
 } from "../canvas/toolbar-actions";
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import { rowIdOf } from "../panels/layers/layer-row-shortcuts";
 import type { SharedStyleOffer } from "../styles/shared-style-target";
 

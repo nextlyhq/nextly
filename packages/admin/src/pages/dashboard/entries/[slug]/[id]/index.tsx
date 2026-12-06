@@ -33,6 +33,7 @@ import {
   UnsavedWorkProvider,
   useUnsavedWork,
 } from "@admin/components/features/entries/EntryForm/UnsavedWorkContext";
+import { PublishPartsSectionsHost } from "@admin/components/features/entries/publish-parts/publish-parts-sections";
 import {
   pageActions,
   useDocumentPublishing,
@@ -44,6 +45,7 @@ import {
 import { RemovedFromCodeNotice } from "@admin/components/features/entries/RemovedFromCodeNotice";
 import { useScheduleDocumentAction } from "@admin/components/features/releases/ScheduleDocumentAction";
 import { ScheduledReleaseBanner } from "@admin/components/features/releases/ScheduledReleaseBanner";
+import { useLanguageAddressRedirect } from "@admin/components/features/translations/page/useLanguageAddressRedirect";
 import { autosaveEnabledFor } from "@admin/components/features/versions/autosave-interval";
 import {
   CONTENT_PAGE_MEASURE,
@@ -55,6 +57,7 @@ import { useCollectionFoldedPanel } from "@admin/components/layout/PanelFold";
 import { Breadcrumbs } from "@admin/components/shared";
 import { PageErrorFallback } from "@admin/components/shared/error-fallbacks";
 import { EditorOutline } from "@admin/components/shared/loading-frame/outlines";
+import { useMonoFaceReady } from "@admin/components/shared/loading-frame/use-mono-face-ready";
 import { PluginSlot } from "@admin/components/shared/plugin-slot";
 import { QueryErrorBoundary } from "@admin/components/shared/query-error-boundary";
 import { Link } from "@admin/components/ui/link";
@@ -208,6 +211,10 @@ export default function EditEntryPage({
       ids: known ? { kind: "collection", slug, entryId: id } : null,
     },
   ]);
+  // The monospace face the editor's address and ID are set in, asked for as
+  // the page opens, so it loads beside the page's reads and the editor is
+  // drawn in it rather than in a stand-in it then swaps out.
+  const monoFaceReady = useMonoFaceReady();
 
   // The panel folded, where the collection's plugin says its document
   // screens start so, as the frame's outline of this address was drawn.
@@ -235,6 +242,17 @@ export default function EditEntryPage({
     isLoading: isLoadingCollection,
     error: collectionError,
   } = useCollectionSchema(slug);
+
+  // Every language but the default is written on its translation page.
+  useLanguageAddressRedirect({
+    document: slug && id ? { kind: "collection", slug, id } : undefined,
+    localized:
+      collection !== undefined &&
+      "localized" in collection &&
+      collection.localized === true,
+    view: params?.view,
+    copyingFrom: seedFromLocale,
+  });
 
   // Fetch entry data with relationship expansion
   // depth: 2 ensures relationship fields include display labels (title, name, etc.)
@@ -825,36 +843,39 @@ export default function EditEntryPage({
         getCollectionFields(collection)
       )}
     >
-      <QueryErrorBoundary fallback={<PageErrorFallback />}>
-        <MeasuredPageFrame contentCarriesMeasure>
-          {/* Each injection slot gets a box of its own. Under the measured
+      {/* Plugins' sections of "Choose what to publish…": registered
+        inside the editor, drawn in the dialog beside it. */}
+      <PublishPartsSectionsHost>
+        <QueryErrorBoundary fallback={<PageErrorFallback />}>
+          <MeasuredPageFrame contentCarriesMeasure>
+            {/* Each injection slot gets a box of its own. Under the measured
             frame these are direct children of a CSS grid, and the rule that
             puts a child in the content column can only place a generated
             element box: a plugin whose root is bare text, or an element with
             `display: contents`, produces none and is auto-placed into a gutter
             instead. The registry imposes no root-element contract on a plugin,
             so the page provides the box rather than trusting it to. */}
-          {beforeEditPath && (
-            <div
-              // Bounded here rather than inheriting the page, which no longer
-              // caps: the frame gives the panel to the form-and-rail row, and a
-              // slot outside that row would otherwise stretch the whole width.
-              // Plugin content keeps the measure it had before the row took the
-              // panel, so nothing a plugin renders changes shape.
-              className="mx-auto w-full"
-              style={{ maxWidth: CONTENT_MEASURE_LENGTH }}
-            >
-              <PluginSlot path={beforeEditPath} props={editInjectionProps} />
-            </div>
-          )}
-          {schedule.dialog}
-          {publishing.dialog}
-          <EntryForm
-            shownCopy={shownCopy}
-            smartPublish={publishing.smartPublish}
-            revealOutline={<EditEntryPageSkeleton />}
-            revealWaiting={partsStartup.pending}
-            /* A standing fact about the whole document, so a band across the
+            {beforeEditPath && (
+              <div
+                // Bounded here rather than inheriting the page, which no longer
+                // caps: the frame gives the panel to the form-and-rail row, and a
+                // slot outside that row would otherwise stretch the whole width.
+                // Plugin content keeps the measure it had before the row took the
+                // panel, so nothing a plugin renders changes shape.
+                className="mx-auto w-full"
+                style={{ maxWidth: CONTENT_MEASURE_LENGTH }}
+              >
+                <PluginSlot path={beforeEditPath} props={editInjectionProps} />
+              </div>
+            )}
+            {schedule.dialog}
+            {publishing.dialog}
+            <EntryForm
+              shownCopy={shownCopy}
+              smartPublish={publishing.smartPublish}
+              revealOutline={<EditEntryPageSkeleton />}
+              revealWaiting={partsStartup.pending || !monoFaceReady}
+              /* A standing fact about the whole document, so a band across the
              editor's column directly under its header, read before the fields.
              Inside the editor rather than above it: the editor's row pulls up
              over the page's top inset, and a banner placed before it slid
@@ -862,85 +883,86 @@ export default function EditEntryPage({
              staleness markers in the language panel — those answer a different
              question, and a stale translation inside a scheduled release is
              exactly where an editor needs both. */
-            documentBanner={
-              <>
-                {/* First in the banner order: it changes what every control
+              documentBanner={
+                <>
+                  {/* First in the banner order: it changes what every control
                     below means, as nothing here can be changed. */}
-                {removedFromCode ? (
-                  <RemovedFromCodeNotice
-                    entity={{
-                      kind: "collection",
-                      label: collectionLabel,
-                      slug,
+                  {removedFromCode ? (
+                    <RemovedFromCodeNotice
+                      entity={{
+                        kind: "collection",
+                        label: collectionLabel,
+                        slug,
+                      }}
+                      state={collection.removedFromCodeState}
+                      variant="strip"
+                    />
+                  ) : null}
+                  <ScheduledReleaseBanner
+                    document={{
+                      scopeKind: "collection",
+                      scopeSlug: slug,
+                      entryId: id,
                     }}
-                    state={collection.removedFromCodeState}
-                    variant="strip"
+                    onDefaultLocale={!isNonDefaultLocale}
                   />
-                ) : null}
-                <ScheduledReleaseBanner
-                  document={{
-                    scopeKind: "collection",
-                    scopeSlug: slug,
-                    entryId: id,
-                  }}
-                  onDefaultLocale={!isNonDefaultLocale}
-                />
-                {publishing.notice}
-              </>
-            }
-            collection={collection as unknown as EntryFormCollection}
-            entry={entry}
-            mode="edit"
-            /* The same destination the entry list already sends people to, and
+                  {publishing.notice}
+                </>
+              }
+              collection={collection as unknown as EntryFormCollection}
+              entry={entry}
+              mode="edit"
+              /* The same destination the entry list already sends people to, and
              the replacement the header's menu now names where `Show JSON` used
              to be. The route knows how to navigate; the form does not. */
-            onViewApi={() =>
-              navigateTo(buildRoute(ROUTES.COLLECTION_ENTRY_API, { slug }))
-            }
-            /* Contributed to the editor's action model, which places them on
+              onViewApi={() =>
+                navigateTo(buildRoute(ROUTES.COLLECTION_ENTRY_API, { slug }))
+              }
+              /* Contributed to the editor's action model, which places them on
              the Publish split's arrow: they decide what goes live and when,
              and the toolbar is reserved for the verbs an author reaches for
              while writing. Choosing what to publish first, as it publishes
              now; then Schedule; then publishing past the review, which the
              menu sets apart. A document whose collection was removed from
              code offers none. */
-            documentActions={
-              removedFromCode
-                ? []
-                : pageActions(publishing, schedule.contributed, pin)
-            }
-            locale={locale}
-            onLocaleChange={changeLocale}
-            {...(seedFromLocale === undefined ? {} : { seedFromLocale })}
-            onSeedHandled={clearSeed}
-            sourceValues={sourceEntry}
-            translation={{
-              from: translateFrom,
-              sourceDocument: sourceEntry,
-              onEnter: enterTranslationMode,
-              onExit: exitTranslationMode,
-            }}
-            onSuccess={handleSuccess}
-            onDelete={handleDelete}
-            onCancel={handleCancel}
-            documentView={documentView}
-            latest={entryLatest}
-          />
-          {afterEditPath && (
-            <div
-              // Bounded here rather than inheriting the page, which no longer
-              // caps: the frame gives the panel to the form-and-rail row, and a
-              // slot outside that row would otherwise stretch the whole width.
-              // Plugin content keeps the measure it had before the row took the
-              // panel, so nothing a plugin renders changes shape.
-              className="mx-auto w-full"
-              style={{ maxWidth: CONTENT_MEASURE_LENGTH }}
-            >
-              <PluginSlot path={afterEditPath} props={editInjectionProps} />
-            </div>
-          )}
-        </MeasuredPageFrame>
-      </QueryErrorBoundary>
+              documentActions={
+                removedFromCode
+                  ? []
+                  : pageActions(publishing, schedule.contributed, pin)
+              }
+              locale={locale}
+              onLocaleChange={changeLocale}
+              {...(seedFromLocale === undefined ? {} : { seedFromLocale })}
+              onSeedHandled={clearSeed}
+              sourceValues={sourceEntry}
+              translation={{
+                from: translateFrom,
+                sourceDocument: sourceEntry,
+                onEnter: enterTranslationMode,
+                onExit: exitTranslationMode,
+              }}
+              onSuccess={handleSuccess}
+              onDelete={handleDelete}
+              onCancel={handleCancel}
+              documentView={documentView}
+              latest={entryLatest}
+            />
+            {afterEditPath && (
+              <div
+                // Bounded here rather than inheriting the page, which no longer
+                // caps: the frame gives the panel to the form-and-rail row, and a
+                // slot outside that row would otherwise stretch the whole width.
+                // Plugin content keeps the measure it had before the row took the
+                // panel, so nothing a plugin renders changes shape.
+                className="mx-auto w-full"
+                style={{ maxWidth: CONTENT_MEASURE_LENGTH }}
+              >
+                <PluginSlot path={afterEditPath} props={editInjectionProps} />
+              </div>
+            )}
+          </MeasuredPageFrame>
+        </QueryErrorBoundary>
+      </PublishPartsSectionsHost>
     </DocumentViewGate>
   );
 }

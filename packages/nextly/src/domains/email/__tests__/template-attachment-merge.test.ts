@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { mergeTemplateAttachments } from "../services/template-attachment-merge";
+import { isFileAttachment } from "../types";
 
 describe("mergeTemplateAttachments", () => {
   it("returns [] when both inputs are empty/null/undefined", () => {
@@ -51,7 +52,36 @@ describe("mergeTemplateAttachments", () => {
       [{ mediaId: "t1" }, { mediaId: "t2" }, { mediaId: "t3" }],
       [{ mediaId: "c1" }, { mediaId: "t2", filename: "newname.pdf" }]
     );
-    expect(merged.map(a => a.mediaId)).toEqual(["t1", "t2", "t3", "c1"]);
+    expect(
+      merged.map(a => (isFileAttachment(a) ? a.file.id : a.mediaId))
+    ).toEqual(["t1", "t2", "t3", "c1"]);
     expect(merged[1]).toEqual({ mediaId: "t2", filename: "newname.pdf" });
+  });
+
+  it("keeps a send's private file apart from a media file of the same id", () => {
+    const file = { file: { collection: "claim-files", id: "shared" } };
+    // The media file and the private file share an id but are two files.
+    expect(mergeTemplateAttachments([{ mediaId: "shared" }], [file])).toEqual([
+      { mediaId: "shared" },
+      file,
+    ]);
+  });
+
+  it("refuses a template default naming a private file", () => {
+    expect(() =>
+      mergeTemplateAttachments(
+        [{ file: { collection: "claim-files", id: "f1" } }],
+        []
+      )
+    ).toThrow(
+      expect.objectContaining({
+        code: "VALIDATION_ERROR",
+        publicData: {
+          errors: [
+            expect.objectContaining({ code: "EMAIL_ATTACHMENT_NOT_ALLOWED" }),
+          ],
+        },
+      })
+    );
   });
 });

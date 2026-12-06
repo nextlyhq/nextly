@@ -21,10 +21,18 @@ function contextOf() {
   return { ctx, warn };
 }
 
-/** The items a feed made from `items` alone holds. */
-async function itemsOf(ctx: PluginContext, items: FeedItem[]) {
+/** The items a feed made from `items` alone holds, its guids as `guid` asks. */
+async function itemsOf(
+  ctx: PluginContext,
+  items: FeedItem[],
+  guid?: "link" | "stable"
+) {
   const [feed] = checkedFeeds({
-    changes: { path: "/changelog/feed.xml", sources: [() => items] },
+    changes: {
+      path: "/changelog/feed.xml",
+      sources: [() => items],
+      ...(guid === undefined ? {} : { guid }),
+    },
   });
   if (feed === undefined) throw new Error("no feed");
   return feedItemsOf(ctx, feed, {
@@ -106,5 +114,30 @@ describe("a feed's code sources", () => {
         type: "image/webp",
       },
     ]);
+  });
+
+  it("gives each item its address as a permalink guid where the feed asks for it, and its stable id where it does not", async () => {
+    const releases: FeedItem[] = [
+      {
+        id: "release:2.0.0",
+        title: "Version 2.0",
+        url: "/changelog/2.0.0",
+        published: "2026-11-25T12:00:00Z",
+      },
+    ];
+    const { ctx } = contextOf();
+    const [byLink] = await itemsOf(ctx, releases, "link");
+    expect(byLink).toMatchObject({
+      link: `${SITE}/changelog/2.0.0`,
+      guid: `${SITE}/changelog/2.0.0`,
+      permaLink: true,
+    });
+    // Unset and set to "stable" alike: the origin and the item's own id,
+    // never marked a permalink.
+    for (const guid of [undefined, "stable"] as const) {
+      const [stable] = await itemsOf(ctx, releases, guid);
+      expect(stable?.guid).toBe(`${SITE}#release:2.0.0`);
+      expect(stable).not.toHaveProperty("permaLink");
+    }
   });
 });

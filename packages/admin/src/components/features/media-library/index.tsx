@@ -43,14 +43,14 @@ import {
   useMedia,
   useUpdateMedia,
   useFolderById,
-  useFolderContents,
+  useFolderPath,
   useSubfolders,
   useRootFolders,
 } from "@admin/hooks/queries/useMedia";
 import { useCan } from "@admin/hooks/useCan";
 import { usePagination } from "@admin/hooks/usePagination";
 import { usePersistedStringSet } from "@admin/hooks/usePersistedState";
-import { copyableMediaUrl } from "@admin/lib/media-utils";
+import { adminMediaSrc, copyableMediaUrl } from "@admin/lib/media-utils";
 import { cn } from "@admin/lib/utils";
 import type {
   Media,
@@ -64,6 +64,7 @@ import { DeleteFolderDialog } from "./DeleteFolderDialog";
 import { EditFolderDialog } from "./EditFolderDialog";
 import { FolderBreadcrumbs } from "./FolderBreadcrumbs";
 import { FolderCardsRow } from "./FolderCardsRow";
+import { MEDIA_FIRST_PAGE } from "./media-first-page";
 import {
   useDeleteMediaLater,
   useReplaceMediaFile,
@@ -203,9 +204,11 @@ function unusedPendingMessage(list: {
  * Complete media management interface.
  */
 export function MediaLibrary({
-  defaultPageSize = 24,
-  defaultSortBy = "uploadedAt",
-  defaultSortOrder = "desc",
+  // Media's first page, which its route starts asking for ahead of this
+  // screen: the same values, so the screen's first read is that request.
+  defaultPageSize = MEDIA_FIRST_PAGE.pageSize,
+  defaultSortBy = MEDIA_FIRST_PAGE.sortBy,
+  defaultSortOrder = MEDIA_FIRST_PAGE.sortOrder,
   allowedTypes,
   className,
 }: MediaLibraryProps = {}): React.JSX.Element {
@@ -335,8 +338,9 @@ export function MediaLibrary({
     triggerAction(null);
   }, [pendingAction, triggerAction]);
 
-  const { data: activeFolderContents } = useFolderContents(activeFolderId);
-  const activeFolderName = activeFolderContents?.folder?.name ?? null;
+  // The open folder's name, from its own record (seeded from the folder lists
+  // already loaded), not its contents, which bring a page of its files too.
+  const activeFolderName = useFolderPath(activeFolderId).folder?.name ?? null;
 
   // Fetch child folders: subfolders when inside a folder, root folders when at root
   const { data: childSubfolders } = useSubfolders(activeFolderId ?? undefined);
@@ -751,7 +755,7 @@ export function MediaLibrary({
       document.body.removeChild(link);
       window.URL.revokeObjectURL(url);
     } catch {
-      window.open(media.url, "_blank");
+      window.open(adminMediaSrc(media.url), "_blank");
     }
   }, []);
 

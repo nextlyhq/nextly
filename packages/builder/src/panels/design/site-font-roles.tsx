@@ -32,7 +32,7 @@ import {
   FONT_PICK_WORDS,
   FONT_ROLE_WORDS,
   fontRoleNamed,
-} from "../../editor-words";
+} from "../../glossary/editor-words";
 import { CssHint, CssNamesLine } from "../../inspector/css-hint";
 import { BuilderPopoverContent } from "../../popups/builder-popover";
 

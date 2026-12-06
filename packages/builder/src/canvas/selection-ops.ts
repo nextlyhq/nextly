@@ -47,8 +47,8 @@ import {
 } from "@nextlyhq/blocks-engine";
 
 import { lockOp } from "../inspector/inspector";
-import { lockedBlockSentence } from "../lock-refusal";
-import { lockBlockingDelete, lockBlockingMove } from "../locking";
+import { lockedBlockSentence } from "../store/lock-refusal";
+import { lockBlockingDelete, lockBlockingMove } from "../store/locking";
 import type { BuilderOp } from "../op-vocabulary";
 import { layerLabel } from "../panels/layers/layers";
 

@@ -19,7 +19,9 @@
  *   behind. `destroyRegisteredPlugins` and `clearServices`, not
  *   `shutdownServices`: the latter disconnects the adapter, which the command
  *   is still using (and on MySQL, releasing the connection drops a migrate
- *   lock bound to it).
+ *   lock bound to it). It first waits for the readiness warm-up the boot
+ *   began in the background: the command closes the connection as soon as
+ *   this returns, and a read still to come would fail on the closed pool.
  *
  * Every plugin's `init()` runs during the boot, which is the point: a hook is
  * documented as running against a booted context, and one booted without its
@@ -84,6 +86,9 @@ export async function withBootedPlugins<T>(
     destroyRegisteredPlugins,
   } = await import("../../di/register");
   const { isServicesRegistered } = await import("../../di/service-access");
+  const { stopCompanionReadinessWarmUp } = await import(
+    "../../init/warm-companion-readiness"
+  );
   const { buildServiceConfig } = await import(
     "../../init/build-service-config"
   );
@@ -142,6 +147,8 @@ export async function withBootedPlugins<T>(
     return { value, handlersFinished };
   } finally {
     if (!settled) await settle();
+    // Before the teardown, while the command's connection is still open.
+    await stopCompanionReadinessWarmUp();
     await destroyRegisteredPlugins();
     clearServices();
   }

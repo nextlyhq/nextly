@@ -19,12 +19,15 @@
  * A row of a table the plugin already has rather than a table of its own.
  * The plugin's data migration puts the row in place once, on install and on
  * `nextly migrate` for an existing install, so a start writes nothing for
- * it; the first write finding it missing (on a database that migration has
- * not run on) inserts it. The row lock is the dialect's own and lasts
- * exactly as long as the transaction: an `UPDATE` of the row on PostgreSQL
- * and MySQL, which locks it until commit or rollback. SQLite takes no row
- * lock and needs none: its transactions open with `BEGIN IMMEDIATE`, which
- * already lets one writer in at a time.
+ * it. On a database that migration has not run on (a fresh install before
+ * `nextly migrate`, a test database), the start puts it in place before the
+ * site serves (`ensureCompositionGraphRow`), so the first writes find it and
+ * take turns at it; a write still finding it missing inserts it. The row
+ * lock is the dialect's own and lasts exactly as long as the transaction:
+ * an `UPDATE` of the row on PostgreSQL and MySQL, which locks it until
+ * commit or rollback. SQLite takes no row lock and needs none: its
+ * transactions open with `BEGIN IMMEDIATE`, which already lets one writer
+ * in at a time.
  *
  * The row is written whenever it is locked, with a fresh value each time, so
  * MySQL, which counts the rows an update changed rather than the ones it
@@ -49,9 +52,10 @@
  */
 import { NextlyError } from "@nextlyhq/plugin-sdk";
 import { and, eq } from "@nextlyhq/plugin-sdk/db";
-import type {
+import {
   isUniqueViolation,
-  PluginTransaction,
+  type PluginDatabase,
+  type PluginTransaction,
 } from "@nextlyhq/plugin-sdk/schema";
 
 import { siteOptions } from "./schema/tables";
@@ -107,6 +111,38 @@ export const UNLOCKED_READ = { lock: "none" } as const;
 
 /** The dialect, as `ctx.dialect` names it. */
 type Dialect = Parameters<typeof isUniqueViolation>[0];
+
+/**
+ * Put the lock's row in place where it is missing, at start, before the site
+ * serves a write and before the plugin's own start-up writes: one statement
+ * of its own, outside any transaction, and only where a read finds no row, so
+ * a start against a database holding it writes nothing.
+ *
+ * Without it, the first writes made at once on such a database each found
+ * the row missing and inserted it in their own transaction, and the one
+ * inserting second failed on the row's unique name. SQLite keeps no row: it
+ * takes no row lock (see {@link holdCompositionGraph}).
+ */
+export async function ensureCompositionGraphRow(
+  db: Pick<PluginDatabase, "select" | "insert" | "table">,
+  dialect: Dialect
+): Promise<void> {
+  if (dialect === "sqlite") return;
+  const name = eq(db.table(siteOptions).name, COMPOSITION_GRAPH_LOCK);
+  if ((await db.select(siteOptions).where(name).first()) !== null) return;
+  try {
+    await db.insert(siteOptions, {
+      name: COMPOSITION_GRAPH_LOCK,
+      value: globalThis.crypto.randomUUID(),
+    });
+  } catch (error) {
+    // Another process starting at the same moment put it in place first:
+    // the row is there, which is all this asks. Outside a transaction, the
+    // refused insert leaves nothing to roll back.
+    if (isUniqueViolation(dialect, error)) return;
+    throw error;
+  }
+}
 
 /**
  * Lock the composition graph for the rest of `db`'s transaction: the write's

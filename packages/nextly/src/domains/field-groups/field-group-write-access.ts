@@ -13,6 +13,11 @@
 import { isFieldGroupField } from "../../collections/fields/guards";
 import type { FieldConfig } from "../../collections/fields/types";
 import {
+  addressableFields,
+  type AddressableField,
+} from "../../shared/addressable-fields";
+import {
+  isRecord,
   keepDeniedAtStored,
   storedProvenance,
   type UnreadValues,
@@ -25,9 +30,12 @@ import {
   callerAccessGrants,
   getFieldFunctions,
   hidesInsideContainer,
+  storedAtThisLevel,
   type EntityKind,
   type FieldFunctions,
 } from "../../shared/lib/field-level-registry";
+import { isJsonBacked } from "../../shared/lib/normalize-stored-value";
+import { getFieldType } from "../schema/field-types/field-type-registry";
 import { resolveComponentFieldMap } from "../versions/tag-component-types";
 
 import {
@@ -44,6 +52,10 @@ import {
   type FieldGroupFieldsSource,
 } from "./live-read-access";
 import type { FieldGroupWriteAccess } from "./services/field-group-mutation-service";
+import {
+  asComponentReferenceList,
+  shouldTreatAsJson,
+} from "./services/field-group-utils";
 import { extractFieldGroupReferences } from "./storage/field-group-field-type";
 import { readFieldGroupType } from "./storage/field-group-type-key";
 
@@ -154,6 +166,145 @@ export function mayHideInside(
 }
 
 /**
+ * Whether an ordinary read serves this field's stored value opened: the
+ * field-group storage classifier, joined with the read model's JSON-backed
+ * set for the fields that set alone would miss (`chips`). A CONTRIBUTED type
+ * is decided by its storage primitive alone — its `hasMany` option names
+ * nothing about its storage, where a built-in relationship's does — so the
+ * read model's `hasMany` branch is not asked of one, or a text-backed
+ * contributed field would be parsed into an object no read serves.
+ */
+function servesOpenedJson(field: AddressableField): boolean {
+  // The walk answers wider than a FieldConfig (a plugin's field, an
+  // unvalidated one), so both classifiers are asked through what they read.
+  const declared = field as {
+    type?: unknown;
+    hasMany?: unknown;
+    repeatable?: unknown;
+    relationTo?: unknown;
+  };
+  const type = typeof declared.type === "string" ? declared.type : "";
+  const fieldConfig = field as unknown as FieldConfig;
+  if (type !== "" && getFieldType(type) !== undefined) {
+    return shouldTreatAsJson(fieldConfig);
+  }
+  return (
+    isJsonBacked({
+      type,
+      hasMany: declared.hasMany === true,
+      repeatable: declared.repeatable === true,
+      relationTo: declared.relationTo,
+    }) || shouldTreatAsJson(fieldConfig)
+  );
+}
+
+/**
+ * Builds the opener a save judges its read rules through: a walk over the
+ * document against the schema, opening every value the schema stores as JSON
+ * at the level its field declares, through groups, repeaters and the field
+ * groups the entry reaches. What the fields' own records hold is judged as an
+ * ordinary read serves it — including a field-group instance on SQLite, whose
+ * JSON-backed columns arrive as text — and never by what a text happens to
+ * parse as.
+ */
+/**
+ * Test seam, and the one place the walk is built: the opener `unreadBy` hands
+ * a save. Exported so a test can judge the document the rules are served
+ * without booting a service.
+ */
+export function openStoredDocumentBuilder(
+  fields: readonly FieldConfig[],
+  fieldGroupFields: FieldGroupFieldsBySlug
+): (document: Record<string, unknown>) => Record<string, unknown> {
+  /** A field's stored text, as a read serves it: parsed where it parses. */
+  const openJson = (value: string): unknown => {
+    try {
+      return JSON.parse(value) as unknown;
+    } catch {
+      return value;
+    }
+  };
+
+  /**
+   * The container descent is load-bearing on `isRecord`: a `Date` (or any
+   * other object the store round-trips as a value rather than a shape) is no
+   * record, so a descent never rebuilds one as `{}` — a Date has no
+   * enumerable keys of its own.
+   */
+
+  /** The fields a container's row is judged by, where the schema knows one. */
+  const childFieldsOf = (
+    field: AddressableField,
+    value: Record<string, unknown>
+  ): readonly FieldConfig[] | undefined => {
+    const declared = field as unknown as FieldConfig;
+    if (isFieldGroupField(declared)) {
+      const { single, many } = extractFieldGroupReferences(declared);
+      const slug = many !== undefined ? readFieldGroupType(value) : single;
+      return slug === undefined ? undefined : fieldGroupFields.get(slug);
+    }
+    return subFieldsOf(declared);
+  };
+
+  const walkField = (field: AddressableField, value: unknown): unknown => {
+    const declared = field as unknown as FieldConfig;
+    let opened =
+      servesOpenedJson(field) && typeof value === "string"
+        ? openJson(value)
+        : value;
+    // A component many-to-many is read as the list it always is: a row still
+    // carrying a legacy bare id reads as a one-element list, as an ordinary
+    // read serves it.
+    if (declared.type === "relationship" || declared.type === "upload") {
+      opened = asComponentReferenceList(declared, opened);
+    }
+    if (Array.isArray(opened)) {
+      return opened.map(row =>
+        isRecord(row) ? walkLevel(childFieldsOf(field, row), row) : row
+      );
+    }
+    if (isRecord(opened)) {
+      return walkLevel(childFieldsOf(field, opened), opened);
+    }
+    return opened;
+  };
+
+  const walkLevel = (
+    levelFields: readonly FieldConfig[] | undefined,
+    value: Record<string, unknown>
+  ): Record<string, unknown> => {
+    const byName = new Map(
+      addressableFields(levelFields ?? [], {
+        descendInto: storedAtThisLevel,
+      }).map(field => [
+        nameOf(field as unknown as FieldConfig) as string,
+        field,
+      ])
+    );
+    const out: Record<string, unknown> = {};
+    // Value-driven, so the store's own keys and anything the config no longer
+    // names ride along as they are. Assigned per key through defineProperty:
+    // a plain `out[key] = value` for a stored "__proto__" invokes the
+    // inherited setter — the authored key is lost and the accumulator takes
+    // that value as its prototype. The same assignment `denied-change` makes.
+    for (const key of Object.keys(value)) {
+      const field = byName.get(key);
+      const walked =
+        field === undefined ? value[key] : walkField(field, value[key]);
+      Object.defineProperty(out, key, {
+        value: walked,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+    return out;
+  };
+
+  return document => walkLevel(fields, document);
+}
+
+/**
  * What a writer may not read of the document they save: `stored`, the document
  * as its editors are shown it, judged by the entity's own read rules and those
  * of the field groups it holds, as a read of it is. `id` is the document's, as
@@ -174,14 +325,24 @@ export async function unreadBy(params: {
   }
   const access = withGrants(params.access, executor);
   const grants = access.grants ?? callerAccessGrants(access.user);
+  // One resolution for both passes that ask the schemas: the opener below and
+  // the field-group read pass read the same map, so the write's own connection
+  // answers a field group's schema once.
+  const fieldGroupFields = await resolveFieldGroupFields(
+    fields,
+    source,
+    executor
+  );
   const readFieldGroups = await liveFieldGroupReadPass(
     fields,
     source && {
-      getComponentFields: slug => source.getComponentFields(slug, executor),
+      getComponentFields: slug =>
+        Promise.resolve(fieldGroupFields.get(slug)?.slice() ?? null),
     }
   );
   return {
     stored: await params.stored(),
+    openStored: openStoredDocumentBuilder(fields, fieldGroupFields),
     applyRules: async document => {
       // The id as stored, never one the update carries.
       if (id !== undefined) document.id = id;

@@ -19,20 +19,32 @@
  */
 import type { ReadAccessCaller } from "../../auth/entity-read-access";
 import { getService } from "../../di";
+import type { NextlyServiceConfig } from "../../di/register";
+import { withContentMenuGroups } from "../../dispatcher/helpers/content-menu-groups";
 import { withRemovedFromCodeMarks } from "../../dispatcher/helpers/removed-from-code-marks";
 import { unwrapServiceResult } from "../../dispatcher/helpers/service-envelope";
 import { NextlyError } from "../../errors/nextly-error";
+import { AdminPlacement } from "../../plugins/admin-placement";
+import { resolvedPluginPlacement } from "../../plugins/plugin-landing";
+import { pluginAdminSlug } from "../../plugins/plugin-slug";
 import { readableSlugsOfKind } from "../../services/lib/readable-slug-allowlist";
 
+import {
+  arrangeContentMenu,
+  type ContentMenuDeclarations,
+  type ContentMenuGroup,
+} from "./content-menu-arrangement";
 import { internalContentSlugs } from "./internal-content-slugs";
 
 /**
- * The reader's content types. An object rather than two arrays, so what the
- * admin arranges them by can be answered beside them.
+ * The reader's content types, and the Content menu's headings over them
+ * (`arrangeContentMenu`), each naming its items by kind and slug so a row is
+ * sent once however it is arranged.
  */
 export interface ContentMenu {
   collections: Record<string, unknown>[];
   singles: Record<string, unknown>[];
+  groups: ContentMenuGroup[];
 }
 
 /** Collections read per registry page while reading them whole. */
@@ -48,12 +60,53 @@ const MAX_COLLECTION_PAGES = 100;
 export async function readContentMenu(
   caller: ReadAccessCaller
 ): Promise<ContentMenu> {
-  const internal = internalContentSlugs(getService("config"));
+  const config = getService("config");
+  const internal = internalContentSlugs(config);
   const [collections, singles] = await Promise.all([
     readCollections(caller, internal.collections),
     readSingles(caller, internal.singles),
   ]);
-  return { collections, singles };
+  // Arranged from the rows this reader may read, so no heading is answered
+  // that holds nothing for them.
+  const groups = arrangeContentMenu(
+    { collections, singles },
+    contentMenuDeclarations(config)
+  );
+  return { collections, singles, groups };
+}
+
+/** The placements that put a plugin's types in the Content menu. */
+const CONTENT_PLACEMENTS: ReadonlySet<string> = new Set([
+  AdminPlacement.COLLECTIONS,
+  AdminPlacement.SINGLES,
+]);
+
+/**
+ * What the arrangement reads of the loaded configuration: the order the site
+ * declares its types in code, and each plugin's placement, resolved as the
+ * admin metadata resolves it (the site's override, then the plugin's own), so
+ * a plugin the rail draws standalone is one the menu leaves out.
+ */
+function contentMenuDeclarations(
+  config: Pick<
+    NextlyServiceConfig,
+    "collections" | "singles" | "plugins" | "admin"
+  >
+): ContentMenuDeclarations {
+  const overrides = config.admin?.pluginOverrides;
+  return {
+    collections: (config.collections ?? []).map(c => c.slug),
+    singles: (config.singles ?? []).map(s => s.slug),
+    plugins: (config.plugins ?? []).map(plugin => ({
+      name: plugin.name,
+      inContentMenu: CONTENT_PLACEMENTS.has(
+        resolvedPluginPlacement(
+          plugin,
+          overrides?.[pluginAdminSlug(plugin.name)]
+        )
+      ),
+    })),
+  };
 }
 
 /**
@@ -93,7 +146,13 @@ async function readCollections(
       break;
     }
   }
-  return withRemovedFromCodeMarks("collection", rows);
+  // Each row's `admin.group` answered as the one Content menu group it is
+  // listed under, as the list routes answer it, so a group named only by the
+  // deprecated `sidebarGroup` is arranged as one.
+  return withRemovedFromCodeMarks(
+    "collection",
+    await withContentMenuGroups(rows)
+  );
 }
 
 /**
@@ -136,5 +195,6 @@ async function readSingles(
   const rows: Record<string, unknown>[] = result.data.map(single => ({
     ...single,
   }));
-  return withRemovedFromCodeMarks("single", rows);
+  // Grouped as the collections are, above.
+  return withRemovedFromCodeMarks("single", await withContentMenuGroups(rows));
 }

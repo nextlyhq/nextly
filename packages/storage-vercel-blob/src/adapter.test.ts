@@ -327,6 +327,8 @@ describe("VercelBlobStorageAdapter — credentials are checked at first use", ()
      * turning the refusal cases green.
      */
     vi.stubEnv("BLOB_READ_WRITE_TOKEN", "");
+    // The store id Vercel sets on a connected project is a credential too.
+    vi.stubEnv("BLOB_STORE_ID", "");
   });
 
   afterEach(() => {

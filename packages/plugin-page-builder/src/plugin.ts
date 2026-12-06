@@ -25,6 +25,7 @@ import {
   runningBlocks,
 } from "./blocks/registration-service";
 import { collectionReach } from "./collection-reach";
+import { ensureCompositionGraphRow } from "./composition-graph-lock";
 import {
   SITE_CSS_SERVICE,
   siteCssReader,
@@ -38,6 +39,7 @@ import {
 import { embedThumbnailRoute } from "./embed-thumbnail/route";
 import { blocksFieldType } from "./fields/blocksField";
 import { editorFormsRoutes } from "./forms/editor-forms-route";
+import { placementReadsOf } from "./forms/placement-reads";
 import {
   createFormProviders,
   FORM_SERVICE,
@@ -183,6 +185,7 @@ export const pageBuilder = (
   const pageForms = siteForms({
     providers: formProviders,
     componentStore: componentStoreOf(opts),
+    ...(opts.limits === undefined ? {} : { limits: opts.limits }),
   });
   const { state, templateAddresses, configStyle, configClassIds, fonts } = def;
   // The site's CSS as this page builder's routes read it, once its boot has
@@ -324,7 +327,7 @@ export const pageBuilder = (
       startFormProviders(ctx.services);
       // And this boot's page check providers, the same way.
       startPageCheckProviders(ctx.services);
-      pageForms.start(ctx.self);
+      pageForms.start(ctx.self, ctx);
       // The site's named queries and the ones plugins declare, into a
       // registry emptied for this boot.
       state.namedQueries = registerNamedQueriesAtBoot(ctx, opts.namedQueries);
@@ -427,6 +430,10 @@ export const pageBuilder = (
     // has one before its first page is drawn. Deliberately not awaited:
     // `seedDefaultLayoutAtStart` says why, and catches every failure itself.
     onReady: async ctx => {
+      // The graph lock's row, where no data migration put it, in place before
+      // the site serves a write and before the seed below writes, so the
+      // first writes made at once take turns at it.
+      await ensureCompositionGraphRow(ctx.db, ctx.dialect);
       await judgeDesignStarter(ctx, def);
       await startAddressClaims(state);
       const setup = state.defaultLayoutSetup;
@@ -481,7 +488,8 @@ export const pageBuilder = (
       // And `forms`, the channel a plugin adds a form provider through.
       services: {
         ...pluginServices(def, { removalService, readRetiredFor }),
-        [FORM_SERVICE]: () => formProviders.start(),
+        [FORM_SERVICE]: ctx =>
+          formProviders.start(placementReadsOf(ctx, def.requireInstalled)),
         // And `pageChecks`, the channel a plugin adds page checks through.
         [PAGE_CHECKS_SERVICE]: () => pageCheckProviders.start(),
         [SITE_FORMS_SERVICE_NAME]: () => pageForms.service(),

@@ -66,7 +66,7 @@ import { COMPONENT_INSTANCE_TYPE, findNode } from "@nextlyhq/blocks-engine";
 import { registeredBlocks, type BlockResolver } from "@nextlyhq/blocks-react";
 import * as React from "react";
 
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import type { Scale } from "../geometry";
 import { designIsWritable, lockViewOf } from "../inspector/inspector";
 import { BASE_BREAKPOINT } from "../styles/breakpoints";

@@ -558,6 +558,53 @@ effect made there still happens if the transaction then rolls back, so make it
 once `withTransaction` has resolved. The delete's `collection.<slug>.deleted`
 event waits for the transaction to commit, and is never sent if it rolls back.
 
+### An update's dry run and outside effects
+
+An update can be made as a dry run: the update is made in full, and then
+rolled back. A plugin asks for one with `dryRun` on
+[`collections.updateEntry`](/docs/plugins/services#trying-an-update-first).
+Its answer is the entry the update would store, as the real update stores it:
+a publish puts the pending working draft's values in it, and a save in a
+language answers in that language. Nothing is stored.
+
+What runs before the update commits runs in a dry run too:
+`beforeOperation`, `beforeValidate`, `beforeChange` and the plugins'
+in-transaction handlers. Everything that follows a commit is skipped: the
+collection's `afterChange` and the fields' own `afterChange` hooks, the
+collection's events, webhooks and cache revalidation. The answer is the entry
+as stored, before any field `afterChange` hook would have run.
+
+Each hook that runs is handed `context[DRY_RUN_CONTEXT]` set to `true`
+(`"nextly.dryRun"`, exported by `nextly` and `@nextlyhq/plugin-sdk`). A
+database write a hook makes through the write's own transaction rolls back
+with it. An effect outside that transaction does not: an email, a webhook call,
+a write to another service, or a write on another database connection. A hook
+that makes one checks the marker and leaves the effect to the update that
+commits:
+
+```typescript
+import { DRY_RUN_CONTEXT, defineCollection, text } from "nextly";
+
+declare function notifyEditors(data: Record<string, unknown>): Promise<void>;
+
+export const Posts = defineCollection({
+  slug: "posts",
+  fields: [text({ name: "title" })],
+  hooks: {
+    beforeChange: [
+      async ({ data, context }) => {
+        if (context?.[DRY_RUN_CONTEXT] !== true) await notifyEditors(data);
+        return data;
+      },
+    ],
+  },
+});
+```
+
+A field's own hooks are not handed the hook context, so a field's
+`beforeValidate` or `beforeChange` cannot tell a dry run from an update. Keep
+them to working out the value they return.
+
 ### Publishing or unpublishing every language
 
 `POST /api/collections/{slug}/entries/{id}/publish-all` and `.../unpublish-all`

@@ -70,6 +70,17 @@ export interface S3StorageConfig extends StoragePluginConfig {
   collections: Record<string, boolean | CollectionStorageConfig>;
 
   /**
+   * Make this bucket the home of every collection of private files that no
+   * storage plugin lists in its `collections`, such as a plugin's own, in
+   * place of the local private folder. For a bucket with no `publicUrl`; only
+   * one storage plugin may say so.
+   *
+   * @default false
+   * @experimental
+   */
+  defaultForPrivateFiles?: boolean;
+
+  /**
    * S3 bucket name.
    * Must be an existing bucket that the credentials have access to.
    */

@@ -20,7 +20,7 @@ import { useIsomorphicLayoutEffect } from "@nextlyhq/ui";
 import * as React from "react";
 
 import { EMBED_BLOCK_TYPE, embedLinkOp } from "../canvas/embed-states-model";
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import { applyOps, type BuilderOp } from "../op-vocabulary";
 import {
   useVisitorUnreadable,

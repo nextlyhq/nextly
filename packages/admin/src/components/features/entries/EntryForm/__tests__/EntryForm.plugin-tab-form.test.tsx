@@ -277,14 +277,14 @@ describe("a plugin's tab on a collection's edit page", () => {
     const user = userEvent.setup();
     renderEditor();
     const seo = () => screen.getByRole("tab", { name: /^SEO/ });
-    expect(seo()).toHaveAccessibleName("SEO (0 words)");
+    expect(seo()).toHaveAccessibleName("SEO 0, 0 words");
 
     // Typed in the field column, with the tab closed.
     await user.type(
       screen.getByRole("textbox", { name: "Summary" }),
       "three short words"
     );
-    expect(seo()).toHaveAccessibleName("SEO (3 words)");
+    expect(seo()).toHaveAccessibleName("SEO 3, 3 words");
     expect(seo().querySelector("[data-tab-badge]")).toHaveTextContent("3");
   });
 

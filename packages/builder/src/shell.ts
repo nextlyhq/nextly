@@ -702,15 +702,22 @@ export {
  * handler and an agent all reach the same `apply`, so undo covers every one of
  * them rather than only the path that happened to implement it.
  */
-export { MAX_HISTORY, useDocumentView, useEditorState } from "./editor-state";
+export {
+  MAX_HISTORY,
+  useDocumentView,
+  useEditorState,
+} from "./store/editor-state";
 
 /**
  * Keeping an editor's history across a remount of the same document, for a
  * host that unmounts its editor for a while (`UseEditorStateArgs.keeping`).
  * @experimental
  */
-export { startsFromKept } from "./editor-keeping";
-export type { EditorStateKeeping, KeptEditorState } from "./editor-keeping";
+export { startsFromKept } from "./store/editor-keeping";
+export type {
+  EditorStateKeeping,
+  KeptEditorState,
+} from "./store/editor-keeping";
 
 /**
  * A handler that keeps its identity across renders and calls the newest one,
@@ -724,8 +731,8 @@ export type {
   EditorDocumentView,
   EditorState,
   UseEditorStateArgs,
-} from "./editor-state";
-export type { RefusedEdit } from "./refused-edit";
+} from "./store/editor-state";
+export type { RefusedEdit } from "./store/refused-edit";
 /**
  * What a refused placement offers to do instead: a heading's link used for
  * the linked box around it. @experimental
@@ -750,7 +757,7 @@ export {
   type LockedVerb,
   type LockRefusalFacts,
   type SlotLockRefusalFacts,
-} from "./lock-refusal";
+} from "./store/lock-refusal";
 
 /**
  * Dragging blocks on the canvas, behind the same client banner: the hook holds
@@ -946,6 +953,7 @@ export type {
   VariableReach,
   VariablesAccess,
   VariablesTogether,
+  VariablesUncounted,
   VariablesUsage,
   VariableUse,
   VariableUseKind,
@@ -970,8 +978,8 @@ export type {
  * The editor's words, spelled once, for every surface a host draws beside the
  * shell's own: a panel it mounts names its places with these.
  */
-export { DESIGN_SEARCH_WORDS, EDITOR_WORDS } from "./editor-words";
-export type { EditorWord } from "./editor-words";
+export { DESIGN_SEARCH_WORDS, EDITOR_WORDS } from "./glossary/editor-words";
+export type { EditorWord } from "./glossary/editor-words";
 /*
  * The two class surfaces, and the rules both answer from.
  *
@@ -1126,7 +1134,7 @@ export type { PageChecksListProps } from "./page-checks/page-checks-list";
  *
  * @experimental
  */
-export { endTypingRuns, typingEpoch } from "./typing-run";
+export { endTypingRuns, typingEpoch } from "./store/typing-run";
 
 /**
  * A draft held in a field of the block settings panel, for a host's save:
@@ -1135,7 +1143,7 @@ export { endTypingRuns, typingEpoch } from "./typing-run";
  *
  * @experimental
  */
-export { finishFieldEdit, useFieldDraftHeld } from "./field-edit";
+export { finishFieldEdit, useFieldDraftHeld } from "./store/field-edit";
 
 /**
  * The popover content every builder popup is built from, for a host's own

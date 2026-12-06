@@ -18,6 +18,7 @@ import {
   buildDesiredTableFromFields,
 } from "../../domains/schema/pipeline/diff/build-from-fields";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 
 import { createLockingAdapter } from "../../domains/field-groups/migration/__tests__/helpers/locking-adapter";
 import {
@@ -25,6 +26,7 @@ import {
   MIGRATION_TARGET,
   type ManifestEntry,
 } from "../../domains/field-groups/migration/manifest";
+import { recordedAITasks } from "../../domains/ai/ai-task-list";
 import { MIGRATION_MARKER_VERSION } from "../../domains/field-groups/migration/state";
 import { TTYRequiredError } from "../../domains/schema/pipeline/prompt-dispatcher/errors";
 import { STORAGE_FORMAT } from "../../schemas/storage-format";
@@ -64,6 +66,11 @@ import {
   adminSiteDashboard,
   setAdminComponentPlugins,
 } from "../../domains/widgets/declaration/component-map-store";
+import {
+  collectAITasks,
+  forgetAITaskRegistry,
+  recordStartedAITasks,
+} from "../../plugins/ai-tasks/registry";
 import { setInitializedPlugins } from "../../plugins/initialized-plugins";
 import { createPluginContext } from "../../plugins/plugin-context";
 import {
@@ -4125,6 +4132,59 @@ describe("reloadNextlyConfig", () => {
       expect(late).not.toHaveBeenCalled();
       // Registered, not deleted -- re-enabling brings it back.
       expect(registry.getHookCount("afterRead", SLUG)).toBe(1);
+    });
+
+    it("stops listing and running a turned-off plugin's AI tasks, and lists them again when it is on", async () => {
+      // Its AI tasks follow its hooks: kept, not listed or run, while the
+      // reloaded config has it off or deleted, and back once it is on again.
+      setInitializedPlugins(["task-plugin"]);
+      recordStartedAITasks(
+        collectAITasks([
+          {
+            name: "task-plugin",
+            version: "1.0.0",
+            nextly: "*",
+            contributes: {
+              aiTasks: [
+                {
+                  name: "alt-text",
+                  version: 1,
+                  title: "Alt text",
+                  description: "Describes an image.",
+                  input: z.object({}),
+                  output: z.object({ alt: z.string() }),
+                  role: "vision",
+                  instructions: "Describe it.",
+                  resultGoesTo: "caller",
+                },
+              ],
+            },
+          },
+        ]),
+        ["task-plugin"]
+      );
+      const listed = () =>
+        recordedAITasks().map(task => `${task.owner}/${task.name}`);
+      const { reloadNextlyConfig } = await import("../reload-config");
+      try {
+        for (const [plugins, expected] of [
+          [[{ name: "task-plugin", enabled: false }], []],
+          [[{ name: "task-plugin", enabled: true }], ["task-plugin/alt-text"]],
+          // Deleted from the config outright, not only switched off.
+          [[], []],
+        ] as const) {
+          loadConfigSpy.mockResolvedValue({
+            config: {
+              plugins: [...plugins],
+              collections: [settledCollection()],
+            },
+          });
+          await reloadNextlyConfig({ resolver: buildResolver() });
+          expect(listed()).toEqual(expected);
+        }
+      } finally {
+        forgetAITaskRegistry();
+      }
     });
 
     it("has exactly the landing points its paths need", () => {

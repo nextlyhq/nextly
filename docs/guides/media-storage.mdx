@@ -3,13 +3,13 @@ title: Media & Storage
 description: Configure storage adapters (local disk, S3, Vercel Blob, Uploadthing), and how uploaded images, their thumbnails and their focus points are stored.
 ---
 
-Nextly's media system is plugin-based. The default is local disk storage -- zero configuration, files written to `./public/uploads/` and served at `/uploads/...` by your app. For production deployments where the filesystem isn't durable (Vercel, container runtimes), opt into S3, Vercel Blob, or Uploadthing.
+Nextly's media system is plugin-based. The default is local disk storage -- zero configuration, files written to `./.nextly/uploads/` and served at `/uploads/...` by Nextly's uploads route in your app. For production deployments where the filesystem isn't durable (Vercel, container runtimes without a volume), opt into S3, Vercel Blob, or Uploadthing.
 
 ## Storage adapters at a glance
 
 | Adapter                          | Services                                                           | When to use                          |
 |----------------------------------|--------------------------------------------------------------------|--------------------------------------|
-| Built-in (local disk)            | Local filesystem under `./public/uploads/`                          | Development, single-server self-host with a persistent disk |
+| Built-in (local disk)            | Local filesystem under `./.nextly/uploads/`                         | Development, single-server self-host with a persistent disk |
 | `@nextlyhq/storage-s3`           | AWS S3, Cloudflare R2, MinIO, DigitalOcean Spaces, Supabase Storage | Most production deployments          |
 | `@nextlyhq/storage-vercel-blob`  | Vercel Blob                                                         | Vercel deployments                    |
 | `@nextlyhq/storage-uploadthing`  | Uploadthing                                                         | Uploadthing users                     |
@@ -22,13 +22,15 @@ Upload Request -> MediaStorage -> resolve collection -> plugin adapter -> storag
 
 ## Default: local disk
 
-When no `storage` plugin is configured, Nextly uses the built-in local-disk adapter. Files are stored under `./public/uploads/{year}/{month}/` and served at `/uploads/...`. On first upload, Nextly auto-adds `public/uploads/` to your `.gitignore`.
+When no `storage` plugin is configured, Nextly uses the built-in local-disk adapter. Files are stored under `./.nextly/uploads/{year}/{month}/` and served at `/uploads/...`. On first upload, Nextly auto-adds `.nextly/uploads/` to your `.gitignore` (a new project already ignores all of `.nextly/`).
 
 This is what makes local development work without setting up any cloud credentials.
 
+> **Warning:** `.nextly/` holds your site's files: uploads in `.nextly/uploads`, and [private files](/docs/guides/private-files) in `.nextly/private`. Persist it and back it up, and never delete it as if it were a cache. In Docker or a `standalone` build, mount a volume at `.nextly/` (see [Deployment](/docs/guides/deployment#local-disk-storage)).
+
 ### How local uploads are served
 
-Next.js serves files in `public/` as static assets, but `next start` reads that folder once, when it starts, and serves only the files that were there. A file uploaded after a production server started is not among them. So a new project ships a route at `src/app/uploads/[...path]/route.ts`:
+Uploads are kept outside `public/`, so Next.js never serves them as static files: every request for one reaches a route in your app, which a new project ships at `src/app/uploads/[...path]/route.ts`:
 
 ```typescript title="src/app/uploads/[...path]/route.ts"
 import { createUploadsHandlers } from "nextly/api/uploads";
@@ -41,17 +43,54 @@ export const GET = handlers.GET;
 export const HEAD = handlers.HEAD;
 ```
 
-Next.js checks `public/` before any route, so it still serves every file it has, and the route serves the rest, at the same URL. Under `next dev` Next.js reads `public/` on every request and serves them all. Either way an upload's URL works the moment the upload finishes, and it doesn't change.
+An upload's URL works the moment the upload finishes, under `next dev` and `next start` alike, and it never changes.
 
 The route:
 
 - serves only from the local adapter's folder, and only below its `baseUrl`. It answers 404 for a path that leaves the folder, for a link inside it that points outside, and for a name starting with `.`. With S3, Vercel Blob or UploadThing holding media it answers 404 for everything, and their URLs don't change.
+- serves a file to whoever may read the collection it belongs to (the media library's files as `/api/media/<id>/raw` does). That collection is one routed to the local storage holding the address, narrowed by the longest `prefix` the file's path starts with. When more than one is still possible, the reader must be able to read every one:
+  - while visitors may read it (the Public role holds `read-media` by default), to anyone, with the caching below;
+  - otherwise to a caller whose credential may read it, such as an API key (`Authorization: Bearer ...`), with `Cache-Control: private, no-store`, so no shared cache or CDN ever keeps a file visitors may not read;
+  - otherwise not at all: it answers 404, with `Cache-Control: no-store`.
 - sets each file's type from its extension, with `X-Content-Type-Options: nosniff`. An SVG gets the policy `default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox`, so opened directly it runs no script and loads nothing, while `<img>` and CSS backgrounds draw it as before. A type Nextly doesn't accept by default downloads as `application/octet-stream`.
 - streams the file rather than reading it into memory, and answers `Range` requests, so video and audio can seek.
-- sends an `ETag` and `Last-Modified`, and answers `304` to a client whose copy is current. Uploaded files get unique names that are never rewritten, so those are cached as `public, max-age=31536000, immutable`. A file you put in the folder yourself is revalidated on each use.
-- needs no sign-in: uploads are public, as they are when Next.js serves them. It lives outside `/admin`, so the admin's session cookie and the admin API's rate limits don't apply to it.
+- sends an `ETag` and `Last-Modified`, and answers `304` to a client whose copy is current. Uploaded files get unique names that are never rewritten, so while visitors may read media those are cached as `public, max-age=31536000, immutable`: a CDN in front of your site keeps each one for a year, and your server sends it once per CDN location. A file you put in the folder yourself is revalidated on each use.
+- lives outside `/admin`, so the admin's rate limits don't apply to it.
 
-Files Next.js serves itself, under `next dev` or once a production server restarts, don't pass through the route. `nextlyUploadHeaders()` from `nextly/next` gives them the same `nosniff` and SVG policy through your `next.config`'s `headers()`. A new project has it, and `withNextly()` adds it. A project created earlier adds it by hand:
+The admin's session cookie is scoped to `/admin`, so it never reaches `/uploads/...`. The admin therefore draws local media through its own media route instead: `/admin/api/media/file/uploads/...`. That route asks what the uploads route asks, whether the signed-in person may read the file's collection, and its answers are kept by their browser alone (`Cache-Control: private, no-cache`). The media library, upload fields, rich-text images, avatars and the other admin screens show images this way, even on a site whose visitors may not read media. A plugin's admin screen does the same with `adminMediaSrc(item.url)` from `@nextlyhq/plugin-sdk/admin`. Keep storing the item's own address, and use the helper only for drawing.
+
+> **Note:** A CDN keeps what it cached. If you take `read-media` away from the Public role, purge your CDN's cache for `/uploads/` so it stops serving files it fetched before.
+
+If you change `baseUrl`, move the route folder to match: for `baseUrl: "/media"`, put it at `src/app/media/[...path]/route.ts`. With an absolute `baseUrl` on another host, the route has nothing to serve.
+
+> **Note:** A project created before this route existed doesn't have it. Add the file above (in an app without a `src/` folder, at `app/uploads/[...path]/route.ts`, importing your `nextly.config` by a relative path if you have no `@nextly-config` alias). Until you do, a production server answers 404 for an upload, and logs a warning naming the file the first time it happens.
+
+> **Warning:** Local disk storage needs a disk that persists, on one server. It doesn't survive serverless restarts. If you deploy to Vercel, AWS Lambda, Cloudflare Workers, or any platform with ephemeral filesystems, switch to a cloud adapter before going to production.
+
+### Moving uploads out of `public/` on an existing site
+
+Earlier versions kept uploads in `./public/uploads/`, where Next.js serves them as static files with no check of who may read them. After you upgrade, nothing moves by itself: your site reads its files from both folders, and keeps writing new uploads to `public/uploads` until you move them. Every address stays `/uploads/...` throughout, so nothing stored in your content changes.
+
+To move them, from your app's folder, with the uploads route above in place:
+
+```bash
+npx nextly media move-uploads --dry-run   # what would move; changes nothing
+npx nextly media move-uploads             # move them
+```
+
+The move:
+
+- first makes new uploads go to `.nextly/uploads`, so a server running meanwhile writes there;
+- copies each file, checks the copy's SHA-256 against the original's, keeps the original's modification time (so each address's `ETag`, and every copy browsers and CDNs hold, stays valid), and only then deletes the original;
+- never replaces a file at its new place: a different file with the same name is a conflict, and both are kept for you to choose;
+- records each file in `.nextly/uploads-move.ndjson`, and can be stopped and run again: it carries on where it stopped;
+- lists the old folder again until it finds nothing new, so an upload finishing during the move is moved too. One that lands after the move ends is named at the next start; run the move again to take it. Moving at a quiet time avoids this;
+- never sends a file through a folder that links outside `.nextly/uploads`: such a file is a conflict, left where it was;
+- refuses to start when your app has no uploads route, when `public/uploads` is a mounted disk of its own (mount it at `.nextly/uploads` instead, or its files would leave that disk), when the destination lacks space, or while another move runs.
+
+To go back, run `npx nextly media move-uploads --back`. It moves every file back the same checked way, and new uploads go to `public/uploads` again. Do it before you downgrade Nextly to a version that only reads `public/uploads`.
+
+Until a site moves, Next.js still serves the files in `public/uploads` itself. `nextlyUploadHeaders()` from `nextly/next` gives them the same `nosniff` and SVG policy through your `next.config`'s `headers()`; `withNextly()` adds it. A config without `withNextly()` adds it by hand:
 
 ```typescript title="next.config.ts"
 import { nextlyUploadHeaders } from "nextly/next";
@@ -62,19 +101,17 @@ const nextConfig = {
     return [...nextlyUploadHeaders()];
   },
 };
+
+export default nextConfig;
 ```
 
-If the config already has a `headers()`, add `...nextlyUploadHeaders()` to the list it returns. If you changed the local adapter's `baseUrl`, pass it: `nextlyUploadHeaders({ publicPath: "/media" })`. Those files keep Next.js's own caching (`Cache-Control: public, max-age=0`). An uploaded SVG is sanitized when it's uploaded, either way.
+If the config already has a `headers()`, add `...nextlyUploadHeaders()` to the list it returns, passing your `baseUrl` if you changed it: `nextlyUploadHeaders({ publicPath: "/media" })`.
 
-If you change `baseUrl`, move the route folder to match: for `baseUrl: "/media"`, put it at `src/app/media/[...path]/route.ts`. With an absolute `baseUrl` on another host, the route has nothing to serve.
-
-> **Note:** A project created before this route existed doesn't have it. Add the file above (in an app without a `src/` folder, at `app/uploads/[...path]/route.ts`, importing your `nextly.config` by a relative path if you have no `@nextly-config` alias). Until you do, a production server answers 404 for an upload until it restarts, and logs a warning naming the file the first time it happens.
-
-> **Warning:** Local disk storage needs a disk that persists, on one server. It doesn't survive serverless restarts. If you deploy to Vercel, AWS Lambda, Cloudflare Workers, or any platform with ephemeral filesystems, switch to a cloud adapter before going to production.
+To keep uploads in `public/uploads` for good, set the local storage's folder to it (below). Nextly then reads and writes only there, and Next.js serves those files as static files.
 
 ### Explicit configuration
 
-If you want to customise the local paths (e.g. write to `./public/media/` instead), import `localStorage` and add it explicitly:
+If you want to customise the local paths (e.g. write to `./.nextly/media/` instead), import `localStorage` and add it explicitly. A folder you give is used as given, and only it is read:
 
 ```typescript
 // nextly.config.ts
@@ -84,8 +121,8 @@ import { localStorage } from "nextly/storage";
 export default defineConfig({
   storage: [
     localStorage({
-      basePath: "./public/media", // default: "./public/uploads"
-      baseUrl: "/media",          // default: "/uploads"
+      basePath: "./.nextly/media", // default: "./.nextly/uploads"
+      baseUrl: "/media",           // default: "/uploads"
       collections: { media: true },
     }),
   ],
@@ -111,7 +148,7 @@ Detection cascade (first match wins):
 1. `BLOB_READ_WRITE_TOKEN` set -> **Vercel Blob**.
 2. `S3_BUCKET` (+ `S3_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`) set -> **S3** (also covers R2, MinIO, Supabase Storage, DigitalOcean Spaces).
 3. `UPLOADTHING_TOKEN` set -> **Uploadthing**.
-4. None of the above -> **Local disk** (`./public/uploads/`).
+4. None of the above -> **Local disk** (`./.nextly/uploads/`).
 
 If an env var is set but the matching adapter package isn't installed, Nextly logs a warning and falls back to the next cascade tier.
 
@@ -286,7 +323,9 @@ export default defineConfig({
 });
 ```
 
-If `token` is omitted, the adapter reads `BLOB_READ_WRITE_TOKEN` from the environment automatically.
+If `token` is omitted, the adapter uses `storeId` with the short-lived identity token Vercel gives each deployment, then `BLOB_READ_WRITE_TOKEN`, then the `BLOB_STORE_ID` Vercel adds to a project when a store is connected to it. So on Vercel a connected store needs no token at all.
+
+A Blob store is public or private from the day it is created, and this store is public. Collections of private files go in a second, private store (`access: "private"`): see [Private Files](/docs/guides/private-files#vercel-blob).
 
 ## Uploadthing adapter
 
@@ -575,7 +614,7 @@ cp nextly.db nextly-before-sizes.db                   # SQLite: copy your databa
 For the media storage, copy the folder or bucket the media collection uploads to:
 
 ```bash
-cp -R public/uploads uploads-before-sizes                  # local disk
+cp -R .nextly/uploads uploads-before-sizes                # local disk (and public/uploads, if not moved yet)
 aws s3 sync s3://your-bucket ./bucket-before-sizes        # S3 and S3-compatible services
 ```
 
@@ -605,7 +644,7 @@ Once no item names a size file, this drops `image_sizes` and then `media.sizes`.
 
 ### Restoring
 
-To undo the removal, restore both backups from step 3 together: the database dump (`psql "$DATABASE_URL" < nextly-before-sizes.sql`, `mysql --host=your-host --port=3306 --user=your-user --password your-database < nextly-before-sizes.sql`, or the copied SQLite file, with the app stopped), and the storage copy (`cp -R uploads-before-sizes/. public/uploads/`, or `aws s3 sync ./bucket-before-sizes s3://your-bucket`, or upload the files again to Vercel Blob or UploadThing under the same paths). Restoring one without the other leaves records and files that disagree.
+To undo the removal, restore both backups from step 3 together: the database dump (`psql "$DATABASE_URL" < nextly-before-sizes.sql`, `mysql --host=your-host --port=3306 --user=your-user --password your-database < nextly-before-sizes.sql`, or the copied SQLite file, with the app stopped), and the storage copy (`cp -R uploads-before-sizes/. .nextly/uploads/`, or `aws s3 sync ./bucket-before-sizes s3://your-bucket`, or upload the files again to Vercel Blob or UploadThing under the same paths). Restoring one without the other leaves records and files that disagree.
 
 ## Focus point
 
@@ -664,7 +703,7 @@ A media URL is where the storage adapter that holds the file serves it.
   export default defineConfig({
     storage: [
       localStorage({
-        basePath: "./public/uploads",
+        basePath: "./.nextly/uploads",
         baseUrl: process.env.MEDIA_BASE_URL ?? "/uploads",
         collections: { media: true },
       }),
@@ -686,7 +725,7 @@ whose `.env` still says `http://localhost:3000` shows its images on any other po
 - **Every other type** is served to whoever may read the item, as a resized copy is. On the public route that means a visitor gets it while the Public role may read media (`read-media`), which a new site's Public role can. A caller who may not read it gets `404`, the same answer as an item that doesn't exist.
 - **The headers are the uploads route's:** the file's type, `X-Content-Type-Options: nosniff`, and on an SVG the policy that stops it running script or loading anything when opened directly. An SVG is shown, not downloaded.
 - **Local disk** streams the file and answers `Range` requests. **S3, Vercel Blob and UploadThing** have an SVG read through your site, so it gets the same headers. Every other type is redirected to the file's own URL on the storage host.
-- **Caching:** the answer is revalidated on each use (`no-cache`, with an `ETag`), since the address outlives a replaced file. An address that adds the file's current version, `?v=<version>` as a resized copy's address carries it, is kept for a year.
+- **Caching:** the answer is revalidated on each use (`no-cache`, with an `ETag`), since the address outlives a replaced file. An address that adds the file's current version, `?v=<version>` as a resized copy's address carries it, is kept for a year. Fonts are cached the same way, and a published Page Builder page loads each font at its versioned address. `mediaRawAddress({ id, filename })` from `nextly/runtime` builds that address for your own pages, from the item as you read it, so it changes when the file is replaced.
 
 ### An absolute URL, for somewhere outside your app
 
@@ -751,7 +790,7 @@ layout's `metadataBase`, which the starter templates set from your site's URL.
 
 Deleting a media item, singly or in bulk, removes every file stored for it: the original, the thumbnail made at upload, and any resized copy an earlier release stored for it. A file the storage refuses to remove is logged with its path and the item, so it can be found.
 
-Earlier releases left the thumbnail behind when an item was deleted. On local disk that file stays under `public/uploads`, and on a public S3 bucket or Vercel Blob store it stays publicly reachable. UploadThing was not affected: there the delete found the thumbnail by its key. To find those thumbnails, run:
+Earlier releases left the thumbnail behind when an item was deleted. On local disk that file stays in the uploads folder, and on a public S3 bucket or Vercel Blob store it stays publicly reachable. UploadThing was not affected: there the delete found the thumbnail by its key. To find those thumbnails, run:
 
 ```bash
 npx nextly media orphans
@@ -790,7 +829,7 @@ A common pattern is to switch automatically based on env vars:
 
 - **Image processing needs `sharp` in your app.** `sharp` is an optional peer dependency of `nextly`, so Nextly does not install it: add it to your app's dependencies (`npm install sharp`) rather than relying on another package to bring it. Without it, uploads are still stored, but images get no thumbnail and no width or height.
 - **Four places to store files.** The built-in local disk, or one of three adapter packages: `@nextlyhq/storage-s3` for S3 and S3-compatible services, `@nextlyhq/storage-vercel-blob` and `@nextlyhq/storage-uploadthing`.
-- **Local disk is for one long-lived server.** Files written to `./public/uploads/` do not survive a restart on a serverless or ephemeral host.
+- **Local disk is for one long-lived server.** Files written to `./.nextly/uploads/` do not survive a restart on a serverless or ephemeral host.
 - **Switching adapters moves nothing.** Existing files and their stored URLs stay where they were; see [Migrating between adapters](#migrating-between-adapters).
 
 ## Next steps

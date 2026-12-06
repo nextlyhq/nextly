@@ -33,7 +33,7 @@ export const SCHEMA_PREFIX = "page_builder";
  * The schema version the database must have applied before the plugin starts.
  * It moves with every migration module.
  */
-export const SCHEMA_VERSION = 12;
+export const SCHEMA_VERSION = 13;
 
 /** The columns of {@link usageRuns}, as `defineTable` checks and publishes them. */
 type UsageRunsColumns = {
@@ -549,6 +549,39 @@ export const tokenUsageRows: TableDefinition<"token_usage", TokenUsageColumns> =
     }
   );
 
+/**
+ * The longest form reference the form index records: a provider's id (at most
+ * 64 characters), a colon, and the provider's own reference for the form. A
+ * longer value names no form a provider could hand out, and the derivation
+ * leaves it out rather than fail every write that would store it.
+ */
+export const MAX_FORM_REF_LENGTH = 512;
+
+/** The columns of {@link formUsageRows}. */
+type FormUsageColumns = UsageSubjectColumns & {
+  readonly kind: ColumnBuilder<string, false, false>;
+  readonly formRef: ColumnBuilder<string, false, false>;
+};
+
+/**
+ * The form usage index: one row per provider form a stored document places
+ * in a Form block (`provider:ref`), or one `unreadable` row for a document
+ * that could not be read whole. Indexed by document and by form, for the
+ * reasons the class index is.
+ */
+export const formUsageRows: TableDefinition<"form_usage", FormUsageColumns> =
+  defineTable<"form_usage", FormUsageColumns>(
+    "form_usage",
+    {
+      ...usageSubjectColumns(),
+      kind: col.varchar(16),
+      formRef: col.varchar(MAX_FORM_REF_LENGTH),
+    },
+    {
+      indexes: [{ columns: ["entity", "entityKey"] }, { columns: ["formRef"] }],
+    }
+  );
+
 /** The columns of {@link bindingIssues}. */
 type BindingIssuesColumns = {
   readonly id: ColumnBuilder<string, false, false> & {
@@ -748,6 +781,7 @@ export const PAGE_BUILDER_TABLES: readonly [
   typeof bindingIssues,
   typeof bindingReportRuns,
   typeof bindingUses,
+  typeof formUsageRows,
 ] = [
   usageRuns,
   usageProgress,
@@ -763,4 +797,5 @@ export const PAGE_BUILDER_TABLES: readonly [
   bindingIssues,
   bindingReportRuns,
   bindingUses,
+  formUsageRows,
 ];

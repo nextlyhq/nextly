@@ -37,7 +37,8 @@ export type CheckedAnswers =
   | { readonly ok: false; readonly issues: readonly AnswerIssue[] };
 
 /**
- * The answers to the described fields only, every other name dropped.
+ * The answers to the described fields only, and to a described field's
+ * "Other" box, every other name dropped.
  * Shared by both receiving paths: a provider's form is trimmed to what its
  * provider described before the provider is handed the post.
  */
@@ -49,6 +50,12 @@ export function describedAnswers(
   for (const field of fields) {
     const values = answers.get(field.name);
     if (values !== undefined) kept.set(field.name, values);
+    // A choice's "Other" box posts under the name its field declares, and is
+    // the provider's to fold into that field's answer; no other name is kept.
+    if (field.other !== undefined) {
+      const typed = answers.get(field.other.textName);
+      if (typed !== undefined) kept.set(field.other.textName, typed);
+    }
   }
   return kept;
 }

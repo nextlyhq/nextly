@@ -329,7 +329,7 @@ export class Nextly implements NextlyContext {
   public readonly notices: NoticesNamespace;
   /** @experimental AI: run, stream, embed, status, and the usage hook. */
   public readonly ai: AINamespace;
-  /** @experimental A translated field and its source. */
+  /** @experimental A translated document's texts, their sources and their suggestions. */
   public readonly translations: TranslationsNamespace;
   /** A document's history: list, read, compare, name, restore. */
   public readonly versions: VersionsNamespace;
@@ -1227,6 +1227,8 @@ export const nextly = {
       (await requireNextlyOnceStarted()).notices.find(args),
     count: async (args: Parameters<NoticesNamespace["count"]>[0]) =>
       (await requireNextlyOnceStarted()).notices.count(args),
+    kinds: async (args: Parameters<NoticesNamespace["kinds"]>[0]) =>
+      (await requireNextlyOnceStarted()).notices.kinds(args),
     markRead: async (args: Parameters<NoticesNamespace["markRead"]>[0]) =>
       (await requireNextlyOnceStarted()).notices.markRead(args),
     markUnread: async (args: Parameters<NoticesNamespace["markUnread"]>[0]) =>
@@ -1246,6 +1248,12 @@ export const nextly = {
       (await requireNextlyOnceStarted()).translations.sourceChange(args),
     keepCurrent: async args =>
       (await requireNextlyOnceStarted()).translations.keepCurrent(args),
+    units: async args =>
+      (await requireNextlyOnceStarted()).translations.units(args),
+    acceptSuggestion: async args =>
+      (await requireNextlyOnceStarted()).translations.acceptSuggestion(args),
+    dismissSuggestion: async args =>
+      (await requireNextlyOnceStarted()).translations.dismissSuggestion(args),
   } satisfies TranslationsNamespace,
 
   contentEvents: {

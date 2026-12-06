@@ -13,7 +13,7 @@
  */
 import type { FluidRangeWidths, FluidSizes } from "@nextlyhq/blocks-engine";
 
-import { FLUID_READING_WORDS } from "../editor-words";
+import { FLUID_READING_WORDS } from "../glossary/editor-words";
 
 /**
  * The CSS pixels a root-relative length is at the browser's default size.

@@ -27,7 +27,7 @@ import { blockLookGroups } from "./block-look-rows";
 import { BlockLooksGroup } from "./block-looks-group";
 import type { BlockStyleActions } from "../../styles/block-style-actions";
 import type { SharedStyleReach } from "../../styles/shared-style-library";
-import { labelNotInName } from "../../label-in-name.fixture";
+import { labelNotInName } from "../../shared/label-in-name.fixture";
 
 afterEach(cleanup);
 

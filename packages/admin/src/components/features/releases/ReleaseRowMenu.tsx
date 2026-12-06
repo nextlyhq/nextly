@@ -24,7 +24,6 @@ import {
 import type { RowAction } from "@admin/components/ui/table/data-table";
 import { buildRoute, ROUTES } from "@admin/constants/routes";
 import { navigateTo } from "@admin/lib/navigation";
-import { cn } from "@admin/lib/utils";
 import type { Release } from "@admin/types/releases";
 
 import {
@@ -193,7 +192,7 @@ export function ReleaseRowMenuButton({
           <DropdownMenuItem
             key={action.id}
             onSelect={() => action.onSelect(release)}
-            className={cn(action.destructive && "text-destructive")}
+            variant={action.destructive ? "destructive" : undefined}
           >
             {action.label}
           </DropdownMenuItem>

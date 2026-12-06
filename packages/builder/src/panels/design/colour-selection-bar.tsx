@@ -35,7 +35,7 @@ import {
 import { FolderInput, FolderPlus } from "lucide-react";
 import * as React from "react";
 
-import { COLOUR_SELECTION_WORDS as WORDS } from "../../editor-words";
+import { COLOUR_SELECTION_WORDS as WORDS } from "../../glossary/editor-words";
 import { BuilderPopoverContent } from "../../popups/builder-popover";
 
 import type { CleanUpColours, ColourCleanUpResult } from "./colour-cleanup";

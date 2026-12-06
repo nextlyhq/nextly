@@ -42,7 +42,7 @@ import {
   type BlockNode,
 } from "@nextlyhq/blocks-engine";
 
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import { InspectorPanel, type BlockInspectorResolver } from "./inspector-panel";
 import { applyOp, type BuilderOp } from "../ops";
 
