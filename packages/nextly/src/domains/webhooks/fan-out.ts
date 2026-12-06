@@ -17,7 +17,11 @@
  * @module domains/webhooks/fan-out
  */
 
-import type { SelectOptions } from "@nextlyhq/adapter-drizzle/types";
+import type {
+  SelectOptions,
+  WhereClause,
+  WhereCondition,
+} from "@nextlyhq/adapter-drizzle/types";
 
 import { storedInstant } from "../auth/api-key-expiry-notice";
 
@@ -364,123 +368,142 @@ export async function missedEvents(
   window: MissedEventsWindow
 ): Promise<MissedEvent[]> {
   const missed = new Map<string, MissedEvent>();
-  for (const row of await db.select<EndedDelivery>(
-    "nextly_webhook_deliveries",
-    {
-      columns: ["id", "eventId", "status", "lastError", "updatedAt"],
-      where: {
-        and: [
-          { column: "webhookId", op: "=", value: endpoint.id },
-          { column: "status", op: "=", value: "failed" },
-          { column: "lastError", op: "=", value: ENDPOINT_OFF_ERROR },
-        ],
-      },
-    }
-  )) {
-    if (endedWhileOff(row, window)) {
-      missed.set(String(row.eventId), {
-        eventId: String(row.eventId),
-        deliveryId: String(row.id),
-      });
-    }
+  for (const event of await deliveriesEndedWhileOff(db, endpoint.id, window)) {
+    missed.set(event.eventId, event);
   }
-
-  const types = endpoint.eventTypes.includes(WEBHOOK_EVENT_WILDCARD)
-    ? null
-    : [...endpoint.eventTypes];
-  if (types === null || types.length > 0) {
-    const target = { ...endpoint, enabled: true };
-    let after: { createdAt: Date; id: string } | null = null;
-    for (;;) {
-      const page: Array<EventRow & { createdAt: Date }> = await db.select<
-        EventRow & { createdAt: Date }
-      >("nextly_events", {
-        columns: [
-          "id",
-          "createdAt",
-          ...(endpoint.filter === null ? [] : ["payload"]),
-        ],
-        where: {
-          and: [
-            {
-              or: [
-                { column: "createdAt", op: ">=", value: window.from },
-                { column: "fannedOutAt", op: ">=", value: window.from },
-              ],
-            },
-            ...(window.until === null
-              ? []
-              : [
-                  {
-                    column: "fannedOutAt",
-                    op: "<=" as const,
-                    value: window.until,
-                  },
-                ]),
-            // Fan-out never sends an endpoint an event from before it.
-            {
-              column: "createdAt",
-              op: ">=" as const,
-              value: endpoint.createdAt,
-            },
-            ...(types === null
-              ? []
-              : [{ column: "type", op: "IN" as const, value: types }]),
-            ...(after === null
-              ? []
-              : [
-                  {
-                    or: [
-                      {
-                        column: "createdAt",
-                        op: ">" as const,
-                        value: after.createdAt,
-                      },
-                      {
-                        and: [
-                          {
-                            column: "createdAt",
-                            op: "=" as const,
-                            value: after.createdAt,
-                          },
-                          { column: "id", op: ">" as const, value: after.id },
-                        ],
-                      },
-                    ],
-                  },
-                ]),
-          ],
-        },
-        orderBy: [
-          { column: "createdAt", direction: "asc" },
-          { column: "id", direction: "asc" },
-        ],
-        limit: MISSED_EVENTS_PAGE,
-      });
-      const matching = page.filter(event => {
-        if (endpoint.filter === null) return true;
-        const envelope = parseEnvelope(event.payload);
-        return (
-          envelope !== null &&
-          selectDeliveryTargets([target], envelope).length > 0
-        );
-      });
-      const delivered = await eventsWithDeliveries(
-        db,
-        endpoint.id,
-        matching.map(event => String(event.id))
-      );
-      for (const event of matching) {
-        const id = String(event.id);
-        if (!delivered.has(id))
-          missed.set(id, { eventId: id, deliveryId: null });
-      }
-      const last = page[page.length - 1];
-      if (page.length < MISSED_EVENTS_PAGE || last === undefined) break;
-      after = { createdAt: last.createdAt, id: String(last.id) };
-    }
+  for (const eventId of await undeliveredWindowEvents(db, endpoint, window)) {
+    missed.set(eventId, { eventId, deliveryId: null });
   }
   return [...missed.values()];
+}
+
+/** The endpoint's deliveries ended because it was off, inside the window. */
+async function deliveriesEndedWhileOff(
+  db: MissedEventsReader,
+  webhookId: string,
+  window: MissedEventsWindow
+): Promise<MissedEvent[]> {
+  const rows = await db.select<EndedDelivery>("nextly_webhook_deliveries", {
+    columns: ["id", "eventId", "status", "lastError", "updatedAt"],
+    where: {
+      and: [
+        { column: "webhookId", op: "=", value: webhookId },
+        { column: "status", op: "=", value: "failed" },
+        { column: "lastError", op: "=", value: ENDPOINT_OFF_ERROR },
+      ],
+    },
+  });
+  return rows
+    .filter(row => endedWhileOff(row, window))
+    .map(row => ({ eventId: String(row.eventId), deliveryId: String(row.id) }));
+}
+
+/** Where a key in the (created, id) order lies: the last event of a page. */
+interface EventKey {
+  createdAt: Date;
+  id: string;
+}
+
+/**
+ * The window's events the endpoint could have received, narrowed in the
+ * database: fanned out (or still to be) from the switch-off on and, once it
+ * was turned back on, no later than that; recorded no earlier than the
+ * endpoint; of its event types; after `after` in the (created, id) order.
+ */
+function windowEventsWhere(
+  endpoint: WebhookEndpoint,
+  window: MissedEventsWindow,
+  types: readonly string[] | null,
+  after: EventKey | null
+): WhereClause {
+  const conditions: Array<WhereClause | WhereCondition> = [
+    {
+      or: [
+        { column: "createdAt", op: ">=", value: window.from },
+        { column: "fannedOutAt", op: ">=", value: window.from },
+      ],
+    },
+    // Fan-out never sends an endpoint an event from before it.
+    { column: "createdAt", op: ">=", value: endpoint.createdAt },
+  ];
+  if (window.until !== null) {
+    conditions.push({ column: "fannedOutAt", op: "<=", value: window.until });
+  }
+  if (types !== null) {
+    conditions.push({ column: "type", op: "IN", value: [...types] });
+  }
+  if (after !== null) {
+    conditions.push({
+      or: [
+        { column: "createdAt", op: ">", value: after.createdAt },
+        {
+          and: [
+            { column: "createdAt", op: "=", value: after.createdAt },
+            { column: "id", op: ">", value: after.id },
+          ],
+        },
+      ],
+    });
+  }
+  return { and: conditions };
+}
+
+/**
+ * The window's events the endpoint's subscription and filter match that have
+ * no delivery to it, read a page at a time. Only an endpoint with a filter
+ * has each payload read to apply it.
+ */
+async function undeliveredWindowEvents(
+  db: MissedEventsReader,
+  endpoint: WebhookEndpoint,
+  window: MissedEventsWindow
+): Promise<string[]> {
+  const types = endpoint.eventTypes.includes(WEBHOOK_EVENT_WILDCARD)
+    ? null
+    : endpoint.eventTypes;
+  if (types !== null && types.length === 0) return [];
+  const found: string[] = [];
+  let after: EventKey | null = null;
+  for (;;) {
+    const page: Array<EventRow & { createdAt: Date }> = await db.select<
+      EventRow & { createdAt: Date }
+    >("nextly_events", {
+      columns: [
+        "id",
+        "createdAt",
+        ...(endpoint.filter === null ? [] : ["payload"]),
+      ],
+      where: windowEventsWhere(endpoint, window, types, after),
+      orderBy: [
+        { column: "createdAt", direction: "asc" },
+        { column: "id", direction: "asc" },
+      ],
+      limit: MISSED_EVENTS_PAGE,
+    });
+    const matching = page
+      .filter(event => matchesEndpoint(endpoint, event))
+      .map(event => String(event.id));
+    const delivered = await eventsWithDeliveries(db, endpoint.id, matching);
+    found.push(...matching.filter(id => !delivered.has(id)));
+    const last = page[page.length - 1];
+    if (page.length < MISSED_EVENTS_PAGE || last === undefined) return found;
+    after = { createdAt: last.createdAt, id: String(last.id) };
+  }
+}
+
+/**
+ * Whether an event read for the window matches the endpoint: its types were
+ * matched in the database, so only a filter is left to apply, through the
+ * same targeting fan-out uses.
+ */
+function matchesEndpoint(endpoint: WebhookEndpoint, event: EventRow): boolean {
+  if (endpoint.filter === null) return true;
+  const envelope = parseEnvelope(event.payload);
+  return (
+    envelope !== null &&
+    // Matched as if it were on: its being off is why the events were missed.
+    selectDeliveryTargets([{ ...endpoint, enabled: true }], envelope).length > 0
+  );
 }
 
 /** Of these events, the ones with a delivery row to this endpoint. */

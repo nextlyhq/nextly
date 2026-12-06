@@ -208,14 +208,15 @@ function soon(): Date {
 /** Record one event of `type` in the outbox, as a content write would. */
 async function event(
   t: TestNextly,
-  type: WebhookEventType = "entry.updated"
+  type: WebhookEventType = "entry.updated",
+  collection = "posts"
 ): Promise<string> {
   const id = randomUUID();
   const envelope = buildEnvelope({
     id,
     type,
     timestamp: new Date(),
-    resource: { kind: "entry", collection: "posts", id: "p1" },
+    resource: { kind: "entry", collection, id: "p1" },
     data: { id: "p1", title: "Hello" },
   });
   await t.adapter.transaction(async tx => recordEvent(tx, { envelope }));
@@ -960,6 +961,23 @@ describe.each(getConfiguredTestDialects())(
       expect(await deliverAt(t, soon(), answering(200))).toMatchObject({
         delivered: 2,
       });
+    });
+
+    it("applies the endpoint's filter to the events it missed", async () => {
+      const t = await boot(dialect);
+      const hook = await webhook(t, null);
+      // Only pages' events, as a filter set on the endpoint says.
+      await t.adapter.update(
+        "nextly_webhooks",
+        { filter: { version: 1, collections: ["pages"] } },
+        { and: [{ column: "id", op: "=", value: hook }] }
+      );
+      await switchOff(t, hook, second(Date.now() - 25 * HOUR));
+      const page = await event(t, "entry.updated", "pages");
+      await event(t, "entry.updated", "posts");
+      await fanOut(t);
+
+      expect(await missedOf(t, hook)).toEqual([page]);
     });
 
     it("bounds the window by when events were fanned out, at both edges", async () => {
