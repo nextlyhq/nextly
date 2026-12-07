@@ -195,8 +195,9 @@ Activity log page ships.
 | `limit`, `before` | A page of 1 to 100 records (50 by default), and where the next page starts |
 
 Filters combine: within a list any value matches, and across filters every one must. A value
-the read does not know is ignored, and one no record could hold (a date that is no date) is
-refused. While AI is turned off for the site, the agent filter is refused and past agents'
+of `type` or `source` the read does not know is ignored. Any other filter it cannot read (a
+`who` or `target` of another form, a target kind it does not know, an empty `action`, a date
+that is no date) is refused with a validation error naming the filter, never dropped. While AI is turned off for the site, the agent filter is refused and past agents'
 records stay listed. A plugin can add filters of its own, named `<plugin>.<name>`.
 
 The answer is `{ items, meta }`. Each item says who acted in plain words ("Claude Code, for

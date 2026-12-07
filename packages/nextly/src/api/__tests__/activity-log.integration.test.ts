@@ -822,6 +822,32 @@ describe.each(getConfiguredTestDialects())(
         const response = await get(f.owner, ["activity-log"], search);
         expect(response.status, JSON.stringify(search)).toBe(400);
       }
+      // A filter of a form the read cannot take is refused, naming it, and
+      // never dropped: dropped, the read would answer every row the reader
+      // may see, as though they had asked for them all.
+      const unreadable: [string, string][] = [
+        ["who", "user:"],
+        ["who", "team:t1"],
+        ["who", "u1"],
+        ["target", "entry:posts"],
+        ["target", "collection:"],
+        ["target", "galaxy:g1"],
+        ["action", ""],
+      ];
+      for (const [name, value] of unreadable) {
+        const response = await get(f.owner, ["activity-log"], {
+          [name]: value,
+        });
+        const label = `${name}=${value}`;
+        expect(response.status, label).toBe(400);
+        const body = (await response.json()) as {
+          error: { data?: { errors?: { path: string }[] } };
+        };
+        expect(
+          (body.error.data?.errors ?? []).map(error => error.path),
+          label
+        ).toEqual([name]);
+      }
     });
 
     it("refuses the agent filter while AI is off, and still lists agents' rows under their Types", async () => {

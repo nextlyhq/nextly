@@ -233,19 +233,36 @@ function storableOrRefuse(value: string, path: string): string {
   return value;
 }
 
+/** What `who` takes, as its refusal says. */
+const WHO_FORM = "Name a person as user:<id>, or an API key as key:<id>.";
+
+/**
+ * The person or key `who` names. A value of another form is refused, naming
+ * the filter, rather than dropped: a dropped filter would answer with every
+ * row the reader may see, as though they had asked for all of them.
+ */
 function whoOf(raw: string | undefined): ActivityLogQuery["who"] {
   if (raw === undefined) return undefined;
   const split = prefixed(raw);
-  if (!split) return undefined;
+  if (!split) throw validation("who", WHO_FORM);
   const [kind, id] = split;
-  if (kind !== "user" && kind !== "key") return undefined;
+  if (kind !== "user" && kind !== "key") throw validation("who", WHO_FORM);
   return { kind, id: storableOrRefuse(id, "who") };
 }
 
+/** What `target` takes, as its refusal says. */
+const TARGET_FORM =
+  "Name a target as collection:<slug>, entry:<collection>:<id>, single:<slug>, settings:<area>, user:<id>, role:<id> or key:<id>.";
+
+/**
+ * The target `target` names. A value of another form, or of a kind of target
+ * this version does not know, is refused, naming the filter, rather than
+ * dropped (see `whoOf`).
+ */
 function targetOf(raw: string | undefined): ActivityTarget | undefined {
   if (raw === undefined) return undefined;
   const split = prefixed(raw);
-  if (!split) return undefined;
+  if (!split) throw validation("target", TARGET_FORM);
   const [kind, rest] = split;
   switch (kind) {
     case "collection":
@@ -255,7 +272,7 @@ function targetOf(raw: string | undefined): ActivityTarget | undefined {
       return { kind, area: storableOrRefuse(rest, "target") };
     case "entry": {
       const entry = prefixed(rest);
-      if (!entry) return undefined;
+      if (!entry) throw validation("target", TARGET_FORM);
       return {
         kind,
         slug: storableOrRefuse(entry[0], "target"),
@@ -267,8 +284,7 @@ function targetOf(raw: string | undefined): ActivityTarget | undefined {
     case "key":
       return { kind, id: storableOrRefuse(rest, "target") };
     default:
-      // A kind of target this version does not know is ignored.
-      return undefined;
+      throw validation("target", TARGET_FORM);
   }
 }
 
@@ -331,8 +347,12 @@ function asksForAgents(
 function narrowingFieldsOf(p: Params): Partial<ActivityLogQuery> {
   // An action is never dropped: one this version names is read by its word,
   // and any other as the exact kind a row records, so a removed plugin's
-  // rows are still found by it, and an action no row holds finds none.
-  const action = p.action === "" ? undefined : p.action;
+  // rows are still found by it, and an action no row holds finds none. An
+  // empty one names nothing, and is refused rather than read as no filter.
+  if (p.action === "") {
+    throw validation("action", "Name an action, or leave the filter out.");
+  }
+  const action = p.action;
   const who = whoOf(p.who);
   const target = targetOf(p.target);
   return {
