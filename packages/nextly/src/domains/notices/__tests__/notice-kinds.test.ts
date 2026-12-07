@@ -103,6 +103,11 @@ describe("a kind's declared intent", () => {
       { intent: "operational", critical: "yes" },
     ],
     ["resolve on an activity kind", { resolve: async () => new Set() }],
+    // A site switch could turn off the only channel a critical alert has left.
+    [
+      "a site email switch on a critical alert",
+      { intent: "operational", critical: true, siteEmail: async () => "on" },
+    ],
   ])("refuses %s, even cast past the types", (_what, fields) => {
     expect(() => defineNoticeKind(cast(fields))).toThrow();
   });
@@ -110,6 +115,11 @@ describe("a kind's declared intent", () => {
   it("accepts an activity kind that says it is not critical", () => {
     const plain = cast({ critical: false });
     expect(defineNoticeKind(plain)).toBe(plain);
+  });
+
+  it("accepts a site email switch on an alert that is not critical", () => {
+    const alert = cast({ intent: "operational", siteEmail: async () => "on" });
+    expect(defineNoticeKind(alert)).toBe(alert);
   });
 
   it("accepts an alert that is critical and knows when it is fixed", () => {

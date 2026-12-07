@@ -56,6 +56,7 @@ const SHARED_FIELDS = [
   "revision",
   "version",
   "removedStage",
+  "reviewStage",
 ] as const;
 
 /** What a listed part names of its last move: the kind, the time and the stage moved into. */
@@ -202,6 +203,17 @@ describe.each(getConfiguredTestDialects())(
           .sort((a, b) => String(a.part).localeCompare(String(b.part)));
         expect(listedParts, String(row.id)).toEqual(readParts);
       }
+      // And what each says of a stage's kind is the stage's: Legal check is left by an approval;
+      // Writing, and a removed stage read as Writing, are not.
+      const reviewStageOf = (id: string, part: string | null) =>
+        (
+          rows.find(row => String(row.id) === id)?._review as { parts: Doc[] }
+        ).parts.find(each => each.part === part)?.reviewStage;
+      expect({
+        legal: reviewStageOf(moved, "en"),
+        removed: reviewStageOf(moved, "es"),
+        writing: reviewStageOf(fresh, "en"),
+      }).toEqual({ legal: true, removed: false, writing: false });
     });
 
     it("gives a row only the parts the read may see, never a language it may not read", async () => {

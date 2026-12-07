@@ -271,7 +271,7 @@ function isUsableLabel(label: unknown): label is string {
  * declaration has been checked by {@link collectPluginAuditKinds}. A kind
  * declared the older way is absent, and is read as undeclared.
  */
-export function pluginAuditKindReadings(
+function pluginAuditKindReadings(
   declared: readonly PluginAuditKind[]
 ): Map<string, ActivityKindReading> {
   const readings = new Map<string, ActivityKindReading>();
@@ -282,7 +282,38 @@ export function pluginAuditKindReadings(
   return readings;
 }
 
+/** What a running plugin declared about one of its kinds. */
+export interface PublishedPluginAuditKind {
+  /** Its Type and label, where the plugin gives them; absent the older way. */
+  reading?: ActivityKindReading;
+  /**
+   * The metadata keys its rows may carry (`metadataKeys`), the same keys its
+   * events are held to when written (`collectPluginAuditKinds`). Absent on a
+   * kind published before facts were, which reads as declaring none.
+   */
+  facts?: readonly string[];
+}
+
+/**
+ * What a plugin's declaration publishes about each kind, after it has been
+ * checked by {@link collectPluginAuditKinds}: its reading, where it has one.
+ */
+export function pluginAuditKindsPublished(
+  declared: readonly PluginAuditKind[]
+): Map<string, PublishedPluginAuditKind> {
+  const readings = pluginAuditKindReadings(declared);
+  const kinds = new Map<string, PublishedPluginAuditKind>();
+  for (const entry of declared) {
+    const reading = readings.get(entry.kind);
+    const facts = [...(entry.metadataKeys ?? [])];
+    kinds.set(entry.kind, reading ? { reading, facts } : { facts });
+  }
+  return kinds;
+}
+
 /** The plugins' declared kinds, as the running app resolved them. */
+let published: ReadonlyMap<string, PublishedPluginAuditKind> = new Map();
+/** Their readings, derived from `published` when it is published. */
 let publishedReadings: ReadonlyMap<string, ActivityKindReading> = new Map();
 
 /**
@@ -290,10 +321,70 @@ let publishedReadings: ReadonlyMap<string, ActivityKindReading> = new Map();
  * an earlier resolution published, so a plugin removed by a reload leaves its
  * kinds undeclared again rather than filed where it last said.
  */
-export function publishPluginAuditKindReadings(
-  readings: ReadonlyMap<string, ActivityKindReading>
+export function publishPluginAuditKinds(
+  kinds: ReadonlyMap<string, PublishedPluginAuditKind>
 ): void {
-  publishedReadings = new Map(readings);
+  if (kindStage !== null) {
+    kindStage.kinds = new Map(kinds);
+    return;
+  }
+  install(kinds);
+}
+
+/** Puts `kinds` in force, with their readings derived from them. */
+function install(kinds: ReadonlyMap<string, PublishedPluginAuditKind>): void {
+  published = new Map(kinds);
+  const readings = new Map<string, ActivityKindReading>();
+  for (const [kind, { reading }] of published) {
+    if (reading) readings.set(kind, reading);
+  }
+  publishedReadings = readings;
+}
+
+/**
+ * Where publication goes while a dev reload holds it: the reload's own stage,
+ * or nowhere when no reload is running.
+ */
+let kindStage: {
+  kinds?: ReadonlyMap<string, PublishedPluginAuditKind>;
+} | null = null;
+
+/**
+ * Hold publication for the length of a dev reload, as the kinds of signed-in
+ * person and webhook event types are held.
+ *
+ * Resolving the reloaded config publishes its kinds long before the reload
+ * knows whether it will land, and the log is read meanwhile. Held, they wait
+ * on the stage: rows go on being filed and found by the kinds in force until
+ * `commit` installs the new ones, and `abandon` drops them, so a refused
+ * configuration never decides what the log reads. Each settles once;
+ * whichever comes second does nothing.
+ */
+export function stagePluginAuditKinds(): {
+  commit: () => void;
+  abandon: () => void;
+} {
+  const held: { kinds?: ReadonlyMap<string, PublishedPluginAuditKind> } = {};
+  kindStage = held;
+  let settled = false;
+  const settle = (installing: boolean): void => {
+    if (settled) return;
+    settled = true;
+    if (kindStage === held) kindStage = null;
+    if (installing && held.kinds !== undefined) install(held.kinds);
+  };
+  return { commit: () => settle(true), abandon: () => settle(false) };
+}
+
+/**
+ * The metadata keys a running plugin declared for `kind`, or `undefined`
+ * where no running plugin declares it.
+ */
+export function publishedPluginAuditKindFacts(
+  kind: string
+): readonly string[] | undefined {
+  const declared = published.get(kind);
+  return declared === undefined ? undefined : (declared.facts ?? []);
 }
 
 /** What a running plugin declared about `kind`, or `undefined`. */
@@ -301,4 +392,23 @@ export function publishedPluginAuditKindReading(
   kind: string
 ): ActivityKindReading | undefined {
   return publishedReadings.get(kind);
+}
+
+/** Every kind the running plugins declared, with its reading. */
+export function publishedPluginAuditKinds(): ReadonlyMap<
+  string,
+  PublishedPluginAuditKind
+> {
+  return published;
+}
+
+/**
+ * Every kind the running plugins declared, with its Type and label: what a
+ * reader filtering by Type in the database turns a Type into.
+ */
+export function publishedPluginAuditKindReadings(): ReadonlyMap<
+  string,
+  ActivityKindReading
+> {
+  return publishedReadings;
 }

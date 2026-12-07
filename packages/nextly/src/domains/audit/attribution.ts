@@ -30,8 +30,10 @@ import { ATTRIBUTION_NAME_LENGTH } from "../../schemas/audit/widths";
  * - `chat-app`: the chat-app door, with a chat app's connection;
  * - `rest-key`: the REST API, with a key an admin marked as an agent's;
  * - `deploy`: a deploy pipeline running the CLI against the live database.
+ *
+ * Exported so a reader offering the doors as filter choices lists these.
  */
-const ATTRIBUTION_DOORS = [
+export const ATTRIBUTION_DOORS = [
   "local",
   "command",
   "chat-app",
@@ -255,7 +257,7 @@ export function holdsKnownCredential(text: string): boolean {
 /**
  * An authorization scheme's word with the space after it, taken out whole so
  * the value that followed is read as the start of the text, as the shared
- * whole-value shapes read a value: "Bearer ghp_…" is read as "ghp_…".
+ * whole-value shapes read a value: "Bearer <token>" is read as "<token>".
  */
 const AUTH_SCHEME_WORD = /\b(?:bearer|basic)\s+/gi;
 

@@ -74,19 +74,20 @@ export function translationPayload(
  * Where a text came from, by the source it is shown beside: the text as it was
  * shown, so one changed since is not taken for what it was made from. Nothing is
  * said where the server didn't say its sources: one was being saved, which is no
- * reason to call a translation original.
+ * reason to call a translation original. Nor where it lists no text and the
+ * page couldn't read the other languages: `pageKnows` says whether it could.
  *
  * Shared by the translation page and the queue's item, which save through the
  * same payload and so must speak of their sources in one voice.
  */
 export function claimFrom(
   from: string | undefined,
-  unit: TranslationUnit | undefined
+  unit: TranslationUnit | undefined,
+  pageKnows: boolean
 ): ProvenanceClaim | undefined {
   if (from === undefined) {
-    return unit !== undefined && unit.sources === undefined
-      ? undefined
-      : { origin: "original" };
+    const known = unit === undefined ? pageKnows : unit.sources !== undefined;
+    return known ? { origin: "original" } : undefined;
   }
   const source = unit?.sources?.find(({ locale }) => locale === from);
   return source === undefined

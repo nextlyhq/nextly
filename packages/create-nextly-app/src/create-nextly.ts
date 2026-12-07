@@ -1,12 +1,11 @@
 import path from "path";
 
-import * as p from "@clack/prompts";
 import * as telemetry from "@nextlyhq/telemetry";
 import { classifyError } from "@nextlyhq/telemetry";
 import fs from "fs-extra";
-import pc from "picocolors";
 
 import { connectedLine, testConnection } from "./connection-test";
+import { connectInteractively } from "./connection-test/prompt";
 import {
   type BundledSkill,
   bundledSkillsVersion,
@@ -27,11 +26,6 @@ import {
   installDependencies,
   nextlyPackagesToInstall,
 } from "./installers/dependencies";
-import {
-  initialMigrationCommand,
-  writeInitialMigration,
-  writesInitialMigration,
-} from "./installers/initial-migration";
 import { recordLaunchingPackageManager } from "./installers/package-manager-field";
 import { DATABASES, connectionMismatch } from "./lib/choices";
 import {
@@ -39,11 +33,6 @@ import {
   redactConnection,
   scrubbed,
 } from "./lib/connection-string";
-import {
-  resolveTemplateSource,
-  cleanupDownload,
-  type TemplateSource,
-} from "./lib/download-template";
 // The Next.js / React check an existing app passes before anything is written.
 import {
   frameworkVersionMessage,
@@ -56,38 +45,50 @@ import {
   nextlyVersionConflicts,
 } from "./lib/nextly-release";
 import { packageVersion } from "./lib/package-version";
+import { localTemplateSource } from "./lib/templates";
+// The prompt layer and colours, shaped for a screen that is not a terminal
+// and for --json, where standard output holds only the JSON document.
+import { pc, ui as p } from "./output/ui";
+import { CODING_TOOLS, type PlanAnswers } from "./plan";
 import {
-  templateHasApproaches,
-  getDefaultApproach,
-  shouldUseBundledTemplate,
-} from "./lib/templates";
-import { existingTablesWarning, formatPlanWarning } from "./plan/warnings";
-import { getApproachPromptOptions } from "./prompts/approach";
+  BLOG_REMOVED_MESSAGE,
+  REMOVED_BLOG_TEMPLATE,
+  answersOfOptions,
+  databaseTypeFor,
+  planDatabaseOf,
+  planEnvironment,
+  projectTypeFor,
+} from "./plan/from-flags";
+import {
+  type PlanFindings,
+  existingTablesWarning,
+  formatPlanWarning,
+} from "./plan/warnings";
 import { DATABASE_CONFIGS, DATABASE_LABELS } from "./prompts/database";
+import { runGuidedSetup } from "./prompts/guided";
+import { guidedTerminal } from "./prompts/guided-terminal";
 import {
   DEFAULT_PROJECT_NAME,
   isExistingNextProject,
   promptDirectoryConflict,
   promptForProjectName,
 } from "./prompts/project-name";
-import {
-  getTemplatePromptOptions,
-  isValidTemplateSelection,
-} from "./prompts/template";
+import { getTemplatePromptOptions } from "./prompts/template";
+import { usageDataOn } from "./review/usage-data";
 import type {
   CreateNextlyOptions,
   DatabaseConfig,
   DatabaseType,
   EnvGenerationResult,
   PackageManager,
-  ProjectApproach,
-  ProjectType,
+  StartTemplate,
 } from "./types";
 import {
   detectAppPackageManager,
   detectPackageManager,
   detectPluginPackage,
   detectProject,
+  newProjectPackageManager,
   packageManagerSignals,
 } from "./utils/detect";
 import { emptyDirectory, isDirectoryNotEmpty } from "./utils/fs";
@@ -147,9 +148,10 @@ function stopAtConfig(
 async function refuseMixedManagers(
   appDir: string,
   selected: PackageManager,
-  startedAt: number
+  startedAt: number,
+  folder: { emptied?: boolean } = {}
 ): Promise<void> {
-  const signals = await packageManagerSignals(appDir);
+  const signals = await packageManagerSignals(appDir, folder);
   if (signals.every(signal => signal.manager === selected)) return;
   telemetry.capture("scaffold_failed", {
     stage: "detect",
@@ -172,6 +174,23 @@ async function refuseMixedManagers(
 }
 
 /**
+ * The options with each of `planAnswers` read into the option it answers
+ * (the template, the database, the skills) where that option is left out,
+ * so a call's plan answers choose what is made, not only what is checked.
+ */
+function withPlanAnswers(options: CreateNextlyOptions): CreateNextlyOptions {
+  const answers = options.planAnswers;
+  if (!answers) return options;
+  return {
+    ...options,
+    projectType:
+      options.projectType ?? (answers.start && projectTypeFor(answers.start)),
+    database: options.database ?? (answers.db && databaseTypeFor(answers.db)),
+    skills: options.skills ?? (answers.agents && answers.agents.length > 0),
+  };
+}
+
+/**
  * Main entry point for scaffolding Nextly in a Next.js project.
  *
  * Two flows:
@@ -180,25 +199,30 @@ async function refuseMixedManagers(
  *
  * Interactive prompt order:
  * 1. Project name (or detect existing project)
- * 2. Template selection (blank, blog, etc.)
- * 3. Schema approach (code-first, visual) — only for content templates
- * 4. Demo content (yes/no) - only for content templates
- * 5. Database selection (sqlite, postgresql, mysql)
- * 6. Database connection string (only for postgresql/mysql)
+ * 2. Template selection (blank, plugin)
+ * 3. Database selection (sqlite, postgresql, mysql)
+ * 4. Database connection string (only for postgresql/mysql)
  */
 export async function createNextly(
   options: CreateNextlyOptions = {}
 ): Promise<void> {
+  // The Blog template was removed. A call naming it (from JavaScript, or
+  // built against an older release's types) is refused before anything is
+  // read, asked or written, as the command line refuses `-t blog`.
+  if ((options.projectType as string | undefined) === REMOVED_BLOG_TEMPLATE) {
+    p.cancel(BLOG_REMOVED_MESSAGE, "removed-choice");
+    process.exit(2);
+  }
   const { defaults = false, skipInstall = false, useYalc = false } = options;
   // Masked in every message: an error can echo back any of them.
   const commandArguments = options.commandArguments ?? process.argv.slice(2);
   // Where the project's Nextly packages come from, decided once: this CLI's
-  // own release unless a source was asked for (see NextlySource).
+  // own release unless a source was asked for (see NextlySource). `branch`
+  // is no source any more: no template is downloaded, so it changes nothing.
   const source = nextlySource({
     cliVersion: packageVersion(),
     useYalc,
     localTemplatePath: options.localTemplatePath,
-    branch: options.branch,
   });
   // installInCwd may flip to true at the interactive prompt when the user
   // answers with "." or "./", so it has to be mutable.
@@ -223,8 +247,14 @@ export async function createNextly(
   // app. Run from inside a Next.js app, which is a natural place to start a
   // plugin for it, it still takes the fresh-scaffold path: installing into the
   // app would add app dependencies and config and never copy the plugin.
+  options = withPlanAnswers(options);
   const existingProject =
     options.projectType !== "plugin" && (await isExistingNextProject(cwd));
+  // A new project on a terminal is set up by the guided questions and their
+  // review. A run that asks nothing (--yes, no terminal), an existing app,
+  // and a direct call that doesn't say a terminal is there keep the
+  // questions below.
+  const guided = options.interactive === true && !defaults && !existingProject;
 
   // --- PostgreSQL or MySQL with no string given reads DATABASE_URL ---
   //
@@ -258,8 +288,10 @@ export async function createNextly(
   // --- The connection string agrees with the database ---
   //
   // Here, not only in the command line, so a direct call cannot write a URL
-  // beside another database's dialect and adapter.
-  if (options.databaseUrl !== undefined) {
+  // beside another database's dialect and adapter. A Plugin's playground
+  // runs on SQLite and writes no string: one given is set aside below, with
+  // a notice, so there is no database to check it against.
+  if (options.databaseUrl !== undefined && options.projectType !== "plugin") {
     const mismatch = connectionMismatch(options.database, options.databaseUrl);
     if (mismatch) {
       p.cancel(mismatch);
@@ -291,11 +323,8 @@ export async function createNextly(
         target !== undefined &&
         (await isDirectoryNotEmpty(target)),
       targetLabel: installInCwd ? "the current folder" : `"${folderName}"`,
-      projectType: options.projectType,
-      approach: options.approach,
-      database: options.database,
+      answers: options.planAnswers ?? answersOfOptions(options),
       databaseUrl: options.databaseUrl,
-      skills: options.skills,
     });
     if (missing.length > 0) {
       telemetry.capture("scaffold_failed", {
@@ -303,7 +332,7 @@ export async function createNextly(
         error_code: "unknown",
         duration_ms: Date.now() - overallStartedAt,
       });
-      p.cancel(missingAnswersMessage(missing));
+      p.cancel(missingAnswersMessage(missing), "missing-answers");
       process.exit(1);
     }
   }
@@ -351,6 +380,9 @@ export async function createNextly(
     // Interactive or defaults: get project name
     if (options.projectNameFromArg) {
       projectName = options.projectNameFromArg;
+    } else if (guided) {
+      // The guided setup's first question asks it.
+      projectName = undefined;
     } else if (!defaults) {
       // Single source of truth for the project-name prompt. The helper
       // funnels the user's answer through the same resolver as the
@@ -397,7 +429,7 @@ export async function createNextly(
   // --- Step 1b: Directory-conflict recovery ---
   //
   // Resolve any "directory already has files" conflict NOW, before the user
-  // wastes time answering template / approach / database prompts. The
+  // wastes time answering template / database prompts. The
   // original bug (silent fall-through to a cwd install that aborted after
   // five answered prompts) is the reason this check exists; running it
   // late would partially re-create that bad UX.
@@ -410,7 +442,8 @@ export async function createNextly(
   // Asked now, done later: the directory is emptied only after every check
   // that can still refuse the scaffold, so a refusal leaves it as it was.
   let clearTargetDir: string | undefined;
-  if (isFreshProject && projectName) {
+  // The guided setup asks this itself, through its own prompts.
+  if (isFreshProject && projectName && !guided) {
     const conflictTargetDir = installInCwd ? cwd : path.join(cwd, projectName);
     if (await isDirectoryNotEmpty(conflictTargetDir)) {
       const targetLabel = installInCwd
@@ -436,19 +469,112 @@ export async function createNextly(
     }
   }
 
+  // The setup plan's answers the questions give, for the plan the run
+  // reports; none for a run that asks nothing.
+  const asked: PlanAnswers = {};
+  // What the guided setup's connection test found, when it ran one.
+  const guidedFindings: PlanFindings = {};
+  let testedByGuide = false;
+
+  // --- The guided questions and their review ---
+  //
+  // Every answer is asked, or shown on the review, before anything is
+  // written; the answers then take today's creation path below, as the
+  // flags do.
+  if (guided) {
+    const guidedResult = await runGuidedSetup({
+      cwd,
+      // Its folder question is asked by the guided setup, with its keys.
+      ...(isFreshProject && projectName
+        ? { named: { projectName, installInCwd } }
+        : {}),
+      // An explicit package manager is an answer too, as the install uses it.
+      given: {
+        ...(options.planAnswers ?? answersOfOptions(options)),
+        ...(options.packageManager === undefined
+          ? {}
+          : { packageManager: options.packageManager }),
+      },
+      ...(options.databaseUrl !== undefined
+        ? { connectionString: options.databaseUrl }
+        : {}),
+      databaseUrl: environmentUrl || undefined,
+      currentFolderName: cwdProjectName(cwd),
+      environmentFor: async (dir, emptied) => {
+        const env = await planEnvironment(dir);
+        return emptied
+          ? {
+              ...env,
+              detectedPackageManager: await newProjectPackageManager(dir, {
+                emptied,
+              }),
+            }
+          : env;
+      },
+      isNotEmpty: isDirectoryNotEmpty,
+      connect: (dialect, url, io) => connectInteractively(dialect, url, { io }),
+      // A dry run changes nothing, so it never offers to create a database.
+      dryRun: Boolean(options.dryRun),
+      usageData: usageDataOn(),
+      terminal: guidedTerminal(),
+    });
+    if (guidedResult.status === "cancelled") {
+      // A preset saved on the review is a change the person asked for.
+      p.cancel(
+        guidedResult.savedPreset === undefined
+          ? "Cancelled. No changes were made."
+          : `Cancelled. Nothing was created; the preset "${guidedResult.savedPreset}" stays saved.`
+      );
+      return;
+    }
+    const { folder, answers, plan } = guidedResult;
+    projectName = folder.projectName;
+    installInCwd = folder.installInCwd;
+    allowExistingTarget = folder.allowExistingTarget;
+    clearTargetDir = folder.clearTargetDir;
+    Object.assign(asked, answers);
+    Object.assign(guidedFindings, guidedResult.findings);
+    testedByGuide = guidedResult.connectionString !== undefined;
+    options = {
+      ...options,
+      projectType: projectTypeFor(plan.start),
+      database: databaseTypeFor(plan.db),
+      // The server string the questions tested, or a SQLite file given by
+      // flag, kept while the database is still SQLite.
+      databaseUrl:
+        guidedResult.connectionString ??
+        (plan.db === "sqlite" &&
+        options.databaseUrl !== undefined &&
+        connectionMismatch("sqlite", options.databaseUrl) === undefined
+          ? options.databaseUrl
+          : undefined),
+      skills: plan.agents.length > 0,
+      packageManager:
+        guidedResult.chosen.packageManager ?? options.packageManager,
+      git: plan.git,
+    };
+    // A package manager chosen on the review is held to the folder's own.
+    if (options.packageManager) {
+      // A folder whose files are to be removed holds no manager to them.
+      await refuseMixedManagers(
+        installInCwd ? cwd : path.join(cwd, projectName),
+        options.packageManager,
+        overallStartedAt,
+        { emptied: clearTargetDir !== undefined }
+      );
+    }
+  }
+
   // --- Step 2: Template selection ---
 
-  let projectType: ProjectType;
+  let projectType: StartTemplate;
 
   if (options.projectType) {
     // Honour an explicit --template flag regardless of project kind.
     projectType = options.projectType;
   } else if (defaults || existingProject) {
-    // Existing Next.js projects always get the blank template by default.
-    // Content templates (blog, etc.) ship their own pages and routes, and
-    // overlaying them on a user's existing app would clobber their frontend
-    // or surprise them with unrelated routes. Users who really want a
-    // content template into an existing app can still opt in via --template.
+    // Existing Next.js projects always get the blank template by default:
+    // the app keeps its own front end.
     projectType = "blank";
   } else {
     const template = await p.select({
@@ -461,8 +587,10 @@ export async function createNextly(
       return;
     }
 
-    // If user selects the disabled "coming soon" hint, fall back to blank
-    projectType = isValidTemplateSelection(template) ? template : "blank";
+    // Every option is a start the installer carries, so the answer is
+    // what is made.
+    projectType = template;
+    asked.start = projectType;
   }
 
   // A plugin builds and tests on tools with a higher Node floor than the
@@ -476,54 +604,12 @@ export async function createNextly(
     }
   }
 
-  // --- Step 3: Schema approach (only for content templates with approaches) ---
-
-  let approach: ProjectApproach | undefined;
-
-  if (templateHasApproaches(projectType)) {
-    // Content template selected - ask about schema approach
-    if (options.approach) {
-      approach = options.approach;
-    } else if (defaults) {
-      approach = getDefaultApproach(projectType);
-    } else {
-      const selected = await p.select({
-        message: "How would you like to define your content schema?",
-        options: getApproachPromptOptions(),
-      });
-
-      if (p.isCancel(selected)) {
-        p.cancel("Cancelled.");
-        return;
-      }
-
-      approach = selected;
-    }
-  }
-
-  // Telemetry: template + approach selected (no project name).
+  // Telemetry: the template selected (no project name). The schema
+  // approach question was retired, so no approach is ever chosen.
   telemetry.capture("template_selected", {
     template: projectType,
-    approach: approach ?? null,
+    approach: null,
   });
-
-  // Cross-promotion note: the two approaches aren't mutually exclusive —
-  // a code-first project can grow UI-defined collections later via the
-  // visual schema builder, and vice versa. Surface that here so users
-  // don't feel locked in by their initial pick.
-  if (approach === "code-first") {
-    p.note(
-      "You can extend this project later with the Visual Schema Builder\n" +
-        "in the admin UI. UI-created collections coexist with code ones.",
-      "Tip"
-    );
-  } else if (approach === "visual") {
-    p.note(
-      "You can mix in code-first later by exporting your schema from\n" +
-        "/admin/schema-builder. UI and code-defined collections coexist.",
-      "Tip"
-    );
-  }
 
   // --- Step 4 (removed): demo-content prompt ---
   // SeedDemoContentCard prompts the user instead. The --demo-data
@@ -563,6 +649,7 @@ export async function createNextly(
     }
 
     databaseType = db;
+    asked.db = planDatabaseOf(db);
   }
 
   const database: DatabaseConfig = {
@@ -626,15 +713,20 @@ export async function createNextly(
   }
 
   // --- The connection is tested before anything is written ---
+
+  // What the test finds in the database, for the plan's warnings.
+  const findings: PlanFindings = { ...guidedFindings };
   //
   // For a run that asked no connection question: without a terminal, or
-  // with --yes. A placeholder, used when no string was given at all, is not
+  // with --yes; and for every dry run, which reports the connection as
+  // checked. A placeholder, used when no string was given at all, is not
   // tested: the person is told to set DATABASE_URL in .env instead.
   if (
     projectType !== "plugin" &&
     databaseType !== "sqlite" &&
     urlGiven &&
-    (options.interactive === false || defaults)
+    !testedByGuide &&
+    (options.interactive === false || defaults || options.dryRun)
   ) {
     const tested = await testConnection(databaseType, databaseUrl);
     if (!tested.ok) {
@@ -666,6 +758,7 @@ export async function createNextly(
     );
     if (tested.variantWarning) p.log.warn(tested.variantWarning);
     if (tested.existingTables) {
+      findings.existingTables = tested.existingTables;
       p.log.warn(
         formatPlanWarning(existingTablesWarning(tested.existingTables), {
           terminal: Boolean(process.stdout.isTTY),
@@ -686,7 +779,8 @@ export async function createNextly(
   let agentSkillsVersion = "";
   if (projectType !== "plugin" && options.skills !== false) {
     let addSkills = true;
-    if (!defaults) {
+    // Asked only when no flag or preset answered it.
+    if (!defaults && options.skills === undefined) {
       const answer = await p.confirm({
         message:
           "Add Nextly skills for coding agents (Claude Code, Codex, Cursor)?",
@@ -697,6 +791,8 @@ export async function createNextly(
         return;
       }
       addSkills = answer;
+      // The skills serve each of the three coding tools.
+      asked.agents = answer ? CODING_TOOLS : [];
     }
     if (addSkills) {
       try {
@@ -714,6 +810,42 @@ export async function createNextly(
     }
   }
 
+  // --- Every answer is in and checked; nothing is written yet ---
+
+  // A new project's package manager, as the scaffold below reads it from the
+  // folder chosen, once its conflict is answered: emptied, it keeps no
+  // lockfile, so the launcher decides.
+  const newProjectDir =
+    isFreshProject && projectName
+      ? installInCwd
+        ? cwd
+        : path.join(cwd, projectName)
+      : undefined;
+  options.onAnswered?.(asked, findings, {
+    packageManager:
+      newProjectDir === undefined
+        ? undefined
+        : await newProjectPackageManager(newProjectDir, {
+            emptied: clearTargetDir !== undefined,
+          }),
+  });
+  /** A dry run's end: where the project would be, and how to make it. */
+  const finishDryRun = () =>
+    options.onFinished?.({
+      path:
+        isFreshProject && projectName && !installInCwd
+          ? path.join(cwd, projectName)
+          : cwd,
+      next: ["Run the same command without --dry-run to create it."],
+    });
+  // A new project stops here. An existing app goes on through the checks
+  // below that read it and refuse before writing (its router, its Nextly
+  // version, the files the install would write from) and stops after them.
+  if (options.dryRun && isFreshProject) {
+    finishDryRun();
+    return;
+  }
+
   // --- Scaffold project from template ---
 
   // A new project's package manager, settled here before any file is written
@@ -726,33 +858,18 @@ export async function createNextly(
     const targetDir = installInCwd ? cwd : path.join(cwd, projectName);
 
     const s = p.spinner();
-    let templateSource: TemplateSource | undefined;
 
     try {
-      // Resolve template source (download from GitHub or use local path).
-      // Bundled templates (blank, plugin) copy the version shipped inside the
-      // CLI, which matches the packages this release installs. Content
-      // templates (blog) are downloaded at this release's tag, and any
-      // template given an explicit source (--local-template, --branch or
-      // --use-yalc) resolves from it, so local-dev runs pair yalc-linked
-      // packages with the live template rather than the bundled copy.
-      const useBundledTemplate = shouldUseBundledTemplate(projectType, {
-        localTemplatePath: options.localTemplatePath,
-        useYalc,
-        branch: options.branch,
-      });
-      if (!useBundledTemplate) {
-        s.start("Resolving template...");
-        templateSource = await resolveTemplateSource(projectType, {
-          localTemplatePath: options.localTemplatePath,
-          branch: options.branch,
-          source,
-        });
-        s.stop("Template ready");
-        s.start("Scaffolding project...");
-      } else {
-        s.start("Scaffolding project...");
-      }
+      s.start("Scaffolding project...");
+      // Every template comes with the installer: the bundled copy, which
+      // matches the packages this release installs, or the folder
+      // --local-template names (development). Nothing is downloaded, so a
+      // scaffold needs the network only for the package install. Read and
+      // checked here, before the folder is emptied below.
+      const templateSource = await localTemplateSource(
+        projectType,
+        options.localTemplatePath
+      );
 
       // The answer to the directory conflict, carried out now that nothing
       // left can refuse the scaffold: the connection test, the skills question
@@ -774,7 +891,6 @@ export async function createNextly(
         targetDir,
         database,
         useYalc,
-        approach,
         templateSource,
         packageManager: scaffoldPackageManager,
         packageManagerSelected: options.packageManager !== undefined,
@@ -809,7 +925,7 @@ export async function createNextly(
       // Telemetry: scaffolding failed (no message; error_code only).
       telemetry.capture("scaffold_failed", {
         stage: "scaffold",
-        error_code: classifyError(error, "template-download"),
+        error_code: classifyError(error, "other"),
         duration_ms: Date.now() - overallStartedAt,
       });
       p.cancel(
@@ -819,11 +935,6 @@ export async function createNextly(
         )
       );
       process.exit(1);
-    } finally {
-      // Clean up temporary download directory
-      if (templateSource) {
-        await cleanupDownload(templateSource);
-      }
     }
   }
 
@@ -907,6 +1018,12 @@ export async function createNextly(
     } catch (error) {
       stopAtConfig(error, overallStartedAt, databaseUrl, commandArguments);
     }
+  }
+
+  // An existing app's dry run, every read-only check passed.
+  if (options.dryRun) {
+    finishDryRun();
+    return;
   }
 
   // --- Install dependencies ---
@@ -1040,32 +1157,6 @@ export async function createNextly(
     }
   }
 
-  // --- A code-first project's first migration ---
-
-  // After the install, which brings `nextly`, and the `.env`, which names the
-  // database the migration is written for. A project nothing was installed
-  // into has the command named in its next steps instead.
-  const initialMigration = writesInitialMigration({
-    isFreshProject,
-    projectType,
-    approach,
-  });
-  if (initialMigration && !skipInstall) {
-    const s = p.spinner();
-    s.start("Writing the first migration from your config...");
-    const failed = await writeInitialMigration(cwd, projectInfo.packageManager);
-    if (failed === undefined) {
-      s.stop("First migration written");
-    } else {
-      s.stop("The first migration was not written");
-      // The project is whole without it; the build's `nextly migrate` needs
-      // it, so the command is named for the person to run.
-      p.log.warn(
-        `${scrubbed(redactConnection(failed, databaseUrl), commandArguments)}\nRun ${initialMigrationCommand(projectInfo.packageManager)} in the project before its first build.`
-      );
-    }
-  }
-
   // --- Success output ---
 
   const pm = projectInfo.packageManager;
@@ -1105,14 +1196,6 @@ export async function createNextly(
       `  Use it in an app: add ${pc.dim("myPlugin()")} to ${pc.dim("plugins")} in nextly.config.ts.`
     );
   } else {
-    if (initialMigration && skipInstall) {
-      // Run once the dependencies are installed: the build's `nextly migrate`
-      // applies the migration this writes from the config.
-      lines.push(`  ${pc.bold(initialMigrationCommand(pm))}`);
-      lines.push(
-        `  ${pc.dim("→ after installing: writes the first migration your build applies")}`
-      );
-    }
     lines.push(`  ${pc.bold(devCommand)}`);
     lines.push("");
 
@@ -1136,13 +1219,6 @@ export async function createNextly(
       `  ${pc.bold(devCommand)} will create system tables on first run.`
     );
 
-    // Template-specific notes
-    if (projectType === "blog") {
-      lines.push(
-        `  Visit ${pc.cyan("http://localhost:3000")} to see your blog.`
-      );
-    }
-
     lines.push(
       `  Visit ${pc.cyan("http://localhost:3000/admin/setup")} to create your admin account.`
     );
@@ -1156,6 +1232,10 @@ export async function createNextly(
   }
 
   p.note(lines.join("\n"), "Next steps");
+  options.onFinished?.({
+    path: cwd,
+    next: lines.map(line => line.trim()).filter(line => line.length > 0),
+  });
 
   // A password given in the arguments is already in shell history and was
   // visible in the process list; the scaffold cannot undo that, but it can
@@ -1176,7 +1256,7 @@ export async function createNextly(
     total_duration_ms: Date.now() - overallStartedAt,
     template: projectType,
     database: databaseType,
-    approach: approach ?? null,
+    approach: null,
   });
 
   p.outro(`Docs: ${pc.cyan("https://nextlyhq.com/docs")}`);

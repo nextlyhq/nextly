@@ -389,7 +389,11 @@ function LoadedItem(props: LoadedItemProps): JSX.Element {
         chosen,
         defaultLocale
       );
-      return { name: unit?.path, claim: claimFrom(shown, unit) };
+      // Whether every language's values were read, as the page says of it.
+      return {
+        name: unit?.path,
+        claim: claimFrom(shown, unit, live !== undefined),
+      };
     },
     reload,
   });

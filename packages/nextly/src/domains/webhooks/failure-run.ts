@@ -427,15 +427,43 @@ export async function endFailureRun(
 }
 
 /**
+ * An endpoint's failing mark, with `count`, how many of its deliveries in a
+ * row have failed for good so far.
+ */
+export interface StoredFailingMark extends FailingMark {
+  count: number;
+}
+
+/**
  * The failing mark of an endpoint as stored, read at `now`: only for one
  * still turned on, since one that is off is never switched off by the site.
+ * The mark itself is the pure {@link failingMark}; the count is the run's.
  */
 export function storedFailingMark(
   row: { enabled: unknown; failureCount: unknown; failingSince: unknown },
   now: Date
-): FailingMark | null {
+): StoredFailingMark | null {
   if (!(row.enabled === true || row.enabled === 1)) return null;
-  return failingMark(storedRun(row), now);
+  const run = storedRun(row);
+  const mark = failingMark(run, now);
+  return run === null || mark === null ? null : { ...mark, count: run.count };
+}
+
+/**
+ * The failure run that ended in the site's switch-off, as stored while the
+ * endpoint is still off: the switch-off keeps it, and turning the endpoint
+ * back on clears it. `null` once it was turned back on (a run read then
+ * would be a later one), and for an endpoint the site never switched off.
+ */
+export function storedSwitchOffRun(row: {
+  failureCount: unknown;
+  failingSince: unknown;
+  switchedOffAt: unknown;
+  switchedOffUntil: unknown;
+}): FailureRun | null {
+  const off = storedInstant(row.switchedOffAt) !== null;
+  const stillOff = storedInstant(row.switchedOffUntil) === null;
+  return off && stillOff ? storedRun(row) : null;
 }
 
 /** An endpoint marked failing, as a read of every endpoint reports it. */

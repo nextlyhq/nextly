@@ -2828,6 +2828,33 @@ describe.each(getConfiguredTestDialects())(
           removedStage: null,
         });
       });
+
+      it("says whether a part's stage is a review stage: one an approval leaves, whatever its name or primary step", async () => {
+        current = await bootSteps(dialect);
+        await people();
+        // Writing has a step out, but a submit; Legal check is left by Clear; On hold's primary
+        // step is a move, but Fast-track approves out of it; Cleared allows publishing and only a
+        // request for changes leaves it; a stage removed from code reads as Writing.
+        const stages = ["writing", "legal", "hold", "cleared", "archive"];
+        const ids: Record<string, string> = {};
+        for (const stage of stages) {
+          ids[stage] = await entry(app(), PAGES);
+          await seedState(app(), partOf(PAGES, ids[stage], null), stage, {
+            definitionHash: HASH,
+          });
+        }
+        const read: Record<string, unknown> = {};
+        for (const stage of stages) {
+          read[stage] = (await onlyPart(door, ids[stage])).reviewStage;
+        }
+        expect(read).toEqual({
+          writing: false,
+          legal: true,
+          hold: true,
+          cleared: false,
+          archive: false,
+        });
+      });
     });
     describe("trusted code naming a document or a part that does not exist", () => {
       const MISSING = "00000000-0000-4000-8000-000000000000";

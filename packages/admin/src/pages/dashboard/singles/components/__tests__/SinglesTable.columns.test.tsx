@@ -186,7 +186,9 @@ describe("SinglesTable columns", () => {
     expect(screen.queryByText("Unknown")).toBeNull();
     expect(within(section).queryAllByRole("checkbox")).toEqual([]);
     const row = within(section).getAllByText("Form settings")[0].closest("tr")!;
-    await user.click(within(row).getByRole("button", { name: "Row actions" }));
+    await user.click(
+      within(row).getByRole("button", { name: /^Actions for / })
+    );
     const offered = (await screen.findAllByRole("menuitem")).map(
       item => item.textContent
     );
@@ -198,7 +200,9 @@ describe("SinglesTable columns", () => {
     renderTable();
     const table = screen.getByRole("table", { name: "Singles table" });
     const row = within(table).getAllByText("Homepage")[0].closest("tr")!;
-    await user.click(within(row).getByRole("button", { name: "Row actions" }));
+    await user.click(
+      within(row).getByRole("button", { name: /^Actions for / })
+    );
     await user.click(
       await screen.findByRole("menuitem", { name: "View Document" })
     );

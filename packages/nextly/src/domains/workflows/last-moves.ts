@@ -12,7 +12,6 @@
  * (`rowLastMovesOf`) name the same move, in two statements per 500 documents.
  *
  * @module domains/workflows/last-moves
- * @experimental
  */
 import type {
   SupportedDialect,
@@ -33,8 +32,6 @@ import { workflowEventKind } from "./steps";
 /**
  * A part's last move: the kind it was recorded as (`workflow-submit`), who made it and when, the
  * stages it moved from and to, and the comment given with it.
- *
- * @experimental
  */
 export interface LastMove {
   kind: string;
@@ -50,8 +47,6 @@ export interface LastMove {
 /**
  * A listed row's part's last move, as a list draws its stage: the kind it was recorded as, when,
  * and the stage it moved into. A narrower view of {@link LastMove}, read by the same read.
- *
- * @experimental
  */
 export type RowLastMove = Pick<LastMove, "kind" | "at" | "to">;
 
@@ -220,8 +215,6 @@ function dateOf(value: Date | string | number): Date {
 /**
  * The last move of each part of `document` that has one, keyed by part (null for the shared
  * part), read on `tx`.
- *
- * @experimental
  */
 export async function lastMovesOn(
   tx: TransactionContext,
@@ -263,8 +256,6 @@ export async function lastMovesOn(
  * The last move of each part of the documents `entryIds` of the collection `slug`, by document
  * and then by part (null for the shared part), read for a list's page at once on the pool: only
  * the kind, the time and the stage moved into, which is what a list draws a stage's kind from.
- *
- * @experimental
  */
 export function rowLastMovesOf(
   source: MovesSource,

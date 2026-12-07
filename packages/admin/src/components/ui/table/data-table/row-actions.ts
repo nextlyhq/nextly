@@ -16,6 +16,25 @@
 export const ROW_ACTIONS_TRIGGER = { size: "icon", variant: "ghost" } as const;
 
 /**
+ * The words a row's actions button is named by, before the row's own name:
+ * "Actions for Spring launch". Every row draws one, so the row's name is what
+ * tells a screen reader's list of them apart.
+ */
+export const ROW_ACTIONS_NAMED_FOR = "Actions for";
+
+/**
+ * A row's actions button's name, for a page that knows what its row is
+ * called (`rowActionsLabel`): `undefined` when the row has no name to give,
+ * so the button falls back to its row's identifying cell.
+ */
+export function rowActionsName(
+  rowName: string | null | undefined
+): string | undefined {
+  const name = rowName?.trim();
+  return name ? `${ROW_ACTIONS_NAMED_FOR} ${name}` : undefined;
+}
+
+/**
  * The row actions' column, at the row's end: its head and each row's cell.
  * As wide as the trigger (a control's height, as an icon button is) and the
  * cell's padding either side (`px-4`), so a table laid out by its columns'

@@ -1,10 +1,14 @@
 import { MUST_CHANGE_PASSWORD_CHALLENGE } from "../auth/pipeline/must-change-password";
-import type { ActivityKindReading } from "../domains/audit/activity-types";
+import {
+  collectPluginAuditFilters,
+  publishPluginAuditFilters,
+} from "../domains/audit/plugin-audit-filters";
 import {
   collectPluginAuditKinds,
-  pluginAuditKindReadings,
-  publishPluginAuditKindReadings,
+  pluginAuditKindsPublished,
+  publishPluginAuditKinds,
   reportIgnoredAuditLabels,
+  type PublishedPluginAuditKind,
 } from "../domains/audit/plugin-audit-kinds";
 import {
   assertModuleKeysFit,
@@ -135,7 +139,7 @@ export function assertPluginManifests(plugins: PluginDefinition[]): void {
   // The Type and label each kind declares are published once all are
   // checked, so the rows of a kind are read under the Type its plugin gave it,
   // and a kind declared the older way, under "Data and system".
-  const kindReadings = new Map<string, ActivityKindReading>();
+  const published = new Map<string, PublishedPluginAuditKind>();
   for (const plugin of plugins) {
     // Disabled plugins are skipped, as `collectHookPoints` skips them: a
     // plugin that is off contributes no `ctx.audit`, so there is no trail for
@@ -149,14 +153,28 @@ export function assertPluginManifests(plugins: PluginDefinition[]): void {
       declared,
       plugin.name
     );
-    for (const [kind, reading] of pluginAuditKindReadings(declared)) {
-      kindReadings.set(kind, reading);
+    for (const [kind, entry] of pluginAuditKindsPublished(declared)) {
+      published.set(kind, entry);
     }
     // A label with no Type is ignored rather than refused; said once here,
     // where the declaration is read, rather than on every write.
     reportIgnoredAuditLabels(plugin.name, declared);
   }
-  publishPluginAuditKindReadings(kindReadings);
+  publishPluginAuditKinds(published);
+  // The filters plugins add to the Activity log, checked and published for
+  // the same reason: a filter on a column no filter may match is a
+  // configuration error, named at start rather than on the first read.
+  publishPluginAuditFilters(
+    plugins.flatMap(plugin =>
+      plugin.enabled === false || !plugin.contributes?.audit?.filters
+        ? []
+        : collectPluginAuditFilters(
+            pluginAdminSlug(plugin.name),
+            plugin.contributes.audit.filters,
+            plugin.name
+          )
+    )
+  );
   // Before anything reads it. A `clientConfig` that cannot be delivered is a
   // configuration error like an incompatible version, so it belongs with the
   // other fail-fast checks rather than surfacing when the admin first asks for

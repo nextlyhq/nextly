@@ -39,7 +39,9 @@ import { JobRegistry } from "../../domains/jobs/job-registry";
 import { JobsRepository } from "../../domains/jobs/jobs-repository";
 import { databaseRunAs } from "../../domains/jobs/jobs-runner";
 import { createMediaFinalizeDeletesJob } from "../../domains/media/finalize-deletes-job";
+import { createMediaHashBackfillJob } from "../../domains/media/hash-backfill/backfill-job";
 import { registerNoticeKind } from "../../domains/notices/notice-kinds";
+import { PLUGIN_EVENT_ABANDONED_NOTICE } from "../../domains/plugin-events/delivery-abandoned-notice";
 import type { DispatchAdapter } from "../../domains/plugin-events/dispatch";
 import { createDurableEventsDispatchJob } from "../../domains/plugin-events/dispatch-job";
 import { getDurableSubscribers } from "../../domains/plugin-events/subscribers";
@@ -178,6 +180,9 @@ export function registerJobServices(ctx: RegistrationContext): void {
   // The alert a job that failed for good raises, declared with the jobs it is
   // about, so the Inbox can show and settle it.
   registerNoticeKind(JOB_FAILED_NOTICE);
+  // And the one the durable events dispatch job raises when it gives up on
+  // a delivery to a plugin.
+  registerNoticeKind(PLUGIN_EVENT_ABANDONED_NOTICE);
 
   // Collected EAGERLY, here, rather than inside the registry factory below.
   // `registerSingleton` stores a factory and runs it on first `get`, and the
@@ -353,6 +358,17 @@ export function registerJobServices(ctx: RegistrationContext): void {
           "../../domains/media/booted-pending-deletes"
         );
         return bootedPendingDeletes(() => now);
+      })
+    );
+    // Fingerprints for media stored before records carried one: kept queued,
+    // so every jobs run hashes what fits its time and the next carries on,
+    // until every stored file has one. The storage is the media collection's,
+    // asked per run of the storage manager the registration was handed.
+    registry.register(
+      createMediaHashBackfillJob({
+        db: () => adapter,
+        storage: () => ctx.mediaStorage.getAdapterForCollection("media"),
+        logger,
       })
     );
 

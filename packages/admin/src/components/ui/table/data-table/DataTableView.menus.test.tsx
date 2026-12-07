@@ -1,6 +1,6 @@
 /**
  * A row's action menu is built only when it is opened. Before then each row
- * draws its button alone: in place, named "Row actions", announced as
+ * draws its button alone: in place, named for its row, announced as
  * opening a menu, and opening it by a click, Enter, Space or Arrow Down as the
  * menu did when it was built up front. A long list therefore mounts no menu
  * until the person opens one, and then exactly that one, complete.
@@ -58,7 +58,8 @@ const rowActions = (row: Row) => [
 
 /** The desktop table; the cards render beside it in jsdom. */
 const table = () => within(screen.getByRole("table"));
-const triggers = () => table().getAllByRole("button", { name: "Row actions" });
+const triggers = () =>
+  table().getAllByRole("button", { name: /^Actions for / });
 
 describe("a row's action menu, built when it opens", () => {
   beforeEach(() => {
@@ -171,7 +172,9 @@ describe("a row action that can't run on a row", () => {
         ]}
       />
     );
-    await userEvent.click(table().getByRole("button", { name: "Row actions" }));
+    await userEvent.click(
+      table().getByRole("button", { name: /^Actions for / })
+    );
     const item = await screen.findByRole("menuitem", { name: /Delete/ });
     expect(item).toHaveAttribute("data-disabled");
     expect(
@@ -197,7 +200,9 @@ describe("a destructive row action", () => {
         ]}
       />
     );
-    await userEvent.click(table().getByRole("button", { name: "Row actions" }));
+    await userEvent.click(
+      table().getByRole("button", { name: /^Actions for / })
+    );
     const menu = await screen.findByRole("menu");
     const parts = [...menu.children].map(part =>
       part.getAttribute("role") === "separator" ? "|" : (part.textContent ?? "")

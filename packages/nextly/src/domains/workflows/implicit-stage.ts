@@ -18,7 +18,6 @@
  * two moves the document's version, which a step's compare-and-set refuses as stale.
  *
  * @module domains/workflows/implicit-stage
- * @experimental
  */
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
@@ -51,8 +50,6 @@ function implicitStage(
 
 /**
  * Where a part stands, with the stage its review state holds where the workflow no longer has it.
- *
- * @experimental
  */
 export interface PartPlacement {
   /** The stage it is in: see {@link partStage}. */
@@ -67,8 +64,6 @@ export interface PartPlacement {
 /**
  * Where a part stands: its review state's stage, read as the first stage when the workflow no
  * longer has it (and that stage named as removed), and otherwise where its content puts it.
- *
- * @experimental
  */
 export function partPlacement(
   workflow: Workflow,
@@ -88,8 +83,6 @@ export function partPlacement(
  * The stage a part is in: its review state's, read as the first stage when the workflow no longer
  * has it, and otherwise where its content puts it. Null for a part with nothing to review. The
  * stage alone of {@link partPlacement}, so both answer from one rule.
- *
- * @experimental
  */
 export function partStage(
   workflow: Workflow,
@@ -118,8 +111,6 @@ export async function entityOf(
 /**
  * Whether each of `parts` of a document is live, read on the pool before a transaction opens. A
  * document whose collection or Single is gone is live nowhere.
- *
- * @experimental
  */
 export async function livePartsOf(
   adapter: DrizzleAdapter,
@@ -150,8 +141,6 @@ export async function livePartsOf(
  * working draft, and the shared part where a working draft's slot holds it (`draftSlotParts`): the
  * shared draft kept apart, or, where drafts are not kept by part, any language's draft, which
  * holds the whole document.
- *
- * @experimental
  */
 export async function pendingPartsOn(
   tx: TransactionContext,
@@ -172,8 +161,6 @@ export async function pendingPartsOn(
  * a language whose own draft is pending, and the shared part where a draft's slot holds it
  * (`draftSlotParts`). The one reading of a pending set, so the publish gate and a release's
  * check of the same drafts never disagree about the shared part.
- *
- * @experimental
  */
 export function pendingPartsOf(
   slots: ReadonlySet<string | null>
