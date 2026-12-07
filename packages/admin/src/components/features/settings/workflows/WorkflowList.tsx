@@ -8,9 +8,7 @@
  * recorded in each. A card opens the workflow's own page. Above them, each Schema Builder
  * collection or Single whose workflow could not be used at this start.
  *
- * Collections and Singles are named as the Content menu names them, from its one cached read,
- * which the admin's sidebar holds on every page, so naming them costs no request of its own; one
- * the menu doesn't list (internal, or not yet read) is named by its address.
+ * Collections and Singles are named as the Content menu names them (`useEntityNames`).
  */
 
 import { Badge } from "@nextlyhq/ui";
@@ -20,14 +18,15 @@ import type React from "react";
 import { WorkflowFallbackNotice } from "@admin/components/features/schema-builder/builder-settings-modal/WorkflowFallbackNotice";
 import { Link } from "@admin/components/ui/link";
 import { ROUTES, buildRoute } from "@admin/constants/routes";
-import {
-  useContentMenuCollections,
-  useContentMenuSingles,
-} from "@admin/hooks/queries/useContentMenu";
 import { useWorkflowFallbacks } from "@admin/hooks/queries/useWorkflows";
 import { cn } from "@admin/lib/utils";
 import type { WorkflowSummary } from "@admin/types/workflows";
 
+import {
+  type EntityNamer,
+  useEntityNames,
+  workflowUsers,
+} from "./entity-names";
 import { StagePill } from "./StagePill";
 
 export interface WorkflowListProps {
@@ -50,43 +49,6 @@ export function WorkflowSourceBadge({
       {builtIn ? "Built in" : "Defined in code"}
     </Badge>
   );
-}
-
-/** How a collection or Single is named here, by its kind and address. */
-type EntityNamer = (kind: "collection" | "single", slug: string) => string;
-
-/**
- * Names each collection and Single as the Content menu does: a collection by its plural label,
- * else its label; a Single by its label; else, where the menu doesn't list it, its address.
- */
-function useEntityNames(): EntityNamer {
-  const collections = useContentMenuCollections().data;
-  const singles = useContentMenuSingles().data;
-  return (kind, slug) => {
-    if (kind === "collection") {
-      const found = collections?.find(each => each.name === slug);
-      return found?.labels?.plural || found?.label || slug;
-    }
-    return singles?.find(each => each.slug === slug)?.label || slug;
-  };
-}
-
-/** Each collection and Single using a workflow, with where its choice of it is made. */
-function workflowUsers(
-  workflow: WorkflowSummary
-): { slug: string; kind: "collection" | "single"; inBuilder: boolean }[] {
-  return [
-    ...workflow.collections.map(slug => ({
-      slug,
-      kind: "collection" as const,
-      inBuilder: workflow.setInBuilder.collections.includes(slug),
-    })),
-    ...workflow.singles.map(slug => ({
-      slug,
-      kind: "single" as const,
-      inBuilder: workflow.setInBuilder.singles.includes(slug),
-    })),
-  ];
 }
 
 /** Who uses it, each marked by where it is chosen, or that nothing does yet. */

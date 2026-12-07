@@ -16,8 +16,9 @@ import { useState } from "react";
 import { apiErrorMessage } from "@admin/lib/api/parseApiError";
 import type { WorkflowSummary } from "@admin/types/workflows";
 
+import { useEntityNames, workflowUsers } from "./entity-names";
 import type { WorkflowSettingsAccess } from "./workflow-permissions";
-import { attachmentsPhrase } from "./workflow-settings-model";
+import { listPhrase } from "./workflow-settings-model";
 import { WorkflowSourceBadge } from "./WorkflowList";
 
 /** A titled card of the page, named by its heading. */
@@ -75,13 +76,18 @@ function CopyPathButton({ path }: { path: string }): React.JSX.Element {
 
 /**
  * Under the page's title: built in or defined in code, where it is registered (the built-in one
- * is registered by no file), and who uses it, or that nothing does yet.
+ * is registered by no file), and who uses it, each named as the Workflows list names it
+ * (`useEntityNames`), or that nothing does yet.
  */
 export function WorkflowHeaderDescription({
   workflow,
 }: {
   workflow: WorkflowSummary;
 }): React.JSX.Element {
+  const nameOf = useEntityNames();
+  const users = workflowUsers(workflow).map(user =>
+    nameOf(user.kind, user.slug)
+  );
   return (
     <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
       <WorkflowSourceBadge builtIn={workflow.builtIn} />
@@ -95,9 +101,7 @@ export function WorkflowHeaderDescription({
         </span>
       )}
       <span>
-        {workflow.collections.length + workflow.singles.length === 0
-          ? "Not used yet"
-          : `Used by ${attachmentsPhrase(workflow)}`}
+        {users.length === 0 ? "Not used yet" : `Used by ${listPhrase(users)}`}
       </span>
     </span>
   );
