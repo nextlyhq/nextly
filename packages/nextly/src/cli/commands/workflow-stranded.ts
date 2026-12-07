@@ -47,6 +47,7 @@ import {
   type StrandedReviewState,
 } from "../../domains/workflows/stranded-stages";
 import { NextlyError } from "../../errors/nextly-error";
+import type { RuleContextConfig } from "../../init/code-rule-context";
 import type { FieldDefinition } from "../../schemas/dynamic-collections";
 import type { CommandContext } from "../context";
 import { reportDryRun, type DryRunPlan } from "../dry-run";
@@ -58,11 +59,9 @@ import {
   moverNotLocalOwner,
 } from "../errors/areas/local-owner";
 import {
-  entityRulesOf,
   permittedEntities,
   unmetNeeds,
   type EntityRef,
-  type EntityRules,
 } from "../local-owner/permitted";
 import type { ActingPerson, ResolvedPerson } from "../local-owner/person";
 import { runActingPerson } from "../local-owner/setup-only";
@@ -76,14 +75,15 @@ import { installRegistryResolver } from "../utils/registry-resolver";
 import { commandRun } from "./command-run";
 
 /**
- * What both commands run on: the database, the configuration's workflows, and the access rules it
- * declares, which the person the command acts as is judged by.
+ * What both commands run on: the database, the configuration's workflows, and the configuration,
+ * whose access rules, closed collections and languages the person the command acts as is judged
+ * by.
  */
 interface StrandedRun extends StrandedOptions {
   adapter: DrizzleAdapter;
   /** A list, not a one-pass iterator: the person's check reads it, then the list or the move. */
   workflows: readonly RegisteredWorkflow[];
-  rules: EntityRules;
+  config: RuleContextConfig;
 }
 
 /** The scope both commands take: one collection's documents, or one Single's. */
@@ -182,7 +182,7 @@ async function withStrandedRun<T>(
 export function strandedRunOn(
   adapter: DrizzleAdapter,
   workflows: Iterable<RegisteredWorkflow>,
-  config: Parameters<typeof entityRulesOf>[0],
+  config: RuleContextConfig,
   options: StrandedOptions
 ): StrandedRun {
   return {
@@ -190,7 +190,7 @@ export function strandedRunOn(
     // Kept as a list: the registry hands a one-pass iterator, which the person's check would
     // otherwise use up before the list or the move reads it.
     workflows: [...workflows],
-    rules: entityRulesOf(config),
+    config,
     ...scopeOf(options),
   };
 }
@@ -303,7 +303,7 @@ export async function strandedSeenBy(
     person,
     "read",
     stranded.map(state => ({ kind: state.scopeKind, slug: state.scopeSlug })),
-    run.rules
+    run.config
   );
   return stranded.filter(state => readable.has(state.scopeSlug));
 }
@@ -403,7 +403,7 @@ export async function refuseMoveUnlessPermitted(
       action: "update" as const,
       entity,
     })),
-    run.rules
+    run.config
   );
   if (missing.length > 0) {
     throw actingPersonNotPermitted(
@@ -431,7 +431,7 @@ function dryRunChange(moved: MovedStranded, to: string) {
  * @experimental
  */
 export async function strandedMoveDryRun(
-  run: Omit<StrandedRun, "rules"> & MoveOptions & { as: string }
+  run: Omit<StrandedRun, "config"> & MoveOptions & { as: string }
 ): Promise<DryRunPlan> {
   try {
     const moved = await planMoveStrandedReviewStates(run.adapter, {

@@ -21,6 +21,17 @@ vi.mock("../../../auth/access/gate-adapters", () => ({
   },
 }));
 
+// A command's process has no services for a rule's context; none of these entities declares a
+// rule, so the work runs as it is.
+vi.mock("../../../init/code-rule-context", () => ({
+  codeDefinedAccessTargets: () => [],
+  withRuleContextOf: (
+    _adapter: unknown,
+    _config: unknown,
+    work: () => unknown
+  ) => work(),
+}));
+
 const { permittedEntities } = await import("../permitted");
 
 const adapter = {
@@ -28,7 +39,7 @@ const adapter = {
   getCapabilities: () => ({ dialect: "sqlite" }),
 } as unknown as DrizzleAdapter;
 
-const rules = { getRegisteredTarget: () => undefined };
+const config = { collections: [] };
 
 beforeEach(() => {
   asked.slugs = [];
@@ -53,7 +64,7 @@ describe("permittedEntities", () => {
       { userId: "ed" },
       "read",
       parts,
-      rules
+      config
     );
     expect([...permitted]).toEqual(["posts"]);
     expect(asked.slugs.sort()).toEqual(["home", "pages", "posts"]);

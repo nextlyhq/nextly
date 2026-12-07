@@ -45,7 +45,6 @@ import {
 } from "../commands/workflow-stranded";
 import { resolveActingPerson } from "../local-owner/acting-person";
 import { ownerKey, writeOwnerChoice } from "../local-owner/choice-store";
-import { entityRulesOf } from "../local-owner/permitted";
 import type { ResolvedPerson } from "../local-owner/person";
 
 import {
@@ -170,7 +169,7 @@ async function install(n: TestNextly, canUpdate: boolean) {
 const runOf = (n: TestNextly, scope: { collection?: string } = {}) => ({
   adapter: adapterOf(n),
   workflows: registeredWorkflows(),
-  rules: entityRulesOf({ collections: COLLECTIONS }),
+  config: { collections: COLLECTIONS },
   ...scope,
 });
 

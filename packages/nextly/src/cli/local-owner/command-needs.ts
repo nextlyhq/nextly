@@ -25,6 +25,8 @@ export type CommandNeed =
       kind: "entity";
       action: "read" | "update";
       entity: { kind: "collection" | "single"; slug: string };
+      /** The one language the command writes, where it names one; every language otherwise. */
+      languages?: string;
     };
 
 /** The options a command's needs may depend on, as Commander parsed them. */
@@ -46,11 +48,12 @@ const STRUCTURE = system("update", "settings");
 
 /**
  * `i18n:restore`'s need: an update of the entity it chose to restore into, which it declares
- * before connecting, Builder-made entities included. A field group's archive restores into every
+ * before connecting, Builder-made entities included, in the language `--locale` names or every
+ * language. A field group's archive restores into every
  * entity using it, a change to the site's structure, so it needs `update-settings`. A restore
  * that named no entity is held to that too, never let through on a guess from the slug.
  */
-function restoreNeeds(_options: CommandOptions, run: RunFacts): CommandNeed[] {
+function restoreNeeds(options: CommandOptions, run: RunFacts): CommandNeed[] {
   const target = run.target;
   if (target === undefined || target.kind === "fieldGroup") return [STRUCTURE];
   return [
@@ -58,6 +61,10 @@ function restoreNeeds(_options: CommandOptions, run: RunFacts): CommandNeed[] {
       kind: "entity",
       action: "update",
       entity: { kind: target.kind, slug: target.slug },
+      // `--locale` restores that language alone; otherwise every archived language.
+      ...(typeof options.locale === "string" && options.locale !== ""
+        ? { languages: options.locale }
+        : {}),
     },
   ];
 }

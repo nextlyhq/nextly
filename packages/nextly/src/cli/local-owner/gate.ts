@@ -25,7 +25,7 @@ import { getCachedConfig } from "../utils/config-loader";
 import { resolveActingPerson } from "./acting-person";
 import { databaseIn, localOwnersFolder } from "./choice-store";
 import { COMMAND_NEEDS } from "./command-needs";
-import { entityRulesOf, unmetNeeds } from "./permitted";
+import { unmetNeeds } from "./permitted";
 import {
   runActingPerson,
   runNeedingPerson,
@@ -68,12 +68,7 @@ async function refusalFor(
   const needs = (COMMAND_NEEDS[run.command] ?? (() => []))(run.options, {
     target: run.target,
   });
-  const unmet = await unmetNeeds(
-    adapter,
-    person,
-    needs,
-    entityRulesOf(config ?? {})
-  );
+  const unmet = await unmetNeeds(adapter, person, needs, config ?? {});
   if (unmet.length > 0) {
     return actingPersonNotPermitted(person.name, run.command, unmet);
   }

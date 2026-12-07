@@ -1,0 +1,142 @@
+/**
+ * The command line asks the access gate with what a start of the site's configuration would tell
+ * it, on every configured dialect:
+ * - the collections the configuration closes to super-admin are closed to the person acted as,
+ *   a super-admin included, even in a process where nothing declared them;
+ * - a code rule that limits someone to some languages is told the languages the command writes,
+ *   so a restore into French is refused to an editor whose rule allows English alone.
+ *
+ * Asked through `unmetNeeds` and `permittedEntities`, as the gate and the workflow commands ask.
+ */
+import { afterEach, describe, expect, it } from "vitest";
+
+import {
+  closedInTransaction,
+  declareClosedToSuperAdmin,
+  useStoredClosedMarks,
+} from "../../auth/access/closed-to-super-admin";
+import { defineCollection, text } from "../../config";
+import {
+  giveRole,
+  role,
+} from "../../domains/workflows/__tests__/helpers/step-harness";
+import {
+  createTestNextly,
+  getConfiguredTestDialects,
+  type TestDialect,
+  type TestNextly,
+} from "../../plugins/test-nextly";
+import {
+  permittedEntities,
+  unmetNeeds,
+  withAccessContext,
+} from "../local-owner/permitted";
+
+import {
+  account,
+  adapterOf,
+  makeSuperAdmin,
+  minute,
+} from "./helpers/local-people";
+
+const TABLE_PREFIX = "loac_";
+
+const COLLECTIONS = [
+  defineCollection({
+    slug: "posts",
+    dbName: `${TABLE_PREFIX}posts`,
+    localized: true,
+    // An editor may update English alone.
+    access: {
+      update: ({ locales }) => locales.every(code => code === "en"),
+    },
+    fields: [text({ name: "title", localized: true })],
+  }),
+  defineCollection({
+    slug: "vault",
+    dbName: `${TABLE_PREFIX}vault`,
+    closedToSuperAdmin: true,
+    fields: [text({ name: "title" })],
+  }),
+];
+
+/** The configuration a command loaded; the site's languages are read from the booted site. */
+const CONFIG = { collections: COLLECTIONS };
+
+let t: TestNextly | undefined;
+
+afterEach(async () => {
+  await t?.destroy();
+  t = undefined;
+});
+
+async function boot(dialect: TestDialect): Promise<TestNextly> {
+  t = await createTestNextly({
+    dialect,
+    collections: COLLECTIONS,
+    localization: { locales: ["en", "fr"], defaultLocale: "en" },
+  });
+  return t;
+}
+
+describe.each(getConfiguredTestDialects())(
+  "the access context the command line asks in (%s)",
+  dialect => {
+    it("closes what the configuration closes to super-admin, in a process that declared nothing", async () => {
+      const n = await boot(dialect);
+      await account(n, "ada", "Ada", minute(1));
+      await makeSuperAdmin(n, "ada");
+      // A command's process: nothing declared, nothing stored to read.
+      declareClosedToSuperAdmin([]);
+      useStoredClosedMarks(() => Promise.resolve([]));
+
+      expect(
+        await withAccessContext(adapterOf(n), CONFIG, () =>
+          closedInTransaction("vault", adapterOf(n).getDrizzle())
+        )
+      ).toBe(true);
+      const readable = await permittedEntities(
+        adapterOf(n),
+        { userId: "ada" },
+        "read",
+        [
+          { kind: "collection", slug: "vault" },
+          { kind: "collection", slug: "posts" },
+        ],
+        CONFIG
+      );
+      expect([...readable]).toEqual(["posts"]);
+    });
+
+    it("tells a language rule the languages the command writes", async () => {
+      const n = await boot(dialect);
+      await account(n, "ada", "Ada", minute(1));
+      await makeSuperAdmin(n, "ada");
+      await account(n, "ed", "Ed", minute(2));
+      await giveRole(
+        n,
+        "ed",
+        await role(n, "posts-editor", [["update", "posts"]])
+      );
+      const restoreInto = (languages?: string) =>
+        unmetNeeds(
+          adapterOf(n),
+          { userId: "ed" },
+          [
+            {
+              kind: "entity",
+              action: "update",
+              entity: { kind: "collection", slug: "posts" },
+              ...(languages === undefined ? {} : { languages }),
+            },
+          ],
+          CONFIG
+        );
+
+      expect(await restoreInto("en")).toEqual([]);
+      expect(await restoreInto("fr")).toEqual(["update-posts"]);
+      // Every language, where the command does not name one.
+      expect(await restoreInto()).toEqual(["update-posts"]);
+    });
+  }
+);
