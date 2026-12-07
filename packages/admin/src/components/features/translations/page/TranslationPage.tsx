@@ -74,6 +74,7 @@ import {
   TranslationHistoryProvider,
 } from "../history/TranslationHistory";
 import { useTranslationHistory } from "../history/useTranslationHistory";
+import { FieldSourceReview } from "../review/FieldSourceReview";
 import { useTranslationReview } from "../workflow/useTranslationReview";
 
 import { languagesGoingLiveToo, languageStanding } from "./language-standing";
@@ -738,6 +739,7 @@ function useTranslationView(props: TranslationFormProps) {
     sources,
     levels,
     languageOf,
+    originOf: (name: string) => recorded?.[name]?.origin,
     labelOf: (code: string) => languageOf(code).label,
     isOutOfDate,
     behind: set.written.filter(({ name }) => isOutOfDate(name)).length,
@@ -900,6 +902,25 @@ function RowAt({
         suggested === undefined ? undefined : { value: suggested.value }
       }
       suggestionChoices={suggestionChoices}
+      // Offered for a field of the document's own alone: what changed is kept
+      // of a top-level field, so a text inside a container (drawn with the
+      // gate it inherits) keeps its mark and has no review.
+      review={
+        inside.inherited === undefined
+          ? row => (
+              <FieldSourceReview
+                document={props.document}
+                field={translated}
+                target={props.target}
+                languageOf={languageOf}
+                origin={view.originOf(path)}
+                isSaving={view.editing.isSaving}
+                reload={props.reload}
+                {...row}
+              />
+            )
+          : undefined
+      }
       {...inside}
     />
   );
