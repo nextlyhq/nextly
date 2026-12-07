@@ -1,0 +1,226 @@
+/**
+ * The CSV export's cells and records: every cell that a spreadsheet could
+ * read as a formula is guarded, every cell is quoted, and a row's record has
+ * exactly the header's columns, the owners' two only in an owner's file.
+ *
+ * @module domains/audit/__tests__/activity-export-csv.test
+ */
+import { describe, expect, it } from "vitest";
+
+import { csvCell, csvHeader, csvRecord } from "../activity-export-csv";
+import { ACTIVITY_EXPORT_COLUMNS } from "../activity-export-format";
+import type { ActivityLogItem } from "../activity-log-read";
+
+/**
+ * The cells of one CSV record, read back as a spreadsheet would: quoted
+ * cells, doubled quotes, separated by commas, ended by CRLF.
+ */
+function cellsOf(recordText: string): string[] {
+  expect(recordText.endsWith("\r\n")).toBe(true);
+  const body = recordText.slice(0, -2);
+  const cells: string[] = [];
+  let i = 0;
+  while (i < body.length) {
+    expect(body[i]).toBe('"');
+    let cell = "";
+    i += 1;
+    for (;;) {
+      if (body[i] === '"' && body[i + 1] === '"') {
+        cell += '"';
+        i += 2;
+      } else if (body[i] === '"') {
+        i += 1;
+        break;
+      } else {
+        cell += body[i];
+        i += 1;
+      }
+    }
+    cells.push(cell);
+    if (i < body.length) {
+      expect(body[i]).toBe(",");
+      i += 1;
+    }
+  }
+  return cells;
+}
+
+describe("csvCell", () => {
+  it.each([
+    ["=", "=1+2"],
+    ["+", "+1"],
+    ["-", "-1"],
+    ["@", "@SUM(A1)"],
+    ["full-width =", "\uFF1D1+2"],
+    ["full-width +", "\uFF0B1"],
+    ["full-width -", "\uFF0D1"],
+    ["full-width @", "\uFF20SUM(A1)"],
+    ["tab", "\t=1"],
+    ["carriage return", "\r=1"],
+    ["line feed", "\n=1"],
+  ])("guards a cell starting with %s", (_name, value) => {
+    expect(csvCell(value)).toBe(`"'${value.replaceAll('"', '""')}"`);
+  });
+
+  it("guards OWASP's example and doubles its quotes", () => {
+    expect(csvCell('=1+2";=1+2')).toBe(`"'=1+2"";=1+2"`);
+  });
+
+  it("guards a joined value as a whole, by its first character only", () => {
+    expect(csvCell("=HYPERLINK(1); title")).toBe(`"'=HYPERLINK(1); title"`);
+    // A trigger later in the value starts no formula: the cell is quoted, so
+    // nothing in it can begin a new cell.
+    expect(csvCell("Total =1+2")).toBe(`"Total =1+2"`);
+  });
+
+  it("quotes every cell, a plain one included, and keeps separators inside it", () => {
+    expect(csvCell("Ada Lovelace")).toBe(`"Ada Lovelace"`);
+    expect(csvCell("Ada")).toBe(`"Ada"`);
+    expect(csvCell('a, b; "c"\nd')).toBe(`"a, b; ""c""\nd"`);
+    expect(cellsOf(`${csvCell('a, b; "c"\nd')},${csvCell("e")}\r\n`)).toEqual([
+      'a, b; "c"\nd',
+      "e",
+    ]);
+  });
+
+  it("writes nothing as an empty cell", () => {
+    expect(csvCell(null)).toBe(`""`);
+    expect(csvCell(undefined)).toBe(`""`);
+    expect(csvCell("")).toBe(`""`);
+  });
+});
+
+/** A sign-in by an agent's person, with every column filled. */
+const ITEM: ActivityLogItem = {
+  id: "security:5b3c",
+  record: "security",
+  at: "2026-12-07T11:20:51+05:00",
+  type: { id: "security", label: "Sign-ins and security" },
+  kind: { id: "login-succeeded", label: "Signed in" },
+  what: { action: "login-succeeded" },
+  actor: {
+    kind: "agent",
+    source: "agents",
+    words: "Claude Code, for Sara Malik, approved on phone",
+    agent: {
+      name: "=cmd|' /C calc'!A0",
+      door: "command",
+      session: "0b1c2d3e",
+      approvedVia: "phone",
+      decision: "approved",
+    },
+  },
+  target: { kind: "user", id: "u-1", label: "Sara Malik", exists: true },
+  changedFields: ["title", "status"],
+  facts: { strategy: "password" },
+  locale: "fr",
+  ipAddress: "203.0.113.7",
+  userAgent: "Mozilla/5.0",
+};
+
+describe("csvHeader and csvRecord", () => {
+  it("gives an owner every column, and anyone else none of the owners' two", () => {
+    expect(cellsOf(csvHeader(true))).toEqual([...ACTIVITY_EXPORT_COLUMNS]);
+    const others = cellsOf(csvHeader(false));
+    expect(others).not.toContain("IP address");
+    expect(others).not.toContain("Browser");
+    expect(others).toEqual(
+      ACTIVITY_EXPORT_COLUMNS.filter(c => c !== "IP address" && c !== "Browser")
+    );
+  });
+
+  it("writes a row's cells in the header's order, guarded", () => {
+    const header = cellsOf(csvHeader(true));
+    const cells = cellsOf(csvRecord(ITEM, true));
+    expect(cells).toHaveLength(header.length);
+    const byColumn = Object.fromEntries(header.map((h, i) => [h, cells[i]]));
+    expect(byColumn).toEqual({
+      When: "2026-12-07T11:20:51+05:00",
+      Type: "Sign-ins and security",
+      What: "Signed in",
+      Action: "Signed in",
+      Who: "Claude Code, for Sara Malik, approved on phone",
+      "Actor kind": "Agent",
+      Source: "Agents",
+      // An agent's name is the agent's to choose: guarded.
+      Agent: "'=cmd|' /C calc'!A0",
+      Door: "Command line",
+      Session: "0b1c2d3e",
+      Approval: "approved on phone",
+      Deployment: "",
+      Target: "Sara Malik",
+      "Target kind": "user",
+      "Target id": "u-1",
+      "Changed fields": "title; status",
+      Details: '{"strategy":"password"}',
+      Language: "fr",
+      Reference: "security:5b3c",
+      "IP address": "203.0.113.7",
+      Browser: "Mozilla/5.0",
+    });
+  });
+
+  it("leaves both owners' cells out of anyone else's record", () => {
+    const cells = cellsOf(csvRecord(ITEM, false));
+    expect(cells).toHaveLength(cellsOf(csvHeader(false)).length);
+    expect(cells).not.toContain("203.0.113.7");
+    expect(cells).not.toContain("Mozilla/5.0");
+  });
+
+  it("names an activity row's event, action word or settings change as its Action", () => {
+    const activity = (
+      what: ActivityLogItem["what"],
+      target: ActivityLogItem["target"]
+    ): string => {
+      const header = cellsOf(csvHeader(false));
+      const cells = cellsOf(
+        csvRecord(
+          {
+            ...ITEM,
+            id: "activity:1",
+            record: "activity",
+            what,
+            target,
+            ipAddress: undefined,
+            userAgent: undefined,
+          },
+          false
+        )
+      );
+      return cells[header.indexOf("Action")];
+    };
+    const entry = { kind: "entry" as const, slug: "posts", id: "p1" };
+    expect(activity({ action: "update", event: "published" }, entry)).toBe(
+      "Published"
+    );
+    expect(activity({ action: "read" }, entry)).toBe("Read");
+    expect(activity({ action: "run" }, entry)).toBe("Ran");
+    expect(
+      activity({ action: "update" }, { kind: "settings", slug: "email" })
+    ).toBe("Settings changed");
+  });
+
+  it("names a deployment by host and short commit, and a deleted target as one", () => {
+    const header = cellsOf(csvHeader(false));
+    const cells = cellsOf(
+      csvRecord(
+        {
+          ...ITEM,
+          actor: {
+            kind: "deployment",
+            source: "system",
+            words: "Deployment (Vercel build, commit 3f2a1c9)",
+            deployment: { host: "Vercel build", commit: "3f2a1c9aa0" },
+          },
+          target: { kind: "user", id: "u-2", label: null, exists: false },
+        },
+        false
+      )
+    );
+    expect(cells[header.indexOf("Deployment")]).toBe(
+      "Vercel build, commit 3f2a1c9"
+    );
+    expect(cells[header.indexOf("Target")]).toBe("Deleted user");
+    expect(cells[header.indexOf("Agent")]).toBe("");
+  });
+});

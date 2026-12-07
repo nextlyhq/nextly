@@ -1,0 +1,170 @@
+/**
+ * The Activity log's CSV export: a row of the log as one CSV record, every
+ * cell quoted and guarded against being read as a formula.
+ *
+ * A spreadsheet that opens a CSV runs a cell starting `=`, `+`, `-` or `@` as
+ * a formula, and some also do for a leading tab, carriage return or line
+ * feed, and for the full-width forms of the four. A row's values come from
+ * people, agents, plugins and the site's own names (an entry titled
+ * `=HYPERLINK(…)`), so every cell is guarded, following OWASP's advice
+ * (https://owasp.org/www-community/attacks/CSV_Injection): a cell starting
+ * with one of those characters gets a leading apostrophe, and then every
+ * cell is quoted with its own quotes doubled, so a separator or a line break
+ * inside a value never starts a new cell or record.
+ *
+ * The guard changes the value: the apostrophe stays in the data. A tool that
+ * needs the exact text reads the JSON export.
+ *
+ * @module domains/audit/activity-export-csv
+ * @experimental
+ */
+import {
+  activityExportColumns,
+  type ActivityExportColumn,
+} from "./activity-export-format";
+import type { ActivityLogItem } from "./activity-log-read";
+import { ACTIVITY_ACTION_LABELS } from "./activity-log-read";
+import {
+  ACTIVITY_SOURCE_LABELS,
+  ACTOR_KIND_LABELS,
+  approvalWording,
+} from "./actor-kinds";
+import { ATTRIBUTION_DOOR_LABELS } from "./attribution";
+
+/**
+ * The first characters that make a spreadsheet read a cell as a formula:
+ * the four operators, their full-width forms, and a leading tab, carriage
+ * return or line feed.
+ */
+const FORMULA_TRIGGERS: ReadonlySet<string> = new Set([
+  "=",
+  "+",
+  "-",
+  "@",
+  "\uFF1D", // ＝
+  "\uFF0B", // ＋
+  "\uFF0D", // －
+  "\uFF20", // ＠
+  "\t",
+  "\r",
+  "\n",
+]);
+
+/**
+ * One CSV cell: guarded with a leading apostrophe where its first character
+ * could start a formula, then quoted, with its own quotes doubled. `null`
+ * and `undefined` are an empty cell.
+ */
+export function csvCell(value: string | null | undefined): string {
+  const raw = value ?? "";
+  const guarded =
+    raw.length > 0 && FORMULA_TRIGGERS.has(raw[0]) ? `'${raw}` : raw;
+  return `"${guarded.replaceAll('"', '""')}"`;
+}
+
+/** The end of every CSV record (RFC 4180). */
+const RECORD_END = "\r\n";
+
+/** Cells as one CSV record, with its line end. */
+function record(cells: readonly (string | null | undefined)[]): string {
+  return `${cells.map(csvCell).join(",")}${RECORD_END}`;
+}
+
+/** The CSV's header record, for an export by an owner or by anyone else. */
+export function csvHeader(owner: boolean): string {
+  return record(activityExportColumns(owner));
+}
+
+/** A word from `words` for a stored value, or the value itself. */
+function wordOr(
+  words: Readonly<Record<string, string>>,
+  value: string | null | undefined
+): string | null {
+  if (value === null || value === undefined) return null;
+  return Object.hasOwn(words, value) ? words[value] : value;
+}
+
+/**
+ * What a row did, as its Action: a security row's kind, an activity row's
+ * event (Saved, Published), or its action word (Read, Ran, Settings
+ * changed).
+ */
+function actionOf(item: ActivityLogItem): string {
+  if (item.record === "security") return item.kind.label;
+  const { action, event } = item.what;
+  if (event !== undefined) return wordOr(ACTIVITY_ACTION_LABELS, event) ?? "";
+  if (action === "read" || action === "run") {
+    return ACTIVITY_ACTION_LABELS[action];
+  }
+  if (item.target?.kind === "settings") return ACTIVITY_ACTION_LABELS.settings;
+  return action;
+}
+
+/** The deployment that acted: its host, with the commit's first seven. */
+function deploymentOf(item: ActivityLogItem): string | null {
+  const deployment = item.actor.deployment;
+  if (!deployment?.host) return null;
+  return deployment.commit
+    ? `${deployment.host}, commit ${deployment.commit.slice(0, 7)}`
+    : deployment.host;
+}
+
+/**
+ * What a row is about, in words: its label, or its slug or id where it has
+ * none; a deleted entry, person or key said as one; a collection closed to
+ * owners said as one.
+ */
+function targetOf(item: ActivityLogItem): string | null {
+  const target = item.target;
+  if (target === null) return null;
+  if (item.closedToOwners) return `Closed to owners (${target.slug ?? ""})`;
+  if (target.exists === false) {
+    if (target.kind === "user") return target.label ?? "Deleted user";
+    if (target.kind === "key") return target.label ?? "Deleted API key";
+    return `Deleted entry in ${target.slug ?? ""}`;
+  }
+  return target.label ?? target.slug ?? target.id ?? null;
+}
+
+/** A row's cells, by column. */
+function cellsOf(
+  item: ActivityLogItem
+): Record<ActivityExportColumn, string | null> {
+  const agent = item.actor.agent;
+  return {
+    When: item.at,
+    Type: item.type.label,
+    What: item.kind.label,
+    Action: actionOf(item),
+    Who: item.actor.words,
+    "Actor kind": ACTOR_KIND_LABELS[item.actor.kind],
+    Source: ACTIVITY_SOURCE_LABELS[item.actor.source],
+    Agent: agent?.name ?? null,
+    Door: wordOr(ATTRIBUTION_DOOR_LABELS, agent?.door),
+    Session: agent?.session ?? null,
+    Approval: agent ? approvalWording(agent.approvedVia, agent.decision) : null,
+    Deployment: deploymentOf(item),
+    Target: targetOf(item),
+    "Target kind": item.target?.kind ?? null,
+    "Target id": item.target?.id ?? null,
+    "Changed fields": item.changedFields?.join("; ") ?? null,
+    // The declared facts, whole and lossless; a spreadsheet reads them as
+    // text, and a header that changed with each kind's facts would not line
+    // up from one export to the next.
+    Details: item.facts === undefined ? null : JSON.stringify(item.facts),
+    Language: item.locale ?? null,
+    Reference: item.id,
+    "IP address": item.ipAddress ?? null,
+    Browser: item.userAgent ?? null,
+  };
+}
+
+/**
+ * One row of the log as a CSV record, its cells in the header's order: an
+ * owner's export with the IP address and browser, anyone else's without
+ * either column.
+ */
+export function csvRecord(item: ActivityLogItem, owner: boolean): string {
+  const cells = cellsOf(item);
+  return record(activityExportColumns(owner).map(column => cells[column]));
+}

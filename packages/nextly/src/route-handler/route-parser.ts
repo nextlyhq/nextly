@@ -3162,11 +3162,12 @@ function parseReservedWebhookPath(
 /**
  * GET /api/activity-log → one page of the Activity log.
  * GET /api/activity-log/filters → the filters its reader may use.
+ * GET /api/activity-log/export → the filtered log as a CSV or JSON file.
  * GET /api/activity-log/:record/:id → one row, `record` being `activity` or
  * `security`.
  *
- * `filters` is matched before a row's address, which takes two segments, so
- * the two never meet. Any other shape, or any other method, is no route here.
+ * `filters` and `export` take one segment and a row's address two, so they
+ * never meet. Any other shape, or any other method, is no route here.
  */
 function parseActivityLogRoutes(
   resource: string | undefined,
@@ -3190,6 +3191,14 @@ function parseActivityLogRoutes(
       service: "activityLogRead",
       operation: "single",
       method: "getActivityLogFilters",
+      routeParams,
+    };
+  }
+  if (id === "export" && subresource === undefined) {
+    return {
+      service: "activityLogRead",
+      operation: "single",
+      method: "exportActivityLog",
       routeParams,
     };
   }
@@ -4018,8 +4027,8 @@ export function parseRestRoute(
   }
 
   // The Activity log (`/activity-log`, `/activity-log/filters`,
-  // `/activity-log/:record/:id`). Read-only; its handler owns its
-  // authorization.
+  // `/activity-log/export`, `/activity-log/:record/:id`). Read-only but for
+  // the record an export leaves; its handler owns its authorization.
   const activityLogRoute = parseActivityLogRoutes(
     resource,
     id,
