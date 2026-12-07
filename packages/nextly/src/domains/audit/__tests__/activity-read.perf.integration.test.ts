@@ -18,10 +18,10 @@
  * warm up), through the route, as an owner. Every dialect's times and plans
  * are recorded: a plan may read a table whole where no index can lead (the
  * security record's undeclared kinds, a `NOT IN` over every declared one),
- * which the time it takes is the judge of. It also times 1,000 rows written to each table, with the indexes
- * the read added and without them, and prints both, with the time each
- * index takes to build on the seed: the cost an upgrade of an existing
- * install pays once.
+ * which the time it takes is the judge of. It also times 1,000 rows written
+ * to each table, with the indexes the read added and without them, and
+ * prints both, with the time each index takes to build on the seed: the cost
+ * an upgrade of an existing install pays once.
  *
  * @module domains/audit/__tests__/activity-read.perf.integration.test
  */
