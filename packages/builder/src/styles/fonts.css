@@ -357,6 +357,14 @@
   list-style: none;
 }
 
+/* A font's name in a font list, drawn in that font once seen: cut with an
+   ellipsis as the option is, its whole name on hover. */
+.nx-font-pick__name {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .nx-font-pick__option {
   padding: 0.3125rem 0.5rem;
   overflow: hidden;
@@ -467,6 +475,16 @@
   flex-direction: column;
   gap: 6px;
   margin-bottom: 0.5rem;
+  /* The same inset as the variables body under it (.nx-vars__body), so the
+     Fonts header and its cards line up with the tab's other sections. */
+  padding: 0.5rem 0.75rem 0;
+}
+
+/* Text styles, drawn between Fonts and the variables body: the same inset,
+   so its header lines up with the tab's other sections. */
+.nx-text-styles {
+  margin-bottom: 0.5rem;
+  padding: 0 0.75rem;
 }
 
 .nx-font-roles__item {
@@ -537,23 +555,20 @@ button.nx-font-roles__row:focus-visible {
   white-space: nowrap;
 }
 
-/* Said under the rows, in the panel's own type, when headings fake a bold. */
-.nx-font-roles__note {
-  display: flex;
-  flex-wrap: wrap;
+/* A link on a Text tab section's header ("Manage fonts…", "How text
+   works"): a target of its own, at least 24px tall, as WCAG 2.2 asks. */
+.nx-font-roles__manage,
+.nx-site-text__help {
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 8px;
-  border: 1px solid var(--nx-border);
-  border-radius: var(--radius-md);
-  background: var(--nx-background);
-  font-size: var(--text-xs);
+  min-height: 24px;
 }
 
-.nx-font-roles__note-text {
-  flex: 1 1 100%;
-  margin: 0;
-  overflow-wrap: anywhere;
+/* "Manage fonts…" ends the Fonts header on one line; "How text works" may
+   wrap, as everything in the Default text section does, rather than be cut
+   in a narrow panel. */
+.nx-font-roles__manage {
+  white-space: nowrap;
 }
 
 /*
@@ -578,16 +593,6 @@ button.nx-font-roles__row:focus-visible {
 
 .nx-fonts-screen__back {
   margin-left: -6px;
-}
-
-/* "Manage fonts…" under the Body and Headings fonts in Design → Type. */
-.nx-fonts-manage {
-  display: inline-flex;
-  align-items: center;
-  align-self: flex-start;
-  /* A target of its own, at least 24px tall, as WCAG 2.2 asks. */
-  min-height: 24px;
-  margin: 2px 0 4px;
 }
 
 /*

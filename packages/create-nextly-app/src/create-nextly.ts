@@ -6,6 +6,7 @@ import { classifyError } from "@nextlyhq/telemetry";
 import fs from "fs-extra";
 import pc from "picocolors";
 
+import { connectedLine, testConnection } from "./connection-test";
 import {
   type BundledSkill,
   bundledSkillsVersion,
@@ -60,6 +61,7 @@ import {
   getDefaultApproach,
   shouldUseBundledTemplate,
 } from "./lib/templates";
+import { existingTablesWarning, formatPlanWarning } from "./plan/warnings";
 import { getApproachPromptOptions } from "./prompts/approach";
 import { DATABASE_CONFIGS, DATABASE_LABELS } from "./prompts/database";
 import {
@@ -223,6 +225,35 @@ export async function createNextly(
   // app would add app dependencies and config and never copy the plugin.
   const existingProject =
     options.projectType !== "plugin" && (await isExistingNextProject(cwd));
+
+  // --- PostgreSQL or MySQL with no string given reads DATABASE_URL ---
+  //
+  // As the app will once it runs. Here for a run that asks no questions, so
+  // it does not count the string as missing; a run that asks the connection
+  // question falls back to it only when the answer is empty. A DATABASE_URL
+  // for another database (a SQLite file, say) is left alone rather than
+  // refused: it was set for something else, not given to this run.
+  const environmentUrl = process.env.DATABASE_URL?.trim();
+  /** DATABASE_URL when it is a string for `database`; undefined otherwise. */
+  const environmentUrlFor = (database: DatabaseType) =>
+    environmentUrl && !connectionMismatch(database, environmentUrl)
+      ? environmentUrl
+      : undefined;
+  if (
+    options.databaseUrl === undefined &&
+    environmentUrl &&
+    (options.interactive === false || defaults) &&
+    options.projectType !== "plugin" &&
+    (options.database === "postgresql" || options.database === "mysql")
+  ) {
+    if (connectionMismatch(options.database, environmentUrl)) {
+      p.log.warn(
+        `DATABASE_URL is not a ${options.database === "postgresql" ? "PostgreSQL" : "MySQL"} connection string, so it was not used.`
+      );
+    } else {
+      options = { ...options, databaseUrl: environmentUrl };
+    }
+  }
 
   // --- The connection string agrees with the database ---
   //
@@ -445,10 +476,6 @@ export async function createNextly(
     }
   }
 
-  // The answer to the directory conflict, carried out now that nothing left
-  // can refuse the scaffold.
-  if (clearTargetDir) await emptyDirectory(clearTargetDir);
-
   // --- Step 3: Schema approach (only for content templates with approaches) ---
 
   let approach: ProjectApproach | undefined;
@@ -549,6 +576,9 @@ export async function createNextly(
   // --- Step 6: Database connection string (only for PostgreSQL/MySQL) ---
 
   let databaseUrl: string;
+  // Whether the person gave the string (a flag, DATABASE_URL or an answer),
+  // rather than the run falling back to the example one.
+  let urlGiven = false;
 
   if (projectType === "plugin" && options.databaseUrl) {
     p.log.warn(
@@ -559,12 +589,16 @@ export async function createNextly(
   if (options.databaseUrl && projectType !== "plugin") {
     // Given with --database-url (from the arguments or standard input).
     databaseUrl = options.databaseUrl;
+    urlGiven = true;
   } else if (databaseType === "sqlite") {
     // SQLite: auto-fill, no prompt needed
     databaseUrl = "file:./data/nextly.db";
   } else if (defaults) {
-    // Defaults mode for PG/MySQL: use placeholder (user must update .env)
-    databaseUrl = database.connectionUrl;
+    // Defaults mode for PG/MySQL: DATABASE_URL, else a placeholder the
+    // person sets in .env.
+    const fromEnvironment = environmentUrlFor(databaseType);
+    databaseUrl = fromEnvironment || database.connectionUrl;
+    urlGiven = fromEnvironment !== undefined;
   } else {
     const placeholders: Record<string, string> = {
       postgresql: "postgresql://user:password@localhost:5432/nextly",
@@ -585,8 +619,59 @@ export async function createNextly(
       return;
     }
 
-    // Use the provided value or fall back to placeholder
-    databaseUrl = url?.trim() || database.connectionUrl;
+    // The answer, else DATABASE_URL, else a placeholder.
+    const given = url?.trim() || environmentUrlFor(databaseType);
+    databaseUrl = given || database.connectionUrl;
+    urlGiven = Boolean(given);
+  }
+
+  // --- The connection is tested before anything is written ---
+  //
+  // For a run that asked no connection question: without a terminal, or
+  // with --yes. A placeholder, used when no string was given at all, is not
+  // tested: the person is told to set DATABASE_URL in .env instead.
+  if (
+    projectType !== "plugin" &&
+    databaseType !== "sqlite" &&
+    urlGiven &&
+    (options.interactive === false || defaults)
+  ) {
+    const tested = await testConnection(databaseType, databaseUrl);
+    if (!tested.ok) {
+      telemetry.capture("scaffold_failed", {
+        stage: "detect",
+        error_code: "unknown",
+        duration_ms: Date.now() - overallStartedAt,
+      });
+      // Masked as every other message about the string is, should a part of
+      // it read as the host or the database's name.
+      p.cancel(
+        scrubbed(
+          redactConnection(
+            tested.cause === "database-missing" && tested.database
+              ? `${tested.message} Create it, then run again.`
+              : tested.message,
+            databaseUrl
+          ),
+          commandArguments
+        )
+      );
+      process.exit(1);
+    }
+    p.log.success(
+      scrubbed(
+        redactConnection(connectedLine(tested), databaseUrl),
+        commandArguments
+      )
+    );
+    if (tested.variantWarning) p.log.warn(tested.variantWarning);
+    if (tested.existingTables) {
+      p.log.warn(
+        formatPlanWarning(existingTablesWarning(tested.existingTables), {
+          terminal: Boolean(process.stdout.isTTY),
+        })
+      );
+    }
   }
 
   // --- Step 7: Skills for coding agents ---
@@ -668,6 +753,13 @@ export async function createNextly(
       } else {
         s.start("Scaffolding project...");
       }
+
+      // The answer to the directory conflict, carried out now that nothing
+      // left can refuse the scaffold: the connection test, the skills question
+      // and the template have all answered, so a refusal or a cancel before
+      // here leaves the folder as it was. Before the package manager is read
+      // from the folder, which then holds nothing of what was there.
+      if (clearTargetDir) await emptyDirectory(clearTargetDir);
 
       // Decides whether the scaffold gets a `.npmrc`. Resolved from the user
       // agent of the command that invoked this CLI, which is the package
@@ -1058,7 +1150,7 @@ export async function createNextly(
 
     // Storage note
     lines.push(
-      `  Storage: Using local disk ${pc.dim("(./public/uploads)")} by default.`
+      `  Storage: Using local disk ${pc.dim("(./.nextly/uploads)")} by default.`
     );
     lines.push("  See docs to configure S3, Vercel Blob, or other providers.");
   }

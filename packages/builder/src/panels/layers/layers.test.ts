@@ -15,6 +15,8 @@ import {
   registerBlocks,
   type BlockDocument,
   type BlockNode,
+  type ComponentDocument,
+  settingBindingKey,
 } from "@nextlyhq/blocks-engine";
 
 import {
@@ -165,6 +167,415 @@ describe("a component placement's name", () => {
     expect(layerLabel(placement("c", "cmp-hero"))).toBe("Component");
     // A stored id that is not a string reaches no lookup.
     expect(layerLabel(placement("d", 42), undefined, titles)).toBe("Component");
+  });
+
+  describe("a copy nobody renamed, by its own first text", () => {
+    // Eight copies of one component would otherwise read eight times alike.
+    const chip = {
+      formatVersion: 1,
+      kind: "component",
+      nodes: [
+        {
+          id: "t",
+          type: "core/text",
+          version: 1,
+          props: { text: "Default" },
+        },
+      ],
+      exposed: [
+        {
+          id: "label",
+          label: "Label",
+          nodeId: "t",
+          propPath: "text",
+          type: "text",
+        },
+      ],
+    } as unknown as ComponentDocument;
+    const plain = {
+      formatVersion: 1,
+      kind: "component",
+      nodes: [{ id: "d", type: "core/divider", version: 1, props: {} }],
+    } as unknown as ComponentDocument;
+    const library = componentTitles([
+      { id: "cmp-chip", title: "Category chip", document: chip },
+      { id: "cmp-plain", title: "Rule", document: plain },
+    ]);
+    const copy = (
+      id: string,
+      overrides?: Record<string, unknown>,
+      extra = {}
+    ) =>
+      node(id, "nextly/component-instance", {
+        props:
+          overrides === undefined
+            ? { componentId: "cmp-chip" }
+            : { componentId: "cmp-chip", overrides },
+        ...extra,
+      });
+
+    it("names a copy with its own text after the component", () => {
+      expect(
+        layerLabel(copy("a", { label: "Excavators" }), undefined, library)
+      ).toBe("Category chip · Excavators");
+    });
+
+    it("names a copy that keeps the component's text by that text", () => {
+      expect(layerLabel(copy("b"), undefined, library)).toBe(
+        "Category chip · Default"
+      );
+    });
+
+    it("names a copy of a component with no text by the component alone", () => {
+      const rule = node("c", "nextly/component-instance", {
+        props: { componentId: "cmp-plain" },
+      });
+      expect(layerLabel(rule, undefined, library)).toBe("Rule");
+    });
+
+    it("shortens a long text and reads a text of many lines as one", () => {
+      const long = "A".repeat(60);
+      const label = layerLabel(copy("e", { label: long }), undefined, library);
+      expect(label.startsWith("Category chip · ")).toBe(true);
+      // Capped, so the component's name is never pushed out of the row.
+      expect(label.length).toBeLessThanOrEqual("Category chip · ".length + 40);
+      expect(label.endsWith("…")).toBe(true);
+      expect(
+        layerLabel(
+          copy("f", { label: "Line one\n  Line two" }),
+          undefined,
+          library
+        )
+      ).toBe("Category chip · Line one Line two");
+    });
+
+    it("names a copy whose text is bound to a field by the component alone", () => {
+      // Its stored words are not what the page draws there.
+      const bound = copy(
+        "g",
+        { label: "Excavators" },
+        {
+          bindings: {
+            [settingBindingKey("label")]: { kind: "field", path: "title" },
+          },
+        }
+      );
+      expect(layerLabel(bound, undefined, library)).toBe("Category chip");
+    });
+
+    it("names a copy by the text the page draws when two exposures write it", () => {
+      // "label" and "caption" write the same text; only the later one is
+      // overridden, so it is in force and "label" reports a stale default.
+      const twice = {
+        ...chip,
+        exposed: [
+          ...(chip as unknown as { exposed: unknown[] }).exposed,
+          {
+            id: "caption",
+            label: "Caption",
+            nodeId: "t",
+            propPath: "text",
+            type: "text",
+          },
+        ],
+      } as unknown as ComponentDocument;
+      const shared = componentTitles([
+        { id: "cmp-chip", title: "Category chip", document: twice },
+      ]);
+      expect(
+        layerLabel(copy("h", { caption: "Dumpers" }), undefined, shared)
+      ).toBe("Category chip · Dumpers");
+    });
+
+    it("skips a text in a block the copy hides, for one the page draws", () => {
+      // The first text sits in a box this copy hides; its words are not on
+      // the page, so the copy is named by the next text, which is.
+      const card = {
+        formatVersion: 1,
+        kind: "component",
+        nodes: [
+          {
+            id: "top",
+            type: "core/box",
+            version: 1,
+            props: {},
+            slots: {
+              children: [
+                {
+                  id: "eyebrow",
+                  type: "core/text",
+                  version: 1,
+                  props: { text: "New" },
+                },
+              ],
+            },
+          },
+          { id: "t", type: "core/text", version: 1, props: { text: "Card" } },
+        ],
+        exposed: [
+          {
+            id: "eyebrow",
+            label: "Eyebrow",
+            nodeId: "eyebrow",
+            propPath: "text",
+            type: "text",
+          },
+          {
+            id: "title",
+            label: "Title",
+            nodeId: "t",
+            propPath: "text",
+            type: "text",
+          },
+          {
+            id: "showTop",
+            label: "Show top",
+            nodeId: "top",
+            propPath: "visibility",
+            type: "visibility",
+          },
+        ],
+      } as unknown as ComponentDocument;
+      const cards = componentTitles([
+        { id: "cmp-card", title: "Offer card", document: card },
+      ]);
+      const placed = (id: string, overrides: Record<string, unknown>) =>
+        node(id, "nextly/component-instance", {
+          props: { componentId: "cmp-card", overrides },
+        });
+      expect(
+        layerLabel(
+          placed("i", { eyebrow: "Sale", title: "Dumpers", showTop: false }),
+          undefined,
+          cards
+        )
+      ).toBe("Offer card · Dumpers");
+      // The control: shown, the first text names it.
+      expect(
+        layerLabel(
+          placed("j", { eyebrow: "Sale", title: "Dumpers" }),
+          undefined,
+          cards
+        )
+      ).toBe("Offer card · Sale");
+    });
+
+    it("skips a text the component itself gates, unless the copy shows it", () => {
+      // The definition gates its first text with a condition; nothing on
+      // this copy shows it, so the page withholds it and the next text names
+      // the copy. A copy that turns it on is named by it again.
+      const gated = {
+        formatVersion: 1,
+        kind: "component",
+        nodes: [
+          {
+            id: "promo",
+            type: "core/text",
+            version: 1,
+            props: { text: "Members only" },
+            visibility: { conditions: [[{ field: "status", op: "exists" }]] },
+          },
+          { id: "t", type: "core/text", version: 1, props: { text: "Card" } },
+        ],
+        exposed: [
+          {
+            id: "promo",
+            label: "Promo",
+            nodeId: "promo",
+            propPath: "text",
+            type: "text",
+          },
+          {
+            id: "title",
+            label: "Title",
+            nodeId: "t",
+            propPath: "text",
+            type: "text",
+          },
+          {
+            id: "showPromo",
+            label: "Show promo",
+            nodeId: "promo",
+            propPath: "visibility",
+            type: "visibility",
+          },
+        ],
+      } as unknown as ComponentDocument;
+      const cards = componentTitles([
+        { id: "cmp-gated", title: "Offer card", document: gated },
+      ]);
+      const placed = (id: string, overrides: Record<string, unknown>) =>
+        node(id, "nextly/component-instance", {
+          props: { componentId: "cmp-gated", overrides },
+        });
+      expect(
+        layerLabel(placed("k", { title: "Dumpers" }), undefined, cards)
+      ).toBe("Offer card · Dumpers");
+      expect(
+        layerLabel(
+          placed("l", { title: "Dumpers", showPromo: true }),
+          undefined,
+          cards
+        )
+      ).toBe("Offer card · Members only");
+    });
+
+    it("names a copy by the component alone where its own block binds the text", () => {
+      // The component's text block is bound to a field: the page draws the
+      // field's words, so the stored fallback names nothing.
+      const boundChip = {
+        ...chip,
+        nodes: [
+          {
+            id: "t",
+            type: "core/text",
+            version: 1,
+            props: { text: "Fallback" },
+            bindings: { text: { kind: "field", path: "title" } },
+          },
+        ],
+      } as unknown as ComponentDocument;
+      const lookup = componentTitles([
+        { id: "cmp-chip", title: "Category chip", document: boundChip },
+      ]);
+      expect(
+        layerLabel(copy("m", { label: "Excavators" }), undefined, lookup)
+      ).toBe("Category chip");
+      // The control: unbound, the same copy is named by its text.
+      expect(
+        layerLabel(copy("m", { label: "Excavators" }), undefined, library)
+      ).toBe("Category chip · Excavators");
+    });
+
+    it("cuts a long text between characters, never inside an emoji", () => {
+      // 38 letters, then an emoji whose two UTF-16 units straddle the cut a
+      // count of code units would make.
+      const text = `${"A".repeat(38)}😀 and many more words after it`;
+      const label = layerLabel(copy("n", { label: text }), undefined, library);
+      expect(label).toBe(`Category chip · ${"A".repeat(38)}😀…`);
+      // No half of a surrogate pair is left anywhere in the name.
+      expect(label).not.toMatch(
+        /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
+      );
+    });
+
+    it("marks where a copy's text starts in its row, from the lookup itself", () => {
+      const document = documentOf([copy("r", { label: "Excavators" })]);
+      const [row] = layersOf(document, library);
+      expect(row?.label).toBe("Category chip · Excavators");
+      expect(row?.copyText).toBe("Excavators");
+    });
+
+    it("marks it too when the lookup and the tree come from two copies of this module", async () => {
+      // The package ships this module in more than one entry: a host builds
+      // the lookup from one and draws Layers from another. Each import below
+      // is a fresh module, as two bundles are.
+      vi.resetModules();
+      const one = await import("./layers");
+      vi.resetModules();
+      const other = await import("./layers");
+      expect(other.layersOf).not.toBe(one.layersOf);
+      const lookup = one.componentTitles([
+        { id: "cmp-chip", title: "Category chip", document: chip },
+      ]);
+      const document = documentOf([copy("s", { label: "Telehandlers" })]);
+      const [row] = other.layersOf(document, lookup);
+      expect(row?.copyText).toBe("Telehandlers");
+    });
+
+    it("skips a text relayed to a component placed inside this one", () => {
+      // The outer card relays a setting to the chip placed inside it; what
+      // the page draws there is the chip's own business (it may gate or
+      // hide it), so the copy is named by its own text instead.
+      const card = {
+        formatVersion: 1,
+        kind: "component",
+        nodes: [
+          {
+            id: "inner",
+            type: "nextly/component-instance",
+            version: 1,
+            props: { componentId: "cmp-chip" },
+          },
+          { id: "t", type: "core/text", version: 1, props: { text: "Card" } },
+        ],
+        exposed: [
+          {
+            id: "relay",
+            label: "Chip label",
+            nodeId: "inner",
+            propPath: "overrides.label",
+            type: "text",
+          },
+          {
+            id: "title",
+            label: "Title",
+            nodeId: "t",
+            propPath: "text",
+            type: "text",
+          },
+        ],
+      } as unknown as ComponentDocument;
+      const cards = componentTitles([
+        { id: "cmp-card", title: "Offer card", document: card },
+      ]);
+      const placed = node("o", "nextly/component-instance", {
+        props: {
+          componentId: "cmp-card",
+          overrides: { relay: "Members only", title: "Dumpers" },
+        },
+      });
+      expect(layerLabel(placed, undefined, cards)).toBe("Offer card · Dumpers");
+    });
+
+    it("reads a stored component with malformed entries without throwing", () => {
+      // Stored content reaches the editor unvalidated: a null or a number
+      // among the blocks, and a slot that is not a list, are skipped.
+      const broken = {
+        formatVersion: 1,
+        kind: "component",
+        nodes: [
+          null,
+          7,
+          {
+            id: "t",
+            type: "core/text",
+            version: 1,
+            props: { text: "Card" },
+            slots: { children: "not a list", other: [null] },
+          },
+        ],
+        exposed: [
+          {
+            id: "title",
+            label: "Title",
+            nodeId: "t",
+            propPath: "text",
+            type: "text",
+          },
+        ],
+      } as unknown as ComponentDocument;
+      const lookup = componentTitles([
+        { id: "cmp-broken", title: "Offer card", document: broken },
+      ]);
+      const placed = node("p", "nextly/component-instance", {
+        props: { componentId: "cmp-broken", overrides: { title: "Dumpers" } },
+      });
+      expect(() => layerLabel(placed, undefined, lookup)).not.toThrow();
+      expect(layerLabel(placed, undefined, lookup)).toBe(
+        "Offer card · Dumpers"
+      );
+    });
+
+    it("keeps the name an author gave a copy", () => {
+      expect(
+        layerLabel(
+          copy("d", { label: "Excavators" }, { name: "Top chip" }),
+          undefined,
+          library
+        )
+      ).toBe("Top chip");
+    });
   });
 
   it("reads the same in the tree and the trail", () => {

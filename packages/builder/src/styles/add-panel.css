@@ -167,10 +167,94 @@
   border-radius: 0;
 }
 
+/*
+ * The search: a bordered box of its own under the tabs, with a focus ring,
+ * and room at its end for the clear button. The command palette draws its
+ * input as a full-width strip with a rule under it, which read as part of
+ * the list rather than as a field.
+ */
+.nx-insert-panel__search {
+  position: relative;
+  flex: none;
+  margin: 0.5rem 0.75rem 0.25rem;
+}
+
+.nx-insert-panel__search [cmdk-input-wrapper] {
+  height: var(--nx-builder-control-height);
+  /* The icon a little apart from the field, by the gap rather than its margin. */
+  gap: 0.375rem;
+  padding: 0 1.75rem 0 0.5rem;
+  border: 1px solid var(--nx-builder-border);
+  border-radius: 0.375rem;
+  background: var(--nx-background);
+}
+
+.nx-insert-panel__search [cmdk-input-wrapper]:focus-within {
+  border-color: var(--nx-ring);
+  box-shadow: 0 0 0 2px color-mix(in oklch, var(--nx-ring) 30%, transparent);
+}
+
+/*
+ * The search's icon and the clear button's ×, at one size and with none of
+ * the margin the primitives give the icon for a full-width strip: the box
+ * spaces the icon by its gap, and the button centers its ×.
+ */
+.nx-insert-panel__search svg {
+  width: 0.875rem;
+  height: 0.875rem;
+  margin: 0;
+}
+
+.nx-insert-panel__search [cmdk-input] {
+  height: 100%;
+  padding: 0;
+  font-size: var(--nx-builder-font-size);
+}
+
+.nx-insert-panel__clear {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0.25rem;
+  display: grid;
+  place-items: center;
+  width: 1.5rem;
+  margin-block: auto;
+  height: 1.5rem;
+  border: 0;
+  border-radius: 0.25rem;
+  color: var(--nx-builder-text-muted);
+  background: transparent;
+  cursor: pointer;
+}
+
+.nx-insert-panel__clear:hover {
+  color: var(--nx-builder-text);
+  background: var(--nx-muted);
+}
+
+.nx-insert-panel__clear:focus-visible {
+  outline: 2px solid var(--nx-ring);
+  outline-offset: 1px;
+}
+
 .nx-insert-panel .nx-insert-panel__list {
   flex: 1 1 auto;
   min-height: 0;
   max-height: none;
+  /*
+   * No sideways padding of its own: the groups' items carry the panel's
+   * gutter, and at the panel's narrowest the 16px this would add is what a
+   * tile needs to keep "Navigation" whole beside its mark.
+   */
+  padding-inline: 0;
+  /*
+   * None above the first group either: a pinned heading sits below its
+   * scroller's padding, and tiles would show through that strip above it.
+   * A tile the arrows reach is kept clear of the pinned heading.
+   */
+  padding-block-start: 0;
+  /* A pinned heading's one line and its padding (its rule): see there. */
+  scroll-padding-top: 2rem;
 }
 
 /* A closed tab's panel holds nothing and takes no room. */
@@ -211,11 +295,89 @@
   font-weight: 600;
 }
 
+/*
+ * The place line as the Inside / After switch: two halves joined in one
+ * outlined pill, the pressed half filled with the accent.
+ */
+.nx-place-switch {
+  display: inline-flex;
+  min-width: 0;
+  border: 1px solid var(--nx-primary);
+  border-radius: 0.375rem;
+  overflow: hidden;
+}
+
+.nx-place-switch__half {
+  min-width: 0;
+  padding: 0.125rem 0.5625rem;
+  border: 0;
+  font: inherit;
+  font-weight: 500;
+  /* The line's own accent text, which meets AA on its tint. */
+  color: inherit;
+  background: var(--nx-builder-panel);
+  cursor: pointer;
+  /* A long block name keeps to one line and ends in an ellipsis. */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nx-place-switch__half + .nx-place-switch__half {
+  border-left: 1px solid var(--nx-primary);
+}
+
+.nx-place-switch__half:hover {
+  background: color-mix(
+    in oklch,
+    var(--nx-primary) 14%,
+    var(--nx-builder-panel)
+  );
+}
+
+.nx-place-switch__half[aria-pressed="true"] {
+  color: var(--nx-builder-accent-text);
+  background: var(--nx-builder-accent);
+}
+
+/*
+ * A half that can't take the block in question: still focusable, so its
+ * reason can be read on hover and focus, and drawn quiet rather than gone.
+ */
+.nx-place-switch__half[aria-disabled="true"] {
+  color: var(--nx-muted-foreground);
+  background: var(--nx-builder-panel);
+  cursor: not-allowed;
+}
+
+/*
+ * Pressed, and unable to take the pointed block (both halves refuse it): the
+ * pressed half keeps a tint of the accent, so it still reads as the chosen
+ * one while its text is quiet.
+ */
+.nx-place-switch__half[aria-pressed="true"][aria-disabled="true"] {
+  background: color-mix(
+    in oklch,
+    var(--nx-primary) 18%,
+    var(--nx-builder-panel)
+  );
+}
+
+.nx-place-switch__half:focus-visible {
+  outline: 2px solid var(--nx-ring);
+  outline-offset: -2px;
+}
+
 .nx-insert-panel__note {
   padding: 0.75rem;
   font-size: 0.8125rem;
   line-height: 1.5;
   color: var(--nx-muted-foreground);
+}
+
+/* An empty live region stays in the page, taking no room until it speaks. */
+.nx-insert-panel__note:empty {
+  padding: 0;
 }
 
 /*
@@ -244,21 +406,43 @@
 }
 
 /*
- * A category heading: small, uppercase and muted, so the tiles are what the
- * eye lands on. Restated rather than left to the primitives' own heading
- * style, which is spaced for a full-width list.
+ * A category heading: small, in sentence case as it is written ("Text &
+ * lists"), and muted, so the tiles are what the eye lands on. Restated rather
+ * than left to the primitives' own heading style, which is spaced for a
+ * full-width list.
  */
 .nx-insert-panel [cmdk-group] [cmdk-group-heading] {
+  /*
+   * Pinned at the top of the list while its group's tiles scroll under it,
+   * so an author part-way down still reads which group they are in. On the
+   * panel's own surface, above the tiles, so nothing shows through it.
+   */
+  position: sticky;
+  top: 0;
+  z-index: 1;
   padding: 0.5rem 0.5rem 0.375rem;
-  font-size: 0.65625rem;
+  font-size: 0.71875rem;
   font-weight: 600;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
+  /*
+   * One line, so the heading is never taller than the clearance the list
+   * keeps above a tile the arrows reach (its `scroll-padding-top`). A
+   * plugin names its own groups, and a long name is cut short with an
+   * ellipsis rather than wrapped; the group is still named in full to a
+   * screen reader, which reads the heading's text.
+   */
+  line-height: var(--nx-builder-line-height);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  /* The shared command group draws its headings in capitals; these are written. */
+  text-transform: none;
+  letter-spacing: normal;
   color: var(--nx-muted-foreground);
+  background: var(--nx-builder-panel);
 }
 
 /*
- * Tiles, three to a row.
+ * Tiles, two to a row.
  *
  * The count comes from the panel as `--nx-insert-columns` rather than being
  * spelled here, so the layout has one source.
@@ -276,29 +460,36 @@
  *
  * `minmax(0, 1fr)` rather than `1fr`. A grid track's default minimum is its
  * content, so a block whose name has no break opportunity — a plugin naming
- * one "CollectionLoop" — would push its column wider than a third and squeeze
- * the other two rather than wrapping.
+ * one "CollectionLoop" — would push its column wider than half and squeeze
+ * the other rather than wrapping.
  */
 .nx-insert-panel [cmdk-group-items] {
   display: grid;
-  grid-template-columns: repeat(var(--nx-insert-columns, 3), minmax(0, 1fr));
+  grid-template-columns: repeat(var(--nx-insert-columns, 2), minmax(0, 1fr));
   gap: 0.375rem;
   padding: 0.125rem 0.5rem 0.5rem;
 }
 
 .nx-insert-panel__label {
   display: block;
+  min-width: 0;
+  /* Never wider than its tile, so a word it must break breaks inside it. */
+  max-width: 100%;
   font-size: 0.71875rem;
   font-weight: 500;
   line-height: 1.2;
-  text-align: center;
-  color: var(--nx-foreground);
+  text-align: inherit;
+  color: inherit;
   /*
-   * Broken anywhere rather than at spaces only. A tile is about 86px at the
-   * panel's default width, which is narrower than several block names, and a
-   * name that cannot break overflows its tile instead of wrapping inside it.
+   * Broken between words: "Table of" over "contents", never "Table of
+   * conten" over "ts". Two to a row leaves each name room for its longest
+   * word at the panel's narrowest width. A word too long for a line of its
+   * own (a plugin's "CollectionLoop") is the one broken, so it never runs
+   * out of its tile over the next.
    */
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
+  hyphens: manual;
 }
 
 /*
@@ -345,7 +536,8 @@
 }
 
 /*
- * A tile: the mark above the name, both centred.
+ * A tile: the mark above the name, both centred, for a saved section's
+ * picture; a block's tile lays the same out as a row (below).
  *
  * Every geometry the primitives set for a LIST ITEM is restated rather than
  * inherited — height, padding, the flex row, the 12px gap they put between an
@@ -415,7 +607,7 @@
  * through the tiles: an accent BORDER as well as the soft wash.
  *
  * The wash alone reads clearly across a full-width row and barely at all on
- * an 86px tile sitting in a grid of them; the border is what makes the tile
+ * a small tile sitting in a grid of them; the border is what makes the tile
  * findable at a glance, and it replaces an existing border rather than adding
  * one, so nothing reflows.
  */
@@ -438,12 +630,17 @@
  */
 .nx-insert-panel [cmdk-item][data-refused="true"] {
   border-style: dashed;
-  color: var(--nx-muted-foreground);
+  color: var(--nx-foreground);
   cursor: not-allowed;
 }
 
-.nx-insert-panel [cmdk-item][data-refused="true"] .nx-block-icon {
-  opacity: 0.45;
+/*
+ * A gray tint of the mark's own, not the muted surface a refused tile takes
+ * on hover, so the square stays drawn under the pointer.
+ */
+.nx-insert-panel [cmdk-item][data-refused="true"] > .nx-block-icon {
+  color: var(--nx-muted-foreground);
+  background: color-mix(in oklch, var(--nx-muted-foreground) 16%, transparent);
 }
 
 .nx-insert-panel [cmdk-item][data-refused="true"]:hover,
@@ -455,6 +652,174 @@
 
 .nx-insert-panel .nx-block-icon {
   flex: none;
+}
+
+/*
+ * A saved section's tile: a preview card, its picture across the card and its
+ * name under it, roomier than a block's tile because the picture is what an
+ * author reads it by.
+ */
+[cmdk-group-items]:has([data-insert-tile="picture"]) {
+  /* As many cards as fit at a card's least width: one in a narrow panel. */
+  grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr));
+}
+
+.nx-insert-panel [data-insert-tile="picture"] {
+  align-items: stretch;
+  gap: 0.375rem;
+  padding: 0.375rem;
+  text-align: start;
+}
+
+[data-insert-tile="picture"] .nx-insert-panel__label {
+  font-size: var(--nx-builder-font-size);
+}
+
+/*
+ * A block's tile: its mark to the left of its name, in a row. Only a tile
+ * with a mark: a saved section's tile draws its picture above its name, in
+ * the column every tile above lays out.
+ */
+.nx-insert-panel [cmdk-item]:has(> .nx-block-icon) {
+  flex-direction: row;
+  align-items: center;
+  /* Tight enough that the panel at its narrowest keeps every block's name whole. */
+  gap: 0.375rem;
+  min-height: 2.5rem;
+  padding: 0.375rem 0.25rem;
+  text-align: start;
+}
+
+/*
+ * The mark in a soft square of the accent, the size of the name's two lines;
+ * of the tile's own mark colour where it has one (a component's, below).
+ */
+.nx-insert-panel [cmdk-item] > .nx-block-icon {
+  display: grid;
+  place-items: center;
+  width: 1.375rem;
+  height: 1.375rem;
+  border-radius: 0.375rem;
+  color: var(--nx-insert-mark, var(--nx-primary));
+  background: color-mix(
+    in oklch,
+    var(--nx-insert-mark, var(--nx-primary)) 12%,
+    transparent
+  );
+}
+
+/*
+ * A component's mark in the component colour, as Layers and the canvas draw
+ * it. A refused one stays grayed like any refused tile: that rule states the
+ * mark's colours outright, over this one.
+ */
+.nx-insert-panel [data-kind="component"] {
+  --nx-insert-mark: var(--nx-builder-component);
+}
+
+.nx-insert-panel [cmdk-item] > .nx-block-icon svg {
+  width: 0.875rem;
+  height: 0.875rem;
+}
+
+/*
+ * A reusable thing's family: "Linked" in the component colour on its soft
+ * ground, "Copy" in the muted text on the muted ground. One look wherever it
+ * is drawn: a tile, a saved section's picture, a row, a menu item, a
+ * heading, a hover card.
+ */
+.nx-reuse-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 0.1875rem;
+  height: 1.125rem;
+  padding: 0 0.375rem 0 0.25rem;
+  border-radius: 0.25rem;
+  font-size: 0.65625rem;
+  font-weight: 600;
+  line-height: 1.125rem;
+  letter-spacing: 0;
+  text-transform: none;
+  white-space: nowrap;
+  color: var(--nx-muted-foreground);
+  background: var(--nx-muted);
+}
+
+.nx-reuse-mark[data-family="linked"] {
+  color: var(--nx-builder-component);
+  background: color-mix(in oklch, var(--nx-builder-component) 12%, transparent);
+}
+
+.nx-reuse-mark[data-icon-only] {
+  padding: 0 0.1875rem;
+}
+
+/* Its own size, over a menu item's size for the icons it holds. */
+.nx-reuse-mark svg {
+  flex: none;
+  width: 0.6875rem;
+  height: 0.6875rem;
+}
+
+/* A component tile's name, with its mark under it, so the name keeps the width. */
+.nx-insert-panel__named {
+  display: grid;
+  flex: 1;
+  gap: 0.1875rem;
+  justify-items: start;
+  min-width: 0;
+}
+
+/* A saved section's mark on the corner of its picture. */
+.nx-insert-panel [data-insert-tile="picture"] {
+  position: relative;
+}
+
+[data-insert-tile="picture"] > .nx-insert-panel__named .nx-reuse-mark {
+  position: absolute;
+  top: 0.6875rem;
+  right: 0.6875rem;
+}
+
+/*
+ * A heading that says its group's family once, beside its name. The name
+ * still ends in an ellipsis on one line, and the mark keeps the heading's
+ * own line height, inside the clearance a reached tile keeps from it.
+ */
+.nx-insert-panel__heading {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  max-width: 100%;
+}
+
+.nx-insert-panel__heading-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nx-insert-panel__heading .nx-reuse-mark {
+  height: 1rem;
+  line-height: 1rem;
+}
+
+/* The hover card's family, its mark beside one line. */
+.nx-insert-popover__family {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  font-size: 0.6875rem;
+  line-height: 1.4;
+  color: var(--nx-muted-foreground);
+}
+
+/* "Used on 6 pages · 2 properties", where the panel knows them. */
+.nx-insert-popover__reach {
+  font-size: 0.6875rem;
+  line-height: 1.4;
+  color: var(--nx-muted-foreground);
 }
 
 /*
@@ -576,6 +941,29 @@
   line-clamp: 2;
 }
 
+/* The heading's family beside its name, and its one line under it. */
+.nx-components-panel__title {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.nx-components-panel__family {
+  margin: 0;
+  padding: 0 0.75rem 0.375rem;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  color: var(--nx-muted-foreground);
+}
+
+/* A row's mark at its end, after its name and words. */
+.nx-components-panel__mark {
+  display: flex;
+  flex: none;
+  align-self: center;
+  margin-left: auto;
+}
+
 /*
  * A row the place refuses: its mark greyed and its border dashed on hover, as
  * Add greys a refused tile, with the reason as its second line. Still
@@ -648,8 +1036,10 @@
  * The popover beside the panel: a preview, the tile's name, its sentence, and
  * how to add it — or why it cannot be added here.
  *
- * Portalled out of the panel, so it reads the admin's tokens rather than the
- * chrome's. Doubled class for weight over the shared popover's width and
+ * Portalled out of the panel to the shell's overlay host, which carries the
+ * editor's tokens, so it is drawn as every builder popup is: the panel
+ * surface, its border (stronger under a request for more contrast) and its
+ * text. Doubled class for weight over the shared popover's width and
  * padding utilities, whatever order the two stylesheets load in.
  */
 .nx-insert-popover.nx-insert-popover {
@@ -657,10 +1047,10 @@
   gap: 0.375rem;
   width: 14.375rem;
   padding: 0.625rem;
-  border: 1px solid var(--nx-border);
+  border: 1px solid var(--nx-builder-border);
   border-radius: 0.5rem;
-  color: var(--nx-popover-foreground);
-  background: var(--nx-popover);
+  color: var(--nx-builder-text);
+  background: var(--nx-builder-panel);
   /* Never in the way of the pointer moving on to the next tile. */
   pointer-events: none;
 }
@@ -687,7 +1077,7 @@
   color: var(--nx-muted-foreground);
 }
 
-/* Where a tile goes when that is past the place the panel's line names. */
+/* Where a click on the tile puts the block, said on every card that has a place. */
 .nx-insert-popover__place {
   display: flex;
   align-items: center;
@@ -711,9 +1101,13 @@
   color: var(--nx-muted-foreground);
 }
 
-/* A refused tile's reason is what the author came to read, so it is not muted. */
+/*
+ * A refused tile's reason is what the author came to read, so it is not
+ * muted: it is drawn in the editor's warning amber, the text half of the
+ * warning pair, which holds 4.5:1 on the panel in both themes.
+ */
 .nx-insert-popover__hint[data-refused="true"] {
-  color: var(--nx-foreground);
+  color: var(--nx-builder-warning-text);
 }
 
 /*
@@ -761,10 +1155,10 @@
 /*
  * The in-place picker: a search, the line saying where a block goes, the six
  * blocks the author adds most (a grid of three) or the search's results (a
- * list), and "Browse all blocks and sections →".
+ * list), and "Browse all blocks and saved sections →".
  *
- * Portalled to the shell's overlay host, inside the chrome, so it reads the
- * builder's tokens and is drawn on the panel surface. Doubled class for
+ * Portalled to the shell's overlay host, outside the chrome but carrying the
+ * editor's token scope, so it reads the builder's tokens and is drawn on the panel surface. Doubled class for
  * weight over the shared popover's width and padding utilities, whatever
  * order the two stylesheets load in. At most 420px tall, and never taller
  * than the room the popover found, so the choices scroll rather than the

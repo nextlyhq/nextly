@@ -12,7 +12,15 @@
  * @module components/features/translations/page/TranslationPage
  */
 
-import { useEffect, useMemo, useState, type JSX, type ReactNode } from "react";
+import { PageHeader } from "@nextlyhq/ui";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type JSX,
+  type ReactNode,
+} from "react";
 import { FormProvider } from "react-hook-form";
 
 import { sourceValueAt } from "@admin/components/features/entries/container-text";
@@ -29,6 +37,7 @@ import {
 import { isRemovedFromCode } from "@admin/components/features/entries/removed-from-code-notice";
 import { RemovedFromCodeNotice } from "@admin/components/features/entries/RemovedFromCodeNotice";
 import { storedStampOf } from "@admin/components/features/entries/review/review-words";
+import { sameFormValue } from "@admin/components/features/versions/same-form-value";
 import { CONTENT_PAGE_MEASURE } from "@admin/components/layout/content-measure";
 import { PageContainer } from "@admin/components/layout/page-container";
 import { Breadcrumbs } from "@admin/components/shared";
@@ -38,6 +47,7 @@ import {
   Button,
   buttonVariants,
   Skeleton,
+  toast,
 } from "@admin/components/ui";
 import { Link } from "@admin/components/ui/link";
 import { buildRoute, ROUTES } from "@admin/constants/routes";
@@ -55,6 +65,10 @@ import {
   type TranslatedDocument,
 } from "@admin/lib/navigation/translation-address";
 import { getSearchParam } from "@admin/lib/search-params";
+import {
+  dismissTranslationSuggestion,
+  type TranslationUnit,
+} from "@admin/services/translationUnits";
 import type { ReleaseDocumentRef } from "@admin/types/releases";
 
 import {
@@ -89,6 +103,7 @@ import {
   type TranslationFieldSet,
   type ValuesPerLanguage,
 } from "./translation-fields";
+import type { ProvenanceClaim, TextClaim } from "./translation-save";
 import { scopeOf, TranslationActions } from "./TranslationActions";
 import { TranslationCards } from "./TranslationCards";
 import {
@@ -97,6 +112,7 @@ import {
 } from "./TranslationFieldRow";
 import { PanelRow, statusWords, TranslationPanel } from "./TranslationPanel";
 import { TranslationStrip } from "./TranslationStrip";
+import { unitAt, unitsByAddress } from "./units";
 import { useClaimNotice } from "./useClaimNotice";
 import {
   useTranslationDocument,
@@ -247,7 +263,7 @@ function LanguagePage({
   source,
 }: LanguagePageProps): JSX.Element {
   const read = useTranslationDocument(document, target.code);
-  const { schema, live, target: written } = read;
+  const { schema, live, target: written, units } = read;
   useSentToEditor(document, schema !== undefined && !schema.localized);
 
   if (read.error !== null) {
@@ -266,7 +282,8 @@ function LanguagePage({
     read.isLoading ||
     schema === undefined ||
     live === undefined ||
-    written === undefined
+    written === undefined ||
+    units === undefined
   ) {
     return <TranslationOutline />;
   }
@@ -278,6 +295,7 @@ function LanguagePage({
       schema={schema}
       live={live}
       written={written}
+      units={units}
       translations={read.translations}
       reload={read.reload}
     />
@@ -307,6 +325,11 @@ function titleOf(
   );
 }
 
+/** The document's id, as its read answers it. */
+function idOf(document: DocumentRow): string {
+  return typeof document.id === "string" ? document.id : "";
+}
+
 /** The document, as its review is kept for; a Single is named by its slug. */
 function reviewedDocument(document: TranslatedDocument): ReleaseDocumentRef {
   return {
@@ -325,42 +348,59 @@ function stageWords(
   return waitingFor === null ? stage : `${stage}, waiting for ${waitingFor}`;
 }
 
-/** The document's id, as its read answers it. */
-function idOf(document: DocumentRow): string {
-  return typeof document.id === "string" ? document.id : "";
-}
-
 interface TranslationFormProps
   extends LanguagePageProps,
     Pick<TranslationDocument, "translations" | "reload"> {
   schema: TranslationSchema;
   live: DocumentRow;
   written: DocumentRow;
+  /** The texts the server lists of the language being written. */
+  units: readonly TranslationUnit[];
 }
 
 /** The sources of each field, and of each text inside a container, by path. */
 interface Sources {
+  /** What the server says of the text at a path; undefined where it lists none. */
+  unitAt: (path: string) => TranslationUnit | undefined;
   /** Each language's value at a path. */
   valuesAt: (path: string) => Readonly<Record<string, unknown>>;
+  /** The value of a source, as it is offered. */
+  valueIn: (path: string, code: string) => unknown;
   eligibleFor: (path: string) => string[];
   sourceOf: (path: string) => string | undefined;
   choose: (path: string, code: string) => void;
+  /** Notes that the text at a path was written from a suggestion. */
+  usedSuggestion: (
+    path: string,
+    suggestion: {
+      value: unknown;
+      sourceLocale: string;
+      sourceFingerprint: string;
+    }
+  ) => void;
+  /** What a save says of where the text came from. */
+  claimOf: (path: string) => TextClaim;
+}
+
+/** What the sources are read from. */
+interface SourcesRead {
+  facts: SourceFacts;
+  units: readonly TranslationUnit[];
+  nested: readonly TranslationField[];
+  /** Reads the form's rows, which a text's own row is known by. */
+  readRows: () => Readonly<Record<string, unknown>>;
 }
 
 /**
- * Each field's sources and the one shown, from the languages' standing, the
- * page's source and the translator's own choice for the field. A text inside a
- * container is a field of its own, from the same row of the other language;
- * what is recorded of where it came from is the container's.
+ * The page's own answer, for a text the server says no sources of: from the
+ * languages' standing, and for a text inside a container, from the same row of
+ * the other language; what is recorded of where it came from is the container's.
  */
-function useFieldSources(
-  facts: SourceFacts,
-  pageSource: string | undefined,
-  nested: readonly TranslationField[],
-  /** Reads the form's rows, which a text's own row is known by. */
-  readRows: () => Readonly<Record<string, unknown>>
-): Sources {
-  const [chosen, setChosen] = useState<Readonly<Record<string, string>>>({});
+function pageSources({
+  facts,
+  nested,
+  readRows,
+}: SourcesRead): Pick<Sources, "valuesAt" | "eligibleFor"> {
   const containerAt = (path: string) =>
     nested.find(({ name }) => path.startsWith(`${name}.`));
   const valuesAt: Sources["valuesAt"] = path => {
@@ -383,16 +423,102 @@ function useFieldSources(
           values: { [container.name]: valuesAt(path) },
         });
   };
+  return { valuesAt, eligibleFor };
+}
+
+/**
+ * Where a text came from, by the source it is shown beside: the text as it was
+ * shown, so one changed since is not taken for what it was made from. Nothing is
+ * said where the server didn't say its sources: one was being saved, which is no
+ * reason to call a translation original.
+ */
+function claimFrom(
+  from: string | undefined,
+  unit: TranslationUnit | undefined
+): ProvenanceClaim | undefined {
+  if (from === undefined) {
+    return unit !== undefined && unit.sources === undefined
+      ? undefined
+      : { origin: "original" };
+  }
+  const source = unit?.sources?.find(({ locale }) => locale === from);
+  return source === undefined
+    ? undefined
+    : {
+        origin: "translated",
+        sourceLocale: from,
+        sourceFingerprint: source.fingerprint,
+      };
+}
+
+/**
+ * Each field's sources and the one shown, from the server's list of the texts,
+ * the page's source and the translator's own choice for the field. A text
+ * inside a container is a field of its own.
+ */
+function useFieldSources(
+  read: SourcesRead,
+  pageSource: string | undefined
+): Sources {
+  const { facts, units, readRows } = read;
+  const [chosen, setChosen] = useState<Readonly<Record<string, string>>>({});
+  const listed = useMemo(() => unitsByAddress(units), [units]);
+  // A translation written from a suggestion was made from the suggestion's
+  // own source, which is not the one on screen where they differ. The record
+  // stands while the text still says what the suggestion said — a reread of
+  // the units alone does not take it, and an edit after it went in is judged
+  // by what is on screen.
+  const suggestedFrom = useRef<
+    Record<
+      string,
+      { value: unknown; sourceLocale: string; sourceFingerprint: string }
+    >
+  >({});
+  const own = pageSources(read);
+  const unitOf: Sources["unitAt"] = path => unitAt(listed, path, readRows());
+  const eligibleFor: Sources["eligibleFor"] = path =>
+    unitOf(path)?.sources?.map(({ locale }) => locale) ?? own.eligibleFor(path);
+  const sourceOf: Sources["sourceOf"] = path =>
+    shownSource(
+      eligibleFor(path),
+      chosen[path] ?? pageSource,
+      facts.defaultLocale
+    );
   return {
-    valuesAt,
+    unitAt: unitOf,
+    valuesAt: own.valuesAt,
+    valueIn: (path, code) => {
+      const sources = unitOf(path)?.sources;
+      return sources === undefined
+        ? own.valuesAt(path)[code]
+        : sources.find(({ locale }) => locale === code)?.value;
+    },
     eligibleFor,
-    sourceOf: path =>
-      shownSource(
-        eligibleFor(path),
-        chosen[path] ?? pageSource,
-        facts.defaultLocale
-      ),
+    sourceOf,
     choose: (path, code) => setChosen(was => ({ ...was, [path]: code })),
+    usedSuggestion: (path, suggestion) => {
+      suggestedFrom.current[path] = {
+        value: suggestion.value,
+        sourceLocale: suggestion.sourceLocale,
+        sourceFingerprint: suggestion.sourceFingerprint,
+      };
+    },
+    claimOf: path => {
+      const unit = unitOf(path);
+      const used = suggestedFrom.current[path];
+      return {
+        name: unit?.path,
+        claim:
+          used !== undefined &&
+          sameFormValue(valueAt(readRows(), path), used.value)
+            ? {
+                origin: "translated",
+                sourceLocale: used.sourceLocale,
+                sourceFingerprint: used.sourceFingerprint,
+              }
+            : claimFrom(sourceOf(path), unit),
+      };
+    },
   };
 }
 
@@ -406,7 +532,7 @@ function textLevels(
   const shown = form.getValues();
   return new Map(
     nested.flatMap(container => {
-      // Nothing in every language: an empty group is drawn for nothing.
+      // Nothing in every language, and no row or instance to write it in.
       if (heldValue(container.field, written[container.name]) === null) {
         return [];
       }
@@ -578,15 +704,18 @@ function useTranslationView(props: TranslationFormProps) {
     nested: set.nested,
     written,
     // Asked as a save is made, when what reads the form's rows is there too.
-    sourceOf: path => sources.sourceOf(path),
+    claimOf: path => sources.claimOf(path),
     reload: props.reload,
   });
   const { form } = editing;
   const sources = useFieldSources(
-    sourceFacts(props, site),
-    source,
-    set.nested,
-    form.getValues
+    {
+      facts: sourceFacts(props, site),
+      units: props.units,
+      nested: set.nested,
+      readRows: form.getValues,
+    },
+    source
   );
   const levels = textLevels(set.nested, written, form);
   const languageOf = (code: string): TranslationLanguage =>
@@ -632,6 +761,101 @@ interface PartProps {
   view: ReturnType<typeof useTranslationView>;
 }
 
+/** The value at a full form path, rows by their place between the steps. */
+function valueAt(
+  values: Readonly<Record<string, unknown>>,
+  path: string
+): unknown {
+  let at: unknown = values;
+  for (const step of path.split(".")) {
+    if (typeof at !== "object" || at === null) return undefined;
+    at = (at as Record<string, unknown>)[step];
+  }
+  return at;
+}
+
+function documentPathOf(document: TranslatedDocument): string {
+  return document.kind === "single"
+    ? `/singles/${document.slug}`
+    : `/collections/${document.slug}/entries/${document.id}`;
+}
+
+/**
+ * Puts a suggestion's text in the field the translator chose it for: what Use
+ * and Edit both do (Edit then goes on writing there). The save records where
+ * the text came from, so no separate call is made.
+ */
+function putSuggestionInField(
+  path: string,
+  value: unknown,
+  view: ReturnType<typeof useTranslationView>
+): void {
+  view.editing.form.setValue(path, value, { shouldDirty: true });
+}
+
+/**
+ * What the translator may do with a suggestion held for the text at `path`:
+ * put it in the field — naming what the suggestion itself was made from, so
+ * the save records that rather than the source on screen — or take it off the
+ * document. Undefined where there is none, or where the reader may not change
+ * the text.
+ */
+function suggestionChoicesOf(
+  path: string,
+  suggested:
+    | {
+        id: string;
+        value: unknown;
+        sourceLocale: string;
+        sourceFingerprint: string;
+      }
+    | undefined,
+  writable: boolean,
+  view: ReturnType<typeof useTranslationView>,
+  props: TranslationFormProps
+):
+  | {
+      onUse: () => void;
+      onEdit: () => void;
+      onDismiss: () => void;
+    }
+  | undefined {
+  if (suggested === undefined || !writable) return undefined;
+  return {
+    onUse: () => {
+      view.sources.usedSuggestion(path, suggested);
+      putSuggestionInField(path, suggested.value, view);
+    },
+    onEdit: () => {
+      view.sources.usedSuggestion(path, suggested);
+      putSuggestionInField(path, suggested.value, view);
+    },
+    onDismiss: () => {
+      void dismissTranslationSuggestion(
+        documentPathOf(props.document),
+        suggested.id,
+        props.target.code
+      )
+        .then(async () => {
+          // The dismissal is on the server either way; the page says so when
+          // it cannot read again, rather than showing the suggestion as if
+          // it still stood.
+          const reread = await props.reload?.();
+          if (props.reload !== undefined && reread === undefined) {
+            toast.warning(
+              "The suggestion was dismissed, but the page couldn't read again."
+            );
+          }
+        })
+        .catch(error =>
+          toast.error(
+            apiErrorMessage(error, "The suggestion couldn't be dismissed.")
+          )
+        );
+    },
+  };
+}
+
 /** One field's row, or one text's inside a container, by its path. */
 function RowAt({
   props,
@@ -648,6 +872,16 @@ function RowAt({
   const { sources, languageOf, labelOf, readOnly } = view;
   const path = translated.name;
   const from = sources.sourceOf(path);
+  const unit = sources.unitAt(path);
+  const suggested = unit?.suggestion ?? undefined;
+  const writable = !readOnly && unit?.canEdit !== false;
+  const suggestionChoices = suggestionChoicesOf(
+    path,
+    suggested,
+    writable,
+    view,
+    props
+  );
   return (
     <TranslationFieldRow
       translated={translated}
@@ -657,14 +891,18 @@ function RowAt({
           ? undefined
           : {
               language: languageOf(from),
-              value: sources.valuesAt(path)[from],
+              value: sources.valueIn(path, from),
               eligible: sources.eligibleFor(path),
             }
       }
       labelOf={labelOf}
       onSourceChange={code => sources.choose(path, code)}
-      outOfDate={outOfDate}
-      readOnly={readOnly}
+      outOfDate={unit === undefined ? outOfDate : unit.outOfDate === true}
+      readOnly={readOnly || unit?.canEdit === false}
+      suggestion={
+        suggested === undefined ? undefined : { value: suggested.value }
+      }
+      suggestionChoices={suggestionChoices}
       review={row => (
         <FieldSourceReview
           document={props.document}
@@ -687,7 +925,7 @@ function FieldAt({
   row,
   ...part
 }: PartProps & { row: TranslationField }): JSX.Element | null {
-  const { levels, set, isOutOfDate } = part.view;
+  const { levels, set, sources, isOutOfDate } = part.view;
   const outOfDate = isOutOfDate(row.name);
   const level = levels.get(row.name);
   if (level !== undefined) {
@@ -695,7 +933,11 @@ function FieldAt({
       <NestedTextLevel
         level={level}
         inherited={OPEN_GATE}
-        outOfDate={outOfDate}
+        // Said of the container only where it is not said of the texts inside.
+        outOfDate={
+          outOfDate &&
+          textsIn(level).every(({ path }) => sources.unitAt(path) === undefined)
+        }
         drawText={(text: NestedText, gate: FieldGate) => (
           <RowAt
             key={text.path}
@@ -816,8 +1058,8 @@ function Head({ props, view }: PartProps): JSX.Element {
           { label: title },
         ]}
       />
-      {/* The trail shows it; a heading says it. */}
-      <h1 className="sr-only">{title}</h1>
+      {/* The trail shows it; the shared header says it, unseen. */}
+      <PageHeader title={title} className="sr-only" />
       <TranslationStrip
         sourceLabel={paired ? labelOf(pageSource) : undefined}
         targetLabel={target.label}

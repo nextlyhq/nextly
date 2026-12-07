@@ -26,7 +26,7 @@ import type {
 } from "@nextlyhq/blocks-engine";
 
 import { revealNode } from "../canvas/reveal-node";
-import { labelNotInName } from "../label-in-name.fixture";
+import { labelNotInName } from "../shared/label-in-name.fixture";
 import { ShowInspectorContext } from "../shell/show-inspector";
 
 import { IMAGE_ALT_CHECK } from "./image-alt-check";
@@ -112,6 +112,25 @@ describe("the count beside Publish", () => {
     expect(chip().textContent).toBe("2 checks");
     redraw(page({ a: undefined, b: "Two" }));
     expect(chip().textContent).toBe("1 check");
+  });
+
+  it("lets its word step aside in a crowded top bar, keeping the count and its name", () => {
+    const { redraw } = mount(page({ a: undefined, b: undefined }));
+    // The bar sets aside only what carries `data-topbar-word`: the word, not
+    // the count, which stays drawn beside the dot.
+    const word = chip().querySelector("[data-topbar-word]");
+    expect(word?.textContent).toBe(" checks");
+    expect(chip().textContent).toBe("2 checks");
+    expect(screen.getByRole("button", { name: "2 checks" })).toBe(chip());
+    redraw(page({ a: undefined, b: "Two" }));
+    expect(chip().querySelector("[data-topbar-word]")?.textContent).toBe(
+      " check"
+    );
+  });
+
+  it("CONTROL: keeps Checks whole at none, with nothing to set aside", () => {
+    mount(page({ a: "One" }));
+    expect(chip().querySelector("[data-topbar-word]")).toBeNull();
   });
 
   it("says Checks with a tick when nothing needs attention", () => {

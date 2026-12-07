@@ -33,7 +33,7 @@ import {
 import * as React from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { useEditorState, type EditorState } from "../editor-state";
+import { useEditorState, type EditorState } from "../store/editor-state";
 import { InspectorPanel } from "./inspector-panel";
 
 beforeAll(() => {
@@ -158,13 +158,51 @@ describe("the HTML tag menu", () => {
 });
 
 describe("Anchor (ID)", () => {
-  it("is named for what it does, with the hint", () => {
+  it("is named for what it does, its hint in its tooltip rather than standing under it", () => {
     const html = advancedOf("hero");
     expect(within(html).getByLabelText("Anchor (ID)")).toBeTruthy();
-    expect(
-      within(html).getByText("Lets a link jump here: #your-id")
-    ).toBeTruthy();
+    expect(html.textContent).not.toContain("Lets a link jump here");
     expect(within(html).queryByLabelText("CSS id")).toBeNull();
+  });
+});
+
+describe("the Advanced fields' hints, in their tooltips", () => {
+  const HINTS = [
+    ["Anchor (ID)", "Lets a link jump here: #your-id"],
+    ["CSS classes", "Separate names with spaces."],
+  ] as const;
+
+  it.each(HINTS)("%s says its hint on hover", async (label, hint) => {
+    const html = advancedOf("hero");
+    fireEvent.pointerMove(within(html).getByLabelText(label));
+    const tip = await screen.findByRole("tooltip", {}, { timeout: 2000 });
+    expect(tip.textContent).toContain(hint);
+  });
+
+  it.each(HINTS)("%s says its hint on keyboard focus", async (label, hint) => {
+    const html = advancedOf("hero");
+    fireEvent.keyDown(document.body, { key: "Tab" });
+    const field = within(html).getByLabelText(label);
+    act(() => field.focus());
+    const tip = await screen.findByRole("tooltip", {}, { timeout: 2000 });
+    expect(tip.textContent).toContain(hint);
+    // And to a screen reader: the field is described by its open tooltip.
+    const described = (field.getAttribute("aria-describedby") ?? "")
+      .split(" ")
+      .map(id => document.getElementById(id)?.textContent ?? "")
+      .join(" ");
+    expect(described).toContain(hint);
+  });
+
+  it.each(HINTS)("%s says its hint on a tap", async (label, hint) => {
+    const html = advancedOf("hero");
+    const field = within(html).getByLabelText(label);
+    fireEvent.pointerDown(field, { pointerType: "touch" });
+    act(() => field.focus());
+    fireEvent.pointerUp(field, { pointerType: "touch" });
+    fireEvent.click(field);
+    const tip = await screen.findByRole("tooltip", {}, { timeout: 2000 });
+    expect(tip.textContent).toContain(hint);
   });
 });
 

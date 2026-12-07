@@ -314,7 +314,7 @@ export { keyHint } from "./shell/key-hint";
  * the editor asks — a second reading of `node.locked` would miss that deleting
  * a container is refused by a lock anywhere inside it, while moving one is not.
  */
-export { isLocked, lockBlockingDelete, lockBlockingMove } from "./locking";
+export { isLocked, lockBlockingDelete, lockBlockingMove } from "./store/locking";
 
 /**
  * @experimental How a lock reads across a whole selection.
@@ -663,3 +663,61 @@ export type {
   PageFacts,
   UnpublishedPart,
 } from "./page-checks/page-facts";
+
+/**
+ * @experimental The mark that says whether a reusable thing is linked or a
+ * copy, for the Page Builder plugin's screens, which name the same things as
+ * the editor and draw the same mark.
+ */
+export { ReuseMark, type ReuseMarkProps } from "./shared/block-icon";
+
+/**
+ * @experimental The editor's glossary: the words an author reads for each of
+ * its ideas.
+ *
+ * Exported for the Page Builder plugin's admin screens, which name the same
+ * ideas as the editor and read the same words, so a rename is one edit. The
+ * retired words and their rules stay inside the repository: the test that
+ * reads them imports the glossary's source.
+ */
+export {
+  ADD_PANEL_WORDS,
+  BOX_DESCRIPTION,
+  CHOICE_WORDS,
+  CONNECT_WORDS,
+  CONVERSION_WORDS,
+  DESIGN_ACTION_WORDS,
+  EDITOR_WORDS,
+  GAP_WORDS,
+  HEADER_FOOTER_WORDS,
+  IMAGE_FIT_WORDS,
+  INDUSTRY_KEYWORDS,
+  LINK_WORDS,
+  MESSAGE_WORDS,
+  ONE_HEADER_WORDS,
+  PANEL_TOGGLE_WORDS,
+  POSITION_WORDS,
+  PROPERTY_WORDS,
+  REUSE_FAMILY_WORDS,
+  SAVED_SECTION_SIZE_WORDS,
+  SCREEN_SIZE_WORDS,
+  SIZE_WORDS,
+  VARIABLE_WORDS,
+  VERB_WORDS,
+  changeForThis,
+  connectedTo,
+  contentThisPageLoads,
+  headerAndFooterLabel,
+  headerAndFooterNamed,
+  letEachPageChange,
+  ownHeaderDeleteUnfinished,
+  ownHeaderKeptInUse,
+  ownHeaderKeptUnchecked,
+  ownHeaderMade,
+  propertiesCount,
+  propertyCount,
+  savedACopy,
+  turnedIntoComponent,
+  type EditorWord,
+  type ReuseFamily,
+} from "./glossary";

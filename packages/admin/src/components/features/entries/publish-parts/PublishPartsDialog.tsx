@@ -20,8 +20,14 @@
  * @module components/features/entries/publish-parts/PublishPartsDialog
  */
 
-import type { JSX } from "react";
-import { useId, useState } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type JSX,
+  type RefObject,
+} from "react";
 
 import { AlertTriangle, Loader2 } from "@admin/components/icons";
 import {
@@ -46,9 +52,13 @@ import {
   apiErrorMessage,
   validationIssues,
 } from "@admin/lib/api/parseApiError";
-import { refusedAsChangedSince } from "@admin/lib/document-version";
+import {
+  refusedAsChangedSince,
+  staleVersionOf,
+} from "@admin/lib/document-version";
 import type { ShownCopy } from "@admin/lib/document-version";
 import type {
+  PartMarks,
   PartsLanguageOutcome,
   PublishPartsDirection,
   PublishPartsResult,
@@ -59,6 +69,7 @@ import type { PartReview } from "@admin/types/workflows";
 import { useReturnFocusOnClose } from "../../releases/dialog-opener";
 import type { LanguageLabel } from "../publishAllOutcomes";
 
+import { changedSinceDescribed, sameMarks } from "./described-changes";
 import type { TranslationOverview } from "./out-of-date";
 import {
   movedParts,
@@ -77,6 +88,11 @@ import {
   type PartsChoice,
 } from "./publish-parts-choice";
 import {
+  usePartsSections,
+  type PublishPartsChosen,
+} from "./publish-parts-sections";
+import {
+  describedPastReview,
   readyProblems,
   refusedForApprovalAlone,
   type ReadyProblem,
@@ -198,6 +214,15 @@ function answerOf(query: {
   return query.isError ? undefined : query.data;
 }
 
+/** Whether `error` is an `AbortError`: a step the person called off. */
+function isAbort(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (error as { name?: unknown }).name === "AbortError"
+  );
+}
+
 /** Whether the server refuses to publish a chosen language without the shared fields. */
 function needsShared(refusal: unknown): boolean {
   return validationIssues(refusal).some(
@@ -226,6 +251,11 @@ interface DescribedParts {
   describedPastReview: boolean;
   /** Why the server refuses the request, if it does. */
   error: Error | null;
+  /**
+   * What the description of the request was made from: its own, or, where it was refused for
+   * want of approval alone, what the refusal says it was made from.
+   */
+  from: { _rev?: string; marks?: PartMarks } | undefined;
 }
 
 /** Whether what publishing every language would do is asked: for a publish among languages. */
@@ -301,6 +331,7 @@ function useDescribedParts({
       answered &&
       (!description.isError || refusedForApprovalAlone(description.error)),
     error: description.error,
+    from: answerOf(description) ?? describedPastReview(description.error),
   };
 }
 
@@ -407,8 +438,12 @@ function usePartsMove({
   onPublished,
   onOpenChange,
   onRefused,
+  before,
   choice,
   request,
+  moved,
+  parts,
+  confirming,
 }: Pick<
   PublishPartsDialogProps,
   | "target"
@@ -420,24 +455,80 @@ function usePartsMove({
   | "onOpenChange"
 > & {
   onRefused: () => void;
+  /**
+   * The steps the dialog's sections give (`useBeforePublishParts`), run with
+   * the parts as sent before a publish moves them.
+   */
+  before: (chosen: PublishPartsChosen, signal: AbortSignal) => Promise<void>;
   /** The parts as the person chose them. */
   choice: PartsChoice;
   /** What is sent: the choice, less what is not offered. */
   request: PartsChoice;
+  /** What goes live: what is sent, and the shared fields a first publish takes with it. */
+  moved: PartsChoice;
+  /** The confirm under way, aborted when the dialog closes: it then sends nothing. */
+  confirming: RefObject<AbortController | null>;
+  /** The parts as the server describes them, and so what is sent was made of. */
+  parts: DescribedParts;
 }): {
   confirm: (withoutReview?: string) => Promise<void>;
   pending: boolean;
   error: Error | null;
+  /** The marks of the description a refused move was made of, where it had one. */
+  refusedMarks: PartMarks | undefined;
   /** The last refusal no longer holds the parts it was of. */
   forgetRefusal: () => void;
 } {
   const move = usePublishParts({ target, direction, shown });
-  const [refusedChoice, setRefusedChoice] = useState<PartsChoice | null>(null);
+  const [refused, setRefused] = useState<{
+    choice: PartsChoice;
+    marks: PartMarks | undefined;
+  } | null>(null);
+  // What a section's step refused the publish with, and whether the steps
+  // are running: the confirm is held while they do.
+  const [stepRefusal, setStepRefusal] = useState<Error | null>(null);
+  const [stepping, setStepping] = useState(false);
+  /**
+   * The sections' steps, before a publish: true to go on. A step called off
+   * keeps the dialog open with nothing published and nothing said, as the
+   * person's own answer; one that fails says why, in the dialog.
+   */
+  const stepsLetPublish = async (signal: AbortSignal): Promise<boolean> => {
+    if (direction !== "publish") return true;
+    setStepRefusal(null);
+    setStepping(true);
+    try {
+      await before({ locales: moved.locales, shared: moved.shared }, signal);
+      return true;
+    } catch (error) {
+      if (!isAbort(error)) {
+        setStepRefusal(
+          error instanceof Error ? error : new Error(String(error))
+        );
+      }
+      return false;
+    } finally {
+      setStepping(false);
+    }
+  };
   const confirm = async (withoutReview?: string): Promise<void> => {
+    const controller = new AbortController();
+    confirming.current?.abort();
+    confirming.current = controller;
+    if (!(await stepsLetPublish(controller.signal))) return;
+    // Closed while the steps ran: the person called it off before anything
+    // was sent.
+    if (controller.signal.aborted) return;
+    // As they were when the person confirmed them, past a review the server refuses to describe
+    // too: it says what it described them from.
+    // A server that said neither leaves what publishing every language was described from.
+    const made = parts.from;
+    const described = made?._rev ?? parts.everyLanguageAnswer?._rev;
     try {
       const done = await move.mutateAsync({
         locales: request.locales,
         shared: request.shared,
+        ...(described === undefined ? {} : { described }),
         ...(withoutReview === undefined
           ? {}
           : { withoutReview: { reason: withoutReview } }),
@@ -462,17 +553,20 @@ function usePartsMove({
       onOpenChange(false);
     } catch {
       // Shown in the dialog beside the parts it names; the dialog stays open, back on the parts.
-      setRefusedChoice(choice);
+      setRefused({ choice, marks: made?.marks });
       onRefused();
     }
   };
-  const ofThisChoice =
-    refusedChoice !== null && sameParts(refusedChoice, choice);
+  const ofThisChoice = refused !== null && sameParts(refused.choice, choice);
   return {
     confirm,
-    pending: move.isPending,
-    error: ofThisChoice ? move.error : null,
-    forgetRefusal: () => setRefusedChoice(null),
+    pending: move.isPending || stepping,
+    error: stepRefusal ?? (ofThisChoice ? move.error : null),
+    refusedMarks: ofThisChoice ? refused.marks : undefined,
+    forgetRefusal: () => {
+      setRefused(null);
+      setStepRefusal(null);
+    },
   };
 }
 
@@ -515,6 +609,53 @@ function generalRefusals(
   );
 }
 
+/** A refusal because the document changed, where what changed is not known. */
+const CHANGED_SINCE_OPENED =
+  "This document changed since you opened it. Review the latest version, then try again.";
+
+/**
+ * What a move refused because the document changed says: what changed, once the parts are described
+ * as they are now and a mark of one differs from the description the move was made of, or the
+ * server itself refused it; null for any other refusal.
+ */
+function changedSentence(
+  refusal: Error | null,
+  {
+    before,
+    parts,
+    direction,
+    labelOf,
+  }: {
+    before: PartMarks | undefined;
+    parts: DescribedParts;
+    direction: PublishPartsDirection;
+    labelOf: LanguageLabel;
+  }
+): string | null {
+  if (refusal === null || !refusedAsChangedSince(refusal)) return null;
+  // Said once the parts are described as they are now.
+  if (parts.checking) return null;
+  const now = parts.describedPastReview ? parts.from?.marks : undefined;
+  return before !== undefined &&
+    now !== undefined &&
+    movedSinceDescribed(refusal, before, now)
+    ? changedSinceDescribed({ before, now, direction, labelOf })
+    : CHANGED_SINCE_OPENED;
+}
+
+/**
+ * Whether what refused a move changed since the parts were described. A move held back from the
+ * editor's copy where nothing did was held by a change made before they were described, after the
+ * editor opened the document.
+ */
+function movedSinceDescribed(
+  refusal: Error,
+  before: PartMarks,
+  now: PartMarks
+): boolean {
+  return staleVersionOf(refusal) !== undefined || !sameMarks(before, now);
+}
+
 /**
  * Focus that closing left on nothing, sent to the editor's main button: what opened the dialog
  * may have been held while it ran, and held controls cannot keep the focus.
@@ -525,6 +666,33 @@ function focusMainButton(event: Event): void {
   if (main === null) return;
   event.preventDefault();
   main.focus();
+}
+
+/**
+ * The confirm under way, aborted on a close, when the dialog leaves the page,
+ * and when the parts chosen change: a confirm still waiting on a section's
+ * step, and the step, then know it was called off, made for the dialog and
+ * the parts as they were.
+ */
+function useConfirming(
+  open: boolean,
+  choice: PartsChoice
+): RefObject<AbortController | null> {
+  const confirming = useRef<AbortController | null>(null);
+  useEffect(() => {
+    if (!open) confirming.current?.abort();
+  }, [open]);
+  const chosenKey = `${choice.locales.join(",")}|${String(choice.shared)}`;
+  useEffect(() => {
+    confirming.current?.abort();
+  }, [chosenKey]);
+  useEffect(
+    () => () => {
+      confirming.current?.abort();
+    },
+    []
+  );
+  return confirming;
 }
 
 export function PublishPartsDialog(
@@ -549,10 +717,21 @@ export function PublishPartsDialog(
   const { request } = parts;
   const { rows, facts } = useDrawnParts({ ...props, choice, parts });
   const describeAgain = useDescribePartsAgain(props.target);
+  // What plugins add to a publish: drawn under the parts, and asked before
+  // they go live.
+  const sections = usePartsSections();
+  // What goes live, a first publish's shared fields among it: what a section
+  // is asked about, though the request leaves them to the server.
+  const moved = movedParts(request, { languages, ...parts });
+  const confirming = useConfirming(open, choice);
   const move = usePartsMove({
     ...props,
     choice,
     request,
+    moved,
+    confirming,
+    parts,
+    before: sections.before,
     onRefused: () => setReason(null),
   });
   // What the server refuses, by part: from the move when it was refused, else from the
@@ -562,7 +741,7 @@ export function PublishPartsDialog(
   // What holds Publish where a workflow governs the document, each with its fix. A field it
   // lists is said there, and not again among the general refusals.
   const problems = problemsOf(review, direction, {
-    choice: movedParts(request, { languages, ...parts }),
+    choice: moved,
     refusal,
     translated,
     labelOf,
@@ -621,6 +800,13 @@ export function PublishPartsDialog(
           />
         </fieldset>
         <Facts facts={facts} />
+        {direction === "publish"
+          ? sections.draw({
+              document: props.target,
+              locales: moved.locales,
+              shared: moved.shared,
+            })
+          : null}
 
         {review === undefined ? null : (
           <ReadyToPublish
@@ -644,7 +830,12 @@ export function PublishPartsDialog(
         <Outcome
           checking={parts.checking}
           messages={generalRefusals(refusal, refused, problems)}
-          refusal={refusal}
+          changed={changedSentence(refusal, {
+            before: move.refusedMarks,
+            parts,
+            direction,
+            labelOf,
+          })}
         />
 
         {reason !== null ? (
@@ -776,11 +967,12 @@ function Facts({ facts }: { facts: readonly string[] }): JSX.Element | null {
 function Outcome({
   checking,
   messages,
-  refusal,
+  changed,
 }: {
   checking: boolean;
   messages: readonly string[];
-  refusal: Error | null;
+  /** What a move refused because the document changed says. */
+  changed: string | null;
 }): JSX.Element {
   return (
     <>
@@ -802,12 +994,11 @@ function Outcome({
           {message}
         </p>
       ))}
-      {refusal !== null && refusedAsChangedSince(refusal) ? (
+      {changed === null ? null : (
         <p role="alert" className="text-sm text-danger-text">
-          This document changed since you opened it. Review the latest version,
-          then try again.
+          {changed}
         </p>
-      ) : null}
+      )}
     </>
   );
 }

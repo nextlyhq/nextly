@@ -737,7 +737,11 @@ export function bindingFieldsRoute(): {
     checksAccess: true, // The handler judges each caller.
     noStore: true,
     handler: async (req, ctx) => {
-      const body = await readBodyWith(req, BindingFieldsBody, "binding fields");
+      const body = await readBodyWith(
+        req,
+        BindingFieldsBody,
+        "connectable fields"
+      );
       return respondDoc(
         await readBindingFields(
           body,

@@ -292,7 +292,7 @@ test.describe("Delete component", () => {
       name: "This component can't be deleted yet",
     });
     await expect(refused).toContainText(
-      "A header & footer set uses this component"
+      "A header & footer uses this component"
     );
     await expect(
       refused.getByRole("link", { name: layoutTitle })

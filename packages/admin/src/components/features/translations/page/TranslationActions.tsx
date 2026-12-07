@@ -128,7 +128,6 @@ function useReturnFocus(): {
   };
 }
 
-/** The document, as its versions are addressed. */
 export function scopeOf(
   document: PartsTarget,
   documentId: string

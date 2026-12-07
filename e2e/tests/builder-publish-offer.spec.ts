@@ -243,9 +243,9 @@ test("names the page's unpublished Layout, and publishes it with the page", asyn
   await openBuilder(page, pageId);
   await pressPublish(page);
   await expect(offer(page)).toContainText(
-    "This page's header & footer set isn't published"
+    "This page's header & footer isn't published"
   );
-  await expect(offer(page)).toContainText("site's default header & footer set");
+  await expect(offer(page)).toContainText("site's default header & footer");
   await expect(offer(page)).toContainText(`Landing ${s}`);
   await offer(page).getByRole("button", { name: "Publish both" }).click();
   await expect(pageStatus(page)).toHaveText("Page status: Published");
@@ -333,11 +333,13 @@ test("asks about a Layout chosen on the form while the question was out", async 
   await page.getByRole("button", { name: "Publish", exact: true }).click();
   await asked;
   await picker.click();
-  await page.getByRole("option", { name: new RegExp(`^Late ${s}`) }).click();
+  await page
+    .getByRole("option", { name: new RegExp(`^Header & footer: Late ${s}`) })
+    .click();
   release();
 
   await expect(offer(page)).toContainText(
-    "This page's header & footer set isn't published"
+    "This page's header & footer isn't published"
   );
   await expect(offer(page)).toContainText(`Late ${s}`);
   expect(questions).toBe(2);
@@ -371,13 +373,13 @@ test("makes a set the site default from the Header & footer list, asking first a
     await page.getByRole("menuitem", { name: "Make site default" }).click();
 
     await expect(offer(page)).toContainText(
-      "This header & footer set uses 1 component that isn't published"
+      "This header & footer uses 1 component that isn't published"
     );
     await offer(page)
       .getByRole("button", { name: "Publish it, then make default" })
       .click();
     await expect(
-      page.getByText(`Site ${s} is now the site default header & footer.`)
+      page.getByText(`Header & footer: Site ${s} is now the site default.`)
     ).toBeVisible({ timeout: 15_000 });
     expect(await statusOf(api, "components", header)).toBe("published");
     const after = (await (
@@ -416,7 +418,7 @@ test("makes a set the site default from the Header & footer list, asking first a
       .click();
     await expect(settings).toBeHidden();
     await expect(
-      page.getByRole("list", { name: "Header & footer sets" })
+      page.getByRole("list", { name: "Headers & footers" })
     ).toBeVisible();
   } finally {
     if (previous !== null) {

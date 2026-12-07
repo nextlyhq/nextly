@@ -23,6 +23,7 @@ import type { ReactElement, ReactNode } from "react";
 import type { BlockRenderArgs, PageContext } from "../context";
 
 import { CONTENT } from "./categories";
+import { leftOutEmpty } from "./empty-words";
 import { quoteLooks } from "./looks";
 import {
   addressLinkFor,
@@ -69,8 +70,12 @@ const QUOTE_STYLE_KEY = "nx-quote";
  */
 export function renderQuote(
   args: BlockRenderArgs<QuoteProps>
-): ReactElement | Promise<ReactElement> {
+): ReactElement | Promise<ReactElement> | null {
   const { props, ctx, node } = args;
+  // A quote with no words is no quotation on the page, whoever it names
+  // (`./empty-words`). Judged before its link, so it waits on no entry. The
+  // canvas still draws it, for its author to type in.
+  if (leftOutEmpty(text(props.text), ctx)) return null;
   if (linksToEntry(props)) {
     // Claimed as this block's, as every linking block's entry read is.
     return linkFor(props, (collection, id) =>
@@ -82,14 +87,22 @@ export function renderQuote(
 
 /** The quote, with `cite` and its source's link where it has one. */
 function drawQuote(
-  { props, className, markProp, partClass, bound }: BlockRenderArgs<QuoteProps>,
+  {
+    props,
+    className,
+    markProp,
+    partClass,
+    bound,
+    ctx,
+  }: BlockRenderArgs<QuoteProps>,
   link: LinkAttributes | undefined
 ): ReactElement {
   const quoted = boundText(text(props.text), bound?.text);
   // Kept as text for the emptiness tests below; the date markup, when there is
-  // one, is added where each is drawn.
-  const attribution = text(props.attribution);
-  const source = text(props.source);
+  // one, is added where each is drawn. A name or a source with no words is
+  // none on the page, so a citation of neither draws no citation element.
+  const attribution = citedWords(props.attribution, ctx);
+  const source = citedWords(props.source, ctx);
   const cite = link === undefined ? {} : { cite: link.href };
   const markText = markProp?.("text");
 
@@ -130,6 +143,18 @@ function drawQuote(
       </figcaption>
     </figure>
   );
+}
+
+/**
+ * A citation's words as the quote draws them: as stored, or none where they
+ * say nothing and no author is looking.
+ */
+function citedWords(
+  value: unknown,
+  ctx: BlockRenderArgs<QuoteProps>["ctx"]
+): string {
+  const words = text(value);
+  return leftOutEmpty(words, ctx) ? "" : words;
 }
 
 /**
@@ -314,8 +339,17 @@ export const quote: BlockDefinition<QuoteProps, PageContext> = defineBlock({
       role: "content",
       type: "textarea",
       inline: true,
+      // Shown on the canvas while it is empty, so a new Quote is placed with
+      // no words of its own (the example below is for previews).
+      placeholder: "Type a quote…",
     },
-    attribution: { label: "Who said it", role: "content", type: "text" },
+    // Empty on a new Quote too, its placeholder drawn under the quotation.
+    attribution: {
+      label: "Who said it",
+      role: "content",
+      type: "text",
+      placeholder: "Who said it",
+    },
     source: {
       label: "Source",
       section: "Source",
@@ -345,6 +379,8 @@ export const quote: BlockDefinition<QuoteProps, PageContext> = defineBlock({
     spacing: true,
     dimensions: true,
     border: true,
+    // A box casts a shadow, as a container's or a button's does.
+    shadow: true,
     effects: true,
     position: true,
   },

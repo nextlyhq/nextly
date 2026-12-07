@@ -7,7 +7,6 @@
  */
 
 import type { ComponentLookup, NestingSource } from "@nextlyhq/blocks-engine";
-import * as React from "react";
 
 import type { BlockClipboardVerbs } from "../canvas/block-clipboard-verbs";
 import type { OfferSignal, SelectionOffer } from "../canvas/selection-offer";
@@ -17,10 +16,12 @@ import type {
   ToolbarActionId,
   TurnIntoChoice,
 } from "../canvas/toolbar-actions";
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
+import { rowIdOf } from "../panels/layers/layer-row-shortcuts";
 import type { SharedStyleOffer } from "../styles/shared-style-target";
 
 import type { BlockActions, ToolbarFocusSlot } from "./block-actions-context";
+import { focusIsOnCanvas, type CanvasFrameSlot } from "./shell-active";
 
 /**
  * The verbs for the current selection, as a surface OUTSIDE the provider is
@@ -255,12 +256,25 @@ export interface BlockKeyboardActionsResult {
   readonly clipboard: BlockClipboardVerbs;
 }
 
-/**
- * Holds the canvas's frame, or `null` while there is none.
- *
- * A slot rather than a context read inside the hook: the canvas frame's
- * context changes with every zoom and resize the canvas reports, and the
- * Escape binding needs only the frame, when the key lands. Filled by a child
- * of its own, so a resize re-renders that child alone.
+/*
+ * The slot the canvas's frame is read into, declared beside the reader that
+ * fills it and the rail that reads one too.
  */
-export type CanvasFrameSlot = React.MutableRefObject<HTMLIFrameElement | null>;
+export type { CanvasFrameSlot } from "./shell-active";
+
+/**
+ * Whether Delete and Backspace are the editor's where focus is: on the canvas,
+ * on nothing, or on a Layers row, each of which stands for blocks. On a
+ * control anywhere else (a style tile, a button in the right panel, a menu)
+ * the key is the author's, and a block must not vanish because a control
+ * had focus when they reached for it.
+ */
+export function focusTakesDeleteKeys(frame: HTMLIFrameElement | null): boolean {
+  const doc = frame?.ownerDocument ?? document;
+  return focusIsOnCanvas(frame, doc) || rowIdOf(doc.activeElement) !== null;
+}
+
+/** Whether Ctrl/Cmd+A selects every block: only from the canvas, or nothing. */
+export function focusTakesSelectAll(frame: HTMLIFrameElement | null): boolean {
+  return focusIsOnCanvas(frame, frame?.ownerDocument ?? document);
+}

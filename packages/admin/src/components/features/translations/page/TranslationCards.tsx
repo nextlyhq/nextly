@@ -40,6 +40,14 @@ const PAIR = "@xl/cards:grid @xl/cards:grid-cols-2 @xl/cards:gap-x-4";
 const CELL =
   "min-w-0 @xl/cards:border-x @xl/cards:border-border @xl/cards:bg-card @xl/cards:px-5";
 
+/**
+ * The keyboard's mark on a control of the language being written: the same
+ * ring the admin's own controls draw, drawn here for the field controls whose
+ * classes belong to the renderer they are built by.
+ */
+const TARGET_FOCUS_MARK =
+  "[&_input:focus-visible]:outline-solid [&_textarea:focus-visible]:outline-solid [&_select:focus-visible]:outline-solid [&_input:focus-visible]:outline-2 [&_textarea:focus-visible]:outline-2 [&_select:focus-visible]:outline-2 [&_input:focus-visible]:outline-ring [&_textarea:focus-visible]:outline-ring [&_select:focus-visible]:outline-ring";
+
 /** A language's name at the head of its card, or of its half on a phone. */
 const HEADING = "font-mono text-xs uppercase text-muted-foreground";
 
@@ -125,7 +133,10 @@ export function CardRow({
           <div className="relative @xl/cards:py-3">{source}</div>
         </div>
       )}
-      <div className={CELL} data-slot="translation-target">
+      <div
+        className={cn(CELL, TARGET_FOCUS_MARK)}
+        data-slot="translation-target"
+      >
         <p className={cn(HEADING, "mb-2 @xl/cards:hidden")}>{targetLabel}</p>
         <div className="relative @xl/cards:py-3">{target}</div>
       </div>

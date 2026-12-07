@@ -121,17 +121,6 @@ function pages(count: number): string {
   return `${String(count)} ${count === 1 ? "page" : "pages"}`;
 }
 
-/** The site default, named in bold when the person may read its title. */
-function SiteDefault({ name }: { name: string | null }): JSX.Element {
-  return name === null ? (
-    <>the site default</>
-  ) : (
-    <>
-      the site default, <strong>{name}</strong>
-    </>
-  );
-}
-
 /** The tag beside a page in the idle list. */
 const STATE_TAGS: Record<CheckedPageState, string> = {
   published: "Published",
@@ -212,7 +201,6 @@ function IdleBody({ check }: { check: RemovalCheck }): JSX.Element {
   const total = check.pages.length + check.unreadable;
   const named = check.pages.slice(0, PAGES_NAMED);
   const more = total - named.length;
-  const target = check.siteDefault ?? "the site default";
   return (
     <div className="space-y-3">
       {named.length > 0 ? (
@@ -237,7 +225,7 @@ function IdleBody({ check }: { check: RemovalCheck }): JSX.Element {
       {check.liveRows > 0 ? (
         <Alert variant="warning">
           <AlertDescription>
-            {`${String(check.liveRows)} published ${check.liveRows === 1 ? "page switches" : "pages switch"} to ${target}'s header and footer right away.`}
+            {`${String(check.liveRows)} published ${check.liveRows === 1 ? "page switches" : "pages switch"} to the site default's header and footer right away.`}
           </AlertDescription>
         </Alert>
       ) : null}
@@ -278,7 +266,7 @@ function RefusedBody({
       ) : null}
       <p className="text-sm text-muted-foreground">
         {phase.complete
-          ? `Ask someone who can edit ${left === 1 ? "it" : "them"} to choose another header & footer set, then try again.`
+          ? `Ask someone who can edit ${left === 1 ? "it" : "them"} to choose another header & footer, then try again.`
           : "Not every page could be checked. Try again in a moment."}
       </p>
     </div>
@@ -362,36 +350,18 @@ const FACES: {
   ) => Face;
 } = {
   idle: (_phase, { check, published, total }) => ({
-    title: "Remove header & footer set",
-    sentence: (
-      <>
-        {`${pages(total)} ${uses(total)} this header & footer set. Move ${them(total)} to `}
-        <SiteDefault name={check.siteDefault} />
-        {`, and then ${published ? "delete or unpublish" : "delete"} it, or close and choose another header & footer set for ${them(total)} yourself.`}
-      </>
-    ),
+    title: "Remove header & footer",
+    sentence: `${pages(total)} ${uses(total)} this header & footer. Move ${them(total)} to the site default, and then ${published ? "delete or unpublish" : "delete"} it, or close and choose another header & footer for ${them(total)} yourself.`,
     body: <IdleBody check={check} />,
   }),
-  moving: (phase, { check, moved, total }) => ({
+  moving: (phase, { moved, total }) => ({
     title: "Moving pages",
-    sentence: (
-      <>
-        {"Moving pages to "}
-        <SiteDefault name={check.siteDefault} />
-        {`. Keep this open; the header & footer set is ${removed(phase.action)} when every page has moved. If you close this, moving stops; pages already moved stay on ${check.siteDefault ?? "the site default"}.`}
-      </>
-    ),
+    sentence: `Moving pages to the site default. Keep this open; the header & footer is ${removed(phase.action)} when every page has moved. If you close this, moving stops; pages already moved stay on the site default.`,
     body: <MoveBar moved={moved} total={total} running />,
   }),
-  stopped: (phase, { check, moved, total }) => ({
+  stopped: (phase, { moved, total }) => ({
     title: "Stopped",
-    sentence: (
-      <>
-        {`${pages(moved)} now ${uses(moved)} `}
-        <SiteDefault name={check.siteDefault} />
-        {`. ${String(total - moved)} still ${uses(total - moved)} this header & footer set, so it was not ${removed(phase.action)}.`}
-      </>
-    ),
+    sentence: `${pages(moved)} now ${uses(moved)} the site default. ${String(total - moved)} still ${uses(total - moved)} this header & footer, so it was not ${removed(phase.action)}.`,
     body: <MoveBar moved={moved} total={total} running={false} />,
   }),
   done: (phase, { check, total }) => {
@@ -399,10 +369,10 @@ const FACES: {
     return {
       title:
         phase.action === "delete"
-          ? "Header & footer set deleted"
-          : "Header & footer set unpublished",
+          ? "Header & footer deleted"
+          : "Header & footer unpublished",
       succeeded: true,
-      sentence: `${pages(Math.max(total - left, 0))} moved to the site default${check.siteDefault === null ? "" : `, ${check.siteDefault}`}, and the header & footer set was ${removed(phase.action)}.`,
+      sentence: `${pages(Math.max(total - left, 0))} moved to the site default, and the header & footer was ${removed(phase.action)}.`,
       body:
         phase.liveLeft === undefined || left === 0 ? null : (
           <LiveLeftBody
@@ -418,13 +388,7 @@ const FACES: {
       left === 1 ? "one page still uses" : `${String(left)} pages still use`;
     return {
       title: "Some pages couldn't be moved",
-      sentence: (
-        <>
-          {`${String(moved)} of ${pages(total)} moved to `}
-          <SiteDefault name={check.siteDefault} />
-          {`. The header & footer set was not ${removed(phase.action)}, because ${still} it:`}
-        </>
-      ),
+      sentence: `${String(moved)} of ${pages(total)} moved to the site default. The header & footer was not ${removed(phase.action)}, because ${still} it:`,
       body: (
         <RefusedBody
           phase={phase}
@@ -435,8 +399,8 @@ const FACES: {
     };
   },
   failed: (phase, { moved }) => ({
-    title: "Remove header & footer set",
-    sentence: `${pages(moved)} moved to the site default. The header & footer set was not ${removed(phase.action)}.`,
+    title: "Remove header & footer",
+    sentence: `${pages(moved)} moved to the site default. The header & footer was not ${removed(phase.action)}.`,
     body: (
       <Alert variant="destructive">
         <AlertDescription>{phase.message}</AlertDescription>

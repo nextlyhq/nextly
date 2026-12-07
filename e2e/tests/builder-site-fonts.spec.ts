@@ -8,7 +8,7 @@
  *   page; picking Headings sets every heading and leaves paragraphs alone; a
  *   block with a font of its own keeps it. The page declares
  *   `--site-font-body` for a host's own CSS.
- * - A Headings font with no bold says so.
+ * - A Headings font with no bold draws no warning and offers no "Add Bold".
  * - Undo and Redo reverse the Body font.
  * - The rows are reached and changed with the keyboard alone; at the panel's
  *   narrowest they fit and the list stays in the window; the Type tab passes
@@ -183,8 +183,9 @@ async function openType(page: Page) {
       .getByRole("button", { name: "Design", exact: true })
       .click();
   }
-  await panel.getByRole("tab", { name: /^Type/ }).click();
-  const fonts = panel.getByRole("region", { name: "Body and headings fonts" });
+  await panel.getByRole("tab", { name: /^Text/ }).click();
+  // Named by its fold button, "Fonts, 2", as every folding section is.
+  const fonts = panel.getByRole("region", { name: /^Fonts, \d+$/ });
   await expect(fonts).toBeVisible({ timeout: 30_000 });
   return { panel, fonts };
 }
@@ -196,7 +197,7 @@ async function pick(
   entry: string
 ): Promise<void> {
   const { fonts } = await openType(page);
-  await fonts.getByRole("button", { name: new RegExp(`^${role},`) }).click();
+  await fonts.getByRole("button", { name: new RegExp(`^${role} \\(`) }).click();
   await page
     .getByRole("listbox", { name: role })
     .getByRole("option", { name: entry, exact: true })
@@ -237,20 +238,19 @@ test("Body and Headings reach every page: the canvas, its header and footer, the
       )
     ).not.toBe("");
 
-    // At the top of Type, above the way to the site's fonts.
+    // At the top of Type, under the Fonts header that carries the way to the
+    // site's fonts.
     const frame = await openBuilder(page);
-    const { panel, fonts } = await openType(page);
+    const { fonts } = await openType(page);
     await expect(
-      fonts.getByRole("button", { name: "Body font, Your site's own font" })
+      fonts.getByRole("button", { name: "Body font (Your site's own font)" })
     ).toBeVisible();
     await expect(
-      fonts.getByRole("button", { name: "Headings font, Same as body" })
+      fonts.getByRole("button", { name: "Headings font (Same as body)" })
     ).toBeVisible();
-    const top = async (locator: ReturnType<Page["locator"]>) =>
-      (await locator.boundingBox())?.y ?? Number.POSITIVE_INFINITY;
-    expect(await top(fonts)).toBeLessThan(
-      await top(panel.getByRole("button", { name: "Manage fonts…" }))
-    );
+    await expect(
+      fonts.getByRole("button", { name: "Manage fonts…" })
+    ).toBeVisible();
 
     // Body: every paragraph, the header's and the footer's, and the heading
     // with it while Headings is the same as body.
@@ -319,7 +319,7 @@ test("Body and Headings reach every page: the canvas, its header and footer, the
   }
 });
 
-test("a Headings font with no bold says so, and Undo and Redo reverse the Body font", async ({
+test("a Headings font with no bold draws no warning, and Undo and Redo reverse the Body font", async ({
   page,
 }) => {
   test.setTimeout(300_000);
@@ -330,10 +330,15 @@ test("a Headings font with no bold says so, and Undo and Redo reverse the Body f
     await openBuilder(page);
     await pick(page, "Headings font", "Lora");
     const { fonts } = await openType(page);
+    // Lora is loaded at 400 only and draws the headings, yet nothing warns
+    // about a missing bold and no "Add Bold" is offered.
     await expect(
-      fonts.getByText("Lora has no Bold, so browsers draw a fake bold")
+      fonts.getByRole("button", { name: "Headings font (Lora)" })
     ).toBeVisible();
-    await expect(fonts.getByRole("button", { name: "Add Bold" })).toBeVisible();
+    await expect(fonts.getByText(/has no Bold|fake bold/)).toHaveCount(0);
+    await expect(fonts.getByRole("button", { name: "Add Bold" })).toHaveCount(
+      0
+    );
 
     await pick(page, "Body font", "Serif");
     const body = async () =>
@@ -342,12 +347,12 @@ test("a Headings font with no bold says so, and Undo and Redo reverse the Body f
     await page.getByRole("button", { name: "Undo", exact: true }).click();
     await expect.poll(body).toBeUndefined();
     await expect(
-      fonts.getByRole("button", { name: "Body font, Your site's own font" })
+      fonts.getByRole("button", { name: "Body font (Your site's own font)" })
     ).toBeVisible();
     await page.getByRole("button", { name: "Redo", exact: true }).click();
     await expect.poll(body).toEqual({ fontFamily: { $token: "font.body" } });
     await expect(
-      fonts.getByRole("button", { name: "Body font, Serif" })
+      fonts.getByRole("button", { name: "Body font (Serif)" })
     ).toBeVisible();
   } finally {
     await seed(page, before);
@@ -396,7 +401,7 @@ test("the fonts are changed with the keyboard alone, fit the narrowest panel, an
       });
 
       // The keyboard alone: focus the row, open its list, move and pick.
-      const headings = fonts.getByRole("button", { name: /^Headings font,/ });
+      const headings = fonts.getByRole("button", { name: /^Headings font \(/ });
       await headings.focus();
       await page.keyboard.press("Enter");
       const list = page.getByRole("listbox", { name: "Headings font" });
@@ -420,7 +425,7 @@ test("the fonts are changed with the keyboard alone, fit the narrowest panel, an
       await expect
         .poll(async () => (await stored(page.request)).tokens?.siteText?.h1)
         .toMatchObject({ fontFamily: { $token: "font.heading" } });
-      await expect(headings).toHaveAccessibleName("Headings font, Lora");
+      await expect(headings).toHaveAccessibleName("Headings font (Lora)");
       await seed(page, { tokens: before.tokens, fonts: [LORA] });
     }
   } finally {
@@ -462,7 +467,12 @@ test("a role that may read Design but not change it sees the fonts and cannot ch
     const { fonts } = await openType(view);
     await expect(fonts).toContainText("Body font");
     await expect(fonts).toContainText("Your site's own font");
-    await expect(fonts.getByRole("button")).toHaveCount(0);
+    // Nothing to change: beside the section's fold, the one button is the
+    // way to the Fonts screen, which a reader sees read-only.
+    await expect(fonts.getByRole("button")).toHaveText([
+      /^Fonts\s*\d+$/,
+      "Manage fonts…",
+    ]);
     const headers = await writeHeaders(reader.context.request);
     const refused = await reader.context.request.patch(SITE_STYLE, {
       headers,

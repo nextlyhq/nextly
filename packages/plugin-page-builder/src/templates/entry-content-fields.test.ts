@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   entryBlocksFieldsOf,
+  entryRichTextFieldsOf,
   readEntryBlocksFields,
 } from "./entry-content-fields";
 
@@ -84,5 +85,46 @@ describe("a collection's blocks fields, read for a template", () => {
         "posts"
       )
     ).rejects.toThrow("the registry is down");
+  });
+});
+
+describe("a collection's rich-text fields, read for a template", () => {
+  it("names each stored on the entry, in order, by its label, else its key in words", () => {
+    const record = {
+      fields: [
+        { name: "title", type: "text" },
+        { name: "content", type: "richText", label: "Content" },
+        // An unnamed group: its fields stored on the entry.
+        { type: "group", fields: [{ name: "pullQuote", type: "richText" }] },
+        // The blocks field is Entry content's, never offered here.
+        { name: "body", type: "blocks" },
+      ],
+    };
+    expect(entryRichTextFieldsOf(record)).toEqual([
+      { name: "content", label: "Content" },
+      { name: "pullQuote", label: "Pull Quote" },
+    ]);
+  });
+
+  it("never one a repeater's rows or a named group store", () => {
+    const record = {
+      fields: [
+        { type: "repeater", fields: [{ name: "slides", type: "richText" }] },
+        {
+          name: "seo",
+          type: "group",
+          fields: [{ name: "summary", type: "richText" }],
+        },
+        // The control: one stored on the entry is offered.
+        { name: "content", type: "richText" },
+      ],
+    };
+    expect(entryRichTextFieldsOf(record).map(field => field.name)).toEqual([
+      "content",
+    ]);
+  });
+
+  it("none for a record that is not one", () => {
+    expect(entryRichTextFieldsOf(null)).toEqual([]);
   });
 });

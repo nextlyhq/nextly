@@ -585,6 +585,13 @@ export {
   type PluginCategory,
   type PluginAuditApi,
   type PluginAuditDeclaration,
+  // `ctx.files`, for a plugin with collections of private files, and what
+  // its calls take and answer.
+  type PluginFilesApi,
+  type StoreFileInput,
+  type StoredFileInfo,
+  type StoredFileContent,
+  type PrivateFileStorageInfo,
   // The helpers a plugin receives on `ctx.security`: passwords, opaque
   // secrets, one-purpose secrets and verifying the webhooks it receives.
   type PluginSecurityApi,
@@ -755,6 +762,26 @@ export {
   type AdminPlaces,
   type CoreAdminPlaceId,
 } from "./plugins";
+// A plugin package's declaration in its package.json: the format, reading
+// it, and the check a plugin's own tests run against its definition.
+// @experimental while the format settles.
+export {
+  PLUGIN_DATABASE_KINDS,
+  PLUGIN_PACKAGE_DECLARATION_FORMAT,
+  checkPluginPackageDeclaration,
+  comparePluginPackageDeclaration,
+  pluginPackageDeclarationJsonSchema,
+  readPluginPackageDeclaration,
+  type CheckPluginPackageDeclarationOptions,
+  type PluginContentTarget,
+  type PluginDatabaseKind,
+  type PluginDeclarationDifference,
+  type PluginDeclarationDifferenceKind,
+  type PluginPackageDeclaration,
+  type PluginPackageDeclarationReading,
+  type PluginPackageInstallOption,
+  type PluginPackageRegistration,
+} from "./plugins";
 export type { ForgetSendsInput } from "./domains/email/plugin-send-forgetting";
 // What a plugin is told of its queued emails' changes, and reads of them.
 export type {
@@ -798,6 +825,12 @@ export { listPageNumber, listPageOf } from "./runtime/routing/slug-param";
 // @experimental
 export { nextlyTags } from "./runtime/cache/nextly-tags";
 
+// One entry's own tag, without its collection's: what a write to that entry
+// expires, for a read that names one record by its id and should refresh
+// when that record changes, not when any of its siblings do.
+// @experimental
+export { entryIdTag } from "./runtime/cache/nextly-tags";
+
 // The paths every robots.txt of a Nextly site keeps crawlers out of, read
 // by `nextlyRobots` and by a plugin that serves the file.
 // @experimental
@@ -808,10 +841,22 @@ export { FRAMEWORK_CRAWL_EXCLUSIONS } from "./shared/crawl-exclusions";
 // @experimental
 export {
   publicAddressOf,
+  publicAddressesOf,
   typesWithoutAddress,
   type PublicAddress,
   type PublicAddressType,
 } from "./domains/public-addresses/public-address";
+// Why a `publicAddress` cannot be a type's address, judged by the rule a
+// start judges it by, for a plugin that derives one from its host's options.
+// @experimental
+export {
+  declaredPublicAddressProblem as publicAddressProblem,
+  type PublicAddressKind,
+} from "./domains/public-addresses/public-address-template";
+// The entry served at each home root read once for a scope of many reads, as
+// a sitemap makes.
+// @experimental
+export { withSiteRootsRead } from "./domains/public-addresses/site-root";
 
 // How each language's address is formed, by prefix or by domain, as the site
 // declares it: the address a path kept in one language is opened at.
@@ -837,7 +882,9 @@ export type {
   ParticipantTransaction,
   PluginPublicAddresses,
   PublicAddressParticipant,
+  RecheckedDocument,
   RefusedAddressUpdate,
+  SiteRootProvider,
 } from "./plugins/plugin-public-addresses";
 
 // The plugin limiter: `contributes.limits` rules and `ctx.limits`.
@@ -1026,7 +1073,15 @@ export type {
   ServiceOpts,
   PluginCollectionService,
   PluginCollectionTransaction,
+  PluginUpdateDryRun,
+  PluginUpdateResult,
 } from "./plugins/service-opts";
+// An update's dry run: the hook context key its hooks are handed, and what
+// the collection service's `updateEntry` takes to make one.
+export {
+  DRY_RUN_CONTEXT,
+  type UpdateDryRun,
+} from "./domains/collections/services/update-dry-run";
 // Exported alongside `PluginCollectionService` because a plugin typing its own
 // helper against `ctx.services.singles` needs to name the type, and an
 // unexported one leaves it reaching into a deep path or widening to `unknown`.
@@ -1309,6 +1364,21 @@ export type {
 export { runJobsPass } from "./domains/jobs/jobs-runner";
 export type { RunJobsPassOptions } from "./domains/jobs/jobs-runner";
 export type { RunJobsResult } from "./domains/jobs/run-jobs";
+// @experimental What an AI task declares in a plugin's `contributes.aiTasks`:
+// its shapes, role, instructions and where its result goes, and the context
+// its `toResult` is handed. Types only, from the root rather than
+// `nextly/runtime`, so reading them brings in no Next.js types; the plugin
+// SDK defines `defineAITask` over them. See `plugins/ai-tasks/types`.
+export type {
+  AITaskAbilities,
+  AITaskContentReader,
+  AITaskContext,
+  AITaskCostHint,
+  AITaskDeclaration,
+  AITaskPerson,
+  AITaskResultTarget,
+  AITaskShape,
+} from "./plugins/ai-tasks/types";
 // The QUEUE side. `nextly.jobs.queue` is the call almost every application
 // makes; everything above it is the machinery that then runs the work, and only
 // an application assembling its own runner needs those.
@@ -1400,6 +1470,10 @@ export {
 
 // Field types, guards, and helpers
 export * from "./collections/fields";
+
+// A collection's `files` option, which an app's or a plugin's collection may
+// declare (@experimental).
+export type { CollectionFilesConfig } from "./collections/config/collection-files";
 
 // Collection configuration (defineCollection, CollectionConfig, etc.)
 export {

@@ -109,9 +109,7 @@ export function TranslationPanel({
       >
         {title}
       </h2>
-      {status === undefined ? null : (
-        <PanelRow name="Status">{status}</PanelRow>
-      )}
+      {status === undefined ? null : <PanelRow name="Status">{status}</PanelRow>}
       {children}
       {shared.length === 0 ? null : (
         <PanelRow name="Shared fields">

@@ -47,6 +47,7 @@ vi.mock("@admin/services/entryApi", async importOriginal => {
       ...actual.entryApi,
       findByID: api.findByID,
       update: api.update,
+      translationUnits: () => Promise.resolve([]),
     },
   };
 });

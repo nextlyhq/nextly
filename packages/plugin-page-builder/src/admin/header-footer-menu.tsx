@@ -4,7 +4,10 @@
  * The "Header & footer" menu: one choice per page, with pictures.
  *
  * The site default by name, a separator, every other set, then "None"; a
- * second separator, then "Manage headers & footers ↗". Each item has a small
+ * second separator, then "Manage headers & footers ↗". On a site with one
+ * header & footer the menu is shorter: "Site header & footer", "None" and,
+ * after a separator, "Use a different header on this page" where it is
+ * offered; there is no list of sets to manage. Each item has a small
  * picture of the set (its header above its footer), its name in bold and a
  * muted note saying what it holds or why it is not offered. The trigger shows
  * the current choice the same way, so the menu reads the same in Page
@@ -18,6 +21,7 @@
  *
  * @module admin/header-footer-menu
  */
+import { BuilderPopoverContent } from "@nextlyhq/builder/shell";
 import {
   Button,
   Command,
@@ -27,10 +31,9 @@ import {
   CommandList,
   CommandSeparator,
   Popover,
-  PopoverContent,
   PopoverTrigger,
 } from "@nextlyhq/ui";
-import { Check, ChevronDown } from "lucide-react";
+import { Check, ChevronDown, Plus } from "lucide-react";
 import {
   useContext,
   useRef,
@@ -40,8 +43,9 @@ import {
   type RefObject,
 } from "react";
 
-import { ManageSetsContext } from "./editor/manage-sets";
+import { ManageSetsContext } from "./editor/header-footer/manage-sets";
 import {
+  OWN_HEADER_VALUE,
   SITE_DEFAULT_VALUE,
   type LayoutPickerView,
   type PickerOption,
@@ -146,7 +150,7 @@ function SearchNote({ search }: { search: MenuSearch }): JSX.Element {
     <>
       {search.searching && !search.answered
         ? "Searching…"
-        : "No header & footer sets match."}
+        : "No headers & footers match."}
     </>
   );
 }
@@ -321,11 +325,14 @@ export function PictureMenuPopover({
           />
         </Button>
       </PopoverTrigger>
-      <PopoverContent
+      <BuilderPopoverContent
         align="start"
         // As wide as the trigger, and never narrower than a name and its
-        // note read comfortably.
-        className="w-[var(--radix-popover-trigger-width)] min-w-64 p-0"
+        // note read comfortably. Its own token scope for the builder tokens
+        // its rows and tiles read: in the editor the shell's overlay host
+        // gives one too, but the same menu opens in the content editor's
+        // form, where nothing does.
+        className="nx-builder-tokens w-[var(--radix-popover-trigger-width)] min-w-64 p-0"
         onOpenAutoFocus={event => {
           // Into the list, so the arrow keys move through it at once: the
           // search field when there is one, else the list's own root.
@@ -338,7 +345,7 @@ export function PictureMenuPopover({
         }}
       >
         {children}
-      </PopoverContent>
+      </BuilderPopoverContent>
     </Popover>
   );
 }
@@ -397,10 +404,11 @@ function MenuList({
             option={option}
             current={option.value === view.value}
             picture={picture(option)}
+            oneHeader={view.oneHeader}
             onSelect={() => onChoose(option.value)}
           />
         ))}
-        {searching || manageHref === undefined ? null : (
+        {searching || manageHref === undefined || view.oneHeader ? null : (
           <ManageRow href={manageHref} onLeave={onLeave} />
         )}
       </CommandList>
@@ -451,15 +459,39 @@ function ManageRow({
   );
 }
 
-/** A row, and the separator after the site default that sets it apart. */
-function MenuRow(props: {
+/**
+ * A row, with the separator that sets it apart: after the site default in
+ * the list of sets, and before "Use a different header on this page", whose
+ * picture is a plus, since it makes something rather than choosing it.
+ */
+function MenuRow({
+  oneHeader,
+  ...props
+}: {
   option: PickerOption;
   current: boolean;
   picture: ReactNode;
+  oneHeader: boolean;
   onSelect: () => void;
 }): JSX.Element {
-  if (props.option.value !== SITE_DEFAULT_VALUE)
+  if (props.option.value === OWN_HEADER_VALUE) {
+    return (
+      <>
+        <CommandSeparator className="my-1" />
+        <OptionRow
+          {...props}
+          picture={
+            <span className="flex h-full w-full items-center justify-center rounded-sm border border-dashed border-[color:var(--nx-builder-border)] text-muted-foreground">
+              <Plus aria-hidden="true" className="size-3.5" />
+            </span>
+          }
+        />
+      </>
+    );
+  }
+  if (props.option.value !== SITE_DEFAULT_VALUE || oneHeader) {
     return <OptionRow {...props} />;
+  }
   return (
     <>
       <OptionRow {...props} />

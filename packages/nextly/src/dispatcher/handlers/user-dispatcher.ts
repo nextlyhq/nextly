@@ -247,7 +247,10 @@ const USER_METHODS: Record<string, MethodHandler<UsersService>> = {
         throw new Error("UserId and update data are required");
       const user = await svc.updateUser(
         p.userId,
-        body as Record<string, unknown>
+        body as Record<string, unknown>,
+        // Who the request authenticated as, named by the security rows of
+        // any role the update gives or takes.
+        currentRequestCaller()
       );
       return respondMutation("User updated.", user);
     },

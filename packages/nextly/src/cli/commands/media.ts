@@ -428,7 +428,7 @@ function enterProject(
  * given or discovered, that is not the project's own (`assertConfigInside`),
  * or from another directory.
  */
-async function projectConfig(
+export async function projectConfig(
   cwd: string,
   configPath: string | undefined,
   guard: ProjectGuard | null,
@@ -745,11 +745,15 @@ async function runMediaCommand(
     });
     const drizzle = adapter as unknown as DrizzleAdapter;
     installRegistryResolver(drizzle);
-    // Local disk is where the app keeps it, `public/uploads` in the
-    // project, resolved from --cwd rather than from where this runs.
+    // Local disk is where the app keeps it, `.nextly/uploads` in the
+    // project (and `public/uploads` until a site moves its files), resolved
+    // from --cwd rather than from where this runs.
     const mediaStorage = initializeMediaStorage({
       plugins: config.storage,
-      local: { uploadDir: path.resolve(cwd, "public/uploads") },
+      local: {
+        uploadDir: path.resolve(cwd, ".nextly/uploads"),
+        previousUploadDir: path.resolve(cwd, "public/uploads"),
+      },
     });
     const code = await body({
       context,
@@ -772,8 +776,9 @@ async function runMediaCommand(
  *
  * Booted as the plugin lifecycle command boots, with the config as the app
  * wrote it and boot migrations off, and torn down in a `finally`, so a
- * rebuild that fails leaves no running plugins behind. The connection stays
- * open for the caller to close.
+ * rebuild that fails leaves no running plugins behind, and no readiness read
+ * the boot began still running: the connection stays open for the caller to
+ * close, which it does at once.
  */
 async function reindexUsageWithServices(
   loaded: Awaited<ReturnType<typeof loadConfig>>,
@@ -790,6 +795,9 @@ async function reindexUsageWithServices(
   const { getHookRegistry } = await import("../../hooks/hook-registry");
   const { reindexMediaUsage } = await import(
     "../../domains/media/usage/reindex-usage"
+  );
+  const { stopCompanionReadinessWarmUp } = await import(
+    "../../init/warm-companion-readiness"
   );
   const { appConfig, pluginConsent, projectRoot } = loaded;
   try {
@@ -829,6 +837,8 @@ async function reindexUsageWithServices(
       say: line => console.log(line),
     });
   } finally {
+    // Before the teardown, while the command's connection is still open.
+    await stopCompanionReadinessWarmUp();
     await destroyRegisteredPlugins();
     clearServices();
   }

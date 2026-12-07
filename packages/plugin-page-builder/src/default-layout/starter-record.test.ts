@@ -31,7 +31,7 @@ function restored(value: unknown): unknown {
   );
 }
 
-const header = starterDocument("header", "pages");
+const header = starterDocument("header", "pages", []);
 
 describe("a starter's fingerprint", () => {
   it("is the same for the same content stored again under new ids, timestamps and key order", () => {
@@ -66,7 +66,7 @@ describe("a starter's fingerprint", () => {
       },
       footer: {
         id: "0196a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c",
-        fingerprint: starterFingerprint(starterDocument("footer", "pages")),
+        fingerprint: starterFingerprint(starterDocument("footer", "pages", [])),
       },
     };
     const value = encodeStarterRecord(record);
@@ -81,7 +81,7 @@ describe("the recorded starter", () => {
     header: { id: "h", fingerprint: starterFingerprint(header) },
     footer: {
       id: "f",
-      fingerprint: starterFingerprint(starterDocument("footer", "pages")),
+      fingerprint: starterFingerprint(starterDocument("footer", "pages", [])),
     },
   };
 
@@ -96,7 +96,7 @@ describe("the recorded starter", () => {
   it("names the area a component is the untouched starter for, by its id and its published content", () => {
     expect(untouchedStarterArea(record, "h", header)).toBe("header");
     expect(
-      untouchedStarterArea(record, "f", starterDocument("footer", "pages"))
+      untouchedStarterArea(record, "f", starterDocument("footer", "pages", []))
     ).toBe("footer");
     // The header's content under the footer's id is not the footer.
     expect(untouchedStarterArea(record, "f", header)).toBeNull();

@@ -15,7 +15,9 @@ import {
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectSeparator,
   SelectTrigger,
   SelectValue,
@@ -23,18 +25,14 @@ import {
 import * as React from "react";
 
 import { useCanvasTokenMode } from "../../canvas/prefers-dark";
-import {
-  focusVariableAfterPick,
-  pickedVariable,
-  useOfferedVariables,
-  VariableSelectItems,
-} from "../../panels/design/variable-choice";
-import type { SiteVariable } from "../../styles/style-colour";
+import { UNIT_MENU_WORDS } from "../../glossary/editor-words";
+import { VariableChoice } from "../../panels/design/variable-choice";
 import type { StyleControl } from "../../styles/style-controls";
 import {
   CSS_NUMBER,
   measurementOf,
   measurementOfText,
+  pxReadingOf,
   scrubbedValue,
   scrubOrigin,
   steppedValue,
@@ -44,8 +42,13 @@ import {
 } from "../../styles/style-numeric";
 import { useFieldDescription } from "../css-hint";
 
-import { InheritedValue } from "./inherited-value";
+import {
+  InheritedNoteId,
+  InheritedTag,
+  InheritedValue,
+} from "./inherited-value";
 import { useLabelScrub } from "./label-scrub";
+import { SourceTag, type SourceTagWords } from "./source-tag";
 import { CompactSides } from "./spacing-box";
 import type { CommitOutcome } from "./style-field-surroundings";
 import { keywordLabel } from "./style-keyword-labels";
@@ -55,7 +58,6 @@ import {
   commitDraft,
   TextField,
   storedText,
-  placeholderFor,
   useTypesLive,
 } from "./style-text-field";
 
@@ -108,6 +110,17 @@ export function describedWithUnit(
 }
 
 /**
+ * What describes a field, with the words said under it for the value in
+ * force where there are some: a description, never what marks it invalid.
+ */
+function withNote(
+  describedBy: string | undefined,
+  noteId: string | undefined
+): string | undefined {
+  return [describedBy, noteId].filter(Boolean).join(" ") || undefined;
+}
+
+/**
  * The id of words naming a field's unit for a screen reader, where the unit
  * shows only as a sign beside it (opacity's %). Read by the number field and
  * added to what describes it, never to what marks it invalid.
@@ -148,8 +161,8 @@ export function NumericField({
    */
   seed?: string | undefined;
   /**
-   * Whether its unit menu lists the site's variables first; a spacing
-   * side's popover lists them as its presets instead.
+   * Whether the field offers the site's saved values beside it (the ◇); a
+   * spacing side's popover lists them as its presets instead.
    */
   offerVariables?: boolean;
   /**
@@ -178,6 +191,8 @@ export function NumericField({
   const unitWords = React.useContext(UnitWords);
   // The value reaching the field from another tier, which it shows as a hint.
   const inheritedHint = React.useContext(InheritedValue);
+  // The words for it said under the field instead, which describe it.
+  const noteId = React.useContext(InheritedNoteId);
   const units = unitChoicesFor(control.leaf);
   // The draft lives HERE rather than inside the text field, because two
   // controls edit one value and the unit menu was reading the other copy. An
@@ -215,22 +230,17 @@ export function NumericField({
   const { unit, keywords } = unitMenu;
   const showUnits = !compact && unitMenu.acts;
   const hold = useHeldBlur(storedText(stored));
+  const shownTag = useInFieldTag(stored, inheritedHint, typing);
   const suffix = suffixState(unitMenu, typing, measurement);
   const menu = useValueMenu({
-    // None in a side of the box, or where the caller lists them itself.
-    offered: offerVariables && !compact,
-    control,
-    tokens,
     showUnits,
     suffix,
-    hold,
     // A unit picked straight after typing finishes the same edit: one undo
     // step takes the number and its unit back together.
     chooseUnit: choice => {
       live.join(() => unitMenu.choose(choice));
       live.end();
     },
-    onCommit,
   });
   // A stored unit the candidate list does not carry — `ch`, or an uppercase
   // `PX` the validator folds — is live and compiles while matching no item, and
@@ -259,11 +269,9 @@ export function NumericField({
         draft={draft}
         setDraft={setDraft}
         tokens={tokens}
-        describedBy={describedWithUnit(
-          describedBy,
-          unitWords,
-          draft,
-          inheritedHint
+        describedBy={withNote(
+          describedWithUnit(describedBy, unitWords, draft, inheritedHint),
+          noteId
         )}
         invalid={describedBy !== undefined}
         // With no menu drawn there is nothing to hold for: its refs are empty.
@@ -274,10 +282,11 @@ export function NumericField({
         // The unit shown in the suffix is left out of the field.
         {...suffixedText(control, unit, unitMenu.isKeyword, showUnits)}
         onStep={(draft, delta) => {
+          const value = withDefaultUnit(control.leaf, draft, unit) ?? draft;
           const next = steppedValue(
             control.leaf,
-            withDefaultUnit(control.leaf, draft, unit) ?? draft,
-            delta
+            value,
+            delta * stepScale(control.leaf.cssProperty, value)
           );
           // `undefined` means this value cannot be stepped or the result would
           // be refused, so the key does nothing rather than writing a value the
@@ -300,7 +309,96 @@ export function NumericField({
         keywords={keywords}
         draft={draft}
       />
+      {showUnits && !unitMenu.isKeyword ? (
+        // An empty field reads out the value reaching it, which it shows.
+        <PxReading
+          draft={draft === "" ? (inheritedHint ?? "") : draft}
+          unit={unit}
+        />
+      ) : null}
+      <InFieldTag {...shownTag} />
+      {/* After the value and its px readout, so "2.25 rem · 36 px" reads as
+          one, the saved values that fit the field, where any do: "◇ 4".
+          None in a side of the box, or where the caller lists them itself. */}
+      {offerVariables && !compact ? (
+        <VariableChoice
+          leaf={control.leaf}
+          tokens={tokens}
+          current={undefined}
+          label={actionName}
+          onPick={identity => onCommit({ $token: identity })}
+        />
+      ) : null}
     </div>
+  );
+}
+
+/**
+ * The source tag the box shows: where the value in force comes from, while
+ * the field holds no value of its own. While one is being typed, the tag the
+ * empty field showed keeps its place out of sight: the panel writes the
+ * first keystroke, which ends what reached the field, and the box must not
+ * shift beside the value being typed. Gone once the typing ends.
+ */
+function useInFieldTag(
+  stored: StyleValue | undefined,
+  inherited: string | undefined,
+  typing: boolean
+): { words: SourceTagWords | undefined; held: boolean } {
+  const words = React.useContext(InheritedTag);
+  const compact = React.useContext(CompactSides);
+  const shown = !compact && stored === undefined && inherited !== undefined;
+  const last = React.useRef<SourceTagWords | undefined>(undefined);
+  // None on a side of the box, which has no room for one.
+  if (shown) last.current = words;
+  else if (compact || !typing) last.current = undefined;
+  return shown
+    ? { words, held: false }
+    : { words: last.current, held: true };
+}
+
+/**
+ * The source tag of the value in force, in the box beside the value it
+ * marks, while the field holds no value of its own. Hidden from assistive
+ * technology, which hears the source in the field's name from the label's
+ * own tag; the label's is drawn out of sight while this one shows.
+ */
+function InFieldTag({
+  words,
+  held,
+}: {
+  words: SourceTagWords | undefined;
+  /** Whether it only holds its place, the field having a value now. */
+  held: boolean;
+}): React.JSX.Element | null {
+  if (words === undefined) return null;
+  return (
+    <span
+      className="nx-style-inspector__in-field-tag"
+      aria-hidden="true"
+      data-held={held ? "" : undefined}
+    >
+      <SourceTag {...words} />
+    </span>
+  );
+}
+
+/**
+ * A value in rem or em read in px beside its unit, "· 36 px" after "2.25"
+ * and "rem", so a size written relative to the text reads as the size the
+ * page draws at the site's root. Nothing for any other unit.
+ */
+function PxReading({
+  draft,
+  unit,
+}: {
+  draft: string;
+  unit: string;
+}): React.JSX.Element | null {
+  const px = pxReadingOf(draft, unit);
+  if (px === undefined) return null;
+  return (
+    <span className="nx-style-inspector__px-reading">{`· ${px} px`}</span>
   );
 }
 
@@ -320,70 +418,37 @@ function typedWrite(
   };
 }
 
-/** No variables, as one value, for a field that offers none. */
-const NO_VARIABLES: readonly SiteVariable[] = Object.freeze([]);
-
 /**
- * What a numeric field's value menu holds and shows: the site's variables
- * the field takes, first, where it offers them; the unit in its trigger
- * while units are listed, and nothing there while only variables are; and
- * what a choice does: a unit or keyword goes to the unit's own choice, a
- * variable is stored as `{ $token }`, the field becoming its chip.
+ * What a numeric field's unit menu shows: the unit in its trigger while units
+ * are listed, and what a choice does, which is the unit's own choice. The
+ * site's saved values are never in it: they have the ◇ beside the field.
  */
 function useValueMenu({
-  offered,
-  control,
-  tokens,
   showUnits,
   suffix,
-  hold,
   chooseUnit,
-  onCommit,
 }: {
-  offered: boolean;
-  control: StyleControl;
-  tokens: SiteTokenSet | undefined;
   showUnits: boolean;
   suffix: { value: string; placeholder: string };
-  hold: ReturnType<typeof useHeldBlur>;
   chooseUnit: (choice: string) => void;
-  onCommit: (value: StyleValue | null) => CommitOutcome;
 }): {
-  variables: readonly SiteVariable[];
   value: string;
   placeholder: string;
   choose: (choice: string) => void;
 } {
-  const variables = useOfferedVariables(control.leaf, tokens);
   const shown = showUnits ? suffix : { value: "", placeholder: "" };
-  return {
-    variables: offered ? variables : NO_VARIABLES,
-    ...shown,
-    choose: choice => {
-      const identity = pickedVariable(choice);
-      if (identity === undefined) {
-        chooseUnit(choice);
-        return;
-      }
-      // The field becomes the variable's chip, and its menu goes with it.
-      focusVariableAfterPick(hold.trigger.current);
-      onCommit({ $token: identity });
-    },
-  };
+  return { ...shown, choose: chooseUnit };
 }
 
 /**
- * A length field's value menu: the site's variables it takes first ("Your
- * spacing", "Your sizes"), then its units, a stored unit it doesn't list, and
- * its keywords after a line.
+ * A length field's unit menu: its units, a stored unit it doesn't list, and
+ * its keywords after a line. Units only, never saved values.
  *
  * The units are listed only where a choice of one could act. Over a value
- * they cannot act on (`calc()`, an inherited `auto`) the menu still opens on
- * the variables, the one way to them; with neither, nothing is drawn.
+ * they cannot act on (`calc()`, an inherited `auto`) nothing is drawn.
  */
 function UnitMenu({
   unitsShown,
-  variables,
   value,
   placeholder,
   hold,
@@ -398,7 +463,6 @@ function UnitMenu({
   draft,
 }: {
   unitsShown: boolean;
-  variables: readonly SiteVariable[];
   value: string;
   placeholder: string;
   hold: ReturnType<typeof useHeldBlur>;
@@ -412,7 +476,7 @@ function UnitMenu({
   keywords: readonly string[];
   draft: string;
 }): React.JSX.Element | null {
-  if (!unitsShown && variables.length === 0) return null;
+  if (!unitsShown) return null;
   return (
     <Select
       // The empty string, never `undefined`. Radix reads `""` as "no
@@ -429,11 +493,7 @@ function UnitMenu({
         ref={hold.trigger}
         onBlur={hold.onTriggerBlur}
         className="nx-style-inspector__unit"
-        // Named for what it changes: the unit where units are listed, the
-        // variable where only variables are.
-        aria-label={
-          unitsShown ? `Unit for ${actionName}` : `Variables for ${actionName}`
-        }
+        aria-label={`Unit for ${actionName}`}
         // A unit change can be refused — a document at its byte limit, a
         // value the validator rejects — and the message that explains it is
         // rendered once for the field. Pointed at from HERE as well as from
@@ -446,7 +506,6 @@ function UnitMenu({
         <SelectValue placeholder={placeholder} />
       </SelectTrigger>
       <SelectContent ref={hold.content}>
-        <VariableSelectItems offered={variables} before={unitsShown} />
         <UnitItems
           shown={unitsShown}
           extraUnit={extraUnit}
@@ -460,9 +519,48 @@ function UnitMenu({
   );
 }
 
+/** The units an author reaches for first, listed above "More". */
+const FIRST_UNITS: readonly string[] = ["px", "%"];
+
+/** The widths, whose menus list Fit content first too. */
+const WIDTH_PROPERTIES: ReadonlySet<string> = new Set([
+  "width",
+  "min-width",
+  "max-width",
+]);
+
 /**
- * A unit menu's own choices: a stored unit it doesn't list, its units, and
- * its keywords after a line. Nothing where no unit choice could act.
+ * A unit menu's choices by how often an author reaches for them: px, %,
+ * Auto and, on a width, Fit content first; the other units under "More";
+ * the other keywords after a line. Each only where the field takes it, in
+ * the order the field lists them.
+ */
+function unitMenuGroups(
+  units: readonly string[],
+  keywords: readonly string[],
+  cssProperty: string
+): {
+  readonly first: readonly string[];
+  readonly firstKeywords: readonly string[];
+  readonly more: readonly string[];
+  readonly otherKeywords: readonly string[];
+} {
+  const common = WIDTH_PROPERTIES.has(cssProperty)
+    ? ["auto", "fit-content"]
+    : ["auto"];
+  const firstKeywords = common.filter(keyword => keywords.includes(keyword));
+  return {
+    first: units.filter(unit => FIRST_UNITS.includes(unit)),
+    firstKeywords,
+    more: units.filter(unit => !FIRST_UNITS.includes(unit)),
+    otherKeywords: keywords.filter(keyword => !firstKeywords.includes(keyword)),
+  };
+}
+
+/**
+ * A unit menu's own choices: a stored unit it doesn't list, then its units
+ * and keywords as {@link unitMenuGroups} orders them. Nothing where no unit
+ * choice could act.
  */
 function UnitItems({
   shown,
@@ -480,22 +578,57 @@ function UnitItems({
   draft: string;
 }): React.JSX.Element | null {
   if (!shown) return null;
+  const groups = unitMenuGroups(units, keywords, cssProperty);
   return (
     <>
       {extraUnit === null ? null : (
         <SelectItem value={extraUnit}>{extraUnit}</SelectItem>
       )}
-      {units.map(choice => (
+      {groups.first.map(choice => (
         <SelectItem key={choice} value={choice}>
           {choice}
         </SelectItem>
       ))}
+      {groups.firstKeywords.map(keyword => (
+        <KeywordItem
+          key={keyword}
+          cssProperty={cssProperty}
+          keyword={keyword}
+        />
+      ))}
+      {groups.more.length === 0 ? null : (
+        <SelectGroup>
+          <SelectLabel className="nx-style-inspector__unit-more">
+            {UNIT_MENU_WORDS.more}
+          </SelectLabel>
+          {groups.more.map(choice => (
+            <SelectItem key={choice} value={choice}>
+              {choice}
+            </SelectItem>
+          ))}
+        </SelectGroup>
+      )}
       <KeywordItems
         cssProperty={cssProperty}
-        keywords={keywords}
+        keywords={groups.otherKeywords}
         draft={draft}
       />
     </>
+  );
+}
+
+/** One keyword in a unit menu, in words, with its CSS spelling in the tooltip. */
+function KeywordItem({
+  cssProperty,
+  keyword,
+}: {
+  cssProperty: string;
+  keyword: string;
+}): React.JSX.Element {
+  return (
+    <SelectItem value={keyword} title={keyword}>
+      {keywordLabel(cssProperty, keyword)}
+    </SelectItem>
   );
 }
 
@@ -536,9 +669,11 @@ function KeywordItems({
     <>
       <SelectSeparator />
       {offered.map(keyword => (
-        <SelectItem key={keyword} value={keyword} title={keyword}>
-          {keywordLabel(cssProperty, keyword)}
-        </SelectItem>
+        <KeywordItem
+          key={keyword}
+          cssProperty={cssProperty}
+          keyword={keyword}
+        />
       ))}
     </>
   );
@@ -610,7 +745,12 @@ function useNumericLabelScrub({
   const write = writeWith(commitText);
   const owning = useLabelScrub({
     origin: scrubOrigin(control.leaf, draft, unit, inherited),
-    at: (from, delta) => scrubbedValue(control.leaf, from, delta),
+    at: (from, delta) =>
+      scrubbedValue(
+        control.leaf,
+        from,
+        delta * stepScale(control.leaf.cssProperty, from)
+      ),
     draft,
     show: text => {
       // Shown as a value, not as typing, so the unit stays beside it.
@@ -637,18 +777,21 @@ function useNumericLabelScrub({
  * A field's hint while it shows its unit: what an unset value IS where the
  * property's initial value is a word ("Auto" for a width, a height or an
  * inset, "None" for a max size), so the hint never reads like a real default;
- * otherwise the leaf's own hint as a number alone ("16", a border's "1").
- * Margin allows `auto` but starts at 0, so it keeps a number.
+ * letter spacing's "0", which is what an unset one adds; otherwise nothing,
+ * never an example number. Margin allows `auto` but
+ * starts at 0, so it shows nothing.
  */
 function bareNumberHint(control: StyleControl): string {
   const { leaf } = control;
   const keywords = leaf.kind === "dimension" ? (leaf.keywords ?? []) : [];
   const css = leaf.cssProperty;
+  // Unset, letter spacing is the font's own, none added: "0 em".
+  if (css === "letter-spacing") return "0";
   if (keywords.includes("none") && /^max-/.test(css)) return "None";
   if (keywords.includes("auto") && !/^(margin|padding)/.test(css)) {
     return "Auto";
   }
-  return /^-?[\d.]+/.exec(placeholderFor(control))?.[0] ?? "";
+  return "";
 }
 
 /** A value that is one variable and nothing else: `var(--site-font-size-h2)`. */
@@ -678,6 +821,35 @@ function unitActs(
     );
   }
   return measurement !== undefined || isKeyword || CSS_NUMBER.test(text);
+}
+
+/**
+ * How much of a unit one arrow step or one pixel of a label drag is, where a
+ * whole one is too coarse: letter spacing in em moves by a hundredth (a
+ * tenth with Shift), since a whole em sets the letters a whole letter apart.
+ * One everywhere else.
+ */
+function stepScale(cssProperty: string, value: StyleValue): number {
+  return cssProperty === "letter-spacing" && measurementOf(value)?.unit === "em"
+    ? 0.01
+    : 1;
+}
+
+/**
+ * The units a property starts in, where it is not its first listed unit:
+ * letter spacing in em, so it keeps its proportion to the text's size.
+ */
+const STARTING_UNITS: Readonly<Record<string, string>> = {
+  "letter-spacing": "em",
+};
+
+/** The unit an empty field starts in: its own, where it takes it, else its first. */
+function startingUnit(
+  cssProperty: string,
+  units: readonly string[]
+): string | undefined {
+  const own = STARTING_UNITS[cssProperty];
+  return own !== undefined && units.includes(own) ? own : units[0];
 }
 
 /** The first unit that says one, in order of precedence, else px. */
@@ -777,7 +949,7 @@ function useFieldUnit({
     chosen,
     unitOf(measurementOf(stored)),
     unitOf(inherited === undefined ? undefined : measurementOfText(inherited)),
-    units[0],
+    startingUnit(leaf.cssProperty, units),
   ]);
   const isKeyword = keywords.includes(draft);
   const write = (value: string) => {

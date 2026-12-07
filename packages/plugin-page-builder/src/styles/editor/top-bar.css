@@ -1,0 +1,225 @@
+/*
+ * The editor's top bar: the page title switcher and its menu, undo and redo,
+ * search, Preview and its menu, the ⋯ menu, and what the bar says about the
+ * open document. Also the frame the editor is drawn in, its fallback view,
+ * and the name field a row is renamed in.
+ *
+ * Drawn in the builder's chrome; the switcher's and Preview's menus carry
+ * `nx-builder-tokens`. Surfaces the builder has no token for (the accent a
+ * hovered title takes, the muted ground of a key, the background) keep the
+ * admin's.
+ */
+
+/* ------------------------------------------------------- the editor frame */
+.nx-pb-editor-frame {
+  height: 100%;
+  background-color: var(--nx-background);
+}
+
+.nx-pb-editor-frame--column {
+  display: flex;
+  flex-direction: column;
+}
+
+.nx-pb-editor-frame__body {
+  flex: 1;
+  min-height: 0;
+}
+
+/* Where the editor can't be drawn: the document's form, in a column. */
+.nx-pb-view-fallback {
+  max-width: var(--container-5xl);
+  margin-inline: auto;
+  padding: 1.5rem;
+}
+
+/* --------------------------------------------------------- the open document */
+.nx-pb-top-bar__truncate {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nx-pb-top-bar__name,
+.nx-pb-top-bar__location {
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 20rem;
+  overflow: hidden;
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nx-pb-top-bar__name {
+  font-weight: 500;
+}
+
+.nx-pb-top-bar__location {
+  color: var(--nx-builder-text-muted);
+}
+
+.nx-pb-top-bar__kind {
+  flex-shrink: 0;
+  font-size: var(--text-xs);
+  line-height: var(--text-xs--line-height);
+  color: var(--nx-builder-text-muted);
+}
+
+/*
+ * The document's status pill, a word the crowded bar sets aside: a flex box,
+ * so the pill sits in the row as it does on its own.
+ */
+.nx-pb-top-bar__status {
+  display: flex;
+  flex-shrink: 0;
+}
+
+/* A square button holding only its icon. */
+.nx-pb-top-bar__icon-button {
+  width: var(--nx-builder-control-height);
+  padding-inline: 0;
+}
+
+/* ---------------------------------------------------- the title switcher */
+.nx-pb-title-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-width: 4.5rem;
+  max-width: 16rem;
+  height: var(--nx-builder-control-height);
+  padding-inline: 0.375rem;
+  border-radius: calc(var(--radius) - 2px);
+  font-weight: 500;
+  line-height: var(--text-sm--line-height);
+}
+
+/* Hovered, the accent's own ink on its fill: a brand accent can be light. */
+@media (hover: hover) {
+  .nx-pb-title-switcher:hover {
+    background-color: var(--nx-accent);
+    color: var(--nx-accent-foreground);
+  }
+}
+
+/*
+ * Keyboard focus draws a 2px ring in the ring colour, as the bar's other
+ * buttons do, offset so it reads clear of a hovered fill. An outline rather
+ * than a shadow, so forced colours keep it. The bar's text size is the
+ * builder's own top-bar rule's, which sets every button in the bar.
+ */
+.nx-pb-title-switcher:focus-visible,
+.nx-pb-history__button:focus-visible {
+  outline: 2px solid var(--nx-ring);
+  outline-offset: 2px;
+}
+
+.nx-pb-title-switcher__menu {
+  min-width: 16rem;
+}
+
+.nx-pb-title-switcher__new {
+  font-weight: 500;
+  color: var(--nx-builder-text);
+}
+
+.nx-pb-title-switcher__label {
+  font-size: var(--text-xs);
+  line-height: var(--text-xs--line-height);
+  color: var(--nx-builder-text-muted);
+}
+
+/* ------------------------------------------------------- undo and redo */
+.nx-pb-history {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 0.125rem;
+}
+
+.nx-pb-history__button {
+  padding: 0.375rem;
+  border-radius: calc(var(--radius) - 2px);
+}
+
+.nx-pb-history__button:disabled {
+  opacity: 0.4;
+}
+
+/* -------------------------------------------------------------- search */
+/* Its shortcut, as keys. */
+.nx-pb-search__keys {
+  padding-inline: 0.25rem;
+  border: 1px solid var(--nx-builder-border);
+  border-radius: 0.25rem;
+  background-color: var(--nx-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--nx-builder-text-muted);
+}
+
+/* With room in the bar, search shows its word and its keys. */
+@container topbar (min-width: 1500px) {
+  .nx-pb-search__button {
+    width: auto;
+    padding-inline: var(--nx-builder-control-padding-x);
+  }
+}
+
+@container topbar not (min-width: 1500px) {
+  .nx-pb-search__keys {
+    display: none;
+  }
+}
+
+/* ------------------------------------------------------------- Preview */
+.nx-pb-preview {
+  display: flex;
+  align-items: center;
+}
+
+.nx-pb-preview__main {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.nx-pb-preview__more {
+  padding-inline: 0.375rem;
+  border-left-width: 0;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+.nx-pb-preview__menu {
+  width: 16rem;
+}
+
+/* A choice's name, with what it shows under it. */
+.nx-pb-preview__words {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.125rem;
+}
+
+.nx-pb-preview__said {
+  font-size: var(--text-xs);
+  font-weight: 400;
+  line-height: var(--text-xs--line-height);
+  color: var(--nx-builder-text-muted);
+}
+
+.nx-pb-more-menu {
+  width: 14rem;
+}
+
+/* ---------------------------------------------------- renaming in place */
+.nx-pb-rename {
+  flex: 1;
+  min-width: 0;
+  height: 1.75rem;
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+}

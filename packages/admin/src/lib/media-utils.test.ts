@@ -8,7 +8,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { copyableMediaUrl, mediaImageSrc } from "./media-utils";
+import { adminMediaSrc, copyableMediaUrl, mediaImageSrc } from "./media-utils";
 
 describe("copyableMediaUrl", () => {
   // Local storage serves a path, which a page resolves on its own host but an
@@ -56,12 +56,14 @@ describe("mediaImageSrc for a tile", () => {
     // The thumbnail is the whole image fitted inside 480 by 480, or for an
     // older item a square: the tile draws either whole, so it is the one
     // light copy a page of many needs.
-    expect(mediaImageSrc(wide(), tile)).toBe("/uploads/thumb.jpg");
+    expect(mediaImageSrc(wide(), tile)).toBe(
+      "/admin/api/media/file/uploads/thumb.jpg"
+    );
   });
 
   it("takes the original only when there is no thumbnail", () => {
     expect(mediaImageSrc({ ...wide(), thumbnailUrl: null }, tile)).toBe(
-      "/uploads/original.jpg"
+      "/admin/api/media/file/uploads/original.jpg"
     );
   });
 });
@@ -71,7 +73,40 @@ describe("mediaImageSrc for a preview", () => {
     // The panel and the viewer show one image at a time, and must show it
     // whole and sharp.
     expect(mediaImageSrc(wide(), { purpose: "preview" })).toBe(
-      "/uploads/original.jpg"
+      "/admin/api/media/file/uploads/original.jpg"
+    );
+  });
+});
+
+// The admin's session is scoped to `/admin`, so a file on this site's local
+// disk is drawn through the admin's own media route, which it reaches.
+describe("adminMediaSrc", () => {
+  it("draws a file on this site through the admin's media route", () => {
+    expect(adminMediaSrc("/uploads/2026/10/a b.png")).toBe(
+      "/admin/api/media/file/uploads/2026/10/a b.png"
+    );
+  });
+
+  it("leaves an address on another host, or of another kind, as it is", () => {
+    for (const address of [
+      "https://bucket.s3.eu-west-1.amazonaws.com/2026/10/a.png",
+      "//cdn.example.com/a.png",
+      "data:image/png;base64,AAAA",
+      "blob:http://localhost/1234",
+    ]) {
+      expect(adminMediaSrc(address)).toBe(address);
+    }
+  });
+
+  it("draws nothing for no address", () => {
+    expect(adminMediaSrc(undefined)).toBeUndefined();
+    expect(adminMediaSrc(null)).toBeUndefined();
+    expect(adminMediaSrc("")).toBe("");
+  });
+
+  it("leaves an address already under /admin as it is", () => {
+    expect(adminMediaSrc("/admin/api/media/1/raw")).toBe(
+      "/admin/api/media/1/raw"
     );
   });
 });

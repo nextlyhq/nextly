@@ -9,6 +9,7 @@ import { DEFAULT_LIMITS } from "@nextlyhq/blocks-engine";
 import type { PluginRoute } from "@nextlyhq/plugin-sdk";
 
 import { classUsageIndex } from "../class-usage-reconcile";
+import { PAGES_SLUG } from "../collections/pages";
 import { declaredSingleSlugs } from "../declared-singles";
 import { BLOCKS_TYPE, onceAsked } from "../fields/blocksField";
 import { registerRetiredSpacingOptionCleanup } from "../retired-spacing-option";
@@ -28,8 +29,10 @@ import {
   siteLocales as siteLocalesOf,
   siteStyleRoute,
 } from "../site-style-route";
-import { suppliedVariableIds } from "../site-style-storage";
+import { judgeStarterAtStart } from "../site-style-starter";
+import { SITE_STYLE_SLUG, suppliedVariableIds } from "../site-style-storage";
 import { storedDocumentsOnTransaction } from "../stored-documents-on-transaction";
+import { readStoredJson } from "../stored-json";
 import { tokenUsageIndex } from "../token-usage";
 import {
   variableRemovalChecks,
@@ -178,6 +181,8 @@ export function routesForSiteStyle(
         usageSourceOf(ctx.self.collections, tokenUsageIndex, ctx.services.jobs),
       // A block type's own default styles are a use, read per request.
       blocks: () => def.blocks.all(),
+      // The pages the index cannot cover, read for the Colours clean-up.
+      uncovered: uncoveredPagesOf,
       inUse: (ctx, readNamed) =>
         variableRemovalChecks({
           usage: usageSourceOf(
@@ -200,4 +205,62 @@ export function routesForSiteStyle(
         }),
     }),
   };
+}
+
+/**
+ * The booted instance through the SDK, imported at call time for the reason
+ * `defaultLayoutDeps` gives: this entry reaches a browser bundle.
+ */
+async function bootedInstance() {
+  const { getCachedNextly } = await import("@nextlyhq/plugin-sdk");
+  return getCachedNextly();
+}
+
+/**
+ * The design starter's boot step: whether this database was empty (no
+ * account, no page), read as the system and awaited by `onReady`, and on a
+ * new site a creating read of the design record once the boot is done
+ * (`site-style-starter`).
+ */
+export function judgeDesignStarter(
+  ctx: InitContext,
+  def: Definition
+): Promise<void> {
+  // The pages collection, as the host may have renamed it.
+  const pages = ctx.self.collections[PAGES_SLUG] ?? PAGES_SLUG;
+  const slug = ctx.self.singles[SITE_STYLE_SLUG] ?? SITE_STYLE_SLUG;
+  return judgeStarterAtStart(def.state, {
+    facts: async () => {
+      const accounts = await ctx.services.users.listUsers(
+        { pagination: { limit: 1 } },
+        {}
+      );
+      return {
+        accounts: accounts.pagination.total > 0,
+        pages: (await ctx.services.ownCollections.count(pages)) > 0,
+      };
+    },
+    readRecord: async () => {
+      const nextly = await bootedInstance();
+      const doc = (await nextly.findSingle({
+        slug,
+        overrideAccess: true,
+      })) as { tokens?: unknown; _rev?: unknown } | null;
+      return {
+        tokens: readStoredJson(doc?.tokens) ?? null,
+        rev: typeof doc?._rev === "string" ? doc._rev : undefined,
+      };
+    },
+    writeTokens: async (tokens, rev) => {
+      const nextly = await bootedInstance();
+      await nextly.updateSingle({
+        slug,
+        data: { tokens, ...(rev === undefined ? {} : { _rev: rev }) },
+        overrideAccess: true,
+      });
+    },
+    defaults: def.configStyle,
+    info: message => ctx.logger.info(message),
+    warn: (message, meta) => ctx.logger.warn(message, meta),
+  });
 }

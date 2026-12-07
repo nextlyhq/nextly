@@ -12,7 +12,7 @@ import { NextlyError } from "@nextlyhq/plugin-sdk";
 import { previewUrlFromTemplate } from "nextly/config";
 
 import { documentVersionOf } from "./document-version";
-import { entryOf } from "./entry-reads";
+import { entryOf, isUntitled } from "./entry-reads";
 import type { PageCollection } from "./pages-search-collections";
 import type { PageItem, PageState, PageStatus } from "./pages-search-contract";
 
@@ -88,6 +88,11 @@ export function pageItemOf(
       : { collectionPluralLabel: source.pluralLabel }),
     field: source.field,
     title: entry.title,
+    // A title the page doesn't hold, so a reader that must not show the
+    // neutral label (a menu's link, which goes without one) can tell.
+    ...(isUntitled(row as Record<string, unknown>, source.title?.name)
+      ? { untitled: true as const }
+      : {}),
     ...(status === undefined ? {} : { status }),
     ...(rev === undefined ? {} : { rev }),
     ...pathOf(row, source),

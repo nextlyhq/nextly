@@ -21,7 +21,6 @@ import type {
 } from "@nextlyhq/plugin-sdk";
 
 import {
-  composeWithReads,
   heldLibrary,
   type BoundedReader,
   type ComponentSource,
@@ -44,6 +43,7 @@ import type {
   BrokenHosts,
 } from "./blocks-composition-setup";
 import { isForest } from "./blocks-document";
+import { composedAsDrawn } from "./composed-as-drawn";
 import {
   composedConditionIssues,
   composedListQueryIssues,
@@ -455,11 +455,13 @@ async function judgeOneHost(args: {
     seed: ReadonlyMap<string, unknown> | undefined
   ): Promise<ComposedWithLibrary> => {
     const library = heldLibrary(seed);
-    const composed = await composeWithReads({
+    // As the page draws it, before and after alike, so a copy or a variant
+    // it wears is compared in the block style it shows.
+    const { composed } = await composedAsDrawn({
       host: stored,
       library,
       read,
-      limits: setup.limits,
+      setup,
       work,
     });
     return { ...composed, components: lookupOf(library) };

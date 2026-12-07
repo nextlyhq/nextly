@@ -38,6 +38,7 @@ function facts(
 
 /** The editor's verbs on the whole document, which this page never wires. */
 const NOT_WIRED: ReadonlySet<string> = new Set([
+  "copy-id",
   "view-api",
   "discard-draft",
   "discard-changes",
@@ -347,7 +348,7 @@ describe("a language's actions where the person may not write it", () => {
     expect(offered({ review })).not.toEqual([]);
 
     const actions = translationActions(facts({ writesRefused: true, review }));
-    expect(actions.map(action => action.id)).toEqual(["view-api"]);
+    expect(actions.map(action => action.id)).toEqual(["copy-id", "view-api"]);
   });
 });
 

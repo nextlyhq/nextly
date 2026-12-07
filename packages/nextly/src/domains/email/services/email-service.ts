@@ -112,9 +112,9 @@ import {
   versionOf,
 } from "../template-ownership";
 import type {
-  EmailAttachmentInput,
   EmailConfig,
   EmailProviderAdapter,
+  EmailSendAttachmentInput,
   ResolvedAttachment,
 } from "../types";
 import { storedFormat } from "../written/fields";
@@ -124,7 +124,10 @@ import type {
   AttachmentMediaRecord,
   ResolveAttachmentsDeps,
 } from "./attachment-resolver";
-import { resolveAttachments } from "./attachment-resolver";
+import {
+  assertAttachableFiles,
+  resolveAttachments,
+} from "./attachment-resolver";
 import type { EmailDeliveryService } from "./email-delivery-service";
 import { getEmailProviderRegistry } from "./email-provider-registry";
 import type { EmailProviderService } from "./email-provider-service";
@@ -168,7 +171,10 @@ import {
   repeatedOutcomes,
   unknownOutcomes,
 } from "./send-recipient-report";
-import { mergeTemplateAttachments } from "./template-attachment-merge";
+import {
+  mergeTemplateAttachments,
+  templateDefaultAttachments,
+} from "./template-attachment-merge";
 import { htmlToText, validateTemplateVariables } from "./template-engine";
 
 /**
@@ -179,6 +185,8 @@ import { htmlToText, validateTemplateVariables } from "./template-engine";
 export interface EmailAttachmentSource {
   findMedia: (mediaId: string) => Promise<AttachmentMediaRecord | null>;
   readBytes: (storagePath: string) => Promise<Buffer>;
+  /** @experimental A collection's ready private file, for `{ file }` attachments. */
+  readFile?: ResolveAttachmentsDeps["readFile"];
 }
 
 // ============================================================
@@ -293,7 +301,7 @@ interface TemplateSendOptions {
   replyTo?: string;
   cc?: string[];
   bcc?: string[];
-  attachments?: EmailAttachmentInput[];
+  attachments?: EmailSendAttachmentInput[];
   /**
    * @experimental The plugin-defined person `to` is, by kind and id, so
    * the delivery record names them and their deletion report erases it.
@@ -581,6 +589,11 @@ export class EmailService extends BaseService {
    * set (`withTemplateCopies`).
    */
   private frozenCopies?: { cc: string[]; bcc: string[] };
+  /**
+   * The collections this view may attach private files from, set on a view
+   * made by `scopedTo` with them; any, when unset.
+   */
+  private attachableFiles?: ReadonlySet<string>;
   /** Set on a view made by `withProviderReport`. */
   private providerReport?: (provider: SentProvider) => void;
   /** Set on a view made by `withRecipientReport`. */
@@ -633,7 +646,7 @@ export class EmailService extends BaseService {
    * propagate.
    */
   private async resolveAttachmentsOrNone(
-    inputs: EmailAttachmentInput[] | undefined
+    inputs: EmailSendAttachmentInput[] | undefined
   ): Promise<ResolvedAttachment[] | undefined> {
     if (!inputs || inputs.length === 0) return undefined;
     if (!this.attachmentSource) {
@@ -648,6 +661,12 @@ export class EmailService extends BaseService {
       limits: getAttachmentLimits(),
       findMedia: this.attachmentSource.findMedia,
       readBytes: this.attachmentSource.readBytes,
+      ...(this.attachmentSource.readFile !== undefined
+        ? { readFile: this.attachmentSource.readFile }
+        : {}),
+      ...(this.attachableFiles !== undefined
+        ? { fileCollections: this.attachableFiles }
+        : {}),
     };
     return resolveAttachments(inputs, deps);
   }
@@ -660,10 +679,18 @@ export class EmailService extends BaseService {
    * @experimental This service as `scope` sends through it: the same service,
    * with every idempotency key scoped to that caller. The surface a send came
    * through chooses the scope, never the caller.
+   *
+   * Given `fileCollections`, its sends attach private files only from those
+   * collections: a plugin's view attaches its own collections' files and no
+   * other's. Checked when a send or a queued email is given its attachments,
+   * before anything is read or queued.
    */
-  scopedTo(scope: string): EmailService {
+  scopedTo(scope: string, fileCollections?: Iterable<string>): EmailService {
     const view = Object.create(this) as EmailService;
     view.keyScope = scope;
+    if (fileCollections !== undefined) {
+      view.attachableFiles = new Set(fileCollections);
+    }
     return view;
   }
 
@@ -983,7 +1010,7 @@ export class EmailService extends BaseService {
       const { subject, html, text: plainText } = rendered;
 
       // Merge template-default attachments with per-send attachments.
-      // Dedupe by mediaId — per-send entries win on conflict.
+      // Dedupe by the file each names — per-send entries win on conflict.
       const mergedAttachments = mergeTemplateAttachments(
         dbTemplate.attachments,
         options?.attachments
@@ -1044,7 +1071,10 @@ export class EmailService extends BaseService {
       // per-send ones (same rules as DB templates — a later entry wins by
       // mediaId, combined list validated by the resolver).
       const mergedAttachments = mergeTemplateAttachments(
-        mergeTemplateAttachments(result.attachments, settings?.attachments),
+        mergeTemplateAttachments(
+          result.attachments,
+          templateDefaultAttachments(settings?.attachments)
+        ),
         options?.attachments
       );
 
@@ -1127,7 +1157,7 @@ export class EmailService extends BaseService {
       providerId?: string;
       cc?: string[];
       bcc?: string[];
-      attachments?: EmailAttachmentInput[];
+      attachments?: EmailSendAttachmentInput[];
       /**
        * Which template produced this message, for the delivery log.
        *
@@ -2266,6 +2296,15 @@ export class EmailService extends BaseService {
     // Refused before anything is read: a lookup on the pool from inside an
     // open transaction can wait on that transaction's own connection.
     if (tx === undefined) assertNoOpenTransaction(this.adapter, operation);
+    // A private file this view may not attach is refused before it is
+    // queued: the attempt that sends it runs in the queue's own view, which
+    // no longer knows whose send it was.
+    assertAttachableFiles(
+      message.kind === "template"
+        ? message.options.attachments
+        : message.send.attachments,
+      this.attachableFiles
+    );
     const input = (sealed: QueuedMessage, person: PrincipalRef | null) => ({
       scope: this.keyScope,
       message: sealed,

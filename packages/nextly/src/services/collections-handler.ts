@@ -11,6 +11,7 @@ import { container } from "../di/container";
 import type { ResolvedAuditRetentionConfig } from "../domains/audit/retention-config";
 import type { PermissionSeedService } from "../domains/auth/services/permission-seed-service";
 import type { RBACAccessControlService } from "../domains/auth/services/rbac-access-control-service";
+import type { EntryUpdateJudgement } from "../domains/collections/services/collection-mutation-service";
 import type { PublishPartsRequest } from "../domains/collections/services/publish-parts";
 import { DynamicCollectionService } from "../domains/dynamic-collections";
 import { collectionMetadataFetcher } from "../domains/dynamic-collections/services/collection-metadata-fetcher";
@@ -21,6 +22,7 @@ import {
   type LocalizationSource,
   localizationNow,
 } from "../domains/i18n/localization-source";
+import type { SuggestionAcceptance } from "../domains/i18n/pipeline/acceptance";
 import { releaseVisibilityFor } from "../domains/releases/release-visibility";
 import { MetaRetentionGate } from "../domains/retention/gate";
 import {
@@ -403,7 +405,7 @@ export class CollectionsHandler {
    */
   judgeEntryUpdate(
     params: Parameters<CollectionEntryService["judgeEntryUpdate"]>[0]
-  ) {
+  ): Promise<EntryUpdateJudgement> {
     return this.entryService.judgeEntryUpdate(params);
   }
 
@@ -1210,6 +1212,12 @@ export class CollectionsHandler {
        */
       restoredFrom?: FieldSources;
       /**
+       * The suggestion this write accepts (see `pipeline/acceptance`).
+       *
+       * @internal
+       */
+      acceptance?: SuggestionAcceptance;
+      /**
        * Set when this write restores a version: held as the working draft, and
        * refused where the document cannot hold one rather than written live.
        */
@@ -1239,6 +1247,9 @@ export class CollectionsHandler {
         // Named for the same reason: dropped, a restore's fields would record
         // no source.
         restoredFrom: params.restoredFrom,
+        // Named for the same reason: dropped, an accepted suggestion would be
+        // recorded as typed, and stay open.
+        acceptance: params.acceptance,
         // Named for the same reason: dropped, a restore could write live.
         requireHeldDraft: params.requireHeldDraft,
         // The API-key scope gates the publish transition; naming it explicitly

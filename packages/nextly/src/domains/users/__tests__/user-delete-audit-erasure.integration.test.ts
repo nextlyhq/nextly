@@ -19,6 +19,7 @@ import { asc, eq, inArray, or } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { getDialectTables } from "../../../database/index";
+import { Nextly } from "../../../direct-api/nextly";
 import { NextlyError } from "../../../errors";
 import {
   createTestNextly,
@@ -35,6 +36,7 @@ import {
 } from "../../../init/__tests__/retired-auth-tables-fixture";
 import { ActivityLogService } from "../../../services/dashboard/activity-log-service";
 import { allResources } from "../../../services/dashboard/readable-resources";
+import { runReadsInTransaction } from "../../../shared/lib/read-transaction-scope";
 import { buildAuditLogWriter } from "../../audit/audit-log-writer";
 import { eraseActorPersonalData } from "../../audit/erase-actor-personal-data";
 import { UserMutationService } from "../services/user-mutation-service";
@@ -298,6 +300,288 @@ describe.each(getConfiguredTestDialects())(
       expect(after[0].ipAddress).toBeNull();
       expect(after[0].userAgent).toBeNull();
       expect(after[0].identityErasedAt).not.toBeNull();
+    });
+
+    /** The `user-deleted` rows naming `userId` as the person deleted. */
+    async function deletionRowsFor(
+      userId: string | number
+    ): Promise<Record<string, unknown>[]> {
+      const { auditLog } = tables;
+      const all = (await (
+        handle.adapter.getDrizzle() as unknown as {
+          select: () => {
+            from: (table: unknown) => {
+              where: (condition: unknown) => Promise<Record<string, unknown>[]>;
+            };
+          };
+        }
+      )
+        .select()
+        .from(auditLog)
+        .where(eq(auditLog.targetUserId, String(userId)))) as Record<
+        string,
+        unknown
+      >[];
+      return all.filter(row => row.kind === "user-deleted");
+    }
+
+    it("records who deleted a user and the deleted person's id, naming no one", async () => {
+      const gone = await users.createLocalUser({
+        email: "deleted-person@test.local",
+        name: "Deleted Person",
+        password: "TestPassword123!",
+        isActive: true,
+      });
+      // The deleted person's own earlier row, so the erasure has something of
+      // theirs to clear before the deletion's row is written.
+      await auditWriter.write({
+        kind: "password-changed",
+        actorUserId: String(gone.id),
+        ipAddress: "203.0.113.8",
+        userAgent: "Mozilla/5.0 (deleted)",
+      });
+
+      await users.deleteUser(gone.id, { type: "user", id: "sentinel" });
+
+      const rows = await deletionRowsFor(gone.id);
+      expect(rows).toHaveLength(1);
+      const [row] = rows;
+      expect({
+        kind: row.kind,
+        actorKind: row.actorKind,
+        actorUserId: row.actorUserId,
+        targetUserId: row.targetUserId,
+        ipAddress: row.ipAddress,
+        userAgent: row.userAgent,
+      }).toEqual({
+        kind: "user-deleted",
+        actorKind: "staff",
+        actorUserId: "sentinel",
+        targetUserId: String(gone.id),
+        ipAddress: null,
+        userAgent: null,
+      });
+      // Nothing on it names the person: not their address, not their name.
+      const text = JSON.stringify(row);
+      expect(text).not.toContain("deleted-person@test.local");
+      expect(text).not.toContain("Deleted Person");
+      // And the erasure ran in the same deletion, before it.
+      const [earlier] = await auditRowsFor(gone.id);
+      expect(earlier.ipAddress).toBeNull();
+      expect(earlier.identityErasedAt).not.toBeNull();
+    });
+
+    it("names an API key that deleted a user by its maker, with the key's id", async () => {
+      const gone = await users.createLocalUser({
+        email: "deleted-by-key@test.local",
+        name: "Key Deleted",
+        password: "TestPassword123!",
+        isActive: true,
+      });
+      const apiKeys = handle.getService("apiKeyService") as unknown as {
+        createApiKey: (
+          userId: string,
+          input: { name: string; tokenType: string; expiresIn: string }
+        ) => Promise<{ meta: { id: string } }>;
+      };
+      const { meta } = await apiKeys.createApiKey("sentinel", {
+        name: "deleter",
+        tokenType: "full-access",
+        expiresIn: "unlimited",
+      });
+
+      await users.deleteUser(gone.id, { type: "apiKey", id: meta.id });
+
+      const rows = await deletionRowsFor(gone.id);
+      expect(
+        rows.map(row => ({
+          actorKind: row.actorKind,
+          actorUserId: row.actorUserId,
+          metadata:
+            typeof row.metadata === "string"
+              ? JSON.parse(row.metadata)
+              : row.metadata,
+        }))
+      ).toEqual([
+        {
+          actorKind: "apiKey",
+          actorUserId: "sentinel",
+          metadata: { apiKeyId: meta.id },
+        },
+      ]);
+    });
+
+    it("names a key scope on the Direct API's users.delete as the key, checked or trusted", async () => {
+      const direct = (
+        handle.nextly as unknown as {
+          users: {
+            delete: (args: Record<string, unknown>) => Promise<unknown>;
+          };
+        }
+      ).users;
+      const keyScope = {
+        actorType: "apiKey" as const,
+        permissions: ["read-users", "delete-users"],
+      };
+      const checkedGone = await users.createLocalUser({
+        email: "deleted-by-checked-key@test.local",
+        name: "Checked Key Deleted",
+        password: "TestPassword123!",
+        isActive: true,
+      });
+      const trustedGone = await users.createLocalUser({
+        email: "deleted-by-trusted-key@test.local",
+        name: "Trusted Key Deleted",
+        password: "TestPassword123!",
+        isActive: true,
+      });
+
+      // Checked: judged on the key's scope.
+      await direct.delete({
+        id: String(checkedGone.id),
+        user: { id: "sentinel" },
+        actor: keyScope,
+        overrideAccess: false,
+      });
+      // Trusted, as server code acting for the key.
+      await direct.delete({
+        id: String(trustedGone.id),
+        user: { id: "sentinel" },
+        actor: keyScope,
+        overrideAccess: true,
+      });
+
+      // The scope carries no key id, so the rows name none.
+      for (const gone of [checkedGone, trustedGone]) {
+        const rows = await deletionRowsFor(gone.id);
+        expect(
+          rows.map(row => ({
+            actorKind: row.actorKind,
+            actorUserId: row.actorUserId,
+            metadata:
+              typeof row.metadata === "string"
+                ? JSON.parse(row.metadata)
+                : row.metadata,
+          }))
+        ).toEqual([
+          { actorKind: "apiKey", actorUserId: "sentinel", metadata: null },
+        ]);
+      }
+    });
+
+    /** The Direct API's users namespace, on an instance with `defaults`. */
+    function usersOn(defaults: Record<string, unknown>) {
+      return (
+        new Nextly(defaults) as unknown as {
+          users: {
+            delete: (args: Record<string, unknown>) => Promise<unknown>;
+          };
+        }
+      ).users;
+    }
+
+    /** Make an account to delete, and return its id. */
+    async function someone(email: string): Promise<string> {
+      const made = await users.createLocalUser({
+        email,
+        name: "Someone",
+        password: "TestPassword123!",
+        isActive: true,
+      });
+      return String(made.id);
+    }
+
+    /** Who the one deletion row for `gone` names. */
+    async function deletedBy(gone: string) {
+      return (await deletionRowsFor(gone)).map(row => [
+        row.actorKind,
+        row.actorUserId,
+      ]);
+    }
+
+    // Who a Direct API call is recorded as made by is who it is authorized
+    // as: the call's user over the instance's, read as a checked call reads
+    // them.
+    it("names the instance's default user on a Direct API users.delete that names none", async () => {
+      const gone = await someone("gone-default@test.local");
+
+      await usersOn({ user: { id: "sentinel" } }).delete({
+        id: gone,
+        overrideAccess: true,
+      });
+
+      expect(await deletedBy(gone)).toEqual([["staff", "sentinel"]]);
+    });
+
+    it("names a Direct API users.delete's own user over the instance's key, as a person", async () => {
+      const gone = await someone("gone-override@test.local");
+      const other = await someone("deleter@test.local");
+
+      // A user named without a key drops the instance's key scope.
+      await usersOn({
+        user: { id: "sentinel" },
+        actor: { actorType: "apiKey", permissions: ["delete-users"] },
+      }).delete({ id: gone, user: { id: other }, overrideAccess: true });
+
+      expect(await deletedBy(gone)).toEqual([["staff", other]]);
+    });
+
+    it("records a Direct API users.delete that clears the instance's user as core", async () => {
+      const gone = await someone("gone-cleared@test.local");
+
+      await usersOn({ user: { id: "sentinel" } }).delete({
+        id: gone,
+        user: undefined,
+        overrideAccess: true,
+      });
+
+      expect(await deletedBy(gone)).toEqual([["core", null]]);
+    });
+
+    it("records a deletion made by trusted server code as core's", async () => {
+      const gone = await users.createLocalUser({
+        email: "deleted-by-core@test.local",
+        name: "Core Deleted",
+        password: "TestPassword123!",
+        isActive: true,
+      });
+
+      await users.deleteUser(gone.id);
+
+      const rows = await deletionRowsFor(gone.id);
+      expect(rows.map(row => [row.actorKind, row.actorUserId])).toEqual([
+        ["core", null],
+      ]);
+    });
+
+    it("leaves no row for a deletion rolled back, whoever made it", async () => {
+      const kept = await users.createLocalUser({
+        email: "deletion-rolled-back@test.local",
+        name: "Kept",
+        password: "TestPassword123!",
+        isActive: true,
+      });
+
+      // A person, and trusted server code: a row naming no account is the
+      // one that would otherwise be written on a connection of its own.
+      for (const actor of [
+        { type: "user" as const, id: "sentinel" },
+        undefined,
+      ]) {
+        // Its reads routed to the transaction, as for any service work
+        // nested in a caller's transaction.
+        await expect(
+          handle.adapter.transaction(tx =>
+            runReadsInTransaction(tx, async () => {
+              await users.deleteUser(kept.id, actor);
+              throw new Error("rolled back on purpose");
+            })
+          )
+        ).rejects.toThrow("rolled back on purpose");
+      }
+
+      expect(await accountExists(kept.id)).toBe(true);
+      expect(await deletionRowsFor(kept.id)).toEqual([]);
     });
 
     it("keeps the record and scrubs the person", async () => {
@@ -740,6 +1024,211 @@ describe.each(getConfiguredTestDialects())(
         ).toEqual([{ id: "host-1" }]);
         expect(await accountExists(leaving.id)).toBe(false);
       });
+    });
+
+    it("treats who decided a request the same whether they approved or refused it, when they are deleted", async () => {
+      // The decider is named by id, as a target is: deleting them keeps each
+      // decision as it was recorded, approved and refused alike.
+      const decider = await users.createLocalUser({
+        email: "approval-decider@test.local",
+        name: "Decider",
+        password: "TestPassword123!",
+        isActive: true,
+      });
+      const deciderId = String(decider.id);
+      for (const decision of ["approved", "refused"] as const) {
+        await auditWriter.write({
+          kind: "role-assigned",
+          actorUserId: "sentinel",
+          attribution: {
+            door: "command",
+            agent: { name: "Claude Code" },
+            approval: {
+              requestId: `req-${decision}-erasure`,
+              approvedBy: deciderId,
+              via: "phone",
+              decision,
+            },
+          },
+        });
+      }
+
+      await users.deleteUser(decider.id);
+
+      const { auditLog } = tables;
+      const rows = (await db()
+        .select({
+          requestId: auditLog.approvalRequestId,
+          approvedBy: auditLog.approvedByUserId,
+          via: auditLog.approvedVia,
+          decision: auditLog.approvalDecision,
+        })
+        .from(auditLog)
+        .where(eq(auditLog.approvedByUserId, deciderId))
+        .orderBy(asc(auditLog.approvalRequestId))) as unknown as Record<
+        string,
+        unknown
+      >[];
+      expect(rows).toEqual([
+        {
+          requestId: "req-approved-erasure",
+          approvedBy: deciderId,
+          via: "phone",
+          decision: "approved",
+        },
+        {
+          requestId: "req-refused-erasure",
+          approvedBy: deciderId,
+          via: "phone",
+          decision: "refused",
+        },
+      ]);
+    });
+
+    it("never stores a token passed as an agent's name, before or after erasing the person", async () => {
+      const token =
+        "nx_live_0123456789abcdef01234567_c2VjcmV0LXZhbHVlLXRoYXQtbXVzdC1uZXZlci1sYW5k";
+      const person = await users.createLocalUser({
+        email: "agent-token-name@test.local",
+        name: "Token Name",
+        password: "TestPassword123!",
+        isActive: true,
+      });
+      const personId = String(person.id);
+      await activity.logActivity({
+        actorType: "user",
+        userId: personId,
+        action: "update",
+        collection: "posts",
+        entryId: "p-token",
+        attribution: { door: "command", agent: { name: token } },
+      });
+      await auditWriter.write({
+        kind: "role-assigned",
+        actorUserId: personId,
+        attribution: { door: "command", agent: { name: token } },
+      });
+
+      const stored = async () => {
+        const { activityLog, auditLog } = tables;
+        const rows = [
+          ...(await db()
+            .select({ agentName: activityLog.agentName })
+            .from(activityLog)
+            .where(eq(activityLog.userId, personId))),
+          ...(await db()
+            .select({ agentName: auditLog.agentName })
+            .from(auditLog)
+            .where(eq(auditLog.actorUserId, personId))),
+        ];
+        expect(rows).toHaveLength(2);
+        return rows.map(row => row.agentName);
+      };
+      expect(await stored()).toEqual([null, null]);
+      await users.deleteUser(person.id);
+      expect(await stored()).toEqual([null, null]);
+    });
+
+    it("erases the person an agent acted for, and keeps the agent's name", async () => {
+      // An agent acting for a person records the PERSON as the actor, with the
+      // agent named beside them. Deleting the person must erase them from
+      // those rows exactly as from their own, and must keep the agent's name:
+      // it names software, and losing it would leave "someone, for nobody".
+      const person = await users.createLocalUser({
+        email: "agent-principal@test.local",
+        name: "Sara Malik",
+        password: "TestPassword123!",
+        isActive: true,
+      });
+      const personId = String(person.id);
+      const attribution = {
+        door: "command" as const,
+        agent: { name: "Claude Code", sessionId: "sess-erasure-1" },
+        credentialId: "pass-erasure-1",
+        approval: {
+          requestId: "req-erasure-1",
+          approvedBy: personId,
+          via: "phone" as const,
+        },
+      };
+      await activity.logActivity({
+        actorType: "user",
+        userId: personId,
+        action: "update",
+        collection: "posts",
+        entryId: "p-agent",
+        entryTitle: "Edited by an agent",
+        attribution,
+      });
+      await auditWriter.write({
+        kind: "role-assigned",
+        actorUserId: personId,
+        ipAddress: "203.0.113.20",
+        userAgent: "claude-code/1.0",
+        attribution,
+      });
+      const { nextlyContentEvents } = tables as unknown as {
+        nextlyContentEvents: { id: unknown; actorId: unknown };
+      };
+      await db().insert(nextlyContentEvents).values({
+        id: "event-agent-erasure",
+        subjectKind: "collection",
+        subjectSlug: "posts",
+        subjectId: "p-agent",
+        kind: "saved",
+        actorKind: "person",
+        actorId: personId,
+        actorName: "Sara Malik",
+        actorAgentName: "Claude Code",
+        occurredAt: new Date(),
+      });
+
+      await users.deleteUser(person.id);
+
+      const { activityLog, auditLog } = tables;
+      const [row] = await db()
+        .select({
+          userName: activityLog.userName,
+          userEmail: activityLog.userEmail,
+          identityErasedAt: activityLog.identityErasedAt,
+          agentName: activityLog.agentName,
+          door: activityLog.door,
+          approvedVia: activityLog.approvedVia,
+        })
+        .from(activityLog)
+        .where(eq(activityLog.userId, personId));
+      expect(row).toMatchObject({
+        userName: null,
+        userEmail: null,
+        agentName: "Claude Code",
+        door: "command",
+        approvedVia: "phone",
+      });
+      expect(row.identityErasedAt).not.toBeNull();
+
+      const [audit] = await db()
+        .select({
+          ipAddress: auditLog.ipAddress,
+          userAgent: auditLog.userAgent,
+          agentName: auditLog.agentName,
+        })
+        .from(auditLog)
+        .where(eq(auditLog.actorUserId, personId));
+      expect(audit).toEqual({
+        ipAddress: null,
+        userAgent: null,
+        agentName: "Claude Code",
+      });
+
+      const [event] = await db()
+        .select({
+          actorName: (nextlyContentEvents as Record<string, unknown>).actorName,
+          actorAgentName: (nextlyContentEvents as Record<string, unknown>)
+            .actorAgentName,
+        })
+        .from(nextlyContentEvents)
+        .where(eq(nextlyContentEvents.id as never, "event-agent-erasure"));
+      expect(event).toEqual({ actorName: null, actorAgentName: "Claude Code" });
     });
   }
 );

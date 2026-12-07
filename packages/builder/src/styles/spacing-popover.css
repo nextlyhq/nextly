@@ -63,8 +63,14 @@
   font-size: var(--text-xs);
 }
 
+/*
+ * A column held to the room the popup has (`popups.css`): the title, the
+ * number and "Apply to" keep their height, and the presets give theirs up
+ * first, scrolling inside themselves, so the rest stays in view.
+ */
 [data-slot="popover-content"].nx-spacing-popover {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 0.5rem;
   inline-size: 15rem;
   max-inline-size: calc(100vw - 1rem);
@@ -118,6 +124,10 @@
   white-space: nowrap;
 }
 
+.nx-spacing-popover > * {
+  flex: none;
+}
+
 /* A Spacer's Height presets wear the same chips, in the panel's own width. */
 .nx-spacing-popover__presets,
 .nx-spacer-presets {
@@ -125,13 +135,36 @@
   gap: 0.25rem;
 }
 
-/* Presets as separate chips that wrap, the chosen one in the shared green. */
+/* The one part that gives up its height: its chips scroll, its label stays. */
+.nx-spacing-popover > .nx-spacing-popover__presets {
+  flex: 0 1 auto;
+  grid-template-rows: auto minmax(0, 1fr);
+  /* Its label and two rows of chips at least, however little room the
+     popup has. */
+  min-block-size: 5.25rem;
+}
+
+.nx-spacing-popover__presets .nx-segment {
+  min-block-size: 0;
+  overflow-y: auto;
+  /* Room for a chip's focus ring inside the scrolling edge. */
+  padding: 2px;
+}
+
+/*
+ * Presets as separate chips that wrap, the chosen one in the shared green. A
+ * name longer than the popover's width wraps inside its chip, never cut.
+ */
 .nx-spacing-popover__presets .nx-segment,
 .nx-spacer-presets .nx-segment {
   display: flex;
   flex-wrap: wrap;
+  align-content: flex-start;
   gap: 0.25rem;
   border: 0;
+}
+
+.nx-spacer-presets .nx-segment {
   overflow: visible;
 }
 
@@ -140,12 +173,11 @@
 .nx-spacer-presets .nx-segment__option,
 .nx-spacer-presets .nx-segment__option:last-child {
   max-inline-size: 100%;
-  overflow: hidden;
-  padding: 0 0.4375rem;
+  padding: 0.1875rem 0.4375rem;
   border: 1px solid var(--nx-builder-border);
   border-radius: var(--radius-sm);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  text-align: start;
 }
 
 .nx-spacing-popover__presets .nx-segment__option[aria-checked="true"],
@@ -160,14 +192,18 @@
   font-weight: 400;
 }
 
-/* "Apply to" across the popover's width, its choices sharing it. */
+/*
+ * "Apply to" across the popover's width, its choices sharing it, and onto
+ * a second line where a long pair's name ("Top and bottom") doesn't fit.
+ */
 .nx-spacing-popover > .nx-segment {
   display: flex;
+  flex-wrap: wrap;
 }
 
 .nx-spacing-popover > .nx-segment > * {
   flex: 1 1 0;
-  min-inline-size: 0;
+  min-inline-size: max-content;
 }
 
 .nx-spacing-popover > .nx-segment .nx-segment__option {

@@ -13,10 +13,9 @@
  * @module pages/dashboard/singles/[slug]/versions
  */
 
-import { useMemo, type JSX } from "react";
+import type { JSX } from "react";
 
-import { fieldsWrittenPerLanguage } from "@admin/components/features/translations/page/translation-fields";
-import { fieldsOf } from "@admin/components/features/translations/page/useTranslationDocument";
+import { useFieldsWrittenPerLanguage } from "@admin/components/features/translations/page/useTranslationDocument";
 import { useVersionDocumentTitle } from "@admin/components/features/versions/useVersionDocumentTitle";
 import {
   readLocaleParam,
@@ -42,12 +41,9 @@ export default function SingleVersionsPage({
   // makes too.
   const single = useSingleSchema(slug || undefined).data;
   const entityLocalized = single?.localized === true;
-  const writtenPerLanguage = useMemo(
-    () =>
-      single === undefined
-        ? undefined
-        : fieldsWrittenPerLanguage(fieldsOf(single.fields)),
-    [single]
+  const writtenPerLanguage = useFieldsWrittenPerLanguage(
+    single,
+    read => read.fields
   );
   const documentId = document.data?.id;
   // The language the address names, as an entry's comparison page honours it:
@@ -79,7 +75,8 @@ export default function SingleVersionsPage({
     <VersionComparePage
       scope={{ kind: "single", slug, documentId: String(documentId) }}
       documentHref={buildRoute(ROUTES.SINGLE_EDIT, { slug })}
-      documentTitle={documentTitle}
+      documentTitle={documentTitle.title}
+      trailKnown={documentTitle.known}
       entityLocalized={entityLocalized}
       writtenPerLanguage={writtenPerLanguage}
       // Reaching this page needs `read-${slug}`; the single's own editor needs

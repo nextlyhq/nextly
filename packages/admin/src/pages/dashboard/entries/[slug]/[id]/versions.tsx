@@ -10,10 +10,9 @@
  * @module pages/dashboard/entries/[slug]/[id]/versions
  */
 
-import { useMemo, type JSX } from "react";
+import type { JSX } from "react";
 
-import { fieldsWrittenPerLanguage } from "@admin/components/features/translations/page/translation-fields";
-import { fieldsOf } from "@admin/components/features/translations/page/useTranslationDocument";
+import { useFieldsWrittenPerLanguage } from "@admin/components/features/translations/page/useTranslationDocument";
 import { useVersionDocumentTitle } from "@admin/components/features/versions/useVersionDocumentTitle";
 import {
   readLocaleParam,
@@ -47,31 +46,35 @@ export default function EntryVersionsPage({
   );
   // The tab names the entry whose history this is, by the same name the
   // comparison's heading uses.
-  useDocumentTitle(documentTitle);
+  useDocumentTitle(documentTitle.title);
   // The collection's schema, the read the editor makes too: the trail leads
   // with the collection by the name its list goes by (its slug stands in
   // until that arrives, so the trail never starts empty), and the schema says
   // whether the collection is translated. It carries `localized`, which the
   // admin's Collection type does not declare, so it is narrowed, not cast.
-  const collection = useCollectionSchema(slug || undefined).data;
+  const schema = useCollectionSchema(slug || undefined);
+  const collection = schema.data;
   const listLabel = collection?.labels?.plural || slug;
+  // The trail waits for both names, so neither changing width moves the
+  // crumbs after it once the page is on screen.
+  const trailKnown =
+    documentTitle.known &&
+    (collection !== undefined || schema.isError === true);
   const entityLocalized =
     collection !== undefined &&
     "localized" in collection &&
     collection.localized === true;
-  const writtenPerLanguage = useMemo(
-    () =>
-      collection === undefined
-        ? undefined
-        : fieldsWrittenPerLanguage(fieldsOf(getCollectionFields(collection))),
-    [collection]
+  const writtenPerLanguage = useFieldsWrittenPerLanguage(
+    collection,
+    getCollectionFields
   );
 
   return (
     <VersionComparePage
       scope={{ kind: "collection", slug, entryId: id }}
       documentHref={buildRoute(ROUTES.COLLECTION_ENTRY_EDIT, { slug, id })}
-      documentTitle={documentTitle}
+      documentTitle={documentTitle.title}
+      trailKnown={trailKnown}
       // The entry list needs only `read-${slug}`, which reaching this page
       // already took, so it is a crumb every reader of the page may follow.
       entityLocalized={entityLocalized}

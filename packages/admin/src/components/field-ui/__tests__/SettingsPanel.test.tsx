@@ -167,8 +167,10 @@ function nameOf(element: HTMLElement): string {
   }
   const labels = (element as HTMLInputElement).labels;
   if (labels && labels.length > 0) return labels[0].textContent?.trim() ?? "";
-  // A button is named by its text when nothing else names it.
-  if (element.tagName === "BUTTON" && !element.getAttribute("role")) {
+  // A button is named by its text when nothing else names it, a radio drawn
+  // as a button (a width in the row of widths) too.
+  const role = element.getAttribute("role");
+  if (element.tagName === "BUTTON" && (!role || role === "radio")) {
     return element.textContent?.trim() ?? "";
   }
   return "";
@@ -414,12 +416,12 @@ describe("FieldSettingsPanel", () => {
       screen.queryByRole("button", { name: /apply|save|cancel/i })
     ).toBeNull();
 
-    const description = screen.getByLabelText("Description");
+    const description = screen.getByLabelText("Help text");
     await user.type(description, "Shown above the title");
     await user.click(screen.getByRole("button", { name: "Select f-b" }));
     expect(screen.getByLabelText(/^Label$/)).toHaveValue("Summary");
     await user.click(screen.getByRole("button", { name: "Select f-a" }));
-    expect(screen.getByLabelText("Description")).toHaveValue(
+    expect(screen.getByLabelText("Help text")).toHaveValue(
       "Shown above the title"
     );
   });
@@ -879,7 +881,13 @@ describe("FieldSettingsPanel", () => {
         />
       );
       // Named by the plugin, with every setting fields share, never empty.
-      expect(screen.getByText(/Star rating$/)).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          (_, element) =>
+            element?.tagName === "P" &&
+            element.textContent === "Star rating · rating"
+        )
+      ).toBeInTheDocument();
       expect(
         screen.getByText(/Star rating has no settings of its own/)
       ).toBeInTheDocument();
@@ -906,7 +914,9 @@ describe("FieldSettingsPanel", () => {
           }}
         />
       );
-      const widths = screen.getByRole("radiogroup", { name: "Width" });
+      const widths = screen.getByRole("radiogroup", {
+        name: "Width in the form",
+      });
       expect(within(widths).getByRole("radio", { name: width })).toBeChecked();
       expect(
         within(widths).getAllByRole("radio", { checked: true })
@@ -914,7 +924,7 @@ describe("FieldSettingsPanel", () => {
     }
   );
 
-  it("shows `authors[].social[].url` for a field two levels deep", () => {
+  it("shows `authors › social › url` for a field two levels deep", () => {
     const url: BuilderField = {
       id: "f-url",
       name: "url",
@@ -945,10 +955,10 @@ describe("FieldSettingsPanel", () => {
         onChange={vi.fn()}
       />
     );
-    expect(screen.getByText("authors[].social[].url")).toBeInTheDocument();
+    expect(screen.getByText("authors › social › url")).toBeInTheDocument();
   });
 
-  it("shows a group's field as a key of the group's object, with no list marker", () => {
+  it("shows a group's field under the group's name", () => {
     const title: BuilderField = {
       id: "f-t",
       name: "meta_title",
@@ -972,7 +982,7 @@ describe("FieldSettingsPanel", () => {
         onChange={vi.fn()}
       />
     );
-    expect(screen.getByText("seo.meta_title")).toBeInTheDocument();
+    expect(screen.getByText("seo › meta_title")).toBeInTheDocument();
   });
 
   describe("an existing user field's name and type are fixed, with the reason", () => {
@@ -1003,7 +1013,9 @@ describe("FieldSettingsPanel", () => {
 
     it("fixes both once the field is saved", () => {
       render(<Host initial={company} surface={users} saved />);
-      const name = screen.getByRole("textbox", { name: "Name" });
+      const name = screen.getByRole("textbox", {
+        name: /^Name in the database and API/,
+      });
       expect(name).toBeDisabled();
       expect(name).toHaveAccessibleDescription(
         /a user field's name is fixed once it is created/i
@@ -1015,7 +1027,9 @@ describe("FieldSettingsPanel", () => {
 
     it("leaves both open before the field is saved", () => {
       render(<Host initial={company} surface={users} saved={false} />);
-      expect(screen.getByRole("textbox", { name: "Name" })).toBeEnabled();
+      expect(
+        screen.getByRole("textbox", { name: /^Name in the database and API/ })
+      ).toBeEnabled();
       expect(screen.queryByText(/is fixed once it is created/i)).toBeNull();
     });
   });

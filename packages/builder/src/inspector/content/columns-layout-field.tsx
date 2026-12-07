@@ -35,7 +35,7 @@ import {
   type ColumnsLayout,
   type StackOn,
 } from "../../canvas/columns-layout";
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { readStyleValue } from "../../styles/style-values";
 import { HeldByLock } from "../held-by-lock";
 import type { PanelSection } from "../panel-section";

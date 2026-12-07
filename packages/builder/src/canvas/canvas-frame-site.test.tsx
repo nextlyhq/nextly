@@ -569,6 +569,33 @@ describe("the canvas frame on a page the site serves", () => {
     expect(frame.hasAttribute("src")).toBe(false);
   });
 
+  it("says again why it falls back from a new source refused for the same reason", () => {
+    const onSourceFallback =
+      vi.fn<(reason: CanvasFrameFallback | null) => void>();
+    const elsewhere = "https://elsewhere.example/canvas";
+    const { rerender } = render(
+      <CanvasFrame
+        width={1280}
+        title="Home"
+        source={siteSource(elsewhere)}
+        onSourceFallback={onSourceFallback}
+      />
+    );
+    expect(onSourceFallback).toHaveBeenCalledTimes(1);
+    // The host forgets the reason when it tries again; a new source that is
+    // refused just the same is said again, or the host shows nothing.
+    rerender(
+      <CanvasFrame
+        width={1280}
+        title="Home"
+        source={siteSource(elsewhere)}
+        onSourceFallback={onSourceFallback}
+      />
+    );
+    expect(onSourceFallback).toHaveBeenCalledTimes(2);
+    expect(onSourceFallback).toHaveBeenLastCalledWith("other-origin");
+  });
+
   it("tries a new route afresh after an earlier one was refused", () => {
     const onSourceFallback =
       vi.fn<(reason: CanvasFrameFallback | null) => void>();
@@ -916,6 +943,132 @@ describe("a click on the site's page around the canvas", () => {
       document.body.click();
     });
     expect(onSelect).not.toHaveBeenCalled();
+  });
+});
+
+describe("the canvas frame while the site's page is on its way", () => {
+  const LOADER = "Loading the site…";
+
+  function waitingFrame(source: SiteFrameSource = siteSource()) {
+    return render(
+      <CanvasFrame
+        width={1280}
+        title="Home"
+        source={source}
+        waiting={<p>{LOADER}</p>}
+      >
+        <Page />
+      </CanvasFrame>
+    );
+  }
+
+  /** Whether the frame's page is hidden, as it is while it has no canvas. */
+  function hidden(frame: HTMLIFrameElement): boolean {
+    return frame.style.visibility === "hidden";
+  }
+
+  it("shows the loader in place of a page with no canvas yet, once a moment has passed", () => {
+    vi.useFakeTimers();
+    const { container, queryByText } = waitingFrame();
+    const frame = frameIn(container);
+    // The site's layout without the page: never shown as if it were the page.
+    arrive(frame, SITE_PAGE);
+    expect(hidden(frame)).toBe(true);
+    // A moment first, so a site that answers fast never flashes it.
+    expect(queryByText(LOADER)).toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(400);
+    });
+    expect(queryByText(LOADER)).not.toBeNull();
+    expect(frameDocument(frame).querySelector("[data-testid=page]")).toBeNull();
+  });
+
+  it("gives way to the page once the site has hydrated it", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { container, queryByText } = waitingFrame();
+    const frame = frameIn(container);
+    arrive(frame, SITE_PAGE);
+    act(() => {
+      vi.advanceTimersByTime(5_000);
+    });
+    expect(queryByText(LOADER)).not.toBeNull();
+    await hydrate(frame);
+    expect(queryByText(LOADER)).toBeNull();
+    expect(hidden(frame)).toBe(false);
+    expect(
+      frameDocument(frame).querySelector("[data-testid=page]")
+    ).not.toBeNull();
+  });
+
+  it("never shows the loader for a site that answers within the moment", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { container, queryByText } = waitingFrame();
+    const frame = frameIn(container);
+    arrive(frame, SITE_PAGE);
+    act(() => {
+      vi.advanceTimersByTime(300);
+    });
+    expect(queryByText(LOADER)).toBeNull();
+    await hydrate(frame);
+    act(() => {
+      vi.advanceTimersByTime(1_000);
+    });
+    expect(queryByText(LOADER)).toBeNull();
+    expect(hidden(frame)).toBe(false);
+  });
+
+  it("stops waiting when the site takes too long, so the page draws on the editor's own", () => {
+    vi.useFakeTimers();
+    const { container, queryByText } = waitingFrame();
+    const frame = frameIn(container);
+    arrive(frame, SITE_PAGE);
+    act(() => {
+      vi.advanceTimersByTime(20_000);
+    });
+    expect(frame.getAttribute("srcdoc")).toContain("<!doctype html>");
+    expect(queryByText(LOADER)).toBeNull();
+    expect(hidden(frame)).toBe(false);
+  });
+
+  it("waits with the loader again for a source tried afresh", () => {
+    vi.useFakeTimers();
+    const first = siteSource();
+    const { container, queryByText, rerender } = waitingFrame(first);
+    arrive(frameIn(container), "<main></main>");
+    expect(queryByText(LOADER)).toBeNull();
+    // The same route, as a new source: what "Try again" hands the frame.
+    rerender(
+      <CanvasFrame
+        width={1280}
+        title="Home"
+        source={siteSource()}
+        waiting={<p>{LOADER}</p>}
+      >
+        <Page />
+      </CanvasFrame>
+    );
+    const frame = frameIn(container);
+    expect(frame.getAttribute("src")).toBe("/canvas");
+    expect(frame.hasAttribute("srcdoc")).toBe(false);
+    act(() => {
+      vi.advanceTimersByTime(400);
+    });
+    expect(queryByText(LOADER)).not.toBeNull();
+    expect(hidden(frame)).toBe(true);
+  });
+
+  it("never waits on the editor's own blank page", () => {
+    vi.useFakeTimers();
+    const { container, queryByText } = render(
+      <CanvasFrame width={1280} title="Home" waiting={<p>{LOADER}</p>}>
+        <Page />
+      </CanvasFrame>
+    );
+    act(() => {
+      vi.advanceTimersByTime(1_000);
+    });
+    expect(queryByText(LOADER)).toBeNull();
+    expect(hidden(frameIn(container))).toBe(false);
   });
 });
 

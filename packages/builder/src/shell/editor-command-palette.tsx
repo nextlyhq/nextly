@@ -22,9 +22,9 @@
 import type { BlockDocument } from "@nextlyhq/blocks-engine";
 import * as React from "react";
 
-import { BlockIconMark } from "../block-icon";
+import { BlockIconMark } from "../shared/block-icon";
 import { useSelectionActions } from "../canvas/selection-actions";
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import {
   InsertAnnouncement,
   placementWords,
@@ -46,6 +46,7 @@ import {
   type BuilderCommand,
   type CommandGroupOptions,
 } from "./command-palette";
+import { goToCommands, type GoToPlaces } from "./go-to-commands";
 import { useBlockActionsContext } from "./keyboard-actions";
 
 /** The groups a search shows, in the order an author reads them. */
@@ -95,6 +96,12 @@ export interface EditorCommandPaletteProps {
    * what the author placed, as Layers names it.
    */
   componentTitle?: ComponentTitleOf;
+  /**
+   * The editor's places the host can open (Layers, Variables, Shared styles,
+   * Screen sizes, Collection templates), each listed under "Go to" and found
+   * by its name or its industry word. A place left out gets no row.
+   */
+  goTo?: GoToPlaces;
   /** Controls the palette, for a host that also opens it from a button. */
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
@@ -108,6 +115,7 @@ export function EditorCommandPalette({
   results,
   onSearchChange,
   componentTitle,
+  goTo,
   open,
   onOpenChange,
 }: EditorCommandPaletteProps): React.JSX.Element {
@@ -177,6 +185,7 @@ export function EditorCommandPalette({
     ),
     ...(results?.commands ?? []),
     ...commands,
+    ...goToCommands(goTo),
   ];
 
   return (

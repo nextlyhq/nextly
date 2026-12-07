@@ -33,7 +33,7 @@ import {
 import * as React from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { useEditorState, type EditorState } from "../../editor-state";
+import { useEditorState, type EditorState } from "../../store/editor-state";
 import { InspectorPanel } from "../inspector-panel";
 
 beforeAll(() => {
@@ -272,12 +272,23 @@ describe("+ Add CSS property", () => {
     expect(offered()).toContain("columnGap");
   });
 
-  it("keeps the option chosen from the keyboard in view", () => {
+  it("keeps the option chosen from the keyboard in view, scrolling the list alone", () => {
     mount();
     openPicker();
     const search = screen.getByRole("combobox", {
       name: "Search CSS properties",
     });
+    const list = screen.getByRole("listbox", { name: "CSS properties" });
+    // jsdom lays nothing out: the list shows 100px, each option 20px tall,
+    // drawn where its place in the list and the list's scroll put it.
+    const rect = (top: number, height: number): DOMRect =>
+      ({ top, bottom: top + height, height }) as DOMRect;
+    list.getBoundingClientRect = () => rect(0, 100);
+    const options = screen.getAllByRole("option");
+    options.forEach((option, at) => {
+      option.getBoundingClientRect = () => rect(at * 20 - list.scrollTop, 20);
+    });
+    // Nothing around the list is scrolled to reach it.
     const scrolled: Element[] = [];
     const scroll = window.Element.prototype.scrollIntoView;
     window.Element.prototype.scrollIntoView = function into(): void {
@@ -286,12 +297,13 @@ describe("+ Add CSS property", () => {
     try {
       // Up from the first wraps to the last, past the list's first screen.
       fireEvent.keyDown(search, { key: "ArrowUp" });
-      const options = screen.getAllByRole("option");
       const last = options.at(-1);
       expect(last?.getAttribute("aria-selected")).toBe("true");
-      expect(scrolled.at(-1)).toBe(last);
+      // Its bottom at the list's bottom edge.
+      expect(list.scrollTop).toBe((options.length - 1) * 20 + 20 - 100);
       fireEvent.keyDown(search, { key: "ArrowDown" });
-      expect(scrolled.at(-1)).toBe(options[0]);
+      expect(list.scrollTop).toBe(0);
+      expect(scrolled).toEqual([]);
     } finally {
       window.Element.prototype.scrollIntoView = scroll;
     }

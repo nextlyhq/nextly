@@ -36,6 +36,7 @@ import {
   type SchemaRenameResolution,
   type SchemaSaveHints,
 } from "./schemaApi";
+import { readTranslationUnits, type TranslationUnit } from "./translationUnits";
 
 /**
  * Build query string for pagination and search using shared utility
@@ -158,6 +159,11 @@ type SingleApiType = {
     direction: PublishPartsDirection,
     choice: PublishPartsChoice
   ) => Promise<PublishPartsResult>;
+  /** @experimental */
+  readonly translationUnits: (
+    slug: string,
+    locale: string
+  ) => Promise<readonly TranslationUnit[]>;
 };
 
 /**
@@ -380,6 +386,16 @@ export const singleApi: SingleApiType = {
     }>(`/singles/${slug}/${direction}`, publishPartsBody(choice));
     return result.item;
   },
+
+  /**
+   * The Single's translatable texts in one language, as this reader may know them.
+   * Hits `GET /api/singles/{slug}/translation-units`.
+   */
+  translationUnits: (
+    slug: string,
+    locale: string
+  ): Promise<readonly TranslationUnit[]> =>
+    readTranslationUnits(`/singles/${slug}`, locale),
 } as const;
 
 // ============================================================

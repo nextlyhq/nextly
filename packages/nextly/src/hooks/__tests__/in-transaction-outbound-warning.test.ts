@@ -2,14 +2,21 @@
  * The development warning for an outbound call made from an in-transaction
  * handler, against a real local server: `fetch` and `http.request` are both
  * seen, the warning names the handler's owner and is given once per owner,
- * a call made outside a handler is not reported, and outside development
- * nothing is watched at all.
+ * a call made outside a handler is not reported, nor one an effect held to
+ * the transaction's commit makes, and outside development nothing is watched
+ * at all.
  */
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 
+import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 
+import {
+  linkedTransaction,
+  linkPluginTransaction,
+} from "../../plugins/database/plugin-transaction-link";
+import { transactionScope } from "../../plugins/transaction-scope";
 import {
   runWatched,
   stopWatchingOutboundCalls,
@@ -89,6 +96,62 @@ it("does not warn for a call made outside a handler", async () => {
   await httpGet(url);
 
   expect(log.warn).not.toHaveBeenCalled();
+});
+
+/**
+ * A plugin transaction surface linked to a transaction, whose effects held to
+ * the commit are kept in `held` for the test to run once the handler is done,
+ * as the commit runs them.
+ */
+function linkedWithHeldEffects() {
+  const scope = transactionScope("ctx.db.transaction");
+  const surface = {};
+  const held: Array<() => unknown> = [];
+  linkPluginTransaction(surface, {} as TransactionContext, scope, effect => {
+    held.push(effect);
+  });
+  return { scope, held, link: linkedTransaction(surface, "test write") };
+}
+
+it("does not warn for a call an after-commit effect makes, though a handler registered it", async () => {
+  vi.stubEnv("NODE_ENV", "development");
+  const log = logger();
+  watchOutboundCalls(log);
+  const { scope, held, link } = linkedWithHeldEffects();
+
+  // The handler queues work for after the commit, as a queued email's first
+  // attempt is, and makes no call itself.
+  await runWatched("plugin:@acme/a", () =>
+    scope.run(async () => {
+      link.afterCommit(() => fetchGet(url));
+      link.afterCommit(() => httpGet(url));
+    })
+  );
+  expect(held).toHaveLength(2);
+  for (const effect of held) await effect();
+
+  expect(log.warn).not.toHaveBeenCalled();
+});
+
+it("still warns for a handler calling out inside the transaction that also holds an effect", async () => {
+  vi.stubEnv("NODE_ENV", "development");
+  const log = logger();
+  watchOutboundCalls(log);
+  const { scope, held, link } = linkedWithHeldEffects();
+
+  await runWatched("plugin:@acme/a", () =>
+    scope.run(async () => {
+      link.afterCommit(() => undefined);
+      await fetchGet(url);
+    })
+  );
+  for (const effect of held) await effect();
+
+  expect(log.warn).toHaveBeenCalledTimes(1);
+  expect(log.warn.mock.calls[0]?.[0]).toMatchObject({
+    kind: "in-transaction-outbound-call",
+    owner: "plugin:@acme/a",
+  });
 });
 
 it("watches nothing outside development", async () => {

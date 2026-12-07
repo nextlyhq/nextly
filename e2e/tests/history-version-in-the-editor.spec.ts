@@ -4,7 +4,7 @@
  * Drawn against a document whose fields sit in a group and in an embedded
  * field group, because those are the layouts a version shown "in the editor's
  * own layout" has to keep. Two widths, because the actions move: on a wide
- * screen Back to current and Restore this version take Save's and Publish's
+ * screen Back to current and Restore… take Save's and Publish's
  * places in the document bar, and on a phone they sit in a bar at the bottom.
  *
  * The document and its second version are written through the API, so what
@@ -88,12 +88,12 @@ test.describe("a past version in the editor", () => {
       page.getByRole("button", { name: /^Show \d+ unchanged fields?$/ })
     ).toBeVisible();
 
-    // Back to current and Restore this version stand where Save and Publish
+    // Back to current and Restore… stand where Save and Publish
     // do, in the admin's top bar, where an open document draws its controls;
     // nothing that would act on the live document stays in view.
     const header = page.getByRole("banner");
     await expect(
-      header.getByRole("button", { name: "Restore this version" })
+      header.getByRole("button", { name: "Restore…" })
     ).toBeVisible();
     await expect(
       header.getByRole("button", { name: /^save draft$/i })
@@ -118,21 +118,22 @@ test.describe("a past version in the editor", () => {
     const summary = page.getByRole("region", { name: "Summary, changed" });
     await expect(summary).toBeVisible();
 
-    const toggle = page.getByRole("button", { name: "Side by side" });
-    if ((await toggle.getAttribute("aria-pressed")) !== "true") {
+    const toggle = page.getByRole("radio", { name: "Side by side" });
+    if ((await toggle.getAttribute("aria-checked")) !== "true") {
       await toggle.click();
     }
-    await expect(toggle).toHaveAttribute("aria-pressed", "true");
+    await expect(toggle).toHaveAttribute("aria-checked", "true");
 
-    // Each side is the cell its caption heads. In columns they share a row,
-    // After to the right of Before; stacked, After would sit below.
+    // Each side is the cell its caption heads, the version it shows by
+    // name. In columns they share a row, the newer to the right of the
+    // older; stacked, the newer would sit below.
     const side = (caption: string) =>
       summary.getByText(caption, { exact: true }).locator("..").boundingBox();
     await expect
       .poll(async () => {
         const [before, after] = await Promise.all([
-          side("Before"),
-          side("After"),
+          side("Version 1"),
+          side("Version 2"),
         ]);
         if (!before || !after) return "unmeasured";
         return Math.abs(after.y - before.y) < 4 && after.x > before.x + 100

@@ -13,7 +13,7 @@ const { schema, comparePageProps } = vi.hoisted(() => ({
 }));
 
 vi.mock("@admin/components/features/versions/useVersionDocumentTitle", () => ({
-  useVersionDocumentTitle: () => "Launch notes",
+  useVersionDocumentTitle: () => ({ title: "Launch notes", known: true }),
 }));
 vi.mock("@admin/hooks/queries/useCollections", () => ({
   useCollectionSchema: () => schema(),

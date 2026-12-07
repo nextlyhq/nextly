@@ -1,12 +1,10 @@
 /**
  * Local uploads, served at the URLs Nextly gives them.
  *
- * Nextly's default storage writes uploads to `public/uploads` and links them
- * as `/uploads/...`. `next start` serves only the files `public/` held when
- * it started, so without this route a file uploaded since answers 404 until
- * the server restarts. Next.js serves the files it has first; this answers
- * the rest, at the same URLs, and answers 404 when media is kept in cloud
- * storage instead.
+ * Nextly's default storage writes uploads to `.nextly/uploads`, outside
+ * `public/`, and links them as `/uploads/...`, so every request for one
+ * comes here: this route sends the file with its headers to whoever may read
+ * media, and answers 404 when media is kept in cloud storage instead.
  *
  * If you set `baseUrl` on local storage, move this folder to match it.
  */

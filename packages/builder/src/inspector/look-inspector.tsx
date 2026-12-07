@@ -38,26 +38,46 @@ import { ArrowLeft } from "lucide-react";
 import * as React from "react";
 
 import { useSiteOrientation } from "../canvas/use-canvas-reading";
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
+import { SHARED_STYLE_EDITOR_WORDS } from "../glossary/editor-words";
 import { blockLabel } from "../panels/add/inserter";
 import {
+  isSharedLook,
   lookReachWords,
+  SHARED_LOOK_TYPE,
   type BlockLookRow,
   type LookKey,
 } from "../panels/design/block-look-rows";
 import { deviceLabel } from "../shell/breakpoint-switcher";
+import type { SampleEdit, SampleRender } from "../specimen/sample-document";
+import { StyleSample } from "../specimen/style-sample";
+import { sharedStyleRows } from "../styles/shared-style-library";
 
+import {
+  overStandIn,
+  STAND_IN_ID,
+  useSampleReading,
+  useStandInCascade,
+} from "./look-stand-in";
 import { stateLookLine } from "./style-inspector/editing-bar";
 import { lookReach, markLookReach } from "./style-inspector/look-reach";
+import { RenderedLengths } from "./style-inspector/rendered-lengths";
 import { StyleStateField } from "./style-inspector/state-switcher";
+import {
+  StyleIconEditingContext,
+  useStyleIconEditing,
+  type StyleIconEditing,
+} from "./style-inspector/style-icon-fields";
 import {
   StyleInspectorPanel,
   type StyleInspectorPanelProps,
 } from "./style-inspector/style-inspector-panel";
 import { breakpointLabel } from "./style-inspector/style-provenance-indicators";
 import {
+  styleWearers,
   useLookTarget,
   type SharedStylesHost,
+  type StyleTarget,
 } from "./style-inspector/style-target";
 
 /** What the host lends the inspector while a look is edited on its own. */
@@ -84,14 +104,66 @@ export interface LookInspectorProps
    * says which way the site runs.
    */
   readonly canvasRoot?: HTMLElement | null;
+  /**
+   * The canvas's render inputs, which the look's sample is compiled from.
+   * Absent, no sample is drawn.
+   */
+  readonly sampleRender?: SampleRender | undefined;
 }
+
+/** The style's icon as its sample draws it, or nothing for none. */
+function iconOf(editing: StyleIconEditing | undefined): {
+  icon?: string;
+  iconPlace?: "before" | "after";
+} {
+  if (editing?.icon === undefined) return {};
+  return {
+    icon: editing.icon,
+    ...(editing.iconPlace === undefined
+      ? {}
+      : { iconPlace: editing.iconPlace }),
+  };
+}
+
+/**
+ * A shared style as the style editor edits it: its row, as a look of no
+ * block type, or `undefined` once it is gone from the site's styles.
+ */
+export function sharedLookRow(
+  library: readonly NamedClass[],
+  id: string
+): BlockLookRow | undefined {
+  const row = sharedStyleRows(library, new Set()).find(
+    each => each.id === id && each.look !== true && each.text !== true
+  );
+  return row === undefined
+    ? undefined
+    : {
+        ...row,
+        blockType: SHARED_LOOK_TYPE,
+        own: false,
+        sharedId: false,
+        starred: false,
+        hidden: false,
+      };
+}
+
+/**
+ * The block a shared style worn by nothing on the page is drawn on: a Box,
+ * which its sample fills with a heading and text, so a style of a box's
+ * ground, border or spacing and one of its text both show.
+ */
+const SHARED_SAMPLE_TYPE = "core/box";
+
+/** What a shared style's edit reaches, in the bar's words: "every block". */
+const SHARED_LOOK_TITLE = SHARED_STYLE_EDITOR_WORDS.block;
+
+/** What a shared style is, under its name. */
+const SHARED_LOOK_KIND = SHARED_STYLE_EDITOR_WORDS.kind;
 
 /** Why an own look whose id another entry in the library carries is held. */
 const SHARED_ID_REASON =
-  "Another look or shared style on this site has the same id, so this one can't be edited here. Give one of them its own name in your site's code.";
-
-/** The stand-in block's id, which no document block can share. */
-const STAND_IN_ID = "nx-look-stand-in";
+  "Another block style or shared style on this site has the same id, so this one can't be edited here. Give one of them its own name in your site's code.";
 
 /**
  * The editor the controls read: one block of the look's type, selected, and
@@ -127,8 +199,8 @@ function standInEditor(editor: EditorState, blockType: string): EditorState {
  */
 function lookChangeWords(look: BlockLookRow, title: string): string {
   return look.own
-    ? `Changes every ${title} on every page. Where another look, a shared style or the block's own values set something, they win.`
-    : `Changes every ${title} using ${look.name} on every page`;
+    ? `Changes every ${title} on every page. Where another block style, a shared style or the block's own values set something, they win.`
+    : `Changes every ${title} using ${look.name}, on every page`;
 }
 
 /**
@@ -194,10 +266,13 @@ function LookPlace({
   state,
   onState,
   styles,
+  blockType,
   breakpoints,
   breakpoint,
 }: {
   readonly state: StyleState;
+  /** The look's block type, which decides whether Disabled is offered. */
+  readonly blockType: string;
   readonly onState: (state: StyleState) => void;
   readonly styles: BlockLookRow["styles"] | undefined;
   readonly breakpoints: BreakpointSet | undefined;
@@ -211,11 +286,126 @@ function LookPlace({
       <StyleStateField
         state={state}
         onSelect={onState}
-        node={styles === undefined ? null : { styles }}
+        node={
+          styles === undefined
+            ? { type: blockType }
+            : { styles, type: blockType }
+        }
         breakpoints={breakpoints}
       />
     </p>
   );
+}
+
+/** Marks on the canvas the blocks `reached` names, while it is shown. */
+function useReachMarks(
+  canvasRoot: HTMLElement | null | undefined,
+  reached: ReadonlySet<string>
+): void {
+  // Keyed as JSON, which spells any id.
+  const reachKey = JSON.stringify([...reached]);
+  React.useEffect(() => {
+    if (canvasRoot === null || canvasRoot === undefined) return;
+    markLookReach(canvasRoot, new Set(JSON.parse(reachKey) as string[]));
+    return () => markLookReach(canvasRoot, null);
+  }, [canvasRoot, reachKey]);
+}
+
+/**
+ * What the edited style is judged and drawn by, and what the bar calls the
+ * blocks it reaches. A block style: its type. A shared style, opened from
+ * Design's Shared styles: the blocks on the page wearing it, as one edited
+ * from a block is judged, drawn on the first of them, or on a Box holding a
+ * heading and text while none does. The blocks the edit reaches are marked
+ * on the canvas meanwhile, over the page as the canvas draws it, components
+ * composed in, so a block a placement draws is marked too.
+ */
+function useEditedStyle(
+  editor: EditorState,
+  look: BlockLookRow,
+  library: readonly NamedClass[],
+  target: StyleTarget | undefined,
+  canvasRoot: HTMLElement | null | undefined
+): {
+  readonly judged: StyleTarget | undefined;
+  readonly sampleType: string;
+  readonly title: string;
+  /** What a shared style is, under its name; a block style says its type. */
+  readonly kind: string | undefined;
+} {
+  const shared = isSharedLook(look);
+  const page = editor.composed() ?? editor.document;
+  const wearers = React.useMemo(
+    () => (shared ? styleWearers(page, library, look.id) : undefined),
+    [shared, page, library, look.id]
+  );
+  useReachMarks(
+    canvasRoot,
+    wearers === undefined ? lookReach(page, library, look) : wearers.ids
+  );
+  const wornBy = wearers?.types;
+  if (!shared) {
+    return {
+      judged: target,
+      sampleType: look.blockType,
+      title: blockLabel(look.blockType),
+      kind: undefined,
+    };
+  }
+  return {
+    judged: target?.kind === "shared" ? { ...target, wornBy } : target,
+    sampleType: wornBy?.[0] ?? SHARED_SAMPLE_TYPE,
+    title: SHARED_LOOK_TITLE,
+    kind: SHARED_LOOK_KIND,
+  };
+}
+
+/**
+ * The style the sample draws, one value per change of the values edited, so
+ * the sample compiles again only when they change; nothing while the style
+ * can't be read.
+ */
+function useSampleEdit(
+  look: BlockLookRow,
+  sampleType: string,
+  target: StyleTarget | undefined,
+  /** A block style's icon, which its sample draws. */
+  iconEditing: StyleIconEditing | undefined
+): SampleEdit | undefined {
+  const workingStyles =
+    target?.kind === "shared" ? target.style.styles : undefined;
+  return React.useMemo(
+    () =>
+      workingStyles === undefined
+        ? undefined
+        : {
+            id: look.id,
+            blockType: sampleType,
+            own: look.own,
+            styles: workingStyles,
+            ...iconOf(iconEditing),
+          },
+    [look.id, sampleType, look.own, workingStyles, iconEditing]
+  );
+}
+
+/** The element the sample's block is drawn as, where it is drawn. */
+function renderedTagOf(tag: string | undefined): { renderedTag?: string } {
+  return tag === undefined ? {} : { renderedTag: tag };
+}
+
+/**
+ * What the look's controls edit: the look, held where it is an own look
+ * whose id another look or shared style carries, since a write by id would
+ * reach both; the bar then says why, and nothing is written.
+ */
+function heldTarget(
+  read: StyleTarget | undefined,
+  look: BlockLookRow
+): StyleTarget | undefined {
+  return read !== undefined && read.kind === "shared" && look.sharedId
+    ? { ...read, readOnly: SHARED_ID_REASON }
+    : read;
 }
 
 export function LookInspector({
@@ -225,30 +415,22 @@ export function LookInspector({
   onExit,
   library,
   canvasRoot,
+  sampleRender,
   ...style
 }: LookInspectorProps): React.JSX.Element {
   const read = useLookTarget(look, host);
   const [state, setState] = useLookState(look);
-  // An own look whose id another look or shared style carries is held: a
-  // write by id would reach both, so the bar says why and nothing is written.
-  const target =
-    read !== undefined && read.kind === "shared" && look.sharedId
-      ? { ...read, readOnly: SHARED_ID_REASON }
-      : read;
-  // The blocks on this page the edit reaches, marked while the look is edited.
-  // Over the page as the canvas draws it, components composed in, so a block
-  // a placement draws is marked too. Keyed as JSON, which spells any id.
-  const reachKey = JSON.stringify([
-    ...lookReach(editor.composed() ?? editor.document, library, look),
-  ]);
-  React.useEffect(() => {
-    if (canvasRoot === null || canvasRoot === undefined) return;
-    markLookReach(canvasRoot, new Set(JSON.parse(reachKey) as string[]));
-    return () => markLookReach(canvasRoot, null);
-  }, [canvasRoot, reachKey]);
+  const target = heldTarget(read, look);
+  const { judged, sampleType, title, kind } = useEditedStyle(
+    editor,
+    look,
+    library,
+    target,
+    canvasRoot
+  );
   const stand = React.useMemo(
-    () => standInEditor(editor, look.blockType),
-    [editor, look.blockType]
+    () => standInEditor(editor, sampleType),
+    [editor, sampleType]
   );
   // The site's direction names the look's sides, as a block's box names its
   // own. Re-read on the signals that can restyle the page.
@@ -259,13 +441,37 @@ export function LookInspector({
     cascade: style.cascade,
     previewContainer: style.previewContainer,
   });
-  const title = blockLabel(look.blockType);
+  // The style's icon and its place, which its Style › Icon sets and its
+  // sample draws: a block style's, for a block type with an icon of its own.
+  const iconEditing = useStyleIconEditing({
+    id: look.id,
+    blockType: look.blockType,
+    library,
+    editClasses: host?.editClasses,
+    target,
+  });
+  const sampleEdit = useSampleEdit(look, sampleType, target, iconEditing);
+  // What each empty field inherits: the canvas's compile of a block the
+  // style is drawn on, with the values being edited, as the sample is; and
+  // the sizes the sample's block is drawn at, for a size read from a
+  // variable.
+  const standIn = useStandInCascade(
+    sampleRender,
+    sampleEdit,
+    isSharedLook(look)
+  );
+  const [root, setRoot] = React.useState<HTMLElement | null>(null);
+  const sampled = useSampleReading(root, state);
   return (
-    <div className="nx-inspector nx-look-inspector" data-look={look.id}>
+    <div
+      ref={setRoot}
+      className="nx-inspector nx-look-inspector"
+      data-look={look.id}
+    >
       <div className="nx-look-inspector__head">
         <span className="nx-look-inspector__name">{look.name}</span>
         <span className="nx-look-inspector__kind">
-          {`A look for ${title} blocks`}
+          {kind ?? `A block style for ${title} blocks`}
         </span>
       </div>
       <LookBar
@@ -278,29 +484,79 @@ export function LookInspector({
             state={state}
             onState={setState}
             styles={target?.kind === "shared" ? target.style.styles : undefined}
+            blockType={look.blockType}
             breakpoints={style.breakpoints}
             breakpoint={style.breakpoint}
           />
         }
       />
+      {/* Under the bar, the look drawn on its block in each state, from the
+          values being edited, before the controls that change them. */}
+      <LookSample
+        name={look.name}
+        edit={sampleEdit}
+        state={state}
+        breakpoints={style.breakpoints}
+        breakpoint={style.breakpoint}
+        inputs={sampleRender}
+        canvasRoot={canvasRoot}
+      />
       {target === undefined ? (
         <p className="nx-inspector__note">
           {
-            "This look can't be changed here: the site's shared styles aren't available."
+            "This block style can't be changed here: the site's shared styles aren't available."
           }
         </p>
       ) : (
         <StateTint state={state}>
-          <StyleInspectorPanel
-            {...style}
-            state={state}
-            editor={stand}
-            target={target}
-            sideOrientation={sideOrientation}
-          />
+          {/* The style's own icon, in Style › Icon, for a block type with one. */}
+          <StyleIconEditingContext.Provider value={iconEditing}>
+            <RenderedLengths.Provider value={sampled.lengths}>
+              <StyleInspectorPanel
+                {...style}
+                state={state}
+                editor={stand}
+                {...overStandIn(judged, standIn)}
+                {...renderedTagOf(sampled.tag)}
+                sideOrientation={sideOrientation}
+              />
+            </RenderedLengths.Provider>
+          </StyleIconEditingContext.Provider>
         </StateTint>
       )}
     </div>
+  );
+}
+
+/** The style's sample, while it can be read and the host hands its inputs. */
+function LookSample({
+  name,
+  edit,
+  state,
+  breakpoints,
+  breakpoint,
+  inputs,
+  canvasRoot,
+}: {
+  readonly name: string;
+  readonly edit: SampleEdit | undefined;
+  readonly state: StyleState;
+  readonly breakpoints: BreakpointSet | undefined;
+  readonly breakpoint: BreakpointId | undefined;
+  readonly inputs: SampleRender | undefined;
+  readonly canvasRoot: HTMLElement | null | undefined;
+}): React.JSX.Element | null {
+  if (edit === undefined || inputs === undefined) return null;
+  return (
+    <StyleSample
+      name={name}
+      edit={edit}
+      state={state}
+      breakpoint={breakpoint}
+      device={editedDevice(breakpoints, breakpoint)}
+      inputs={inputs}
+      canvasRoot={canvasRoot}
+    />
   );
 }
 
