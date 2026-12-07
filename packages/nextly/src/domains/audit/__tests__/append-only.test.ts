@@ -41,7 +41,18 @@ import {
   renamedSlugColumns,
 } from "../../entity-rename/slug-columns";
 
-import { grantedUpdateColumns, triggerHeldColumns } from "./append-only-docs";
+import {
+  DEFAULT_ACTIVITY_MAX_AGE_MS,
+  DEFAULT_AUTH_MAX_AGE_MS,
+} from "../retention-config";
+
+import {
+  deleteWindowDays,
+  grantedUpdateColumns,
+  triggerHeldColumns,
+} from "./append-only-docs";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
 import { LOG_TABLES } from "../log-tables";
 
 import { LogWritesScan, type LogReference } from "./log-writes-scan";
@@ -342,6 +353,27 @@ describe("only retention deletes and only erasure and a rename edit a log row", 
   it.todo(
     "lists shortening retention or removing rows as deleting the activity log, never always allowed, once the approval list exists"
   );
+});
+
+describe("the docs' optional delete windows", () => {
+  /** Each log's configured default, in days, from the one place it is set. */
+  const DEFAULT_DAYS: Record<string, number> = {
+    activity_log: DEFAULT_ACTIVITY_MAX_AGE_MS / DAY_MS,
+    audit_log: DEFAULT_AUTH_MAX_AGE_MS / DAY_MS,
+  };
+
+  it.each(
+    LOG_NAMES.flatMap(table =>
+      (["PostgreSQL, optional", "MySQL, optional"] as const).map(
+        block => [table, block] as const
+      )
+    )
+  )("give %s a window no smaller than its default (%s)", (table, block) => {
+    // Smaller would let the site's user delete records the site still keeps.
+    expect(deleteWindowDays(table, block)).toBeGreaterThanOrEqual(
+      DEFAULT_DAYS[table]
+    );
+  });
 });
 
 describe("the docs' MySQL triggers", () => {

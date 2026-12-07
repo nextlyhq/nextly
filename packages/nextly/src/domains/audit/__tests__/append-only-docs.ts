@@ -140,3 +140,29 @@ export function triggerHeldColumns(
   }
   return held;
 }
+
+/**
+ * The database's own delete window for `table` in an optional block, in
+ * days: the PostgreSQL delete policy's interval, or the MySQL delete
+ * trigger's. Exactly one, or the page changed shape and the reader refuses.
+ */
+export function deleteWindowDays(
+  table: string,
+  block: "PostgreSQL, optional" | "MySQL, optional"
+): number {
+  const statements = statementsOf(appendOnlySql(block)).filter(statement =>
+    block === "PostgreSQL, optional"
+      ? new RegExp(`FOR\\s+DELETE\\b`, "i").test(statement) &&
+        new RegExp(`ON\\s+(?:\\w+\\.)?${table}\\s`, "i").test(statement)
+      : new RegExp(`BEFORE\\s+DELETE\\s+ON\\s+${table}\\b`, "i").test(statement)
+  );
+  const days = statements.flatMap(statement => [
+    ...statement.matchAll(/INTERVAL\s+'?(\d+)\s*DAYS?'?/gi),
+  ]);
+  if (statements.length !== 1 || days.length !== 1) {
+    throw new Error(
+      `expected one delete window for ${table} in "${block}", found ${days.length} in ${statements.length} statements`
+    );
+  }
+  return Number(days[0][1]);
+}

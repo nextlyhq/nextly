@@ -564,6 +564,20 @@ describe.each(SERVERS)(
           await rowsById(s.ownerDb, activityLog, activityLog.id, [recent.id])
         ).toHaveLength(1);
 
+        // The same for a recent security row, under its own window.
+        const deleteRecentAudit = () =>
+          s.siteSql.run(
+            `DELETE FROM ${s.table("audit_log")} WHERE id = '${recentAudit.id}'`
+          );
+        if (dialect === "postgresql") {
+          expect(await failure(deleteRecentAudit)).toBeUndefined();
+        } else {
+          expect(await failure(deleteRecentAudit)).toEqual(REFUSED.mysql.edit);
+        }
+        expect(
+          await rowsById(s.ownerDb, auditLog, auditLog.id, [recentAudit.id])
+        ).toHaveLength(1);
+
         // The retention pass still deletes the old ones.
         await pruneAuditData(
           { adapter: s.site },

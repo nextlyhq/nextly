@@ -214,10 +214,23 @@ each failure is logged while the site carries on.
 
 The permissions above let the site's user delete any record, since that is how retention works.
 You can also make the database refuse to delete a record younger than its window, so that
-nothing but an aged record can ever be deleted, even by someone holding the site's password. The
-cost: the number of days below must match your configured window, or be smaller. When you
-lengthen a window, change it here first; when you shorten one, the database keeps the records
-the new window no longer wants until you change it here too.
+nothing but an aged record can ever be deleted, even by someone holding the site's password.
+
+The number of days in each statement below is the database's own window: how old a record must
+be before the database lets the site's user delete it. The samples use the default windows, 90
+days for activity and 180 for security. Set each to your configured window, or larger, never
+smaller:
+
+- **Smaller loses the protection.** If the database's window is 30 days and your configuration
+  keeps 90, the site's user can delete records 30 to 90 days old, which the site still keeps. That
+  is exactly what this step exists to stop.
+- **Larger delays retention.** Records younger than the database's window stay until they reach
+  it. On PostgreSQL a delete of one removes nothing, without an error. On MySQL the batch that
+  reaches one fails, the failure is logged, and the pass deletes it once it is old enough. A day
+  more than your window leaves room for the site's and the database's clocks to differ.
+
+When you lengthen a window, change it here first. When you shorten one, the database keeps the
+records the new window no longer wants until you change it here too.
 
 ```sql title="PostgreSQL, optional"
 ALTER TABLE public.activity_log ENABLE ROW LEVEL SECURITY;
