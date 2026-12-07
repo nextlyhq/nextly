@@ -276,7 +276,7 @@ import type {
   UpdateUserFieldArgs,
   UploadMediaArgs,
 } from "./types/index";
-import type { JobSlug, QueueJobArgs } from "./types/jobs";
+import type { JobActionArgs, JobSlug, QueueJobArgs } from "./types/jobs";
 import type { ListWebhooksArgs } from "./types/webhooks";
 
 /**
@@ -423,7 +423,10 @@ export class Nextly implements NextlyContext {
       createApiKeysNamespace(this),
       this.defaultConfig
     );
-    this.jobs = withLanguagesPinned(createJobsNamespace());
+    this.jobs = withLanguagesPinned(
+      createJobsNamespace(this),
+      this.defaultConfig
+    );
     this.releases = withLanguagesPinned(
       createReleasesNamespace(this),
       this.defaultConfig
@@ -1294,6 +1297,10 @@ export const nextly = {
   jobs: {
     queue: async <TTask extends JobSlug>(args: QueueJobArgs<TTask>) =>
       (await requireNextlyOnceStarted()).jobs.queue(args),
+    retry: async (args: JobActionArgs) =>
+      (await requireNextlyOnceStarted()).jobs.retry(args),
+    cancel: async (args: JobActionArgs) =>
+      (await requireNextlyOnceStarted()).jobs.cancel(args),
   },
 
   files: {

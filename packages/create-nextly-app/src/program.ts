@@ -5,10 +5,9 @@ import { Command } from "commander";
 
 import { resolveProjectArg, validateProjectName } from "./cli-args";
 import { createNextly as runCreateNextly } from "./create-nextly";
-import { APPROACHES, connectionMismatch } from "./lib/choices";
+import { connectionMismatch } from "./lib/choices";
 import { redactConnection, scrubbed } from "./lib/connection-string";
 import { packageVersion } from "./lib/package-version";
-import { invalidChoiceMessage } from "./lib/suggest";
 import { notYetCreated, planLines } from "./output/plan-text";
 import {
   asksForJson,
@@ -39,11 +38,13 @@ import {
 } from "./plan";
 import {
   FlagRefusal,
+  RemovedChoice,
   answersFromFlags,
   combineAnswers,
   databaseTypeFor,
   planEnvironment,
   projectTypeFor,
+  removedChoiceOf,
   type FlagAnswers,
   type FlagValues,
 } from "./plan/from-flags";
@@ -53,11 +54,7 @@ import {
   DEFAULT_PROJECT_NAME,
   isExistingNextProject,
 } from "./prompts/project-name";
-import type {
-  CreateNextlyOptions,
-  DatabaseType,
-  ProjectApproach,
-} from "./types";
+import type { CreateNextlyOptions, DatabaseType } from "./types";
 
 /** What the program runs against; tests replace the standard input. */
 export interface ProgramDeps {
@@ -101,19 +98,32 @@ function commandLine(args: readonly string[]): string {
 
 /**
  * Stop with a one-line refusal, before anything is written: on standard
- * error, and in the JSON document under `code`.
+ * error, and in the JSON document under `code`. Exit 1 for a run that could
+ * not be made as given; 2 for one refused until it asks for something else,
+ * such as a removed choice.
  */
 function refuse(
   output: RunOutput,
   code: string,
   message: string,
-  args: readonly string[]
+  args: readonly string[],
+  exitCode: 1 | 2 = 1
 ): never {
   // A value echoed back may be a connection string given to the wrong flag.
   const text = scrubbed(message, args);
   output.stop(code, text);
   console.error(`Error: ${text}`);
-  process.exit(1);
+  process.exit(exitCode);
+}
+
+/** Stops a run that asks for a removed choice, such as `-t blog`, with exit 2. */
+function refuseRemovedChoice(
+  output: RunOutput,
+  options: CliOptions,
+  args: readonly string[]
+): void {
+  const removed = removedChoiceOf(options);
+  if (removed !== undefined) refuse(output, "removed-choice", removed, args, 2);
 }
 
 /** A line said beside the run, never on the JSON document's stream. */
@@ -201,6 +211,7 @@ function flagValues(options: CliOptions, program: Command): FlagValues {
         ? options.skills
         : undefined,
     approach: options.approach,
+    branch: options.branch,
   };
 }
 
@@ -212,8 +223,6 @@ interface PreparedRun {
   answers: PlanAnswers;
   env: PlanEnvironment;
   plan: SetupPlan;
-  blog: boolean;
-  approach: ProjectApproach | undefined;
   notices: string[];
   databaseUrl: string | undefined;
   databaseUrlFromStdin: boolean;
@@ -256,12 +265,6 @@ async function prepare(
     args
   );
 
-  // The Blog keeps its two approaches until it is removed; for every other
-  // start the flag is a no-op, said in a notice.
-  const approach = flagged.blog
-    ? checkApproach(output, options.approach, args)
-    : undefined;
-
   const { answers, notices, env, plan } = await planFrom(
     cwd,
     installInCwd ? undefined : (projectName ?? DEFAULT_PROJECT_NAME),
@@ -281,8 +284,6 @@ async function prepare(
     answers,
     env,
     plan,
-    blog: flagged.blog,
-    approach,
     notices: [...flagged.notices, ...notices],
     databaseUrl: given.url,
     databaseUrlFromStdin: given.fromStdin,
@@ -368,6 +369,9 @@ async function readAnswers(
           : await readPreset(options.preset, { cwd }),
     };
   } catch (error) {
+    if (error instanceof RemovedChoice) {
+      refuse(output, "removed-choice", error.message, args, 2);
+    }
     if (error instanceof FlagRefusal) {
       refuse(output, "invalid-flag", error.message, args);
     }
@@ -376,24 +380,6 @@ async function readAnswers(
     }
     throw error;
   }
-}
-
-/** `--approach` for the Blog, refused with the nearest value if unknown. */
-function checkApproach(
-  output: RunOutput,
-  value: string | undefined,
-  args: readonly string[]
-): ProjectApproach | undefined {
-  if (value === undefined) return undefined;
-  if (!APPROACHES.includes(value as ProjectApproach)) {
-    refuse(
-      output,
-      "invalid-flag",
-      invalidChoiceMessage("--approach", value, APPROACHES),
-      args
-    );
-  }
-  return value as ProjectApproach;
 }
 
 /** The plan's answers, every one filled: what a run that asks nothing uses. */
@@ -425,9 +411,7 @@ function creationOptions(
   return {
     planAnswers: presetTakesDefaults ? source : run.answers,
     projectType:
-      source.start === undefined
-        ? undefined
-        : projectTypeFor(source.start, run.blog),
+      source.start === undefined ? undefined : projectTypeFor(source.start),
     database: source.db && databaseTypeFor(source.db),
     skills: source.agents === undefined ? undefined : source.agents.length > 0,
   };
@@ -537,18 +521,16 @@ export function buildProgram(deps: ProgramDeps = {}): Command {
     )
     .option(
       "-t, --template <template>",
-      "Old name for --start (blank, plugin), and the blog template until it is removed"
+      "Old name for --start (blank, plugin); the blog template was removed"
     )
     .option(
       "-a, --approach <approach>",
-      "Retired: changes nothing, except for the blog template (code-first, visual)"
+      "Retired: changes nothing (the schema approach question was retired)"
     )
     .option("-d, --database <db>", "Old name for --db")
-    // No default: with none given, a downloaded template comes from this CLI's
-    // own release, which an explicit `--branch main` does not.
     .option(
       "-b, --branch <branch>",
-      "Git branch to take the template from (default: this release)"
+      "Retired: changes nothing (no start is downloaded any more)"
     )
     .option(
       "--local-template <path>",
@@ -582,6 +564,7 @@ A connection string with a password, kept out of the command line:
       --db postgres --database-url - --package-manager pnpm --yes
 
 Exit codes: 0 made (or a dry run found nothing wrong) · 1 could not run
+· 2 refused, such as the removed blog template
 `
     )
     .action(async (directory: string | undefined, options: CliOptions) => {
@@ -593,6 +576,10 @@ Exit codes: 0 made (or a dry run found nothing wrong) · 1 could not run
       });
       let databaseUrl: string | undefined;
       try {
+        // First: before usage data starts, the folder is read or anything is
+        // asked, so a removed choice writes and sends nothing.
+        refuseRemovedChoice(output, options, args);
+
         // A dry run sends nothing, so usage data is not started for it.
         if (!options.dryRun) {
           // Cheap, no network. Prints the one-time banner if needed.
@@ -629,14 +616,12 @@ Exit codes: 0 made (or a dry run found nothing wrong) · 1 could not run
           cwd: process.cwd(),
           defaults: options.yes,
           ...creationOptions(run, options),
-          approach: run.approach,
           databaseUrl,
           databaseUrlInArguments:
             databaseUrl !== undefined && !run.databaseUrlFromStdin,
           commandArguments: args,
           packageManager: run.answers.packageManager,
           git: plan.git,
-          branch: options.branch,
           localTemplatePath: options.localTemplate,
           skipInstall: options.skipInstall,
           useYalc: options.useYalc,

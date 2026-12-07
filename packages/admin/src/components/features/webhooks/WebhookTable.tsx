@@ -11,9 +11,10 @@ import type React from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { Edit, List, Power, Send, Trash2 } from "@admin/components/icons";
-import type {
-  NextlyColumn,
-  RowAction,
+import {
+  type NextlyColumn,
+  type RowAction,
+  rowActionsName,
 } from "@admin/components/ui/table/data-table";
 import {
   ListView,
@@ -244,6 +245,7 @@ export const WebhookTable: React.FC<WebhookTableProps> = ({
       onRowClick={canUpdate ? onEdit : undefined}
       primaryColumn="name"
       rowActions={rowActions}
+      rowActionsLabel={row => rowActionsName(row.name)}
       registryKey="webhooks"
       ariaLabel="Webhook endpoints table"
       pagination={{

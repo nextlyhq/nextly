@@ -16,7 +16,18 @@
  *
  * Without that distinction "non-retryable" would have no representation in the
  * table, and a job whose identity is gone would retry forever.
+ *
+ * `cancelled` is the end state a person's Cancel leaves: the job never runs
+ * again, and its row is kept, with its last error, until retention removes
+ * it like a finished one. No claim selects it. A person's Retry is the one
+ * way out of `failed`, back to `pending`; nothing leaves `cancelled`.
  */
-export const JOB_STATES = ["pending", "running", "done", "failed"] as const;
+export const JOB_STATES = [
+  "pending",
+  "running",
+  "done",
+  "failed",
+  "cancelled",
+] as const;
 
 export type JobState = (typeof JOB_STATES)[number];

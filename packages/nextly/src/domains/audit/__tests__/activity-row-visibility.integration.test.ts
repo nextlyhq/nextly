@@ -50,14 +50,24 @@ import type { AuthContext } from "../../../auth/middleware";
 import { noteStoredClosedMark } from "../../../auth/access/closed-to-super-admin";
 import { getRBACService } from "../../../auth/entity-read-access";
 import { POOL_WAIT_TIMEOUT_CODE } from "../../../database/pool-wait-code";
+import { NextlyError } from "../../../errors/nextly-error";
 import { getNextlyLogger } from "../../../observability/logger";
 import { writeStoredClosedMark } from "../../meta/closed-to-super-admin-marks";
 import {
+  activityRowNarrowing,
   resolveActivityViewer,
+  securityKindReadRule,
   visibleActivityRows,
   type ActivityLogRow,
   type ActivityViewer,
 } from "../activity-log-access";
+import { narrowingCondition } from "../activity-log-predicates";
+import { parseActivityLogQuery } from "../activity-log-query";
+import { SECURITY_KINDS } from "../security-kinds";
+import {
+  activityLogFilterChoices,
+  listActivityLog,
+} from "../activity-log-read";
 
 import { presetHolder, readerOf, session } from "./activity-log-viewers";
 
@@ -71,6 +81,48 @@ import { presetHolder, readerOf, session } from "./activity-log-viewers";
  */
 const ownerCheck = vi.hoisted(() => ({ failNext: 0 }));
 
+/** A reader whose grants cannot be read, on demand. */
+const grantLookup = vi.hoisted(() => ({
+  failsFor: undefined as string | undefined,
+  /**
+   * Whether a lookup of the reader's roles and grants made on its own, apart
+   * from any decision, still answers: the grants read once, and then not.
+   */
+  aloneAnswers: false,
+}));
+
+/** How many times the entity reader was asked for verdicts, while counted. */
+const verdictAsks = vi.hoisted(() => ({ count: 0 }));
+
+vi.mock("../../../auth/entity-read-access", async importOriginal => {
+  const actual =
+    await importOriginal<typeof import("../../../auth/entity-read-access")>();
+  return {
+    ...actual,
+    entityReadVerdicts: (
+      ...args: Parameters<typeof actual.entityReadVerdicts>
+    ) => {
+      verdictAsks.count += 1;
+      return actual.entityReadVerdicts(...args);
+    },
+  };
+});
+
+vi.mock("../../../auth/access/resolve-actor", async importOriginal => {
+  const actual =
+    await importOriginal<typeof import("../../../auth/access/resolve-actor")>();
+  const { userActor } = await import("../../../auth/access/actor");
+  return {
+    ...actual,
+    actorForUser: (...args: Parameters<typeof actual.actorForUser>) =>
+      grantLookup.aloneAnswers && args[0] === grantLookup.failsFor
+        ? Promise.resolve(
+            userActor({ userId: args[0], roles: [], permissions: [] })
+          )
+        : actual.actorForUser(...args),
+  };
+});
+
 vi.mock("../../../services/lib/permissions", async importOriginal => {
   const actual =
     await importOriginal<typeof import("../../../services/lib/permissions")>();
@@ -82,6 +134,12 @@ vi.mock("../../../services/lib/permissions", async importOriginal => {
       ownerCheck.failNext > 0 && ownerCheck.failNext--
         ? Promise.reject(new Error("the roles could not be read"))
         : actual.isSuperAdminOrRefuse(...args),
+    listEffectiveGrants: (
+      ...args: Parameters<typeof actual.listEffectiveGrants>
+    ) =>
+      grantLookup.failsFor !== undefined && args[0] === grantLookup.failsFor
+        ? Promise.reject(new Error("the grants could not be read"))
+        : actual.listEffectiveGrants(...args),
   };
 });
 
@@ -204,6 +262,8 @@ afterEach(async () => {
   probe.failsFor = undefined;
   ruleFailure.on = false;
   ownerCheck.failNext = 0;
+  grantLookup.failsFor = undefined;
+  grantLookup.aloneAnswers = false;
   vi.restoreAllMocks();
   await current?.destroy();
   current = undefined;
@@ -767,6 +827,72 @@ describe.each(getConfiguredTestDialects())(
         withoutIp(stored["preview-closed"])
       );
       expect(asReader.closed).not.toHaveProperty("closedToOwners");
+    });
+
+    it("names a closed collection's publish to its owner as a publish, without the entry", async () => {
+      const f = await boot(dialect);
+      const closedEntry = f.rows.find(entry => f.labelOf(entry) === "closed");
+      const entryId = String(closedEntry?.row.entryId);
+      // A publish of the closed collection's entry, marked as every publish
+      // is: the publish mark, and the status among the changed fields.
+      await f.t.getService("activityLogService").logActivity({
+        actorType: "user",
+        userId: f.owner,
+        action: "update",
+        collection: CLOSED,
+        subjectKind: "collection",
+        entryId,
+        entryTitle: CLOSED_TITLE,
+        metadata: { published: true, changedFields: ["status"] },
+      });
+      const query = parseActivityLogQuery(
+        new URLSearchParams({ action: "published" }),
+        { aiOff: false, pluginFilters: [] }
+      );
+      const read = await listActivityLog(
+        f.t.adapter,
+        { auth: session(f.owner), caller: readerOf(f.owner) },
+        query
+      );
+      // The owner is shown it redacted, and told it was a publish, not an
+      // unpublish its remaining field names would say.
+      expect(read.items).toHaveLength(1);
+      expect(read.items[0]).toMatchObject({
+        what: { action: "update", event: "published" },
+      });
+      expect(JSON.stringify(read.items[0])).not.toContain(entryId);
+      expect(JSON.stringify(read.items[0])).not.toContain(CLOSED_TITLE);
+    });
+
+    it("finds a closed collection's rows by their entry only for a reader shown the entry", async () => {
+      const f = await boot(dialect);
+      const closedEntry = f.rows.find(entry => f.labelOf(entry) === "closed");
+      const entryId = String(closedEntry?.row.entryId);
+      const byEntry = (id: string) =>
+        parseActivityLogQuery(
+          new URLSearchParams({ target: `entry:${CLOSED}:${id}` }),
+          { aiOff: false, pluginFilters: [] }
+        );
+      const readAs = (userId: string, id: string) =>
+        listActivityLog(
+          f.t.adapter,
+          { auth: session(userId), caller: readerOf(userId) },
+          byEntry(id)
+        );
+      // A reader of the closed collection finds its row by the entry.
+      const reader = await readAs(f.custom, entryId);
+      expect(reader.items.map(item => item.id)).toContain(
+        `activity:${String(closedEntry?.row.id)}`
+      );
+      // The owner is shown that row without the entry, so it is not found by
+      // the entry: the answer is the one an entry no row names gets.
+      const owner = await readAs(f.owner, entryId);
+      const none = await readAs(f.owner, "av-no-such-entry");
+      expect(owner.items).toEqual([]);
+      expect({ hasNext: owner.hasNext, incomplete: owner.incomplete }).toEqual({
+        hasNext: none.hasNext,
+        incomplete: none.incomplete,
+      });
     });
 
     it("shows an owner rows about a removed collection or a deleted entry without the document", async () => {
@@ -1485,6 +1611,238 @@ describe.each(getConfiguredTestDialects())(
       ).toEqual([]);
     });
 
+    it("says a page is incomplete when the reader's grants cannot be read, and still refuses what a real denial refuses", async () => {
+      const f = await boot(dialect);
+      const read = async () =>
+        listActivityLog(
+          f.t.adapter,
+          { auth: session(f.editor), caller: readerOf(f.editor) },
+          parseActivityLogQuery(new URLSearchParams({ limit: "100" }), {
+            aiOff: false,
+            pluginFilters: [],
+          })
+        );
+      // The control: the Editor's grants read, a collection they may read is
+      // shown, and a row its read rule refuses them is left out, a complete
+      // answer.
+      const answered = await read();
+      const labels = (items: { id: string }[]) => items.map(item => item.id);
+      const post = `activity:${String(f.rows.find(e => f.labelOf(e) === "post")?.row.id)}`;
+      const hidden = `activity:${String(f.rows.find(e => f.labelOf(e) === "rule-hidden")?.row.id)}`;
+      expect(labels(answered.items)).toContain(post);
+      expect(labels(answered.items)).not.toContain(hidden);
+      expect(answered.incomplete).toBe(false);
+      const reader = { auth: session(f.editor), caller: readerOf(f.editor) };
+      const answeredChoices = await activityLogFilterChoices(
+        f.t.adapter,
+        reader
+      );
+      expect(answeredChoices.targets.collections).toContain(POSTS);
+      expect(answeredChoices.incomplete).toBe(false);
+
+      // Their grants cannot be read: nothing is decided about any collection
+      // by them, so the answer says some rows may be missing. Nothing is
+      // shown that the answered read did not show, and the row the rule
+      // refuses stays refused.
+      grantLookup.failsFor = f.editor;
+      const unanswered = await read();
+      expect(unanswered.incomplete).toBe(true);
+      expect(labels(unanswered.items)).not.toContain(hidden);
+      for (const id of labels(unanswered.items)) {
+        expect(labels(answered.items)).toContain(id);
+      }
+      // The choices, decided by the collections' verdicts alone: none is
+      // offered, and the answer says so rather than reading as complete.
+      const unansweredChoices = await activityLogFilterChoices(
+        f.t.adapter,
+        reader
+      );
+      expect(unansweredChoices.targets.collections).not.toContain(POSTS);
+      expect(unansweredChoices.incomplete).toBe(true);
+    });
+
+    it("offers the actions about a document only to a reader who may read some content", async () => {
+      // A collection whose rule refuses everyone, granted to both Editors,
+      // and an open one granted to one of them.
+      const locked = "av_locked_only";
+      const open = "av_open_too";
+      current = await createTestNextly({
+        dialect,
+        seedPublic: true,
+        collections: [
+          defineCollection({
+            slug: locked,
+            grants: { presets: ["editor"] },
+            access: { read: () => false },
+            fields: [text({ name: "title" })],
+          }),
+          defineCollection({ slug: open, fields: [text({ name: "title" })] }),
+        ],
+      });
+      const t = current;
+      const lockedOnly = await presetHolder(t, "editor");
+      const reader = await presetHolder(t, "editor");
+      await grantTo(t, lockedOnly, "read", ["activity-log"]);
+      await grantTo(t, reader, "read", ["activity-log", open]);
+      const actionsOf = async (userId: string) =>
+        (
+          await activityLogFilterChoices(t.adapter, {
+            auth: session(userId),
+            caller: readerOf(userId),
+          })
+        ).actions.map(action => action.id);
+      // Read from the declarations, never listed here.
+      const documentKinds = Object.keys(SECURITY_KINDS).filter(
+        kind => securityKindReadRule(kind) === "document"
+      );
+      expect(documentKinds.length).toBeGreaterThan(0);
+
+      // The control: a reader of the open collection is offered them.
+      expect(await actionsOf(reader)).toEqual(
+        expect.arrayContaining(documentKinds)
+      );
+      // A reader whose only collection refuses them every row is not: the
+      // database's narrowing keeps that collection for its rule, but the
+      // access decision admits nothing of it.
+      const offered = await actionsOf(lockedOnly);
+      for (const kind of documentKinds) {
+        expect(offered, kind).not.toContain(kind);
+      }
+    });
+
+    it("answers an owner the same when a lookup of their grants fails, their roles still saying they are one", async () => {
+      const f = await boot(dialect);
+      const all = parseActivityLogQuery(new URLSearchParams({ limit: "100" }), {
+        aiOff: false,
+        pluginFilters: [],
+      });
+      const readAs = async (userId: string) => {
+        const reader = { auth: session(userId), caller: readerOf(userId) };
+        return {
+          page: await listActivityLog(f.t.adapter, reader, all),
+          choices: await activityLogFilterChoices(f.t.adapter, reader),
+        };
+      };
+      // An owner's choices are decided by the verdicts too: what they may
+      // read of each collection and Single.
+      verdictAsks.count = 0;
+      const answered = await readAs(f.owner);
+      expect(verdictAsks.count).toBeGreaterThan(0);
+      expect(answered.page.incomplete).toBe(false);
+      expect(answered.choices.targets.collections.length).toBeGreaterThan(0);
+
+      // Their grants cannot be read, but their roles say they are an owner,
+      // which is all an owner's answer needs: the same rows, the same
+      // collections, and complete.
+      grantLookup.failsFor = f.owner;
+      const failing = await readAs(f.owner);
+      expect(failing.page.items.map(item => item.id)).toEqual(
+        answered.page.items.map(item => item.id)
+      );
+      expect(failing.page.incomplete).toBe(false);
+      expect(failing.choices.targets.collections).toEqual(
+        answered.choices.targets.collections
+      );
+      expect(failing.choices.incomplete).toBe(false);
+    });
+
+    it("records an unruled collection as unanswered, not refused, when the reader's grants cannot be read", async () => {
+      // Only a collection with no read rule of its own, so nothing else the
+      // reader may read could make the answer incomplete: an unruled
+      // collection is decided by the reader's grants alone.
+      const plain = "av_plain";
+      current = await createTestNextly({
+        dialect,
+        seedPublic: true,
+        collections: [
+          defineCollection({
+            slug: plain,
+            grants: { presets: ["editor"] },
+            fields: [text({ name: "title" })],
+          }),
+        ],
+      });
+      const t = current;
+      const editor = await presetHolder(t, "editor");
+      await grantTo(t, editor, "read", ["activity-log"]);
+      await t.getService("activityLogService").logActivity({
+        actorType: "user",
+        userId: editor,
+        action: "read",
+        collection: plain,
+        subjectKind: "collection",
+        entryTitle: "plain-read",
+      });
+      const reader = { auth: session(editor), caller: readerOf(editor) };
+      const all = parseActivityLogQuery(new URLSearchParams(), {
+        aiOff: false,
+        pluginFilters: [],
+      });
+
+      // The control: answered, the collection is offered and its row shown,
+      // a complete answer.
+      const choices = await activityLogFilterChoices(t.adapter, reader);
+      expect(choices.targets.collections).toEqual([plain]);
+      expect(choices.incomplete).toBe(false);
+      const page = await listActivityLog(t.adapter, reader, all);
+      expect(page.items).toHaveLength(1);
+      expect(page.incomplete).toBe(false);
+
+      // The grants are read once and then cannot be: a check that read them
+      // first and a decision that cannot read them after must still say the
+      // answer may be missing something, never read the failure as a
+      // refusal in a complete answer.
+      grantLookup.failsFor = editor;
+      grantLookup.aloneAnswers = true;
+      const raced = await activityLogFilterChoices(t.adapter, reader);
+      expect(raced.targets.collections).toEqual([]);
+      expect(raced.incomplete).toBe(true);
+      grantLookup.aloneAnswers = false;
+
+      // The grants cannot be read: the collection is neither offered nor
+      // shown, and both answers say they may be missing something, where a
+      // refusal would have read as complete.
+      grantLookup.failsFor = editor;
+      const failedChoices = await activityLogFilterChoices(t.adapter, reader);
+      expect(failedChoices.targets.collections).toEqual([]);
+      expect(failedChoices.incomplete).toBe(true);
+      const failedPage = await listActivityLog(t.adapter, reader, all);
+      expect(failedPage.items).toEqual([]);
+      expect(failedPage.incomplete).toBe(true);
+    });
+
+    it("says a page is incomplete when the owner check cannot be answered, even with nothing left to read", async () => {
+      const f = await boot(dialect);
+      // The control: the owner, checked, is shown the cross-site refusal.
+      const query = parseActivityLogQuery(
+        new URLSearchParams({ action: "csrf-failed" }),
+        { aiOff: false, pluginFilters: [] }
+      );
+      const reader = { auth: session(f.owner), caller: readerOf(f.owner) };
+      const whole = await listActivityLog(f.t.adapter, reader, query);
+      expect(whole.items.map(item => item.id)).toEqual(["security:av-csrf"]);
+      expect(whole.incomplete).toBe(false);
+
+      // Read as no owner, the cross-site refusal is an owner's alone, so no
+      // record is left to read at all: the page is empty, and still says it
+      // may be missing rows.
+      ownerCheck.failNext = 1;
+      const partial = await listActivityLog(f.t.adapter, reader, query);
+      expect(partial.items).toEqual([]);
+      expect(partial.incomplete).toBe(true);
+
+      // Filters no record can match at all (security rows, of an action only
+      // the activity record holds), so nothing is read: still incomplete.
+      const nothing = parseActivityLogQuery(
+        new URLSearchParams({ type: "security", action: "created" }),
+        { aiOff: false, pluginFilters: [] }
+      );
+      ownerCheck.failNext = 1;
+      const unread = await listActivityLog(f.t.adapter, reader, nothing);
+      expect(unread.items).toEqual([]);
+      expect(unread.incomplete).toBe(true);
+    });
+
     it("judges a localized Single's preview-link row, and a collection's row naming no document, in the language each records", async () => {
       // A Single whose read rule admits one language: a reader of the Single
       // is shown its link made in that language, and not the one made in
@@ -1711,6 +2069,59 @@ describe.each(getConfiguredTestDialects())(
       ).toEqual({ kind: "none", reason: "refused" });
     });
 
+    it("opens a page's cursor only for the API key it was made for, not another key of the same person", async () => {
+      const f = await boot(dialect);
+      const slugs = ["read-activity-log", `read-${POSTS}`];
+      const keyAuth = (apiKeyId: string): AuthContext => ({
+        userId: f.custom,
+        authMethod: "api-key",
+        apiKeyId,
+        permissions: slugs,
+        grants: slugs.map(slug => ({
+          slug,
+          action: "read",
+          resource: slug.slice("read-".length),
+        })),
+        roles: [],
+        keyHoldsSuperAdmin: false,
+      });
+      const readAs = (auth: AuthContext, params: Record<string, string>) =>
+        listActivityLog(
+          f.t.adapter,
+          {
+            auth,
+            caller: {
+              user: { id: f.custom, roles: [] },
+              authenticatedScope: apiKeyScopeFrom(auth),
+            },
+          },
+          parseActivityLogQuery(new URLSearchParams(params), {
+            aiOff: false,
+            pluginFilters: [],
+          })
+        );
+      const first = await readAs(keyAuth("key-a"), { limit: "1" });
+      expect(first.nextBefore).toBeDefined();
+      const before = String(first.nextBefore);
+      // The control: the key that was handed the cursor opens it.
+      await expect(
+        readAs(keyAuth("key-a"), { limit: "1", before })
+      ).resolves.toMatchObject({ items: expect.any(Array) });
+      // Another key of the same person, with the same grants, does not: the
+      // validation error a cursor that will not open gets.
+      const refused = await readAs(keyAuth("key-b"), {
+        limit: "1",
+        before,
+      }).then(
+        () => undefined,
+        (error: unknown) => error as NextlyError
+      );
+      expect(refused?.statusCode).toBe(400);
+      expect(JSON.stringify(refused?.toResponseJSON("test"))).toContain(
+        "CURSOR_EXPIRED"
+      );
+    });
+
     it("refuses one row by id exactly when the list leaves it out", async () => {
       const f = await boot(dialect);
       const viewer = await viewerOf(f.custom);
@@ -1816,6 +2227,103 @@ describe.each(getConfiguredTestDialects())(
         expect(Object.keys(entry.row)).not.toContain("ipAddress");
         expect(Object.keys(entry.row)).not.toContain("userAgent");
       }
+    });
+  }
+);
+
+/**
+ * The rows of `rows` the database keeps for `viewer` once narrowed: each
+ * record read through the narrowing's condition, among the fixture's own rows.
+ */
+async function narrowedFor(
+  f: Fixture,
+  viewer: ActivityViewer
+): Promise<ActivityLogRow[]> {
+  const narrowing = await activityRowNarrowing(viewer);
+  const kept = new Set<string>();
+  for (const [trail, table, source] of [
+    ["activity", "activity_log", "activity"],
+    ["security", "audit_log", "audit"],
+  ] as const) {
+    const ids = f.rows
+      .filter(entry => entry.source === source)
+      .map(entry => String(entry.row.id));
+    const where = narrowingCondition(trail, narrowing);
+    if (where === null) continue;
+    const found = await f.t.adapter.select<Record<string, unknown>>(table, {
+      columns: ["id"],
+      where: {
+        and: [
+          { column: "id", op: "IN", value: ids },
+          ...(where ? [where] : []),
+        ],
+      },
+    });
+    for (const row of found) kept.add(`${source} ${String(row.id)}`);
+  }
+  return f.rows.filter(entry =>
+    kept.has(`${entry.source} ${String(entry.row.id)}`)
+  );
+}
+
+describe.each(getConfiguredTestDialects())(
+  "what the database leaves out of a reader's log before the rules judge it (%s)",
+  dialect => {
+    it("keeps every row the rules would show each of the four readers, and leaves some out", async () => {
+      const f = await boot(dialect);
+      for (const userId of [f.owner, f.admin, f.custom, f.editor]) {
+        const viewer = await viewerOf(userId);
+        const shown = (await visibleRowsOf(f.rows, viewer)).map(f.labelOf);
+        const narrowed = await narrowedFor(f, viewer);
+        const kept = new Set(narrowed.map(f.labelOf));
+        // A superset: no row the rules show is left out by the database.
+        for (const label of shown)
+          expect(kept, `${userId}: ${label}`).toContain(label);
+        // The same answer when the rules judge only what the database kept.
+        expect(
+          (await visibleRowsOf(narrowed, viewer)).map(f.labelOf).sort()
+        ).toEqual([...shown].sort());
+        // And it narrows: only an owner is given every row.
+        if (userId === f.owner) {
+          expect(narrowed).toHaveLength(f.rows.length);
+        } else {
+          expect(narrowed.length, userId).toBeLessThan(f.rows.length);
+        }
+      }
+    });
+
+    it("keeps the rows of a collection whose read rule cannot run, so the answer still says it is incomplete", async () => {
+      const f = await boot(dialect);
+      ruleFailure.on = true;
+      const viewer = await viewerOf(f.admin);
+      const narrowed = await narrowedFor(f, viewer);
+      const kept = narrowed.map(f.labelOf);
+      for (const label of [
+        "fragile-entry",
+        "fragile-read",
+        "fragile-single-preview",
+      ]) {
+        expect(kept).toContain(label);
+      }
+      expect((await visibleActivityRows(narrowed, viewer)).incomplete).toBe(
+        true
+      );
+    });
+
+    it("keeps the rows of a collection with no rule of its own whose check could not be answered", async () => {
+      const f = await boot(dialect);
+      // Posts declares no read rule, so only its verdict could leave it out,
+      // and that verdict cannot be answered.
+      areaCheck.failsFor = POSTS;
+      const viewer = await viewerOf(f.admin);
+      const narrowed = await narrowedFor(f, viewer);
+      const kept = narrowed.map(f.labelOf);
+      for (const label of ["post", "posts-read", "post-gone"]) {
+        expect(kept).toContain(label);
+      }
+      expect((await visibleActivityRows(narrowed, viewer)).incomplete).toBe(
+        true
+      );
     });
   }
 );
