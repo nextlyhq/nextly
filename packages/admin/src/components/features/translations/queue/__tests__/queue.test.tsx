@@ -356,9 +356,9 @@ describe("the queue's list", () => {
 
   it("says when there is nothing, and hedges it while some source went unchecked", async () => {
     const { QueueList } = await import("../QueueList");
-    renderWithProviders(
+    const nothing = (notConsulted: string[]) => (
       <QueueList
-        pages={[{ documents: [], meta: { total: 0, limit: 50 } }]}
+        pages={[{ documents: [], meta: { total: 0, limit: 50, notConsulted } }]}
         selected={undefined}
         removedKeys={new Set()}
         isLoading={false}
@@ -370,34 +370,19 @@ describe("the queue's list", () => {
         onSelect={() => {}}
       />
     );
+    const view = renderWithProviders(nothing([]));
     expect(screen.getByText("Nothing is left to translate here.")).toBeTruthy();
 
-    // Rerender with a source the answer did not cover: "nothing" narrows.
-    renderWithProviders(
-      <QueueList
-        pages={[
-          {
-            documents: [],
-            meta: { total: 0, limit: 50, notConsulted: ["secrets"] },
-          },
-        ]}
-        selected={undefined}
-        removedKeys={new Set()}
-        isLoading={false}
-        isError={false}
-        errorMessage={undefined}
-        isFetchingNextPage={false}
-        hasNextPage={false}
-        onLoadMore={() => {}}
-        onSelect={() => {}}
-      />
-    );
+    // The same list, answered with a source it did not cover: "nothing"
+    // narrows, and the claim about everything is gone.
+    view.rerender(nothing(["secrets"]));
     expect(screen.getByText(/Not everything was checked/)).toBeTruthy();
     expect(
       screen.getByText(
         /Nothing was found in the sources that could be checked\./
       )
     ).toBeTruthy();
+    expect(screen.queryByText("Nothing is left to translate here.")).toBeNull();
   });
 
   it("offers Load more while the cursor says more is known", async () => {
