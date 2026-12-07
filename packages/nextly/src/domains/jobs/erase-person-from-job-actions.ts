@@ -69,7 +69,7 @@ export async function erasePersonFromJobActions(
   // The id as the stored JSON writes it, quotes included. A wildcard inside
   // an id only widens the match, and each row is parsed below, so a row that
   // only looks like it names them is left unchanged.
-  const candidates = await tx
+  const query = tx
     .select({ id: jobs.id, personActions: jobs.personActions })
     .from(jobs)
     .where(
@@ -78,6 +78,14 @@ export async function erasePersonFromJobActions(
         like(jobs.personActions, `%${JSON.stringify(userId)}%`)
       )
     );
+  // A locking read where the database has one: the deletion's transaction
+  // may already have read something, and on MySQL a plain read then sees
+  // that moment's snapshot, missing a person's first action committed since.
+  // A locking read sees what is committed. On MySQL it locks the rows it
+  // scans until the deletion commits, so runners writing a job wait for it.
+  const candidates = await (query.for === undefined
+    ? query
+    : query.for("update"));
   let rewritten = 0;
   for (const row of candidates) {
     if (await eraseFromJob(tx, jobs, String(row.id), textOf(row), userId)) {

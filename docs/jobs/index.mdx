@@ -429,6 +429,11 @@ A retried job takes back the dedupe key it was queued with, so it is still the s
 second copy queued under that key while it waits is reported as a duplicate, and when it
 succeeds it closes the failure alerts of that work.
 
+A job that failed before your site ran a version with Retry did not keep its key, so Retry
+queues it without one: it is not reported as a duplicate of work queued under that key since,
+and both can run. Before retrying such a job, check the jobs list for a newer run of the same
+work, and cancel the old job instead if there is one.
+
 ### What Cancel does
 
 | The job is | Cancel |

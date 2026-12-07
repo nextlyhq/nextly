@@ -7,6 +7,7 @@
  * Runs against whichever dialects the integration run configures; CI covers
  * SQLite, PostgreSQL and MySQL.
  */
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { getDialectTables } from "../../../database/index";
@@ -24,7 +25,12 @@ import {
   cancelJob,
   installedJobPersonActionDeps,
 } from "../../jobs/job-person-actions";
+import {
+  erasePersonFromJobActions,
+  type JobActionsErasureDb,
+} from "../../jobs/erase-person-from-job-actions";
 import { JobsRepository } from "../../jobs/jobs-repository";
+import { jobsTables } from "../../../schemas/jobs";
 import { UserMutationService } from "../services/user-mutation-service";
 
 import { makeAdministrator } from "./administrator-fixture";
@@ -193,6 +199,64 @@ describe.each(getConfiguredTestDialects())(
         expect((await actionsOf(job))[0]?.by).toEqual(by(gone, "Ed Cased"));
 
         await users.deleteUser(gone);
+
+        expect((await actionsOf(job))[0]?.by).toEqual({
+          type: "user",
+          id: null,
+          name: null,
+          erased: true,
+        });
+      }
+    );
+
+    // MySQL's default isolation gives a transaction one snapshot from its
+    // first read: an action committed after that read must still be found.
+    it.runIf(dialect === "mysql")(
+      "erases an action committed after the deletion's transaction first read",
+      async () => {
+        const gone = await person("late-actor@test.local", "Fe Late");
+        const { id: job } = await new JobsRepository(handle.adapter).enqueue({
+          slug: "test:erasure",
+          input: null,
+          runAt: null,
+          runAsUserId: null,
+          dedupeKey: null,
+          now: new Date(AT),
+        });
+        const jobs = jobsTables(dialect).nextlyJobs;
+        const drizzle = handle.adapter.getDrizzle() as unknown as {
+          transaction<T>(
+            work: (tx: JobActionsErasureDb) => Promise<T>
+          ): Promise<T>;
+        };
+
+        // The deletion's transaction and the person's Cancel are two flows:
+        // the deletion reads first, the Cancel commits on its own connection,
+        // then the deletion erases.
+        let snapshotTaken = () => {};
+        const taken = new Promise<void>(resolve => {
+          snapshotTaken = resolve;
+        });
+        let cancelCommitted = () => {};
+        const committed = new Promise<void>(resolve => {
+          cancelCommitted = resolve;
+        });
+        const deletion = drizzle.transaction(async tx => {
+          // A plain read first, as the deletion makes before it locks the
+          // account: on MySQL it fixes the transaction's snapshot.
+          await tx.select({ id: jobs.id }).from(jobs).where(eq(jobs.id, job));
+          snapshotTaken();
+          await committed;
+          await erasePersonFromJobActions(tx, gone, dialect);
+        });
+        await taken;
+        await cancelJob(installedJobPersonActionDeps(), {
+          id: job,
+          caller: null,
+          actor: { type: "user", id: gone },
+        });
+        cancelCommitted();
+        await deletion;
 
         expect((await actionsOf(job))[0]?.by).toEqual({
           type: "user",

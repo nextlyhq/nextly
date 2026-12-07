@@ -362,12 +362,16 @@ describe.each(getConfiguredTestDialects())("JobsRepository (%s)", dialect => {
       now: NOW,
     });
     await repo.claim(id, "holder", NOW, 30_000);
-    const mark = (runnerId: string, now: Date) =>
+    const mark = (
+      runnerId: string,
+      now: Date,
+      readPersonActions: string | null = null
+    ) =>
       repo.requestCancel({
         id,
         runnerId,
         personActions: "[]",
-        readPersonActions: null,
+        readPersonActions,
         now,
       });
 
@@ -377,8 +381,15 @@ describe.each(getConfiguredTestDialects())("JobsRepository (%s)", dialect => {
     expect((await repo.findById(id))?.cancelRequestedAt).toBeNull();
     // The holder's live lease: marked, and only once.
     expect(await mark("holder", NOW)).toBe(true);
-    expect((await repo.findById(id))?.cancelRequestedAt).not.toBeNull();
-    expect(await mark("holder", NOW)).toBe(false);
+    const marked = (await repo.findById(id))?.cancelRequestedAt;
+    expect(marked).not.toBeNull();
+    // A repeat against the history as it now stands, later but inside the
+    // lease: only the mark already set can refuse it, and the mark keeps
+    // its first time.
+    expect(await mark("holder", new Date(NOW.getTime() + 1_000), "[]")).toBe(
+      false
+    );
+    expect((await repo.findById(id))?.cancelRequestedAt).toEqual(marked);
   });
 
   it("keeps a failed job retried between the batch's read and its delete", async () => {

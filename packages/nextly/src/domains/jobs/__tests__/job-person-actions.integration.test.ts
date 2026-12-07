@@ -1423,6 +1423,43 @@ describe.each(getConfiguredTestDialects())(
       });
     });
 
+    describe("review round 5", () => {
+      it("answers a Retry with the job it queued, though the job is withdrawn as the Retry commits", async () => {
+        const t = await boot(dialect);
+        const { operator } = await people(t);
+        const { slug } = kind();
+        const id = await queue(t, slug, { dedupeKey: `order-${seq}` });
+        await run(t, id);
+        const repo = new JobsRepository(t.adapter);
+        const deps = installedJobPersonActionDeps();
+        // Work done another way withdraws the waiting job the moment the
+        // Retry's transaction commits, before anything else is read.
+        let withdrawn = false;
+        const db = new Proxy(deps.db, {
+          get(target, prop, receiver) {
+            if (prop === "transaction") {
+              return async (...args: Parameters<typeof target.transaction>) => {
+                const out = await target.transaction(...args);
+                if (!withdrawn) withdrawn = await repo.withdrawUnclaimed(id);
+                return out;
+              };
+            }
+            const value: unknown = Reflect.get(target, prop, receiver);
+            return typeof value === "function" ? value.bind(target) : value;
+          },
+        });
+
+        const { message, job } = await retryJob(
+          { ...deps, db },
+          { id, caller: null, actor: { type: "user", id: operator } }
+        );
+        expect(withdrawn).toBe(true);
+        expect(await repo.findById(id)).toBeNull();
+        expect(message).toContain("Job queued again");
+        expect(job).toMatchObject({ id, state: "pending", attemptCount: 0 });
+      });
+    });
+
     describe("a retried job's dedupe key", () => {
       it("is the same key it was queued with, and its success closes the work's earlier failures", async () => {
         const t = await boot(dialect);
@@ -1714,8 +1751,14 @@ describe.each(getConfiguredTestDialects())(
         // The canonical mutation envelope: `item` at the top.
         const restItem = rest.body.item as Record<string, unknown> | undefined;
         expect(rest.body.message).toBe(direct.message);
-        for (const item of [restItem, direct.item]) {
+        // Each door answers with its own job: both are waiting with no
+        // attempts, so only the id tells a swapped answer apart.
+        for (const [id, item] of [
+          [viaRest, restItem],
+          [viaDirect, direct.item],
+        ] as const) {
           expect(item).toMatchObject({
+            id,
             state: "pending",
             status: "waiting",
             attemptCount: 0,

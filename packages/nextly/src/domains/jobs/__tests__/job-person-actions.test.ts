@@ -35,6 +35,8 @@ import {
   type JobPersonActionDeps,
 } from "../job-person-actions";
 import type { JobRow, JobsTx } from "../jobs-repository";
+import type { RowLockServer } from "../../../shared/lib/row-lock";
+import type { SelectOptions } from "@nextlyhq/adapter-drizzle/types";
 
 const NOW = new Date("2026-01-01T00:00:00.000Z");
 
@@ -61,15 +63,24 @@ function job(state: JobRow["state"]): JobRow {
   };
 }
 
-/** A database whose job always reads as `state` and whose writes never land. */
-function changing(state: JobRow["state"]) {
+/**
+ * A database whose job always reads as `state` and whose writes never land,
+ * on a server described by `rowLock`.
+ */
+function changing(
+  state: JobRow["state"],
+  rowLock: RowLockServer = { dialect: "postgresql" }
+) {
   const updateCount = vi.fn(async () => 0);
-  // Each read of the job, by the table it read.
+  // Each read, by the table it read.
   const reads: string[] = [];
+  // The options of each read of the people table.
+  const userReads: (SelectOptions | undefined)[] = [];
   const handle: JobsTx = {
     insert: async <T>() => undefined as T,
-    select: async <T>(table: string) => {
+    select: async <T>(table: string, options?: SelectOptions) => {
       reads.push(table);
+      if (table === "users") userReads.push(options);
       return [job(state)] as T[];
     },
     update: async <T>() => [] as T[],
@@ -86,9 +97,10 @@ function changing(state: JobRow["state"]) {
     registry: { get: () => undefined },
     runAs: { findUser: async () => null, listRoleSlugs: async () => [] },
     alerts: { cancelled: async () => {} },
+    rowLock,
     now: () => NOW,
   };
-  return { deps, updateCount, reads };
+  return { deps, updateCount, reads, userReads };
 }
 
 const call = { id: "j1", caller: null, actor: undefined };
@@ -140,6 +152,37 @@ describe("a caller who may not manage background jobs", () => {
         actor: undefined,
       }).catch(() => undefined);
       expect(control.reads).toContain("nextly_jobs");
+    });
+  }
+});
+
+describe("the lock on who acted", () => {
+  // The existence check's strength, from the one policy: shared where the
+  // server accepts it, `FOR UPDATE` on a MySQL server that rejects
+  // `FOR SHARE` or whose variant is not known yet, none on SQLite.
+  for (const [server, lock] of [
+    [{ dialect: "postgresql" }, { forShare: true }],
+    [{ dialect: "mysql", sharedRowLock: true }, { forShare: true }],
+    [{ dialect: "mysql", sharedRowLock: false }, { forUpdate: true }],
+    [{ dialect: "mysql" }, { forUpdate: true }],
+    [{ dialect: "sqlite" }, {}],
+  ] as const) {
+    it(`takes the policy's strength on ${JSON.stringify(server)}`, async () => {
+      const { deps, userReads } = changing("failed", server);
+      await retryJob(deps, {
+        id: "j1",
+        caller: null,
+        actor: { type: "user", id: "u1" },
+      }).catch(() => undefined);
+      expect(userReads.length).toBeGreaterThan(0);
+      for (const options of userReads) {
+        expect(options?.forShare).toBe(
+          "forShare" in lock ? lock.forShare : undefined
+        );
+        expect(options?.forUpdate).toBe(
+          "forUpdate" in lock ? lock.forUpdate : undefined
+        );
+      }
     });
   }
 });
