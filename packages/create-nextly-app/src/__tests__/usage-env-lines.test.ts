@@ -51,6 +51,16 @@ describe("a .env that stays out of git", () => {
     expect(env).toContain("NEXTLY_USAGE_DATA_START=off");
     expect(env).not.toContain("NEXTLY_TELEMETRY_DISABLED");
     expect(files.written).toContain(".env");
+    // Each line under a comment that says what it is.
+    const lines = env.split("\n");
+    const above = (key: string) =>
+      lines[lines.findIndex(line => line.startsWith(`${key}=`)) - 1];
+    expect(above("NEXTLY_INSTALL_ID")).toBe(
+      "# A random ID for this install, sent only if usage data is on."
+    );
+    expect(above("NEXTLY_USAGE_DATA_START")).toBe(
+      "# It only sets where the switch starts, and never locks it."
+    );
     const example = await read(".env.example");
     expect(example).not.toContain("NEXTLY_INSTALL_ID");
     expect(example).not.toContain("NEXTLY_USAGE_DATA_START");

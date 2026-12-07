@@ -52,7 +52,11 @@ describe("a person's no starts the switch off", () => {
     it(name, () => {
       const run = runWith(env);
       expect(run.startsOff).toBe(true);
-      expect(run.usage.envLines()).toEqual({ startOff: true });
+      // The install ID is kept beside the "no", as for every project.
+      expect(run.usage.envLines()).toEqual({
+        installId: run.usage.installId,
+        startOff: true,
+      });
     });
   }
 
@@ -67,7 +71,11 @@ describe("a person's no starts the switch off", () => {
     const run = runWith({}, true);
     expect(run.usage.state).toMatchObject({ reason: "no-telemetry" });
     expect(run.startsOff).toBe(true);
-    expect(run.usage.envLines()).toEqual({ startOff: true });
+    expect(run.usage.envLines()).toEqual({
+      installId: run.usage.installId,
+      startOff: true,
+    });
+    expect(run.usage.installId).toMatch(/^[0-9a-f]{32}$/);
   });
 
   it("the review's row turned off", () => {
@@ -75,8 +83,11 @@ describe("a person's no starts the switch off", () => {
     expect(run.startsOff).toBe(false);
     run.usage.turnOff();
     expect(switchStartsOff(run.usage.state)).toBe(true);
-    // From the review on it links nothing: no install ID is kept.
-    expect(run.usage.envLines()).toEqual({ startOff: true });
+    // The install ID is kept all the same; nothing more is sent with it.
+    expect(run.usage.envLines()).toEqual({
+      installId: run.usage.installId,
+      startOff: true,
+    });
   });
 });
 
@@ -90,12 +101,15 @@ describe("off only because of where it ran leaves the switch on", () => {
       const run = runWith(env);
       expect(run.usage.state.on).toBe(false);
       expect(run.startsOff).toBe(false);
-      // Nothing to write: no ID (it sent nothing), no "no".
-      expect(run.usage.envLines()).toBeUndefined();
+      // The install ID alone: no one said no.
+      expect(run.usage.envLines()).toEqual({
+        installId: run.usage.installId,
+        startOff: false,
+      });
     });
   }
 
-  it("and a run that is on keeps only its install ID", () => {
+  it("and a run that is on keeps its install ID alone too", () => {
     const run = runWith({});
     expect(run.usage.state.on).toBe(true);
     expect(run.startsOff).toBe(false);
