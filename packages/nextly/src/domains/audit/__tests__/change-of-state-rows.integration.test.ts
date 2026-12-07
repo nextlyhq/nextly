@@ -523,6 +523,14 @@ describe.each(getConfiguredTestDialects())(
           permissionIds: [i.read, i.update],
         })
       );
+      // The role's own form resending the permissions it holds: the save
+      // replaces them with the same set, and nothing moves.
+      await ok(
+        await rest({ session: i.admin }, "PATCH", ["roles", i.role], {
+          description: "Edits the desk",
+          permissionIds: [i.update, i.read],
+        })
+      );
       await ok(await rest({ session: i.admin }, "DELETE", [...path, i.update]));
       await ok(
         await rest({ session: i.admin }, "POST", path, {
