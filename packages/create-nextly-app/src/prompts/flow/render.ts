@@ -33,7 +33,14 @@ export interface FrameState {
   cursorAt?: number;
   /** A message when the answer can't be used yet. */
   error?: string;
+  /** For a filterable tick list, what has been typed to narrow it. */
+  filter?: string;
+  /** For a filterable tick list, the options the filter leaves, in order. */
+  visible?: readonly FlowOption[];
 }
+
+/** How many options of a filterable list are drawn at once. */
+const FILTER_WINDOW = 8;
 
 export function titleOf(question: FlowQuestion, answers: FlowAnswers): string {
   return fromAnswers(question.title, answers);
@@ -44,7 +51,7 @@ function labelOf(options: readonly FlowOption[], value: string): string {
 }
 
 /** How an answer reads in its answered line and in the review. */
-function answerText(
+export function answerText(
   question: FlowQuestion,
   value: FlowValue,
   answers: FlowAnswers
@@ -114,6 +121,51 @@ function optionLine(option: FlowOption, mark: string, active: boolean): string {
   return `${active ? pc.cyan("›") : " "} ${mark} ${label}${hint}`;
 }
 
+/**
+ * A filterable tick list: what was typed, a window of the options it
+ * leaves around the cursor, what is ticked, and how to use it.
+ */
+function filterLines(
+  options: readonly FlowOption[],
+  ticked: readonly string[],
+  state: FrameState
+): string[] {
+  const filter = state.filter ?? "";
+  const visible = state.visible ?? options;
+  const cursor = state.cursor ?? 0;
+  const lines = [
+    filter
+      ? `  Filter: ${filter}${pc.inverse(" ")}`
+      : `  ${pc.dim("Filter: type a language's name or code")}`,
+  ];
+  if (visible.length === 0) {
+    lines.push(`  ${pc.dim(`Nothing matches "${filter}".`)}`);
+  }
+  const start = Math.min(
+    Math.max(0, cursor - Math.floor(FILTER_WINDOW / 2)),
+    Math.max(0, visible.length - FILTER_WINDOW)
+  );
+  visible.slice(start, start + FILTER_WINDOW).forEach((option, offset) => {
+    const on = ticked.includes(option.value);
+    lines.push(
+      optionLine(
+        option,
+        on ? pc.green("[x]") : "[ ]",
+        start + offset === cursor
+      )
+    );
+  });
+  const below = visible.length - (start + FILTER_WINDOW);
+  if (below > 0) lines.push(`  ${pc.dim(`↓ ${below} more`)}`);
+  // In the order they were ticked, as the answer keeps them.
+  const names = ticked.map(value => labelOf(options, value));
+  lines.push(
+    `  ${pc.dim(`Ticked: ${names.length > 0 ? names.join(", ") : "none"}`)}`
+  );
+  lines.push(pc.dim("type to filter · ↑↓ then space to tick or untick"));
+  return lines;
+}
+
 /** The whole frame of the question being asked. */
 export function questionFrame(
   question: FlowQuestion,
@@ -125,41 +177,51 @@ export function questionFrame(
   }
 ): string {
   const { progress, first, answers, state } = context;
+  const note = question.note ? fromAnswers(question.note, answers) : undefined;
+  const noteLines = note ? [`  ${pc.dim(note)}`] : [];
+  const body = answerLines(question, state);
+  // A typed answer's note reads under it; any other question's under its title.
   const lines = [
     pc.dim(progress),
     `${pc.cyan(SYMBOL_ACTIVE)} ${titleOf(question, answers)}`,
+    ...(question.kind === "text"
+      ? [...body, ...noteLines]
+      : [...noteLines, ...body]),
   ];
-  switch (question.kind) {
-    case "select":
-      for (const option of question.options) {
-        const on = option.value === state.value;
-        lines.push(optionLine(option, on ? pc.green("●") : pc.dim("○"), on));
-      }
-      break;
-    case "multiselect": {
-      const ticked = state.value as readonly string[];
-      question.options.forEach((option, index) => {
-        const on = ticked.includes(option.value);
-        lines.push(
-          optionLine(
-            option,
-            on ? pc.green("[x]") : "[ ]",
-            index === state.cursor
-          )
-        );
-      });
-      break;
-    }
-    case "text": {
-      const text = state.userInput ?? (state.value as string);
-      const at = Math.min(state.cursorAt ?? text.length, text.length);
-      lines.push(
-        `  ${text.slice(0, at)}${pc.inverse(text[at] ?? " ")}${text.slice(at + 1)}`
-      );
-      break;
-    }
-  }
   if (state.error) lines.push(`  ${pc.yellow(`▲ ${state.error}`)}`);
   lines.push(actionsLine(first));
   return lines.join("\n");
+}
+
+/** The answer being given: the options with their marks, or the typed text. */
+function answerLines(question: FlowQuestion, state: FrameState): string[] {
+  switch (question.kind) {
+    case "select":
+      return question.options.map(option => {
+        const on = option.value === state.value;
+        return optionLine(option, on ? pc.green("●") : pc.dim("○"), on);
+      });
+    case "multiselect": {
+      const ticked = state.value as readonly string[];
+      if (question.filterable) {
+        return filterLines(question.options, ticked, state);
+      }
+      return question.options.map((option, index) =>
+        optionLine(
+          option,
+          ticked.includes(option.value) ? pc.green("[x]") : "[ ]",
+          index === state.cursor
+        )
+      );
+    }
+    case "text": {
+      const typed = state.userInput ?? (state.value as string);
+      // Masked as typed, at the same length, so the cursor stays in place.
+      const text = question.mask ? question.mask(typed) : typed;
+      const at = Math.min(state.cursorAt ?? text.length, text.length);
+      return [
+        `  ${text.slice(0, at)}${pc.inverse(text[at] ?? " ")}${text.slice(at + 1)}`,
+      ];
+    }
+  }
 }

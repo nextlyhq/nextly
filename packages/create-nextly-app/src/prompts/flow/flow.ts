@@ -26,6 +26,11 @@ export const INTERRUPTED_EXIT_CODE = 130;
 export interface AskContext {
   /** The line above it, as "FEATURES · 3/4". */
   progress: string;
+  /**
+   * The line above it for the answer under the cursor, which can change how
+   * many sections follow (Plugin shows two). `progress` when left out.
+   */
+  progressFor?: (value: FlowValue) => string;
   /** Whether it is the first question shown, which has no Back. */
   first: boolean;
   /** The ids of the shown questions before it, in order. */
@@ -77,11 +82,15 @@ export interface PromptFlow {
    * Asks the questions until the person reaches the review (by answering
    * the last one, or with Skip to review) or cancels.
    * `startAt` opens the flow on a question other than the first, keeping
-   * the answers in `given` (for coming back from the review).
+   * the answers in `given` (for coming back from the review). `fixed` holds
+   * answers already given another way (flags, a preset): their questions
+   * count in the progress and in what the others depend on, but are not
+   * asked, going forward or back.
    */
   run(options?: {
     given?: FlowAnswers;
     startAt?: string;
+    fixed?: FlowAnswers;
   }): Promise<PromptFlowResult>;
   /**
    * Ends the run as cancelled: calls the cancel hook (once, however often
@@ -170,50 +179,137 @@ export function createPromptFlow(
     hooks.onSectionAnswered?.(question.section, sofar);
   };
 
+  /** The context a question is asked with, given the answers so far. */
+  const contextFor = (
+    question: FlowQuestion,
+    index: number,
+    resolved: ReturnType<typeof resolveFlow>,
+    given: FlowAnswers,
+    first: boolean,
+    error: string | undefined
+  ): AskContext => ({
+    progress: progressLine(question, resolved.shown),
+    // The header follows the answer under the cursor: Plugin shows two sections.
+    progressFor: value =>
+      progressLine(
+        question,
+        resolveFlow(questions, { ...given, [question.id]: value }).shown
+      ),
+    first,
+    before: resolved.shown.slice(0, index).map(q => q.id),
+    answers: resolved.answers,
+    value: resolved.answers[question.id],
+    ...(error ? { error } : {}),
+  });
+
+  /**
+   * Where a person's answer takes the flow: the review, a cancelled run,
+   * or the question to ask next and which way they moved. The answer is
+   * kept first, unless the run was cancelled.
+   */
+  const afterAnswer = (
+    outcome: QuestionOutcome,
+    question: FlowQuestion,
+    index: number,
+    given: Record<string, FlowValue>,
+    defaultValue: FlowValue | undefined
+  ):
+    | PromptFlowResult
+    | { index: number; backward: boolean; error?: string } => {
+    if (outcome.action === "cancel") {
+      return cancel({
+        at: "question",
+        question: question.id,
+        section: question.section,
+      });
+    }
+    keepAnswer(given, question.id, outcome.value, defaultValue);
+    if (outcome.action === "skip") {
+      const skipped = skipToReview(questions, given);
+      if (skipped.status === "review") return skipped;
+      return { index: skipped.index, backward: false, error: skipped.error };
+    }
+    if (outcome.action === "back") {
+      return { index: Math.max(0, index - 1), backward: true };
+    }
+    reportIfFinished(question, index, given);
+    return { index: index + 1, backward: false };
+  };
+
+  /**
+   * Passes a question given another way, in the direction the person is
+   * moving; going back past the first question asked turns forward again,
+   * so Back never leaves the flow.
+   */
+  const passFixed = (
+    question: FlowQuestion,
+    index: number,
+    given: FlowAnswers,
+    backward: boolean,
+    asksBefore: boolean
+  ): { index: number; backward: boolean } => {
+    const goBack = backward && asksBefore;
+    if (!goBack) reportIfFinished(question, index, given);
+    return { index: index + (goBack ? -1 : 1), backward: goBack };
+  };
+
   const run = async (
-    runOptions: { given?: FlowAnswers; startAt?: string } = {}
+    runOptions: {
+      given?: FlowAnswers;
+      startAt?: string;
+      fixed?: FlowAnswers;
+    } = {}
   ): Promise<PromptFlowResult> => {
-    const given: Record<string, FlowValue> = { ...runOptions.given };
+    const fixed = runOptions.fixed ?? {};
+    const isFixed = (id: string) => Object.hasOwn(fixed, id);
+    const given: Record<string, FlowValue> = {
+      ...runOptions.given,
+      ...fixed,
+    };
     let index = startIndex(questions, given, runOptions.startAt);
+    // Which way the person last moved, to pass a fixed question that way.
+    let backward = false;
     // Set when Skip to review found an answer that can't be used.
     let error: string | undefined;
 
     for (;;) {
-      const { shown, answers, defaults } = resolveFlow(questions, given);
-      const question = shown[index];
+      const resolved = resolveFlow(questions, given);
+      const question = resolved.shown[index];
       if (!question) {
-        return { status: "review", answers, shown, skipped: false };
+        return {
+          status: "review",
+          answers: resolved.answers,
+          shown: resolved.shown,
+          skipped: false,
+        };
+      }
+      const asksBefore = resolved.shown
+        .slice(0, index)
+        .some(q => !isFixed(q.id));
+      if (isFixed(question.id)) {
+        ({ index, backward } = passFixed(
+          question,
+          index,
+          given,
+          backward,
+          asksBefore
+        ));
+        continue;
       }
 
-      const outcome = await ask(question, {
-        progress: progressLine(question, shown),
-        first: index === 0,
-        before: shown.slice(0, index).map(q => q.id),
-        answers,
-        value: answers[question.id],
-        ...(error ? { error } : {}),
-      });
-      error = undefined;
-
-      if (outcome.action === "cancel") {
-        return cancel({
-          at: "question",
-          question: question.id,
-          section: question.section,
-        });
-      }
-      keepAnswer(given, question.id, outcome.value, defaults[question.id]);
-
-      if (outcome.action === "skip") {
-        const skipped = skipToReview(questions, given);
-        if (skipped.status === "review") return skipped;
-        ({ index, error } = skipped);
-      } else if (outcome.action === "back") {
-        index = Math.max(0, index - 1);
-      } else {
-        reportIfFinished(question, index, given);
-        index += 1;
-      }
+      const outcome = await ask(
+        question,
+        contextFor(question, index, resolved, given, !asksBefore, error)
+      );
+      const next = afterAnswer(
+        outcome,
+        question,
+        index,
+        given,
+        resolved.defaults[question.id]
+      );
+      if ("status" in next) return next;
+      ({ index, backward, error } = next);
     }
   };
 

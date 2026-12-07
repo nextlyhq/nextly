@@ -1,0 +1,230 @@
+/**
+ * The review screen as drawn: every answer by section with "Change", the
+ * email row for later, what was detected, the usage-data row, the warnings
+ * for combinations that will break, and Create project, Back and Save as
+ * preset. Snapshots of a Website, a Blank and a Plugin run, and of each
+ * warning.
+ */
+import { describe, expect, it } from "vitest";
+
+import { resolvePlan, type PlanEnvironment } from "../plan";
+import { planWarnings } from "../plan/warnings";
+import { resolveFlow, type FlowAnswers } from "../prompts/flow";
+import { guidedQuestions, planAnswersOf } from "../prompts/questions";
+import { reviewModel, type ReviewModel } from "../review/model";
+import { reviewFrame, reviewItems } from "../review/screen";
+
+const ENV: PlanEnvironment = {
+  detectedCodingTools: ["claude-code", "cursor", "codex"],
+  detectedPackageManager: "pnpm",
+  gitAvailable: true,
+  insideGitRepository: false,
+};
+
+const QUESTIONS = guidedQuestions({ env: ENV, databaseUrl: undefined });
+
+function plain(text: string): string {
+  return text
+    .replace(/\x1b\[[\d;]*m/g, "")
+    .split("\n")
+    .map(line => line.trimEnd())
+    .join("\n");
+}
+
+/** The review for these answers, every other one on its default. */
+function modelFor(
+  given: FlowAnswers,
+  more: Partial<Parameters<typeof reviewModel>[0]> = {}
+): ReviewModel {
+  const env = more.env ?? ENV;
+  const { shown, answers } = resolveFlow(QUESTIONS, given);
+  const plan = resolvePlan(planAnswersOf(answers), env);
+  return reviewModel({
+    shown,
+    answers,
+    plan,
+    env,
+    usageData: true,
+    warnings: planWarnings(plan).map(warning => warning.message),
+    ...more,
+  });
+}
+
+/** The frame with the focus on Create project, where it opens. */
+function frameOf(model: ReviewModel): string {
+  const items = reviewItems(model);
+  const create = items.findIndex(
+    item => item.kind === "action" && item.action === "create"
+  );
+  return plain(reviewFrame(model, create));
+}
+
+describe("the review of a Website run", () => {
+  it("shows every answer by section, each with Change, then the rest", () => {
+    expect(frameOf(modelFor({}))).toBe(
+      [
+        "REVIEW",
+        "◆ Check your answers before anything is created",
+        "  Project",
+        "    Project name                     my-nextly-site                      Change",
+        "    How do you want to start?        Website                             Change",
+        "  Hosting and data",
+        "    Where will the site run?         Not sure yet                        Change",
+        "    Database                         SQLite                              Change",
+        "  Features",
+        "    Features                         Page Builder, SEO, Forms            Change",
+        "    Where are uploaded images kept?  This project’s folder               Change",
+        "  Coding tools",
+        "    Set up coding tools?             Claude Code, Cursor, Codex          Change",
+        "    Add their permission rules?      Yes                                 Change",
+        "  Later, in the admin",
+        "    Email                            Settings → Email, with a test send",
+        "  Detected",
+        "    Package manager                  pnpm                                Change",
+        "    Git repository                   Yes, with a first commit            Change",
+        "  Usage data: on · change",
+        "",
+        "  › Create project    Back    Save as preset",
+        "↑↓ move · enter choose · esc Back",
+      ].join("\n")
+    );
+  });
+
+  it("masks the connection string's login and secret values", () => {
+    const frame = frameOf(
+      modelFor({
+        db: "postgres",
+        conn: "postgres://admin:hunter2@db.example.com:5432/app?password=x1",
+      })
+    );
+    expect(frame).toContain(
+      "    PostgreSQL connection string     postgres://•••••:•••••••@db.example.com:5432/app?password=••"
+    );
+    for (const secret of ["admin:", "hunter2", "=x1"]) {
+      expect(frame).not.toContain(secret);
+    }
+  });
+});
+
+describe("the review of a Blank run", () => {
+  it("shows the same rows, with no feature", () => {
+    const frame = frameOf(modelFor({ start: "blank" }));
+    expect(frame).toContain(
+      "    How do you want to start?        Blank                               Change"
+    );
+    expect(frame).toContain(
+      "    Features                         None                                Change"
+    );
+    expect(frame).toContain("  Later, in the admin");
+  });
+});
+
+describe("the review of a Plugin run", () => {
+  it("shows the project, the coding tools and what was detected, and no email row", () => {
+    expect(frameOf(modelFor({ start: "plugin" }))).toBe(
+      [
+        "REVIEW",
+        "◆ Check your answers before anything is created",
+        "  Project",
+        "    Project name                 my-nextly-site              Change",
+        "    How do you want to start?    Plugin                      Change",
+        "  Coding tools",
+        "    Set up coding tools?         Claude Code, Cursor, Codex  Change",
+        "    Add their permission rules?  Yes                         Change",
+        "  Detected",
+        "    Package manager              pnpm                        Change",
+        "    Git repository               Yes, with a first commit    Change",
+        "  Usage data: on · change",
+        "",
+        "  › Create project    Back    Save as preset",
+        "↑↓ move · enter choose · esc Back",
+      ].join("\n")
+    );
+  });
+});
+
+describe("what was detected", () => {
+  it("says no new repository is made inside one", () => {
+    const frame = frameOf(
+      modelFor({}, { env: { ...ENV, insideGitRepository: true } })
+    );
+    expect(frame).toMatch(
+      /Git repository +No: this folder is already in a git repository +Change/
+    );
+  });
+
+  it("says so when git is not installed", () => {
+    const frame = frameOf(
+      modelFor({}, { env: { ...ENV, gitAvailable: false } })
+    );
+    expect(frame).toMatch(/Git repository +No: git is not installed +Change/);
+  });
+});
+
+describe("usage data", () => {
+  it("says off when usage data is off for the run", () => {
+    expect(frameOf(modelFor({}, { usageData: false }))).toContain(
+      "  Usage data: off · change"
+    );
+  });
+});
+
+describe("the warnings", () => {
+  it("shows SQLite with Vercel and the project's folder with Vercel", () => {
+    const frame = frameOf(
+      modelFor({ host: "vercel", db: "sqlite", images: "local" })
+    );
+    expect(frame).toContain(
+      "  ▲ SQLite on Vercel loses data on every deploy. Pick PostgreSQL or MySQL."
+    );
+    expect(frame).toContain(
+      "  ▲ On Vercel, images in the project folder are lost on every deploy. Pick Vercel Blob or S3."
+    );
+  });
+
+  it("shows a database that already holds tables", () => {
+    const { shown, answers } = resolveFlow(QUESTIONS, { db: "postgres" });
+    const plan = resolvePlan(planAnswersOf(answers), ENV);
+    const model = reviewModel({
+      shown,
+      answers,
+      plan,
+      env: ENV,
+      usageData: true,
+      warnings: planWarnings(plan, { existingTables: "nextly" }).map(
+        warning => warning.message
+      ),
+    });
+    expect(frameOf(model)).toContain(
+      "  ▲ This database already holds a Nextly site's tables."
+    );
+  });
+
+  it("shows none for a plan that will work", () => {
+    expect(frameOf(modelFor({}))).not.toContain("▲");
+  });
+});
+
+describe("the focus", () => {
+  it("moves over each Change, then the three actions", () => {
+    const model = modelFor({ start: "plugin" });
+    const items = reviewItems(model);
+    expect(items).toEqual([
+      { kind: "change", id: "name" },
+      { kind: "change", id: "start" },
+      { kind: "change", id: "agents" },
+      { kind: "change", id: "agentRules" },
+      { kind: "change", id: "packageManager" },
+      { kind: "change", id: "git" },
+      { kind: "action", action: "create" },
+      { kind: "action", action: "back" },
+      { kind: "action", action: "save" },
+    ]);
+    const onDatabase = plain(reviewFrame(model, 2)).split("\n");
+    expect(onDatabase).toContain(
+      "  › Set up coding tools?         Claude Code, Cursor, Codex  Change"
+    );
+    const onSave = plain(reviewFrame(model, 8)).split("\n");
+    expect(onSave).toContain("    Create project    Back  › Save as preset");
+  });
+});

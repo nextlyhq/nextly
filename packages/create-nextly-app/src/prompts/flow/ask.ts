@@ -13,6 +13,7 @@ import {
 } from "@clack/core";
 import pc from "picocolors";
 
+import { FilterMultiSelectPrompt } from "./filter-prompt";
 import type { AskContext, Asker } from "./flow";
 import { BACK_ON_FIRST_QUESTION, flowActionOf } from "./keys";
 import {
@@ -116,7 +117,7 @@ function askQuestion(
       return `${pc.dim(SYMBOL_CANCELLED)} ${pc.dim(titleOf(question, context.answers))}`;
     }
     return questionFrame(question, {
-      progress: context.progress,
+      progress: context.progressFor?.(value) ?? context.progress,
       first: context.first,
       answers: context.answers,
       state,
@@ -176,6 +177,27 @@ function build(
       return { prompt, read: () => prompt.value as string, canLeave: always };
     }
     case "multiselect": {
+      if (question.filterable) {
+        const prompt = new FilterMultiSelectPrompt({
+          ...io,
+          options: question.options,
+          initialValues: context.value as readonly string[],
+          locked: question.locked,
+          render() {
+            return frame(this, this.ticked, {
+              value: this.ticked,
+              cursor: this.cursor,
+              filter: this.userInput,
+              visible: this.visible,
+            });
+          },
+        });
+        return {
+          prompt,
+          read: () => [...prompt.ticked],
+          canLeave: always,
+        };
+      }
       const prompt = new MultiSelectPrompt({
         ...io,
         options: question.options.map(option => ({ ...option })),
@@ -197,7 +219,9 @@ function build(
       const prompt = new TextPrompt({
         ...io,
         initialUserInput: context.value as string,
-        validate: validate ? value => validate(value ?? "") : undefined,
+        validate: validate
+          ? value => validate(value ?? "", context.answers)
+          : undefined,
         render() {
           const value = this.userInput;
           // The reason the flow brought the person back here, until they
@@ -215,7 +239,7 @@ function build(
       return {
         prompt,
         read: () => prompt.userInput,
-        canLeave: () => validate?.(prompt.userInput),
+        canLeave: () => validate?.(prompt.userInput, context.answers),
       };
     }
   }

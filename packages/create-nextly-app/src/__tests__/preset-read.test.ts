@@ -10,8 +10,9 @@ import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ui } from "./clack-recorder";
+import { KEYS, ui } from "./clack-recorder";
 import { documentOf, dryRunPlan, run } from "./flags-harness";
+import { drive, freshTerminal } from "./questions-harness";
 import { makeWorkdir, removeWorkdir } from "./scaffold-harness";
 
 vi.mock("@clack/prompts", async () =>
@@ -25,6 +26,10 @@ const settings = vi.hoisted(() => ({ folder: "" }));
 vi.mock("@nextlyhq/telemetry/settings-folder", () => ({
   nextlySettingsFolder: () => settings.folder,
 }));
+// The guided setup draws on a terminal of the test's own.
+vi.mock("../prompts/guided-terminal", async () =>
+  (await import("./questions-harness")).guidedTerminalModule()
+);
 vi.mock("../connection-test", async importOriginal => ({
   ...(await importOriginal<typeof import("../connection-test")>()),
   testConnection: async () => ({
@@ -107,16 +112,32 @@ describe("--preset with a saved name", () => {
       version: 1,
       answers: { start: "blank", db: "sqlite" },
     });
-    ui.answers.confirm = false;
+    freshTerminal();
+    const driver = drive(
+      [
+        "Where will the site run?",
+        "Features",
+        "Where are uploaded images kept?",
+        "Set up coding tools?",
+        "Add their permission rules?",
+        "Check your answers before anything is created",
+      ].map(title => ({ on: `◆ ${title}`, keys: [KEYS.enter] }))
+    );
     const result = await run(["my-app", "--preset", "partial", "--dry-run"], {
       cwd: work,
       tty: true,
     });
+    await driver.done;
     expect(result.code, result.stderr).toBe(0);
-    // No template or database question; the coding-agent one is still open.
-    expect(ui.asked).toEqual([
-      "confirm: Add Nextly skills for coding agents (Claude Code, Codex, Cursor)?",
-    ]);
+    // No start or database question: the preset answered those.
+    const asked = driver.screens.map(
+      screen => screen.split("\n").findLast(line => line.startsWith("◆ ")) ?? ""
+    );
+    expect(asked).not.toContain("◆ How do you want to start?");
+    expect(asked).not.toContain("◆ Database");
+    expect(asked[0]).toBe("◆ Where will the site run?");
+    expect(ui.asked).toEqual([]);
+    expect(result.shown).toContain("start: blank");
   });
 
   it("that is not saved is refused, naming the saved ones", async () => {

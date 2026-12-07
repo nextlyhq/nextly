@@ -1,0 +1,82 @@
+/**
+ * Saving a preset from the review screen: every answer of the plan but the
+ * project name, in the person's Nextly settings folder, in the format
+ * `--preset` reads (`./preset`). The project name and the connection string
+ * sit beside the plan and never in it, so neither can reach a preset.
+ *
+ * @experimental
+ */
+import { mkdir, rename, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
+
+import { nextlySettingsFolder } from "@nextlyhq/telemetry/settings-folder";
+
+import { PRESET_VERSION } from "./preset";
+import { answerApplies } from "./resolve";
+import { PLAN_ANSWER_ORDER, type PlanAnswers, type SetupPlan } from "./values";
+
+/**
+ * The answers a preset keeps from a plan: each one the plan asks for, in the
+ * questions' order. A Plugin's development database and the languages of a
+ * site without "More than one language" are filled in by the plan, not
+ * chosen, so they are left out.
+ *
+ * @experimental
+ */
+export function presetAnswersOf(plan: SetupPlan): PlanAnswers {
+  const values = new Map<string, unknown>(Object.entries(plan));
+  // The plan already holds only the tools' rules it asks for.
+  const env = {
+    detectedCodingTools: plan.agents,
+    detectedPackageManager: plan.packageManager,
+    gitAvailable: plan.git,
+    insideGitRepository: false,
+  };
+  const answers: Record<string, unknown> = {};
+  for (const key of PLAN_ANSWER_ORDER) {
+    if (!values.has(key)) continue;
+    if (!answerApplies(key, plan, env)) continue;
+    answers[key] = values.get(key);
+  }
+  return answers;
+}
+
+/**
+ * Saves the plan's answers as the preset `name`: `presets/<name>.json` in
+ * the settings folder, made if missing. Written to a temporary file and
+ * renamed, so a preset is never left half-written; one of the same name is
+ * replaced. Returns the file's path.
+ *
+ * @experimental
+ */
+export async function savePreset(
+  name: string,
+  plan: SetupPlan,
+  options: { settingsFolder?: string } = {}
+): Promise<string> {
+  const folder = path.join(
+    options.settingsFolder ?? nextlySettingsFolder(),
+    "presets"
+  );
+  await mkdir(folder, { recursive: true });
+  const file = path.join(folder, `${name}.json`);
+  const temporary = `${file}.${process.pid}.tmp`;
+  const preset = { version: PRESET_VERSION, answers: presetAnswersOf(plan) };
+  try {
+    await writeFile(temporary, `${JSON.stringify(preset, null, 2)}\n`);
+    await rename(temporary, file);
+  } catch (error) {
+    await rm(temporary, { force: true });
+    throw error;
+  }
+  return file;
+}
+
+/**
+ * What the review says once a preset is saved, and how to use it.
+ *
+ * @experimental
+ */
+export function presetSavedMessage(name: string): string {
+  return `Saved as preset "${name}". Next time: npx create-nextly-app --preset ${name}`;
+}
