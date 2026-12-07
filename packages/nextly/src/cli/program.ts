@@ -21,6 +21,7 @@ import { getCoreVersion } from "../plugins/core-version";
 import { registerAddCommand } from "./commands/add.command";
 import { registerBuildCommand } from "./commands/build.command";
 import { registerClearPlaintextPasswordsCommand } from "./commands/clear-plaintext-passwords.command";
+import { registerCodemodsCommand } from "./commands/codemods.command";
 import { registerCreateAdminCommand } from "./commands/create-admin.command";
 // What: import the renamed one-shot sync command.
 import { registerDbSyncCommand } from "./commands/db-sync.command";
@@ -317,6 +318,10 @@ function registerCommands(program: Command): void {
 
   // Plan B — one-shot bookkeeping consolidation.
   registerUpgradeCommand(program);
+
+  // Reports the code in a project that a change in Nextly affects, changing
+  // no file (experimental).
+  registerCodemodsCommand(program);
 
   // Permissions commands
   attachCommand(program, createPermissionsCleanupCommand());

@@ -184,7 +184,8 @@ export function registerSendHistory(
       transaction,
       sendsSlugOf(ctx),
       String(row.id),
-      { ...patch, _overwrite: true }
+      { ...patch, _overwrite: true },
+      { as: "system" }
     );
   });
 }
@@ -211,7 +212,8 @@ export async function nameCancels(
       transaction,
       sendsSlugOf(ctx),
       String(row.id),
-      { ...patch, _overwrite: true }
+      { ...patch, _overwrite: true },
+      { as: "system" }
     );
   }
 }

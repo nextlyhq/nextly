@@ -135,7 +135,7 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
                   transaction,
                   DESIGNS,
                   String(row.id),
-                  {}
+                  { as: "system" }
                 );
               }
             },

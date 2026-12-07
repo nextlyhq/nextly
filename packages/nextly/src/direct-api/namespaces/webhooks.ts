@@ -8,9 +8,9 @@
  * deleting an endpoint stay with the REST routes, which a signed-in person
  * reaches.
  *
- * Checked as REST checks it, through the one decision, when the call says
- * `overrideAccess: false`; trusted server code (the default) reads without a
- * check.
+ * Checked as REST checks it, through the one decision, unless the call asks
+ * for trust with `overrideAccess: true`: a call naming no `user` is refused,
+ * as a REST request with no session is.
  *
  * @module direct-api/namespaces/webhooks
  */

@@ -107,7 +107,7 @@ describe.each(getConfiguredTestDialects())(
 
     beforeAll(async () => {
       t = await createTestNextly(dialect === "sqlite" ? {} : { dialect });
-      trusted = new Nextly();
+      trusted = new Nextly({ overrideAccess: true });
       await seedPermissions(t);
       await account(t, "owner@example.com");
       readerId = await account(t, "reader@example.com", [
