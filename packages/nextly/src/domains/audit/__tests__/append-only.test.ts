@@ -571,11 +571,17 @@ describe("the scan, on a source planted for it", () => {
 
   it("sees raw SQL in any case", () => {
     expect(
-      scanPlanted(
-        `export const clear = db => db.execute("delete from audit_log");
-         export const empty = db => db.execute("TRUNCATE TABLE AUDIT_LOG");`
-      ).map(r => r.use)
-    ).toEqual(["raw-write", "raw-write"]);
+      // A file each, so neither spelling is read because the other is there.
+      scanPlanted({
+        "lower.ts": `export const clear = db => db.execute("delete from audit_log");`,
+        "upper.ts": `export const empty = db => db.execute("TRUNCATE TABLE AUDIT_LOG");`,
+      })
+        .map(r => `${r.file} ${r.use}`)
+        .sort()
+    ).toEqual([
+      "domains/planted/lower.ts raw-write",
+      "domains/planted/upper.ts raw-write",
+    ]);
   });
 
   it("keeps a table's binding through a cast", () => {
