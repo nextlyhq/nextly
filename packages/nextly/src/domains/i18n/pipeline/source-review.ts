@@ -14,6 +14,7 @@ import { getService } from "../../../di";
 import { NextlyError } from "../../../errors";
 import { getActiveHookRegistry } from "../../../hooks/hook-registry";
 import { storedHookExecutor } from "../../../hooks/stored-hook-executor";
+import { TRANSLATION_PROVENANCE_ROW_SEPARATOR } from "../../../schemas/translation-provenance/table-name";
 import {
   getFieldFunctions,
   type FieldFunctions,
@@ -141,7 +142,7 @@ interface TranslationStore {
   field: TranslatedField;
   /** The shape of the field the text is in, where it is a container. */
   shape: SharedStructureShape | undefined;
-  /** Whether a hook may change the field as it is read. */
+  /** Whether a hook may change the field, or the text inside it the path names, as it is read. */
   readThroughHook: boolean;
 }
 
@@ -211,14 +212,51 @@ function hasReadHook(entry: FieldFunctions | undefined): boolean {
 }
 
 /**
- * Whether a hook may change `field` as it is read: one of the entity's, in code or kept with it, a
- * global one, or one of the field's own or of a field inside it. Asked of what is registered, since
- * what a hook makes of today's value says nothing of what it would make of another.
+ * The names of the fields on the way down a record's path to what it is of: the document's own
+ * field, then each field inside it (`sections#<row>.points#<row>.text` is `sections`, `points`,
+ * `text`). A row's id or a block's is not one: a field's functions are kept by name alone, and no id
+ * in a path holds a `.`.
+ */
+function fieldNamesOf(path: string): string[] {
+  const [top, ...inside] = path.split(TRANSLATION_PROVENANCE_ROW_SEPARATOR);
+  return [
+    top,
+    ...inside.flatMap(step => {
+      const dot = step.indexOf(".");
+      return dot === -1 ? [] : step.slice(dot + 1).split(".");
+    }),
+  ];
+}
+
+/**
+ * Whether a hook run as it is read is on the way down to the field `names` ends in: one of each
+ * container's on the way, or one of that field's own or of a field inside it. A field beside the
+ * way is read through its own hooks, which change none of the text the path names.
+ */
+function readHookOnPath(
+  entries: Record<string, FieldFunctions> | undefined,
+  names: readonly string[]
+): boolean {
+  const [name, ...below] = names;
+  const entry = name === undefined ? undefined : entries?.[name];
+  if (entry === undefined) return false;
+  if (below.length === 0) return hasReadHook(entry);
+  return (
+    (entry.hooks?.afterRead?.length ?? 0) > 0 ||
+    readHookOnPath(entry.fields, below)
+  );
+}
+
+/**
+ * Whether a hook may change what `path` names as it is read: one of the entity's, in code or kept
+ * with it, a global one, or one of a field's on the way down to it (see {@link readHookOnPath}).
+ * Asked of what is registered, since what a hook makes of today's value says nothing of what it
+ * would make of another.
  */
 function readThroughHook(
   document: TranslatedDocument,
   record: NonNullable<Awaited<ReturnType<typeof registeredEntity>>>,
-  field: string
+  path: string
 ): boolean {
   const named =
     document.kind === "collection"
@@ -231,7 +269,10 @@ function readThroughHook(
   ) {
     return true;
   }
-  return hasReadHook(getFieldFunctions(document.kind, document.slug)?.[field]);
+  return readHookOnPath(
+    getFieldFunctions(document.kind, document.slug),
+    fieldNamesOf(path)
+  );
 }
 
 /** The entity's translation table, or null where it has none or it is not there yet. */
@@ -304,7 +345,7 @@ async function translationStore(
       fieldPath: named.field,
     },
     shape: ref.sharedStructure,
-    readThroughHook: readThroughHook(document, record, top),
+    readThroughHook: readThroughHook(document, record, named.field),
   };
 }
 

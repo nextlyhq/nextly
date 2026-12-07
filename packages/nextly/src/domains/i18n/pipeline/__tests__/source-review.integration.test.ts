@@ -153,6 +153,27 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
           }),
         ],
       }),
+      // Drafts that hold its rows, and a hook run as it is read on the text
+      // beside the caption, not on the caption.
+      defineCollection({
+        slug: "beside",
+        localized: true,
+        status: true,
+        versions: { drafts: true },
+        fields: [
+          text({ name: "title", localized: true }),
+          repeater({
+            name: "sections",
+            fields: [
+              text({
+                name: "heading",
+                hooks: { afterRead: [({ value }) => value] },
+              }),
+              text({ name: "caption" }),
+            ],
+          }),
+        ],
+      }),
       // Its update rule admits no Spanish.
       defineCollection({
         slug: "guarded",
@@ -204,6 +225,7 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
     "pages",
     "drafts",
     "hooked",
+    "beside",
     "guarded",
     "owned",
     "spanish",
@@ -444,6 +466,33 @@ async function issueOf(work: Promise<unknown>): Promise<string> {
     return issues?.map(issue => issue.code).join() ?? error.code;
   }
   return "not refused";
+}
+
+/**
+ * An entry of `slug` live in Spanish, whose held draft cleared the Spanish caption of its one row,
+ * and the row's id.
+ */
+async function captionClearedInDraft(slug: string): Promise<{
+  page: TranslatedDocument & { kind: "collection" };
+  first: string;
+}> {
+  const page = await entry(slug, {
+    title: "Hi",
+    sections: [{ caption: "one" }],
+  });
+  const [first] = (await rowsOf(page)).map(row => row.id);
+  await save(page, "en", { status: "published" });
+  await save(page, "es", {
+    sections: [{ id: first, caption: "uno" }],
+    status: "published",
+  });
+  await save(page, "es", {
+    sections: [{ id: first, caption: "" }],
+  });
+  expect((await recordsOf(captionOf(first))).map(row => row.partState)).toEqual(
+    ["live"]
+  );
+  return { page, first };
 }
 
 /** A page of two rows, translated into Spanish from English, and the rows' ids. */
@@ -1475,6 +1524,39 @@ describe.each(getConfiguredTestDialects())(
       const whole = await sourceChange(page, ANN, inSpanish("sections"));
       expect(whole).toMatchObject({ available: false });
       expect(whole).not.toHaveProperty("before");
+    });
+
+    // Broken by asking every hook inside the container: the one beside the caption would make its
+    // cleared draft read as the live record's text.
+    it("names no record of a text its held draft cleared, though a text beside it has a hook", async () => {
+      await boot(dialect);
+      // The control, with no hook at all, and the one with a hook beside the caption.
+      for (const slug of ["drafts", "beside"]) {
+        const { page, first } = await captionClearedInDraft(slug);
+        const change = await sourceChange(
+          page,
+          ANN,
+          inSpanish(captionOf(first))
+        );
+        expect(change).toMatchObject({ available: false, origin: null });
+        expect(change).not.toHaveProperty("valueFingerprint");
+        expect(
+          await issueOf(
+            keepCurrent(page, ANN, {
+              ...inSpanish(captionOf(first)),
+              valueFingerprint: valueFingerprint("uno"),
+              sourceFingerprint: valueFingerprint("one"),
+            })
+          )
+        ).toBe("TRANSLATION_IS_EMPTY");
+        // The live value, to a reader shown it, has its record.
+        expect(
+          await sourceChange(page, BEN, inSpanish(captionOf(first)))
+        ).toMatchObject({
+          origin: "person",
+          valueFingerprint: valueFingerprint("uno"),
+        });
+      }
     });
 
     it("answers not found for a row the document does not hold, and refuses one inside a field not translated", async () => {
