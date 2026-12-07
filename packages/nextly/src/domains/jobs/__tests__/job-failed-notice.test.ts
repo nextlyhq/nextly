@@ -188,17 +188,22 @@ function fakeNotices(over: Record<string, unknown> = {}) {
   return service;
 }
 
+/** When the failures these tests record were written. */
+const FAILED_AT = new Date("2026-01-01T00:00:00.000Z");
+
 describe("what the runner's calls record", () => {
   it("records a failed job for its kind's audience, by its work and its job", async () => {
     const service = fakeNotices();
     await jobFailureAlerts(undefined).failed(
       { id: "j7", slug: "email:send", dedupeKey: null },
-      "SMTP refused\n  at send"
+      "SMTP refused\n  at send",
+      FAILED_AT
     );
     expect(service.recordForAudience).toHaveBeenCalledWith({
       kind: JOB_FAILED_NOTICE,
       subjectId: "job:j7",
-      occurrence: "j7",
+      // This failure, by the job and when it was written.
+      occurrence: `j7@${FAILED_AT.toISOString()}`,
       data: { slug: "email:send", error: "SMTP refused" },
       actor: null,
     });
@@ -207,7 +212,10 @@ describe("what the runner's calls record", () => {
   it("closes the earlier failures it was handed when a job under its key finishes, and no other", async () => {
     const service = fakeNotices();
     const job = { id: "j8", slug: "email:send", dedupeKey: "order-1" };
-    await jobFailureAlerts(undefined).finished(job, ["j1", "j2"]);
+    await jobFailureAlerts(undefined).finished(job, [
+      { subjectId: failedWorkSubject(job), occurrence: "j1" },
+      { subjectId: failedWorkSubject(job), occurrence: "j2" },
+    ]);
     // Each by its job, never the whole work: a failure recorded after the
     // finish was written is the work's newer problem and stays open.
     expect(service.resolve.mock.calls).toEqual([
@@ -235,7 +243,7 @@ describe("what the runner's calls record", () => {
     container.register("adapter", () => ({ select }));
     const job = { id: "j8", slug: "email:send", dedupeKey: "order-1" };
     expect(await jobFailureAlerts(undefined).earlierFailures(job)).toEqual([
-      "j1",
+      { subjectId: "s", occurrence: "j1" },
     ]);
     expect(JSON.stringify(select.mock.calls)).toContain(failedWorkSubject(job));
   });
@@ -268,21 +276,47 @@ describe("what the runner's calls record", () => {
     expect(JSON.stringify(warn.mock.calls)).not.toContain("pw@");
   });
 
-  it("closes nothing when a job without a key finishes", async () => {
-    // It is work of its own: no earlier job failed at it.
+  it("finds a retried job's own open failure by its id, whatever its subject", async () => {
+    // A retried job released the key it failed under, so its alert is found
+    // by the job's id (the alert's occurrence), not by a subject.
+    const select = vi.fn(async () => [
+      { subjectId: "work:abc", occurrence: "j9" },
+    ]);
+    container.register("adapter", () => ({ select }));
+    expect(
+      await jobFailureAlerts(undefined).earlierFailures({
+        id: "j9",
+        slug: "email:send",
+        dedupeKey: null,
+        retried: true,
+      })
+    ).toEqual([{ subjectId: "work:abc", occurrence: "j9" }]);
+    expect(JSON.stringify(select.mock.calls)).toContain('"occurrence"');
+  });
+
+  it("fixes a cancelled job's own open failures, each under its own subject", async () => {
     const service = fakeNotices();
-    await jobFailureAlerts(undefined).finished(
-      { id: "j9", slug: "email:send", dedupeKey: null },
-      ["j1"]
-    );
-    expect(service.resolve).not.toHaveBeenCalled();
+    container.register("adapter", () => ({
+      select: vi.fn(async () => [{ subjectId: "work:abc", occurrence: "j3" }]),
+    }));
+    await jobFailureAlerts(undefined).cancelled({
+      id: "j3",
+      slug: "email:send",
+    });
+    expect(service.resolve.mock.calls).toEqual([
+      [{ kind: JOB_FAILED_NOTICE, subjectId: "work:abc", occurrence: "j3" }],
+    ]);
   });
 
   it("records nothing, and does not throw, on an install without notices", async () => {
     const alerts = jobFailureAlerts(undefined);
     const job = { id: "j1", slug: "email:send", dedupeKey: "k" };
-    await expect(alerts.failed(job, "boom")).resolves.toBeUndefined();
-    await expect(alerts.finished(job, ["j0"])).resolves.toBeUndefined();
+    await expect(
+      alerts.failed(job, "boom", FAILED_AT)
+    ).resolves.toBeUndefined();
+    await expect(
+      alerts.finished(job, [{ subjectId: "work:k", occurrence: "j0" }])
+    ).resolves.toBeUndefined();
   });
 
   it("logs a write that fails instead of throwing it into the runner", async () => {
@@ -297,8 +331,12 @@ describe("what the runner's calls record", () => {
     const warn = vi.fn();
     const alerts = jobFailureAlerts({ warn });
     const job = { id: "j1", slug: "email:send", dedupeKey: "k" };
-    await expect(alerts.failed(job, "boom")).resolves.toBeUndefined();
-    await expect(alerts.finished(job, ["j0"])).resolves.toBeUndefined();
+    await expect(
+      alerts.failed(job, "boom", FAILED_AT)
+    ).resolves.toBeUndefined();
+    await expect(
+      alerts.finished(job, [{ subjectId: "work:k", occurrence: "j0" }])
+    ).resolves.toBeUndefined();
     expect(warn).toHaveBeenCalledTimes(2);
     expect(JSON.stringify(warn.mock.calls)).not.toContain("pw@");
   });
@@ -312,8 +350,12 @@ describe("a notices service the container cannot build", () => {
     const warn = vi.fn();
     const alerts = jobFailureAlerts({ warn });
     const job = { id: "j1", slug: "email:send", dedupeKey: "k" };
-    await expect(alerts.failed(job, "boom")).resolves.toBeUndefined();
-    await expect(alerts.finished(job, ["j0"])).resolves.toBeUndefined();
+    await expect(
+      alerts.failed(job, "boom", FAILED_AT)
+    ).resolves.toBeUndefined();
+    await expect(
+      alerts.finished(job, [{ subjectId: "work:k", occurrence: "j0" }])
+    ).resolves.toBeUndefined();
     expect(warn).toHaveBeenCalledTimes(2);
   });
 });

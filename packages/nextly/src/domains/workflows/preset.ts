@@ -2,7 +2,6 @@
  * The one-line preset for the common case: Drafting, In review, Approved.
  *
  * @module domains/workflows/preset
- * @experimental
  */
 
 import { defineWorkflow } from "./define-workflow";
@@ -12,8 +11,6 @@ import type { Workflow } from "./types";
  * The slug of core's built-in "Review" workflow: the preset with its defaults. A collection or
  * Single made in the Schema Builder names it to use review on a site that defines no workflow in
  * code; a workflow the site defines under this slug is used in its place.
- *
- * @experimental
  */
 export const BUILT_IN_REVIEW_SLUG = "review";
 
@@ -31,8 +28,6 @@ export interface ReviewWorkflowOptions {
  * a comment, which sends it back to drafting. The person who submitted may
  * approve, so a team of one is never stuck. An edit to approved content sends
  * it back to review, and after publishing the next draft starts at drafting.
- *
- * @experimental
  */
 export function reviewWorkflow(
   options: ReviewWorkflowOptions = {}

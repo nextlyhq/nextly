@@ -30,8 +30,10 @@ import { ATTRIBUTION_NAME_LENGTH } from "../../schemas/audit/widths";
  * - `chat-app`: the chat-app door, with a chat app's connection;
  * - `rest-key`: the REST API, with a key an admin marked as an agent's;
  * - `deploy`: a deploy pipeline running the CLI against the live database.
+ *
+ * Exported so a reader offering the doors as filter choices lists these.
  */
-const ATTRIBUTION_DOORS = [
+export const ATTRIBUTION_DOORS = [
   "local",
   "command",
   "chat-app",

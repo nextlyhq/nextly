@@ -91,7 +91,9 @@ test("offers no bulk action that writes", async () => {
 
 test("offers no Delete in a row's actions", async () => {
   await openPosts();
-  await row().getByRole("button", { name: "Row actions" }).click();
+  await row()
+    .getByRole("button", { name: /^Actions for / })
+    .click();
   await expect(page.getByRole("menuitem", { name: "Edit" })).toBeVisible();
   await expect(page.getByRole("menuitem", { name: "Delete" })).toHaveCount(0);
   await page.keyboard.press("Escape");

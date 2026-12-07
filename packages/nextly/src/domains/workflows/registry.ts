@@ -10,7 +10,6 @@
  * registry's.
  *
  * @module domains/workflows/registry
- * @experimental
  */
 
 import type { FieldConfig } from "../../collections/fields/types";
@@ -34,8 +33,6 @@ import type { Workflow, WorkflowStepKind } from "./types";
 
 /**
  * A workflow as the install registered it.
- *
- * @experimental
  */
 export interface RegisteredWorkflow {
   workflow: Workflow;
@@ -64,8 +61,6 @@ export interface RegisteredWorkflow {
  * A collection or Single made in the Schema Builder, as the registry judges its workflow: the
  * parts an attachment is judged by, and the slug its definition file names, absent where it
  * names none.
- *
- * @experimental
  */
 export interface BuilderWorkflowTarget
   extends Omit<WorkflowTarget, "workflow"> {
@@ -75,8 +70,6 @@ export interface BuilderWorkflowTarget
 /**
  * A workflow a Builder collection or Single may name: every workflow the site's code attaches,
  * and the built-in "Review" unless the code defines its own under that slug.
- *
- * @experimental
  */
 export interface WorkflowCandidate {
   workflow: Workflow;
@@ -88,8 +81,6 @@ export interface WorkflowCandidate {
  * none: the workflow is not defined (`missing`), or the attachment is refused by the rules a
  * code attachment is refused by (`cannot-attach`), most often because it no longer keeps
  * drafts. Its review state is removed as a detachment removes it.
- *
- * @experimental
  */
 export interface WorkflowFallback {
   kind: "collection" | "single";
@@ -104,8 +95,6 @@ export interface WorkflowFallback {
 /**
  * What the registry made of a configuration and the Builder's entities: the workflows it
  * registered, and the Builder entities that fell back to no workflow.
- *
- * @experimental
  */
 export interface WorkflowJudgement {
   registered: ReadonlyMap<string, RegisteredWorkflow>;
@@ -134,8 +123,6 @@ const NOT_ELIGIBLE: Record<
 /**
  * A component as the configuration defines it: what the draft split reads of
  * one before, or instead of, the registry.
- *
- * @experimental
  */
 export interface ConfiguredComponent {
   slug: string;
@@ -145,8 +132,6 @@ export interface ConfiguredComponent {
 
 /**
  * Where an attachment's components are read from.
- *
- * @experimental
  */
 export interface WorkflowComponentSource {
   /**
@@ -255,8 +240,6 @@ async function serverProblems(
 /**
  * The workflows a Builder collection or Single may name, in the order the code attaches them,
  * with the built-in "Review" last unless one of them takes its slug.
- *
- * @experimental
  */
 export function workflowCandidatesOf(
   codeWorkflows: readonly Workflow[]
@@ -497,8 +480,6 @@ function registeredFrom(
  * slug. One whose workflow is not defined, or which the same rules refuse, falls back to no
  * workflow and is answered in `fallbacks`, so the start goes on. Reads nothing but the registry,
  * so a caller can judge a configuration before it writes any of it.
- *
- * @experimental
  */
 export async function judgeWorkflowAttachments(
   config: {
@@ -540,9 +521,8 @@ export async function judgeWorkflowAttachments(
  * The registry for `config`: each attached workflow with its hash, path and
  * attachments. Refuses the configuration, every problem listed, when an
  * attachment cannot keep drafts or two definitions share a slug
- * (`judgeWorkflowAttachments`, with no Builder entity).
- *
- * @experimental
+ * (`judgeWorkflowAttachments`, with no Builder entity). Reads nothing but the
+ * registry, so a caller can judge a configuration before it writes any of it.
  */
 export async function buildWorkflowRegistry(
   config: {
@@ -560,8 +540,6 @@ export async function buildWorkflowRegistry(
  * The warning a Builder entity that fell back is reported with, in the start-up log, `nextly
  * build` and `nextly migrate:check`: the entity, the definition file that names the workflow, and
  * what this means for its content.
- *
- * @experimental
  */
 export function workflowFallbackWarning(
   fallback: WorkflowFallback,
@@ -585,8 +563,6 @@ const published = processGlobal("workflows", () => ({
 /**
  * Make `next` the install's registry, and answer the one it replaces, so a
  * hot reload that is rolled back can put it back.
- *
- * @experimental
  */
 export function publishWorkflows(
   next: ReadonlyMap<string, RegisteredWorkflow>
@@ -599,8 +575,6 @@ export function publishWorkflows(
 /**
  * Make `next` the Builder entities that fell back to no workflow, the record the admin reads,
  * and answer the record it replaces, so a hot reload that is rolled back can put it back.
- *
- * @experimental
  */
 export function publishWorkflowFallbacks(
   next: readonly WorkflowFallback[]
@@ -612,8 +586,6 @@ export function publishWorkflowFallbacks(
 
 /**
  * The Builder entities that fell back to no workflow at this start.
- *
- * @experimental
  */
 export function workflowFallbacks(): readonly WorkflowFallback[] {
   return published.fallbacks;
@@ -622,8 +594,6 @@ export function workflowFallbacks(): readonly WorkflowFallback[] {
 /**
  * The fallback recorded for one Builder collection or Single at this start, or `null` where its
  * workflow, if it names one, is in use: what the Schema Builder warns of on that entity.
- *
- * @experimental
  */
 export function workflowFallbackOf(
   kind: "collection" | "single",
@@ -639,8 +609,6 @@ export function workflowFallbackOf(
 /**
  * The workflows a Builder collection or Single may name now: every workflow the code attaches,
  * as registered, and the built-in "Review" unless the code defines its own under that slug.
- *
- * @experimental
  */
 export function workflowCandidates(): WorkflowCandidate[] {
   return workflowCandidatesOf(
@@ -652,8 +620,6 @@ export function workflowCandidates(): WorkflowCandidate[] {
 
 /**
  * The registry in force, so a hot reload can put it back if it does not land.
- *
- * @experimental
  */
 export function publishedWorkflows(): ReadonlyMap<string, RegisteredWorkflow> {
   return published.registered;
@@ -661,8 +627,6 @@ export function publishedWorkflows(): ReadonlyMap<string, RegisteredWorkflow> {
 
 /**
  * Every registered workflow.
- *
- * @experimental
  */
 export function registeredWorkflows(): RegisteredWorkflow[] {
   return [...published.registered.values()];
@@ -670,8 +634,6 @@ export function registeredWorkflows(): RegisteredWorkflow[] {
 
 /**
  * The workflow a collection or Single is attached to, or `undefined`.
- *
- * @experimental
  */
 export function workflowAttachedTo(
   kind: "collection" | "single",
@@ -688,8 +650,6 @@ export function workflowAttachedTo(
  * and kind, or `null` where none is attached. A list filters by its stages. The editor reads it to know, before a document exists, that it
  * cannot be created as published; a list reads its steps to take the
  * workflow's one step of a kind over several documents (never an approval).
- *
- * @experimental
  */
 export function attachedWorkflowSummary(
   kind: "collection" | "single",

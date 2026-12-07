@@ -127,7 +127,9 @@ test("offers the preview of a page it may change", async () => {
 
 test("offers Delete in a row's actions", async () => {
   await gotoAdmin(page, "/collections/posts");
-  await row().getByRole("button", { name: "Row actions" }).click();
+  await row()
+    .getByRole("button", { name: /^Actions for / })
+    .click();
   await expect(page.getByRole("menuitem", { name: "Delete" })).toBeVisible();
   await page.keyboard.press("Escape");
 });

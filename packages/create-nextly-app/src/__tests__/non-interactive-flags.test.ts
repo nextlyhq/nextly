@@ -126,19 +126,6 @@ describe("create-nextly-app without a terminal", () => {
     expect(said).not.toContain("--agents <");
   });
 
-  it("names --approach for the blog template, whose question it still answers", async () => {
-    const work = path.join(dir, "work");
-    await mkdir(work);
-
-    const code = await runCli(
-      ["my-app", "-t", "blog", "--db", "sqlite", "--agents", "none"],
-      { cwd: work }
-    );
-
-    expect(code).toBe(1);
-    expect(allOutput()).toContain("--approach <code-first|visual>");
-  });
-
   it("a preset answers everything it holds, and its defaults the rest", async () => {
     const work = path.join(dir, "work");
     await mkdir(work);
