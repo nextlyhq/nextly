@@ -424,7 +424,8 @@ const OPEN_ROWS_PAGE = 200;
 const PAGES_PER_CALL = 5;
 
 /**
- * One page of this plugin's open items, in occurrence order, after `after`:
+ * One page of this plugin's open items, by occurrence from the last, before
+ * `after` (a cursor only: which items come first does not matter):
  * at most {@link OPEN_ROWS_PAGE} rows, so a long backlog is never read at
  * once.
  */
@@ -443,10 +444,10 @@ async function openItemsPage(
         { column: "resolvedAt", op: "IS NULL" },
         ...(after === undefined
           ? []
-          : [{ column: "occurrence", op: ">" as const, value: after }]),
+          : [{ column: "occurrence", op: "<" as const, value: after }]),
       ],
     },
-    orderBy: [{ column: "occurrence", direction: "asc" }],
+    orderBy: [{ column: "occurrence", direction: "desc" }],
     limit: OPEN_ROWS_PAGE,
   });
   return {
@@ -456,7 +457,7 @@ async function openItemsPage(
 }
 
 /**
- * Close the items `keep` accepts on one page after `after`, each by its own
+ * Close the items `keep` accepts on one page before `after`, each by its own
  * occurrence: never the plugin's whole subject, which could take in an item
  * recorded after the page was read. Where the next page starts, or
  * `undefined` when there is none.

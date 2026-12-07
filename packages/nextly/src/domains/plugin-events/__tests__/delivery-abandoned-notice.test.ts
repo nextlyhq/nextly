@@ -358,8 +358,8 @@ function fakes(options: {
               : subject === undefined || subject === item.subjectId
           )
           .filter(item => !closed.has(`${item.subjectId} ${item.occurrence}`))
-          .filter(item => after === undefined || item.occurrence > after)
-          .sort((a, b) => (a.occurrence < b.occurrence ? -1 : 1));
+          .filter(item => after === undefined || item.occurrence < after)
+          .sort((a, b) => (a.occurrence < b.occurrence ? 1 : -1));
         return limit === undefined ? open : open.slice(0, limit);
       }
       const ids = valueOf(read?.where, "id");
