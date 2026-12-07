@@ -773,6 +773,41 @@ describe.each(getConfiguredTestDialects())(
       expect(asReader.closed).not.toHaveProperty("closedToOwners");
     });
 
+    it("names a closed collection's publish to its owner as a publish, without the entry", async () => {
+      const f = await boot(dialect);
+      const closedEntry = f.rows.find(entry => f.labelOf(entry) === "closed");
+      const entryId = String(closedEntry?.row.entryId);
+      // A publish of the closed collection's entry, marked as every publish
+      // is: the publish mark, and the status among the changed fields.
+      await f.t.getService("activityLogService").logActivity({
+        actorType: "user",
+        userId: f.owner,
+        action: "update",
+        collection: CLOSED,
+        subjectKind: "collection",
+        entryId,
+        entryTitle: CLOSED_TITLE,
+        metadata: { published: true, changedFields: ["status"] },
+      });
+      const query = parseActivityLogQuery(
+        new URLSearchParams({ action: "published" }),
+        { aiOff: false, pluginFilters: [] }
+      );
+      const read = await listActivityLog(
+        f.t.adapter,
+        { auth: session(f.owner), caller: readerOf(f.owner) },
+        query
+      );
+      // The owner is shown it redacted, and told it was a publish, not an
+      // unpublish its remaining field names would say.
+      expect(read.items).toHaveLength(1);
+      expect(read.items[0]).toMatchObject({
+        what: { action: "update", event: "published" },
+      });
+      expect(JSON.stringify(read.items[0])).not.toContain(entryId);
+      expect(JSON.stringify(read.items[0])).not.toContain(CLOSED_TITLE);
+    });
+
     it("shows an owner rows about a removed collection or a deleted entry without the document", async () => {
       // A collection plainly removed, one closed and then removed, and a
       // deleted entry's download: nothing can judge them any more.

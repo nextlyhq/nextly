@@ -984,6 +984,7 @@ function activityParts(row: Record<string, unknown>): RecordParts {
     metadata: activityMetadataOf(row.metadata),
     subjectKind: row.subjectKind,
     collection: row.collection,
+    keptEvent: row.keptEvent,
   });
   const changedFields = changedFieldsOf(row.metadata);
   return {
