@@ -133,8 +133,10 @@ function refuseUnknown(
 ): void {
   const unknown = keys.filter(key => !known.includes(key));
   if (unknown.length === 0) return;
+  // The article follows the word: "a key", "an answer".
+  const one = `${/^[aeiou]/i.test(what) ? "an" : "a"} ${what}`;
   throw new PresetRefusal(
-    `The preset ${label} holds ${unknown.length === 1 ? `a ${what}` : `${what}s`} it doesn't know: ${unknown.join(", ")}. ` +
+    `The preset ${label} holds ${unknown.length === 1 ? one : `${what}s`} it doesn't know: ${unknown.join(", ")}. ` +
       `A preset holds only ${known.filter(key => key !== "$schema").join(", ")}.`
   );
 }
