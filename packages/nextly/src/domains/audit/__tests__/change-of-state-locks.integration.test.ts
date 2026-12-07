@@ -15,6 +15,7 @@
  */
 import { randomUUID } from "node:crypto";
 
+import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -23,20 +24,35 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../../../plugins/test-nextly";
+import { getDialectTables } from "../../../database/index";
 import { ServiceContainer } from "../../../services/index";
 
-import { makeRole, makeUser } from "./security-rows-fixture";
+import { makeRole, makeUser, securityRows } from "./security-rows-fixture";
 
-/** Every row lock taken, by its use, passed through. */
-const locks = vi.hoisted(() => ({ uses: [] as string[] }));
+/**
+ * Every row lock taken, by its use, passed through; `beforeExclusive` runs
+ * once, just before the next exclusive lock is taken.
+ */
+const locks = vi.hoisted(() => ({
+  uses: [] as string[],
+  beforeExclusive: undefined as undefined | (() => Promise<void>),
+}));
 
 vi.mock("../../../shared/lib/row-lock", async importOriginal => {
   const actual =
     await importOriginal<typeof import("../../../shared/lib/row-lock")>();
   return {
     ...actual,
-    readUnderRowLock: (...args: Parameters<typeof actual.readUnderRowLock>) => {
+    readUnderRowLock: async (
+      ...args: Parameters<typeof actual.readUnderRowLock>
+    ) => {
       locks.uses.push(args[2]);
+      const before =
+        args[2] === "exclusive" ? locks.beforeExclusive : undefined;
+      if (before) {
+        locks.beforeExclusive = undefined;
+        await before();
+      }
       return actual.readUnderRowLock(...args);
     },
   };
@@ -47,6 +63,7 @@ afterEach(async () => {
   await handle?.destroy();
   handle = undefined;
   locks.uses = [];
+  locks.beforeExclusive = undefined;
 });
 
 /** What a transaction context was asked, in order. */
@@ -177,6 +194,36 @@ describe.each(getConfiguredTestDialects())(
       // A locking read: on MySQL it reads what is committed now, not the
       // snapshot the save's earlier reads fixed.
       expect(read?.forUpdate).toBe(true);
+    });
+
+    it("reads a person's own details under their account's lock, so an edit made while they waited is seen", async () => {
+      const i = await boot(dialect);
+      const services = new ServiceContainer(i.t.adapter);
+      const { users } = getDialectTables();
+      // The account named "Person" when the edit begins; another request
+      // renames it to "Changed" and commits just before this one takes the
+      // lock. This one then sets it back to "Person": a real change.
+      await services.users.updateCurrentUser(i.person, { name: "Person" });
+      const before = await securityRows(i.t, ["user-updated"]);
+      locks.beforeExclusive = async () => {
+        await (
+          i.t.adapter.getDrizzle() as unknown as {
+            update: (table: unknown) => {
+              set: (data: unknown) => {
+                where: (condition: unknown) => Promise<unknown>;
+              };
+            };
+          }
+        )
+          .update(users)
+          .set({ name: "Changed" })
+          .where(eq(users.id, i.person));
+      };
+      await services.users.updateCurrentUser(i.person, { name: "Person" });
+      const rows = (await securityRows(i.t, ["user-updated"])).filter(
+        row => !before.some(seen => seen.raw.id === row.raw.id)
+      );
+      expect(rows.map(row => row.metadata)).toEqual([{ changed: ["name"] }]);
     });
 
     it("locks a person's own account exclusive when they change it, and shares it when changing another's", async () => {

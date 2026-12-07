@@ -27,6 +27,10 @@ import { NextlyError } from "../../../errors";
 import { BaseService } from "../../../services/base-service";
 import type { Logger } from "../../../services/shared";
 import { requireFilterValue } from "../../../shared/lib/require-filter-value";
+import {
+  readUnderRowLock,
+  type LockableRead,
+} from "../../../shared/lib/row-lock";
 import { rowLockServer } from "../../audit/audit-log-writer";
 import { recordPeopleChange } from "../../auth/services/people-change-row";
 import {
@@ -191,13 +195,8 @@ export class UserAccountService extends BaseService {
     assertProfileTextFits(changes);
     const interfaceLanguage = parseInterfaceLanguage(changes);
     // Validate that user exists first. getUserById throws NOT_FOUND when
-    // missing; we let that propagate unchanged. Kept, so the security row
-    // names only the details this edit moves.
-    const current = (await this.queryService.getUserById(userId)) as {
-      id: string | number;
-      name?: string | null;
-      image?: string | null;
-    };
+    // missing; we let that propagate unchanged.
+    await this.queryService.getUserById(userId);
 
     const { users } = this.tables;
 
@@ -218,29 +217,39 @@ export class UserAccountService extends BaseService {
       updateData.interfaceLanguage = interfaceLanguage;
     }
 
-    // The person's own details that moved. Their interface language is a
-    // preference of their own, which changes nothing anyone else sees, so it
-    // is not among them.
-    const changed = (["name", "image"] as const).filter(
-      field =>
-        updateData[field] !== undefined &&
-        (updateData[field] ?? null) !== (current[field] ?? null)
-    );
-    // The person, as the account the row reads it from, by its stored id.
-    const self = String(current.id);
-
     try {
       // The edit and its row in one transaction, the person named as who
       // made it: the row commits with the edit, or neither does.
       await this.withTransaction(async tx => {
-        // Exclusive from the start: the edit writes this same row next.
-        await lockSecurityActor(
-          tx,
+        // The account's details as they stand, read under its lock, taken
+        // exclusive from the start since the edit writes this same row
+        // next. Read before the lock, an edit committed while this one
+        // waited would be missed: this one changing it back would then
+        // compare equal to the old reading and record nothing.
+        const [current] = (await readUnderRowLock(
+          (tx as typeof this.db)
+            .select({ id: users.id, name: users.name, image: users.image })
+            .from(users)
+            .where(eq(users.id, userId))
+            .limit(1) as unknown as LockableRead<unknown[]>,
           rowLockServer(this.adapter, this.dialect),
-          users,
-          { userId: self, actor: { type: "user", id: self } },
-          { writesOwnRow: true }
+          "exclusive"
+        )) as Array<{ id: unknown; name: unknown; image: unknown }>;
+        if (current === undefined) {
+          throw NextlyError.notFound({
+            logContext: { entity: "user", userId },
+          });
+        }
+        // The person's own details that moved. Their interface language is a
+        // preference of their own, which changes nothing anyone else sees,
+        // so it is not among them.
+        const changed = (["name", "image"] as const).filter(
+          field =>
+            updateData[field] !== undefined &&
+            (updateData[field] ?? null) !== (current[field] ?? null)
         );
+        // The person, as the account the row reads it from, by its stored id.
+        const self = String(current.id);
         await (tx as typeof this.db)
           .update(users)
           .set(updateData)
@@ -255,6 +264,8 @@ export class UserAccountService extends BaseService {
         }
       });
     } catch (error) {
+      // An account gone by the time its lock was taken is answered as gone.
+      if (NextlyError.is(error)) throw error;
       // Pattern B: unique-violation on (email) → DUPLICATE; everything else
       // routes through fromDatabaseError. §13.8: no identifiers in the
       // public message; the user id + a routing reason go to logContext.

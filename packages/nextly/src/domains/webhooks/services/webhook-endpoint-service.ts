@@ -269,26 +269,21 @@ function movedFields(
   row: WebhookRow,
   patch: UpdateWebhookEndpointInput
 ): string[] {
-  const moved: string[] = [];
-  if (patch.name !== undefined && patch.name !== row.name) moved.push("name");
-  if (patch.url !== undefined && patch.url !== row.url) moved.push("url");
-  if (
-    patch.eventTypes !== undefined &&
-    storedShape(patch.eventTypes) !== storedShape(row.eventTypes)
-  ) {
-    moved.push("eventTypes");
-  }
-  // Truthiness, not a strict compare: SQLite stores the flag as 0/1.
-  if (patch.enabled !== undefined && patch.enabled !== Boolean(row.enabled)) {
-    moved.push("enabled");
-  }
-  if (
-    patch.headers !== undefined &&
-    storedShape(patch.headers) !== storedShape(row.headers)
-  ) {
-    moved.push("headers");
-  }
-  return moved;
+  // Each field as sent beside it as stored: the flag read as a boolean, since
+  // SQLite stores it as 0/1.
+  const sentAndStored: Array<[string, unknown, unknown]> = [
+    ["name", patch.name, row.name],
+    ["url", patch.url, row.url],
+    ["eventTypes", patch.eventTypes, row.eventTypes],
+    ["enabled", patch.enabled, Boolean(row.enabled)],
+    ["headers", patch.headers, row.headers],
+  ];
+  return sentAndStored
+    .filter(
+      ([, sent, stored]) =>
+        sent !== undefined && storedShape(sent) !== storedShape(stored)
+    )
+    .map(([name]) => name);
 }
 
 /**

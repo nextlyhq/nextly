@@ -23,11 +23,14 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { currentRequestCaller } from "../../../auth/caller-scope";
 import type { RequestActor } from "../../../auth/request-actor";
 import { getNextlyLogger } from "../../../observability/logger";
+import { resolveBuilderRevalidate } from "../../../revalidation/builder-revalidate";
 import type { UiSchemaEntity } from "../../../schemas/_zod/ui-schema";
 import {
   recordSettingsActivity,
   type SettingsActivityInput,
 } from "../../audit/record-settings-activity";
+import { resolveBuilderVersions } from "../../versions/builder-versions";
+import { resolveBuilderWebhooks } from "../../webhooks/builder-webhooks";
 
 import type { CollectionSave } from "./collection-save";
 
@@ -46,11 +49,12 @@ const KIND_OF: Record<NonNullable<CollectionSave["kind"]>, SavedKind> = {
 type FieldList = UiSchemaEntity["fields"];
 
 /**
- * A definition as it compares: its keys in one order, and a setting left at
- * its default read as the setting left out. The definition file, the
- * registry row and the request each spell the same definition their own
- * way: one leaves `localized` out where another says `false`, and keys come
- * back in another order. Neither is a change.
+ * A definition as it compares: its keys in one order, and a key left unset
+ * (`undefined` or `null`) read as left out. The definition file, the registry
+ * row and the request each spell the same definition their own way, and keys
+ * come back in another order. A value is never read as a default here: what
+ * a setting's absence means is that setting's own business
+ * ({@link SETTING_IN_EFFECT}).
  */
 function definitionShape(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(definitionShape);
@@ -58,30 +62,51 @@ function definitionShape(value: unknown): unknown {
   const kept: Array<[string, unknown]> = [];
   for (const key of Object.keys(value).sort()) {
     const inner = definitionShape((value as Record<string, unknown>)[key]);
-    if (isDefault(inner)) continue;
+    if (inner === undefined || inner === null) continue;
     kept.push([key, inner]);
   }
   return Object.fromEntries(kept);
 }
 
-/** A setting as it compares, its default and its absence alike. */
+/** A value as it compares (`definitionShape`). */
 function comparable(value: unknown): string {
-  const shape = definitionShape(value);
-  return isDefault(shape) ? "" : JSON.stringify(shape);
+  return JSON.stringify(definitionShape(value) ?? null);
 }
 
-/** Whether a setting's value is what leaving it out means. */
-function isDefault(value: unknown): boolean {
+/**
+ * The type settings whose absence means something other than nothing, each
+ * read as it takes effect, through the resolver the save itself stores it
+ * with: so left out and its default compare equal, and a switch turned off
+ * does not. Webhook recording and revalidation are on when left out;
+ * history's cap is 50 when left out and unlimited when `false`; translation
+ * and Draft/Published are off when left out.
+ */
+const SETTING_IN_EFFECT: Readonly<
+  Partial<Record<keyof UiSchemaEntity, (entity: UiSchemaEntity) => unknown>>
+> = {
+  webhooks: entity => resolveBuilderWebhooks(entity.webhooks),
+  revalidate: entity => resolveBuilderRevalidate(entity.revalidate),
+  versions: entity => resolveBuilderVersions(entity.versions) !== null,
+  versionsMaxPerDoc: entity =>
+    resolveBuilderVersions(entity.versions, entity.versionsMaxPerDoc)
+      ?.maxPerDoc ?? null,
+  localized: entity => entity.localized === true,
+  status: entity => entity.status === true,
+};
+
+/** Whether `key` is set alike on both definitions, as it takes effect. */
+function sameSetting(
+  key: string,
+  previous: UiSchemaEntity,
+  entity: UiSchemaEntity
+): boolean {
+  const inEffect = SETTING_IN_EFFECT[key as keyof UiSchemaEntity];
+  if (inEffect !== undefined) {
+    return comparable(inEffect(previous)) === comparable(inEffect(entity));
+  }
   return (
-    value === undefined ||
-    value === null ||
-    value === false ||
-    value === "" ||
-    (Array.isArray(value) && value.length === 0) ||
-    (typeof value === "object" &&
-      value !== null &&
-      !Array.isArray(value) &&
-      Object.keys(value).length === 0)
+    comparable((previous as Record<string, unknown>)[key]) ===
+    comparable((entity as Record<string, unknown>)[key])
   );
 }
 
@@ -116,6 +141,7 @@ function schemaSaveChanges(save: CollectionSave): {
   fieldsChanged: string[];
   settingsChanged: string[];
 } {
+  const { previous, entity } = save;
   const before = fieldsByName(save.previous?.fields);
   const after = fieldsByName(save.entity?.fields);
   const same = (a: unknown, b: unknown) => comparable(a) === comparable(b);
@@ -133,15 +159,9 @@ function schemaSaveChanges(save: CollectionSave): {
       )
       .sort(),
     settingsChanged:
-      save.previous && save.entity
+      previous && entity
         ? [...settings]
-            .filter(
-              key =>
-                !same(
-                  (save.previous as Record<string, unknown>)[key],
-                  (save.entity as Record<string, unknown>)[key]
-                )
-            )
+            .filter(key => !sameSetting(key, previous, entity))
             .sort()
         : [],
   };

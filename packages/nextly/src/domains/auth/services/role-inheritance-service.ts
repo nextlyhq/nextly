@@ -21,6 +21,7 @@ import {
   inheritsOf,
   recordRoleUpdated,
   type RoleChangeBy,
+  type RoleRowTables,
 } from "./role-change-rows";
 import { listDescendantRoleIds } from "./role-descendants";
 import {
@@ -112,7 +113,11 @@ export class RoleInheritanceService extends BaseService {
         );
         // After the super-admin lock, before the role's own rows.
         await this.lockActor(tx, by);
-        const inheritsBefore = await inheritsOf(tx, this.tables, parentRoleId);
+        const inheritsBefore = await inheritsOf(
+          tx,
+          this.roleRows(),
+          parentRoleId
+        );
         const txDb = tx as RBACDatabaseInstance;
         const { roleInherits } = this.tables;
 
@@ -150,10 +155,10 @@ export class RoleInheritanceService extends BaseService {
         }
         // Read back rather than assumed: a duplicate another request wrote
         // first leaves nothing this one added, and no row.
-        await recordRoleUpdated(tx, this.tables, by, parentRoleId, {
+        await recordRoleUpdated(tx, this.roleRows(), by, parentRoleId, {
           changed: [],
           inheritsBefore,
-          inheritsAfter: await inheritsOf(tx, this.tables, parentRoleId),
+          inheritsAfter: await inheritsOf(tx, this.roleRows(), parentRoleId),
         });
       });
 
@@ -188,7 +193,11 @@ export class RoleInheritanceService extends BaseService {
           { kind: "removeInheritance", parentRoleId, childRoleId }
         );
         await this.lockActor(tx, by);
-        const inheritsBefore = await inheritsOf(tx, this.tables, parentRoleId);
+        const inheritsBefore = await inheritsOf(
+          tx,
+          this.roleRows(),
+          parentRoleId
+        );
         await (tx as RBACDatabaseInstance)
           .delete(this.tables.roleInherits)
           .where(
@@ -197,10 +206,10 @@ export class RoleInheritanceService extends BaseService {
               eq(this.tables.roleInherits.parentRoleId, parentRoleId)
             )
           );
-        await recordRoleUpdated(tx, this.tables, by, parentRoleId, {
+        await recordRoleUpdated(tx, this.roleRows(), by, parentRoleId, {
           changed: [],
           inheritsBefore,
-          inheritsAfter: await inheritsOf(tx, this.tables, parentRoleId),
+          inheritsAfter: await inheritsOf(tx, this.roleRows(), parentRoleId),
         });
       });
 
@@ -228,6 +237,17 @@ export class RoleInheritanceService extends BaseService {
       this.tables.users,
       by ?? undefined
     );
+  }
+
+  /**
+   * The tables role rows read names from, with this database's parameter
+   * limit, so a read of many ids is split (`role-change-rows`).
+   */
+  private roleRows(): RoleRowTables {
+    return {
+      ...this.tables,
+      maxParams: this.adapter.getCapabilities().maxParamsPerQuery,
+    };
   }
 
   /** `id` as its role's row spells it, or as given when no role has it. */

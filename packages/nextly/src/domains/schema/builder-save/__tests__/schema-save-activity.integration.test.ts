@@ -267,18 +267,51 @@ describe.each(getConfiguredTestDialects())(
         entity: posts([text("title")]),
         change: "create",
       });
-      // The same definition: `localized` left out against `false`, a field's
-      // `required: false` spelled out, and its keys in another order.
+      // The same definition: `localized` left out against `false`, which is
+      // what leaving it out means, and a field's keys in another order.
       await save({
         slug: "posts",
         previous: posts([text("title")]),
         entity: {
-          ...posts([{ type: "text", required: false, name: "title" } as never]),
+          ...posts([{ type: "text", name: "title" } as never]),
           localized: false,
         } as UiSchemaEntity,
         change: "update",
       });
       expect((await rows()).map(row => row.action)).toEqual(["create"]);
+    });
+
+    it("names a switch turned off whose absence means on, and a cap whose absence means 50", async () => {
+      const base = {
+        ...posts([text("title")]),
+        versions: true,
+      } as UiSchemaEntity;
+      await save({
+        slug: "posts",
+        previous: null,
+        entity: base,
+        change: "create",
+      });
+      // Webhook recording and revalidation are on when left out, so `false`
+      // turns them off; history's cap is 50 when left out, and `false` is
+      // unlimited. Each is a change.
+      await save({
+        slug: "posts",
+        previous: base,
+        entity: {
+          ...base,
+          webhooks: false,
+          revalidate: false,
+          versionsMaxPerDoc: false,
+        } as UiSchemaEntity,
+        change: "update",
+      });
+      const update = (await rows()).find(row => row.action === "update");
+      expect(update?.metadata?.changedFields).toEqual([
+        "revalidate",
+        "versionsMaxPerDoc",
+        "webhooks",
+      ]);
     });
 
     it("writes no row for a save no request made", async () => {

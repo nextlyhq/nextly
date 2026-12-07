@@ -28,6 +28,7 @@ import {
   grantsOf,
   recordRolePermissionsChanged,
   type RoleChangeBy,
+  type RoleRowTables,
 } from "./role-change-rows";
 import {
   afterRoleGrantsChanged,
@@ -137,7 +138,13 @@ export class RolePermissionService extends BaseService {
               ],
             });
           }
-          await recordRolePermissionsChanged(tx, this.tables, by, roleId, held);
+          await recordRolePermissionsChanged(
+            tx,
+            this.roleRows(),
+            by,
+            roleId,
+            held
+          );
           added = true;
         });
         if (added) {
@@ -181,7 +188,7 @@ export class RolePermissionService extends BaseService {
             await this.insertAssignments(tx, roleId, [assigned]);
             await recordRolePermissionsChanged(
               tx,
-              this.tables,
+              this.roleRows(),
               by,
               roleId,
               held
@@ -240,11 +247,13 @@ export class RolePermissionService extends BaseService {
             // The permission did not exist until this transaction made it,
             // so the role cannot have held it: what it holds now, less it,
             // is what it held, read as one reading with what it holds now.
-            const held = new Set(await grantsOf(txRaw, this.tables, roleId));
+            const held = new Set(
+              await grantsOf(txRaw, this.roleRows(), roleId)
+            );
             held.delete(newPermId);
             await recordRolePermissionsChanged(
               txRaw,
-              this.tables,
+              this.roleRows(),
               by,
               roleId,
               held
@@ -360,7 +369,13 @@ export class RolePermissionService extends BaseService {
             { column: "permissionId", op: "IN", value: ids },
           ],
         });
-        await recordRolePermissionsChanged(tx, this.tables, by, roleId, held);
+        await recordRolePermissionsChanged(
+          tx,
+          this.roleRows(),
+          by,
+          roleId,
+          held
+        );
         removed = true;
       });
       if (!removed) return;
@@ -427,7 +442,7 @@ export class RolePermissionService extends BaseService {
         );
         await recordRolePermissionsChanged(
           tx,
-          this.tables,
+          this.roleRows(),
           options.by,
           roleId,
           held
@@ -628,6 +643,17 @@ export class RolePermissionService extends BaseService {
       this.tables.users,
       by ?? undefined
     );
+  }
+
+  /**
+   * The tables role rows read names from, with this database's parameter
+   * limit, so a read of many ids is split (`role-change-rows`).
+   */
+  private roleRows(): RoleRowTables {
+    return {
+      ...this.tables,
+      maxParams: this.adapter.getCapabilities().maxParamsPerQuery,
+    };
   }
 
   /** The permission ids `roleId` holds, read on transaction `tx`. */

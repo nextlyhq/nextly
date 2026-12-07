@@ -19,6 +19,7 @@
 
 import { eq, inArray, type Column, type Table } from "drizzle-orm";
 
+import { batches } from "../../../auth/access/retired-manage-permissions";
 import { drizzleHandleOf } from "../../../shared/lib/drizzle-handle-of";
 
 import { recordPeopleChange } from "./people-change-row";
@@ -27,12 +28,17 @@ import type { SecurityActor } from "./security-actor";
 /** Who made a role change, as its transport hands it over. */
 export type RoleChangeBy = SecurityActor | null | undefined;
 
-/** The tables a role row's names are read from. */
+/**
+ * The tables a role row's names are read from, and how many parameters one
+ * statement may bind on this database, so a read of many ids is split.
+ */
 export interface RoleRowTables {
   roles: Table & { id: Column; slug: Column };
   permissions: Table & { id: Column; slug: Column };
   rolePermissions: Table & { roleId: Column; permissionId: Column };
   roleInherits: Table & { parentRoleId: Column; childRoleId: Column };
+  /** The adapter's `maxParamsPerQuery`: SQLite's is 999. */
+  maxParams: number;
 }
 
 interface SlugReader {
@@ -43,18 +49,27 @@ interface SlugReader {
   };
 }
 
-/** The slugs of `ids` in `table`, sorted; an id that names no row is left out. */
+/**
+ * The slugs of `ids` in `table`, sorted; an id that names no row is left out.
+ * Read in statements of at most `maxParams` ids: a save of more permissions
+ * than one statement may bind would otherwise fail, and take the change it
+ * records down with it.
+ */
 async function slugsOf(
   db: unknown,
   table: Table & { id: Column; slug: Column },
-  ids: readonly string[]
+  ids: readonly string[],
+  maxParams: number
 ): Promise<string[]> {
-  if (ids.length === 0) return [];
-  const rows = await (db as SlugReader)
-    .select({ slug: table.slug })
-    .from(table)
-    .where(inArray(table.id, [...ids]));
-  return rows.map(row => String(row.slug)).sort();
+  const slugs: string[] = [];
+  for (const run of batches(ids, maxParams)) {
+    const rows = await (db as SlugReader)
+      .select({ slug: table.slug })
+      .from(table)
+      .where(inArray(table.id, run));
+    for (const row of rows) slugs.push(String(row.slug));
+  }
+  return slugs.sort();
 }
 
 /** The permission ids `roleId` holds, read in `db`. */
@@ -89,7 +104,7 @@ async function roleNamed(
   tables: RoleRowTables,
   roleId: string
 ): Promise<{ roleId: string; role: string }> {
-  const [slug] = await slugsOf(db, tables.roles, [roleId]);
+  const [slug] = await slugsOf(db, tables.roles, [roleId], tables.maxParams);
   return { roleId, role: slug ?? roleId };
 }
 
@@ -114,8 +129,18 @@ export async function recordRoleCreated(
   await recordPeopleChange(tx, "role-created", by ?? undefined, {
     metadata: {
       ...(await roleNamed(db, tables, role.id)),
-      permissions: await slugsOf(db, tables.permissions, role.permissionIds),
-      inherits: await slugsOf(db, tables.roles, role.inherits),
+      permissions: await slugsOf(
+        db,
+        tables.permissions,
+        role.permissionIds,
+        tables.maxParams
+      ),
+      inherits: await slugsOf(
+        db,
+        tables.roles,
+        role.inherits,
+        tables.maxParams
+      ),
     },
   });
 }
@@ -149,10 +174,24 @@ export async function recordRoleUpdated(
       ...(await roleNamed(db, tables, roleId)),
       ...(change.changed.length > 0 ? { changed: [...change.changed] } : {}),
       ...(added.length > 0
-        ? { inheritsAdded: await slugsOf(db, tables.roles, added) }
+        ? {
+            inheritsAdded: await slugsOf(
+              db,
+              tables.roles,
+              added,
+              tables.maxParams
+            ),
+          }
         : {}),
       ...(removed.length > 0
-        ? { inheritsRemoved: await slugsOf(db, tables.roles, removed) }
+        ? {
+            inheritsRemoved: await slugsOf(
+              db,
+              tables.roles,
+              removed,
+              tables.maxParams
+            ),
+          }
         : {}),
     },
   });
@@ -180,8 +219,8 @@ export async function recordRolePermissionsChanged(
   await recordPeopleChange(tx, "role-permissions-changed", by ?? undefined, {
     metadata: {
       ...(await roleNamed(db, tables, roleId)),
-      added: await slugsOf(db, tables.permissions, added),
-      removed: await slugsOf(db, tables.permissions, removed),
+      added: await slugsOf(db, tables.permissions, added, tables.maxParams),
+      removed: await slugsOf(db, tables.permissions, removed, tables.maxParams),
     },
   });
 }

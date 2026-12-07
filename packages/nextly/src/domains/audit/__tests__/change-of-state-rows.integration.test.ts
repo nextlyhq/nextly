@@ -19,6 +19,7 @@ import { randomUUID } from "node:crypto";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { getDialectTables } from "../../../database/index";
 import {
   createTestNextly,
   getConfiguredTestDialects,
@@ -598,6 +599,38 @@ describe.each(getConfiguredTestDialects())(
           },
         ])
       );
+    });
+
+    it("records a save of more permissions than one statement may bind, naming every one", async () => {
+      const i = await boot(dialect);
+      // More than SQLite's 999 parameters: the save and its row's names are
+      // each read in batches.
+      const ids = Array.from({ length: 1100 }, () => randomUUID());
+      const { permissions } = getDialectTables();
+      const db = i.t.adapter.getDrizzle() as unknown as {
+        insert: (table: unknown) => {
+          values: (rows: unknown[]) => Promise<unknown>;
+        };
+      };
+      for (let start = 0; start < ids.length; start += 100) {
+        await db.insert(permissions).values(
+          ids.slice(start, start + 100).map((id, n) => ({
+            id,
+            name: `Bulk ${start + n}`,
+            slug: `read-bulk-${String(start + n).padStart(4, "0")}`,
+            action: "read",
+            resource: `bulk-${String(start + n).padStart(4, "0")}`,
+          }))
+        );
+      }
+      await new ServiceContainer(
+        i.t.adapter
+      ).rolePermissions.setRolePermissions(i.role, ids, {
+        by: { userId: i.admin, actor: { type: "user", id: i.admin } },
+      });
+      const [row] = await securityRows(i.t, ["role-permissions-changed"]);
+      expect((row?.metadata?.added as string[] | undefined)?.length).toBe(1100);
+      expect(row?.metadata?.added).toContain("read-bulk-1099");
     });
 
     it("records a role inherited and let go, and writes no row for the site's own seeding", async () => {

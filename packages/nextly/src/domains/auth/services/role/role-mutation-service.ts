@@ -37,6 +37,7 @@ import {
   recordRolePermissionsChanged,
   recordRoleUpdated,
   type RoleChangeBy,
+  type RoleRowTables,
 } from "../role-change-rows";
 import {
   afterRoleGrantsChanged,
@@ -655,7 +656,7 @@ export class RoleMutationService extends BaseService {
               )),
             ]);
             // In the role's transaction, with what it was made holding.
-            await recordRoleCreated(tx, this.tables, options.by, {
+            await recordRoleCreated(tx, this.roleRows(), options.by, {
               id,
               permissionIds: made.assignedPermIds,
               inherits: made.assignedChildRoleIds,
@@ -958,7 +959,11 @@ export class RoleMutationService extends BaseService {
             let grantsBefore: ReadonlySet<string> | undefined;
             const inheritsBefore =
               changes.childRoleIds !== undefined
-                ? await inheritsOf(tx.getDrizzle(), this.tables, storedRoleId)
+                ? await inheritsOf(
+                    tx.getDrizzle(),
+                    this.roleRows(),
+                    storedRoleId
+                  )
                 : undefined;
             // Update role basic fields if any provided
             if (Object.keys(updateData).length > 0) {
@@ -1055,7 +1060,7 @@ export class RoleMutationService extends BaseService {
 
             // What the edit moved, in its transaction: its details and the
             // roles it inherits in one row, what it grants in another.
-            await recordRoleUpdated(tx, this.tables, by, storedRoleId, {
+            await recordRoleUpdated(tx, this.roleRows(), by, storedRoleId, {
               changed: detailsMoved,
               ...(inheritsBefore
                 ? {
@@ -1067,7 +1072,7 @@ export class RoleMutationService extends BaseService {
             if (grantsBefore) {
               await recordRolePermissionsChanged(
                 tx,
-                this.tables,
+                this.roleRows(),
                 by,
                 storedRoleId,
                 grantsBefore
@@ -1115,6 +1120,17 @@ export class RoleMutationService extends BaseService {
       this.tables.users,
       by ?? undefined
     );
+  }
+
+  /**
+   * The tables role rows read names from, with this database's parameter
+   * limit, so a read of many ids is split (`role-change-rows`).
+   */
+  private roleRows(): RoleRowTables {
+    return {
+      ...this.tables,
+      maxParams: this.adapter.getCapabilities().maxParamsPerQuery,
+    };
   }
 
   /**
@@ -1196,7 +1212,7 @@ export class RoleMutationService extends BaseService {
           });
           await recordRoleDeleted(
             tx,
-            this.tables,
+            this.roleRows(),
             by,
             String(role.id),
             holders.length
