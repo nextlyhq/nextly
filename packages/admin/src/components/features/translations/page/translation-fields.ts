@@ -27,6 +27,12 @@ export interface TranslationField {
   field: FieldConfig;
   name: string;
   label: string;
+  /**
+   * The unnamed groups around the field, outermost first: the form passes
+   * their gates down to it, so a read-only row makes it read-only and a row
+   * whose condition is false hides it.
+   */
+  within?: readonly FieldConfig[];
 }
 
 export interface TranslationFieldSet {
@@ -145,7 +151,12 @@ export function translationFields(
   for (const { field, path, within } of addressableFieldsWithin(fields)) {
     if (path === "") continue;
     if ([...within, field].some(each => fieldAdminGates(each).hidden)) continue;
-    const shown = { field, name: path, label: labelOf(field, path) };
+    const shown: TranslationField = {
+      field,
+      name: path,
+      label: labelOf(field, path),
+      ...(within.length === 0 ? {} : { within }),
+    };
     const place = placeOf(field, path, perLanguage, document);
     if (place === undefined) continue;
     set[place].push(shown);
