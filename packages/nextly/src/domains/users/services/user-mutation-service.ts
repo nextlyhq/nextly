@@ -79,6 +79,10 @@ import {
   newExternalIdentityRow,
   type ExternalIdentityFacts,
 } from "../../../schemas/external-identities";
+import {
+  NOTICE_SETTINGS_TABLE,
+  noticeSettingsTables,
+} from "../../../schemas/notice-settings";
 import { NOTICES_TABLE, noticesTables } from "../../../schemas/notices";
 import { PLUGIN_SETTINGS_TABLE } from "../../../schemas/plugin-settings/table-name";
 import {
@@ -3106,6 +3110,9 @@ export class UserMutationService extends BaseService {
     // not run `nextly migrate` has no notices table, and a delete against it
     // would abort the transaction and the deletion with it.
     const noticesExist = await this.tablePresent(NOTICES_TABLE);
+    // Their notification settings, theirs alone: probed out here for the
+    // reason notices are.
+    const noticeSettingsExist = await this.tablePresent(NOTICE_SETTINGS_TABLE);
 
     // Which version of each document the person last looked at: theirs alone,
     // keyed by their id, so it goes with the account. Probed out here for the
@@ -3304,6 +3311,12 @@ export class UserMutationService extends BaseService {
           noticesTables(this.dialect).nextlyNotices,
           String(userId),
           noticesExist
+        );
+        await this.eraseOwnedRows(
+          txDb,
+          noticeSettingsTables(this.dialect).nextlyNoticeSettings,
+          String(userId),
+          noticeSettingsExist
         );
         await this.eraseOwnedRows(
           txDb,

@@ -1335,6 +1335,16 @@ export const nextly = {
       (await requireNextlyOnceStarted()).notices.count(args),
     kinds: async (args: Parameters<NoticesNamespace["kinds"]>[0]) =>
       (await requireNextlyOnceStarted()).notices.kinds(args),
+    settings: {
+      get: async (args: Parameters<NoticesNamespace["settings"]["get"]>[0]) =>
+        (await requireNextlyOnceStarted()).notices.settings.get(args),
+      update: async (
+        args: Parameters<NoticesNamespace["settings"]["update"]>[0]
+      ) => (await requireNextlyOnceStarted()).notices.settings.update(args),
+      reset: async (
+        args: Parameters<NoticesNamespace["settings"]["reset"]>[0]
+      ) => (await requireNextlyOnceStarted()).notices.settings.reset(args),
+    },
     markRead: async (args: Parameters<NoticesNamespace["markRead"]>[0]) =>
       (await requireNextlyOnceStarted()).notices.markRead(args),
     markUnread: async (args: Parameters<NoticesNamespace["markUnread"]>[0]) =>

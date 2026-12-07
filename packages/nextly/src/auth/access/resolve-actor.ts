@@ -50,6 +50,7 @@ import {
   type UserActor,
   type VisitorActor,
 } from "./actor";
+import { lookupFailureThrows } from "./lookup-failures";
 
 /**
  * A signed-in user's actor. With `executor`, the lookups read the caller's
@@ -66,20 +67,6 @@ export async function actorForUser(
     listEffectiveGrants(userId, options.executor),
   ]);
   return userActor({ userId, roles, permissions });
-}
-
-/** Set while work runs that must tell a refusal from a lookup that failed. */
-const lookupsThatFail = new AsyncLocalStorage<true>();
-
-/**
- * Runs `work` so that {@link actorForUserFailingClosed}, inside it, throws a
- * lookup it could not read rather than counting it as holding nothing. For a
- * reader that must tell a refusal from a check it could not answer (the
- * Activity log, which says its answer may be incomplete and refuses the rest
- * either way); every other reader keeps refusing as before.
- */
-export function withLookupsThatFail<T>(work: () => Promise<T>): Promise<T> {
-  return lookupsThatFail.run(true, work);
 }
 
 /**
@@ -105,7 +92,9 @@ export async function actorForUserFailingClosed(
       });
       // Inside `withLookupsThatFail`, the failure is the answer: nothing is
       // decided on a lookup that could not be read.
-      if (lookupsThatFail.getStore() === true) throw result.reason;
+      if (lookupFailureThrows(lookup === "roles" ? "roles" : "grants")) {
+        throw result.reason;
+      }
     }
   }
   return userActor({

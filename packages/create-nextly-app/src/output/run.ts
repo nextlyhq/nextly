@@ -65,6 +65,13 @@ export interface ProjectResult {
   created: null;
   /** The next steps, one line each. */
   next: string[];
+  /**
+   * Whether anonymous usage data was sent for this run: "off" for a dry run,
+   * which sends nothing, and for a run told not to.
+   *
+   * @experimental
+   */
+  usageData: "on" | "off";
 }
 
 /**

@@ -23,6 +23,16 @@
  * prints both, with the time each index takes to build on the seed: the cost
  * an upgrade of an existing install pays once.
  *
+ * With `NEXTLY_ACTIVITY_READ_PERF_PLUGIN_ROWS=1`, four in six security rows
+ * are plugins' kinds rather than two, as on a site whose plugins record much
+ * of what happens: the security record's target filters read every plugin
+ * row as a candidate, so their cost is the one this measures. With
+ * `NEXTLY_ACTIVITY_READ_PERF_FILTERS=target`, only the target filters are
+ * timed. With `NEXTLY_ACTIVITY_READ_PERF_SEED=rows`, the same mix is written
+ * in plain multi-row inserts of 1,000 rows built here, rather than generated
+ * in the database: a generated series held in a database with little memory
+ * can take more than it has.
+ *
  * @module domains/audit/__tests__/activity-read.perf.integration.test
  */
 process.env.NEXTLY_SECRET =
@@ -369,6 +379,15 @@ describe.each(PLAN_DIALECTS)("the Activity log read's plans (%s)", dialect => {
 });
 
 const PERF = process.env.NEXTLY_ACTIVITY_READ_PERF === "1";
+/** Whether most security rows are plugins' kinds. */
+const PLUGIN_HEAVY = process.env.NEXTLY_ACTIVITY_READ_PERF_PLUGIN_ROWS === "1";
+/** Whether the seed is written as rows built here (see the header). */
+const SEED_AS_ROWS = process.env.NEXTLY_ACTIVITY_READ_PERF_SEED === "rows";
+/** The filters timed: every one, or the target filters alone. */
+const TIMED_FILTERS =
+  process.env.NEXTLY_ACTIVITY_READ_PERF_FILTERS === "target"
+    ? FILTERS.filter(filter => "target" in filter)
+    : FILTERS;
 const ACTIVITY_ROWS = 1_000_000;
 const SECURITY_ROWS = 200_000;
 const BUDGET_MS = 500;
@@ -392,6 +411,71 @@ const ADDED_INDEXES: { table: string; name: string; columns: string[] }[] = [
 /** A schema property as its column is named. */
 const columnOf = (property: string) =>
   property.replace(/[A-Z]/g, letter => `_${letter.toLowerCase()}`);
+
+/** Two digits, as the seed's session ids end. */
+const twoDigits = (n: number) => String(n).padStart(2, "0");
+
+/** Activity row `i` of the seed: the same mix as {@link seedSql}'s. */
+function activitySeedRow(i: number): Record<string, unknown> & {
+  createdAt: Date;
+} {
+  const settings = i % 7 === 0;
+  const agent = i % 5 === 0;
+  return {
+    id: `a-${i}`,
+    userId: i % 11 === 0 ? KEY : i % 2 === 0 ? PERSON : OTHER,
+    actorType: i % 11 === 0 ? "apiKey" : i % 97 === 0 ? "automation" : "user",
+    action: i % 13 === 0 ? "create" : i % 10 === 0 ? "read" : "update",
+    collection: settings
+      ? i % 2 === 0
+        ? "email-providers"
+        : "settings"
+      : i % 2 === 0
+        ? "perf_posts"
+        : "perf_pages",
+    entryId: settings ? null : `entry-${i % 500}`,
+    subjectKind: settings ? "settings" : "collection",
+    agentName: agent ? (i % 3 === 0 ? "Claude Code" : "Cursor") : null,
+    agentSessionId: agent
+      ? `0b1c2d3e-4f50-4617-8899-aabbccddee${twoDigits(i % 100)}`
+      : null,
+    door: agent ? (i % 2 === 0 ? "command" : "chat-app") : null,
+    createdAt: at(-i * 7),
+  };
+}
+
+/** Security row `i` of the seed: the same mix as {@link seedSql}'s. */
+function securitySeedRow(i: number): Record<string, unknown> & {
+  kind: string;
+  createdAt: Date;
+} {
+  const kinds = PLUGIN_HEAVY
+    ? [
+        "login-succeeded",
+        "login-failed",
+        "shop.order-placed",
+        "acme.thing-done",
+        "forms.entry-submitted",
+        "seo.page-audited",
+      ]
+    : [
+        "login-succeeded",
+        "login-failed",
+        "role-assigned",
+        "api-key-created",
+        "file.downloaded",
+        "password-changed",
+      ];
+  const anonymous = i % 6 === 1;
+  return {
+    id: `s-${i}`,
+    kind: kinds[i % 6],
+    actorKind: anonymous ? "anonymous" : "staff",
+    actorUserId: anonymous ? null : i % 2 === 0 ? PERSON : OTHER,
+    targetUserId: i % 4 === 0 ? OTHER : PERSON,
+    createdAt: at(-i * 21),
+  };
+}
 
 /** The SQL that seeds rows `from` to `to` of one table, on `dialect`. */
 function seedSql(
@@ -441,9 +525,15 @@ function seedSql(
         FROM ${numbers.source}`
       : `INSERT INTO audit_log (id, kind, actor_kind, actor_user_id, target_user_id, created_at)
         ${numbers.head}SELECT ${cat("'s-'", text("i"))},
-          CASE i % 6 WHEN 0 THEN 'login-succeeded' WHEN 1 THEN 'login-failed'
+          ${
+            PLUGIN_HEAVY
+              ? `CASE i % 6 WHEN 0 THEN 'login-succeeded' WHEN 1 THEN 'login-failed'
+            WHEN 2 THEN 'shop.order-placed' WHEN 3 THEN 'acme.thing-done'
+            WHEN 4 THEN 'forms.entry-submitted' ELSE 'seo.page-audited' END,`
+              : `CASE i % 6 WHEN 0 THEN 'login-succeeded' WHEN 1 THEN 'login-failed'
             WHEN 2 THEN 'role-assigned' WHEN 3 THEN 'api-key-created'
-            WHEN 4 THEN 'file.downloaded' ELSE 'password-changed' END,
+            WHEN 4 THEN 'file.downloaded' ELSE 'password-changed' END,`
+          }
           CASE WHEN i % 6 = 1 THEN 'anonymous' ELSE 'staff' END,
           CASE WHEN i % 6 = 1 THEN NULL WHEN i % 2 = 0 THEN '${PERSON}' ELSE '${OTHER}' END,
           CASE WHEN i % 4 = 0 THEN '${OTHER}' ELSE '${PERSON}' END,
@@ -466,15 +556,24 @@ describe.runIf(PERF)("the Activity log read's speed on a large log", () => {
       // the run's whole budget. The mix is the plan part's, at scale. In
       // steps, each its own statement, so no one statement outlives the
       // connection's bounds (MySQL's recursion is bounded at 1,000).
-      const STEP = dialect === "mysql" ? 900 : 100_000;
+      const STEP = SEED_AS_ROWS ? 1_000 : dialect === "mysql" ? 900 : 100_000;
       for (const [table, rows] of [
         ["activity_log", ACTIVITY_ROWS],
         ["audit_log", SECURITY_ROWS],
       ] as const) {
         for (let from = 1; from <= rows; from += STEP) {
-          await sql(
-            seedSql(dialect, table, from, Math.min(rows, from + STEP - 1))
+          const to = Math.min(rows, from + STEP - 1);
+          if (!SEED_AS_ROWS) {
+            await sql(seedSql(dialect, table, from, to));
+            continue;
+          }
+          const numbers = Array.from(
+            { length: to - from + 1 },
+            (_, k) => from + k
           );
+          await (table === "activity_log"
+            ? insertActivity(t, numbers.map(activitySeedRow))
+            : insertSecurity(t, numbers.map(securitySeedRow)));
         }
       }
       await analyze(t, dialect);
@@ -483,7 +582,7 @@ describe.runIf(PERF)("the Activity log read's speed on a large log", () => {
       const timings: Record<string, number> = {};
       const plans: string[] = [];
       const plansAtScale: Record<string, string[]> = {};
-      for (const filter of FILTERS) {
+      for (const filter of TIMED_FILTERS) {
         await page(owner, filter);
         const runs: number[] = [];
         for (let run = 0; run < 5; run++) {
@@ -568,6 +667,7 @@ describe.runIf(PERF)("the Activity log read's speed on a large log", () => {
           JSON.stringify(
             {
               dialect,
+              pluginHeavy: PLUGIN_HEAVY,
               seedSeconds,
               firstPageMedianMs: timings,
               fullScansAtScale: plans,

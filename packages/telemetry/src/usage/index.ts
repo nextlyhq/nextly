@@ -62,6 +62,7 @@ export {
   saveMachineUsageOff,
   type MachineUsage,
 } from "./machine.js";
+export type { FlushOptions } from "./sender.js";
 export {
   openSiteUsage,
   openToolsUsage,

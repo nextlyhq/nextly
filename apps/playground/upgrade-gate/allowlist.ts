@@ -167,7 +167,46 @@ const FORM_VISITOR_WORDS_KEPT =
 const WEBHOOK_SWITCH_OFF_COLUMN_ADDED =
   "The webhooks table gains nullable columns keeping an endpoint's run of failed deliveries and the record of the site disabling it. Each is new and NULL on every row an installation holds, which reads as no failures and never disabled, so nothing it held changes.";
 
+/** Why a media record's fingerprint column is added. */
+const MEDIA_FINGERPRINT_ADDED =
+  "A media record gains the SHA-256 of its stored file. The column is new and nullable, so every existing record keeps every value it had and reads as having no fingerprint until the background job fills it.";
+
+/** Why the index on a media record's fingerprint is created. */
+const MEDIA_FINGERPRINT_INDEXED =
+  "Finds the records of one stored file by its fingerprint. Not unique, since two records may share one file, so it refuses no existing row; an index changes no stored value.";
+
 export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
+  {
+    operation: "add column media.sha256: text null",
+    dialects: ["sqlite"],
+    reason: MEDIA_FINGERPRINT_ADDED,
+  },
+  {
+    operation: "add column media.sha256: character varying(64) null",
+    dialects: ["postgresql"],
+    reason: MEDIA_FINGERPRINT_ADDED,
+  },
+  {
+    operation:
+      "add column media.sha256: varchar(64) null collate utf8mb4_0900_ai_ci",
+    dialects: ["mysql"],
+    reason: MEDIA_FINGERPRINT_ADDED,
+  },
+  {
+    operation: "create index media.media_sha256_idx: (sha256)",
+    dialects: ["sqlite"],
+    reason: MEDIA_FINGERPRINT_INDEXED,
+  },
+  {
+    operation: "create index media.media_sha256_idx: USING btree (sha256)",
+    dialects: ["postgresql"],
+    reason: MEDIA_FINGERPRINT_INDEXED,
+  },
+  {
+    operation: "create index media.media_sha256_idx: btree (sha256)",
+    dialects: ["mysql"],
+    reason: MEDIA_FINGERPRINT_INDEXED,
+  },
   {
     operation:
       "add column nextly_jobs.cancel_requested_at: timestamp with time zone null",

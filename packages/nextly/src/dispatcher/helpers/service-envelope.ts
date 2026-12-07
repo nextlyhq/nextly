@@ -61,6 +61,19 @@ export function toPaginationMeta(meta: {
 }
 
 /**
+ * The meta of a list answered whole, on one page: every item, nothing before
+ * or after it. One spelling for each read that never pages.
+ */
+export function wholeListMeta(count: number): PaginationMeta {
+  return toPaginationMeta({
+    total: count,
+    page: 1,
+    limit: Math.max(count, 1),
+    totalPages: 1,
+  });
+}
+
+/**
  * Translate the entry-query service's Payload-style PaginatedResponse
  * (`{ totalDocs, limit, page, totalPages, hasNextPage, hasPrevPage }`)
  * into canonical PaginationMeta. We keep this as a separate helper from
