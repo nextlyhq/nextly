@@ -67,6 +67,30 @@ vi.mock(
   }
 );
 
+// The stamp-column probe fails for the translations tables named here, as a
+// failed catalogue read would.
+const probe = vi.hoisted(() => ({ fails: new Set<string>() }));
+vi.mock(
+  "../../domains/i18n/runtime/companion-readiness",
+  async importActual => {
+    const actual =
+      await importActual<
+        typeof import("../../domains/i18n/runtime/companion-readiness")
+      >();
+    return {
+      ...actual,
+      resolveCompanionColumn: vi.fn(
+        async (
+          ...args: Parameters<typeof actual.resolveCompanionColumn>
+        ): ReturnType<typeof actual.resolveCompanionColumn> => {
+          if (probe.fails.has(args[1])) throw new Error("probe failed");
+          return actual.resolveCompanionColumn(...args);
+        }
+      ),
+    };
+  }
+);
+
 import { expireCompanionReadiness } from "../../domains/i18n/runtime/companion-readiness";
 import { TRANSLATION_PROVENANCE_TABLE } from "../../schemas/translation-provenance";
 import { userWhoMay } from "../../__tests__/fixtures/permission-holders";
@@ -78,6 +102,7 @@ let current: TestNextly | undefined;
 afterEach(async () => {
   lookup.fails.clear();
   draftRead.fails.clear();
+  probe.fails.clear();
   await current?.destroy();
   current = undefined;
 });
@@ -724,6 +749,56 @@ describe("the translation queue, per field", () => {
     const { items, meta } = await queue("locale=de&state=missing");
     expect(items.map(d => d.collection)).toEqual(["pages"]);
     expect(meta.notConsulted).toEqual(expect.arrayContaining(["banner"]));
+  });
+
+  it("names a source whose stamp-column probe fails as not consulted, and resumes it where it stood", async () => {
+    const t = await boot();
+    const ids = [
+      await createPage(t, { title: "A" }),
+      await createPage(t, { title: "B" }),
+    ];
+    const notes: string[] = [];
+    for (const body of ["One", "Two"]) {
+      const created = (await t.nextly.create({
+        collection: "notes",
+        locale: "en",
+        data: { body },
+      })) as unknown as { item: { id: string } };
+      notes.push(created.item.id);
+    }
+    // The pages stamped a minute back, so the notes sort first and the first
+    // page is a note's.
+    await (
+      t.adapter as unknown as {
+        executeQuery(statement: string): Promise<unknown>;
+      }
+    ).executeQuery("UPDATE dc_pages SET updated_at = updated_at - 60");
+
+    const query = "locale=de&state=all&limit=1";
+    const first = await queue(query);
+    expect(first.items.map(d => d.collection)).toEqual(["notes"]);
+    // The notes' probe fails on the second page, after one of them was
+    // served, while the pages keep the walk going. Nothing was learned of the
+    // notes' schema, so no migration is advised.
+    probe.fails.add("dc_notes_locales");
+    const second = await queue(`${query}&cursor=${first.meta.nextCursor}`);
+    expect(second.meta.notConsulted).toEqual(["notes"]);
+    expect(second.meta.unanswerable).toBeUndefined();
+    probe.fails.clear();
+
+    const served = [...first.items, ...second.items];
+    let next = second.meta.nextCursor;
+    for (let guard = 0; next !== undefined && guard < 20; guard += 1) {
+      const page = await queue(`${query}&cursor=${next}`);
+      served.push(...page.items);
+      next = page.meta.nextCursor;
+    }
+    // Every note served exactly once: the recovered source resumed after the
+    // one it had served, rather than serving it again from its start.
+    const noteIds = served.filter(d => d.collection === "notes").map(d => d.id);
+    expect(noteIds.sort()).toEqual([...notes].sort());
+    const pageIds = served.filter(d => d.collection === "pages").map(d => d.id);
+    expect(pageIds.sort()).toEqual([...ids].sort());
   });
 
   it("lists no Single that has no document, and creates none by asking", async () => {

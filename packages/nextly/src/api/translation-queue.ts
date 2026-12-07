@@ -536,8 +536,13 @@ export const getTranslationQueue = withErrorHandler(async (req: Request) => {
     provenancePresent,
   });
 
+  // A collection whose stamp-column probe failed was not read, and nothing was
+  // learned about its schema: it is named as not consulted, as a failed read
+  // is, and not as unanswerable, whose remedy is a migration it may not need.
+  const probeFailed = staleCapability?.probeFailed ?? [];
   const notConsulted = notConsultedSources(
     perCollection.filter(r => r.failed).map(r => r.slug),
+    probeFailed,
     singles.failed
   );
   // For `all`, a source that cannot compare stamps keeps its rows (its missing
@@ -551,7 +556,6 @@ export const getTranslationQueue = withErrorHandler(async (req: Request) => {
           .filter(c => c.canAnswerStaleness === false)
           .map(c => c.slug)
       : [],
-    staleCapability?.probeFailed ?? [],
     singles.unanswerable
   );
 
@@ -627,6 +631,14 @@ export const getTranslationQueue = withErrorHandler(async (req: Request) => {
     // short read entirely unserved is one whose limit was filled elsewhere,
     // and `merged.length > items.length` below says there is a next page; this
     // source is asked again from its start, as the missing entry says.
+  }
+  // A collection whose probe failed was not read this page, so it keeps its
+  // cursor entry as a failed read does: a later page resumes it there, or
+  // leaves it finished where it was read to its end, rather than starting it
+  // over. It does not by itself keep the walk going.
+  for (const slug of probeFailed) {
+    const held = cursor?.collections[slug];
+    if (held !== undefined) nextCollections[slug] = held;
   }
   const singlesDone = [
     ...new Set([
