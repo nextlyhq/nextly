@@ -729,7 +729,9 @@ export abstract class DrizzleAdapter {
    * made in, or one around it, has rolled back to its savepoint since, or
    * the transaction's context has rolled back to a savepoint it set before,
    * so a rollback of a part it was not in, or to a savepoint set after it,
-   * leaves it standing. `runsOn` answers whether an executor a
+   * leaves it standing; where it cannot tell (a part that has closed, a
+   * rollback to a savepoint it has no record of), it answers undone.
+   * `runsOn` answers whether an executor a
    * caller was handed runs on this transaction's connection. Neither the
    * frame nor the transaction's executors are handed out.
    *
@@ -752,7 +754,12 @@ export abstract class DrizzleAdapter {
     // it would be judged: a write made here is undone when this part, or one
     // it runs inside, rolls back to its savepoint.
     const here = this.scope.getStore();
-    const writesBefore = here?.writesAfterClosing ?? 0;
+    // A part that has closed no longer holds what its context writes: that
+    // lands in whichever part is open on the connection, which may be an
+    // unrelated one. Where it lands cannot be told, so such a write reads as
+    // undone from the start rather than as kept.
+    const unknownPart =
+      here === undefined || !here.active || here.writesAfterClosing > 0;
     // And a write made here is undone when the transaction's context rolls
     // back to a savepoint it set before now: one set later holds none of it.
     const root = this.openTransactionInFlow();
@@ -768,9 +775,7 @@ export abstract class DrizzleAdapter {
       transaction: mark,
       undone: () => transaction.rollbacks !== rollbacksBefore,
       madeHereUndone: () =>
-        here !== undefined &&
-        writesBefore === 0 &&
-        (undone(here, writesBefore) || undoneToSavepoint()),
+        unknownPart || undone(here, 0) || undoneToSavepoint(),
       runsOn: executor =>
         typeof executor === "object" &&
         executor !== null &&
@@ -1008,11 +1013,18 @@ export abstract class DrizzleAdapter {
       // Opened only once the savepoint exists, so a failed SAVEPOINT leaves
       // no frame behind for a later call to join.
       const part = openFrame({ parent: frame, join: frame.join, options });
+      // The context's savepoints set before the part: those set inside it end
+      // with the part's own savepoint, whichever way it ends.
+      const savepointsBefore =
+        steps.flat === true
+          ? undefined
+          : this.contextSavepointsOf(root).marks.length;
       try {
         const result = await this.scope.run(part, () => work(steps.context));
         await settleNested(part);
         const released = steps.commit();
         if (isPending(released)) await released;
+        this.endPartSavepoints(root, savepointsBefore);
         return result;
       } catch (error) {
         // Joined work this part started and did not wait for is part of it:
@@ -1026,6 +1038,7 @@ export abstract class DrizzleAdapter {
           root.doomed = { error };
         }
         await this.rollBackQuietly(steps);
+        this.endPartSavepoints(root, savepointsBefore);
         // Counted once the rollback has run, so a read made at any point
         // before it, during it included, reads as undone afterwards.
         root.rollbacks += 1;
@@ -1045,6 +1058,25 @@ export abstract class DrizzleAdapter {
     TransactionFrame,
     ContextSavepoints
   >();
+
+  /**
+   * Forget the context's savepoints set inside a part that has ended, as its
+   * RELEASE or ROLLBACK TO ended them: a later ROLLBACK TO a name they shared
+   * with one set before the part goes, as SQL does, to that earlier one.
+   *
+   * @param root - The part's outermost transaction
+   * @param before - How many were set when the part began; undefined for a
+   *   flat join, which ends none
+   */
+  private endPartSavepoints(
+    root: TransactionFrame,
+    before: number | undefined
+  ): void {
+    const marks = this.contextSavepoints.get(root)?.marks;
+    if (before !== undefined && marks !== undefined && marks.length > before) {
+      marks.length = before;
+    }
+  }
 
   /** {@link contextSavepoints} for `root`, recorded from now if it has none. */
   private contextSavepointsOf(root: TransactionFrame): ContextSavepoints {
@@ -1103,10 +1135,18 @@ export abstract class DrizzleAdapter {
       rollbackToSavepoint: async name => {
         await run(`ROLLBACK TO SAVEPOINT ${this.escapeIdentifier(name)}`);
         const root = this.openTransactionInFlow();
-        const record = root && this.contextSavepoints.get(root);
-        const marks = record?.marks;
-        const at = marks?.findLastIndex(mark => mark.name === name) ?? -1;
-        if (root === undefined || record === undefined || at === -1) return;
+        if (root === undefined) return;
+        const record = this.contextSavepointsOf(root);
+        const at = record.marks.findLastIndex(mark => mark.name === name);
+        if (at === -1) {
+          // A savepoint this transaction has no record of: what it undid
+          // cannot be told, so every write since the transaction began reads
+          // as undone. Its held effects are kept, as which of them it undid
+          // is unknown too.
+          record.rolledBackTo.push(0);
+          root.rollbacks += 1;
+          return;
+        }
         // The savepoint stays set; those set after it are gone with what
         // the rollback undid.
         record.marks.length = at + 1;

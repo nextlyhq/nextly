@@ -118,9 +118,12 @@ describe.each(getConfiguredTestDialects())(
       async onMigrate(_ctx, run) {
         if (hookFails) throw new Error("the plugin's deploy work failed");
         if (hookWrites) {
-          await _ctx.services.collections.createEntry("omg-a", {
-            title: "made by the hook",
-          });
+          // Deploy work acts for the site, so it bypasses access rules.
+          await _ctx.services.collections.createEntry(
+            "omg-a",
+            { title: "made by the hook" },
+            { as: "system" }
+          );
         }
         const adapter = await open();
         try {

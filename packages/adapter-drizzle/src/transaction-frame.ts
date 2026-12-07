@@ -170,6 +170,13 @@ export interface TransactionSteps<C = TransactionContext> {
    * outermost transaction can answer. Absent, none does.
    */
   dooms?(error: unknown): boolean;
+  /**
+   * For a joined part: true when it sets no savepoint of its own (a flat
+   * join), so its end leaves standing every savepoint the transaction's
+   * context set inside it. Absent, the part's RELEASE or ROLLBACK TO ends
+   * them with its own savepoint.
+   */
+  flat?: boolean;
 }
 
 /**

@@ -7,6 +7,7 @@
  */
 import { afterEach, describe, expect, it } from "vitest";
 
+import { container } from "../../../di/container";
 import {
   currentSystemRun,
   failureCode,
@@ -151,6 +152,44 @@ describe("a system write outside any run", () => {
       )
     ).rejects.toThrow("activity_log unavailable");
     expect(await once("collection:posts:created", "created")).toBeDefined();
+  });
+});
+
+describe("a system write inside a transaction whose row the adapter cannot vouch for", () => {
+  afterEach(() => {
+    container.clear();
+  });
+
+  it("leaves the place free once the transaction commits, so the next write records it", async () => {
+    const commits: (() => unknown)[] = [];
+    let inTransaction = true;
+    const mark = {};
+    // An adapter that holds effects until commit and answers that a write
+    // made in its transaction may have been undone.
+    container.register("adapter", () => ({
+      afterCommit: async (effect: () => unknown) => {
+        commits.push(effect);
+      },
+      transactionInFlow: () =>
+        inTransaction
+          ? { transaction: mark, madeHereUndone: () => true }
+          : undefined,
+    }));
+    const written: unknown[] = [];
+    const write = () =>
+      recordSystemWriteOnce(
+        "collection:posts:created",
+        { verb: "created", collection: "posts" },
+        async row => {
+          written.push(row);
+        }
+      );
+    await write();
+    // The commit.
+    inTransaction = false;
+    for (const effect of commits.splice(0)) effect();
+    await write();
+    expect(written).toHaveLength(2);
   });
 });
 

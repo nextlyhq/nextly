@@ -992,6 +992,11 @@ function systemWriteRow(
  * for the next write, as does a savepoint rolled back over the row inside an
  * attempt that goes on. Outside a transaction the row stands once written, and
  * the place is taken then; an `insert` that throws takes nothing.
+ *
+ * Writes from one place that run at once in one attempt (a `Promise.all` of
+ * two) each find the place free and each write a row: the check comes before
+ * the insert and the hold after it. That errs toward a row too many, never
+ * toward a place taken with no row.
  */
 export async function recordSystemWriteOnce(
   callSite: string,
@@ -1016,10 +1021,18 @@ export async function recordSystemWriteOnce(
   // Held by a row this attempt wrote that still stands.
   if (earlier !== undefined && !earlier()) return;
   await insert(systemWriteRow(callSite, write));
-  held.set(callSite, attempt.writtenHereUndone);
+  // Asked again now the row is written, so a savepoint set while the insert
+  // waited counts as holding it. Where the attempt can no longer be told, the
+  // row reads as undone: the place is then recorded again rather than held.
+  const written = transactionAttemptInFlow();
+  const rowUndone =
+    written?.mark === attempt.mark ? written.writtenHereUndone : () => true;
+  held.set(callSite, rowUndone);
   tentativeSystemWrites.set(attempt.mark, held);
   await attempt.afterCommit(() => {
-    recordedSystemWrites.add(callSite);
+    // Taken only for a row that still stands: one the adapter cannot vouch
+    // for leaves the place free, so a later write records it again.
+    if (!rowUndone()) recordedSystemWrites.add(callSite);
   });
 }
 
@@ -1032,7 +1045,7 @@ export async function recordSystemWriteOnce(
 function transactionAttemptInFlow():
   | {
       mark: object;
-      /** Whether a write made now has since been undone by a savepoint's rollback. */
+      /** Whether a write made before this was asked has since been undone; true where that cannot be told. */
       writtenHereUndone: () => boolean;
       afterCommit(effect: () => unknown): Promise<void>;
     }

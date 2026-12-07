@@ -55,6 +55,7 @@ import {
   openSystemRun,
   recordStoppedRuns as sweep,
   recordSystemRun,
+  recordSystemWriteOnce,
   runInSystemRun,
   systemRunTargetFor,
   type SystemRunTarget,
@@ -245,12 +246,21 @@ describe.each(getConfiguredTestDialects())("system runs (%s)", dialect => {
       version: "1.0.0",
       nextly: ">=0.0.0",
       async init(ctx) {
+        // Start-up work acts for the site, so it bypasses access rules.
         for (const title of ["one", "two"]) {
-          await ctx.services.collections.createEntry("posts", { title });
+          await ctx.services.collections.createEntry(
+            "posts",
+            { title },
+            { as: "system" }
+          );
         }
       },
       async onReady(ctx) {
-        await ctx.services.collections.createEntry("posts", { title: "three" });
+        await ctx.services.collections.createEntry(
+          "posts",
+          { title: "three" },
+          { as: "system" }
+        );
       },
     });
     const quiet = definePlugin({
@@ -890,6 +900,29 @@ describe.each(getConfiguredTestDialects())("system runs (%s)", dialect => {
         .sort()
     ).toEqual(["again", "kept"]);
     expect(runRows(await rows(t))).toHaveLength(1);
+  }, 120_000);
+
+  it("records a place again when the context rolls back to a savepoint set while its row was being written", async () => {
+    const t = await boot(dialect);
+    const service = t.getService("activityLogService") as ActivityLogService;
+    const place = "collection:posts:created";
+    const write = { verb: "created", collection: "posts" } as const;
+    await t.adapter.transaction(async tx => {
+      const savepoints = contextSavepoints(tx);
+      await recordSystemWriteOnce(place, write, async row => {
+        // Set after the place was checked and before its row is written, as
+        // a concurrent branch of the same work could.
+        await savepoints.savepoint("racing");
+        await service.logActivityOrThrow(row);
+      });
+      // Takes the row the savepoint holds.
+      await savepoints.rollbackToSavepoint("racing");
+      await savepoints.releaseSavepoint("racing");
+      await recordSystemWriteOnce(place, write, row =>
+        service.logActivityOrThrow(row)
+      );
+    });
+    expect(runRows(await rows(t)).map(row => row.entryId)).toEqual([place]);
   }, 120_000);
 
   it("records a place once when one transaction writes from it twice", async () => {
