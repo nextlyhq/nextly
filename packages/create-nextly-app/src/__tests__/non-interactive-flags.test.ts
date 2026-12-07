@@ -80,13 +80,16 @@ describe("create-nextly-app without a terminal", () => {
     expect(said).toContain("no terminal");
     for (const flag of [
       "a project folder",
-      "--template",
-      "--approach",
-      "--database <",
+      "--start <website|blank|plugin>",
+      "--db <sqlite|postgres|mysql>",
       "--database-url",
-      "--no-skills",
+      "--agents <claude-code,cursor,codex|none>",
     ]) {
       expect(said).toContain(flag);
+    }
+    // The schema approach is no longer asked, and the old names not taught.
+    for (const retired of ["--approach", "--template", "--no-skills"]) {
+      expect(said).not.toContain(retired);
     }
   });
 
@@ -103,8 +106,55 @@ describe("create-nextly-app without a terminal", () => {
     expect(await readdir(work)).toEqual([]);
     const said = allOutput();
     expect(said).toContain("--database-url");
-    expect(said).not.toContain("--template <");
-    expect(said).not.toContain("--database <");
+    expect(said).not.toContain("--start <");
+    expect(said).not.toContain("--db <");
+  });
+
+  it("names only what is missing, given in the new spellings", async () => {
+    const work = path.join(dir, "work");
+    await mkdir(work);
+
+    const code = await runCli(
+      ["my-app", "--start", "blank", "--db", "mysql", "--agents", "none"],
+      { cwd: work }
+    );
+
+    expect(code).toBe(1);
+    expect(await readdir(work)).toEqual([]);
+    const said = allOutput();
+    expect(said).toContain("--database-url");
+    expect(said).not.toContain("--agents <");
+  });
+
+  it("names --approach for the blog template, whose question it still answers", async () => {
+    const work = path.join(dir, "work");
+    await mkdir(work);
+
+    const code = await runCli(
+      ["my-app", "-t", "blog", "--db", "sqlite", "--agents", "none"],
+      { cwd: work }
+    );
+
+    expect(code).toBe(1);
+    expect(allOutput()).toContain("--approach <code-first|visual>");
+  });
+
+  it("a preset answers everything it holds, and its defaults the rest", async () => {
+    const work = path.join(dir, "work");
+    await mkdir(work);
+    await writeFile(
+      path.join(work, "team.json"),
+      JSON.stringify({ version: 1, answers: { start: "blank" } })
+    );
+
+    const code = await runCli(
+      ["my-app", "--preset", "./team.json", "--dry-run"],
+      { cwd: work }
+    );
+
+    expect(allOutput()).not.toContain("these answers were not given");
+    expect(code).toBe(0);
+    expect(await readdir(work)).toEqual(["team.json"]);
   });
 
   it("a folder that already holds files is refused, even with --yes", async () => {

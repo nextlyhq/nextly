@@ -1,0 +1,100 @@
+/**
+ * `--yes` takes the default for every answer not given, which for a new
+ * folder is the Website start. Until the Website start can be built, a real
+ * `--yes` run still makes a Blank project, and says so in one line.
+ */
+import { mkdir, readFile } from "node:fs/promises";
+import path from "node:path";
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { PINNED, documentOf, run } from "./flags-harness";
+import {
+  HERMETIC,
+  installFakeManagers,
+  makeWorkdir,
+  removeWorkdir,
+} from "./scaffold-harness";
+
+vi.mock("@clack/prompts", async () =>
+  (await import("./clack-recorder")).clack()
+);
+vi.mock("@nextlyhq/telemetry", async () =>
+  (await import("./clack-recorder")).telemetry()
+);
+
+let dir: string;
+let work: string;
+
+beforeEach(async () => {
+  dir = await makeWorkdir("nextly-yes-");
+  work = path.join(dir, "work");
+  await mkdir(work);
+  vi.stubEnv("DATABASE_URL", "");
+});
+afterEach(async () => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  await removeWorkdir(dir);
+});
+
+describe("--yes alone", () => {
+  it("makes the Website plan", async () => {
+    const result = await run(["my-app", "--yes", "--dry-run", "--json"], {
+      cwd: work,
+    });
+    expect(result.code, result.stderr).toBe(0);
+    expect(documentOf(result).result?.plan).toMatchObject({
+      start: "website",
+      host: "unsure",
+      db: "sqlite",
+      features: ["page-builder", "seo", "forms"],
+      languages: ["en"],
+      images: "local",
+    });
+  });
+
+  it("with no folder named takes the default folder", async () => {
+    const result = await run(["--yes", "--dry-run", "--json"], { cwd: work });
+    expect(result.code, result.stderr).toBe(0);
+    expect(documentOf(result).result?.path).toBe(
+      path.join(work, "my-nextly-app")
+    );
+  });
+
+  it("on a real run still makes a Blank project, saying Website comes later", async () => {
+    await installFakeManagers(dir);
+    const result = await run(
+      ["my-app", "--yes", ...PINNED, "--skip-install", ...HERMETIC],
+      { cwd: work }
+    );
+    expect(result.code, `${result.stderr}\n${result.shown}`).toBe(0);
+    const said = `${result.shown}\n${result.stderr}`;
+    expect(said).toContain("Website");
+    expect(said).toContain("later release");
+    expect(said.split("later release").length - 1).toBe(1);
+    // A project was made, from the only start this release can build.
+    const manifest = JSON.parse(
+      await readFile(path.join(work, "my-app", "package.json"), "utf8")
+    ) as { name: string };
+    expect(manifest.name).toBe("my-app");
+  });
+
+  it("with --start blank says nothing about the Website start", async () => {
+    await installFakeManagers(dir);
+    const result = await run(
+      [
+        "my-app",
+        "--yes",
+        "--start",
+        "blank",
+        ...PINNED,
+        "--skip-install",
+        ...HERMETIC,
+      ],
+      { cwd: work }
+    );
+    expect(result.code).toBe(0);
+    expect(`${result.shown}\n${result.stderr}`).not.toContain("later release");
+  });
+});

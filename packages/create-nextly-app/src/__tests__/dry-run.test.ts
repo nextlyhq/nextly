@@ -1,0 +1,182 @@
+/**
+ * `--dry-run` tests the connection, says the plan and its warnings, and
+ * writes, installs and sends nothing: the folder is as it was, no package
+ * manager runs, usage data is never started, and nothing leaves the machine.
+ * Telemetry is the real module here, watched rather than replaced, so a run
+ * that started it would be seen.
+ */
+import http from "node:http";
+import https from "node:https";
+import { mkdir, readdir } from "node:fs/promises";
+import path from "node:path";
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { documentOf, run } from "./flags-harness";
+import {
+  type FakeRun,
+  installFakeManagers,
+  makeWorkdir,
+  removeWorkdir,
+} from "./scaffold-harness";
+
+vi.mock("@clack/prompts", async () =>
+  (await import("./clack-recorder")).clack()
+);
+vi.mock("@nextlyhq/telemetry", async importOriginal => {
+  const real = await importOriginal<typeof import("@nextlyhq/telemetry")>();
+  return {
+    ...real,
+    init: vi.fn(real.init),
+    capture: vi.fn(real.capture),
+    shutdown: vi.fn(real.shutdown),
+  };
+});
+const connection = vi.hoisted(() => ({
+  result: { ok: true } as Record<string, unknown>,
+  calls: 0,
+}));
+vi.mock("../connection-test", async importOriginal => ({
+  ...(await importOriginal<typeof import("../connection-test")>()),
+  testConnection: async () => {
+    connection.calls += 1;
+    return connection.result;
+  },
+}));
+
+const telemetry = await import("@nextlyhq/telemetry");
+
+let dir: string;
+let work: string;
+let fakes: FakeRun;
+
+/** Every folder and file under `root`, relative to it. */
+async function listing(root: string): Promise<string[]> {
+  return (await readdir(root, { recursive: true })).map(String).sort();
+}
+
+beforeEach(async () => {
+  dir = await makeWorkdir("nextly-dry-run-");
+  work = path.join(dir, "work");
+  await mkdir(work);
+  fakes = await installFakeManagers(dir);
+  // Sending would otherwise be on: the run must not depend on it being off.
+  for (const name of ["DO_NOT_TRACK", "NEXTLY_TELEMETRY_DISABLED", "CI"]) {
+    vi.stubEnv(name, "");
+  }
+  vi.stubEnv("DATABASE_URL", "");
+  connection.result = { ok: true, server: "PostgreSQL 17.2", database: "app" };
+  connection.calls = 0;
+  vi.mocked(telemetry.init).mockClear();
+});
+afterEach(async () => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  await removeWorkdir(dir);
+});
+
+/** Spies on every way a request leaves the process. */
+function watchNetwork() {
+  return [
+    vi.spyOn(globalThis, "fetch"),
+    vi.spyOn(http, "request"),
+    vi.spyOn(https, "request"),
+  ];
+}
+
+describe("--dry-run --json in an empty folder", () => {
+  it("leaves the folder as it was, runs no package manager and sends nothing", async () => {
+    const network = watchNetwork();
+    const before = await listing(work);
+    const result = await run(["my-app", "--yes", "--dry-run", "--json"], {
+      cwd: work,
+    });
+    expect(result.code, result.stderr).toBe(0);
+    expect(documentOf(result).result?.plan.start).toBe("website");
+    expect(await listing(work)).toEqual(before);
+    expect(await fakes.calls()).toEqual([]);
+    expect(telemetry.init).not.toHaveBeenCalled();
+    for (const spy of network) expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("tests the connection, and writes nothing once it passes", async () => {
+    const result = await run(
+      [
+        "my-app",
+        "--yes",
+        "--db",
+        "postgres",
+        "--database-url",
+        "postgresql://localhost:5432/app",
+        "--dry-run",
+        "--json",
+      ],
+      { cwd: work }
+    );
+    expect(result.code, result.stderr).toBe(0);
+    expect(connection.calls).toBe(1);
+    expect(await readdir(work)).toEqual([]);
+    expect(documentOf(result).result?.next).toEqual([
+      "Run the same command without --dry-run to create it.",
+    ]);
+  });
+
+  it("stops when the connection test fails, nothing written", async () => {
+    connection.result = {
+      ok: false,
+      cause: "unreachable",
+      message: "Can't reach the PostgreSQL server at 127.0.0.1:1.",
+    };
+    const result = await run(
+      [
+        "my-app",
+        "--yes",
+        "--db",
+        "postgres",
+        "--database-url",
+        "postgresql://127.0.0.1:1/app",
+        "--dry-run",
+        "--json",
+      ],
+      { cwd: work }
+    );
+    expect(result.code).toBe(1);
+    expect(documentOf(result).ok).toBe(false);
+    expect(await readdir(work)).toEqual([]);
+    expect(await fakes.calls()).toEqual([]);
+  });
+});
+
+describe("--dry-run as text", () => {
+  it("says the plan and its warnings, and that nothing was written", async () => {
+    const result = await run(
+      [
+        "my-app",
+        "--yes",
+        "--host",
+        "vercel",
+        "--db",
+        "sqlite",
+        "--features",
+        "seo",
+        "--dry-run",
+      ],
+      { cwd: work }
+    );
+    expect(result.code, result.stderr).toBe(0);
+    const said = `${result.shown}\n${result.stdout}\n${result.stderr}`;
+    for (const line of [
+      "start: website",
+      "host: vercel",
+      "db: sqlite",
+      "features: seo",
+      "images: vercel-blob",
+      "SQLite on Vercel loses data",
+      "Nothing was written",
+    ]) {
+      expect(said).toContain(line);
+    }
+    expect(await readdir(work)).toEqual([]);
+    expect(telemetry.init).not.toHaveBeenCalled();
+  });
+});

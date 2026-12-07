@@ -1,10 +1,8 @@
 import path from "path";
 
-import * as p from "@clack/prompts";
 import * as telemetry from "@nextlyhq/telemetry";
 import { classifyError } from "@nextlyhq/telemetry";
 import fs from "fs-extra";
-import pc from "picocolors";
 
 import { connectedLine, testConnection } from "./connection-test";
 import {
@@ -61,6 +59,11 @@ import {
   getDefaultApproach,
   shouldUseBundledTemplate,
 } from "./lib/templates";
+// The prompt layer and colours, shaped for a screen that is not a terminal
+// and for --json, where standard output holds only the JSON document.
+import { pc, ui as p } from "./output/ui";
+import { CODING_TOOLS, type PlanAnswers } from "./plan";
+import { answersOfOptions, planDatabaseOf } from "./plan/from-flags";
 import { existingTablesWarning, formatPlanWarning } from "./plan/warnings";
 import { getApproachPromptOptions } from "./prompts/approach";
 import { DATABASE_CONFIGS, DATABASE_LABELS } from "./prompts/database";
@@ -291,11 +294,10 @@ export async function createNextly(
         target !== undefined &&
         (await isDirectoryNotEmpty(target)),
       targetLabel: installInCwd ? "the current folder" : `"${folderName}"`,
-      projectType: options.projectType,
+      answers: options.planAnswers ?? answersOfOptions(options),
+      blog: options.projectType === "blog",
       approach: options.approach,
-      database: options.database,
       databaseUrl: options.databaseUrl,
-      skills: options.skills,
     });
     if (missing.length > 0) {
       telemetry.capture("scaffold_failed", {
@@ -303,7 +305,7 @@ export async function createNextly(
         error_code: "unknown",
         duration_ms: Date.now() - overallStartedAt,
       });
-      p.cancel(missingAnswersMessage(missing));
+      p.cancel(missingAnswersMessage(missing), "missing-answers");
       process.exit(1);
     }
   }
@@ -438,6 +440,9 @@ export async function createNextly(
 
   // --- Step 2: Template selection ---
 
+  // The setup plan's answers today's questions give, for the plan the run
+  // reports; none for a run that asks nothing.
+  const asked: PlanAnswers = {};
   let projectType: ProjectType;
 
   if (options.projectType) {
@@ -463,6 +468,7 @@ export async function createNextly(
 
     // If user selects the disabled "coming soon" hint, fall back to blank
     projectType = isValidTemplateSelection(template) ? template : "blank";
+    asked.start = projectType === "plugin" ? "plugin" : "blank";
   }
 
   // A plugin builds and tests on tools with a higher Node floor than the
@@ -563,6 +569,7 @@ export async function createNextly(
     }
 
     databaseType = db;
+    asked.db = planDatabaseOf(db);
   }
 
   const database: DatabaseConfig = {
@@ -686,7 +693,8 @@ export async function createNextly(
   let agentSkillsVersion = "";
   if (projectType !== "plugin" && options.skills !== false) {
     let addSkills = true;
-    if (!defaults) {
+    // Asked only when no flag or preset answered it.
+    if (!defaults && options.skills === undefined) {
       const answer = await p.confirm({
         message:
           "Add Nextly skills for coding agents (Claude Code, Codex, Cursor)?",
@@ -697,6 +705,8 @@ export async function createNextly(
         return;
       }
       addSkills = answer;
+      // The skills serve each of the three coding tools.
+      asked.agents = answer ? CODING_TOOLS : [];
     }
     if (addSkills) {
       try {
@@ -712,6 +722,20 @@ export async function createNextly(
         process.exit(1);
       }
     }
+  }
+
+  // --- Every answer is in and checked; nothing is written yet ---
+
+  options.onAnswered?.(asked);
+  if (options.dryRun) {
+    options.onFinished?.({
+      path:
+        isFreshProject && projectName && !installInCwd
+          ? path.join(cwd, projectName)
+          : cwd,
+      next: ["Run the same command without --dry-run to create it."],
+    });
+    return;
   }
 
   // --- Scaffold project from template ---
@@ -1156,6 +1180,10 @@ export async function createNextly(
   }
 
   p.note(lines.join("\n"), "Next steps");
+  options.onFinished?.({
+    path: cwd,
+    next: lines.map(line => line.trim()).filter(line => line.length > 0),
+  });
 
   // A password given in the arguments is already in shell history and was
   // visible in the process list; the scaffold cannot undo that, but it can

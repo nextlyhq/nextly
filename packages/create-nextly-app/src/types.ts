@@ -1,5 +1,5 @@
 import type { GeneratedFiles } from "./generators/generated-files";
-import type { PackageManager } from "./plan";
+import type { PackageManager, PlanAnswers } from "./plan";
 
 /**
  * Project type / template selection.
@@ -105,8 +105,8 @@ export interface CreateNextlyOptions {
   branch?: string;
   /**
    * Whether to add the Nextly skills for coding agents to the project.
-   * False skips them without asking; otherwise the developer is asked, and
-   * defaults mode adds them.
+   * True adds them and false skips them, without asking; left out, the
+   * developer is asked, and defaults mode adds them.
    */
   skills?: boolean;
   /**
@@ -135,6 +135,36 @@ export interface CreateNextlyOptions {
    * pass. Left out, prompts are allowed, as for a direct call.
    */
   interactive?: boolean;
+  /**
+   * The setup plan's answers this run was given, by flags or a preset; the
+   * questions ask the rest, and without a terminal the missing ones are
+   * named. Left out, they are read from `projectType`, `database` and
+   * `skills`, as for a direct call.
+   *
+   * @experimental
+   */
+  planAnswers?: PlanAnswers;
+  /**
+   * Stop once every answer is in and checked, the connection test among the
+   * checks, before anything is written or installed.
+   *
+   * @experimental
+   */
+  dryRun?: boolean;
+  /**
+   * Called once every answer is in and checked, before anything is written,
+   * with the answers the questions gave (none for a run that asked none).
+   *
+   * @experimental
+   */
+  onAnswered?: (asked: PlanAnswers) => void;
+  /**
+   * Called when the project is made, or a dry run has checked everything:
+   * the project's folder, and the next steps one line each.
+   *
+   * @experimental
+   */
+  onFinished?: (finished: { path: string; next: string[] }) => void;
 }
 
 /**
