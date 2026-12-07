@@ -136,6 +136,23 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
           }),
         ],
       }),
+      // A repeater whose text, not the repeater, has a hook run as it is read.
+      defineCollection({
+        slug: "hooked",
+        localized: true,
+        fields: [
+          text({ name: "title", localized: true }),
+          repeater({
+            name: "sections",
+            fields: [
+              text({
+                name: "caption",
+                hooks: { afterRead: [({ value }) => value] },
+              }),
+            ],
+          }),
+        ],
+      }),
       // Its update rule admits no Spanish.
       defineCollection({
         slug: "guarded",
@@ -186,6 +203,7 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
     "notes",
     "pages",
     "drafts",
+    "hooked",
     "guarded",
     "owned",
     "spanish",
@@ -1428,6 +1446,35 @@ describe.each(getConfiguredTestDialects())(
       expect((await recordsOf(META_TITLE))[0]?.sourceFingerprint).toBe(
         valueFingerprint("Hello")
       );
+    });
+
+    // Broken by asking only the top field's own hooks: the text's would go unseen, and the older
+    // text be shown.
+    it("shows no older text where a hook on the text inside may change it as it is read", async () => {
+      await boot(dialect);
+      const page = await entry("hooked", {
+        title: "Hi",
+        sections: [{ caption: "one" }],
+      });
+      const [first] = (await rowsOf(page)).map(row => row.id);
+      await save(page, "es", { sections: [{ id: first, caption: "uno" }] });
+      await save(page, "en", { sections: [{ id: first, caption: "ONE" }] });
+      const change = await sourceChange(page, ANN, inSpanish(captionOf(first)));
+      expect(change).toEqual({
+        available: false,
+        reason: "not-kept",
+        sourceLocale: "en",
+        after: "ONE",
+        valueFingerprint: valueFingerprint("uno"),
+        sourceFingerprint: valueFingerprint("ONE"),
+        origin: "person",
+      });
+      expect(JSON.stringify(change)).not.toContain('"one"');
+
+      // Nor of the whole container the text is in.
+      const whole = await sourceChange(page, ANN, inSpanish("sections"));
+      expect(whole).toMatchObject({ available: false });
+      expect(whole).not.toHaveProperty("before");
     });
 
     it("answers not found for a row the document does not hold, and refuses one inside a field not translated", async () => {

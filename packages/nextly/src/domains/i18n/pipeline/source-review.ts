@@ -14,7 +14,10 @@ import { getService } from "../../../di";
 import { NextlyError } from "../../../errors";
 import { getActiveHookRegistry } from "../../../hooks/hook-registry";
 import { storedHookExecutor } from "../../../hooks/stored-hook-executor";
-import { getFieldFunctions } from "../../../shared/lib/field-level-registry";
+import {
+  getFieldFunctions,
+  type FieldFunctions,
+} from "../../../shared/lib/field-level-registry";
 import type { Logger } from "../../../shared/types";
 import { transactionTableProbe } from "../../dashboard/table-presence";
 import { getSingleHookCollection } from "../../singles/services/single-query-service";
@@ -197,9 +200,20 @@ export function registeredEntity(document: TranslatedDocument) {
 }
 
 /**
+ * Whether a field's functions, or those of any field inside it, carry a hook run as it is read. A
+ * text inside a group or a repeater is read through its own hooks as well as its container's, and
+ * its row is not part of where they are kept, so any one inside the field counts.
+ */
+function hasReadHook(entry: FieldFunctions | undefined): boolean {
+  if (entry === undefined) return false;
+  if ((entry.hooks?.afterRead?.length ?? 0) > 0) return true;
+  return Object.values(entry.fields ?? {}).some(hasReadHook);
+}
+
+/**
  * Whether a hook may change `field` as it is read: one of the entity's, in code or kept with it, a
- * global one, or the field's own. Asked of what is registered, since what a hook makes of today's
- * value says nothing of what it would make of another.
+ * global one, or one of the field's own or of a field inside it. Asked of what is registered, since
+ * what a hook makes of today's value says nothing of what it would make of another.
  */
 function readThroughHook(
   document: TranslatedDocument,
@@ -217,8 +231,7 @@ function readThroughHook(
   ) {
     return true;
   }
-  const own = getFieldFunctions(document.kind, document.slug)?.[field];
-  return (own?.hooks?.afterRead?.length ?? 0) > 0;
+  return hasReadHook(getFieldFunctions(document.kind, document.slug)?.[field]);
 }
 
 /** The entity's translation table, or null where it has none or it is not there yet. */
