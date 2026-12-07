@@ -156,7 +156,11 @@ export function QueueList({
   onLoadMore,
   onSelect,
 }: QueueListProps): JSX.Element {
-  if (isError) {
+  // A first read that failed has nothing to show, so the error stands alone.
+  // Once a page has arrived, a failed read keeps it on screen and the error
+  // is said under its rows: the query still holds those pages, and Load more,
+  // offered while the last page names a next one, asks again.
+  if (isError && pages.length === 0) {
     return (
       <p
         role="alert"
@@ -185,6 +189,12 @@ export function QueueList({
       {isFetchingNextPage ? "Loading…" : "Load more"}
     </Button>
   );
+  const failed = isError ? (
+    <p role="alert" className="px-1 text-sm text-muted-foreground">
+      Couldn&rsquo;t load the queue. {errorMessage}
+      {hasNextPage ? " Select Load more to try again." : null}
+    </p>
+  ) : null;
 
   if (items.length === 0) {
     // Said, rather than shown as an empty list. And "nothing" is a claim about
@@ -208,6 +218,7 @@ export function QueueList({
               ? "Nothing is left to translate here."
               : "Nothing was found in the sources that could be checked."}
         </p>
+        {failed}
         {hasNextPage ? loadMore : null}
       </div>
     );
@@ -278,9 +289,11 @@ export function QueueList({
           );
         })}
       </ol>
+      {failed}
       {hasNextPage
         ? loadMore
-        : documents.length > 0 && (
+        : !isError &&
+          documents.length > 0 && (
             <p className="px-1 text-xs text-muted-foreground">
               {meta?.total !== undefined && meta.total > items.length
                 ? `End of the loaded items — ${items.length} shown of about ${meta.total} documents with work.`

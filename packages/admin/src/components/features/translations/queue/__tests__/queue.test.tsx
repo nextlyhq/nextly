@@ -437,6 +437,45 @@ describe("the queue's list", () => {
     await userEvent.click(screen.getByRole("button", { name: "Load more" }));
     expect(onLoadMore).toHaveBeenCalledOnce();
   });
+
+  it("keeps the loaded rows where a later page failed, and offers Load more again", async () => {
+    const onLoadMore = vi.fn();
+    const { QueueList } = await import("../QueueList");
+    const failedRead = (pages: Parameters<typeof QueueList>[0]["pages"]) => (
+      <QueueList
+        pages={pages}
+        selected={undefined}
+        removedKeys={new Set()}
+        isLoading={false}
+        isError
+        errorMessage="The server didn't answer."
+        isFetchingNextPage={false}
+        hasNextPage={pages.length > 0}
+        onLoadMore={onLoadMore}
+        onSelect={() => {}}
+      />
+    );
+    const { unmount } = renderWithProviders(
+      failedRead([{ documents: [row], meta: { total: 3, nextCursor: "abc" } }])
+    );
+    expect(
+      screen.getByRole("button", { name: "Title of About, Missing, in Pages" })
+    ).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toMatch(
+      /Couldn.t load the queue\. The server didn't answer\./
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Load more" }));
+    expect(onLoadMore).toHaveBeenCalledOnce();
+    unmount();
+
+    // A first read that failed has no rows, and the error stands alone.
+    renderWithProviders(failedRead([]));
+    expect(screen.getByRole("alert").textContent).toMatch(
+      /Couldn.t load the queue\. The server didn't answer\./
+    );
+    expect(screen.queryByRole("list", { name: "Translation work" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+  });
 });
 
 describe("the queue's item", () => {
