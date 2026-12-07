@@ -12,6 +12,7 @@ import {
 import { useAdminDateFormatter } from "@admin/hooks/useAdminDateFormatter";
 import { useMediaQuery } from "@admin/hooks/useMediaQuery";
 import { useSearchParams } from "@admin/hooks/useSearchParams";
+import { resolveLocalTimezone } from "@admin/lib/dates/format";
 import type { SearchParams } from "@admin/lib/search-params";
 
 import type { ControlNames } from "./activity-filter-options";
@@ -97,6 +98,22 @@ function paramsOf(params: SearchParams): URLSearchParams {
   return out;
 }
 
+/** An entry's title, as a loaded row about it names it. */
+function entryTitleIn(
+  rows: readonly RowView[],
+  slug: string,
+  id: string
+): string | undefined {
+  for (const { item } of rows) {
+    const target = item.target;
+    if (target?.kind !== "entry" || !target.exists) continue;
+    if (target.slug === slug && target.id === id && target.label) {
+      return target.label;
+    }
+  }
+  return undefined;
+}
+
 /** The names the chips and selects need, from the read's choices and loaded rows. */
 function namesOf(
   choices: ActivityLogFilterChoices | undefined,
@@ -141,14 +158,7 @@ function namesOf(
           return undefined;
       }
     },
-    entry: (slug, id) =>
-      rows.find(
-        row =>
-          row.item.target?.kind === "entry" &&
-          row.item.target.slug === slug &&
-          row.item.target.id === id &&
-          row.item.target.label
-      )?.item.target?.label ?? undefined,
+    entry: (slug, id) => entryTitleIn(rows, slug, id),
     person: id => labelIn(choices?.who.people, id),
     plugin: (parameter, value) => {
       const plugin = choices?.plugins?.find(p => p.parameter === parameter);
@@ -198,10 +208,14 @@ function sessionOf(filters: Filters, session: string): Filters {
 }
 
 /** The list, the read's choices and the rows as the page draws them. */
-function useActivityLogData(filters: Filters, clock: SiteClock, today: string) {
-  const list = useActivityLog(filters, clock.timeZone);
-  const choicesRead = useActivityLogFilters();
-  const choices = choicesRead.data;
+function useActivityLogData(
+  filters: Filters,
+  zone: SiteZone,
+  today: string,
+  choices: ActivityLogFilterChoices | undefined
+) {
+  const { clock } = zone;
+  const list = useActivityLog(filters, zone.known ? clock.timeZone : null);
   const collection = useCollectionLabel();
   const rowContext: RowContext = useMemo(
     () => ({
@@ -223,7 +237,7 @@ function useActivityLogData(filters: Filters, clock: SiteClock, today: string) {
     () => namesOf(choices, rows, collection, today),
     [choices, rows, collection, today]
   );
-  return { list, choicesRead, choices, collection, rowContext, rows, names };
+  return { list, collection, rowContext, rows, names };
 }
 
 /** Where the list stands: its state, how many rows show, and what to note above it. */
@@ -232,13 +246,15 @@ function pageSummaryOf(
   rows: number,
   dropping: boolean,
   choices: ActivityLogFilterChoices | undefined,
-  shownIn: { filtered: boolean; zone: string }
+  shownIn: { filtered: boolean; zone: string; site: SiteZone }
 ) {
   // Only a first page that failed with nothing loaded is the list failing;
-  // a refused filter being dropped is the list being read again.
-  const failedFirst = list.loadFailed && !dropping;
+  // a refused filter being dropped is the list being read again. Rows wait
+  // for the site's zone, and can't be grouped by day if it can't be read.
+  const failedFirst = (list.loadFailed && !dropping) || shownIn.site.failed;
+  const waiting = !shownIn.site.known && !shownIn.site.failed;
   const state = bodyStateOf({
-    isLoading: list.isLoading || dropping,
+    isLoading: list.isLoading || dropping || waiting,
     failedFirst,
     rows,
     hasNext: list.hasNext,
@@ -259,11 +275,31 @@ function pageSummaryOf(
   };
 }
 
-/** The site's clock, from General Settings: its zone and its 12- or 24-hour time. */
-function useSiteClock(): SiteClock {
-  const { timezone, timeFormat } = useAdminDateFormatter();
-  const timeZone = timezone ?? "UTC";
-  return useMemo(
+/**
+ * The zone days are grouped in, and whether it is known yet. `known` once
+ * the read's choices arrive: the site's zone, or the reader's own where the
+ * site sets none. Until then `clock` holds the reader's zone, for the filters
+ * alone: no row is grouped and no date is read in it. `failed` when the
+ * choices couldn't be read, so the zone can't be either.
+ */
+interface SiteZone {
+  clock: SiteClock;
+  known: boolean;
+  failed: boolean;
+}
+
+/**
+ * The site's clock: its zone from the read's choices, which every reader of
+ * the log is sent, and its 12- or 24-hour time where General Settings say.
+ */
+function useSiteClock(
+  choices: ActivityLogFilterChoices | undefined,
+  failed: boolean
+): SiteZone {
+  const { timeFormat } = useAdminDateFormatter();
+  const own = resolveLocalTimezone() ?? "UTC";
+  const timeZone = choices ? (choices.timezone ?? own) : own;
+  const clock = useMemo(
     () => ({
       timeZone,
       ...(timeFormat === "12h" ? { hour12: true } : {}),
@@ -271,6 +307,7 @@ function useSiteClock(): SiteClock {
     }),
     [timeZone, timeFormat]
   );
+  return { clock, known: choices !== undefined, failed: !choices && failed };
 }
 
 /**
@@ -289,14 +326,21 @@ export function ActivityLogScreen({
   const filters = useMemo(() => parseActivityLogAddress(address), [address]);
   const filterKey = serializeActivityLogFilters(filters);
 
-  const clock = useSiteClock();
+  const choicesRead = useActivityLogFilters();
+  const choices = choicesRead.data;
+  const site = useSiteClock(choices, choicesRead.isError);
+  const { clock } = site;
   const [now] = useState(() => new Date());
   const today = dayKeyOf(now, clock.timeZone);
   const zone = zoneLabel(clock.timeZone, now);
   const wide = useMediaQuery(WIDE_QUERY);
 
-  const { list, choicesRead, choices, collection, rowContext, rows, names } =
-    useActivityLogData(filters, clock, today);
+  const { list, collection, rowContext, rows, names } = useActivityLogData(
+    filters,
+    site,
+    today,
+    choices
+  );
   const hrefOf = useTargetHref();
   const filtered = isFiltered(filters);
   const setFilters = (next: Filters) => writeFilters(next, address);
@@ -326,12 +370,13 @@ export function ActivityLogScreen({
   const summary = pageSummaryOf(list, rows.length, refused.dropping, choices, {
     filtered,
     zone,
+    site,
   });
   const { failedFirst, state, settled } = summary;
   const view: ActivityLogView = {
     filters,
     readParams: () => readParamsOf(filters, clock.timeZone, new Date()),
-    loading: list.isLoading,
+    loading: state === "loading",
     failed: failedFirst,
     empty: state === "empty" && !filtered,
     filtered,
@@ -391,7 +436,7 @@ export function ActivityLogScreen({
             state={state}
             filtered={filtered}
             footer={footer}
-            onRetry={list.refetch}
+            onRetry={retry}
             onClear={clear}
             list={
               <ActivityLogList

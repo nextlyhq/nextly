@@ -25,6 +25,7 @@ import type {
 import type { RowView } from "./activity-row-model";
 import {
   roleWords,
+  targetSlugOf,
   type SentenceTarget,
   type TargetRef,
 } from "./activity-sentences";
@@ -166,7 +167,8 @@ function targetLines(row: RowView, context: DetailContext): DetailLine[] {
   const named =
     row.sentence.kind === "phrase" ? row.sentence.target : undefined;
   if (!target || !named) return [];
-  const collection = target.slug ? context.collection(target.slug) : undefined;
+  const slug = targetSlugOf(target);
+  const collection = slug ? context.collection(slug) : undefined;
   const note = targetNote(row.item, named, collection);
   return [
     {

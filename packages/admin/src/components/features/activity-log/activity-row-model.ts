@@ -35,17 +35,12 @@ import {
   sentenceOf,
   sentenceText,
   type Sentence,
+  targetSlugOf,
   type SentenceNames,
 } from "./activity-sentences";
 
-/** What a failed sign-in by nobody identified reads as, in the read's words. */
-const ANONYMOUS_WORDS = "Someone (not signed in)";
-/** What a row that recorded no actor reads as, in the read's words. */
-const UNRECORDED_WORDS = "Unknown (not recorded)";
-
-/** Where an approval was given, as the read's words end with it. */
-const APPROVAL_SUFFIX =
-  /, (?:approved|refused) (?:on phone|in the browser|in the admin)$/;
+/** What the read's words say for a person who is gone, as the agents' phrase builder says it. */
+const DELETED_USER = "Deleted user";
 
 /** The avatar a row leads with. */
 export type AvatarKind =
@@ -69,43 +64,8 @@ export interface ActorView {
   avatar: AvatarKind;
 }
 
-/**
- * The person a row is by or for, by name and, where the read says it, id.
- *
- * Read from `actor.person` where the read sends it. Until it does, the name
- * is taken from the read's own words for the row, which name the person
- * after "for" ("Docs Agent, for Sara Malik, approved on phone"), and there
- * is no id, so nothing that needs one ("Their activity") is offered.
- */
-export function personOf(item: ActivityLogItem): ActivityLogPerson | undefined {
-  if (item.actor.person) return item.actor.person;
-  const { kind, words } = item.actor;
-  if (kind === "person") {
-    return words === ANONYMOUS_WORDS || words === UNRECORDED_WORDS
-      ? undefined
-      : { id: null, name: words };
-  }
-  if (kind === "agent") {
-    const lead = `${item.actor.agent?.name ?? "Agent"}, for `;
-    if (!words.startsWith(lead)) return undefined;
-    return {
-      id: null,
-      name: words.slice(lead.length).replace(APPROVAL_SUFFIX, ""),
-    };
-  }
-  if (kind === "automation") {
-    const at = words.lastIndexOf(", for ");
-    return at < 0 ? undefined : { id: null, name: words.slice(at + 6) };
-  }
-  return undefined;
-}
-
-/** Who acted in `item`, split into its lead and the clauses under it. */
 /** Who leads a row of one kind of actor, and what stood behind them. */
-type ActorViewer = (
-  item: ActivityLogItem,
-  person: ActivityLogPerson | undefined
-) => ActorView;
+type ActorViewer = (item: ActivityLogItem) => ActorView;
 
 /** An actor named by the read's words alone, with nothing behind them. */
 function wordsAlone(avatar: AvatarKind): ActorViewer {
@@ -117,30 +77,43 @@ function forClause(person: ActivityLogPerson | undefined): string[] {
   return person ? [`for ${person.name}`] : [];
 }
 
-/** A person's row, or a failed sign-in's, or a row that recorded no actor. */
-const personView: ActorViewer = (item, person) => {
-  const { words } = item.actor;
-  if (words === ANONYMOUS_WORDS) return wordsAlone("anonymous")(item, person);
-  if (words === UNRECORDED_WORDS) return wordsAlone("unrecorded")(item, person);
-  const name = person?.name ?? words;
-  return {
-    lead: name,
-    clauses: [],
-    avatar: "person",
-  };
-};
+/** A person's row: by the name the read gives them, else its words. */
+const personView: ActorViewer = item => ({
+  lead: item.actor.person?.name ?? item.actor.words,
+  clauses: [],
+  avatar: "person",
+});
 
 /** An agent's row: led by the agent, split by the one phrase builder. */
-const agentView: ActorViewer = (item, person) => {
-  const agent = item.actor.agent;
-  const parts = actorPhraseParts(person?.name ?? "Deleted user", {
+const agentView: ActorViewer = item => {
+  const { agent, person, key } = item.actor;
+  const parts = actorPhraseParts(person?.name ?? DELETED_USER, {
     agentName: agent?.name ?? "Agent",
     door: agent?.door ?? null,
     approvedVia: agent?.approvedVia ?? null,
     approvalDecision: agent?.decision ?? null,
-    actorIsKey: item.actor.key !== undefined && person === undefined,
+    actorIsKey: key !== undefined && person === undefined,
   });
   return { lead: parts.lead, clauses: parts.clauses, avatar: "agent" };
+};
+
+/**
+ * An automation's row: led by the automation, and the person it runs as on
+ * the line under it. The read's words end with ", for <that person>", the
+ * name it sends as `person`, or "Deleted user" once they are gone; the lead
+ * is what comes before that ending, so a name holding ", for " is kept whole.
+ */
+const automationView: ActorViewer = item => {
+  const { words, person } = item.actor;
+  const name = person?.name ?? DELETED_USER;
+  const ending = `, for ${name}`;
+  return words.endsWith(ending)
+    ? {
+        lead: words.slice(0, -ending.length),
+        clauses: [`for ${name}`],
+        avatar: "automation",
+      }
+    : { lead: words, clauses: [], avatar: "automation" };
 };
 
 /** A deployment, led by the word and named by its host and short commit. */
@@ -159,16 +132,9 @@ const deploymentView: ActorViewer = item => {
 const ACTOR_VIEWS: Readonly<Record<ActivityLogActorKind, ActorViewer>> = {
   person: personView,
   agent: agentView,
-  automation: (item, person) => {
-    const at = item.actor.words.lastIndexOf(", for ");
-    return {
-      lead: at < 0 ? item.actor.words : item.actor.words.slice(0, at),
-      clauses: forClause(person),
-      avatar: "automation",
-    };
-  },
+  automation: automationView,
   release: item => ({
-    ...wordsAlone("release")(item, undefined),
+    ...wordsAlone("release")(item),
     clauses: forClause(item.actor.person),
   }),
   deployment: deploymentView,
@@ -177,9 +143,15 @@ const ACTOR_VIEWS: Readonly<Record<ActivityLogActorKind, ActorViewer>> = {
   system: wordsAlone("system"),
 };
 
-/** Who acted in `item`, split into its lead and the clauses under it. */
+/**
+ * Who acted in `item`, split into its lead and the clauses under it. A row
+ * that names nobody, a failed sign-in by someone not signed in or a row that
+ * recorded no actor, says so in the read's words, by its variant.
+ */
 function actorViewOf(item: ActivityLogItem): ActorView {
-  return ACTOR_VIEWS[item.actor.kind](item, personOf(item));
+  const { variant } = item.actor;
+  if (variant !== "named") return wordsAlone(variant)(item);
+  return ACTOR_VIEWS[item.actor.kind](item);
 }
 
 /** One part of a row's quiet line. */
@@ -229,8 +201,9 @@ function placeOf(
   names: SentenceNames
 ): string | undefined {
   const target = item.target;
-  if (!target?.slug) return undefined;
-  if (target.kind === "entry") return names.collection(target.slug);
+  const slug = targetSlugOf(target);
+  if (!target || !slug) return undefined;
+  if (target.kind === "entry") return names.collection(slug);
   if (target.kind === "single") return "Single";
   return undefined;
 }
@@ -345,6 +318,6 @@ export function detailsLabel(row: RowView): string {
 
 /** "One agent session" chip's words for a session: "Docs Agent for Sara Malik". */
 export function sessionWords(row: RowView): string {
-  const person = personOf(row.item);
+  const person = row.item.actor.person;
   return person ? `${row.actor.lead} for ${person.name}` : row.actor.lead;
 }

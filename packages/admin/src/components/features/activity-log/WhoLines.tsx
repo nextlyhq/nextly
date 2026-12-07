@@ -4,7 +4,7 @@ import { Button } from "@nextlyhq/ui";
 import type { JSX, ReactNode } from "react";
 
 import { doorChoiceLabel } from "./activity-log-address";
-import { personOf, type RowView } from "./activity-row-model";
+import type { RowView } from "./activity-row-model";
 
 /** Where an approval was given, as the panel says it. */
 const APPROVAL_PLACES: Readonly<Record<string, string>> = {
@@ -58,13 +58,13 @@ function after(prefix: string, words: string): string {
 
 /** "For <person>", with what it means for this kind of actor. */
 function forLine(row: RowView, note: string): DetailLine[] {
-  const person = personOf(row.item);
+  const person = row.item.actor.person;
   return person ? [{ term: "For", value: person.name, note }] : [];
 }
 
 /** A person's row: their name, and their own activity where the read names them by id. */
 function personLines(row: RowView, context: WhoContext): DetailLine[] {
-  const id = personOf(row.item)?.id;
+  const id = row.item.actor.person?.id;
   return [
     {
       term: "Person",
@@ -99,7 +99,7 @@ function approvalLines(row: RowView): DetailLine[] {
 function sessionLines(row: RowView, context: WhoContext): DetailLine[] {
   const session = row.item.actor.agent?.session;
   if (!session || !context.sessionsOffered) return [];
-  const person = personOf(row.item);
+  const person = row.item.actor.person;
   return [
     {
       term: "Session",
@@ -139,7 +139,8 @@ function keyLines(row: RowView, context: WhoContext): DetailLine[] {
   return [
     {
       term: "API key",
-      value: after("API key ", row.actor.lead),
+      // The key's own name, or the read's words for one that is gone.
+      value: key?.name ?? row.actor.lead,
       ...(key?.madeBy ? { note: `Made by ${key.madeBy}` } : {}),
       ...(id
         ? {

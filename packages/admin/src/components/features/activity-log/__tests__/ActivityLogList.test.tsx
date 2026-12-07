@@ -147,13 +147,15 @@ describe("a row's sentence", () => {
     expect(lines[8]).toContain("Failed");
   });
 
-  it("splits an automation from the person it ran for at the last “, for ”, keeping a name that holds one", () => {
+  it("splits an automation from the person the read says it ran as, keeping a name that holds “, for ”", () => {
     renderList([
       automationRun({
         actor: {
           kind: "automation",
+          variant: "named",
           source: "automations",
           words: "Import, for the spring menu, for Ada Lovelace",
+          person: { id: "u-ada", name: "Ada Lovelace" },
         },
       }),
     ]);
@@ -162,6 +164,39 @@ describe("a row's sentence", () => {
       "Import, for the spring menu ran a background job"
     );
     expect(row.textContent).toContain("for Ada Lovelace");
+  });
+
+  it("reads a row that names nobody by its variant, never by its words", () => {
+    const avatarOf = (each: ActivityLogItem) =>
+      rowViewOf(each, KARACHI).actor.avatar;
+    expect(
+      avatarOf(
+        anonymousFailure({
+          actor: {
+            kind: "person",
+            variant: "anonymous",
+            source: "people",
+            words: "Someone, signed out",
+          },
+        })
+      )
+    ).toBe("anonymous");
+    expect(avatarOf(unrecorded())).toBe("unrecorded");
+    // A person whose name happens to match the words of a row that names
+    // nobody is still that person.
+    const named = rowViewOf(
+      personSave({
+        actor: {
+          kind: "person",
+          variant: "named",
+          source: "people",
+          words: "Someone (not signed in)",
+          person: { id: "u-odd", name: "Someone (not signed in)" },
+        },
+      }),
+      KARACHI
+    );
+    expect(named.actor.avatar).toBe("person");
   });
 
   it("shows an IP address and browser only where the read sent them, an owner's", () => {

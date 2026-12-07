@@ -7,13 +7,9 @@
  * code, so the shapes are restated here rather than imported.
  *
  * Every field the read may leave out is optional, and the screen draws
- * nothing from one that is absent rather than a guess. A few are not sent by
- * the read yet and are typed here so the screen already reads them where they
- * arrive: who an actor stood for and its API key by id (`actor.person`,
- * `actor.key`), and how long each record's rows are kept
- * (`ActivityLogFilterChoices.retention`). Until then the screen derives the
- * person from the read's own words, offers no link that needs an id, and
- * says the windows are set in the configuration without naming them.
+ * nothing from one that is absent rather than a guess. Who acted is read from
+ * the actor's own fields (`variant`, `person`, `key`), never parsed from its
+ * words, which are only ever shown.
  *
  * @module components/features/activity-log/activity-log-types
  */
@@ -84,48 +80,67 @@ export interface ActivityLogAgent {
 }
 
 /**
- * The person a row is by or for: a person's own row, an agent's principal,
- * an automation's run-as person, a release's scheduler. `id` is null for a
- * person who no longer exists.
+ * The person a row is by or for, as its words name them: a person's own row,
+ * an agent's principal (or the maker of the key it acted through), an
+ * automation's run-as person. `id` is null for a person a plugin defines, who
+ * has no account here, so nothing that needs one is offered. Absent where the
+ * words name no person: one erased or deleted, a key, the system.
  */
 export interface ActivityLogPerson {
   id: string | null;
   name: string;
 }
 
-/** The API key a row was made with, and who made the key. */
+/**
+ * The API key a row was made with: `name` is null once the key is gone, and
+ * `madeBy` is null where the reader may not be told who made it.
+ */
 export interface ActivityLogKey {
   id: string;
   name: string | null;
   madeBy: string | null;
 }
 
+/**
+ * Whether a row names who acted: `named`, or one of the two rows that name
+ * nobody, a failed sign-in by someone not signed in and a row that recorded
+ * no actor.
+ */
+export type ActivityLogActorVariant = "named" | "anonymous" | "unrecorded";
+
 /** The actor of a row. */
 export interface ActivityLogActor {
   kind: ActivityLogActorKind;
+  variant: ActivityLogActorVariant;
   source: ActivityLogSource;
   /** In plain words, never blank: "Sara Malik", "Docs Agent, for Sara Malik". */
   words: string;
   agent?: ActivityLogAgent;
   deployment?: { host: string | null; commit: string | null };
-  /** Not sent by the read yet; drawn where it arrives. */
   person?: ActivityLogPerson;
-  /** Not sent by the read yet; drawn where it arrives. */
+  /** Sent on a key's own row, and on an agent's through a key to a reader of key changes. */
   key?: ActivityLogKey;
 }
 
-/** What a row is about. */
-export interface ActivityLogTarget {
-  kind: "entry" | "single" | "collection" | "settings" | "user" | "key";
-  /** The collection or Single, or the settings area. */
-  slug?: string;
-  /** The entry, person or key. */
-  id?: string;
-  /** Its title or name, as the row recorded it or as it is now. */
-  label?: string | null;
-  /** Whether it still exists, where the read can say. */
-  exists?: boolean;
-}
+/**
+ * What a row is about. `slug` names the collection, Single or settings area;
+ * `id` the entry, person or key; `label` its title or name.
+ */
+export type ActivityLogTarget =
+  /** An entry the read did not find deleted. */
+  | {
+      kind: "entry";
+      slug: string;
+      id: string;
+      label?: string | null;
+      exists: true;
+    }
+  /** A deleted entry: named by its collection alone, with no id or title. */
+  | { kind: "entry"; slug: string; exists: false }
+  | { kind: "single"; slug: string; label?: string | null }
+  /** A collection itself, or an entry the read left out: named by the collection. */
+  | { kind: "collection" | "settings"; slug: string }
+  | { kind: "user" | "key"; id: string; label: string | null; exists: boolean };
 
 /** A row's choice, by its id and label: its Type, or its kind. */
 export interface ActivityLogLabelled {
@@ -202,12 +217,12 @@ export interface ActivityLogPluginFilter {
 
 /**
  * How long each record's rows are kept, as configured: milliseconds, or
- * `false` for kept forever. Not sent by the read yet.
+ * `false` for kept forever.
  */
 export interface ActivityLogRetention {
   activityMaxAgeMs: number | false;
   securityMaxAgeMs: number | false;
-  agentReadsMaxAgeMs: number;
+  agentReadsMaxAgeMs: number | false;
 }
 
 /** Whom a row can be narrowed to: a person, or an API key. */
@@ -240,7 +255,11 @@ export interface ActivityLogFilterChoices {
   doors?: string[];
   /** The running plugins' filters. Absent while AI is turned off. */
   plugins?: ActivityLogPluginFilter[];
-  /** Not sent by the read yet. */
-  retention?: ActivityLogRetention;
+  retention: ActivityLogRetention;
+  /**
+   * The site's time zone, from its general settings, or null where none is
+   * set: the reader's own zone is used then.
+   */
+  timezone: string | null;
   incomplete: boolean;
 }

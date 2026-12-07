@@ -24,6 +24,7 @@ import { useMemo } from "react";
 
 import {
   readParamsOf,
+  readsInZone,
   serializeActivityLogFilters,
   type ActivityLogFilters,
 } from "@admin/components/features/activity-log/activity-log-address";
@@ -54,7 +55,7 @@ const FILTERS_STALE_MS = 5 * 60 * 1000;
 
 const activityLogKeys = {
   all: () => ["activityLog"] as const,
-  list: (address: string, timeZone: string) =>
+  list: (address: string, timeZone: string | null) =>
     [...activityLogKeys.all(), "list", address, timeZone] as const,
   filters: () => [...activityLogKeys.all(), "filters"] as const,
   row: (row: string) => [...activityLogKeys.all(), "row", row] as const,
@@ -141,15 +142,20 @@ export interface ActivityLogResult {
 
 /**
  * The log under `filters`, newest first, a page at a time, the date filter
- * read in `timeZone`. Read again when the tab regains focus only while one
+ * read in `timeZone`, and not read at all while a date filter waits for a
+ * zone (`null`). Read again when the tab regains focus only while one
  * page is loaded: a refresh reads every loaded page again. No polling: the
  * log is read by people looking back.
  */
 export function useActivityLog(
   filters: ActivityLogFilters,
-  timeZone: string
+  timeZone: string | null
 ): ActivityLogResult {
   const address = serializeActivityLogFilters(filters);
+  // A date filter is read as instants in the site's zone, so it waits for the
+  // zone; without one the zone plays no part in the read, or in its key.
+  const inZone = readsInZone(filters);
+  const zone = inZone ? timeZone : null;
   const read = useInfiniteQuery<
     LoadedPage,
     Error,
@@ -157,12 +163,16 @@ export function useActivityLog(
     readonly unknown[],
     ActivityLogCursor | null
   >({
-    queryKey: activityLogKeys.list(address, timeZone),
+    queryKey: activityLogKeys.list(address, zone),
+    enabled: zone !== null || !inZone,
     initialPageParam: null,
     queryFn: ({ pageParam }) =>
       pageParam
         ? readOnce(pageParam.params, pageParam.before)
-        : readFirstPage(readParamsOf(filters, timeZone, new Date()).toString()),
+        : readFirstPage(
+            // Without a date filter the zone isn't read, so any zone serves.
+            readParamsOf(filters, zone ?? "UTC", new Date()).toString()
+          ),
     getNextPageParam: last =>
       last.hasNext && last.nextBefore
         ? { before: last.nextBefore, params: last.params }

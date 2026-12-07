@@ -25,6 +25,7 @@ import {
   vi,
 } from "vitest";
 
+import { dayKeyOf, startOfDay, zoneLabel } from "../activity-log-time";
 import type { ActivityLogItem, ActivityLogPage } from "../activity-log-types";
 import { ActivityLogScreen } from "../ActivityLogScreen";
 
@@ -228,6 +229,96 @@ describe("the page's states", () => {
       )
     ).toBeTruthy();
     expect(screen.getByText("Sara Malik")).toBeTruthy();
+  });
+});
+
+describe("the site's time zone", () => {
+  it("groups days and reads Today in the zone the read gives, whatever General Settings say", async () => {
+    // General Settings answer UTC here, as the mock above says: a reader
+    // without the settings permission gets no zone from them at all. The
+    // zone is neither UTC nor this machine's, so only the read's zone passes.
+    api.getActivityLogFilters.mockResolvedValue(
+      choices({ timezone: "America/Santiago" })
+    );
+    api.listActivityLog.mockResolvedValue(page([personSave()]));
+    renderScreen("?date=today");
+    const count = await screen.findByText(/shown, newest first/);
+    const now = new Date();
+    expect(count.textContent).toContain(
+      `times in ${zoneLabel("America/Santiago", now)}`
+    );
+    const [params] = api.listActivityLog.mock.calls[0] as [URLSearchParams];
+    expect(params.get("from")).toBe(
+      startOfDay(
+        dayKeyOf(now, "America/Santiago"),
+        "America/Santiago"
+      ).toISOString()
+    );
+  });
+
+  it("uses the reader's own zone where the site sets none", async () => {
+    api.getActivityLogFilters.mockResolvedValue(choices({ timezone: null }));
+    api.listActivityLog.mockResolvedValue(page([personSave()]));
+    renderScreen();
+    const count = await screen.findByText(/shown, newest first/);
+    const own = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    expect(count.textContent).toContain(
+      `times in ${zoneLabel(own, new Date())}`
+    );
+  });
+
+  it("waits for the zone: no row grouped, and no date read, until it arrives", async () => {
+    let answer: (value: ReturnType<typeof choices>) => void = () => undefined;
+    api.getActivityLogFilters.mockReturnValue(
+      new Promise(resolve => {
+        answer = resolve;
+      })
+    );
+    api.listActivityLog.mockResolvedValue(page([personSave()]));
+    renderScreen("?date=7d");
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 20));
+    });
+    expect(api.listActivityLog).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Loading activity")).toBeTruthy();
+    expect(screen.queryByText("Sara Malik")).toBeNull();
+    await act(async () => answer(choices({ timezone: "Asia/Karachi" })));
+    expect(await screen.findByText("Sara Malik")).toBeTruthy();
+    expect(api.listActivityLog).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads a list without a date filter meanwhile, and draws it only once the zone arrives", async () => {
+    let answer: (value: ReturnType<typeof choices>) => void = () => undefined;
+    api.getActivityLogFilters.mockReturnValue(
+      new Promise(resolve => {
+        answer = resolve;
+      })
+    );
+    api.listActivityLog.mockResolvedValue(page([personSave()]));
+    renderScreen();
+    await waitFor(() => expect(api.listActivityLog).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 20));
+    });
+    expect(screen.queryByText("Sara Malik")).toBeNull();
+    expect(screen.getByLabelText("Loading activity")).toBeTruthy();
+    await act(async () => answer(choices({ timezone: "Asia/Karachi" })));
+    expect(await screen.findByText("Sara Malik")).toBeTruthy();
+    // The zone arriving doesn't read the list again.
+    expect(api.listActivityLog).toHaveBeenCalledTimes(1);
+  });
+
+  it("says the page couldn't be loaded when the zone can't be read, and tries both again", async () => {
+    api.getActivityLogFilters
+      .mockReset()
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValue(choices());
+    api.listActivityLog.mockResolvedValue(page([personSave()]));
+    renderScreen();
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(screen.queryByText("Sara Malik")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Sara Malik")).toBeTruthy();
   });
 });
 
@@ -561,8 +652,10 @@ describe("a row's details", () => {
     const agent = item({
       actor: {
         kind: "agent",
+        variant: "named",
         source: "agents",
         words: "Docs Agent, for Sara Malik",
+        person: { id: "u-sara", name: "Sara Malik" },
         agent: {
           name: "Docs Agent",
           door: "command",

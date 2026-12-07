@@ -340,6 +340,15 @@ function withoutAgentFields(filters: ActivityLogFilters): ActivityLogFilters {
 }
 
 /**
+ * Whether the read is asked for instants worked out in the site's zone: a
+ * date filter, relative or by day. Without one, the zone is only how the
+ * rows are grouped, and the read needn't wait for it.
+ */
+export function readsInZone(filters: ActivityLogFilters): boolean {
+  return Boolean(filters.date || filters.from || filters.to);
+}
+
+/**
  * What the read is asked for these filters, its paging apart: the address's
  * own values, and the date filter as instants in the site's zone, a span
  * measured back from `now`'s day there.

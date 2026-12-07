@@ -11,6 +11,8 @@ import type {
 
 let next = 0;
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 /** An item with every required field, `overrides` on top. */
 export function item(
   overrides: Partial<ActivityLogItem> = {}
@@ -23,7 +25,13 @@ export function item(
     type: { id: "content", label: "Content" },
     kind: { id: "collection", label: "Entries" },
     what: { action: "update", event: "saved" },
-    actor: { kind: "person", source: "people", words: "Sara Malik" },
+    actor: {
+      kind: "person",
+      variant: "named",
+      source: "people",
+      words: "Sara Malik",
+      person: { id: "u-sara", name: "Sara Malik" },
+    },
     target: {
       kind: "entry",
       slug: "posts",
@@ -46,7 +54,9 @@ export const agentPublish = (o: Partial<ActivityLogItem> = {}) =>
     actor: {
       kind: "agent",
       source: "agents",
+      variant: "named",
       words: "Docs Agent, for Sara Malik, approved on phone",
+      person: { id: "u-sara", name: "Sara Malik" },
       agent: {
         name: "Docs Agent",
         door: "command",
@@ -75,7 +85,9 @@ export const agentRead = (o: Partial<ActivityLogItem> = {}) =>
     actor: {
       kind: "agent",
       source: "agents",
+      variant: "named",
       words: "Menu Assistant, for Ada Lovelace",
+      person: { id: "u-ada", name: "Ada Lovelace" },
       agent: {
         name: "Menu Assistant",
         door: "chat-app",
@@ -94,7 +106,10 @@ export const agentByKey = (o: Partial<ActivityLogItem> = {}) =>
     actor: {
       kind: "agent",
       source: "agents",
+      variant: "named",
       words: "Menu sync, for Ada Lovelace",
+      // Through a key: the person is the key's maker.
+      person: { id: "u-ada", name: "Ada Lovelace" },
       agent: {
         name: "Menu sync",
         door: "rest-key",
@@ -112,7 +127,9 @@ export const agentLocal = (o: Partial<ActivityLogItem> = {}) =>
     actor: {
       kind: "agent",
       source: "agents",
+      variant: "named",
       words: "Cursor, for Omar Haddad",
+      person: { id: "u-omar", name: "Omar Haddad" },
       agent: {
         name: "Cursor",
         door: "local",
@@ -127,7 +144,13 @@ export const agentLocal = (o: Partial<ActivityLogItem> = {}) =>
 /** An API key updated an entry. */
 export const keyUpdate = (o: Partial<ActivityLogItem> = {}) =>
   item({
-    actor: { kind: "api-key", source: "keys", words: "API key Till sync" },
+    actor: {
+      kind: "api-key",
+      variant: "named",
+      source: "keys",
+      words: "API key Till sync",
+      key: { id: "k-till", name: "Till sync", madeBy: null },
+    },
     ...o,
   });
 
@@ -140,7 +163,9 @@ export const automationRun = (o: Partial<ActivityLogItem> = {}) =>
     actor: {
       kind: "automation",
       source: "automations",
+      variant: "named",
       words: "Nightly menu import, for Ada Lovelace",
+      person: { id: "u-ada", name: "Ada Lovelace" },
     },
     target: { kind: "settings", slug: "background-jobs" },
     facts: {
@@ -161,6 +186,7 @@ export const releaseRun = (o: Partial<ActivityLogItem> = {}) =>
     what: { action: "run" },
     actor: {
       kind: "release",
+      variant: "named",
       source: "automations",
       words: "Release Spring launch",
     },
@@ -175,7 +201,12 @@ export const pluginStart = (o: Partial<ActivityLogItem> = {}) =>
     type: { id: "data", label: "Data and system" },
     kind: { id: "system-runs", label: "System runs" },
     what: { action: "run" },
-    actor: { kind: "plugin", source: "system", words: "Plugin SEO" },
+    actor: {
+      kind: "plugin",
+      variant: "named",
+      source: "system",
+      words: "Plugin SEO",
+    },
     target: { kind: "settings", slug: "system-runs" },
     facts: { run: "plugin-start", outcome: "finished", durationMs: 200 },
     ...o,
@@ -189,6 +220,7 @@ export const deployUpgrade = (o: Partial<ActivityLogItem> = {}) =>
     what: { action: "run" },
     actor: {
       kind: "deployment",
+      variant: "named",
       source: "system",
       words: "Deployment (Vercel build, commit 3f2a1c9)",
       deployment: { host: "Vercel build", commit: "3f2a1c9d8e7f" },
@@ -212,7 +244,12 @@ export const systemRetention = (o: Partial<ActivityLogItem> = {}) =>
     type: { id: "data", label: "Data and system" },
     kind: { id: "audit-retention-changed", label: "Log retention changed" },
     what: { action: "audit-retention-changed" },
-    actor: { kind: "system", source: "system", words: "System" },
+    actor: {
+      kind: "system",
+      variant: "named",
+      source: "system",
+      words: "System",
+    },
     target: null,
     facts: { activityBefore: 90, activityAfter: 120, authAfter: "forever" },
     ...o,
@@ -226,7 +263,13 @@ export const signIn = (o: Partial<ActivityLogItem> = {}) =>
     type: { id: "security", label: "Sign-ins and security" },
     kind: { id: "login-succeeded", label: "Signed in" },
     what: { action: "login-succeeded" },
-    actor: { kind: "person", source: "people", words: "Sara Malik" },
+    actor: {
+      kind: "person",
+      variant: "named",
+      source: "people",
+      words: "Sara Malik",
+      person: { id: "u-sara", name: "Sara Malik" },
+    },
     target: { kind: "user", id: "u-sara", label: "Sara Malik", exists: true },
     facts: { strategy: "password" },
     ipAddress: "81.2.69.160",
@@ -245,6 +288,7 @@ export const anonymousFailure = (o: Partial<ActivityLogItem> = {}) =>
     what: { action: "login-failed" },
     actor: {
       kind: "person",
+      variant: "anonymous",
       source: "people",
       words: "Someone (not signed in)",
     },
@@ -252,12 +296,13 @@ export const anonymousFailure = (o: Partial<ActivityLogItem> = {}) =>
     ...o,
   });
 
-/** A row that recorded no actor. */
+/** A row that recorded no actor: of kind `system`, as the read sends it. */
 export const unrecorded = (o: Partial<ActivityLogItem> = {}) =>
   item({
     actor: {
-      kind: "person",
-      source: "people",
+      kind: "system",
+      variant: "unrecorded",
+      source: "system",
       words: "Unknown (not recorded)",
     },
     ...o,
@@ -308,6 +353,12 @@ export function choices(
       keys: [{ id: "k-till", label: "Till sync" }],
     },
     plugins: [],
+    retention: {
+      activityMaxAgeMs: 90 * DAY_MS,
+      securityMaxAgeMs: 180 * DAY_MS,
+      agentReadsMaxAgeMs: 90 * DAY_MS,
+    },
+    timezone: "UTC",
     incomplete: false,
     ...overrides,
   };

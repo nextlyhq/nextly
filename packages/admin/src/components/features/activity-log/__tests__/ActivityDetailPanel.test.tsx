@@ -130,7 +130,55 @@ describe("who acted, for every kind of actor", () => {
   it("a person", () => {
     const { dialog } = open(personSave());
     expect(terms(within(dialog).getByRole("region", { name: "Who" }))).toEqual({
-      Person: "Sara Malik",
+      Person: "Sara MalikTheir activity",
+    });
+  });
+
+  it("offers no activity for a person the read gives no id, and names an erased one by its words", () => {
+    let { dialog } = open(
+      personSave({
+        actor: {
+          kind: "person",
+          variant: "named",
+          source: "people",
+          words: "Kim (from Accounts)",
+          person: { id: null, name: "Kim (from Accounts)" },
+        },
+      })
+    );
+    expect(terms(within(dialog).getByRole("region", { name: "Who" }))).toEqual({
+      Person: "Kim (from Accounts)",
+    });
+    cleanup();
+    ({ dialog } = open(
+      personSave({
+        actor: {
+          kind: "person",
+          variant: "named",
+          source: "people",
+          words: "Deleted user",
+        },
+      })
+    ));
+    expect(terms(within(dialog).getByRole("region", { name: "Who" }))).toEqual({
+      Person: "Deleted user",
+    });
+  });
+
+  it("names a deleted key by the read's words, and still offers what it did", () => {
+    const { dialog } = open(
+      keyUpdate({
+        actor: {
+          kind: "api-key",
+          variant: "named",
+          source: "keys",
+          words: "Deleted API key",
+          key: { id: "k-gone", name: null, madeBy: null },
+        },
+      })
+    );
+    expect(terms(within(dialog).getByRole("region", { name: "Who" }))).toEqual({
+      "API key": "Deleted API keyWhat this key did",
     });
   });
 
@@ -176,7 +224,9 @@ describe("who acted, for every kind of actor", () => {
       const { dialog } = open(each);
       return terms(within(dialog).getByRole("region", { name: "Who" }));
     };
-    expect(who(keyUpdate())).toEqual({ "API key": "Till sync" });
+    expect(who(keyUpdate())).toEqual({
+      "API key": "Till syncWhat this key did",
+    });
     expect(who(automationRun())).toEqual({
       Automation: "Nightly menu import",
       For: "Ada LovelaceIt runs as the person who set it up.",
@@ -200,6 +250,7 @@ describe("who acted, for every kind of actor", () => {
       personSave({
         actor: {
           kind: "person",
+          variant: "named",
           source: "people",
           words: "Sara Malik",
           person: { id: "u-sara", name: "Sara Malik" },
@@ -215,6 +266,7 @@ describe("who acted, for every kind of actor", () => {
       keyUpdate({
         actor: {
           kind: "api-key",
+          variant: "named",
           source: "keys",
           words: "API key Till sync",
           key: { id: "k-till", name: "Till sync", madeBy: "Ada Lovelace" },
@@ -306,13 +358,7 @@ describe("what happened", () => {
     const { dialog } = open(
       personSave({
         what: { action: "delete", event: "deleted" },
-        target: {
-          kind: "entry",
-          slug: "posts",
-          id: "p-9",
-          label: null,
-          exists: false,
-        },
+        target: { kind: "entry", slug: "posts", exists: false },
       })
     );
     const what = terms(
@@ -391,47 +437,28 @@ describe("what happened", () => {
 });
 
 describe("the panel draws the facts the read sends, and nothing else", () => {
-  it("draws each plain fact the read sends, and no value from outside them or nested in them", () => {
+  it("draws every plain fact the read sends, under any key, and nothing nested and no id", () => {
     // The read sends only the facts a row's kind declares: core projects them
     // on the way out, and its own integration test plants an undeclared key in
-    // a stored row and proves it never leaves the server. So the panel draws
-    // every plain fact the read sends, and its own rule is the rest: nothing
-    // nested, no id, and nothing from beyond the facts. Every such place holds
-    // a marker; the one sent plain fact is drawn, which shows the search can
-    // find a marker at all.
-    const marked = {
-      ...personSave(),
+    // a stored row and proves it never leaves the server. So the panel keeps
+    // no list of its own: it draws every plain fact the read sends, a key it
+    // has never seen among them, and its own rule is the rest, nothing nested
+    // and no id. Every place holds a marker, so the search is shown to find
+    // the ones that are drawn.
+    const sent: ActivityLogItem = personSave({
       facts: {
         sentNote: "‹MARKER_VALUE_DRAWN›",
+        factDeclaredLater: "‹MARKER_VALUE_NEW_KEY›",
         nested: { value: "‹MARKER_VALUE_NESTED›" },
         rows: [{ body: "‹MARKER_VALUE_IN_LIST›" }],
         collections: { posts: { body: "‹MARKER_VALUE_COUNTS›" } },
         apiKeyId: "‹MARKER_VALUE_ID›",
       },
-      values: { title: "‹MARKER_VALUE_FIELD›" },
-      content: "‹MARKER_VALUE_CONTENT›",
-      prompt: "‹MARKER_VALUE_PROMPT›",
-      secret: "‹MARKER_VALUE_SECRET›",
-      file: "‹MARKER_VALUE_FILE›",
-      actor: {
-        kind: "person" as const,
-        source: "people" as const,
-        words: "Sara Malik",
-        token: "‹MARKER_VALUE_TOKEN›",
-      },
-      target: {
-        kind: "entry" as const,
-        slug: "posts",
-        id: "post-1",
-        label: "Spring menu launch",
-        exists: true,
-        body: "‹MARKER_VALUE_TARGET›",
-      },
-    } as ActivityLogItem;
-    const { dialog } = open(marked);
+    });
+    const { dialog } = open(sent);
     const text = dialog.textContent ?? "";
-    const found = text.match(/‹MARKER_VALUE_[A-Z_]+›/g) ?? [];
-    expect(found).toEqual(["‹MARKER_VALUE_DRAWN›"]);
+    const found = (text.match(/‹MARKER_VALUE_[A-Z_]+›/g) ?? []).sort();
+    expect(found).toEqual(["‹MARKER_VALUE_DRAWN›", "‹MARKER_VALUE_NEW_KEY›"]);
   });
 });
 

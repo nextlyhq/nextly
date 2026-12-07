@@ -139,12 +139,24 @@ function textFact(
   return typeof value === "string" && value !== "" ? value : undefined;
 }
 
+/** One kind of target, as the read sends it. */
+type TargetOf<K extends ActivityLogTarget["kind"]> = ActivityLogTarget & {
+  kind: K;
+};
+
 /** What names a target: the row, and its collection's label where it has one. */
-type TargetNamer = (
+type TargetNamer<K extends ActivityLogTarget["kind"]> = (
   item: ActivityLogItem,
-  target: ActivityLogTarget,
+  target: TargetOf<K>,
   collection: string | undefined
 ) => SentenceTarget;
+
+/** The collection, Single or settings area a target names, where it names one. */
+export function targetSlugOf(
+  target: ActivityLogTarget | null
+): string | undefined {
+  return target && "slug" in target ? target.slug : undefined;
+}
 
 /**
  * The language a row changed, for a link that opens that translation rather
@@ -179,73 +191,64 @@ function goneTarget(text: string): SentenceTarget {
  * exists: a missing name is never taken to mean a deletion.
  */
 function namedTarget(
-  target: ActivityLogTarget,
+  target: TargetOf<"user" | "key">,
   words: { unnamed: string; deleted: string },
   ref: (id: string) => TargetRef
 ): SentenceTarget {
   if (target.exists === false) return goneTarget(target.label ?? words.deleted);
-  return live(
-    target.label || words.unnamed,
-    false,
-    target.id ? ref(target.id) : undefined
-  );
+  return live(target.label || words.unnamed, false, ref(target.id));
 }
 
 /** How each kind of target is named. */
-const TARGET_NAMERS: Readonly<Record<ActivityLogTarget["kind"], TargetNamer>> =
-  {
-    entry: (item, target, collection) => {
-      if (target.exists === false) return goneTarget(entryIn(collection));
-      const ref: TargetRef | undefined =
-        target.slug && target.id
-          ? {
-              kind: "entry",
-              slug: target.slug,
-              id: target.id,
-              ...languageOf(item),
-            }
-          : undefined;
-      return target.label
-        ? live(target.label, true, ref)
-        : live(entryIn(collection), false, ref);
-    },
-    single: (item, target, collection) => {
-      const text = target.label || collection || "a Single";
-      if (target.exists === false) return goneTarget(text);
-      return live(
-        text,
-        false,
-        target.slug
-          ? { kind: "single", slug: target.slug, ...languageOf(item) }
-          : undefined
-      );
-    },
-    // A security row and an agent's read are about the collection itself. A
-    // content row naming only a collection is about an entry the read left
-    // out, closed to the reader: named by its collection, never linked, and
-    // not drawn as gone, which only the read's own deletion mark says.
-    collection: (item, target, collection) =>
-      (item.record === "security" || item.kind.id === "agent-read") &&
-      target.slug
-        ? live(collection ?? target.slug, false, {
-            kind: "collection",
-            slug: target.slug,
-          })
-        : { text: entryIn(collection), quoted: false, gone: false },
-    settings: item => live(item.kind.label, false, undefined),
-    user: (_item, target) =>
-      namedTarget(
-        target,
-        { unnamed: "a person with no name set", deleted: "a deleted user" },
-        id => ({ kind: "user", id })
-      ),
-    key: (_item, target) =>
-      namedTarget(
-        target,
-        { unnamed: "an API key with no name", deleted: "a deleted API key" },
-        id => ({ kind: "key", id })
-      ),
-  };
+const TARGET_NAMERS: {
+  readonly [K in ActivityLogTarget["kind"]]: TargetNamer<K>;
+} = {
+  entry: (item, target, collection) => {
+    // Only the read's own deletion mark says an entry is gone.
+    if (!target.exists) return goneTarget(entryIn(collection));
+    const ref: TargetRef = {
+      kind: "entry",
+      slug: target.slug,
+      id: target.id,
+      ...languageOf(item),
+    };
+    return target.label
+      ? live(target.label, true, ref)
+      : live(entryIn(collection), false, ref);
+  },
+  // A Single is replaced rather than removed, so it is never gone.
+  single: (item, target, collection) =>
+    live(target.label || collection || "a Single", false, {
+      kind: "single",
+      slug: target.slug,
+      ...languageOf(item),
+    }),
+  // A security row and an agent's read are about the collection itself. A
+  // content row naming only a collection is about an entry the read left
+  // out, closed to the reader: named by its collection, never linked, and
+  // not drawn as gone, which only the read's own deletion mark says.
+  collection: (item, target, collection) =>
+    (item.record === "security" || item.kind.id === "agent-read") &&
+    target.slug !== ""
+      ? live(collection ?? target.slug, false, {
+          kind: "collection",
+          slug: target.slug,
+        })
+      : { text: entryIn(collection), quoted: false, gone: false },
+  settings: item => live(item.kind.label, false, undefined),
+  user: (_item, target) =>
+    namedTarget(
+      target,
+      { unnamed: "a person with no name set", deleted: "a deleted user" },
+      id => ({ kind: "user", id })
+    ),
+  key: (_item, target) =>
+    namedTarget(
+      target,
+      { unnamed: "an API key with no name", deleted: "a deleted API key" },
+      id => ({ kind: "key", id })
+    ),
+};
 
 /**
  * The thing a row is about, as the sentence names it. A deleted entry, and a
@@ -258,8 +261,11 @@ function sentenceTarget(
 ): SentenceTarget | undefined {
   const target = item.target;
   if (!target) return undefined;
-  const collection = target.slug ? names.collection(target.slug) : undefined;
-  return TARGET_NAMERS[target.kind](item, target, collection);
+  const slug = targetSlugOf(target);
+  const collection = slug ? names.collection(slug) : undefined;
+  // The namer is chosen by the target's own kind, so it is the one for it.
+  const namer = TARGET_NAMERS[target.kind] as TargetNamer<typeof target.kind>;
+  return namer(item, target, collection);
 }
 
 /** What a security row's phrase is built from. */

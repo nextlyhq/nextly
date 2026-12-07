@@ -237,13 +237,7 @@ describe("what a sentence names", () => {
     const sentence = sentenceOf(
       item({
         what: { action: "delete", event: "deleted" },
-        target: {
-          kind: "entry",
-          slug: "posts",
-          id: "p-9",
-          label: "Summer brunch 2025",
-          exists: false,
-        },
+        target: { kind: "entry", slug: "posts", exists: false },
       }),
       names
     );
