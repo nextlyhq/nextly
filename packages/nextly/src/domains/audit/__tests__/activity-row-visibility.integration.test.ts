@@ -99,8 +99,8 @@ const roleRead = vi.hoisted(() => ({
   failsFor: undefined as string | undefined,
 }));
 
-/** Whether every list's gate, not only the log's own, reads as usual. */
-const listGates = vi.hoisted(() => ({ answer: false }));
+/** Whether every list's gate but the log's own refuses without a lookup. */
+const listGates = vi.hoisted(() => ({ refuse: false }));
 
 vi.mock("../../../services/lib/rbac-epoch", async importOriginal => {
   const actual =
@@ -141,15 +141,24 @@ vi.mock("../../../auth/list-read-gates", async importOriginal => {
     await importOriginal<typeof import("../../../auth/list-read-gates")>();
   return {
     ...actual,
-    // The log's own gate, and every list's where asked, read with lookups
-    // that answer, so only the check a case is about cannot be answered.
+    // The log's own gate reads with lookups that answer, and every list's
+    // refuses without one where asked, so only the check a case is about
+    // cannot be answered. The log's gate is asked alone, before the rest.
     authorizeListRead: async (
       ...args: Parameters<typeof actual.authorizeListRead>
     ) => {
       const [, gate] = args;
       const logGate = "resource" in gate && gate.resource === "activity-log";
-      if (!logGate && !listGates.answer) {
-        return actual.authorizeListRead(...args);
+      if (!logGate) {
+        return listGates.refuse
+          ? {
+              success: false as const,
+              statusCode: 403,
+              message: "refused",
+              error: "refused",
+              data: null,
+            }
+          : actual.authorizeListRead(...args);
       }
       actorRead.paused = true;
       try {
@@ -321,7 +330,7 @@ afterEach(async () => {
   actorRead.fails = false;
   actorRead.paused = false;
   roleRead.failsFor = undefined;
-  listGates.answer = false;
+  listGates.refuse = false;
   vi.restoreAllMocks();
   await current?.destroy();
   current = undefined;
@@ -1886,19 +1895,16 @@ describe.each(getConfiguredTestDialects())(
 
     it("leaves a collection's and a Single's own read rule unanswered, not refused, when the reader's permissions cannot be read", async () => {
       const f = await boot(dialect);
-      const ruledRows = [
-        "fragile-entry",
-        "fragile-read",
-        "fragile-single-preview",
-        "rule-open",
-      ];
+      // The rows the collection's and the Single's verdict decides. A row
+      // naming an entry is decided by reading that entry, a check of its own.
+      const ruledRows = ["fragile-read", "fragile-single-preview"];
       // The reader and the database's narrowing are worked out while every
       // lookup answers: the control, a whole answer with the ruled rows.
       const viewer = await viewerOf(f.admin);
       const narrowed = await narrowedFor(f, viewer);
       const before = await visibleActivityRows(narrowed, viewer);
       const shown = before.rows.map(f.labelOf);
-      for (const label of [...ruledRows, "post"]) {
+      for (const label of [...ruledRows, "posts-read"]) {
         expect(shown).toContain(label);
       }
       expect(before.incomplete).toBe(false);
@@ -1911,7 +1917,8 @@ describe.each(getConfiguredTestDialects())(
       const after = await visibleActivityRows(narrowed, viewer);
       const kept = after.rows.map(f.labelOf);
       for (const label of ruledRows) expect(kept).not.toContain(label);
-      expect(kept).toContain("post");
+      // A collection without a rule still answers from them.
+      expect(kept).toContain("posts-read");
       expect(after.incomplete).toBe(true);
       const withheld = warn.mock.calls
         .map(([payload]) => payload as Record<string, unknown>)
@@ -1949,8 +1956,8 @@ describe.each(getConfiguredTestDialects())(
       // The control: every lookup answers.
       expect((await viewerOf(f.admin)).kind).toBe("resolved");
       // The reader's roles cannot be read at all, and only the areas' checks
-      // ask for them: the lists' gates are read as usual.
-      listGates.answer = true;
+      // ask for them: the lists' gates refuse without asking.
+      listGates.refuse = true;
       roleRead.failsFor = f.admin;
       actorRead.fails = true;
       const viewer = await viewerOf(f.admin);

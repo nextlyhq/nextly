@@ -913,11 +913,13 @@ async function contentVerdicts<T extends ActivityLogRow>(
       )
     : new Set<T>();
   // Closure is a collection's: a Single's rows never take a closure mark,
-  // even one a removed collection of the same name left behind.
+  // even one a removed collection of the same name left behind. A check that
+  // could not be answered refused nothing, so its closure is not asked.
   const refusedCollections = slugs.filter(
     slug =>
       !readableSlugs.has(slug) &&
       !failed.has(slug) &&
+      !unanswered.has(slug) &&
       viewer.documents.kinds.get(slug) === "collection"
   );
   return {
