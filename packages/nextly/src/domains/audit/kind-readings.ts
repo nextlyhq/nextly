@@ -11,9 +11,13 @@
  */
 import {
   undeclaredKindReading,
+  type ActivityKindDeclaration,
   type ActivityKindReading,
 } from "./activity-types";
-import { publishedPluginAuditKindReading } from "./plugin-audit-kinds";
+import {
+  publishedPluginAuditKindFacts,
+  publishedPluginAuditKindReading,
+} from "./plugin-audit-kinds";
 import { CONTENT_ACTIVITY_KINDS } from "./record-activity";
 import { isSecurityKind, SECURITY_KINDS } from "./security-kinds";
 import {
@@ -37,18 +41,65 @@ export function auditKindReading(kind: string): ActivityKindReading {
   return publishedPluginAuditKindReading(kind) ?? undeclaredKindReading(kind);
 }
 
+/**
+ * The metadata keys a security-log row's `kind` declares: core's declaration,
+ * or a running plugin's, the same ones its rows are held to when written. A
+ * kind nothing declares now (a plugin since removed, a value this version
+ * does not know) declares none.
+ */
+export function auditKindFacts(kind: string): readonly string[] {
+  if (isSecurityKind(kind)) return SECURITY_KINDS[kind].facts;
+  return publishedPluginAuditKindFacts(kind) ?? [];
+}
+
 /** The columns of an activity row its kind is read from. */
 export interface ActivityRowKind {
   /** `activity_log.subject_kind`: NULL on a row written before it existed. */
   subjectKind: string | null | undefined;
   /** `activity_log.collection`: the collection, the Single or the namespace. */
   collection: string;
+  /**
+   * `activity_log.action`, and the agent columns: an agent's read is filed by
+   * them rather than by what it read (see {@link activityRowKindReading}).
+   * Required, so a reader cannot forget them and file an agent's read under
+   * Content.
+   */
+  action: string | null | undefined;
+  agentName: string | null | undefined;
+  agentSessionId: string | null | undefined;
+}
+
+/**
+ * An agent's read, wherever it read: filed under Agents and AI access rather
+ * than under the Type of what it read, so an agent's reads are found in one
+ * place and a person's work under Content is not buried under them. A
+ * person's own reads that are recorded (a search of the delivery log by
+ * address) keep their namespace's Type.
+ */
+export const AGENT_READ_KIND_READING: Readonly<ActivityKindReading> =
+  Object.freeze({ type: "agents", label: "Agent reads" });
+
+/**
+ * Whether an activity row is an agent's read: a `read` that names an agent,
+ * by its name or, where the name was dropped (it held a credential), by its
+ * session.
+ */
+export function isAgentRead(row: ActivityRowKind): boolean {
+  return (
+    row.action === "read" &&
+    (present(row.agentName) || present(row.agentSessionId))
+  );
+}
+
+function present(value: string | null | undefined): boolean {
+  return typeof value === "string" && value !== "";
 }
 
 /**
  * The Type and label of an activity-log row.
  *
- * A row written before `subject_kind` existed and filed under a settings
+ * An agent's read is Agents and AI access, whatever it read. Otherwise, a
+ * row written before `subject_kind` existed and filed under a settings
  * namespace is that namespace's, as the feed already reads it; any other
  * such row is a collection's entry. A kind this version does not know (a row
  * a newer version wrote) is Data and system, by its raw name.
@@ -56,6 +107,32 @@ export interface ActivityRowKind {
 export function activityRowKindReading(
   row: ActivityRowKind
 ): ActivityKindReading {
+  if (isAgentRead(row)) return { ...AGENT_READ_KIND_READING };
+  const declared = activityRowDeclaration(row);
+  return "declaration" in declared
+    ? readingOf(declared.declaration)
+    : undeclaredKindReading(declared.undeclared);
+}
+
+/**
+ * The metadata keys an activity-log row's kind declares, the same ones its
+ * rows are held to when written: an agent's read by what it read. A kind this
+ * version does not know declares none.
+ */
+export function activityRowFacts(row: ActivityRowKind): readonly string[] {
+  const declared = activityRowDeclaration(row);
+  return "declaration" in declared ? declared.declaration.facts : [];
+}
+
+/**
+ * The declaration of an activity row's kind, or the raw name of a kind none
+ * declares. A row written before `subject_kind` existed and filed under a
+ * settings namespace is that namespace's, as the feed already reads it; any
+ * other such row is a collection's entry.
+ */
+function activityRowDeclaration(
+  row: ActivityRowKind
+): { declaration: ActivityKindDeclaration } | { undeclared: string } {
   const { subjectKind, collection } = row;
   const settingsRow =
     subjectKind === "settings" ||
@@ -63,14 +140,14 @@ export function activityRowKindReading(
       isSettingsActivityNamespace(collection));
   if (settingsRow) {
     return isSettingsActivityNamespace(collection)
-      ? readingOf(SETTINGS_ACTIVITY_KINDS[collection])
-      : undeclaredKindReading(collection);
+      ? { declaration: SETTINGS_ACTIVITY_KINDS[collection] }
+      : { undeclared: collection };
   }
   if (subjectKind === null || subjectKind === undefined) {
-    return readingOf(CONTENT_ACTIVITY_KINDS.collection);
+    return { declaration: CONTENT_ACTIVITY_KINDS.collection };
   }
   if (subjectKind === "collection" || subjectKind === "single") {
-    return readingOf(CONTENT_ACTIVITY_KINDS[subjectKind]);
+    return { declaration: CONTENT_ACTIVITY_KINDS[subjectKind] };
   }
-  return undeclaredKindReading(subjectKind);
+  return { undeclared: subjectKind };
 }

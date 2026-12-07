@@ -19,7 +19,8 @@ import {
 
 import { createNextly } from "../create-nextly";
 
-import { ui } from "./clack-recorder";
+import { KEYS, ui } from "./clack-recorder";
+import { REVIEW, drive, freshTerminal } from "./questions-harness";
 import {
   type FakeRun,
   HERMETIC,
@@ -42,8 +43,14 @@ vi.mock("@nextlyhq/telemetry", async () =>
 // These runs are about other things than the connection: the server they
 // name is not there, so the test before writing answers "connected". What it
 // does with a real or an unreachable server is connection-test*.test.ts's.
-vi.mock("../connection-test", async importOriginal => ({
-  ...(await importOriginal<typeof import("../connection-test")>()),
+// The guided setup draws on a terminal of the test's own.
+vi.mock("../prompts/guided-terminal", async () =>
+  (await import("./questions-harness")).guidedTerminalModule()
+);
+vi.mock("../connection-test/test-connection", async importOriginal => ({
+  ...(await importOriginal<
+    typeof import("../connection-test/test-connection")
+  >()),
   testConnection: async () => ({
     ok: true,
     server: "PostgreSQL 17.2",
@@ -275,18 +282,43 @@ describe("the connection string is kept secret", () => {
     expect(allOutput()).toContain("read nothing from standard input");
   });
 
-  it("asked at a terminal, the connection string prompt is masked", async () => {
-    ui.answers.password = URL_WITH_SECRETS;
+  it("asked at a terminal, the connection string is masked as it is typed", async () => {
+    const term = freshTerminal();
+    // Everything drawn on the terminal, every frame, not only what stays.
+    const drawn: string[] = [];
+    const write = term.output.write.bind(term.output);
+    term.output.write = ((chunk: unknown, ...rest: never[]) => {
+      drawn.push(String(chunk));
+      return write(chunk as string, ...rest);
+    }) as typeof term.output.write;
+    const driver = drive([
+      { on: "◆ Where will the site run?", keys: [KEYS.enter] },
+      {
+        on: "◆ PostgreSQL connection string",
+        keys: [
+          ...Array.from({ length: 60 }, () => KEYS.backspace),
+          ...URL_WITH_SECRETS,
+          KEYS.enter,
+        ],
+      },
+      { on: "◆ Features", keys: [KEYS.tab] },
+      { on: REVIEW, keys: [KEYS.enter] },
+    ]);
 
     const code = await runCli(
       ["my-app", "-t", "blank", "-d", "postgresql", ...HERMETIC],
       { cwd: work, tty: true }
     );
+    await driver.done;
 
     expect(code).toBe(0);
-    expect(ui.asked).toEqual([
-      expect.stringMatching(/^password: .*PostgreSQL connection string/),
-    ]);
+    expect(ui.asked).toEqual([]);
+    for (const secret of SECRETS) {
+      expect(drawn.join("")).not.toContain(secret);
+    }
+    expect(term.screen()).toContain(
+      "◇ PostgreSQL connection string · postgresql://•••••••••••••:•••••••••••@db.example.com:5432/app?••••••••••••••••••••••••"
+    );
     await expectKeptSecret(path.join(work, "my-app"));
   });
 });

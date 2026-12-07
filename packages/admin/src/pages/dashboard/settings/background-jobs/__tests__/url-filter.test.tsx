@@ -30,9 +30,15 @@ import {
 
 const { useJobs } = vi.hoisted(() => ({ useJobs: vi.fn() }));
 
-vi.mock("@admin/hooks/queries/useJobs", () => ({
+vi.mock("@admin/hooks/queries/useJobs", async importOriginal => ({
+  // The row actions' mutation is the real one; only the list read is
+  // answered here.
+  ...(await importOriginal<object>()),
   useJobs: (params: unknown, opts: unknown) => useJobs(params, opts),
   JOBS_POLL_INTERVAL_MS: 15_000,
+}));
+vi.mock("@admin/hooks/useCurrentUserId", () => ({
+  useCurrentUserId: () => "u-viewer",
 }));
 vi.mock("@admin/hooks/useCan", () => ({ useCan: () => true }));
 
@@ -46,6 +52,9 @@ function job(overrides: Partial<JobListItem> = {}): JobListItem {
     lastError: "SMTP refused",
     runAt: null,
     nextAttemptAt: null,
+    sweep: false,
+    cancelRequestedAt: null,
+    personActions: [],
     createdAt: "2026-09-02T11:00:00.000Z",
     updatedAt: "2026-09-02T11:30:00.000Z",
     ...overrides,

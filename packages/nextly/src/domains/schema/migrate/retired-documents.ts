@@ -88,6 +88,12 @@ const headSchema = z.object({
   final: z.boolean(),
   /** Whether every row of ids is stored: one a run stopped while taking is none. */
   whole: z.boolean(),
+  /**
+   * The person whose run dropped the table, by id and name, so the deletion events name them
+   * whichever run records them. Absent where no person was acted as, and in a capture stored
+   * before it was kept: the system, as a server's own run names.
+   */
+  by: z.object({ id: z.string(), name: z.string() }).optional(),
 });
 type CaptureHead = z.infer<typeof headSchema>;
 
@@ -113,6 +119,11 @@ export interface RetirementContext {
   kept?: (entity: RetiredEntity) => void;
   /** Told, once a unit, why its tables are not held while it drops them. */
   unheld?: (source: string, reason: string) => void;
+  /**
+   * The person the run acts as, kept with each capture it takes, whose deletion events name them.
+   * Absent where none is: the system.
+   */
+  by?: { id: string; name: string };
 }
 
 /** What a unit that retires entities does at its statements. */
@@ -190,6 +201,8 @@ export function retirementCheckpoint(
       )
     )
   );
+  // Who the run acts as, kept in each capture's head.
+  const by = unit.retirements?.by;
   /** The captures of `retired` at the statement at `at`, as their heads name them. */
   const headsOf = (retired: readonly RetiredEntity[], at: number) =>
     retired.map(({ kind, slug, table }) => ({
@@ -199,6 +212,7 @@ export function retirementCheckpoint(
       table,
       direction: unit.direction ?? ("up" as const),
       at,
+      ...(by === undefined ? {} : { by }),
     }));
   const headsAt = (at: number) => headsOf(droppedAt[at] ?? [], at);
   /** Takes each of `heads` whose table stands, read through `read` and stored through `store`. */
@@ -490,13 +504,6 @@ export interface RetirementRun {
   adapter: DrizzleAdapter;
   db: unknown;
   dialect: SupportedDialect;
-  /**
-   * Who the deletion events name: the person a command acts as on a database on this machine;
-   * the system where none is acted as.
-   */
-  actor?: RequestActor;
-  /** The person's name, kept beside the events that name them. */
-  actorName?: string;
 }
 
 /** What a run did with the captures it found. */
@@ -700,8 +707,11 @@ async function settleCapture(
           adapter,
           head,
           captured,
-          run.actor ?? { type: "system" },
-          run.actorName
+          // Whoever ran the drop, as its capture keeps them, not whoever records it now.
+          head.by === undefined
+            ? { type: "system" }
+            : { type: "user", id: head.by.id },
+          head.by?.name
         );
       }
       await reachStopPoint(`${name}: recorded deletion events`);

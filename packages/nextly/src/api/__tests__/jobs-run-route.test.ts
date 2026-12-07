@@ -26,6 +26,7 @@ const PASS_SUMMARY: RunJobsResult = {
   done: 2,
   failed: 0,
   retried: 0,
+  cancelled: 0,
   unrecorded: 0,
 };
 

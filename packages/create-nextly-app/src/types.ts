@@ -3,11 +3,16 @@ import type { PackageManager, PlanAnswers } from "./plan";
 import type { PlanFindings } from "./plan/warnings";
 
 /**
- * Project type / template selection.
- * "blog" is the first content template added for alpha.
- * "plugin" scaffolds a publishable Nextly plugin package + embedded /dev playground (D44/D45).
+ * A template the scaffold copies, by its folder under `templates/`.
+ * "plugin" scaffolds a publishable Nextly plugin package + embedded /dev
+ * playground. "blog" names the removed Blog template's folder, which the copy
+ * functions still read while the folder stays in the repository; no run can
+ * choose it (see {@link StartTemplate}).
  */
 export type ProjectType = "blank" | "blog" | "plugin";
+
+/** The templates a run can start from: each one the installer carries. */
+export type StartTemplate = Exclude<ProjectType, "blog">;
 
 /**
  * Schema approach selection for content templates.
@@ -17,20 +22,14 @@ export type ProjectType = "blank" | "blog" | "plugin";
  */
 export type ProjectApproach = "code-first" | "visual";
 
-/**
- * Template manifest structure (matches template.json files).
- * Each template directory contains a template.json with this shape.
- */
+/** A template the installer offers, as its registry lists it. */
 export interface TemplateManifest {
-  name: string;
+  name: StartTemplate;
   label: string;
   description: string;
   hint: string;
-  approaches: ProjectApproach[];
-  defaultApproach: ProjectApproach | null;
   collections: string[];
   singles: string[];
-  hasDemoData: boolean;
   hasFrontendPages: boolean;
   recommendedDatabase: string;
   release: string;
@@ -79,8 +78,11 @@ export interface CreateNextlyOptions {
   cwd?: string;
   /** Skip interactive prompts and use defaults */
   defaults?: boolean;
-  /** Pre-selected project type / template name */
-  projectType?: ProjectType;
+  /**
+   * Pre-selected template. The Blog template was removed: a call naming it
+   * is refused, with nothing written.
+   */
+  projectType?: StartTemplate;
   /** Pre-selected database type */
   database?: DatabaseType;
   /** Skip dependency installation (useful for local testing before packages are published) */
@@ -98,11 +100,17 @@ export interface CreateNextlyOptions {
    * Different from projectNameFromArg which creates a subdirectory.
    */
   installInCwd?: boolean;
-  /** Schema approach for content templates (code-first, visual) */
+  /**
+   * @deprecated Changes nothing: the schema approach question was retired,
+   * since code and the Schema Builder mix freely.
+   */
   approach?: ProjectApproach;
-  /** Path to local templates directory (for development, bypasses GitHub download) */
+  /** Path to a local templates directory, read instead of the bundled one (development) */
   localTemplatePath?: string;
-  /** Git branch to take a template from; unset, it comes from this CLI's release */
+  /**
+   * @deprecated Changes nothing: no template is downloaded any more; every
+   * one comes with the installer.
+   */
   branch?: string;
   /**
    * Whether to add the Nextly skills for coding agents to the project.

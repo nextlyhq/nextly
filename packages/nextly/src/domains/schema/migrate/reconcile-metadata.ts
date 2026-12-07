@@ -45,7 +45,6 @@
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
-import type { RequestActor } from "../../../auth/request-actor";
 import type { DeclaredNames } from "../../../cli/utils/migration-discovery";
 import {
   addressesCreatedInMilliseconds,
@@ -153,13 +152,6 @@ export interface ReconcileMetadataDeps {
   db?: unknown;
   dialect: SupportedDialect;
   migrationsDir: string;
-  /**
-   * Who the run's records name: the person a command acts as on a database on this machine;
-   * the system where none is acted as.
-   */
-  actor?: RequestActor;
-  /** The person's name, where `actor` is a person, kept beside the records that name them. */
-  actorName?: string;
   /** What the run's declared schema names, which old Builder files are judged against. */
   declared?: DeclaredNames;
   logger: ReconcileLogger;
@@ -711,7 +703,7 @@ export async function settleRetiredDocumentEvents(
 /** What settling the captures of retired entities needs, and where it says what it did. */
 type RetirementDeps = Pick<
   ReconcileMetadataDeps,
-  "adapter" | "dialect" | "db" | "logger" | "actor" | "actorName"
+  "adapter" | "dialect" | "db" | "logger"
 >;
 
 /** The run whose captures are settled, reading through the handle it was given. */
@@ -720,8 +712,6 @@ function retirementRunOf(deps: RetirementDeps): RetirementRun {
     adapter: deps.adapter,
     db: deps.db ?? deps.adapter.getDrizzle(),
     dialect: deps.dialect,
-    ...(deps.actor === undefined ? {} : { actor: deps.actor }),
-    ...(deps.actorName === undefined ? {} : { actorName: deps.actorName }),
   };
 }
 

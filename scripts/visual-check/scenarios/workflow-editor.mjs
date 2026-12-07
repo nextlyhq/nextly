@@ -7,7 +7,8 @@
  * Which state a view shows is named by the `state` query of the route it captures:
  *
  * - `/admin/collections/reviewed-notes?state=header`: a note submitted for review, its editor
- *   leading with Approve, Publish held, and the status line under the title;
+ *   leading with Approve, Publish held, and the status line under the title (on a phone, Approve
+ *   and Request changes in the bar at the editor's foot);
  * - `?state=ready`: the same, with "Choose what to publish…" open on "Ready to publish?";
  * - `?state=reason`: the same dialog asking the reason to publish without review;
  * - `?state=held`: the note as a publisher who may not approve it sees it, Publish held and
@@ -20,7 +21,19 @@
  *   at the network, so Approve shows busy until it lands;
  * - `?state=changes-asked`: the note sent back with a request for changes whose comment holds a
  *   long unbroken token, so the note under the title must wrap it at every width;
+ * - `?state=removed`: the note left in a stage the workflow no longer has, its status line and
+ *   Review section drawing the dashed square, and the note above the form saying so;
+ * - `?state=list-shapes`: the notes list, searched to five notes of the view's own, one in each
+ *   kind of stage (Drafting, In review, Approved, sent back for changes, a removed stage), so the
+ *   Review column draws every shape;
+ * - `/admin/content/waiting?state=waiting-shapes`: "Waiting for my review", with a note in review,
+ *   one approved and one sent back for changes waiting for the signed-in account, so the page
+ *   draws each kind's shape; the Review column is scrolled into view where the table is wider
+ *   than the window;
  * - `/admin/collections/history-notes?state=no-workflow`: an editor no workflow holds.
+ *
+ * A removed stage is staged in the visual check's own database (`e2e/support/removed-stage.mjs`),
+ * since no request can leave a part in a stage the running workflow does not define.
  *
  *   pnpm visual-check "/admin/collections/reviewed-notes?state=header" \
  *     --prepare scripts/visual-check/scenarios/workflow-editor.mjs
@@ -28,7 +41,58 @@
  * @module scripts/visual-check/scenarios/workflow-editor
  */
 
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { leaveSharedPartInRemovedStage } from "../../../e2e/support/removed-stage.mjs";
+
 const API = "/admin/api";
+
+/** The visual check's own database, the production suite's: never the one `pnpm dev:app` uses. */
+const CHECK_DB = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "../../../apps/playground/data/e2e-prod.db"
+);
+
+/** A stage the review workflow does not have, as a deploy that removed it leaves a note in. */
+const REMOVED = "factCheck";
+
+/** Leaves a submitted note in {@link REMOVED}, or throws naming what failed. */
+function leftInRemovedStage(id) {
+  const changed = leaveSharedPartInRemovedStage(CHECK_DB, {
+    collection: "reviewed-notes",
+    id,
+    stage: REMOVED,
+  });
+  if (changed !== 1) {
+    throw new Error(
+      `leaving note ${id} in a removed stage changed ${changed} rows`
+    );
+  }
+}
+
+/**
+ * Five notes, one in each kind of stage, each title ending in `stamp`, one word no other view's
+ * notes hold, so a search for it finds these alone: what the Review column draws a shape for.
+ */
+async function oneInEachKind(page, stamp) {
+  const note = kind =>
+    created(page, "reviewed-notes", {
+      title: `Spring launch, ${kind} ${stamp}`,
+      summary: "What changes for readers when the spring range goes live.",
+    });
+  await note("drafting");
+  const review = await note("in review");
+  const approved = await note("approved");
+  const sentBack = await note("sent back");
+  const removed = await note("removed stage");
+  for (const id of [review, approved, sentBack, removed]) {
+    await stepped(page, id, "submit");
+  }
+  await stepped(page, approved, "approve");
+  await stepped(page, sentBack, "requestChanges", "Shorten the intro.");
+  leftInRemovedStage(removed);
+}
 
 /** Answers the JSON of a write, or throws naming what failed. */
 async function sent(response, what) {
@@ -130,11 +194,85 @@ export default async (page, { route }) => {
     );
     return;
   }
+  if (state === "waiting-shapes") {
+    const stamp = `v${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    const note = kind =>
+      created(page, "reviewed-notes", {
+        title: `Spring launch, ${kind} ${stamp}`,
+        summary: "What changes for readers when the spring range goes live.",
+      });
+    const review = await note("in review");
+    const approved = await note("approved");
+    const sentBack = await note("sent back");
+    for (const id of [review, approved, sentBack]) {
+      await stepped(page, id, "submit");
+    }
+    await stepped(page, approved, "approve");
+    await stepped(page, sentBack, "requestChanges", "Shorten the intro.");
+    await page.goto("/admin/content/waiting", { waitUntil: "load" });
+    const table = page.getByRole("table", { name: "Waiting for my review" });
+    await table
+      .getByRole("row")
+      .filter({ hasText: stamp })
+      .first()
+      .waitFor({ timeout: 30_000 });
+    // The Review column is the third: brought into view where the table scrolls sideways.
+    await table
+      .getByRole("columnheader", { name: "Review" })
+      .evaluate(cell =>
+        cell.scrollIntoView({ inline: "center", block: "nearest" })
+      );
+    return;
+  }
+  if (state === "list-shapes") {
+    const stamp = `v${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    await oneInEachKind(page, stamp);
+    await page.goto("/admin/collections/reviewed-notes", { waitUntil: "load" });
+    await page.locator("[data-entry-search-input]").fill(stamp);
+    // The search lands after a pause: wait until every row drawn is one of this view's five.
+    await page.waitForFunction(
+      token => {
+        const rows = [...document.querySelectorAll("[data-row-id]")].filter(
+          row => row.checkVisibility()
+        );
+        return (
+          rows.length === 5 &&
+          rows.every(row => row.textContent.includes(token))
+        );
+      },
+      stamp,
+      { timeout: 30_000 }
+    );
+    // The Review column is the table's last, past the edge of a desktop window: the table is
+    // scrolled to its end, as a reader scrolls to it, so the capture shows the column.
+    await page.evaluate(() => {
+      for (const table of document.querySelectorAll("table")) {
+        let box = table.parentElement;
+        while (box !== null && box.scrollWidth <= box.clientWidth) {
+          box = box.parentElement;
+        }
+        if (box !== null) box.scrollLeft = box.scrollWidth;
+      }
+    });
+    return;
+  }
   const id = await created(page, "reviewed-notes", {
     title: "Spring launch notes",
     summary: "What changes for readers when the spring range goes live.",
   });
   await stepped(page, id, "submit");
+  if (state === "removed") {
+    leftInRemovedStage(id);
+    await opened(
+      page,
+      "reviewed-notes",
+      id,
+      // The note above the form, drawn at every width (the Review section's
+      // square is in a panel a phone and a tablet keep closed).
+      page.getByRole("region", { name: /no longer exists$/ })
+    );
+    return;
+  }
   if (state === "changes-asked") {
     await stepped(
       page,
@@ -178,7 +316,9 @@ export default async (page, { route }) => {
   if (state === "rereading") {
     await page
       .getByRole("textbox", { name: "Summary" })
-      .fill("What changes for readers when the spring range goes live, in May.");
+      .fill(
+        "What changes for readers when the spring range goes live, in May."
+      );
     await holdReviewReads(page);
     await page.getByRole("button", { name: "More ways to publish" }).click();
     await page

@@ -39,10 +39,9 @@ vi.mock("@clack/prompts", () => ({
   text: prompts.text,
   confirm: prompts.confirm,
 }));
-vi.mock("@nextlyhq/telemetry", () => ({
-  capture: vi.fn(),
-  classifyError: () => "unknown",
-}));
+vi.mock("@nextlyhq/telemetry", async () =>
+  (await import("./clack-recorder")).telemetry()
+);
 vi.mock("../utils/template", () => ({ copyTemplate }));
 vi.mock("../installers/dependencies", () => ({
   installDependencies: vi.fn(async () => {}),

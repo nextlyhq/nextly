@@ -34,6 +34,7 @@ import {
 import { resolveActingPerson } from "../local-owner/acting-person";
 import {
   databaseIn,
+  heldOnThisMachine,
   localOwnersFolder,
   ownerKey,
   writeOwnerChoice,
@@ -61,8 +62,10 @@ interface OpenDatabase {
 
 /** What the command reads from outside, so it can be driven without a terminal. */
 export interface WhoamiIo {
-  /** The database the run uses, as its line names it. */
-  database: Pick<DatabaseTarget, "target" | "dialect" | "place">;
+  /** The database the run uses, as its line names it, and the one a choice is kept for. */
+  database: Pick<DatabaseTarget, "target" | "dialect" | "place"> & {
+    identity?: string;
+  };
   /** The project folder the command runs in. */
   projectFolder: string;
   /** The record of choices (`localOwnersFolder()`). */
@@ -175,6 +178,19 @@ export async function runWhoami(
  * Opens the run's database read-only, after the configuration that names its PostgreSQL schema:
  * asking who the command line acts as changes nothing, and creates no database.
  */
+/**
+ * `database`, on this machine exactly where the gate holds a command to a person
+ * (`heldOnThisMachine`), so `whoami` names who every other command acts as.
+ */
+function heldHere<T extends DatabaseTarget>(database: T): T {
+  return {
+    ...database,
+    place: heldOnThisMachine(database, process.env.DATABASE_URL)
+      ? "local"
+      : "live",
+  };
+}
+
 async function openReadOnly(options: {
   config?: string;
   cwd?: string;
@@ -213,7 +229,7 @@ export async function whoamiAction(
       {
         // Found from the project, as the gate keys a choice; for a run in the folder it started
         // in, the run's line's own answer.
-        database: databaseIn(project),
+        database: heldHere(databaseIn(project)),
         projectFolder: project,
         ownersFolder: localOwnersFolder(),
         // The configuration found from the project already entered, `--config` read against it.

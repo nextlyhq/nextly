@@ -1,18 +1,19 @@
 /**
  * Background jobs API service.
  *
- * One read: the most recently touched jobs. There is deliberately no retry,
- * cancel or requeue here — those are writes on already-authorized work and the
- * server does not offer them.
+ * One read, the most recently touched jobs, and a person's two writes on one
+ * job: Retry and Cancel. What each does and when it is refused is the
+ * server's rule; these only send the request and hand back its answer, or
+ * its refusal as the parsed error envelope (`error.data.reason` says which).
  *
- * Session-or-key read, gated on `manage-background-jobs`. `lastError` carries
+ * All three are gated on `manage-background-jobs`. `lastError` carries
  * whatever a handler threw, so the response is private and uncached and its
  * text is delivered exactly as recorded.
  */
 
 import { fetcher } from "../lib/api/fetcher";
-import type { ListResponse } from "../lib/api/response-types";
-import type { JobListItem, ListJobsParams } from "../types/jobs";
+import type { ListResponse, MutationResponse } from "../lib/api/response-types";
+import type { JobAction, JobListItem, ListJobsParams } from "../types/jobs";
 
 /** Build the query string, omitting an unset limit so the server's default applies. */
 function toQuery(params: ListJobsParams): string {
@@ -44,6 +45,23 @@ export function listJobs(
   );
 }
 
+/**
+ * Retry or cancel the job `id` names. No body: the path names the job and the
+ * action, and who acted is the session's. Answers with the server's words and
+ * the job as the list shows it now.
+ */
+function actOnJob(
+  id: string,
+  action: JobAction
+): Promise<MutationResponse<JobListItem>> {
+  return fetcher<MutationResponse<JobListItem>>(
+    `/jobs/${encodeURIComponent(id)}/${action}`,
+    { method: "POST" },
+    true
+  );
+}
+
 export const jobsApi: {
   listJobs: typeof listJobs;
-} = { listJobs };
+  actOnJob: typeof actOnJob;
+} = { listJobs, actOnJob };

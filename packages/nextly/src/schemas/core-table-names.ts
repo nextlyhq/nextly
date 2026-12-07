@@ -100,6 +100,7 @@ export const CORE_TABLE_NAMES: readonly string[] = [
   "nextly_webhooks",
   "nextly_webhook_deliveries",
   "nextly_notices",
+  "nextly_notice_settings",
   "nextly_dashboard_pins",
   "nextly_dashboard_preferences",
   "nextly_media_usage",

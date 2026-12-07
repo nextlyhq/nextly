@@ -88,11 +88,14 @@ import { changeLanguages, getLanguages } from "./api/languages";
 import {
   getNoticeCount,
   getNoticeKinds,
+  getNoticeSettings,
   getNotices,
   markNoticesRead,
   markNoticesUnread,
   markNoticesDone,
   markNoticesUndone,
+  resetNoticeSettings,
+  updateNoticeSetting,
 } from "./api/notices";
 import { getPluginPanelNumbers } from "./api/plugin-panel-numbers";
 import {
@@ -134,7 +137,7 @@ import {
 } from "./auth/caller-scope";
 import { COLLECTION_DEFINITION_PERMISSIONS } from "./auth/collection-definition-policy";
 import { readAccessTokenCookie } from "./auth/cookies/access-token-cookie";
-import { isUnsafeMethod, validateOrigin } from "./auth/csrf/validate";
+import { crossSiteSessionWrite } from "./auth/csrf/cross-site-session-write";
 import { hasAuthRateLimit } from "./auth/handlers/router";
 import { LIST_READ_GATES, requireListRead } from "./auth/list-read-gates";
 import type { SanitizedNextlyConfig } from "./collections/config/define-config";
@@ -189,7 +192,6 @@ import {
   SKIP_TIMEZONE_FORMAT_HEADER,
   withTimezoneFormatting,
 } from "./lib/date-formatting";
-import { env } from "./lib/env";
 import { writeGateFor } from "./lib/immutable-system-fields";
 import { createCorsMiddleware } from "./middleware/cors";
 import { defaultRestCallerReaders } from "./middleware/rest-callers";
@@ -464,6 +466,7 @@ const DIRECT_DISPATCH_SERVICES = new Set<string>([
   "schema",
   "contentEvents",
   "scheduledWork",
+  "activityLogRead",
   "rolesScreen",
   // The Email hub's Activity reads (`/api/email-deliveries`).
   "email",
@@ -653,6 +656,12 @@ async function handleNoticesRequest(
       return getNoticeCount(req);
     case "getNoticeKinds":
       return getNoticeKinds(req);
+    case "getNoticeSettings":
+      return getNoticeSettings(req);
+    case "updateNoticeSetting":
+      return updateNoticeSetting(req);
+    case "resetNoticeSettings":
+      return resetNoticeSettings(req);
     case "markNoticesRead":
       return markNoticesRead(req);
     case "markNoticesUnread":
@@ -1802,6 +1811,16 @@ async function serveServiceRequest(
     return handleScheduledWorkRequest(req);
   }
 
+  // ==================== ACTIVITY LOG ====================
+  // The Activity log's list, one row and its filters. The handler owns its
+  // authorization and dispatches on the parsed method. Loaded when the log is
+  // read, not with this module: every route would otherwise load the log's
+  // access rules and readers at boot.
+  if (service === "activityLogRead") {
+    const { handleActivityLogRequest } = await import("./api/activity-log");
+    return handleActivityLogRequest(req, method ?? "", routeParams ?? {});
+  }
+
   // ==================== JOBS DIRECT DISPATCH ====================
   // Beside the webhook drain and for the same reason: the handler owns its own
   // authorization, and it must stay above the shared body read below.
@@ -1815,6 +1834,13 @@ async function serveServiceRequest(
     // dangerous operation must never be what an unrecognised name falls into.
     if (method === "listJobs") return listJobsRoute(req);
     if (method === "runJobs") return runJobsRoute(req);
+    // A person's Retry or Cancel on one job, named by the path. Imported when
+    // asked for: the rule brings the access decision's graph, which no other
+    // jobs route needs.
+    if (method === "retryJob" || method === "cancelJob") {
+      const { jobActionRoute } = await import("./api/jobs-action-route");
+      return jobActionRoute(method, routeParams?.jobId ?? "")(req);
+    }
     throw NextlyError.notFound({
       message: `Unknown jobs operation: ${method}`,
       logContext: { service: "jobs", method },
@@ -2585,14 +2611,10 @@ async function refuseKeyWithoutIdentityGrant(
 }
 
 /**
- * The cross-site check an identity's unlink takes: a write the session
- * cookie authenticated is refused unless it came from the app's own origin,
- * or one the app allows — the origin half of the check the plugin route
- * dispatcher gives an authenticated route's cookie writes. A `SameSite=Lax`
- * cookie already stays off a cross-site write from another site; this holds
- * where the cookie does travel, from a sibling subdomain or a browser that
- * ignores the attribute. An API key carries no ambient cookie and sends no
- * browser origin, so it is exempt, as everywhere else.
+ * The cross-site check an identity's unlink takes: the origin half of the
+ * check the plugin route dispatcher gives an authenticated route's cookie
+ * writes, held in `auth/csrf/cross-site-session-write` with every other route
+ * that takes it.
  */
 function refuseCrossSiteIdentityWrite(
   req: Request,
@@ -2600,20 +2622,16 @@ function refuseCrossSiteIdentityWrite(
   httpMethod: string,
   caller: AuthContext | undefined
 ): Response | null {
-  if (
-    service !== "identities" ||
-    !isUnsafeMethod(httpMethod) ||
-    caller?.authMethod !== "session" ||
-    validateOrigin(req, env.NEXTLY_ALLOWED_ORIGINS_PARSED ?? [])
-  ) {
-    return null;
-  }
-  return buildErrorResponse(
-    NextlyError.csrfFailed({
-      logContext: { reason: "identity-write-cross-site", httpMethod },
-    }),
-    { requestId: readOrGenerateRequestId(req) }
+  if (service !== "identities") return null;
+  const refusal = crossSiteSessionWrite(
+    req,
+    httpMethod,
+    caller,
+    "identity-write-cross-site"
   );
+  return refusal === null
+    ? null
+    : buildErrorResponse(refusal, { requestId: readOrGenerateRequestId(req) });
 }
 
 function refuseRequest(

@@ -129,6 +129,53 @@ describe("the key across schemas and links", () => {
   });
 });
 
+describe("the key of a SQLite file the run's line does not print", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("keeps separate choices for one@local.db and two@local.db, by the files the driver opens", async () => {
+    const project = join(home, "project");
+    mkdirSync(project);
+    vi.stubEnv("DB_DIALECT", "sqlite");
+    const keyFor = async (url: string) => {
+      vi.stubEnv("DATABASE_URL", url);
+      return ownerKey(project, databaseIn(project));
+    };
+    const one = await keyFor("file:./one@local.db");
+    const two = await keyFor("file:./two@local.db");
+
+    expect(one).toContain(join(realpathSync(project), "one@local.db"));
+    expect(two).toContain(join(realpathSync(project), "two@local.db"));
+    await writeOwnerChoice(folder, one, {
+      userId: "u1",
+      email: "one@example.com",
+    });
+    await writeOwnerChoice(folder, two, {
+      userId: "u2",
+      email: "two@example.com",
+    });
+    expect(await readEnd(one)).toEqual({
+      userId: "u1",
+      email: "one@example.com",
+    });
+    expect(await readEnd(two)).toEqual({
+      userId: "u2",
+      email: "two@example.com",
+    });
+  });
+
+  it("keeps the key of a file the line prints as it was", async () => {
+    const project = join(home, "project");
+    mkdirSync(project);
+    vi.stubEnv("DB_DIALECT", "sqlite");
+    vi.stubEnv("DATABASE_URL", "file:./data/site.db");
+    expect(await ownerKey(project, databaseIn(project))).toBe(
+      `${realpathSync(project)} · ${join(realpathSync(project), "data", "site.db")} · SQLite`
+    );
+  });
+});
+
 describe("writing and reading a choice", () => {
   it("reads nothing chosen where there is no file", async () => {
     expect(await readEnd("a")).toBeUndefined();

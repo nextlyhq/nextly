@@ -10,6 +10,11 @@
  * classification storage uses and the access rule, and neither is worked out a
  * second time here.
  *
+ * A reader whose access stops at the language being written is refused the
+ * read of every language. Their page is read off the schema and the read of
+ * that language instead: what the schema keeps per language, among the fields
+ * that read answered, which leaves out every field they may not read.
+ *
  * @module components/features/translations/page/translation-fields
  */
 
@@ -113,16 +118,11 @@ export function fieldsWrittenPerLanguage(
   return new Set(written.map(({ path }) => path));
 }
 
-/** Where the page shows one field; undefined where the reader may not read it. */
-function placeOf(
-  field: FieldConfig,
-  path: string,
-  perLanguage: ValuesPerLanguage,
-  document: Readonly<Record<string, unknown>>
-): "rows" | "nested" | "shared" | "elsewhere" | undefined {
-  if (!Object.hasOwn(perLanguage, path)) {
-    return Object.hasOwn(document, path) ? "shared" : undefined;
-  }
+/** Where the page shows a field. */
+type Place = "rows" | "nested" | "shared" | "elsewhere";
+
+/** Where a field kept per language is shown, by what it holds. */
+function placeKeptPerLanguage(field: FieldConfig): Place {
   const type: string = field.type;
   if (OWN_EDITOR_TYPES.has(type)) return "elsewhere";
   if (!isContainer(field)) return "rows";
@@ -132,15 +132,59 @@ function placeOf(
 }
 
 /**
- * The document's fields as its translation page shows them, in the form's own
- * order: its top-level fields, those of an unnamed group among them. `document`
- * is a read of every language. A hidden field is not shown, as in the form.
+ * Where the page shows one field, by a read of every language; undefined where
+ * the reader may not read it.
  */
-export function translationFields(
-  fields: readonly FieldConfig[],
+function placeOf(
+  field: FieldConfig,
+  path: string,
+  perLanguage: ValuesPerLanguage,
   document: Readonly<Record<string, unknown>>
+): Place | undefined {
+  if (!Object.hasOwn(perLanguage, path)) {
+    return Object.hasOwn(document, path) ? "shared" : undefined;
+  }
+  return placeKeptPerLanguage(field);
+}
+
+/**
+ * Whether the schema keeps a field per language: by the test storage reads
+ * (`isFieldLocalized`), a container by the text inside it. Nothing an unnamed
+ * group saying it is not translated lays out is, as storage keeps it.
+ */
+function declaredPerLanguage(
+  field: FieldConfig,
+  path: string,
+  within: readonly FieldConfig[]
+): boolean {
+  const shared = within.some(
+    group => (group as { localized?: unknown }).localized === false
+  );
+  if (shared) return false;
+  if (isContainer(field)) return holdsText(field);
+  const { localized, virtual, options } = field as {
+    localized?: boolean;
+    virtual?: boolean;
+    options?: unknown;
+  };
+  return isFieldLocalized(
+    { type: field.type, name: path, localized, virtual, options },
+    true
+  );
+}
+
+/**
+ * Each field where `placeOf` puts it, in the form's own order; one it puts
+ * nowhere is left out. A hidden field is not shown, as in the form.
+ */
+function fieldSet(
+  fields: readonly FieldConfig[],
+  placeOf: (
+    field: FieldConfig,
+    path: string,
+    within: readonly FieldConfig[]
+  ) => Place | undefined
 ): TranslationFieldSet {
-  const perLanguage = valuesPerLanguage(document);
   const set: TranslationFieldSet = {
     rows: [],
     nested: [],
@@ -157,10 +201,43 @@ export function translationFields(
       label: labelOf(field, path),
       ...(within.length === 0 ? {} : { within }),
     };
-    const place = placeOf(field, path, perLanguage, document);
+    const place = placeOf(field, path, within);
     if (place === undefined) continue;
     set[place].push(shown);
     if (place === "rows" || place === "nested") set.written.push(shown);
   }
   return set;
+}
+
+/**
+ * The document's fields as its translation page shows them, in the form's own
+ * order: its top-level fields, those of an unnamed group among them. `document`
+ * is a read of every language. A hidden field is not shown, as in the form.
+ */
+export function translationFields(
+  fields: readonly FieldConfig[],
+  document: Readonly<Record<string, unknown>>
+): TranslationFieldSet {
+  const perLanguage = valuesPerLanguage(document);
+  return fieldSet(fields, (field, path) =>
+    placeOf(field, path, perLanguage, document)
+  );
+}
+
+/**
+ * The same, for a reader refused the read of every language: `written` is the
+ * read of the language being written. A field it answered is written here when
+ * the schema keeps it per language, and shared otherwise; one it left out the
+ * reader may not read.
+ */
+export function translationFieldsInOneLanguage(
+  fields: readonly FieldConfig[],
+  written: Readonly<Record<string, unknown>>
+): TranslationFieldSet {
+  return fieldSet(fields, (field, path, within) => {
+    if (!Object.hasOwn(written, path)) return undefined;
+    return declaredPerLanguage(field, path, within)
+      ? placeKeptPerLanguage(field)
+      : "shared";
+  });
 }

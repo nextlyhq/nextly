@@ -6,9 +6,14 @@
  * any administrator exists, setup and project work runs as no one: `nextly migrate` on a new
  * project is how the tables an administrator is kept in come to exist. Once one exists, every
  * command acts as the person, setup work included, and a chosen person who can no longer act
- * stops it. A command that drops or rewrites data or accounts runs only as a super-admin. A
- * command that works on the site's data is refused while there is no one to act as, and is held
- * to the person's permissions.
+ * stops it. The commands that exist to drop or rewrite data or accounts (`super-admin` below) run
+ * only as a super-admin. Any other command deletes data only under a consent to it, and only a
+ * super-admin may give one: the consent is checked where it is honoured
+ * (`data-loss-consent-check.ts`), whether it came by `--accept-data-loss`, by
+ * `NEXTLY_ACCEPT_DATA_LOSS` or would come by a yes at the terminal, so a setup command such as
+ * `db:sync`, `plugins uninstall`, `repair-columns --apply` or `migrate` deletes nothing for anyone
+ * else. A command that works on the site's data is refused while there is no one to act as, and
+ * is held to the person's permissions.
  *
  * Every command the program registers is named here, one way or the other; a test walks the
  * program and fails on any command missing, so a new command cannot skip the rule unseen.
@@ -20,7 +25,11 @@
  */
 import type { Command } from "commander";
 
-import type { RequestActor } from "../../auth/request-actor";
+import {
+  forgetDataLossConsent,
+  holdDataLossConsentTo,
+} from "../../domains/schema/migrate/data-loss-consent-check";
+import type { CliError } from "../errors/cli-error";
 
 import type { ActingPerson } from "./person";
 
@@ -135,6 +144,8 @@ let run: LocalOwnerRun | undefined;
 let settled: ActingPerson | undefined;
 /** Whether the run's gate has passed, a person resolved or, before any administrator, no one. */
 let held = false;
+/** The run's refusal of a consent to delete data, once its check has refused one. */
+let consentRefused: CliError | undefined;
 
 /** Records the command a run is about to run; the program calls it as each run begins. */
 export function beginLocalOwnerRun(
@@ -151,6 +162,9 @@ export function beginLocalOwnerRun(
   };
   settled = undefined;
   held = false;
+  consentRefused = undefined;
+  // A new run holds no consent to anyone until its gate says who it acts as, and has honoured none.
+  forgetDataLossConsent();
 }
 
 /** An entity a command works on, as it chose it: the archive's spelling of its kind. */
@@ -182,6 +196,31 @@ export function runToHold(): LocalOwnerRun | undefined {
 export function settleRunPerson(person: ActingPerson | undefined): void {
   settled = person;
   held = true;
+  // Settled again, the run's consent is held as the gate decides for this person, and by nobody
+  // for a run as no one.
+  holdDataLossConsentTo(undefined);
+}
+
+/**
+ * Holds the run's consent to deleting data to `refusal`: where a consent is honoured, the run
+ * records the refusal and throws it, before anything is deleted. Recorded, so the run ends with it
+ * (`runConsentRefusal`) whatever its command made of the error on the way out.
+ */
+export function refuseDataLossConsent(refusal: CliError): void {
+  holdDataLossConsentTo(() => {
+    consentRefused = refusal;
+    throw refusal;
+  });
+}
+
+/**
+ * The refusal of a consent to delete data this run met, if it met one: the error the run ends
+ * with, exit 2, in place of whatever its command made of it.
+ *
+ * @experimental
+ */
+export function runConsentRefusal(): CliError | undefined {
+  return consentRefused;
 }
 
 /**
@@ -196,13 +235,13 @@ export function runActingPerson(): ActingPerson | undefined {
 }
 
 /**
- * What a command's records name: the person the run acts as, as an actor and by the name kept
- * beside it, where it resolved one; nothing otherwise, for the writer's own default.
+ * Who a command's records name: the person the run acts as, by id and name, where it resolved
+ * one; undefined otherwise, for the writer's own default, the system.
  *
  * @experimental
  */
-export function runActor(): { actor?: RequestActor; actorName?: string } {
+export function runPersonRef(): { id: string; name: string } | undefined {
   return settled?.kind === "person"
-    ? { actor: { type: "user", id: settled.userId }, actorName: settled.name }
-    : {};
+    ? { id: settled.userId, name: settled.name }
+    : undefined;
 }

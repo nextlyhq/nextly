@@ -130,7 +130,7 @@ import { describeError } from "../../errors/index";
 import { NextlyError } from "../../errors/nextly-error";
 import { busyTableNotices } from "../busy-table-options";
 import { exitWithError } from "../errors";
-import { runActor } from "../local-owner/setup-only";
+import { runPersonRef } from "../local-owner/setup-only";
 import type { CommandContext } from "../program";
 import type { SupportedDialect } from "../utils/adapter";
 import { openMigrationCommand } from "../utils/command-prerequisites";
@@ -1339,6 +1339,12 @@ const QUIET: ReconcileLogger = {
   debug: () => undefined,
 };
 
+/** The person the run acts as, for a unit's retirement context; nothing where none is. */
+function personOfTheRun(): { by?: { id: string; name: string } } {
+  const by = runPersonRef();
+  return by === undefined ? {} : { by };
+}
+
 /**
  * The step recording what earlier runs left to record (`settleRetirements`), with or without a
  * logger: an UP's capture a DOWN would lose is settled whoever rolls back.
@@ -1347,9 +1353,7 @@ function settlerOf(
   run: { adapter: DrizzleAdapter; db: unknown; dialect: SupportedDialect },
   logger: ReconcileLogger = QUIET
 ): () => Promise<void> {
-  // Who the records name: the person the command line acts as, where it resolved one.
-  const actor = runActor();
-  return () => settleRetiredDocumentEvents({ ...run, logger, ...actor }, "up");
+  return () => settleRetiredDocumentEvents({ ...run, logger }, "up");
 }
 
 /**
@@ -1605,6 +1609,9 @@ export async function downDatabaseDeps(args: {
               ),
             unheld: (source, reason) =>
               (args.logger ?? QUIET).warn(unheldWhileDropped(source, reason)),
+            // The person the command line acts as, whom the deletion events of what the DOWN
+            // drops name.
+            ...personOfTheRun(),
           },
         },
         after,
@@ -1618,7 +1625,6 @@ export async function downDatabaseDeps(args: {
         db,
         dialect,
         logger,
-        ...runActor(),
       }).catch((error: unknown) => {
         logger.warn(
           `${unit.source} is rolled back; the deletion events of what it dropped were not recorded (${

@@ -149,6 +149,9 @@ const ApiKeysPage = lazyRoute(
 const BackgroundJobsPage = lazyRoute(
   () => import("./dashboard/settings/background-jobs/index")
 );
+const ActivityLogPage = lazyRoute(
+  () => import("./dashboard/settings/activity-log/index")
+);
 const SettingsPage = lazyRoute(() => import("./dashboard/settings/index"));
 const SettingsPermissionsPage = lazyRoute(
   () => import("./dashboard/settings/permissions/index")
@@ -859,6 +862,15 @@ export const routeConfig: Record<string, RouteConfig> = {
     screenName: settingsScreen(ROUTES.SETTINGS_BACKGROUND_JOBS),
     type: "private",
     requiredPermission: "manage-background-jobs",
+    section: overridableBy("settings"),
+  },
+  // The Activity log is read with its own permission, the one its read
+  // routes ask; anyone else gets the same refusal as any missing permission.
+  [ROUTES.SETTINGS_ACTIVITY_LOG]: {
+    component: ActivityLogPage,
+    screenName: settingsScreen(ROUTES.SETTINGS_ACTIVITY_LOG),
+    type: "private",
+    requiredPermission: "read-activity-log",
     section: overridableBy("settings"),
   },
   // Workflows are read by whoever may read settings or change them, as the

@@ -24,8 +24,8 @@ import { resolveLocalOwner } from "./resolve";
 export interface ActingPersonPlace {
   /** The project folder the command runs in. */
   projectFolder: string;
-  /** The database, as the run's line names it. */
-  database: Pick<DatabaseTarget, "target" | "dialect">;
+  /** The database, as the run's line names it, and the one a choice is kept for (`identity`). */
+  database: Pick<DatabaseTarget, "target" | "dialect"> & { identity?: string };
   /** The record of choices (`localOwnersFolder()`). */
   ownersFolder: string;
   /** The command, as typed after `nextly`, for the refusal's words. */

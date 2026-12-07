@@ -127,6 +127,15 @@ export const SETTINGS_NAV: readonly SettingsNavGroup[] = [
         // language is added.
         gate: { kind: "permission", permission: READ_SETTINGS },
       },
+      {
+        id: "activity-log",
+        label: "Activity log",
+        icon: Activity,
+        href: ROUTES.SETTINGS_ACTIVITY_LOG,
+        // The permission the page's route and its read ask, so the link and
+        // the page agree, and a holder of it alone still reaches Settings.
+        gate: { kind: "permission", permission: "read-activity-log" },
+      },
     ],
   },
   {
