@@ -17,10 +17,14 @@
  * @module domains/auth/services/role-change-rows
  */
 
+import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 import { eq, inArray, type Column, type Table } from "drizzle-orm";
 
 import { batches } from "../../../auth/access/retired-manage-permissions";
 import { drizzleHandleOf } from "../../../shared/lib/drizzle-handle-of";
+import { LockedBaseline } from "../../../shared/lib/locked-baseline";
+import type { LockableRead, RowLockServer } from "../../../shared/lib/row-lock";
+import { rowLockServer } from "../../audit/audit-log-writer";
 
 import { recordPeopleChange } from "./people-change-row";
 import type { SecurityActor } from "./security-actor";
@@ -29,22 +33,53 @@ import type { SecurityActor } from "./security-actor";
 export type RoleChangeBy = SecurityActor | null | undefined;
 
 /**
- * The tables a role row's names are read from, and how many parameters one
- * statement may bind on this database, so a read of many ids is split.
+ * The tables a role row's names are read from, how many parameters one
+ * statement may bind on this database, so a read of many ids is split, and
+ * the server facts a baseline's lock is taken in.
  */
 export interface RoleRowTables {
-  roles: Table & { id: Column; slug: Column };
+  roles: Table & {
+    id: Column;
+    slug: Column;
+    name: Column;
+    description: Column;
+    level: Column;
+  };
   permissions: Table & { id: Column; slug: Column };
   rolePermissions: Table & { roleId: Column; permissionId: Column };
   roleInherits: Table & { parentRoleId: Column; childRoleId: Column };
   /** The adapter's `maxParamsPerQuery`: SQLite's is 999. */
   maxParams: number;
+  /** The server a baseline is read under its lock on. */
+  server: RowLockServer;
 }
 
+/**
+ * The tables role rows read names from, as `tables` holds them, with the
+ * adapter's parameter limit, so a read of many ids is split, and the server
+ * a baseline is locked on.
+ */
+export function roleRowTablesOf(
+  tables: Omit<RoleRowTables, "maxParams" | "server">,
+  adapter: { getCapabilities(): { maxParamsPerQuery: number } },
+  dialect: SupportedDialect
+): RoleRowTables {
+  return {
+    ...tables,
+    maxParams: adapter.getCapabilities().maxParamsPerQuery,
+    server: rowLockServer(adapter, dialect),
+  };
+}
+
+/** A row read by `select().from().where()`, lockable where the server locks rows. */
 interface SlugReader {
   select(fields: unknown): {
     from(table: unknown): {
-      where(condition: unknown): Promise<Array<Record<string, unknown>>>;
+      where(condition: unknown): LockableRead<
+        Array<Record<string, unknown>>
+      > & {
+        limit(count: number): LockableRead<Array<Record<string, unknown>>>;
+      };
     };
   };
 }
@@ -72,30 +107,133 @@ async function slugsOf(
   return slugs.sort();
 }
 
-/** The permission ids `roleId` holds, read in `db`. */
-export async function grantsOf(
-  db: unknown,
-  tables: RoleRowTables,
-  roleId: string
-): Promise<Set<string>> {
-  const rows = await (db as SlugReader)
-    .select({ id: tables.rolePermissions.permissionId })
-    .from(tables.rolePermissions)
-    .where(eq(tables.rolePermissions.roleId, roleId));
-  return new Set(rows.map(row => String(row.id)));
+/** A role's own details, as a role row compares them before and after. */
+export interface RoleDetails {
+  name: unknown;
+  slug: unknown;
+  description: unknown;
+  level: unknown;
 }
 
-/** The role ids `roleId` inherits, read in `db`. */
-export async function inheritsOf(
+/**
+ * `roleId`'s own details, read in `db`, the change's transaction, under the
+ * exclusive lock on the role's row: every writer of the role, its grants and
+ * what it inherits takes that lock first, so none commits between this read
+ * and the change's write. Null when no role has the id.
+ */
+export async function roleDetailsUnderLock(
   db: unknown,
   tables: RoleRowTables,
   roleId: string
-): Promise<Set<string>> {
-  const rows = await (db as SlugReader)
-    .select({ id: tables.roleInherits.childRoleId })
-    .from(tables.roleInherits)
-    .where(eq(tables.roleInherits.parentRoleId, roleId));
-  return new Set(rows.map(row => String(row.id)));
+): Promise<LockedBaseline<RoleDetails | null>> {
+  const read = await LockedBaseline.read(
+    (db as SlugReader)
+      .select({
+        name: tables.roles.name,
+        slug: tables.roles.slug,
+        description: tables.roles.description,
+        level: tables.roles.level,
+      })
+      .from(tables.roles)
+      .where(eq(tables.roles.id, roleId))
+      .limit(1),
+    tables.server
+  );
+  return LockedBaseline.derive(read, ([row]) =>
+    row === undefined
+      ? null
+      : {
+          name: row.name,
+          slug: row.slug,
+          description: row.description,
+          level: row.level,
+        }
+  );
+}
+
+/**
+ * The ids in `column` of the rows of `table` whose `owner` is `roleId`, read
+ * in `db` under the role's lock (`roleDetailsUnderLock`) and as a locking
+ * read of the rows themselves: on MySQL a plain read answers from the
+ * snapshot the transaction's first read fixed, which can predate a change
+ * that committed while this one waited for the lock.
+ */
+async function idsUnderRoleLock(
+  db: unknown,
+  tables: RoleRowTables,
+  roleId: string,
+  table: Table,
+  owner: Column,
+  column: Column
+): Promise<LockedBaseline<Set<string>>> {
+  await roleDetailsUnderLock(db, tables, roleId);
+  const read = await LockedBaseline.read(
+    (db as SlugReader)
+      .select({ id: column })
+      .from(table)
+      .where(eq(owner, roleId)),
+    tables.server
+  );
+  return LockedBaseline.derive(
+    read,
+    rows => new Set(rows.map(row => String(row.id)))
+  );
+}
+
+/** The permission ids `roleId` holds, read in `db` under the role's lock. */
+export function grantsOf(
+  db: unknown,
+  tables: RoleRowTables,
+  roleId: string
+): Promise<LockedBaseline<Set<string>>> {
+  return idsUnderRoleLock(
+    db,
+    tables,
+    roleId,
+    tables.rolePermissions,
+    tables.rolePermissions.roleId,
+    tables.rolePermissions.permissionId
+  );
+}
+
+/** The role ids `roleId` inherits, read in `db` under the role's lock. */
+export function inheritsOf(
+  db: unknown,
+  tables: RoleRowTables,
+  roleId: string
+): Promise<LockedBaseline<Set<string>>> {
+  return idsUnderRoleLock(
+    db,
+    tables,
+    roleId,
+    tables.roleInherits,
+    tables.roleInherits.parentRoleId,
+    tables.roleInherits.childRoleId
+  );
+}
+
+/**
+ * The details a role edit moves, by name: a field sent as it stands is no
+ * change to it, as an editor sends the whole form. An empty value and none
+ * are the same, and a level is compared as a number.
+ */
+function roleDetailsMoved(
+  before: RoleDetails,
+  written: Partial<RoleDetails>
+): string[] {
+  const unchanged = (sent: unknown, stored: unknown) =>
+    sent === undefined || (sent || null) === (stored || null);
+  return [
+    ...(unchanged(written.name, before.name) ? [] : ["name"]),
+    ...(unchanged(written.slug, before.slug) ? [] : ["slug"]),
+    ...(unchanged(written.description, before.description)
+      ? []
+      : ["description"]),
+    ...(written.level === undefined ||
+    Number(written.level) === Number(before.level)
+      ? []
+      : ["level"]),
+  ];
 }
 
 /** The role as its rows name it: its id and its slug, read in `db`. */
@@ -146,9 +284,11 @@ export async function recordRoleCreated(
 }
 
 /**
- * A role's own details or inherited roles changed, in `tx`: `changed` names
- * the details that moved, and the inherited roles are compared before and
- * after. Nothing moved writes nothing.
+ * A role's own details or inherited roles changed, in `tx`. The details the
+ * edit wrote are compared with `details.before`, and what the role inherits
+ * now with `inheritsBefore`: both read under the role's lock in this
+ * transaction, so no other edit of the role sits between them and the
+ * write. Nothing moved writes nothing.
  */
 export async function recordRoleUpdated(
   tx: unknown,
@@ -156,23 +296,32 @@ export async function recordRoleUpdated(
   by: RoleChangeBy,
   roleId: string,
   change: {
-    changed: readonly string[];
-    inheritsBefore?: ReadonlySet<string>;
-    inheritsAfter?: ReadonlySet<string>;
+    details?: {
+      before: LockedBaseline<RoleDetails | null>;
+      written: Partial<RoleDetails>;
+    };
+    inheritsBefore?: LockedBaseline<ReadonlySet<string>>;
   }
 ): Promise<void> {
   if (by === undefined) return;
-  const before = change.inheritsBefore ?? new Set<string>();
-  const after = change.inheritsAfter ?? before;
+  const detailsBefore = change.details?.before.value;
+  const changed =
+    change.details && detailsBefore
+      ? roleDetailsMoved(detailsBefore, change.details.written)
+      : [];
+  const db = drizzleHandleOf(tx);
+  const before = change.inheritsBefore?.value ?? new Set<string>();
+  const after = change.inheritsBefore
+    ? (await inheritsOf(db, tables, roleId)).value
+    : before;
   const added = gained(before, after);
   const removed = gained(after, before);
-  if (change.changed.length === 0 && added.length === 0 && removed.length === 0)
+  if (changed.length === 0 && added.length === 0 && removed.length === 0)
     return;
-  const db = drizzleHandleOf(tx);
   await recordPeopleChange(tx, "role-updated", by ?? undefined, {
     metadata: {
       ...(await roleNamed(db, tables, roleId)),
-      ...(change.changed.length > 0 ? { changed: [...change.changed] } : {}),
+      ...(changed.length > 0 ? { changed } : {}),
       ...(added.length > 0
         ? {
             inheritsAdded: await slugsOf(
@@ -200,19 +349,20 @@ export async function recordRoleUpdated(
 /**
  * What a role grants changed, in `tx`, after the save's writes: one row
  * naming every permission the save gave and took, compared against
- * `before`, what the role held when the save began. A save that moved
- * nothing writes nothing.
+ * `before`, what the role held when the save began, read under the role's
+ * lock in this transaction. A save that moved nothing writes nothing.
  */
 export async function recordRolePermissionsChanged(
   tx: unknown,
   tables: RoleRowTables,
   by: RoleChangeBy,
   roleId: string,
-  before: ReadonlySet<string>
+  held: LockedBaseline<ReadonlySet<string>>
 ): Promise<void> {
   if (by === undefined) return;
   const db = drizzleHandleOf(tx);
-  const after = await grantsOf(db, tables, roleId);
+  const before = held.value;
+  const after = (await grantsOf(db, tables, roleId)).value;
   const added = gained(before, after);
   const removed = gained(after, before);
   if (added.length === 0 && removed.length === 0) return;
@@ -227,18 +377,22 @@ export async function recordRolePermissionsChanged(
 
 /**
  * A role deleted, in `tx`, before its row goes, so its slug can still be
- * read: `holders` is how many assignments of it the deletion removes.
+ * read: `holders` is how many assignments of it the deletion removes, counted
+ * under the role's lock in this transaction.
  */
 export async function recordRoleDeleted(
   tx: unknown,
   tables: RoleRowTables,
   by: RoleChangeBy,
   roleId: string,
-  holders: number
+  holders: LockedBaseline<number>
 ): Promise<void> {
   if (by === undefined) return;
   const db = drizzleHandleOf(tx);
   await recordPeopleChange(tx, "role-deleted", by ?? undefined, {
-    metadata: { ...(await roleNamed(db, tables, roleId)), holders },
+    metadata: {
+      ...(await roleNamed(db, tables, roleId)),
+      holders: holders.value,
+    },
   });
 }

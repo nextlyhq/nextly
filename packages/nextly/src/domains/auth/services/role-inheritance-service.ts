@@ -22,6 +22,7 @@ import {
   recordRoleUpdated,
   type RoleChangeBy,
   type RoleRowTables,
+  roleRowTablesOf,
 } from "./role-change-rows";
 import { listDescendantRoleIds } from "./role-descendants";
 import {
@@ -111,7 +112,10 @@ export class RoleInheritanceService extends BaseService {
           [childRoleId],
           { parentRoleId, childRoleId }
         );
-        // After the super-admin lock, before the role's own rows.
+        // After the super-admin lock, before the role's own rows. What the
+        // role inherited is read under the exclusive lock on its row, which
+        // every edit of what it inherits takes, so none commits between this
+        // read and the write below.
         await this.lockActor(tx, by);
         const inheritsBefore = await inheritsOf(
           tx,
@@ -121,18 +125,19 @@ export class RoleInheritanceService extends BaseService {
         const txDb = tx as RBACDatabaseInstance;
         const { roleInherits } = this.tables;
 
-        // Avoid duplicate errors across dialects by pre-checking
-        const duplicate = await (tx as LastSuperAdminTx)
-          .select({ id: roleInherits.id })
-          .from(roleInherits)
-          .where(
-            and(
-              eq(roleInherits.parentRoleId, parentRoleId),
-              eq(roleInherits.childRoleId, childRoleId)
-            )
-          )
-          .limit(1);
-        if (duplicate.length > 0) return;
+        // Already inherited: nothing to add, and no duplicate to fail on.
+        // Answered from the reading taken under the role's lock, not a plain
+        // read: on MySQL a plain read answers from the snapshot the checks
+        // above fixed, which can predate the inheritance being taken off
+        // while this waited, and the add would then be dropped. Ids compared
+        // as the database matches them (case-insensitively on MySQL).
+        const sameId =
+          this.dialect === "mysql"
+            ? (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
+            : (a: string, b: string) => a === b;
+        if ([...inheritsBefore.value].some(id => sameId(id, childRoleId))) {
+          return;
+        }
 
         const id = `${parentRoleId}::${childRoleId}`;
         try {
@@ -156,9 +161,7 @@ export class RoleInheritanceService extends BaseService {
         // Read back rather than assumed: a duplicate another request wrote
         // first leaves nothing this one added, and no row.
         await recordRoleUpdated(tx, this.roleRows(), by, parentRoleId, {
-          changed: [],
           inheritsBefore,
-          inheritsAfter: await inheritsOf(tx, this.roleRows(), parentRoleId),
         });
       });
 
@@ -192,6 +195,8 @@ export class RoleInheritanceService extends BaseService {
           this.dialect,
           { kind: "removeInheritance", parentRoleId, childRoleId }
         );
+        // What the role inherited, under the exclusive lock on its row (as
+        // when adding).
         await this.lockActor(tx, by);
         const inheritsBefore = await inheritsOf(
           tx,
@@ -207,9 +212,7 @@ export class RoleInheritanceService extends BaseService {
             )
           );
         await recordRoleUpdated(tx, this.roleRows(), by, parentRoleId, {
-          changed: [],
           inheritsBefore,
-          inheritsAfter: await inheritsOf(tx, this.roleRows(), parentRoleId),
         });
       });
 
@@ -244,10 +247,7 @@ export class RoleInheritanceService extends BaseService {
    * limit, so a read of many ids is split (`role-change-rows`).
    */
   private roleRows(): RoleRowTables {
-    return {
-      ...this.tables,
-      maxParams: this.adapter.getCapabilities().maxParamsPerQuery,
-    };
+    return roleRowTablesOf(this.tables, this.adapter, this.dialect);
   }
 
   /** `id` as its role's row spells it, or as given when no role has it. */

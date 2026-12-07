@@ -26,6 +26,7 @@ vi.mock("../people-change-row", () => ({
   },
 }));
 
+import { LockedBaseline } from "../../../../shared/lib/locked-baseline";
 import {
   recordRolePermissionsChanged,
   type RoleRowTables,
@@ -35,7 +36,13 @@ import {
 const column = (name: string) => ({ name }) as never;
 
 const tables = {
-  roles: { id: column("roles.id"), slug: column("roles.slug") },
+  roles: {
+    id: column("roles.id"),
+    slug: column("roles.slug"),
+    name: column("roles.name"),
+    description: column("roles.description"),
+    level: column("roles.level"),
+  },
   permissions: { id: column("p.id"), slug: column("p.slug") },
   rolePermissions: {
     roleId: column("rp.roleId"),
@@ -46,7 +53,18 @@ const tables = {
     childRoleId: column("ri.child"),
   },
   maxParams: 2,
+  // SQLite takes no row lock, so the reads below are plain ones.
+  server: { dialect: "sqlite" },
 } as unknown as RoleRowTables;
+
+/** What the role held before the save: nothing, as a locked read found it. */
+const heldNothing = () =>
+  LockedBaseline.read(
+    Object.assign(Promise.resolve(new Set<string>()), {
+      for: () => Promise.resolve(new Set<string>()),
+    }),
+    { dialect: "sqlite" }
+  );
 
 describe("a role row's names, read in batches", () => {
   it("reads no more ids in one statement than the adapter allows", async () => {
@@ -54,19 +72,31 @@ describe("a role row's names, read in batches", () => {
     const db = {
       select: (fields: Record<string, unknown>) => ({
         from: (table: unknown) => ({
-          where: async () => {
-            // What the role holds now: every id, so all five were added.
-            if ("id" in fields) return held.map(id => ({ id }));
-            // The ids the condition just built for this statement.
-            const ids = bound.ids.at(-1) ?? [];
-            return ids.map(id => ({
-              slug: table === tables.roles ? "desk" : `read-${id}`,
-            }));
+          where: () => {
+            const rows = (async () => {
+              // What the role holds now: every id, so all five were added.
+              if ("id" in fields) return held.map(id => ({ id }));
+              // The ids the condition just built for this statement.
+              const ids = bound.ids.at(-1) ?? [];
+              return ids.map(id => ({
+                slug: table === tables.roles ? "desk" : `read-${id}`,
+              }));
+            })();
+            // The role's own row, read under its lock first.
+            return Object.assign(rows, {
+              limit: async () => [{ name: "Desk", slug: "desk" }],
+            });
           },
         }),
       }),
     };
-    await recordRolePermissionsChanged(db, tables, null, "role-1", new Set());
+    await recordRolePermissionsChanged(
+      db,
+      tables,
+      null,
+      "role-1",
+      await heldNothing()
+    );
     const permissionReads = bound.ids.filter(ids => !ids.includes("role-1"));
     // Every id was read, and none in a statement of more than two.
     expect(permissionReads.flat().sort()).toEqual(held);

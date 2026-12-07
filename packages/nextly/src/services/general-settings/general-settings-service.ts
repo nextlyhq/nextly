@@ -34,6 +34,7 @@ import { eq, sql } from "drizzle-orm";
 
 import type { RequestActor } from "../../auth/request-actor";
 import { loadedDialect } from "../../database/dialect-tables";
+import { rowLockServer } from "../../domains/audit/audit-log-writer";
 import { recordSettingsActivity } from "../../domains/audit/record-settings-activity";
 import { flushContentChange } from "../../domains/flush-content-change";
 import { PLUGIN_SETTINGS_ACTIVITY_COLLECTION as SITE_SETTINGS_ACTIVITY_COLLECTION } from "../../domains/plugins/settings-activity";
@@ -48,6 +49,7 @@ import {
   markFollowedChanged,
   type FollowedState,
 } from "../../shared/lib/followed-value";
+import { LockedBaseline } from "../../shared/lib/locked-baseline";
 import { sameStoredValue } from "../../shared/lib/same-stored-value";
 import { BaseService } from "../base-service";
 import type { Logger } from "../shared";
@@ -118,6 +120,19 @@ const SETTING_KEYS = [
   "customSidebarGroups",
   "pluginPlacements",
 ] as const;
+
+/**
+ * The settings `data` moves, compared with the row as it stood, read under
+ * the save's lock on it: a value written as it stands is no change.
+ */
+function settingsMoved(
+  before: LockedBaseline<Record<string, unknown>>,
+  data: Partial<GeneralSettingsUpdate>
+): string[] {
+  return SETTING_KEYS.filter(
+    key => key in data && !sameStoredValue(before.value[key], data[key])
+  );
+}
 
 export class GeneralSettingsService extends BaseService {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -314,12 +329,23 @@ export class GeneralSettingsService extends BaseService {
     area: SettingsArea
   ): Promise<void> {
     const db = tx as typeof this.db;
-    const existing = await db.select().from(this.siteSettings).limit(1);
+    // The settings row as it stands, read under the exclusive lock on it
+    // that the write below then holds until it commits: a plain read, even
+    // in this transaction, lets another save commit between it and the
+    // write, and setting a value back to what that read saw would then
+    // record nothing. A locking read also reads what is committed now on
+    // MySQL, not a snapshot. A first save finds no row to lock; a second
+    // first save at the same moment then fails on the row's key rather
+    // than committing a wrong record.
+    const existing = await LockedBaseline.read<Record<string, unknown>[]>(
+      db.select().from(this.siteSettings).limit(1),
+      rowLockServer(this.adapter, this.dialect)
+    );
 
-    const hasRow = existing && existing.length > 0;
-    const stored = (hasRow ? existing[0] : {}) as Record<string, unknown>;
-    const moved = SETTING_KEYS.filter(
-      key => key in data && !sameStoredValue(stored[key], data[key])
+    const hasRow = existing.value.length > 0;
+    const moved = settingsMoved(
+      LockedBaseline.derive(existing, rows => rows[0] ?? {}),
+      data
     );
     await recordSettingsActivity(
       {

@@ -97,6 +97,7 @@ import type { EmailService } from "../../../services/email/email-service";
 import { serviceContainerFor } from "../../../services/service-container-for";
 import type { Logger } from "../../../services/shared";
 import { affectedRowCount } from "../../../shared/lib/affected-row-count";
+import { LockedBaseline } from "../../../shared/lib/locked-baseline";
 import { storageTypeToken } from "../../../shared/lib/plugin-storage";
 import { requireFilterValue } from "../../../shared/lib/require-filter-value";
 import { sameStoredValue } from "../../../shared/lib/same-stored-value";
@@ -159,6 +160,7 @@ import {
 import { passwordColumns, updateUserEndingSessions } from "./password-write";
 import { activationChanges } from "./user-activation";
 import {
+  accountUnderLock,
   creationVia,
   creatorOf,
   recordUserCreated,
@@ -2233,27 +2235,33 @@ export class UserMutationService extends BaseService {
       // The custom fields whose stored value the write moved, by name, for
       // the update's security row. A form resends every field, so a field
       // sent as it stands is not among them.
-      let customFieldsMoved: string[] = [];
+      let customFieldsMoved: LockedBaseline<readonly string[]> | undefined;
       const writeCustomFields = async (txDb: DrizzleTransactionLike) => {
         if (!customFieldTable) return;
         try {
           const now = new Date();
           // Required by Drizzle ORM — runtime-generated tables need untyped db access
           const db = txDb as unknown as DrizzleChain;
-          // Check if user_ext row exists. DrizzleChain await resolves
-          // to Record<string, unknown>[] already. The whole row, so what the
-          // update moves can be told from what it resends.
-          const existingExt = await db
-            .select()
-            .from(customFieldTable)
-            .where(eq(customFieldTable.user_id as Column, currentUser.id))
-            .limit(1);
-          const stored = existingExt[0] ?? {};
-          customFieldsMoved = Object.keys(customFieldUpdates).filter(
-            name => !sameStoredValue(stored[name], customFieldUpdates[name])
+          // Check if user_ext row exists. The whole row, so what the update
+          // moves can be told from what it resends: read under the lock on
+          // the account's row this transaction already holds, and as a
+          // locking read of the row itself, so on MySQL it reads what is
+          // committed now rather than an earlier snapshot.
+          const existingExt = await LockedBaseline.read(
+            txDb
+              .select()
+              .from(customFieldTable)
+              .where(eq(customFieldTable.user_id as Column, currentUser.id)),
+            rowLockServer(this.adapter, this.dialect)
           );
+          customFieldsMoved = LockedBaseline.derive(existingExt, rows => {
+            const stored = rows[0] ?? {};
+            return Object.keys(customFieldUpdates).filter(
+              name => !sameStoredValue(stored[name], customFieldUpdates[name])
+            );
+          });
 
-          if (existingExt.length > 0) {
+          if (existingExt.value.length > 0) {
             // UPDATE existing row with changed fields only
             await db
               .update(customFieldTable)
@@ -2373,6 +2381,17 @@ export class UserMutationService extends BaseService {
               by,
               { writesOwnRow: by?.userId === String(currentUser.id) }
             );
+            // What the account holds, read under the exclusive lock on its
+            // row that the write below then holds, for the security rows: the
+            // account read before the transaction plans the write, and a
+            // change another request committed since would be counted as
+            // this one's, or a value this one sets back missed.
+            const accountBefore = await accountUnderLock(
+              txDb,
+              users,
+              rowLockServer(this.adapter, this.dialect),
+              String(currentUser.id)
+            );
             if (hasFieldUpdates && endsSessions) {
               await updateUserEndingSessions(txDb, this.tables, this.dialect, {
                 userId: currentUser.id,
@@ -2415,13 +2434,13 @@ export class UserMutationService extends BaseService {
             }
             if (withCustomFields) await writeCustomFields(txDb);
             // Last, in the same transaction: what the update moved, named.
-            await recordUserUpdate(
-              txDb,
-              by,
-              String(currentUser.id),
-              hasFieldUpdates ? updateData : {},
-              withCustomFields ? customFieldsMoved : []
-            );
+            await recordUserUpdate(txDb, by, String(currentUser.id), {
+              before: accountBefore,
+              written: hasFieldUpdates ? updateData : {},
+              ...(withCustomFields && customFieldsMoved
+                ? { customFieldsMoved }
+                : {}),
+            });
           });
         try {
           await writeAccount(customFieldTable !== null);

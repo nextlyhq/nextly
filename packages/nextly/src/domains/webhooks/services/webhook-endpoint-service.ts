@@ -45,6 +45,7 @@ import type {
   nextlyWebhookDeliveries as deliveriesSqlite,
 } from "../../../schemas/webhooks/sqlite";
 import { BaseService } from "../../../shared/base-service";
+import { LockedBaseline } from "../../../shared/lib/locked-baseline";
 import {
   ExternalUrlError,
   validateExternalUrl,
@@ -247,19 +248,34 @@ function missedWindowOf(row: {
 }
 
 /**
- * The endpoint's row read under a row lock for the rest of `tx`, or `null`
- * when there is no live endpoint with this id (missing, or deleted).
+ * The endpoint's row read under a row lock for the rest of `tx`, as a
+ * baseline a change's record may be compared with, or `null` when there is
+ * no live endpoint with this id (missing, or deleted).
  */
+async function lockedLiveBaseline<R>(
+  tx: TransactionContext,
+  id: string
+): Promise<LockedBaseline<R> | null> {
+  const read = await LockedBaseline.select<R & { deletedAt: unknown }>(
+    tx,
+    "nextly_webhooks",
+    {
+      where: { and: [{ column: "id", op: "=", value: id }] },
+      limit: 1,
+    }
+  );
+  const [row] = read.value;
+  return row === undefined || row.deletedAt != null
+    ? null
+    : LockedBaseline.derive(read, (): R => row);
+}
+
+/** The endpoint's live row under its lock, as `lockedLiveBaseline` reads it. */
 async function lockedLiveRow<R>(
   tx: TransactionContext,
   id: string
 ): Promise<R | null> {
-  const [row] = await tx.select<R & { deletedAt: unknown }>("nextly_webhooks", {
-    where: { and: [{ column: "id", op: "=", value: id }] },
-    limit: 1,
-    forUpdate: true,
-  });
-  return row === undefined || row.deletedAt != null ? null : row;
+  return (await lockedLiveBaseline<R>(tx, id))?.value ?? null;
 }
 
 /**
@@ -283,9 +299,10 @@ function storedShape(value: unknown): string {
  * every field. Compared, never recorded: a header's value is a credential.
  */
 function movedFields(
-  row: WebhookRow,
+  before: LockedBaseline<WebhookRow>,
   patch: UpdateWebhookEndpointInput
 ): string[] {
+  const row = before.value;
   // Each field as sent beside it as stored: the flag read as a boolean, since
   // SQLite stores it as 0/1.
   const sentAndStored: Array<[string, unknown, unknown]> = [
@@ -333,18 +350,20 @@ function updateColumns(
 }
 
 /**
- * The row an update records in `tx`, naming the fields it moved on `row` and
- * whether it switched the endpoint off or on. An update that moved nothing
- * (every field resent as it stands) records nothing.
+ * The row an update records in `tx`, naming the fields it moved on `before`,
+ * the endpoint read under its lock in this transaction, and whether it
+ * switched the endpoint off or on. An update that moved nothing (every field
+ * resent as it stands) records nothing.
  */
 async function recordUpdate(
   tx: TransactionContext,
   id: string,
-  row: WebhookRow,
+  before: LockedBaseline<WebhookRow>,
   patch: UpdateWebhookEndpointInput,
   actor: RequestActor | null | undefined
 ): Promise<void> {
-  const moved = movedFields(row, patch);
+  const row = before.value;
+  const moved = movedFields(before, patch);
   if (moved.length === 0) return;
   const switched = moved.includes("enabled")
     ? patch.enabled
@@ -787,8 +806,9 @@ export class WebhookEndpointService extends BaseService {
     // one committed after finds the change already made.
     const written = await this.query(() =>
       this.adapter.transaction(async tx => {
-        const row = await lockedLiveRow<WebhookRow>(tx, id);
-        if (row === null) return false;
+        const before = await lockedLiveBaseline<WebhookRow>(tx, id);
+        if (before === null) return false;
+        const row = before.value;
         const now = new Date();
         const changes = updateColumns(row, patch, now);
         await tx.update("nextly_webhooks", changes, {
@@ -801,7 +821,7 @@ export class WebhookEndpointService extends BaseService {
         // In the same transaction, under the row's lock, judged against the
         // row as it stood: a switch-off the site committed first is read as
         // off, so turning it on is recorded as turning it on.
-        await recordUpdate(tx, id, row, patch, actor);
+        await recordUpdate(tx, id, before, patch, actor);
         return true;
       })
     );

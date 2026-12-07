@@ -21,6 +21,7 @@ import { resolveRelations } from "../../../../database/resolve-relations";
 import { NextlyError } from "../../../../errors/nextly-error";
 import { BaseService } from "../../../../services/base-service";
 import type { Logger } from "../../../../services/shared";
+import { LockedBaseline } from "../../../../shared/lib/locked-baseline";
 import { runReadsAndWritesInTransaction } from "../../../../shared/lib/read-transaction-scope";
 import { requireFilterValue } from "../../../../shared/lib/require-filter-value";
 import { isUniqueViolation } from "../../../../shared/lib/unique-violation";
@@ -31,13 +32,16 @@ import {
 } from "../../../users/services/last-super-admin";
 import { PUBLIC_ROLE_SLUG, refuseLinkingPublicRole } from "../public-role";
 import {
+  grantsOf,
   inheritsOf,
   recordRoleCreated,
   recordRoleDeleted,
   recordRolePermissionsChanged,
   recordRoleUpdated,
+  roleDetailsUnderLock,
   type RoleChangeBy,
   type RoleRowTables,
+  roleRowTablesOf,
 } from "../role-change-rows";
 import {
   afterRoleGrantsChanged,
@@ -829,20 +833,6 @@ export class RoleMutationService extends BaseService {
         });
       }
 
-      // The details this edit moves, by name, for its security row: a field
-      // sent as it stands is no change to it.
-      const detailsMoved = [
-        ...(unchanged(changes.name, currentRole.name) ? [] : ["name"]),
-        ...(unchanged(changes.slug, currentRole.slug) ? [] : ["slug"]),
-        ...(unchanged(changes.description, currentRole.description)
-          ? []
-          : ["description"]),
-        ...(changes.level === undefined ||
-        Number(changes.level) === Number(currentRole.level)
-          ? []
-          : ["level"]),
-      ];
-
       // Build update data
       const updateData: Record<string, unknown> = {};
       if (changes.name !== undefined) updateData.name = changes.name;
@@ -952,11 +942,20 @@ export class RoleMutationService extends BaseService {
                 }
               );
             }
-            // Who is editing, locked before the role's own rows, and what the
-            // role inherited before this edit, for its row. What it granted is
-            // read under the role's lock, below.
+            // Who is editing, locked before the role's own rows. Then what
+            // the role's row and what it inherits held before this edit, for
+            // its security row: read here, under the exclusive lock on the
+            // role's row this edit holds until it commits, so no other edit
+            // of the role commits between them and this edit's write. The
+            // role read before the transaction answers the checks above, not
+            // what moved. What it granted is read under the same lock, below.
             await this.lockActor(tx.getDrizzle(), by);
-            let grantsBefore: ReadonlySet<string> | undefined;
+            const detailsBefore = await roleDetailsUnderLock(
+              tx.getDrizzle(),
+              this.roleRows(),
+              storedRoleId
+            );
+            let grantsBefore: LockedBaseline<ReadonlySet<string>> | undefined;
             const inheritsBefore =
               changes.childRoleIds !== undefined
                 ? await inheritsOf(
@@ -986,17 +985,10 @@ export class RoleMutationService extends BaseService {
               // reads what is committed now rather than the snapshot an
               // earlier read of this transaction fixed: a save that committed
               // while this one waited is what this one replaces.
-              grantsBefore = new Set(
-                (
-                  await tx.select<{ permissionId: unknown }>(
-                    "role_permissions",
-                    {
-                      columns: ["permissionId"],
-                      where: this.whereEq("roleId", storedRoleId),
-                      forUpdate: true,
-                    }
-                  )
-                ).map(row => String(row.permissionId))
+              grantsBefore = await grantsOf(
+                tx.getDrizzle(),
+                this.roleRows(),
+                storedRoleId
               );
               // A retired `manage-` permission is stored as the plain four it
               // stands for, so a role saved with one never holds it, read under
@@ -1061,13 +1053,8 @@ export class RoleMutationService extends BaseService {
             // What the edit moved, in its transaction: its details and the
             // roles it inherits in one row, what it grants in another.
             await recordRoleUpdated(tx, this.roleRows(), by, storedRoleId, {
-              changed: detailsMoved,
-              ...(inheritsBefore
-                ? {
-                    inheritsBefore,
-                    inheritsAfter: new Set(uniqueChildRoleIds),
-                  }
-                : {}),
+              details: { before: detailsBefore, written: updateData },
+              ...(inheritsBefore ? { inheritsBefore } : {}),
             });
             if (grantsBefore) {
               await recordRolePermissionsChanged(
@@ -1127,10 +1114,7 @@ export class RoleMutationService extends BaseService {
    * limit, so a read of many ids is split (`role-change-rows`).
    */
   private roleRows(): RoleRowTables {
-    return {
-      ...this.tables,
-      maxParams: this.adapter.getCapabilities().maxParamsPerQuery,
-    };
+    return roleRowTablesOf(this.tables, this.adapter, this.dialect);
   }
 
   /**
@@ -1205,8 +1189,12 @@ export class RoleMutationService extends BaseService {
           );
           // Who is deleting it, locked before the role's own rows, and the
           // row naming the role written while it is still there to name.
+          // Who holds it is counted under the exclusive lock on the role's
+          // row and on the assignments themselves, so an assignment made
+          // while this waited is counted with those the deletion removes.
           await this.lockActor(tx.getDrizzle(), by);
-          const holders = await tx.select("user_roles", {
+          await roleDetailsUnderLock(tx.getDrizzle(), this.roleRows(), roleId);
+          const holders = await LockedBaseline.select(tx, "user_roles", {
             columns: ["id"],
             where: this.whereEq("roleId", roleId),
           });
@@ -1215,7 +1203,7 @@ export class RoleMutationService extends BaseService {
             this.roleRows(),
             by,
             String(role.id),
-            holders.length
+            LockedBaseline.derive(holders, rows => rows.length)
           );
           // Cascade first, then the role, so nothing references a row that is
           // already gone if the database is enforcing keys.

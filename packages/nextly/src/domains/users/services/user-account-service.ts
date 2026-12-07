@@ -27,10 +27,6 @@ import { NextlyError } from "../../../errors";
 import { BaseService } from "../../../services/base-service";
 import type { Logger } from "../../../services/shared";
 import { requireFilterValue } from "../../../shared/lib/require-filter-value";
-import {
-  readUnderRowLock,
-  type LockableRead,
-} from "../../../shared/lib/row-lock";
 import { rowLockServer } from "../../audit/audit-log-writer";
 import { recordPeopleChange } from "../../auth/services/people-change-row";
 import {
@@ -46,6 +42,7 @@ import {
   updateUserEndingSessions,
   type PasswordWriteTx,
 } from "./password-write";
+import { accountUnderLock, recordUserUpdate } from "./user-change-rows";
 import { UserQueryService } from "./user-query-service";
 
 /**
@@ -226,42 +223,39 @@ export class UserAccountService extends BaseService {
         // next. Read before the lock, an edit committed while this one
         // waited would be missed: this one changing it back would then
         // compare equal to the old reading and record nothing.
-        const [current] = (await readUnderRowLock(
-          (tx as typeof this.db)
-            .select({ id: users.id, name: users.name, image: users.image })
-            .from(users)
-            .where(eq(users.id, userId))
-            .limit(1) as unknown as LockableRead<unknown[]>,
+        const before = await accountUnderLock(
+          tx,
+          users,
           rowLockServer(this.adapter, this.dialect),
-          "exclusive"
-        )) as Array<{ id: unknown; name: unknown; image: unknown }>;
-        if (current === undefined) {
+          String(userId)
+        );
+        if (before.value === null) {
           throw NextlyError.notFound({
             logContext: { entity: "user", userId },
           });
         }
-        // The person's own details that moved. Their interface language is a
-        // preference of their own, which changes nothing anyone else sees,
-        // so it is not among them.
-        const changed = (["name", "image"] as const).filter(
-          field =>
-            updateData[field] !== undefined &&
-            (updateData[field] ?? null) !== (current[field] ?? null)
-        );
         // The person, as the account the row reads it from, by its stored id.
-        const self = String(current.id);
+        const self = String(before.value.id);
         await (tx as typeof this.db)
           .update(users)
           .set(updateData)
           .where(eq(users.id, userId));
-        if (changed.length > 0) {
-          await recordPeopleChange(
-            tx,
-            "user-updated",
-            { userId: self, actor: { type: "user", id: self } },
-            { targetUserId: self, metadata: { changed } }
-          );
-        }
+        // The person's own details that moved, as an administrator's edit
+        // records them. Their interface language is a preference of their
+        // own, which changes nothing anyone else sees, so it is not among
+        // them.
+        await recordUserUpdate(
+          tx,
+          { userId: self, actor: { type: "user", id: self } },
+          self,
+          {
+            before,
+            written: {
+              ...(changes.name !== undefined ? { name: changes.name } : {}),
+              ...(changes.image !== undefined ? { image: changes.image } : {}),
+            },
+          }
+        );
       });
     } catch (error) {
       // An account gone by the time its lock was taken is answered as gone.

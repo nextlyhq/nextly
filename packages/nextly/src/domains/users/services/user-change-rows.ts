@@ -10,7 +10,12 @@
  * @module domains/users/services/user-change-rows
  */
 
+import { eq, type Column } from "drizzle-orm";
+
 import type { RequestActor } from "../../../auth/request-actor";
+import { LockedBaseline } from "../../../shared/lib/locked-baseline";
+import type { LockableRead, RowLockServer } from "../../../shared/lib/row-lock";
+import { sameStoredValue } from "../../../shared/lib/same-stored-value";
 import type { UserUpdateData } from "../../../types/database-operations";
 import { recordPeopleChange } from "../../auth/services/people-change-row";
 import type { SecurityActor } from "../../auth/services/security-actor";
@@ -100,24 +105,99 @@ export function recordUserCreated(
  */
 const DETAIL_COLUMNS = ["email", "name", "image", "emailVerified"] as const;
 
+/** What an account held before an update, as its rows compare it. */
+export interface AccountBefore {
+  /** The account's id as its row spells it. */
+  id: unknown;
+  email: unknown;
+  name: unknown;
+  image: unknown;
+  emailVerified: unknown;
+  isActive: unknown;
+  deactivatedAt: unknown;
+}
+
+/** The account columns `accountUnderLock` reads. */
+type AccountColumns = { [K in keyof AccountBefore]: Column };
+
+/** A one-row select that can take a row lock. */
+interface AccountReader {
+  select(fields: unknown): {
+    from(table: unknown): {
+      where(condition: unknown): {
+        limit(count: number): LockableRead<unknown[]>;
+      };
+    };
+  };
+}
+
+/**
+ * What account `userId` holds, read in `tx`, the update's transaction, under
+ * the exclusive lock on its row that the update's write then holds until it
+ * commits: no other change to the account commits between this read and the
+ * write, so the update's rows name only what it moved. Null when no account
+ * has the id.
+ */
+export async function accountUnderLock(
+  tx: unknown,
+  users: AccountColumns,
+  server: RowLockServer,
+  userId: string
+): Promise<LockedBaseline<AccountBefore | null>> {
+  const read = await LockedBaseline.read(
+    (tx as AccountReader)
+      .select({
+        id: users.id,
+        email: users.email,
+        name: users.name,
+        image: users.image,
+        emailVerified: users.emailVerified,
+        isActive: users.isActive,
+        deactivatedAt: users.deactivatedAt,
+      })
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1),
+    server
+  );
+  return LockedBaseline.derive(
+    read,
+    rows => (rows[0] as AccountBefore | undefined) ?? null
+  );
+}
+
 /**
  * Write the rows one update of an account records, in `tx`, after its
  * writes: `user-updated` naming the details and custom fields that moved,
  * `password-changed` when someone set its password, and `user-deactivated`
  * or `user-reactivated` when it was switched off or on. An update that moved
  * none of these writes none; a role it gave or took has rows of its own.
+ *
+ * What moved is what `written` holds that `before` did not: the account read
+ * under its lock in this transaction, before the write (`accountUnderLock`).
+ * A detail written as the row already held it did not move, and neither did
+ * an account switched off that was off already. `customFieldsMoved` names the
+ * custom fields that moved, compared with their row read under the same lock.
  */
 export async function recordUserUpdate(
   tx: unknown,
   by: SecurityActor | undefined,
   userId: string,
-  written: UserUpdateData,
-  customFieldsMoved: readonly string[]
+  update: {
+    before: LockedBaseline<AccountBefore | null>;
+    written: UserUpdateData;
+    customFieldsMoved?: LockedBaseline<readonly string[]>;
+  }
 ): Promise<void> {
+  const before = update.before.value;
+  if (before === null) return;
+  const { written } = update;
   const changed: string[] = DETAIL_COLUMNS.filter(
-    column => written[column] !== undefined
+    column =>
+      written[column] !== undefined &&
+      !sameStoredValue(before[column], written[column])
   );
-  changed.push(...customFieldsMoved);
+  changed.push(...(update.customFieldsMoved?.value ?? []));
   const target = { targetUserId: userId };
   if (changed.length > 0) {
     await recordPeopleChange(tx, "user-updated", by, {
@@ -128,9 +208,15 @@ export async function recordUserUpdate(
   if (written.passwordHash !== undefined) {
     await recordPeopleChange(tx, "password-changed", by, target);
   }
-  if (written.isActive === false) {
+  const wasActive = sameStoredValue(before.isActive, true);
+  // Switched off: an account that was on, or one never deactivated, such as
+  // a self-registration still waiting on its link, which this stops.
+  if (
+    written.isActive === false &&
+    (wasActive || before.deactivatedAt == null)
+  ) {
     await recordPeopleChange(tx, "user-deactivated", by, target);
-  } else if (written.isActive === true) {
+  } else if (written.isActive === true && !wasActive) {
     await recordPeopleChange(tx, "user-reactivated", by, target);
   }
 }
