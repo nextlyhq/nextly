@@ -50,7 +50,10 @@ import {
   valuesPerLanguage,
   type TranslationField,
 } from "@admin/components/features/translations/page/translation-fields";
-import { claimFrom } from "@admin/components/features/translations/page/translation-save";
+import {
+  changedRows,
+  claimFrom,
+} from "@admin/components/features/translations/page/translation-save";
 import { TranslationCards } from "@admin/components/features/translations/page/TranslationCards";
 import {
   TranslationFieldRow,
@@ -297,6 +300,9 @@ function LoadedItem(props: LoadedItemProps): JSX.Element {
   const site = useLocalization();
   const [chosen, setChosen] = useState<string | undefined>(undefined);
   const [saving, setSaving] = useState(false);
+  // A Save and next that found nothing changed: the item stays, and says so
+  // until the translator changes something.
+  const [unchanged, setUnchanged] = useState(false);
   const pane = useRef<HTMLDivElement | null>(null);
 
   // The sources of the item's field, read the way the page reads them: the
@@ -385,12 +391,23 @@ function LoadedItem(props: LoadedItemProps): JSX.Element {
 
   const saveAndNext = async () => {
     setSaving(true);
+    setUnchanged(false);
     try {
+      // Asked before the save, of the values it is about to read: a form with
+      // nothing changed answers true without sending anything, and an item
+      // nothing was saved for is still work, so it stays.
+      const nothingChanged =
+        changedRows(rows, form.getValues(), form.formState.defaultValues ?? {})
+          .length === 0;
       // False is a save that did not happen: fields held to their rules, or
       // words typed while it was on its way. The item stays; the form has
       // said what is wrong.
       const settled = await editing.save();
       if (!settled) return;
+      if (nothingChanged) {
+        setUnchanged(true);
+        return;
+      }
       onSaved();
     } finally {
       setSaving(false);
@@ -511,6 +528,11 @@ function LoadedItem(props: LoadedItemProps): JSX.Element {
             <p className="text-xs text-muted-foreground">{reach}</p>
           ) : null}
         </div>
+        <p role="status" className="mt-2 text-sm text-muted-foreground">
+          {unchanged && !editing.isDirty
+            ? "Nothing was changed, so nothing was saved. Change the translation, or skip this field."
+            : null}
+        </p>
 
         <VersionConflictDialog
           conflict={editing.conflict}

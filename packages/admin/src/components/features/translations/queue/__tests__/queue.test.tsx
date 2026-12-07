@@ -570,6 +570,30 @@ describe("the queue's item", () => {
     expect(await screen.findByRole("button", listed)).toBeTruthy();
   });
 
+  it("keeps the item, and says so, where Save and next found nothing changed", async () => {
+    const { QueueItem } = await import("../QueueItem");
+    const onSaved = vi.fn();
+    renderWithProviders(
+      <QueueItem
+        item={ITEM}
+        target={{ code: "es", label: "Spanish", rtl: false }}
+        defaultLocale="en"
+        onSaved={onSaved}
+        onSkipped={() => {}}
+        onDirtyChange={() => {}}
+      />
+    );
+    await screen.findByRole("group", { name: "Title" });
+    await userEvent.click(
+      screen.getByRole("button", { name: "Save and next" })
+    );
+    // Nothing was sent, so the out-of-date field is still out of date: the
+    // run must not drop it.
+    await screen.findByText(/Nothing was changed, so nothing was saved/);
+    expect(api.update).not.toHaveBeenCalled();
+    expect(onSaved).not.toHaveBeenCalled();
+  });
+
   it("offers no save to a reader who may only look, and says so", async () => {
     reader.update = "refused";
     const { QueueItem } = await import("../QueueItem");
