@@ -119,7 +119,7 @@ import {
 } from "../../domains/versions/draft-split-eligibility";
 import { resolveBuilderWebhooks } from "../../domains/webhooks/builder-webhooks";
 import { isConfigOwnedSource } from "../../domains/webhooks/recording-provenance";
-import { shownWorkflowSummary } from "../../domains/workflows/stage-presentation";
+import { schemaReadWorkflow } from "../../domains/workflows/stage-presentation";
 import { NextlyError } from "../../errors";
 import { transformRichTextFields } from "../../lib/field-transform";
 import { resolveBuilderRevalidate } from "../../revalidation/builder-revalidate";
@@ -1339,13 +1339,15 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
           // Single's label and slug.
           ownIdentityFields: svc.registry.getOwnIdentityFields(slug),
           // The workflow that holds this Single's publishing, so the editor
-          // knows whether a review state is coming before it reads one: one
-          // with none publishes without waiting. `null` where none is
-          // attached; read by signed-in callers only, as the route is.
-          workflow: await shownWorkflowSummary(
+          // knows whether a review state is coming before it reads one (one
+          // with none publishes without waiting), and the one its definition
+          // file names that this start could not use, so the Schema Builder
+          // warns of it: as every schema read says them (`schemaReadWorkflow`).
+          // Read by signed-in callers only, as the route is.
+          ...(await schemaReadWorkflow(
             "single",
             String((single as { slug?: string }).slug ?? "")
-          ),
+          )),
           // Whether a preview link names a language, as the mint decides it,
           // so the editor never mints one the route refuses.
           previewLinkLanguage: await singlePreviewLinkLanguage(slug),

@@ -932,17 +932,6 @@ const COLLECTIONS_METHODS: Record<
       const [marked] = await withRemovedFromCodeMarks("collection", [
         collectionWithViews as unknown as Record<string, unknown>,
       ]);
-      // The workflow its definition file names that this start could not use, so the Schema
-      // Builder warns of it on the collection; null where there is none.
-      const { workflowFallbackOf } = await import(
-        "../../domains/workflows/registry"
-      );
-      if (marked !== undefined) {
-        marked.workflowFallback = workflowFallbackOf(
-          "collection",
-          p.collectionName
-        );
-      }
       // As the Builder's editor reads it: a relationship the earlier Builder stored gets the
       // target and the Unique mark the editor reads (`withEditorRelationshipShape`).
       const { withEditorRelationshipShape } = await import(

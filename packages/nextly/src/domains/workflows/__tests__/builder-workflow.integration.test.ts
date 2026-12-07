@@ -611,6 +611,55 @@ describe.skipIf(!getConfiguredTestDialects().includes("sqlite"))(
       expect(await storedStatus(NEWS, draft)).toBe("published");
     });
 
+    it("says the workflow a Single and a collection fell back from on the Schema Builder's own schema reads", async () => {
+      await boot("sqlite");
+      await builderCollection(NEWS, {
+        status: true,
+        versions: true,
+        workflow: "legal",
+      });
+      await dispatchSingles(
+        "createSingle",
+        {},
+        {
+          slug: HOME,
+          label: "Home",
+          status: true,
+          versions: true,
+          workflow: "legal",
+          fields: [{ name: "headline", type: "text" }],
+        }
+      );
+
+      await redeploy({ withLegal: false });
+
+      const read = async (answer: Promise<unknown>) =>
+        (await (answer as Promise<Response>)).json() as Promise<Doc>;
+      const single = await read(
+        dispatchSingles("getSingleSchema", { slug: HOME }, undefined)
+      );
+      const collection = await read(
+        dispatchCollections(
+          {} as ServiceContainer,
+          "getCollection",
+          { collectionName: NEWS },
+          undefined
+        )
+      );
+      for (const [kind, slug, doc] of [
+        ["single", HOME, single],
+        ["collection", NEWS, collection],
+      ] as const) {
+        expect(doc.workflow, kind).toBeNull();
+        expect(doc.workflowFallback, kind).toMatchObject({
+          kind,
+          slug,
+          workflow: "legal",
+          reason: "missing",
+        });
+      }
+    });
+
     it("starts with no workflow where the collection no longer keeps drafts", async () => {
       await boot("sqlite");
       await builderCollection(NEWS, {
