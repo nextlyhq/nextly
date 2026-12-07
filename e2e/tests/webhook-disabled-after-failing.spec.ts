@@ -11,8 +11,15 @@
  * API, then its row is left as the failure run would leave it, and read back
  * through the API before anything is asserted, so a change to the stored
  * record fails here, loudly, rather than seeding something the screens then
- * misread. The events it missed are real: posts recorded while it is
+ * misread. The events it missed are real: entries recorded while it is
  * disabled, fanned out by a drain pass.
+ *
+ * Its events are its own. A production run has two spec files at once on one
+ * database, and others write posts and pages all the time, so an endpoint
+ * subscribed to every event would count theirs as missed too. The endpoint
+ * takes only entries created in `webhook-probes`, an e2e-only collection
+ * this spec alone writes: its subscription names the one type, and its
+ * filter, which the API doesn't set, is written with the rest of its row.
  *
  * Its address is rewritten to the loopback in the same write, which the
  * delivery engine refuses to send to, so no delivery leaves the machine. The
@@ -44,6 +51,11 @@ const HOUR_S = 60 * 60;
 /** The error a delivery to an endpoint that is off ends with. */
 const ENDPOINT_OFF_ERROR = "webhook disabled";
 
+/** The collection only this spec writes, and the one type it records. */
+const PROBES = "webhook-probes";
+const SUBSCRIPTION = ["entry.created"];
+const FILTER = JSON.stringify({ version: 1, collections: [PROBES] });
+
 interface Endpoint {
   id: string;
   enabled: boolean;
@@ -69,7 +81,7 @@ async function ok<T>(
   return (await response.json()) as T;
 }
 
-/** An endpoint subscribed to every event, made disabled. */
+/** An endpoint subscribed to created entries, made disabled. */
 async function makeEndpoint(page: Page, name: string): Promise<string> {
   const { item } = await ok<{ item: { doc: { id: string } } }>(
     await page.request.post(`${API}/webhooks`, {
@@ -78,7 +90,7 @@ async function makeEndpoint(page: Page, name: string): Promise<string> {
         // A public literal address passes the create-time check without a
         // lookup; it is replaced by the loopback before anything is sent.
         url: "https://93.184.215.14/nextly-e2e",
-        eventTypes: ["*"],
+        eventTypes: SUBSCRIPTION,
         enabled: false,
       },
     })
@@ -92,7 +104,8 @@ async function readEndpoint(page: Page, id: string): Promise<Endpoint> {
 
 /**
  * Leave the endpoint as the failure run would: failing for 13 hours, or
- * disabled by the site an hour ago. Each write must change exactly one row.
+ * disabled by the site an hour ago, limited to this spec's own collection.
+ * Each write must change exactly one row.
  */
 function leaveAsTheFailureRunWould(
   id: string,
@@ -107,19 +120,20 @@ function leaveAsTheFailureRunWould(
       state === "failing"
         ? db
             .prepare(
-              `UPDATE nextly_webhooks SET url = ?, enabled = 1, failure_count = 5,
-                 failing_since = ? WHERE id = ?`
+              `UPDATE nextly_webhooks SET url = ?, filter = ?, enabled = 1,
+                 failure_count = 5, failing_since = ? WHERE id = ?`
             )
-            .run("https://127.0.0.1/nextly-e2e", now - 13 * HOUR_S, id)
+            .run("https://127.0.0.1/nextly-e2e", FILTER, now - 13 * HOUR_S, id)
         : db
             .prepare(
-              `UPDATE nextly_webhooks SET url = ?, enabled = 0, failure_count = 9,
-                 failing_since = ?, switched_off_at = ?,
+              `UPDATE nextly_webhooks SET url = ?, filter = ?, enabled = 0,
+                 failure_count = 9, failing_since = ?, switched_off_at = ?,
                  switched_off_reason = ?, switched_off_until = NULL
                WHERE id = ?`
             )
             .run(
               "https://127.0.0.1/nextly-e2e",
+              FILTER,
               now - 26 * HOUR_S,
               now - HOUR_S,
               "503 Service Unavailable",
@@ -140,19 +154,16 @@ function leaveAsTheFailureRunWould(
 async function afterTheWrite(page: Page, id: string): Promise<void> {
   await ok(
     await page.request.patch(`${API}/webhooks/${id}`, {
-      data: { eventTypes: ["*"] },
+      data: { eventTypes: SUBSCRIPTION },
     })
   );
 }
 
-/** A post, recorded as an event for every endpoint subscribed to it. */
-async function makePost(page: Page, title: string): Promise<string> {
+/** A probe entry, recorded as an event for the endpoint. */
+async function makeProbe(page: Page, title: string): Promise<string> {
   const { item } = await ok<{ item: { id: string } }>(
-    await page.request.post(`${API}/collections/posts/entries`, {
-      data: {
-        title,
-        slug: title.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
-      },
+    await page.request.post(`${API}/collections/${PROBES}/entries`, {
+      data: { title },
     })
   );
   return item.id;
@@ -171,22 +182,22 @@ async function drain(page: Page, origin: string): Promise<void> {
 }
 
 /**
- * Whether the endpoint has a delivery for the post that is a real attempt:
+ * Whether the endpoint has a delivery for each entry that is a real attempt:
  * any delivery but one the switch-off ended. Before a resend a missed event
  * has none, or only the ended one; after it, it has this.
  */
-async function resentPosts(
+async function resentProbes(
   page: Page,
   id: string,
-  postIds: readonly string[]
+  probeIds: readonly string[]
 ): Promise<string[]> {
   const { items } = await ok<{ items: Delivery[] }>(
     await page.request.get(`${API}/webhooks/${id}/deliveries?limit=100`)
   );
-  return postIds.filter(postId =>
+  return probeIds.filter(probeId =>
     items.some(
       delivery =>
-        delivery.resource.id === postId &&
+        delivery.resource.id === probeId &&
         !(
           delivery.status === "failed" &&
           delivery.lastError === ENDPOINT_OFF_ERROR
@@ -196,20 +207,20 @@ async function resentPosts(
 }
 
 /**
- * An endpoint disabled by the site, with two posts it missed, read back as
- * the screens will read it.
+ * An endpoint disabled by the site, with two probe entries it missed, read
+ * back as the screens will read it.
  */
-async function disabledWithMissedPosts(
+async function disabledWithMissedProbes(
   page: Page,
   origin: string,
   name: string
-): Promise<{ id: string; postIds: string[] }> {
+): Promise<{ id: string; probeIds: string[] }> {
   const id = await makeEndpoint(page, name);
   leaveAsTheFailureRunWould(id, "disabled");
   await afterTheWrite(page, id);
-  const postIds = [
-    await makePost(page, `${name} one`),
-    await makePost(page, `${name} two`),
+  const probeIds = [
+    await makeProbe(page, `${name} one`),
+    await makeProbe(page, `${name} two`),
   ];
   await expect
     .poll(async () => {
@@ -220,8 +231,8 @@ async function disabledWithMissedPosts(
   const endpoint = await readEndpoint(page, id);
   expect(endpoint.enabled).toBe(false);
   expect(endpoint.switchedOff?.until).toBeNull();
-  expect(await resentPosts(page, id, postIds)).toEqual([]);
-  return { id, postIds };
+  expect(await resentProbes(page, id, probeIds)).toEqual([]);
+  return { id, probeIds };
 }
 
 test.beforeEach(async ({ page }) => {
@@ -265,7 +276,7 @@ test("an endpoint the site disabled is enabled from its page, its missed events 
 }) => {
   const origin = baseURL ?? "";
   const name = `Disabled e2e ${Date.now().toString(36)}`;
-  const { id, postIds } = await disabledWithMissedPosts(page, origin, name);
+  const { id, probeIds } = await disabledWithMissedProbes(page, origin, name);
 
   await gotoAdmin(page, "/settings/webhooks");
   const row = page.getByRole("row").filter({ hasText: name });
@@ -306,7 +317,7 @@ test("an endpoint the site disabled is enabled from its page, its missed events 
   ).toBeVisible();
   await expect(resend).toBeHidden();
 
-  await expect.poll(() => resentPosts(page, id, postIds)).toEqual(postIds);
+  await expect.poll(() => resentProbes(page, id, probeIds)).toEqual(probeIds);
   const after = await readEndpoint(page, id);
   expect(after.enabled).toBe(true);
   expect(after.switchedOff).toBeNull();
@@ -323,7 +334,7 @@ test("Enable from the list opens the offer on the page, and Don't resend sends n
 }) => {
   const origin = baseURL ?? "";
   const name = `Declined e2e ${Date.now().toString(36)}`;
-  const { id, postIds } = await disabledWithMissedPosts(page, origin, name);
+  const { id, probeIds } = await disabledWithMissedProbes(page, origin, name);
 
   await gotoAdmin(page, "/settings/webhooks");
   const row = page.getByRole("row").filter({ hasText: name });
@@ -344,5 +355,5 @@ test("Enable from the list opens the offer on the page, and Don't resend sends n
     .poll(async () => (await readEndpoint(page, id)).switchedOff)
     .toBeNull();
   await drain(page, origin);
-  expect(await resentPosts(page, id, postIds)).toEqual([]);
+  expect(await resentProbes(page, id, probeIds)).toEqual([]);
 });
