@@ -979,8 +979,16 @@ jobs:
       # later pull request's selection reads. A package is stamped with this
       # commit only when this run rewrote its records; one turbo replayed keeps
       # the stamp of the run that wrote them.
+      # Records what a later run may narrow by, and nothing else: the lane has
+      # already passed. A package with no records is run once more to gain
+      # them, which on a run whose tests turbo replayed is every package, and
+      # took past the job's limit. So it has a limit of its own, kept inside
+      # what the job has left, and running out of it does not fail the job: a
+      # package it did not reach keeps running in full until a later run records it.
       - name: Stamp unit test records
         if: success() && github.event_name == 'push'
+        timeout-minutes: 5
+        continue-on-error: true
         run: node scripts/ci-unit-lane.mjs stamp lane:test "$NEXTLY_UNIT_TESTS_SINCE"
 
       - name: Save unit test records
@@ -1126,8 +1134,16 @@ jobs:
           path: .turbo
           key: turbo-v2-${{ runner.os }}-${{ github.job }}-${{ github.sha }}
 
+      # Records what a later run may narrow by, and nothing else: the lane has
+      # already passed. A package with no records is run once more to gain
+      # them, which on a run whose tests turbo replayed is every package, and
+      # took past the job's limit. So it has a limit of its own, kept inside
+      # what the job has left, and running out of it does not fail the job: a
+      # package it did not reach keeps running in full until a later run records it.
       - name: Stamp unit test records
         if: success() && github.event_name == 'push'
+        timeout-minutes: 5
+        continue-on-error: true
         run: node scripts/ci-unit-lane.mjs stamp lane:test:nextly "$NEXTLY_UNIT_TESTS_SINCE"
 
       - name: Save unit test records
@@ -1260,8 +1276,16 @@ jobs:
           path: .turbo
           key: turbo-v2-${{ runner.os }}-${{ github.job }}-${{ github.sha }}
 
+      # Records what a later run may narrow by, and nothing else: the lane has
+      # already passed. A package with no records is run once more to gain
+      # them, which on a run whose tests turbo replayed is every package, and
+      # took past the job's limit. So it has a limit of its own, kept inside
+      # what the job has left, and running out of it does not fail the job: a
+      # package it did not reach keeps running in full until a later run records it.
       - name: Stamp unit test records
         if: success() && github.event_name == 'push'
+        timeout-minutes: 5
+        continue-on-error: true
         run: node scripts/ci-unit-lane.mjs stamp lane:test:admin "$NEXTLY_UNIT_TESTS_SINCE"
 
       - name: Save unit test records
