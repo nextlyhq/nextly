@@ -329,7 +329,12 @@ export async function historyOfRemovedDocuments(
       const { unit, existing } = outcome.value;
       for (const entry of unit.entries) {
         if (existing.has(entry.entryId)) continue;
-        kept.set(entry.row, withoutDocument(entry.row));
+        // Marked as gone, so a reader can tell a deleted entry's row from one
+        // about its whole collection, still without saying which entry.
+        kept.set(entry.row, {
+          ...withoutDocument(entry.row),
+          documentGone: true,
+        });
       }
     }
   }
