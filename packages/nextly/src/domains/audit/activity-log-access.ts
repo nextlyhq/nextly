@@ -718,18 +718,6 @@ async function entityVerdicts(
     failed: new Set(),
     unanswered: new Map(),
   };
-  // A person's roles and grants that cannot be read answer nothing about any
-  // entity. The entity reader takes such a lookup for holding nothing, a
-  // refusal, as every reader that refuses rather than fails does; the log
-  // asks first and records each entity as unanswered instead, so its rows are
-  // kept from the narrowing, withheld, and the answer says it is incomplete.
-  const lookupFailure = await grantLookupFailure(access);
-  if (lookupFailure !== undefined) {
-    for (const { slug } of asked) {
-      verdicts.unanswered.set(slug, failureCode(lookupFailure.error));
-    }
-    return verdicts;
-  }
   for (const [locale, slugs] of byLocale) {
     const ask = () => entityReadVerdicts(slugs, access);
     // A row's language is judged as a read of that language is.
@@ -742,6 +730,30 @@ async function entityVerdicts(
     }
   }
   return verdicts;
+}
+
+/**
+ * The Activity log's verdicts: `entityVerdicts`, asked only once the reader's
+ * roles and grants can be read. The entity reader takes a lookup that cannot
+ * be read for holding nothing, a refusal, as every reader that refuses rather
+ * than fails does; the log records each entity as unanswered instead, so its
+ * rows are kept by the narrowing, withheld by the rules, and the answer says
+ * it is incomplete. The dashboard's card keeps the entity reader's answer.
+ */
+async function logEntityVerdicts(
+  asked: readonly { slug: string; locale: string | null }[],
+  caller: ReadCaller
+): Promise<EntityVerdicts> {
+  const lookupFailure = await grantLookupFailure(readAccessCaller(caller));
+  if (lookupFailure === undefined) return entityVerdicts(asked, caller);
+  return {
+    readable: new Set(),
+    readableSlugs: new Set(),
+    failed: new Set(),
+    unanswered: new Map(
+      asked.map(({ slug }) => [slug, failureCode(lookupFailure.error)])
+    ),
+  };
 }
 
 /**
@@ -858,7 +870,7 @@ async function contentVerdicts<T extends ActivityLogRow>(
     readableSlugs,
     failed,
     unanswered,
-  } = await entityVerdicts(asked, viewer.caller);
+  } = await logEntityVerdicts(asked, viewer.caller);
   const noted = new Map(unanswered);
   const probeFailed = (slug: string, error: unknown) => {
     if (!noted.has(slug)) noted.set(slug, failureCode(error));
@@ -1453,7 +1465,7 @@ async function registeredVerdicts(
     ...(viewer.documents.locales ?? []),
   ];
   const slugs = [...viewer.documents.kinds.keys()];
-  const verdicts = await entityVerdicts(
+  const verdicts = await logEntityVerdicts(
     slugs.flatMap(slug => languages.map(locale => ({ slug, locale }))),
     viewer.caller
   );
