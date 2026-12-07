@@ -20,11 +20,12 @@ import { makeWorkdir, removeWorkdir } from "./scaffold-harness";
 vi.mock("@clack/prompts", async () =>
   (await import("./clack-recorder")).clack()
 );
-const telemetry = vi.hoisted(() => ({ init: vi.fn(async () => {}) }));
-vi.mock("@nextlyhq/telemetry", async () => ({
-  ...(await import("./clack-recorder")).telemetry(),
-  init: telemetry.init,
-}));
+vi.mock("@nextlyhq/telemetry", async () => {
+  const stub = await (await import("./clack-recorder")).telemetry();
+  return { ...stub, openToolsUsage: vi.fn(stub.openToolsUsage) };
+});
+
+const telemetry = await import("@nextlyhq/telemetry");
 
 const GUIDE = "https://nextlyhq.com/docs/guides/build-your-front-end-in-code";
 
@@ -41,7 +42,7 @@ beforeEach(async () => {
   work = path.join(dir, "work");
   await mkdir(work);
   ui.reset();
-  telemetry.init.mockClear();
+  vi.mocked(telemetry.openToolsUsage).mockClear();
 });
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -70,7 +71,7 @@ describe("-t blog and --template blog", () => {
       expectBlogRefusal(result.stderr);
       expect(await listing(work)).toEqual(before);
       // Refused before usage data starts: nothing is sent for it.
-      expect(telemetry.init).not.toHaveBeenCalled();
+      expect(telemetry.openToolsUsage).not.toHaveBeenCalled();
       expect(ui.asked).toEqual([]);
     });
   }

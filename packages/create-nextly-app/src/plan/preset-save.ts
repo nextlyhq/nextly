@@ -7,7 +7,7 @@
  * @experimental
  */
 import { randomUUID } from "node:crypto";
-import { mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { nextlySettingsFolder } from "@nextlyhq/telemetry/settings-folder";
@@ -57,6 +57,34 @@ export function presetAnswersOf(
 /** A preset's name: one file name, starting with a letter or a number. */
 const PRESET_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
+/** Where the preset `name` is kept. */
+function presetFile(name: string, settingsFolder: string | undefined): string {
+  return path.join(
+    settingsFolder ?? nextlySettingsFolder(),
+    "presets",
+    `${name}.json`
+  );
+}
+
+/**
+ * Whether a preset of this name is saved already, so saving would replace
+ * it. A name that can't be a preset has none.
+ *
+ * @experimental
+ */
+export async function presetExists(
+  name: string,
+  options: { settingsFolder?: string } = {}
+): Promise<boolean> {
+  if (!PRESET_NAME.test(name)) return false;
+  try {
+    await access(presetFile(name, options.settingsFolder));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Saves the plan's answers as the preset `name`: `presets/<name>.json` in
  * the settings folder, made if missing. Written to a temporary file and
@@ -76,12 +104,8 @@ export async function savePreset(
       `"${name}" can't be a preset name: use letters, numbers, ".", "_" and "-".`
     );
   }
-  const folder = path.join(
-    options.settingsFolder ?? nextlySettingsFolder(),
-    "presets"
-  );
-  await mkdir(folder, { recursive: true });
-  const file = path.join(folder, `${name}.json`);
+  const file = presetFile(name, options.settingsFolder);
+  await mkdir(path.dirname(file), { recursive: true });
   // Its own temporary file each time, so two saves never share one.
   const temporary = `${file}.${randomUUID()}.tmp`;
   const preset = {

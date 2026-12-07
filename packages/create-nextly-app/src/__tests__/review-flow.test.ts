@@ -90,7 +90,7 @@ const plain = (text: string) =>
     .join("\n");
 
 describe("the review of each start", () => {
-  it("Website: every answer, the email row, Detected and usage data", async () => {
+  it("Website: every answer, the email row, Detected and usage data (off: a dry run sends nothing)", async () => {
     const { result, screens } = await guidedRun(
       [],
       skipThen("Project name", { on: REVIEW, keys: [KEYS.enter] })
@@ -117,7 +117,7 @@ describe("the review of each start", () => {
         "  Detected",
         "    Package manager                  pnpm                                Change",
         "    Git repository                   Yes (set up in a later release)     Change",
-        "  Usage data: on",
+        "    Usage data: off for a dry run",
         "",
         "  › Create project    Back    Save as preset",
         "↑↓ move · enter choose · esc Back",
@@ -148,7 +148,7 @@ describe("the review of each start", () => {
     expect(review).not.toContain("Database");
     expect(review).not.toContain("Later, in the admin");
     expect(review).toContain("  Detected");
-    expect(review).toContain("  Usage data: on");
+    expect(review).toContain("    Usage data: off for a dry run");
   });
 });
 

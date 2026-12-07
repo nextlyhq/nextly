@@ -44,7 +44,7 @@ function modelFor(
     answers,
     plan,
     env,
-    usageData: true,
+    usage: { on: true },
     warnings: planWarnings(plan).map(warning => warning.message),
     ...more,
   });
@@ -82,7 +82,8 @@ describe("the review of a Website run", () => {
         "  Detected",
         "    Package manager                  pnpm                                Change",
         "    Git repository                   Yes (set up in a later release)     Change",
-        "  Usage data: on",
+        "    Usage data: on · change",
+        "      Anonymous: never your name, code, file paths or secrets. https://nextlyhq.com/docs/telemetry",
         "",
         "  › Create project    Back    Save as preset",
         "↑↓ move · enter choose · esc Back",
@@ -134,7 +135,8 @@ describe("the review of a Plugin run", () => {
         "  Detected",
         "    Package manager              pnpm                             Change",
         "    Git repository               Yes (set up in a later release)  Change",
-        "  Usage data: on",
+        "    Usage data: on · change",
+        "      Anonymous: never your name, code, file paths or secrets. https://nextlyhq.com/docs/telemetry",
         "",
         "  › Create project    Back    Save as preset",
         "↑↓ move · enter choose · esc Back",
@@ -162,9 +164,14 @@ describe("what was detected", () => {
 });
 
 describe("usage data", () => {
-  it("says off when usage data is off for the run", () => {
-    expect(frameOf(modelFor({}, { usageData: false })).split("\n")).toContain(
-      "  Usage data: off"
+  it("says off when usage data is off for the run, and why", () => {
+    const usage = {
+      on: false,
+      reason: "DO_NOT_TRACK",
+      personSaidNo: true,
+    } as const;
+    expect(frameOf(modelFor({}, { usage })).split("\n")).toContain(
+      "    Usage data: off (DO_NOT_TRACK is set)"
     );
   });
 });
@@ -190,7 +197,7 @@ describe("the warnings", () => {
       answers,
       plan,
       env: ENV,
-      usageData: true,
+      usage: { on: true },
       warnings: planWarnings(plan, { existingTables: "nextly" }).map(
         warning => warning.message
       ),
@@ -206,7 +213,7 @@ describe("the warnings", () => {
 });
 
 describe("the focus", () => {
-  it("moves over each Change, then the three actions", () => {
+  it("moves over each Change, the usage row's change, then the three actions", () => {
     const model = modelFor({ start: "plugin" });
     const items = reviewItems(model);
     expect(items).toEqual([
@@ -216,6 +223,7 @@ describe("the focus", () => {
       { kind: "change", id: "agentRules" },
       { kind: "change", id: "packageManager" },
       { kind: "change", id: "git" },
+      { kind: "change", id: "usageData" },
       { kind: "action", action: "create" },
       { kind: "action", action: "back" },
       { kind: "action", action: "save" },
@@ -224,7 +232,9 @@ describe("the focus", () => {
     expect(onDatabase).toContain(
       "  › Set up coding tools?         Claude Code, Cursor, Codex       Change"
     );
-    const onSave = plain(reviewFrame(model, 8)).split("\n");
+    const onUsage = plain(reviewFrame(model, 6)).split("\n");
+    expect(onUsage).toContain("  › Usage data: on · change");
+    const onSave = plain(reviewFrame(model, 9)).split("\n");
     expect(onSave).toContain("    Create project    Back  › Save as preset");
   });
 });

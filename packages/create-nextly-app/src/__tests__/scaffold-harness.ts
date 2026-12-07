@@ -23,6 +23,7 @@ import { fileURLToPath } from "node:url";
 import { vi } from "vitest";
 
 import { buildProgram } from "../program";
+import type { UsageDeps } from "../usage-data/run";
 
 /** The repository's templates, read in place so nothing is downloaded. */
 export const TEMPLATES = path.resolve(
@@ -70,6 +71,10 @@ if (args[0] === "--version" || args[0] === "-v") {
     process.exit(1);
   }
   writeFileSync(path.join(process.cwd(), lockfiles[manager]), "fake lockfile\\n");
+  // An install that takes this long, for a test that interrupts it.
+  if (process.env.FAKE_PM_HANG_MS) {
+    setTimeout(() => {}, Number(process.env.FAKE_PM_HANG_MS));
+  }
 }
 `;
 
@@ -130,6 +135,15 @@ export async function removeWorkdir(dir: string): Promise<void> {
   });
 }
 
+/** How a test runs the program: its folder, its standard input, its usage data. */
+export interface CliOptions {
+  cwd: string;
+  stdin?: string;
+  tty?: boolean;
+  /** What the run's usage data is opened with (a receiver, a folder of settings). */
+  usage?: UsageDeps;
+}
+
 /**
  * Runs `create-nextly-app <args>` in `cwd`, with `stdin` as its standard input
  * (no terminal unless `tty`). Resolves with the exit code: 0 when the action
@@ -137,7 +151,7 @@ export async function removeWorkdir(dir: string): Promise<void> {
  */
 export async function runCli(
   args: string[],
-  options: { cwd: string; stdin?: string; tty?: boolean }
+  options: CliOptions
 ): Promise<number> {
   const input = Readable.from(
     options.stdin === undefined ? [] : [options.stdin]
@@ -151,7 +165,10 @@ export async function runCli(
   });
   process.exitCode = undefined;
   try {
-    await buildProgram({ stdin: input })
+    await buildProgram({
+      stdin: input,
+      ...(options.usage ? { usage: options.usage } : {}),
+    })
       .exitOverride()
       .configureOutput({
         writeOut: text => recordOutput(text),
