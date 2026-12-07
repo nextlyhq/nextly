@@ -484,20 +484,22 @@ function latest(a: number | null, b: number | null): number | null {
   return Math.max(a, b);
 }
 
-/** How many of the newest fixed alerts the floor is read from. */
-const FIXED_READ = 50;
+/** How many of the newest alerts, one row a person, the floor is read from. */
+const FIXED_READ = 200;
 
 /**
- * A moment email was going out, from the "Email isn't sending" alerts marked
- * fixed, in ms, or `null` while none has been: the latest of when they were
- * fixed and when their outages began.
+ * A moment email was going out, from the "Email isn't sending" outages
+ * marked fixed, in ms, or `null` while none has been.
  *
- * An alert is fixed only once its outage is over (an email delivered at or
- * after it began), never while it goes on, so both are no later than a
- * delivery. The start is kept to the ms on every dialect; the fixed time is
- * kept to the second on SQLite, where the start alone keeps the outage's own
- * failures from reading as new. The rule reads nothing before this as news,
- * even after the delivery that ended an outage has left the delivery log.
+ * An outage is fixed only once it is over (an email delivered at or after it
+ * began), never while it goes on, so its start is no later than a delivery.
+ * When it was fixed is later than that delivery, and may be later than a
+ * failure that has since opened a newer outage (the check that records the
+ * new outage closes the old one), so it counts only up to just before the
+ * next outage began. For each fixed outage the floor is the later of its
+ * start and that; the rule reads nothing before it as news, even after the
+ * delivery that ended an outage has left the delivery log. Its start is kept
+ * to the ms on every dialect; when it was fixed, to the second on SQLite.
  */
 async function newestFixed(adapter: DrizzleAdapter): Promise<number | null> {
   const rows = await adapter.select<{
@@ -514,19 +516,38 @@ async function newestFixed(adapter: DrizzleAdapter): Promise<number | null> {
         },
         { column: "subjectId", op: "=", value: EMAIL_SENDING_SUBJECT },
         { column: "kind", op: "=", value: EMAIL_NOT_SENDING_NOTICE.key },
-        { column: "resolvedAt", op: "IS NOT NULL" },
       ],
     },
-    orderBy: [{ column: "resolvedAt", direction: "desc" }],
+    // ISO occurrences sort as the instants they name.
+    orderBy: [{ column: "occurrence", direction: "desc" }],
     limit: FIXED_READ,
   });
-  let floor: number | null = null;
+  // Each outage once: when it began, and when it was fixed, or `null` while
+  // any of its alerts is still open.
+  const outages = new Map<string, { began: number; fixedAt: number | null }>();
   for (const row of rows) {
     const began = Date.parse(row.occurrence);
-    floor = latest(
-      floor,
-      latest(instant(row.resolvedAt), Number.isFinite(began) ? began : null)
-    );
+    if (!Number.isFinite(began)) continue;
+    const fixedAt = instant(row.resolvedAt);
+    const known = outages.get(row.occurrence);
+    if (known === undefined) {
+      outages.set(row.occurrence, { began, fixedAt });
+    } else if (known.fixedAt !== null) {
+      known.fixedAt =
+        fixedAt === null ? null : Math.max(known.fixedAt, fixedAt);
+    }
+  }
+  const ordered = [...outages.values()].sort((a, b) => a.began - b.began);
+  let floor: number | null = null;
+  for (let index = 0; index < ordered.length; index += 1) {
+    const outage = ordered[index];
+    if (outage.fixedAt === null) continue;
+    const next = ordered[index + 1];
+    const fixedBy =
+      next === undefined
+        ? outage.fixedAt
+        : Math.min(outage.fixedAt, next.began - 1);
+    floor = latest(floor, Math.max(outage.began, fixedBy));
   }
   return floor;
 }
