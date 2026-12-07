@@ -12,6 +12,7 @@ import { resolvePlan, type PlanEnvironment } from "../plan";
 import { readPreset } from "../plan/preset";
 import {
   presetAnswersOf,
+  presetNameFor,
   presetSavedMessage,
   savePreset,
 } from "../plan/preset-save";
@@ -129,6 +130,26 @@ describe("savePreset", () => {
     expect(text).not.toContain("secret-site");
     expect(text).not.toMatch(/postgres(ql)?:\/\//);
     expect(Object.keys(JSON.parse(text))).toEqual(["version", "answers"]);
+  });
+});
+
+describe("a project name that reads as a file", () => {
+  it("is saved under a name --preset reads as a saved preset", async () => {
+    const name = presetNameFor("my-site.json");
+    expect(name).toBe("my-site-json");
+    const plan = resolvePlan({ start: "blank" }, ENV);
+    await savePreset(name, plan, { settingsFolder: settingsFolder() });
+    const answers = await readPreset(name, {
+      cwd: dir,
+      settingsFolder: settingsFolder(),
+    });
+    expect(resolvePlan(answers, ENV)).toEqual(plan);
+    expect(presetSavedMessage(name)).toContain("--preset my-site-json");
+  });
+
+  it("keeps any other name as it is", () => {
+    expect(presetNameFor("acme-site")).toBe("acme-site");
+    expect(presetNameFor("my.site")).toBe("my.site");
   });
 });
 

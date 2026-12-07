@@ -1,10 +1,10 @@
 /**
  * "Change" on the review: the question asked again with its answer filled
  * in, then every question that now depends on it, then back to the review.
- * A question depends on a changed answer when that answer resets it (the
- * start resets the features; where the site runs resets the database and
- * images; the database resets the connection string), or when the change
- * shows it where it was not shown before (Website after Plugin brings back
+ * A question depends on a changed answer when the plan's rules reset it
+ * (the start resets the features; where the site runs resets the database
+ * and images; a new database drops the connection string), or when the
+ * change shows it where it was not shown before (Website after Plugin brings back
  * the site's questions). Each is asked on its new default.
  *
  * Esc goes back one question, and from the first returns to the review with
@@ -13,6 +13,8 @@
  *
  * @experimental
  */
+import { changeAnswer as changePlanAnswer } from "../plan/change";
+import { PLAN_ANSWER_ORDER, type PlanAnswers } from "../plan/values";
 import type { AskContext, Asker } from "../prompts/flow";
 import {
   progressLine,
@@ -25,13 +27,7 @@ import type {
   FlowValue,
   QuestionOutcome,
 } from "../prompts/flow/types";
-
-/** The answers each answer resets when it changes, as the plan's rules have it. */
-const RESETS: Readonly<Record<string, readonly string[]>> = {
-  start: ["features"],
-  host: ["db", "images"],
-  db: ["conn"],
-};
+import { planAnswersOf } from "../prompts/questions";
 
 /** @experimental */
 export type ChangeResult =
@@ -54,15 +50,40 @@ interface ChangeState {
   shownBefore: ReadonlySet<string>;
 }
 
-/** Keeps an answer and, when it changed, clears what it resets. */
+/**
+ * Keeps an answer and, when it changed, clears what it resets. Which answers
+ * those are is the plan's own rule (`changeAnswer` in the plan): where the
+ * site runs resets the database and images, the start resets the features,
+ * and the connection string goes whenever the database it was typed for is
+ * no longer the one the answers make, a reset included.
+ */
 function keep(state: ChangeState, id: string, value: FlowValue): void {
   const previous = state.current[id];
-  state.current[id] = value;
-  if (sameAnswer(value, previous)) return;
-  for (const dependent of RESETS[id] ?? []) {
-    delete state.current[dependent];
-    state.reset.add(dependent);
+  if (!sameAnswer(value, previous) && isPlanAnswer(id)) {
+    const conn = state.current.conn;
+    const draft = {
+      answers: planAnswersOf(state.current),
+      ...(typeof conn === "string" ? { connectionString: conn } : {}),
+    };
+    const next = changePlanAnswer(draft, id, value as PlanAnswers[typeof id]);
+    for (const key of Object.keys(draft.answers)) {
+      if (Object.hasOwn(next.answers, key)) continue;
+      delete state.current[key];
+      state.reset.add(key);
+    }
+    if (
+      draft.connectionString !== undefined &&
+      next.connectionString === undefined
+    ) {
+      delete state.current.conn;
+      state.reset.add("conn");
+    }
   }
+  state.current[id] = value;
+}
+
+function isPlanAnswer(id: string): id is keyof PlanAnswers {
+  return (PLAN_ANSWER_ORDER as readonly string[]).includes(id);
 }
 
 /**

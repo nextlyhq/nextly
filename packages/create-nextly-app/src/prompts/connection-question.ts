@@ -48,7 +48,7 @@ const masked = (text: string) => text.replace(/[^:]/g, MASK);
  */
 export function maskConnectionString(text: string, typing = false): string {
   const scheme = text.indexOf("://");
-  if (scheme === -1) return text;
+  if (scheme === -1) return maskedUnparsed(text);
   const start = scheme + 3;
   const rest = text.slice(start);
   const end = rest.search(/[/?#]/);
@@ -73,6 +73,23 @@ export function maskConnectionString(text: string, typing = false): string {
             (_match, value: string) => `=${MASK.repeat(value.length)}`
           );
   return text.slice(0, start) + shownAuthority + shownAfter;
+}
+
+/** The schemes a connection string here may start with. */
+const KNOWN_SCHEMES = ["postgresql", "postgres", "mysql"];
+
+/**
+ * A string with no "://" can't be read for where its login is (part-typed,
+ * or its "://" broken while it is edited), so all of it is masked but a
+ * scheme being typed at its start.
+ */
+function maskedUnparsed(text: string): string {
+  const lead = /^[a-z]+/i.exec(text)?.[0] ?? "";
+  const isScheme = KNOWN_SCHEMES.some(scheme =>
+    scheme.startsWith(lead.toLowerCase())
+  );
+  const shown = lead && isScheme ? lead : "";
+  return shown + MASK.repeat(text.length - shown.length);
 }
 
 const SCHEMES: Record<Exclude<PlanDatabase, "sqlite">, readonly string[]> = {

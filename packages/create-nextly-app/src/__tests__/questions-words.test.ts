@@ -249,6 +249,20 @@ describe("the connection string", () => {
     );
   });
 
+  it("masks everything after the scheme while its :// is broken mid-edit", () => {
+    for (const text of [
+      "postgres//alice:secret@localhost/app",
+      "postgres:/alice:secret@localhost/app",
+      "alice:secret@localhost/app",
+    ]) {
+      for (const typing of [true, false]) {
+        const shown = maskConnectionString(text, typing);
+        expect(shown).toHaveLength(text.length);
+        expect(shown).not.toMatch(/alice|secret/);
+      }
+    }
+  });
+
   it("is never asked for SQLite", () => {
     expect(ids({ db: "sqlite" })).not.toContain("conn");
   });

@@ -30,13 +30,17 @@ vi.mock("@nextlyhq/telemetry", async () =>
 vi.mock("../prompts/guided-terminal", async () =>
   (await import("./questions-harness")).guidedTerminalModule()
 );
-const connection = vi.hoisted(() => ({ calls: [] as string[] }));
+const connection = vi.hoisted(() => ({
+  calls: [] as string[],
+  dialects: [] as string[],
+}));
 vi.mock("../connection-test/test-connection", async importOriginal => ({
   ...(await importOriginal<
     typeof import("../connection-test/test-connection")
   >()),
-  testConnection: async (_dialect: string, url: string) => {
+  testConnection: async (dialect: string, url: string) => {
     connection.calls.push(url);
+    connection.dialects.push(dialect);
     return { ok: true, server: "PostgreSQL 17.2", database: "app" };
   },
 }));
@@ -47,6 +51,7 @@ let work: string;
 beforeEach(async () => {
   ui.reset();
   connection.calls.length = 0;
+  connection.dialects.length = 0;
   freshTerminal();
   dir = await makeWorkdir("nextly-review-change-");
   work = path.join(dir, "work");
@@ -254,5 +259,40 @@ describe("Change on the database", () => {
       /PostgreSQL connection string +postgres:\/\/localhost:5432\/my_app +Change/
     );
     expect(result.shown).toContain("db: postgres");
+  });
+});
+
+describe("a change that moves the database by a reset", () => {
+  it("drops the old connection string, even when the rest is skipped", async () => {
+    const { result, screens } = await guidedRun(
+      [
+        "my-app",
+        "--db",
+        "mysql",
+        "--database-url",
+        "mysql://localhost:3306/app",
+      ],
+      [
+        { on: "◆ How do you want to start?", keys: [KEYS.tab] },
+        // The connection string's row puts where it runs one row higher.
+        {
+          on: REVIEW,
+          keys: [...Array.from({ length: 9 }, () => KEYS.up), KEYS.enter],
+        },
+        // Vercel resets the database to PostgreSQL; Tab skips the rest.
+        { on: "◆ Where will the site run?", keys: [KEYS.down, KEYS.tab] },
+        { on: REVIEW, keys: [KEYS.enter] },
+      ]
+    );
+    expect(result.code, result.stderr).toBe(0);
+    expect(result.shown).toContain("db: postgres");
+    const review = reviewOf(screens.at(-1) ?? "");
+    expect(review).not.toContain("mysql://");
+    expect(review).toMatch(
+      /PostgreSQL connection string +postgres:\/\/localhost:5432\/my_app +Change/
+    );
+    // The new string is tested as PostgreSQL before the review opens.
+    expect(connection.dialects.at(-1)).toBe("postgresql");
+    expect(connection.calls.at(-1)).toBe("postgres://localhost:5432/my_app");
   });
 });

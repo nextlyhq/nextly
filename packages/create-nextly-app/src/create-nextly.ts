@@ -77,6 +77,7 @@ import {
   formatPlanWarning,
 } from "./plan/warnings";
 import { getApproachPromptOptions } from "./prompts/approach";
+import { connectionIO } from "./prompts/connection-io";
 import { DATABASE_CONFIGS, DATABASE_LABELS } from "./prompts/database";
 import { runGuidedSetup } from "./prompts/guided";
 import { guidedTerminal } from "./prompts/guided-terminal";
@@ -527,7 +528,11 @@ export async function createNextly(
       },
       isNotEmpty: isDirectoryNotEmpty,
       folderConflict: promptDirectoryConflict,
-      connect: (dialect, url) => connectInteractively(dialect, url),
+      // A dry run changes nothing, so it never offers to create a database.
+      connect: (dialect, url) =>
+        connectInteractively(dialect, url, {
+          io: connectionIO({ dryRun: Boolean(options.dryRun) }),
+        }),
       usageData: usageDataOn(),
       terminal: guidedTerminal(),
     });

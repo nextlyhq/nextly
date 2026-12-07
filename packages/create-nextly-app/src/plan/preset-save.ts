@@ -73,6 +73,18 @@ export async function savePreset(
 }
 
 /**
+ * The preset's name for a project: the project's name, unless it ends
+ * ".json", which `--preset` reads as a file's path. Such a name ends
+ * "-json" instead (`my-site.json` is saved as `my-site-json`), so the
+ * command the review prints finds the preset it saved.
+ *
+ * @experimental
+ */
+export function presetNameFor(projectName: string): string {
+  return projectName.replace(/\.json$/i, "-json");
+}
+
+/**
  * What the review says once a preset is saved, and how to use it.
  *
  * @experimental

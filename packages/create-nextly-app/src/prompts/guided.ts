@@ -15,7 +15,12 @@ import pc from "picocolors";
 
 import { resolveProjectArg } from "../cli-args";
 import type { ConnectionOutcome } from "../connection-test/prompt";
-import { presetSavedMessage, savePreset } from "../plan/preset-save";
+import type { ServerDialect } from "../connection-test/types";
+import {
+  presetNameFor,
+  presetSavedMessage,
+  savePreset,
+} from "../plan/preset-save";
 import { resolvePlan } from "../plan/resolve";
 import {
   PLAN_PACKAGE_MANAGERS,
@@ -181,7 +186,9 @@ class GuidedSession {
   private fixed: Record<string, FlowValue>;
   private readonly chosen: { packageManager?: PackageManager; git?: boolean };
   /** The string that last connected, and what the test found there. */
-  private tested: { url: string; findings: PlanFindings } | undefined;
+  private tested:
+    | { dialect: ServerDialect; url: string; findings: PlanFindings }
+    | undefined;
   /**
    * The asker for the lines drawn since anything else was said: answered
    * lines are cleared on Back only while nothing was drawn below them.
@@ -275,16 +282,19 @@ class GuidedSession {
     { status: "ok"; url: string } | { status: "back" } | { status: "cancel" }
   > {
     const url = connectionStringOf(value, this.options.databaseUrl);
-    if (this.tested?.url === url) return { status: "ok", url };
+    const dialect: ServerDialect =
+      answers.db === "mysql" ? "mysql" : "postgresql";
+    // A string is tested again for another database, even if it is unchanged.
+    if (this.tested?.url === url && this.tested.dialect === dialect) {
+      return { status: "ok", url };
+    }
     this.fresh();
-    const outcome = await this.options.connect(
-      answers.db === "mysql" ? "mysql" : "postgresql",
-      url
-    );
+    const outcome = await this.options.connect(dialect, url);
     this.fresh();
     if (outcome.outcome !== "connected") return { status: outcome.outcome };
     const { existingTables } = outcome.result;
     this.tested = {
+      dialect,
       url: outcome.url,
       findings: existingTables ? { existingTables } : {},
     };
@@ -394,7 +404,7 @@ class GuidedSession {
 
   /** Saves the preset, saying so above the review, which opens again. */
   private async save(plan: SetupPlan): Promise<void> {
-    const name = (this.folder as FolderChoice).projectName;
+    const name = presetNameFor((this.folder as FolderChoice).projectName);
     try {
       await savePreset(
         name,

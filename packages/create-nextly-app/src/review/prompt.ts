@@ -17,6 +17,7 @@ import {
   reviewFrame,
   reviewItems,
   type ReviewItem,
+  type ScreenSize,
 } from "./screen";
 
 /** What the person did on the review. */
@@ -50,7 +51,12 @@ export async function askReview(
     render() {
       // Cleared once chosen, so what comes next draws in its place.
       if (this.state === "submit" || this.state === "cancel") return "";
-      return reviewFrame(model, this.cursor, message);
+      // Drawn to fit the terminal, read again as it is resized.
+      const screen = (terminal.output ?? process.stdout) as ScreenSize;
+      return reviewFrame(model, this.cursor, message, {
+        rows: screen.rows,
+        columns: screen.columns,
+      });
     },
   });
   prompt.on("key", (_char, key) => {

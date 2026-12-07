@@ -228,3 +228,41 @@ describe("the focus", () => {
     expect(onSave).toContain("    Create project    Back  › Save as preset");
   });
 });
+
+describe("on a small terminal", () => {
+  const SIZE = { rows: 24, columns: 80 };
+  const model = () =>
+    modelFor({
+      db: "postgres",
+      conn: "postgresql://site:pw@db.internal.example.com:5432/acme_production_site?sslmode=require",
+      features: ["page-builder", "languages"],
+      languages: ["en", "fr", "de", "ur"],
+    });
+  const lines = (focus: number) =>
+    plain(reviewFrame(model(), focus, undefined, SIZE)).split("\n");
+
+  it("fits the terminal: no line wraps and the screen is shorter than it", () => {
+    const create = reviewItems(model()).findIndex(
+      item => item.kind === "action" && item.action === "create"
+    );
+    const shown = lines(create);
+    expect(shown.length).toBeLessThan(SIZE.rows);
+    for (const line of shown) expect(line.length).toBeLessThan(SIZE.columns);
+    expect(shown).toContain("  › Create project    Back    Save as preset");
+  });
+
+  it("keeps the focused row on screen, saying how many rows are hidden", () => {
+    const shown = lines(0);
+    expect(shown.length).toBeLessThan(SIZE.rows);
+    expect(
+      shown.some(line => /^ {2}› Project name +my-nextly-site/.test(line))
+    ).toBe(true);
+    expect(shown.some(line => /↓ \d+ more/.test(line))).toBe(true);
+  });
+
+  it("cuts a long value to fit, never past the width", () => {
+    const shown = lines(0).join("\n");
+    expect(shown).not.toContain("site:pw");
+    expect(shown).toContain("…");
+  });
+});
