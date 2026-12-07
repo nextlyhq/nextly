@@ -311,13 +311,15 @@ export function combineAnswers(
 /** Why an answer the flags gave is not in the plan. */
 function leftOut(key: keyof PlanAnswers, answers: PlanAnswers): string {
   const flag = FLAG_OF[key];
+  // The rules follow the coding tools, whatever the start.
+  if (key === "agentRules") {
+    return `${flag} was left out: no coding tools are set up.`;
+  }
   if (answers.start === "plugin") {
     return `${flag} was left out: a Plugin project is asked nothing about hosting, data, features, languages or images.`;
   }
-  if (key === "languages") {
-    return "--languages was left out: --features does not include languages. Add languages to --features to keep them.";
-  }
-  return `${flag} was left out: no coding tools are set up.`;
+  // A site leaves out only the languages, when its features lack them.
+  return "--languages was left out: --features does not include languages. Add languages to --features to keep them.";
 }
 
 /**

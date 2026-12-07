@@ -63,7 +63,12 @@ import {
 // and for --json, where standard output holds only the JSON document.
 import { pc, ui as p } from "./output/ui";
 import { CODING_TOOLS, type PlanAnswers } from "./plan";
-import { answersOfOptions, planDatabaseOf } from "./plan/from-flags";
+import {
+  answersOfOptions,
+  databaseTypeFor,
+  planDatabaseOf,
+  projectTypeFor,
+} from "./plan/from-flags";
 import {
   type PlanFindings,
   existingTablesWarning,
@@ -95,6 +100,7 @@ import {
   detectPackageManager,
   detectPluginPackage,
   detectProject,
+  newProjectPackageManager,
   packageManagerSignals,
 } from "./utils/detect";
 import { emptyDirectory, isDirectoryNotEmpty } from "./utils/fs";
@@ -179,6 +185,24 @@ async function refuseMixedManagers(
 }
 
 /**
+ * The options with each of `planAnswers` read into the option it answers
+ * (the template, the database, the skills) where that option is left out,
+ * so a call's plan answers choose what is made, not only what is checked.
+ */
+function withPlanAnswers(options: CreateNextlyOptions): CreateNextlyOptions {
+  const answers = options.planAnswers;
+  if (!answers) return options;
+  return {
+    ...options,
+    projectType:
+      options.projectType ??
+      (answers.start && projectTypeFor(answers.start, false)),
+    database: options.database ?? (answers.db && databaseTypeFor(answers.db)),
+    skills: options.skills ?? (answers.agents && answers.agents.length > 0),
+  };
+}
+
+/**
  * Main entry point for scaffolding Nextly in a Next.js project.
  *
  * Two flows:
@@ -230,6 +254,7 @@ export async function createNextly(
   // app. Run from inside a Next.js app, which is a natural place to start a
   // plugin for it, it still takes the fresh-scaffold path: installing into the
   // app would add app dependencies and config and never copy the plugin.
+  options = withPlanAnswers(options);
   const existingProject =
     options.projectType !== "plugin" && (await isExistingNextProject(cwd));
 
@@ -265,8 +290,10 @@ export async function createNextly(
   // --- The connection string agrees with the database ---
   //
   // Here, not only in the command line, so a direct call cannot write a URL
-  // beside another database's dialect and adapter.
-  if (options.databaseUrl !== undefined) {
+  // beside another database's dialect and adapter. A Plugin's playground
+  // runs on SQLite and writes no string: one given is set aside below, with
+  // a notice, so there is no database to check it against.
+  if (options.databaseUrl !== undefined && options.projectType !== "plugin") {
     const mismatch = connectionMismatch(options.database, options.databaseUrl);
     if (mismatch) {
       p.cancel(mismatch);
@@ -735,7 +762,23 @@ export async function createNextly(
 
   // --- Every answer is in and checked; nothing is written yet ---
 
-  options.onAnswered?.(asked, findings);
+  // A new project's package manager, as the scaffold below reads it from the
+  // folder chosen, once its conflict is answered: emptied, it keeps no
+  // lockfile, so the launcher decides.
+  const newProjectDir =
+    isFreshProject && projectName
+      ? installInCwd
+        ? cwd
+        : path.join(cwd, projectName)
+      : undefined;
+  options.onAnswered?.(asked, findings, {
+    packageManager:
+      newProjectDir === undefined
+        ? undefined
+        : await newProjectPackageManager(newProjectDir, {
+            emptied: clearTargetDir !== undefined,
+          }),
+  });
   /** A dry run's end: where the project would be, and how to make it. */
   const finishDryRun = () =>
     options.onFinished?.({

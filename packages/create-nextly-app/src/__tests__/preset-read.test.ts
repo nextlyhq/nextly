@@ -221,6 +221,23 @@ describe("--preset with a team's file", () => {
     expect(result.stderr).toContain("oracle");
   });
 
+  it("holding a language that is not a string is refused, naming it", async () => {
+    await writeFile(
+      path.join(work, "team.json"),
+      JSON.stringify({
+        version: 1,
+        answers: { features: ["languages"], languages: [["fr"]] },
+      })
+    );
+    const result = await run(
+      ["my-app", "--preset", "./team.json", "--yes", "--dry-run", "--json"],
+      { cwd: work }
+    );
+    expect(result.code).toBe(1);
+    expect(documentOf(result).errors[0]?.code).toBe("invalid-preset");
+    expect(result.stderr).toContain('["fr"]');
+  });
+
   it("that does not exist is refused, naming it", async () => {
     const result = await run(["my-app", "--preset", "./nope.json", "--yes"], {
       cwd: work,

@@ -646,8 +646,14 @@ Exit codes: 0 made (or a dry run found nothing wrong) · 1 could not run
           dryRun: options.dryRun,
           // The questions' answers complete the plan; its warnings, and what
           // this release won't make of it, are said before anything is made.
-          onAnswered: (asked, findings) => {
-            plan = resolvePlan({ ...run.answers, ...asked }, run.env);
+          onAnswered: (asked, findings, folder) => {
+            // A new project's manager as the folder chosen gives it, which
+            // a directory-conflict answer can change from what was read.
+            const env =
+              folder.packageManager === undefined
+                ? run.env
+                : { ...run.env, detectedPackageManager: folder.packageManager };
+            plan = resolvePlan({ ...run.answers, ...asked }, env);
             sayWarnings(output, plan, {
               findings,
               given: run.answers,

@@ -37,8 +37,9 @@ export function planLines(plan: SetupPlan): string[] {
  * nothing is changed without a word. There is no Website start yet, so a
  * Website plan is made as a Blank project; features, other languages, image
  * storage, and a git repository or permission rules asked for by flag, are
- * not set up at creation yet; the skills go to every coding tool. A default
- * the plan only fills in is not named: nothing was asked for.
+ * not set up at creation yet; the skills go to every coding tool, and a
+ * Plugin gets none. A default the plan only fills in is not named: nothing
+ * was asked for.
  */
 export function notYetCreated(plan: SetupPlan, given: PlanAnswers): Problem[] {
   const gaps: Problem[] = [];
@@ -69,6 +70,15 @@ export function notYetCreated(plan: SetupPlan, given: PlanAnswers): Problem[] {
       problem(
         "skills-for-every-tool",
         `This release adds the coding agents' skills for every coding tool (.agents/skills and .claude/skills), not only ${plan.agents.join(", ")}.`
+      )
+    );
+  }
+  // A Plugin gets no skills, so coding tools chosen for one get nothing.
+  if (plan.start === "plugin" && (given.agents ?? []).length > 0) {
+    gaps.push(
+      problem(
+        "plugin-skills-later",
+        `This release adds the coding agents' skills to a site only, not to a Plugin project, so nothing is set up for ${plan.agents.join(", ")}.`
       )
     );
   }

@@ -197,6 +197,62 @@ describe("--dry-run on a terminal", () => {
   });
 });
 
+describe("--dry-run after a folder conflict is answered", () => {
+  // Launched through npm, into a folder holding a pnpm lockfile.
+  for (const [choice, manager] of [
+    ["remove", "npm"],
+    ["ignore", "pnpm"],
+  ] as const) {
+    it(`plans the package manager the install uses: ${choice} gives ${manager}`, async () => {
+      vi.stubEnv("npm_config_user_agent", "npm/10.9.0 node/v24.21.0 linux x64");
+      const target = path.join(work, "my-app");
+      await mkdir(target);
+      await writeFile(
+        path.join(target, "pnpm-lock.yaml"),
+        "lockfileVersion: '9.0'\n"
+      );
+      ui.answers.select = choice;
+      const result = await run(
+        [
+          "my-app",
+          "--start",
+          "blank",
+          "--db",
+          "sqlite",
+          "--agents",
+          "none",
+          "--no-git",
+          "--dry-run",
+        ],
+        { cwd: work, tty: true }
+      );
+      expect(result.code, result.stderr).toBe(0);
+      expect(result.shown).toContain(`package-manager: ${manager}`);
+      expect(await readdir(target)).toEqual(["pnpm-lock.yaml"]);
+    });
+  }
+});
+
+describe("createNextly called with planAnswers alone", () => {
+  it("makes its choices from them, asking nothing", async () => {
+    const { createNextly } = await import("../create-nextly");
+    let finished: { path: string } | undefined;
+    await createNextly({
+      cwd: work,
+      projectNameFromArg: "app",
+      interactive: false,
+      dryRun: true,
+      planAnswers: { start: "blank", db: "sqlite", agents: [] },
+      onFinished: result => {
+        finished = result;
+      },
+    });
+    expect(ui.asked).toEqual([]);
+    expect(finished?.path).toBe(path.join(work, "app"));
+    expect(await readdir(work)).toEqual([]);
+  });
+});
+
 describe("--dry-run in an existing app", () => {
   it("is refused, as the real run is, where the app has Nextly at another version", async () => {
     const app = path.join(dir, "app");

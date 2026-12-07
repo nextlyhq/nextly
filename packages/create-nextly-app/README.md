@@ -114,9 +114,9 @@ Without a terminal, a run missing an answer stops before writing anything and na
 | `--languages <list>`      |       | Language codes such as `fr,pt-BR`; English is always first                                     | `en`                                      |
 | `--images <storage>`      |       | `local`, `vercel-blob`, `s3`, `uploadthing`, `later`                                           | `vercel-blob` with `vercel`; else `local` |
 | `--agents <list>`         |       | Comma-separated `claude-code`, `cursor`, `codex`, or `none`                                    | all three                                 |
-| `--agent-rules <yes\|no>` |       | Whether the coding tools get their permission rules                                            | `yes`                                     |
+| `--agent-rules <yes\|no>` |       | Whether the coding tools get their permission rules; recorded in the plan, not set up yet      | `yes`                                     |
 | `--package-manager <pm>`  |       | `npm`, `pnpm`, `yarn`, `bun`                                                                   | the one that ran the CLI                  |
-| `--git` / `--no-git`      |       | Make a git repository                                                                          | `--git` outside a repository              |
+| `--git` / `--no-git`      |       | Make a git repository; recorded in the plan, not made yet                                      | `--git` outside a repository              |
 | `--preset <name\|file>`   |       | Start from a saved preset or a preset file; any other flag wins                                |                                           |
 | `--yes`                   | `-y`  | Take the default for every answer not given                                                    | `false`                                   |
 | `--dry-run`               |       | Check everything, the connection included, and print the plan; write, install and send nothing | `false`                                   |
@@ -125,7 +125,7 @@ Without a terminal, a run missing an answer stops before writing anything and na
 | `--version`               | `-V`  | Print the CLI version                                                                          |                                           |
 | `--help`                  | `-h`  | Show help text                                                                                 |                                           |
 
-The Website start is not in this release yet: until it is, a run whose plan says Website, as `--yes` does, makes a Blank project and says so. Features, other languages and image storage are in the plan, and are not set up at creation yet.
+The Website start is not in this release yet: until it is, a run whose plan says Website, as `--yes` does, makes a Blank project and says so. Features, other languages, image storage, the coding tools' permission rules and the git repository are in the plan, and are not set up at creation yet: this release makes no repository and writes no permission rules, whatever `--git` and `--agent-rules` say.
 
 A preset is a JSON file of answers with a format version, `{ "version": 1, "answers": { "start": "blank" } }`, and never holds the project name or a connection string; a key it doesn't know is refused. Saved presets live in `presets/` in your Nextly settings folder. Its JSON Schema is published as `create-nextly-app/preset.schema.json`.
 

@@ -197,6 +197,56 @@ describe("--database-url without --db", () => {
   });
 });
 
+describe("--database-url for a Plugin", () => {
+  it("is set aside with a notice, as a real run sets it aside, and the plan keeps SQLite", async () => {
+    const result = await run(
+      [
+        "my-plugin",
+        "--yes",
+        "--template",
+        "plugin",
+        "--database",
+        "postgresql",
+        "--database-url",
+        "postgresql://localhost:5432/app",
+        "--dry-run",
+        "--json",
+      ],
+      { cwd: work }
+    );
+    expect(result.code, `${result.stderr}\n${result.shown}`).toBe(0);
+    expect(documentOf(result).result?.plan.db).toBe("sqlite");
+    expect(`${result.shown}\n${result.stderr}`).toContain(
+      "--database-url does not apply"
+    );
+  });
+});
+
+describe("an answer the plan leaves out", () => {
+  it("--agent-rules beside --agents none is left out for want of coding tools, on a Plugin too", async () => {
+    const result = await run(
+      [
+        "my-plugin",
+        "--yes",
+        "--start",
+        "plugin",
+        "--agents",
+        "none",
+        "--agent-rules",
+        "yes",
+        "--dry-run",
+        "--json",
+      ],
+      { cwd: work }
+    );
+    expect(result.code, result.stderr).toBe(0);
+    expect(result.stderr).toContain(
+      "--agent-rules was left out: no coding tools are set up."
+    );
+    expect(result.stderr).not.toContain("--agent-rules was left out: a Plugin");
+  });
+});
+
 describe("a value outside a flag's list", () => {
   it("is refused with the nearest value suggested, nothing written", async () => {
     const result = await run(["my-app", "--features", "pagebuilder", "--yes"], {

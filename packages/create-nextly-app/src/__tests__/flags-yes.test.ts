@@ -8,6 +8,9 @@ import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { notYetCreated } from "../output/plan-text";
+import { CODING_TOOLS, resolvePlan, type PlanAnswers } from "../plan";
+
 import { PINNED, documentOf, run } from "./flags-harness";
 import {
   HERMETIC,
@@ -131,5 +134,35 @@ describe("--yes alone", () => {
     });
     expect(all.code, all.stderr).toBe(0);
     expect(all.stderr).not.toContain("skills for every coding tool");
+  });
+});
+
+describe("what a real run makes differently from a Plugin's plan", () => {
+  const env = {
+    detectedCodingTools: CODING_TOOLS,
+    detectedPackageManager: "pnpm",
+    gitAvailable: true,
+    insideGitRepository: false,
+  } as const;
+  const gaps = (given: PlanAnswers) =>
+    notYetCreated(resolvePlan(given, env), given);
+
+  it("says coding tools chosen for a Plugin get no skills from this release", () => {
+    const said = gaps({ start: "plugin", agents: ["cursor"] });
+    expect(said.map(gap => gap.code)).toContain("plugin-skills-later");
+    expect(
+      said.find(gap => gap.code === "plugin-skills-later")?.message
+    ).toContain("cursor");
+  });
+
+  it("says nothing of skills for a Plugin given no coding tools, or given none", () => {
+    for (const given of [
+      { start: "plugin" },
+      { start: "plugin", agents: [] },
+    ] as PlanAnswers[]) {
+      expect(gaps(given).map(gap => gap.code)).not.toContain(
+        "plugin-skills-later"
+      );
+    }
   });
 });
