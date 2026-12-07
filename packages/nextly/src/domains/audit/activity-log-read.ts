@@ -49,6 +49,7 @@ import { aiTurnedOff } from "../ai/ai-switch";
 import {
   activityRowNarrowing,
   readableActivityContent,
+  readsKeyMakers,
   resolveActivityViewer,
   securityKindReadRule,
   visibleActivityRows,
@@ -216,6 +217,22 @@ export interface ActivityLogActor {
   source: ActivitySource;
   /** In plain words, never blank: "Sara Malik", "Claude Code, for Sara Malik". */
   words: string;
+  /**
+   * @experimental The person the row is by or for, where `words` names one:
+   * themselves, the person an agent acted for (or a key's maker an agent
+   * acted through), or who an automation runs as. `name` is the name `words`
+   * shows. `id` is their account's id, and `null` for a plugin-defined person,
+   * whose plugin's id is never shown. Absent where `words` names no person:
+   * an erased or deleted one, a key, a release, the system.
+   */
+  person?: { id: string | null; name: string };
+  /**
+   * @experimental The API key an actor acted with: a key's own row, or an
+   * agent acting through one. `name` is the name `words` shows, `null` once
+   * the key is gone. `madeBy` is the maker's name where `words` names them (an
+   * agent acting through the key), and `null` otherwise.
+   */
+  key?: { id: string; name: string | null; madeBy: string | null };
   agent?: ActivityLogAgent;
   deployment?: { host: string | null; commit: string | null };
 }
@@ -609,7 +626,7 @@ export async function listActivityLog(
       ? undefined
       : walked.lastTaken;
   return {
-    items: await itemsOf(adapter, shown, viewer.owner),
+    items: await itemsOf(adapter, shown, itemReaderOf(viewer)),
     hasNext: continueAt !== undefined,
     ...(continueAt === undefined
       ? {}
@@ -662,7 +679,7 @@ export async function readActivityLogRow(
       logContext: { record, reason: "activity-row-not-shown" },
     });
   }
-  const [item] = await itemsOf(adapter, shown, owner);
+  const [item] = await itemsOf(adapter, shown, itemReaderOf(viewer));
   return item;
 }
 
@@ -852,7 +869,8 @@ function personName(
 function actorOf(
   entry: ActivityLogRow,
   actor: RowActor,
-  names: PageNames
+  names: PageNames,
+  readsMakers: boolean
 ): ActivityLogActor {
   const key = actorKeyOf(entry, actor);
   const keyInfo = key ? names.keys.get(key) : undefined;
@@ -885,13 +903,27 @@ function actorOf(
     default:
       wordsFrom = { name: person };
   }
+  const words = actorWording(actor, {
+    ...wordsFrom,
+    principalMark: principalMarkOf(actor),
+  });
+  const named = namedOf(actor, wordsFrom, words, keyInfo?.maker ?? null);
   return {
     kind: actor.kind,
     source: actor.source,
-    words: actorWording(actor, {
-      ...wordsFrom,
-      principalMark: principalMarkOf(actor),
-    }),
+    words,
+    ...(named.person ? { person: named.person } : {}),
+    ...(key
+      ? {
+          key: {
+            id: key,
+            name: keyInfo?.name ?? null,
+            madeBy: actor.throughKey
+              ? (wordsFrom.forPerson ?? null)
+              : makerNamed(keyInfo?.maker ?? null, names, readsMakers),
+          },
+        }
+      : {}),
     ...(actor.kind === "agent"
       ? {
           agent: {
@@ -912,6 +944,63 @@ function actorOf(
         }
       : {}),
   };
+}
+
+/**
+ * The person `words` names for `actor`, from the same names `words` was made
+ * of, so the item never names anyone its words don't: a person or an agent's
+ * principal by `name`, a key's maker by `forPerson`, an automation's run-as
+ * person by `forPerson`; a plugin-defined person as their words, with no id.
+ */
+function namedOf(
+  actor: RowActor,
+  wordsFrom: { name?: string | null; forPerson?: string | null },
+  words: string,
+  keyMaker: string | null
+): { person?: { id: string | null; name: string } } {
+  if (actor.variant !== "named") return {};
+  const asPerson =
+    actor.kind === "person" || (actor.kind === "agent" && !actor.throughKey);
+  if (asPerson && actor.principal) {
+    return actor.principal.erased
+      ? {}
+      : { person: { id: null, name: principalWordsOf(actor, words) } };
+  }
+  if (asPerson) {
+    const name = wordsFrom.name ?? null;
+    return name === null ? {} : { person: { id: actor.actorId, name } };
+  }
+  if (actor.kind === "agent" || actor.kind === "automation") {
+    const name = wordsFrom.forPerson ?? null;
+    const id = actor.kind === "agent" ? keyMaker : actor.actorId;
+    return name === null ? {} : { person: { id, name } };
+  }
+  return {};
+}
+
+/**
+ * Who made a key, on the key's own row, for a reader who may be told:
+ * `readsKeyMakers`, the rule a key's own security rows are read under.
+ */
+function makerNamed(
+  maker: string | null,
+  names: PageNames,
+  readsMakers: boolean
+): string | null {
+  if (!readsMakers || maker === null) return null;
+  return names.users.get(maker) ?? null;
+}
+
+/**
+ * A plugin-defined person's own words: the whole of a person's words, or the
+ * part after "for " in an agent's.
+ */
+function principalWordsOf(actor: RowActor, words: string): string {
+  if (actor.kind !== "agent") return words;
+  const name = actor.agentName ?? "Agent";
+  const rest = words.slice(`${name}, for `.length);
+  const approval = rest.indexOf(", ");
+  return approval === -1 ? rest : rest.slice(0, approval);
 }
 
 /** What an activity row is about. */
@@ -1072,11 +1161,29 @@ function detailsOf(
   };
 }
 
+/**
+ * What an item may tell its reader beyond the row: the IP address and
+ * browser (an owner's alone), and who made an API key on the key's own row
+ * (`readsKeyMakers`).
+ */
+interface ItemReader {
+  owner: boolean;
+  readsKeyMakers: boolean;
+}
+
+/** The item reader `viewer` is. */
+function itemReaderOf(viewer: ActivityViewer): ItemReader {
+  return {
+    owner: viewer.kind === "resolved" && viewer.owner,
+    readsKeyMakers: readsKeyMakers(viewer),
+  };
+}
+
 function itemOf(
   entry: ActivityLogRow,
   actor: RowActor,
   names: PageNames,
-  owner: boolean
+  reader: ItemReader
 ): ActivityLogItem {
   const parts =
     entry.source === "activity"
@@ -1092,10 +1199,10 @@ function itemOf(
     },
     kind: { id: parts.kindId, label: parts.reading.label },
     what: parts.what,
-    actor: actorOf(entry, actor, names),
+    actor: actorOf(entry, actor, names, reader.readsKeyMakers),
     target: parts.target,
     ...(parts.changedFields ? { changedFields: parts.changedFields } : {}),
-    ...detailsOf(entry, owner),
+    ...detailsOf(entry, reader.owner),
   };
 }
 
@@ -1103,14 +1210,14 @@ function itemOf(
 async function itemsOf(
   adapter: DrizzleAdapter,
   rows: readonly ActivityLogRow[],
-  owner: boolean
+  reader: ItemReader
 ): Promise<ActivityLogItem[]> {
   const read = rows.map(entry => ({
     entry,
     actor: rowActor(storedActorOf(entry)),
   }));
   const names = await namesOf(adapter, read);
-  return read.map(({ entry, actor }) => itemOf(entry, actor, names, owner));
+  return read.map(({ entry, actor }) => itemOf(entry, actor, names, reader));
 }
 
 // --------------------------------------------------------- filter choices --

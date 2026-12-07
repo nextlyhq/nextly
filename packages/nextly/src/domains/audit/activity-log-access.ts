@@ -392,6 +392,21 @@ function securityKindRule(kind: string): SecurityKindRule | undefined {
 }
 
 /**
+ * Whether `viewer` may be told who made an API key: an owner, or a reader
+ * holding the lists a key's own security rows are read under
+ * ({@link securityKindRule} of `api-key-created`). The rule that shows them a
+ * key's rows is the one that names its maker, not a second one.
+ */
+export function readsKeyMakers(viewer: ActivityViewer): boolean {
+  if (viewer.kind !== "resolved") return false;
+  if (viewer.owner) return true;
+  const named = securityKindRule("api-key-created");
+  return (
+    named?.rule === "lists" && named.lists.every(list => viewer.lists.has(list))
+  );
+}
+
+/**
  * The name of the rule that reads a security kind, or `undefined` for one
  * that falls through to owners only. Derived from {@link securityKindRule},
  * which the reader dispatches on, and exported so a test holds every declared
