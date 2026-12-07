@@ -30,6 +30,7 @@ import type { NextlyServiceConfig } from "../../di/register";
 import { getPublicOrigin } from "../../shared/lib/get-base-url";
 import { storedInstant } from "../auth/api-key-expiry-notice";
 import { enqueueInTransaction } from "../jobs/jobs-repository";
+import { webhookDisabledAlerts } from "../notices/webhook-disabled-notice";
 
 import type { DeliverTx } from "./deliver";
 import { webhookHost, type DeliveryProblem } from "./delivery-failed-notice";
@@ -324,6 +325,10 @@ export async function recordFailureForGood(
   // would fail at their next attempt anyway, and turning it back on must not
   // release a burst of them. They count among its missed events.
   await endQueuedDeliveries(tx, webhookId, at);
+  // In this transaction, the endpoint's "delivery failed" alerts are fixed,
+  // and its "Webhook disabled" alert is recorded once this commits: neither
+  // for a switch-off rolled back.
+  await webhookDisabledAlerts().switchedOff(tx, switchedOff);
   return switchedOff;
 }
 

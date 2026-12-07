@@ -5,7 +5,8 @@
  *
  * System health's line, its Needs attention items and the admin's own read
  * (`api/scheduled-work`) all take the answer from here, so none of them works
- * "late" out a second way: each shows a part of the one answer.
+ * "late" out a second way: each shows a part of the one answer. The Inbox
+ * alert is opened or fixed from it too, as it is read.
  *
  * @module domains/health/scheduled-work-health
  */
@@ -70,12 +71,17 @@ export function readScheduledWorkHealth(
     const { readScheduledWorkState } = await import(
       "./read-scheduled-work-state"
     );
-    return scheduledWorkHealth(
+    const health = scheduledWorkHealth(
       await readScheduledWorkState(
         adapter,
         options.now === undefined ? {} : { now: options.now }
       )
     );
+    // The Inbox alert follows the same answer, opened or fixed as it is
+    // read; loaded when asked, as the rule is.
+    const { recordScheduledWorkAlert } = await import("./scheduled-work-alert");
+    await recordScheduledWorkAlert(adapter, health, options.now);
+    return health;
   };
   return options.scope === undefined
     ? read()

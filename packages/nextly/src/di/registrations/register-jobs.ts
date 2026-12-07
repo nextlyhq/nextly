@@ -41,6 +41,7 @@ import { databaseRunAs } from "../../domains/jobs/jobs-runner";
 import { createMediaFinalizeDeletesJob } from "../../domains/media/finalize-deletes-job";
 import { createMediaHashBackfillJob } from "../../domains/media/hash-backfill/backfill-job";
 import { registerNoticeKind } from "../../domains/notices/notice-kinds";
+import { SCHEDULED_WORK_NOTICE } from "../../domains/notices/scheduled-work-notice";
 import { PLUGIN_EVENT_ABANDONED_NOTICE } from "../../domains/plugin-events/delivery-abandoned-notice";
 import type { DispatchAdapter } from "../../domains/plugin-events/dispatch";
 import { createDurableEventsDispatchJob } from "../../domains/plugin-events/dispatch-job";
@@ -180,6 +181,8 @@ export function registerJobServices(ctx: RegistrationContext): void {
   // The alert a job that failed for good raises, declared with the jobs it is
   // about, so the Inbox can show and settle it.
   registerNoticeKind(JOB_FAILED_NOTICE);
+  // The alert scheduled work raises when it is late or not running.
+  registerNoticeKind(SCHEDULED_WORK_NOTICE);
   // And the one the durable events dispatch job raises when it gives up on
   // a delivery to a plugin.
   registerNoticeKind(PLUGIN_EVENT_ABANDONED_NOTICE);

@@ -49,6 +49,7 @@ import {
   validateExternalUrl,
 } from "../../../utils/validate-external-url";
 import { storedInstant } from "../../auth/api-key-expiry-notice";
+import { webhookDisabledAlerts } from "../../notices/webhook-disabled-notice";
 import type { DeliverTransport } from "../deliver";
 import {
   deliveryFailureAlerts,
@@ -653,6 +654,8 @@ export class WebhookEndpointService extends BaseService {
     // what the write decides from it (turned back on or not) is what is
     // stored: a switch-off committed first is read as off and undone whole,
     // one committed after finds the change already made.
+    const alerts = webhookDisabledAlerts(this.logger);
+    if (patch.enabled !== undefined) await alerts.ready();
     const written = await this.query(() =>
       this.adapter.transaction(async tx => {
         const row = await lockedLiveRow<WebhookRow>(tx, id);
@@ -685,6 +688,15 @@ export class WebhookEndpointService extends BaseService {
         // plain field update cannot skip it, and in the same transaction, so
         // the endpoint is never off with deliveries still queued for it.
         if (patch.enabled === false) await endQueuedDeliveries(tx, id, now);
+        // Enabled or disabled by a person: its failing or disabled alert is
+        // over, fixed in this transaction, judged against the row as it
+        // stood under the lock.
+        if (
+          patch.enabled !== undefined &&
+          Boolean(row.enabled) !== patch.enabled
+        ) {
+          await alerts.fixed(tx, id);
+        }
         return true;
       })
     );

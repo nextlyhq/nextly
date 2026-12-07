@@ -53,7 +53,7 @@ import type { VersionsWhere, VersionsWhereCondition } from "../versions/db-api";
 
 import { holdsAudience } from "./notice-audience";
 import {
-  isCriticalKind,
+  isCriticalItem,
   registeredNoticeKind,
   NOTICE_REFERENCE_MAX,
   registeredNoticeKinds,
@@ -171,11 +171,14 @@ export interface RecordNoticeInput<TData> {
    * unread again) and leaves it alone when it is the same. `"keep"` always
    * leaves the standing notice as it is: for a writer that reports the same
    * occurrence from a second path whose snapshot differs, where the first
-   * report is the one the person should keep.
+   * report is the one the person should keep. `"reopen"` replaces as
+   * `"replace"` does, and also opens again an alert already fixed when the
+   * same report comes back unchanged: for an area that reports a standing
+   * condition, which can be over and then back under the same occurrence.
    *
    * @experimental
    */
-  onRepeat?: "replace" | "keep";
+  onRepeat?: "replace" | "keep" | "reopen";
 }
 
 /** One alert for everyone its kind's audience reaches. @experimental */
@@ -183,6 +186,17 @@ export type RecordForAudienceInput<TData> = Omit<
   RecordNoticeInput<TData>,
   "userId" | "kind"
 > & { kind: OperationalNoticeKind<TData> };
+
+/** One person's write of an alert recorded for an audience. @experimental */
+export type AudienceRecordResult = RecordNoticeResult & { userId: string };
+
+/**
+ * What fixing an alert writes through: a read of its open items and a
+ * counted update. The adapter and its transactions both have it.
+ *
+ * @experimental
+ */
+export type NoticesCloser = Pick<NoticesWriter, "select" | "updateCount">;
 
 /** What a write did. */
 export interface RecordNoticeResult {
@@ -432,7 +446,7 @@ export class NoticesService {
       dedupeKey: identityOf(input.kind, input),
       data,
       intent: input.kind.intent,
-      critical: isCriticalKind(input.kind),
+      critical: isCriticalItem(input.kind, parsed),
       groupKey,
       createdAt: now,
       updatedAt: now,
@@ -458,11 +472,12 @@ export class NoticesService {
     }
     if (stored.id === row.id) return { created: true, id: row.id };
     if (input.onRepeat === "keep") return { created: false, id: stored.id };
-    const replaced = await this.replaceIfChanged(writer, stored.id, {
-      data,
-      groupKey,
-      updatedAt: now,
-    });
+    const replaced = await this.replaceIfChanged(
+      writer,
+      stored.id,
+      { data, groupKey, updatedAt: now, critical: row.critical },
+      { kind: input.kind, reopen: input.onRepeat === "reopen" }
+    );
     return { created: false, id: stored.id, ...(replaced ? { replaced } : {}) };
   }
 
@@ -473,15 +488,13 @@ export class NoticesService {
    * Read and written on the pool, one person at a time, never inside a
    * transaction: the holders are read first, and the writes follow.
    *
-   * @returns each person's write, in no particular order
+   * @returns each person's write, with whom it was for, in no particular
+   *   order
    * @experimental
    */
-  // Public API for a kind that declares an audience. No core kind declares one
-  // yet, so only its tests call it, which the dead-code gate does not count.
-  // fallow-ignore-next-line unused-class-member
   async recordForAudience<TData>(
     input: RecordForAudienceInput<TData>
-  ): Promise<RecordNoticeResult[]> {
+  ): Promise<AudienceRecordResult[]> {
     const audience = input.kind.audience;
     const holders = this.deps.audienceHolders;
     if (audience === undefined || holders === undefined) {
@@ -494,9 +507,9 @@ export class NoticesService {
       });
     }
     if (!(await this.tablePresent())) return [];
-    const results: RecordNoticeResult[] = [];
+    const results: AudienceRecordResult[] = [];
     for (const userId of await holders(audience)) {
-      results.push(await this.record({ ...input, userId }));
+      results.push({ ...(await this.record({ ...input, userId })), userId });
     }
     return results;
   }
@@ -516,7 +529,7 @@ export class NoticesService {
       subjectId: string;
       occurrence?: string;
     },
-    tx?: NoticesWriter
+    tx?: NoticesCloser
   ): Promise<number> {
     // The type allows only an alert's kind; a value cast past it is refused.
     const intent: string = input.kind.intent;
@@ -545,7 +558,7 @@ export class NoticesService {
   private async closeAlerts<TData>(
     kind: OperationalNoticeKind<TData>,
     scope: { subjectId: string; occurrence?: string },
-    writer: NoticesWriter
+    writer: NoticesCloser
   ): Promise<number> {
     const conditions: VersionsWhereCondition[] = [
       { column: "kind", op: "=", value: kind.key },
@@ -959,37 +972,63 @@ export class NoticesService {
    * nothing. Read and written through `writer`, the caller's transaction
    * where it gave one.
    *
+   * A changed repeat of an open alert that its kind finds the same problem
+   * ({@link OperationalNoticeKind.quietRepeat}) only rewrites what the item
+   * says, keeping its read state, time and place. With `reopen`, an
+   * identical repeat of an alert already fixed opens it again.
+   *
    * The write asks that the row is still as it was read, by its last write
    * time: when another repeat replaced it in between, the row is read again
    * and compared with what now stands, so a repeat identical to that one
    * leaves its read state alone.
    */
-  private async replaceIfChanged(
+  private async replaceIfChanged<TData>(
     writer: NoticesWriter,
     id: string,
-    next: { data: unknown; groupKey: string | null; updatedAt: Date }
+    next: {
+      data: unknown;
+      groupKey: string | null;
+      updatedAt: Date;
+      critical: boolean;
+    },
+    repeat: { kind: NoticeKind<TData>; reopen: boolean }
   ): Promise<boolean> {
     for (let attempt = 0; attempt < REPLACE_ATTEMPTS; attempt += 1) {
       const [current] = await writer.select<{
         data: unknown;
         updatedAt: Date | null;
+        resolvedAt: Date | null;
       }>(NOTICES_TABLE, {
-        columns: ["data", "updatedAt"],
+        columns: ["data", "updatedAt", "resolvedAt"],
         where: { and: [{ column: "id", op: "=", value: id }] },
         limit: 1,
       });
       if (current === undefined) return false;
-      if (sameSnapshot(current.data, next.data)) return false;
+      const fixed =
+        current.resolvedAt !== null && current.resolvedAt !== undefined;
+      const same = sameSnapshot(current.data, next.data);
+      if (same && !(repeat.reopen && fixed)) return false;
+      // The same problem still open, only its words moved: rewritten in
+      // place, read state, time and place kept.
+      const quiet =
+        !same && !fixed && repeatsQuietly(repeat.kind, current.data, next.data);
       const changed = await writer.updateCount(
         NOTICES_TABLE,
-        {
-          data: next.data,
-          groupKey: next.groupKey,
-          updatedAt: next.updatedAt,
-          readAt: null,
-          doneAt: null,
-          resolvedAt: null,
-        },
+        quiet
+          ? {
+              data: next.data,
+              groupKey: next.groupKey,
+              critical: next.critical,
+            }
+          : {
+              data: next.data,
+              groupKey: next.groupKey,
+              critical: next.critical,
+              updatedAt: next.updatedAt,
+              readAt: null,
+              doneAt: null,
+              resolvedAt: null,
+            },
         {
           and: [
             { column: "id", op: "=", value: id },
@@ -999,7 +1038,8 @@ export class NoticesService {
           ],
         }
       );
-      if (changed > 0) return true;
+      // A quiet rewrite is not a replacement: nothing was reported anew.
+      if (changed > 0) return !quiet;
     }
     return false;
   }
@@ -1031,6 +1071,9 @@ export class NoticesService {
     // Run before a read knows it has anything to show, so it waits for the
     // table itself.
     if (!(await this.tablePresent())) return;
+    // First, the problems only a read finds: their alerts are recorded or
+    // fixed now, so this read already shows them as they stand.
+    await this.checkProblemsFoundByReading();
     const asked: OperationalNoticeKind<unknown>[] = [];
     for (const kind of registeredNoticeKinds()) {
       if (
@@ -1065,6 +1108,29 @@ export class NoticesService {
       ];
       for (let at = 0; at < subjects.length; at += ID_CHUNK) {
         await this.settleSubjects(kind, subjects.slice(at, at + ID_CHUNK));
+      }
+    }
+  }
+
+  /**
+   * Ask each alert kind with a `check` to record or fix its alerts as its
+   * problem stands now. One that fails is logged, and the read goes on with
+   * its alerts as they stand, so one unhealthy kind never takes the Inbox
+   * down with it.
+   */
+  private async checkProblemsFoundByReading(): Promise<void> {
+    for (const kind of registeredNoticeKinds()) {
+      if (kind.intent !== "operational" || kind.check === undefined) continue;
+      try {
+        await kind.check();
+      } catch (error) {
+        this.deps.logger?.warn(
+          `Could not check whether "${kind.key}" alerts stand; they are shown as they were.`,
+          {
+            kind: kind.key,
+            error: error instanceof Error ? error.message : String(error),
+          }
+        );
       }
     }
   }
@@ -1242,7 +1308,7 @@ export class NoticesService {
     ids: readonly string[],
     data: Record<string, unknown>,
     still: (VersionsWhereCondition | VersionsWhere)[],
-    writer: NoticesWriter = this.deps.db
+    writer: NoticesCloser = this.deps.db
   ): Promise<number> {
     let changed = 0;
     for (let at = 0; at < ids.length; at += ID_CHUNK) {
@@ -1517,6 +1583,31 @@ function stateOf(
  * keys in one order, since a database may hand a stored object back with its
  * keys reordered (MySQL and PostgreSQL's `jsonb` both do), or as text.
  */
+/**
+ * Whether a changed repeat is the same problem by its kind's own rule
+ * ({@link OperationalNoticeKind.quietRepeat}): both snapshots read through
+ * the kind's schema, so one stored before the schema changed is never
+ * judged quiet.
+ */
+function repeatsQuietly<TData>(
+  kind: NoticeKind<TData>,
+  stored: unknown,
+  next: unknown
+): boolean {
+  if (kind.intent !== "operational" || kind.quietRepeat === undefined) {
+    return false;
+  }
+  const standing = kind.data.safeParse(
+    typeof stored === "string" ? storedObject(stored) : stored
+  );
+  const reported = kind.data.safeParse(next);
+  return (
+    standing.success &&
+    reported.success &&
+    kind.quietRepeat(standing.data, reported.data)
+  );
+}
+
 function sameSnapshot(stored: unknown, next: unknown): boolean {
   const read = typeof stored === "string" ? storedObject(stored) : stored;
   return canonicalJson(read) === canonicalJson(next);

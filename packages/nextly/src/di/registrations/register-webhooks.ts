@@ -13,6 +13,7 @@
  */
 
 import { registerNoticeKind } from "../../domains/notices/notice-kinds";
+import { WEBHOOK_DISABLED_NOTICE } from "../../domains/notices/webhook-disabled-notice";
 import { MetaRetentionGate } from "../../domains/retention/gate";
 import {
   buildRetentionRunner,
@@ -53,6 +54,9 @@ export function registerWebhookServices(ctx: RegistrationContext): void {
   // The alert a webhook delivery that failed for good raises, declared with
   // the webhooks it is about, so the Inbox can show and settle it.
   registerNoticeKind(WEBHOOK_DELIVERY_FAILED_NOTICE);
+  // The alert an endpoint the site is giving up on raises: failing, then
+  // disabled, one per endpoint.
+  registerNoticeKind(WEBHOOK_DISABLED_NOTICE);
 
   container.registerSingleton<WebhookEndpointRegistry>(
     "webhookEndpointRegistry",
