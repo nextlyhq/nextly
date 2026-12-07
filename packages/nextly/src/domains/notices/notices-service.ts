@@ -645,8 +645,10 @@ export class NoticesService {
     const limit = query.limit ?? DEFAULT_NOTICE_PAGE_SIZE;
     assertPaging(page, limit);
     const reads = await this.queryFor(query.userId, query, query.kind);
-    if (reads === null) return { rows: [], total: 0, page, limit };
+    // Before the answer that shows nothing, which also stands for every
+    // kind turned off, so the person's read still closes fixed alerts.
     await this.settleIfAlertsShown(query);
+    if (reads === null) return { rows: [], total: 0, page, limit };
     if (
       query.group !== undefined &&
       !(await this.groupGiven(reads.query, query.userId))
@@ -685,8 +687,8 @@ export class NoticesService {
     query: { userId: string } & NoticeFilter & NoticeKindScope
   ): Promise<number> {
     const reads = await this.queryFor(query.userId, query, query.kind);
-    if (reads === null) return 0;
     await this.settleIfAlertsShown(query);
+    if (reads === null) return 0;
     return reads.query.count();
   }
 
@@ -785,9 +787,11 @@ export class NoticesService {
    * @experimental
    */
   async counts(userId: string): Promise<InboxCounts> {
+    // Settled first, so a person who turned every kind off still closes
+    // their fixed alerts by reading.
+    await this.settleOpenAlerts(userId);
     const kinds = await this.kindsFor(userId);
     if (kinds === null) return { total: 0, forYou: 0, alerts: 0, critical: 0 };
-    await this.settleOpenAlerts(userId);
     const db = this.deps.db;
     const of = (filter: NoticeFilter) =>
       new NoticeQuery(db, userId, kinds, filter);
@@ -1014,10 +1018,14 @@ export class NoticesService {
    * the counts and the red mark agree as soon as anyone reads them.
    *
    * Every such kind is asked, whether or not the person may still see it: an
-   * alert of a kind they have lost stays out of their view, but still closes
-   * once its problem is fixed, so retention can remove it in time.
+   * alert of a kind they have lost, or turned off in the app, stays out of
+   * their view, but still closes once its problem is fixed, so retention can
+   * remove it in time.
    */
   private async settleOpenAlerts(userId: string): Promise<void> {
+    // Run before a read knows it has anything to show, so it waits for the
+    // table itself.
+    if (!(await this.tablePresent())) return;
     const asked: OperationalNoticeKind<unknown>[] = [];
     for (const kind of registeredNoticeKinds()) {
       if (

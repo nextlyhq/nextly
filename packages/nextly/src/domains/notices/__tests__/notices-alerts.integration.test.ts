@@ -357,6 +357,35 @@ describe.each(getConfiguredTestDialects())("Inbox alerts (%s)", dialect => {
     });
   });
 
+  it("fixes an alert as its person reads, though they turned every kind off in the app", async () => {
+    const { notices, people } = await boot(dialect, ["alice"]);
+    const alice = people.alice!;
+    const alert = await notices.record({
+      kind: broken,
+      userId: alice,
+      subjectId: "s1",
+      occurrence: "1",
+      data: { title: "Email" },
+    });
+    // Every kind she receives out of her Inbox; one that can be emailed
+    // keeps its email on, as a critical one must.
+    for (const row of await notices.settingsOf(alice)) {
+      await notices.updateSetting(
+        alice,
+        row.kind,
+        row.emailTiming === null
+          ? { inApp: false }
+          : { inApp: false, email: true }
+      );
+    }
+    expect(await notices.kinds(alice)).toEqual([]);
+    fixedNow.add("s1");
+    // Nothing to show her, and her read still closes it, so retention can
+    // remove it in time.
+    expect((await notices.counts(alice)).total).toBe(0);
+    expect((await stored(alert.id!)).resolvedAt).not.toBeNull();
+  });
+
   it("refuses Done on an open alert, and allows it once the alert is fixed", async () => {
     const { notices, people } = await boot(dialect);
     const alice = people.alice!;
