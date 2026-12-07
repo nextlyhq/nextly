@@ -104,6 +104,18 @@ describe("whether a failure is the provider's", () => {
     ).toBe(false);
   });
 
+  it("does not count a fault of the site's own: a queued message it can no longer read", () => {
+    expect(
+      failureIsTheProviders(
+        stored({
+          retryable: false,
+          reason: "The queued message could not be read.",
+          local: true,
+        })
+      )
+    ).toBe(false);
+  });
+
   it("counts a failure it cannot read, as it is not known to be the email's", () => {
     expect(failureIsTheProviders("not json")).toBe(true);
   });

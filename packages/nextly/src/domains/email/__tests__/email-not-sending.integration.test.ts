@@ -31,6 +31,7 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../../../plugins/test-nextly";
+import { EMAIL_QUEUE_TABLE } from "../../../schemas/email-queue/table-name";
 import { NOTICES_TABLE } from "../../../schemas/notices/table-name";
 import type { ReadCaller } from "../../../services/dashboard/readable-resources";
 import { rowLockServer } from "../../audit/audit-log-writer";
@@ -50,12 +51,14 @@ import {
 } from "../email-not-sending";
 import { type EmailFailure, httpFailure, smtpFailure } from "../failure";
 import { defineEmailProvider } from "../provider-definition";
+import { pruneQueuedEmails } from "../prune";
 import { storeQueuedEmail } from "../queued-send";
 import type { EmailProviderAdapter } from "../types";
 
 type SentOptions = Parameters<EmailProviderAdapter["send"]>[0];
 
 const MINUTE = 60_000;
+const DAY = 24 * 60 * MINUTE;
 const message = { subject: "Welcome", html: "<p>Hi</p>", to: "ada@x.test" };
 
 /** Every call the provider was handed, in order. */
@@ -129,8 +132,9 @@ async function boot(
   return current;
 }
 
-async function addProvider(t: TestNextly): Promise<void> {
-  await t.nextly.emailProviders.create({
+/** Sets up the default provider, answering its id. */
+async function addProvider(t: TestNextly): Promise<string> {
+  const created = await t.nextly.emailProviders.create({
     data: {
       name: "Capturing",
       type: "not-sending-capture",
@@ -139,6 +143,7 @@ async function addProvider(t: TestNextly): Promise<void> {
       isDefault: true,
     },
   });
+  return created.item.id;
 }
 
 /** The people the alert is about: who gets it and who does not. */
@@ -232,6 +237,16 @@ async function storeOne(t: TestNextly): Promise<string> {
 function trigger(t: TestNextly, ahead = 0) {
   return runJobsPass(t.adapter, container.get<JobRegistry>("jobRegistry"), {
     now: () => new Date(Date.now() + ahead),
+  });
+}
+
+/** Every queued email's row, changed as `values` says. */
+async function changeQueued(
+  t: TestNextly,
+  values: Record<string, unknown>
+): Promise<void> {
+  await t.adapter.updateCount(EMAIL_QUEUE_TABLE, values, {
+    and: [{ column: "id", op: "IS NOT NULL" }],
   });
 }
 
@@ -525,7 +540,7 @@ describe.each(getConfiguredTestDialects())(
       expect(await needsAttention(admin)).toBe(9);
     });
 
-    it("is checked on every jobs run, so the alert closes once the stuck emails are cancelled, though nothing is sent", async () => {
+    it("is checked on every jobs run, and stays open when the stuck emails are cancelled, until an email is sent directly", async () => {
       const t = await boot(dialect);
       const { admin } = await people(t);
       const sweeps = container.get<JobRegistry>("jobRegistry").sweeps();
@@ -533,16 +548,196 @@ describe.each(getConfiguredTestDialects())(
 
       const id = await storeOne(t);
       await checkAt(new Date(Date.now() + 30 * MINUTE));
-      expect(await openAlertOf(t, admin)).toBeDefined();
+      const open = await openAlertOf(t, admin);
 
-      // A cancel runs no check, and the cancelled email's job ends without
-      // an attempt: only the run's own check can notice nothing is waiting.
+      // Cancelling the stuck email sends nothing: email still hasn't gone
+      // out since the outage began, and Needs attention still lists it.
       await t.nextly.email.cancelQueued({ id });
-      expect(await allFixed(t, admin)).toBe(false);
+      await trigger(t);
+      expect((await openAlertOf(t, admin)).id).toBe(open.id);
+      expect(await needsAttention(admin)).toBe(1);
+      expect(calls).toHaveLength(0);
 
+      // An email sent directly, never queued, reached someone: the next
+      // jobs run's check marks the alert fixed.
+      await t.nextly.email.send(message);
       await trigger(t);
       expect(await allFixed(t, admin)).toBe(true);
+      expect(await needsAttention(admin)).toBeNull();
+    });
+
+    it("keeps the alert once the failed emails are pruned, until the provider's test is delivered", async () => {
+      const t = await boot(dialect, false);
+      const providerId = await addProvider(t);
+      const { admin } = await people(t);
+
+      behaviour.refusals = 1;
+      await queueOne(t);
+      const open = await openAlertOf(t, admin);
+
+      // Eight days on, the queue has removed its failed email: nothing in it
+      // shows the outage any more, and nothing has been sent since.
+      const later = new Date(Date.now() + 8 * DAY);
+      expect(await pruneQueuedEmails(t.adapter, later)).toBeGreaterThan(0);
+      await checkAt(later);
+      expect((await openAlertOf(t, admin)).id).toBe(open.id);
+      expect(await needsAttention(admin)).toBe(1);
+
+      // The provider is fixed and its test goes out: email is sending.
+      const tested = await t.nextly.emailProviders.test({
+        id: providerId,
+        to: "owner@x.test",
+      });
+      expect(tested.success).toBe(true);
+      await checkAt(later);
+      expect(await allFixed(t, admin)).toBe(true);
+      expect(await needsAttention(admin)).toBeNull();
+    });
+
+    it("keeps the outage while a failed email is being tried again, and its failing retry is the same outage", async () => {
+      const t = await boot(dialect);
+      const { admin } = await people(t);
+
+      behaviour.unreachable = 1;
+      await queueOne(t);
+      const first = await openAlertOf(t, admin);
+
+      // Its retry has begun and the provider hasn't answered: the row is
+      // `sending`, keeping its last failure.
+      await changeQueued(t, { state: "sending" });
+      await checkAt(new Date());
+      expect((await openAlertOf(t, admin)).id).toBe(first.id);
+      expect(await needsAttention(admin)).toBe(1);
+
+      // The retry fails: still the one outage, the one alert.
+      await changeQueued(t, { state: "waiting" });
+      behaviour.unreachable = 1;
+      await trigger(t, 2 * 60 * MINUTE);
+      expect((await alertsOf(t, admin)).map(row => row.id)).toEqual([first.id]);
+      expect((await openAlertOf(t, admin)).occurrence).toBe(first.occurrence);
+    });
+
+    it("does not take an email every recipient was left out of for one that was sent", async () => {
+      const t = await boot(dialect);
+      const { admin } = await people(t);
+
+      behaviour.refusals = 1;
+      await queueOne(t);
+      await openAlertOf(t, admin);
+
+      // Sent to nobody, as a send whose recipients were all excluded leaves
+      // its row: no provider, and no kind of recipient reached.
+      const skipped = await storeOne(t);
+      const at = Date.now() + MINUTE;
+      await t.adapter.updateCount(
+        EMAIL_QUEUE_TABLE,
+        {
+          state: "sent",
+          message: null,
+          recipientKinds: "",
+          providerType: null,
+          settledAt: at,
+          updatedAt: at,
+        },
+        { and: [{ column: "id", op: "=", value: skipped }] }
+      );
+      await checkAt(new Date(at));
+      expect(await openAlertOf(t, admin)).toBeDefined();
+    });
+
+    it("does not alert when a queued email can no longer be read, which is the site's fault, not the provider's", async () => {
+      const t = await boot(dialect);
+      const { admin } = await people(t);
+
+      await storeOne(t);
+      // Its sealed message no longer opens, as after the secret changed.
+      await changeQueued(t, { message: "not-a-sealed-message" });
+      await trigger(t);
+      const [row] = await t.adapter.select<{ state: string; failure: unknown }>(
+        EMAIL_QUEUE_TABLE,
+        { columns: ["state", "failure"] }
+      );
+      expect(row?.state).toBe("failed");
       expect(calls).toHaveLength(0);
+      expect(await alerted(t, admin)).toBe(false);
+      expect(await needsAttention(admin)).toBeNull();
+    });
+
+    it("ends an outage at once when an email goes out while a failing check is still deciding", async () => {
+      const t = await boot(dialect);
+      const { admin } = await people(t);
+      const notices = container.get<NoticesService>("noticesService");
+
+      behaviour.refusals = 1;
+      await queueOne(t);
+      await openAlertOf(t, admin);
+      const late = await userWhoMay(t, "ens-race", "update", [
+        "email-providers",
+      ]);
+
+      // A check that read the queue before an email went out, and records
+      // only after that email's own check has run.
+      let sendFirst = true;
+      const stale = {
+        resolve: notices.resolve.bind(notices),
+        recordForAudience: async (
+          input: Parameters<NoticesService["recordForAudience"]>[0]
+        ) => {
+          if (sendFirst) {
+            sendFirst = false;
+            await queueOne(t);
+          }
+          return notices.recordForAudience(input);
+        },
+      } as unknown as NoticesService;
+      const deps = installedSendingDeps();
+      if (deps === null) throw new Error("the email service is not registered");
+      await checkEmailSending({ ...deps, notices: stale });
+
+      expect(await allFixed(t, admin)).toBe(true);
+      expect(await allFixed(t, late)).toBe(true);
+      expect(await needsAttention(admin)).toBeNull();
+    });
+
+    it("leaves open an alert another check records while a check that found email sending closes the old one", async () => {
+      const t = await boot(dialect);
+      const { admin } = await people(t);
+      const notices = container.get<NoticesService>("noticesService");
+
+      behaviour.refusals = 1;
+      await queueOne(t);
+      const ended = await openAlertOf(t, admin);
+      // An email sent the moment the outage began, whose own check never
+      // ran: the outage is over, and its alert still open.
+      const sent = await storeOne(t);
+      const at = Date.parse(ended.occurrence);
+      await t.adapter.updateCount(
+        EMAIL_QUEUE_TABLE,
+        { state: "sent", message: null, settledAt: at, updatedAt: at },
+        { and: [{ column: "id", op: "=", value: sent }] }
+      );
+
+      // This check finds email sending; before it closes the ended alert,
+      // an email fails and that attempt's check records a new outage.
+      let failFirst = true;
+      const healthy = {
+        resolve: async (input: Parameters<NoticesService["resolve"]>[0]) => {
+          if (failFirst) {
+            failFirst = false;
+            behaviour.refusals = 1;
+            await queueOne(t);
+          }
+          return notices.resolve(input);
+        },
+        recordForAudience: notices.recordForAudience.bind(notices),
+      } as unknown as NoticesService;
+      const deps = installedSendingDeps();
+      if (deps === null) throw new Error("the email service is not registered");
+      await checkEmailSending({ ...deps, notices: healthy });
+
+      const current = await openAlertOf(t, admin);
+      expect(current.id).not.toBe(ended.id);
+      expect(await needsAttention(admin)).toBe(1);
     });
   }
 );

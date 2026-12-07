@@ -58,6 +58,10 @@ export function emailSendingReaders(caller: ReadCaller): DigestReader[] {
         if (deps === null) return 0;
         const { notSending, unsent } = await readEmailSending(deps);
         if (!notSending) return 0;
+        // An outage still open after its emails were cancelled or pruned:
+        // at least the one that showed it was never sent, and the item is
+        // listed as long as the alert is open.
+        if (unsent === 0) return { count: 1, atLeast: true };
         return unsent > UNSENT_EMAILS_COUNTED
           ? { count: UNSENT_EMAILS_COUNTED, atLeast: true }
           : unsent;

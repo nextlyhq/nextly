@@ -756,6 +756,14 @@ export function queuedEmailKey(id: string): string {
 const TEMPLATE_FAILURES = new WeakSet<EmailFailure>();
 
 /**
+ * Failures of the site's own, found before any provider was asked: a queued
+ * message that can no longer be opened (its secret changed, say). Stored with
+ * a mark, so the rule for whether email is sending never reads one as the
+ * provider's (`failureIsTheProviders`).
+ */
+const LOCAL_FAILURES = new WeakSet<EmailFailure>();
+
+/**
  * The failure an attempt that threw is recorded with.
  *
  * Thrown before any provider answered: the send refused its own input, the
@@ -857,7 +865,7 @@ async function sendOnce(
 
 /**
  * A failure as the queue's row records it, with no address, and whether
- * the template caused it.
+ * the template, or anything else of the site's own, caused it.
  */
 function storedFailure(failure: EmailFailure): string {
   return JSON.stringify({
@@ -865,6 +873,7 @@ function storedFailure(failure: EmailFailure): string {
     ...(failure.status !== undefined ? { status: failure.status } : {}),
     reason: storableError(failure.reason),
     ...(TEMPLATE_FAILURES.has(failure) ? { template: true } : {}),
+    ...(LOCAL_FAILURES.has(failure) ? { local: true } : {}),
   });
 }
 
@@ -1023,12 +1032,15 @@ async function startAttempt(
   }
   opened ??= openQueuedMessage(held.message, row.id, deps.secrets);
   if (!opened) {
+    // The site's fault, not the provider's, which was never asked.
+    const unreadable: EmailFailure = {
+      retryable: false,
+      reason: "The queued message could not be read.",
+    };
+    LOCAL_FAILURES.add(unreadable);
     await settleRow(deps.adapter, row, facts, {
       state: "failed",
-      failure: {
-        retryable: false,
-        reason: "The queued message could not be read.",
-      },
+      failure: unreadable,
     });
     return undefined;
   }

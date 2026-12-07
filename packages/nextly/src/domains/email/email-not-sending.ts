@@ -4,7 +4,8 @@
  *
  * ## The rule
  *
- * Email is not sending while either holds:
+ * Queued email raises an outage. Email is not sending while any of these
+ * holds:
  *
  * - **sending keeps failing**: the newest attempt across the queue that the
  *   provider failed ({@link failureIsTheProviders}) came after the newest
@@ -24,10 +25,21 @@
  * to the log provider (`EmailService.resolveProviderForSend`), which the
  * third condition reports in production.
  *
+ * "Sent" means it reached someone: a queued email that went to at least one
+ * recipient, or any delivery the provider accepted, queued or sent directly
+ * (`nextly.email.send`, a provider's test), as the delivery log records it.
+ * Direct sends never raise an outage, since nothing of theirs waits to be
+ * retried; they end one.
+ *
+ * An outage the alert reports goes on until an email reaches someone after
+ * it began, whatever becomes of the emails that showed it: cancelled, pruned
+ * with the queue's settled emails after seven days, or being tried again.
+ *
  * The emails it counts are those not sent since the outage began: the ones
  * waiting or being sent, and the ones that failed (or, in production, went
- * only to the log) after the newest email that was sent. The alert, the Needs attention item and the check that fixes the
- * alert all ask {@link readEmailSending}, so they never disagree.
+ * only to the log) after the newest email that was sent. The alert, the
+ * Needs attention item and the check that fixes the alert all ask
+ * {@link readEmailSending}, so they never disagree.
  *
  * ## The alert
  *
@@ -41,7 +53,8 @@
  * email. It is never emailed, since the email would not arrive, and it stays
  * in the app for everyone it reaches. Once email sends again the check marks
  * it fixed, and so does any read of the person's alerts (`resolve`), so it
- * closes even when nothing else runs the check.
+ * closes even when nothing else runs the check (after a provider's test,
+ * say).
  *
  * ## When it is checked
  *
@@ -79,6 +92,7 @@ import { defineNoticeKind, type NoticeAudience } from "../notices/notice-kinds";
 import type { NoticesService } from "../notices/notices-service";
 import { warnQuietly } from "../retention/safe-log";
 
+import { deliveriesTableFor } from "./deliveries-table";
 import { lateQueuedEmails } from "./queued-email-warning";
 import { LOG_PROVIDER_TYPE } from "./services/providers/log-provider";
 
@@ -154,8 +168,9 @@ const ACCOUNT_REFUSALS: ReadonlySet<number> = new Set([
  * toward email not sending: one with no status or one a retry may fix (a
  * provider that cannot be reached, an HTTP 5xx), or a refusal of the
  * account. A permanent refusal of one email alone, such as an SMTP 550 for
- * an address that does not exist, or a template that cannot be rendered,
- * says nothing about the provider. Judged by status, which is what the queue
+ * an address that does not exist, a template that cannot be rendered, or a
+ * fault of the site's own (a queued message it cannot open), says nothing
+ * about the provider. Judged by status, which is what the queue
  * keeps: a provider that refuses its account with another status is read as
  * refusing the email.
  */
@@ -170,35 +185,96 @@ export function failureIsTheProviders(stored: unknown): boolean {
     }
   }
   if (typeof failure !== "object" || failure === null) return true;
-  const { retryable, status, template } = failure as {
+  const { retryable, status, template, local } = failure as {
     retryable?: unknown;
     status?: unknown;
     template?: unknown;
+    local?: unknown;
   };
-  if (template === true) return false;
+  // The site's own fault, which a provider can't fix: a template that can't
+  // be rendered, or a queued message that can't be opened.
+  if (template === true || local === true) return false;
   if (retryable !== false || typeof status !== "number") return true;
   return ACCOUNT_REFUSALS.has(status);
 }
 
-/** A stored instant read back as ms, or `null` for none. */
+/**
+ * A stored instant read back as ms, or `null` for none: the queue keeps ms
+ * as a number, and the delivery log a timestamp a driver hands back as a
+ * date or as text.
+ */
 function instant(value: unknown): number | null {
   if (value === null || value === undefined) return null;
+  if (value instanceof Date) {
+    const ms = value.getTime();
+    return Number.isFinite(ms) ? ms : null;
+  }
   const ms = Number(value);
-  return Number.isFinite(ms) ? ms : null;
+  if (Number.isFinite(ms)) return ms;
+  const parsed = typeof value === "string" ? Date.parse(value) : Number.NaN;
+  return Number.isFinite(parsed) ? parsed : null;
 }
 
 /**
  * Whether the site's email is going out now: the one rule the alert, its fix
  * and Needs attention all ask.
- *
- * Reads the queue's own table: the newest email sent, the newest failed
- * attempt, and the emails not sent since (the queue keeps a settled email for
- * seven days, which bounds these reads).
  */
 export async function readEmailSending(
   deps: EmailSendingDeps,
   now: Date = new Date()
 ): Promise<EmailSendingState> {
+  return (await readOutage(deps, now)).state;
+}
+
+/** An outage the alert reports: its occurrence, and the band it last showed. */
+interface ReportedOutage {
+  /** The alert's occurrence: when the outage began, as an ISO string. */
+  occurrence: string;
+  /** The same instant in ms; `null` for one that cannot be read. */
+  startedAt: number | null;
+  band?: UnsentBand;
+}
+
+/** The rule's answer, with the alerts it was read against. */
+interface OutageReading {
+  state: EmailSendingState;
+  /** The open alerts' outages, read before anything else. */
+  reported: readonly ReportedOutage[];
+  /** Of `reported`, the ones still going on: no email delivered since they began. */
+  ongoing: readonly ReportedOutage[];
+}
+
+/**
+ * Whether an outage the alert reports has ended: an email reached someone
+ * at or after the moment it began. One whose start cannot be read has ended
+ * once anything was delivered.
+ */
+function outageEnded(
+  outage: ReportedOutage,
+  newestDelivered: number | null
+): boolean {
+  if (newestDelivered === null) return false;
+  return outage.startedAt === null || newestDelivered >= outage.startedAt;
+}
+
+/**
+ * {@link readEmailSending}, with the open alerts it was decided against.
+ *
+ * The open alerts are read first, so a check that acts on this answer
+ * touches only alerts that stood before it read the queue: one recorded by a
+ * check running alongside is left for that check (`checkEmailSending`).
+ *
+ * The queue's own table says what is failing and what waits (it keeps a
+ * settled email for seven days, which bounds these reads); an email that
+ * reached someone, queued or sent directly, ends an outage. An outage the
+ * alert reports stays until then, whatever becomes of the emails that
+ * showed it: cancelled, pruned after seven days, or with a retry in flight.
+ */
+async function readOutage(
+  deps: EmailSendingDeps,
+  now: Date
+): Promise<OutageReading> {
+  const reported = await openOutages(deps.adapter);
   const dialect = deps.adapter.getCapabilities().dialect;
   const queue = loadedDialect(dialect).tables.emailQueue;
   const db = deps.adapter.getDrizzle<SendingDb>();
@@ -207,25 +283,9 @@ export async function readEmailSending(
   // log and reached nobody: with no provider set up, every send goes there.
   // In development that is the intended setup, and it counts as sent.
   const logReachesNobody = isProductionRuntime();
+  const newestSent = await newestDelivered(deps.adapter, logReachesNobody);
+  const ongoing = reported.filter(outage => !outageEnded(outage, newestSent));
   const sentState = eq(queue.state, "sent");
-  // A row from before the provider was recorded names none: a real send.
-  const reachedSomeone = logReachesNobody
-    ? and(
-        sentState,
-        or(
-          isNull(queue.providerType),
-          ne(queue.providerType, LOG_PROVIDER_TYPE)
-        )
-      )
-    : sentState;
-
-  const [sent] = await db
-    .select({ at: queue.settledAt })
-    .from(queue)
-    .where(reachedSomeone)
-    .orderBy(desc(queue.settledAt))
-    .limit(1);
-  const newestSent = instant(sent?.at);
 
   // An attempt that failed leaves its failure on the row: retrying (waiting
   // with a failure) or failed for good. Only a failure of the provider
@@ -257,6 +317,10 @@ export async function readEmailSending(
   // its last attempt. A waiting one was last written by its attempt, unless a
   // person retried it since: Retry keeps the last failure and moves the email
   // to a new job, so its failure counts again only once that job has tried.
+  // An email being tried again (`sending`) is not read: its failure is no
+  // later than the attempt now running, which is all its row says, so it
+  // could not tell an old failure from a new one. The outage it showed is
+  // kept by its alert until an email is delivered.
   const failedAt = failureRows.flatMap(row => {
     if (!failureIsTheProviders(row.failure)) return [];
     const at =
@@ -309,25 +373,94 @@ export async function readEmailSending(
     .limit(UNSENT_EMAILS_COUNTED + 1);
   const unsent = unsentRows.length;
 
-  // An outage is about emails: with none unsent there is nothing to report.
-  const notSending = unsent > 0 && (keepsFailing || stuck || loggedAt !== null);
-  if (!notSending) return { notSending, unsent, startedAt: null };
+  // A new outage is about emails: with none unsent there is nothing to
+  // report. One already reported goes on until an email is delivered.
+  const notSending =
+    ongoing.length > 0 ||
+    (unsent > 0 && (keepsFailing || stuck || loggedAt !== null));
+  const reading = (startedAt: number | null): OutageReading => ({
+    state: { notSending, unsent, startedAt },
+    reported,
+    ongoing,
+  });
+  if (!notSending) return reading(null);
 
+  // The outage already reported keeps its start.
+  const reportedStarts = ongoing.flatMap(outage =>
+    outage.startedAt === null ? [] : [outage.startedAt]
+  );
+  if (reportedStarts.length > 0) return reading(Math.min(...reportedStarts));
   // Dated from what went wrong after the newest email that reached someone,
   // never from an older email still retrying, so an outage after a fixed one
   // is a new one; for emails that are only stuck, the oldest waiting one.
   const wentWrong = [...failedSince, ...(loggedAt === null ? [] : [loggedAt])];
-  if (wentWrong.length > 0) {
-    return { notSending, unsent, startedAt: Math.min(...wentWrong) };
-  }
+  if (wentWrong.length > 0) return reading(Math.min(...wentWrong));
   const [oldestWaiting] = await db
     .select({ at: queue.createdAt })
     .from(queue)
     .where(inArray(queue.state, ["waiting", "sending"]))
     .orderBy(asc(queue.createdAt))
     .limit(1);
-  const startedAt = instant(oldestWaiting?.at) ?? now.getTime();
-  return { notSending, unsent, startedAt };
+  return reading(instant(oldestWaiting?.at) ?? now.getTime());
+}
+
+/**
+ * When an email last reached someone, in ms, or `null` while none has: the
+ * newer of the queue's newest sent email and the delivery log's newest
+ * accepted delivery, so a direct send and a provider's test count as well.
+ *
+ * A queued email reached someone when it went to a recipient: one that every
+ * recipient was left out of (`excludeRecipients`) was sent to nobody, and its
+ * row says so with no kinds of recipient. A row from before either was
+ * recorded names neither: a real send. In production, an email the log
+ * provider took reached nobody.
+ */
+async function newestDelivered(
+  adapter: DrizzleAdapter,
+  logReachesNobody: boolean
+): Promise<number | null> {
+  const dialect = adapter.getCapabilities().dialect;
+  const queue = loadedDialect(dialect).tables.emailQueue;
+  const deliveries = deliveriesTableFor(dialect);
+  const db = adapter.getDrizzle<SendingDb>();
+
+  const toSomeone = and(
+    eq(queue.state, "sent"),
+    or(isNull(queue.recipientKinds), ne(queue.recipientKinds, ""))
+  );
+  const [sent] = await db
+    .select({ at: queue.settledAt })
+    .from(queue)
+    .where(
+      logReachesNobody
+        ? and(
+            toSomeone,
+            or(
+              isNull(queue.providerType),
+              ne(queue.providerType, LOG_PROVIDER_TYPE)
+            )
+          )
+        : toSomeone
+    )
+    .orderBy(desc(queue.settledAt))
+    .limit(1);
+
+  const accepted = eq(deliveries.status, "sent");
+  const [delivered] = await db
+    .select({ at: deliveries.createdAt })
+    .from(deliveries)
+    .where(
+      logReachesNobody
+        ? and(accepted, ne(deliveries.providerType, LOG_PROVIDER_TYPE))
+        : accepted
+    )
+    .orderBy(desc(deliveries.createdAt))
+    .limit(1);
+
+  const instants = [instant(sent?.at), instant(delivered?.at)].flatMap(at =>
+    at === null ? [] : [at]
+  );
+  return instants.length === 0 ? null : Math.max(...instants);
 }
 
 /** The jobs table, as the job queue names it (`JobsRepository`). */
@@ -432,13 +565,12 @@ export interface EmailSendingCheckDeps extends EmailSendingDeps {
 const BAND_RANK: Record<UnsentBand, number> = { some: 0, ten: 1, hundred: 2 };
 
 /**
- * The open alert, as far as a repeat needs it: its occurrence, which is when
- * the outage it reports began, and the band it last showed.
+ * The outages the open alerts report, one for each occurrence, with the
+ * highest band any of its alerts showed. Every person's alert of one
+ * occurrence carries the same snapshot, so a few rows say it.
  */
-async function openAlert(
-  adapter: DrizzleAdapter
-): Promise<{ occurrence: string; band?: UnsentBand } | undefined> {
-  const [row] = await adapter.select<{ occurrence: string; data: unknown }>(
+async function openOutages(adapter: DrizzleAdapter): Promise<ReportedOutage[]> {
+  const rows = await adapter.select<{ occurrence: string; data: unknown }>(
     NOTICES_TABLE,
     {
       columns: ["occurrence", "data"],
@@ -449,64 +581,118 @@ async function openAlert(
           { column: "resolvedAt", op: "IS NULL" },
         ],
       },
-      limit: 1,
     }
   );
-  if (row === undefined) return undefined;
-  // A JSON column comes back parsed on some dialects and as text on others.
-  // A row that cannot be read keeps its start and shows no band to keep.
-  let data: unknown = row.data;
-  if (typeof row.data === "string") {
-    try {
-      data = JSON.parse(row.data);
-    } catch {
-      data = undefined;
+  const outages = new Map<string, ReportedOutage>();
+  for (const row of rows) {
+    const band = bandOf(row.data);
+    const known = outages.get(row.occurrence);
+    if (known === undefined) {
+      const startedAt = Date.parse(row.occurrence);
+      outages.set(row.occurrence, {
+        occurrence: row.occurrence,
+        startedAt: Number.isFinite(startedAt) ? startedAt : null,
+        ...(band === undefined ? {} : { band }),
+      });
+    } else if (band !== undefined) {
+      known.band = higherBand(known.band, band);
     }
   }
-  const parsed = notSendingData.safeParse(data);
-  return {
-    occurrence: row.occurrence,
-    ...(parsed.success ? { band: parsed.data.band } : {}),
-  };
+  return [...outages.values()];
 }
 
 /**
+ * The band an alert's snapshot shows. A JSON column comes back parsed on
+ * some dialects and as text on others; a snapshot that cannot be read shows
+ * no band to keep.
+ */
+function bandOf(stored: unknown): UnsentBand | undefined {
+  let data: unknown = stored;
+  if (typeof stored === "string") {
+    try {
+      data = JSON.parse(stored);
+    } catch {
+      return undefined;
+    }
+  }
+  const parsed = notSendingData.safeParse(data);
+  return parsed.success ? parsed.data.band : undefined;
+}
+
+/** The higher of two bands, either of which may be missing. */
+function higherBand(
+  kept: UnsentBand | undefined,
+  counted: UnsentBand
+): UnsentBand {
+  return kept !== undefined && BAND_RANK[kept] > BAND_RANK[counted]
+    ? kept
+    : counted;
+}
+
+/** How many times a check reads again after it wrote, at most. */
+const CHECK_PASSES = 3;
+
+/**
  * Check whether email is going out, and say so: while it is not, the alert is
- * recorded for everyone its audience reaches now; once it is, the alert is
+ * recorded for everyone its audience reaches now; an outage that has ended is
  * marked fixed.
+ *
+ * Checks run alongside each other (each queued email's attempt, the jobs
+ * run), so each one is safe against the others:
+ *
+ * - it closes only the alerts it read before the queue, and of those only
+ *   the ones its read finds over (an email delivered since they began) or
+ *   reported twice. An alert another check records meanwhile is never closed
+ *   by this one's older read;
+ * - after it records, it reads again: a send that went through while it
+ *   decided, whose own check ran before this record, ends the outage then,
+ *   rather than at the next jobs run. It reads again for as long as its
+ *   write changed something, a few times at most.
  */
 export async function checkEmailSending(
   deps: EmailSendingCheckDeps,
   now: Date = new Date()
 ): Promise<void> {
-  const state = await readEmailSending(deps, now);
-  if (!state.notSending) {
+  for (let pass = 0; pass < CHECK_PASSES; pass += 1) {
+    if (!(await checkOnce(deps, now))) return;
+  }
+}
+
+/** One read of the rule, and what it says to write. True when it recorded news. */
+async function checkOnce(
+  deps: EmailSendingCheckDeps,
+  now: Date
+): Promise<boolean> {
+  const { state, reported, ongoing } = await readOutage(deps, now);
+  // The outage already reported keeps its start; a new one starts when it
+  // went wrong, which every check finds alike.
+  const kept = state.notSending
+    ? (ongoing.find(outage => outage.startedAt === state.startedAt) ??
+      ongoing[0])
+    : undefined;
+  for (const outage of reported) {
+    if (outage === kept) continue;
     await deps.notices.resolve({
       kind: EMAIL_NOT_SENDING_NOTICE,
       subjectId: EMAIL_SENDING_SUBJECT,
+      occurrence: outage.occurrence,
     });
-    return;
   }
-  // The outage that is already reported keeps its start; a new one starts
-  // when it went wrong, which every check finds alike.
-  const open = await openAlert(deps.adapter);
+  if (!state.notSending) return false;
   const since =
-    open?.occurrence ??
+    kept?.occurrence ??
     new Date(state.startedAt ?? now.getTime()).toISOString();
   // The band only rises within an outage: a lower count shown again would
   // make the alert unread for news that is better, not worse.
-  const counted = unsentBand(state.unsent);
-  const band =
-    open?.band !== undefined && BAND_RANK[open.band] > BAND_RANK[counted]
-      ? open.band
-      : counted;
-  await deps.notices.recordForAudience({
+  const band = higherBand(kept?.band, unsentBand(state.unsent));
+  const written = await deps.notices.recordForAudience({
     kind: EMAIL_NOT_SENDING_NOTICE,
     subjectId: EMAIL_SENDING_SUBJECT,
     occurrence: since,
     data: { band, since },
     actor: null,
   });
+  return written.some(result => result.created || result.replaced === true);
 }
 
 /**
