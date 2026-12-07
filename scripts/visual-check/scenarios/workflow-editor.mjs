@@ -67,13 +67,13 @@ function leftInRemovedStage(id) {
 }
 
 /**
- * Five notes, one in each kind of stage, titled after `stamp` so a search finds them alone: what
- * the Review column draws a shape for.
+ * Five notes, one in each kind of stage, each title ending in `stamp`, one word no other view's
+ * notes hold, so a search for it finds these alone: what the Review column draws a shape for.
  */
 async function oneInEachKind(page, stamp) {
   const note = kind =>
     created(page, "reviewed-notes", {
-      title: `${stamp} ${kind}`,
+      title: `Spring launch, ${kind} ${stamp}`,
       summary: "What changes for readers when the spring range goes live.",
     });
   await note("drafting");
@@ -190,15 +190,35 @@ export default async (page, { route }) => {
     return;
   }
   if (state === "list-shapes") {
-    const stamp = `Spring notes ${Date.now().toString(36)}`;
+    const stamp = `v${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
     await oneInEachKind(page, stamp);
     await page.goto("/admin/collections/reviewed-notes", { waitUntil: "load" });
     await page.locator("[data-entry-search-input]").fill(stamp);
-    await page
-      .locator('[data-row-id] [data-stage-shape="removed"]')
-      .filter({ visible: true })
-      .first()
-      .waitFor({ timeout: 30_000 });
+    // The search lands after a pause: wait until every row drawn is one of this view's five.
+    await page.waitForFunction(
+      token => {
+        const rows = [...document.querySelectorAll("[data-row-id]")].filter(
+          row => row.checkVisibility()
+        );
+        return (
+          rows.length === 5 &&
+          rows.every(row => row.textContent.includes(token))
+        );
+      },
+      stamp,
+      { timeout: 30_000 }
+    );
+    // The Review column is the table's last, past the edge of a desktop window: the table is
+    // scrolled to its end, as a reader scrolls to it, so the capture shows the column.
+    await page.evaluate(() => {
+      for (const table of document.querySelectorAll("table")) {
+        let box = table.parentElement;
+        while (box !== null && box.scrollWidth <= box.clientWidth) {
+          box = box.parentElement;
+        }
+        if (box !== null) box.scrollLeft = box.scrollWidth;
+      }
+    });
     return;
   }
   const id = await created(page, "reviewed-notes", {
