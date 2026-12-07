@@ -12,23 +12,26 @@
  *     whose failure ended that transaction (a MySQL deadlock, say): it
  *     escapes, so the change fails rather than report success for work the
  *     database already undid.
- *   - **Append-only by application convention.** This writer never offers an
- *     update path, but the application holds two privileges an operator
- *     hardening the table must allow for: a column-scoped UPDATE that erases a
- *     deleted account's request identifiers, and DELETE, which retention needs
- *     to prune rows past their window. A blanket UPDATE revoke stops
+ *   - **Append-only.** This writer never offers an update path. Rows are
+ *     deleted only by the retention pass and edited only by erasure, which a
+ *     source test holds (`__tests__/append-only.test.ts`), and
+ *     `docs/audit-log/append-only.mdx` gives the database permissions that
+ *     hold the site's database user to the same: a column-scoped UPDATE for
+ *     erasure, and DELETE for retention. A blanket UPDATE revoke stops
  *     `eraseActorPersonalData`, which runs inside the user-deletion
  *     transaction, and so stops account deletion outright; revoking DELETE
  *     stops retention silently, since a pass must never fail the request that
- *     offered it. See the dialect schema definitions for the exact grants.
+ *     offered it.
  *   - **Metadata is opaque JSON.** The `metadata` field stays generic
  *     so we can extend coverage without a migration each time. Callers
  *     pass dialect-portable JSON-serialisable values only.
  *
- * Hash-chained tamper-evidence (each row signs (prev_hash, this_row))
- * is intentionally deferred — under concurrent auth events the chain
- * needs a lock-around-write that complicates the hot path. Operators
- * who need cryptographic integrity right now should rely on DB-level
+ * There is no hash chain (each row signing the one before it): under
+ * concurrent auth events a chain needs a lock around every write on the hot
+ * path, and it would only show a rewrite after the fact. The database
+ * permissions above stop the site rewriting rows, and a copy nobody on the
+ * site can edit comes from keeping one outside it, which the same page
+ * describes.
  *
  * @module domains/audit/audit-log-writer
  * @since 1.0.0
@@ -391,6 +394,15 @@ export interface AuditWriteOptions {
    * sign-in that fails keeps its row although its request fails.
    */
   tx?: unknown;
+  /**
+   * Let a row that cannot be stored fail the write rather than be logged and
+   * absorbed, for a caller whose own record of the change must not outlive a
+   * missing row: written with `tx`, the failure rolls back the caller's
+   * transaction with it, so the caller can try again later. Also refuses a
+   * write with nowhere to go (no adapter dialect, no `audit_log` table in the
+   * schema bundle), which is otherwise skipped with a warning.
+   */
+  strict?: boolean;
 }
 
 export interface AuditLogWriter {
@@ -1045,7 +1057,17 @@ export function buildAuditLogWriter(
     ): Promise<void> {
       try {
         const target = auditTargetOf(getService("adapter"), event);
-        if (!target) return;
+        if (!target) {
+          if (options.strict) {
+            throw NextlyError.internal({
+              logContext: {
+                reason: "audit-write-has-no-target",
+                eventKind: event.kind,
+              },
+            });
+          }
+          return;
+        }
         const outcome = await writeRow(target, event, options.tx, secrets);
         if (outcome.targetAbsent) reportTargetAbsent(event);
 
@@ -1059,8 +1081,9 @@ export function buildAuditLogWriter(
         // must not fail because housekeeping could not run.
         await offerRetentionPass(getService);
       } catch (err) {
-        // The one failure that escapes: the caller's transaction is gone.
-        if (escapesWriter(err)) throw err;
+        // The one failure that escapes: the caller's transaction is gone. A
+        // strict write lets every failure escape (`AuditWriteOptions.strict`).
+        if (escapesWriter(err) || options.strict) throw err;
         reportWriteFailure(event, err);
       }
     },

@@ -20,6 +20,10 @@
       "samples": 3,
       "compiled": 2
     },
+    "docs/audit-log/index.mdx": {
+      "samples": 1,
+      "compiled": 1
+    },
     "docs/cli/errors/config-invalid-export.mdx": {
       "samples": 1,
       "compiled": 1

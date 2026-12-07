@@ -44,28 +44,21 @@ import {
   AUDIT_TARGET_PRINCIPAL_KIND_LENGTH,
 } from "./widths";
 
-// Append-only by application convention, with two exceptions the application
-// itself performs and an operator hardening this table has to allow for:
+// Append-only. Rows are inserted, deleted only by the retention pass
+// (`domains/audit/prune`) and edited only by erasure and a rename; the
+// MySQL grant on the whole database cannot be narrowed per table, so
+// `docs/audit-log/append-only.mdx` gives two BEFORE UPDATE triggers that refuse
+// the site's database user any change outside these columns:
 //
-//   REVOKE UPDATE, DELETE ON audit_log FROM app_role;
-//   GRANT UPDATE (ip_address, user_agent, identity_erased_at)
-//     ON audit_log TO app_role;
-//   GRANT DELETE ON audit_log TO app_role;
+//   audit_log:    ip_address, user_agent, identity_erased_at, metadata
+//                 (erasing a person), actor_principal_id, target_principal_id
+//                 (erasing a person a plugin defines)
+//   activity_log: user_name, user_email, identity_erased_at (erasing a
+//                 person), collection (renaming a collection or Single)
 //
-// UPDATE, column-scoped: erasing the address and client a deleted account
-// connected from is an UPDATE, and it runs inside the deletion's transaction,
-// so a blanket revoke makes deleting a user fail. Scoping it to those three
-// columns keeps every other one immutable while allowing exactly that erasure.
-//
-// DELETE: retention needs it. `audit.retention.authMaxAgeMs` prunes rows past
-// their window, and a role without DELETE fails every pass silently, since
-// retention must never fail the request that offered it — so the table grows
-// unbounded while the setting reads as enforced. Revoke it only together with
-// `audit: { retention: { authMaxAgeMs: false } }`, so the configuration says
-// what the privileges actually do.
-//
-// The append-only posture and these two duties only look contradictory while
-// the grant is all-or-nothing.
+// A trigger refusing more than that makes deleting a user or renaming a
+// collection fail. The page is the list that counts: `domains/audit/__tests__/append-only`
+// reads it, and fails on an edit of either table outside it.
 /**
  * Who stands behind the row's actor: the agent that acted for them, the door,
  * the credential, the agent session, an approval, a standing grant, an undo,
