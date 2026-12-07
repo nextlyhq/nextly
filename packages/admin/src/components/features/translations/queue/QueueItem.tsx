@@ -429,7 +429,7 @@ function LoadedItem(props: LoadedItemProps): JSX.Element {
 
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
-    if (!readOnly && !editing.isSaving) void saveAndNext();
+    if (!rowReadOnly && !editing.isSaving) void saveAndNext();
   };
 
   const standing = languageStanding(
@@ -524,7 +524,10 @@ function LoadedItem(props: LoadedItemProps): JSX.Element {
         <div className="mt-4 flex flex-wrap items-center gap-2">
           <Button
             type="button"
-            disabled={readOnly || editing.isSaving || saving}
+            // The field's own verdict as well as the document's: a field the
+            // server says may not be changed is drawn read-only, and its value
+            // is not sent.
+            disabled={rowReadOnly || editing.isSaving || saving}
             onClick={() => void saveAndNext()}
           >
             {editing.isSaving || saving ? "Saving…" : "Save and next"}

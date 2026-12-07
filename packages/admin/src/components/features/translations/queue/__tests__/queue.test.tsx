@@ -709,6 +709,30 @@ describe("the queue's item", () => {
     await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
   });
 
+  it("offers no save for a field the server says may not be changed, and keeps Skip", async () => {
+    // The document may be changed; this one field may not.
+    api.entryUnits.mockResolvedValue([
+      { ...UNITS[0], canEdit: false },
+      UNITS[1],
+    ]);
+    const { QueueItem } = await import("../QueueItem");
+    renderWithProviders(
+      <QueueItem
+        item={ITEM}
+        target={{ code: "es", label: "Spanish", rtl: false }}
+        defaultLocale="en"
+        onSaved={() => {}}
+        onSkipped={() => {}}
+        onDirtyChange={() => {}}
+      />
+    );
+    await screen.findByRole("group", { name: "Title" });
+    const button = (name: string) =>
+      screen.getByRole("button", { name }) as HTMLButtonElement;
+    expect(button("Save and next").disabled).toBe(true);
+    expect(button("Skip").disabled).toBe(false);
+  });
+
   it("offers no save to a reader who may only look, and says so", async () => {
     reader.update = "refused";
     const { QueueItem } = await import("../QueueItem");
