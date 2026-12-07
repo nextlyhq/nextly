@@ -324,6 +324,10 @@ for (;;) {
 
 ### Being told when nobody opens the admin
 
+The people who may manage background jobs also get an Inbox alert, "Scheduled work isn't
+running", with Run now in it, and can turn on its email in their notification settings (see
+[Who a scheduled work alert reaches](/docs/notices#who-a-scheduled-work-alert-reaches)).
+
 The warning is worked out when the admin is read, so a site nobody visits can stop
 running scheduled work without anyone seeing it. An outside monitor closes that gap: it
 expects a ping on a schedule and alerts you, by email, chat or a pager, when one does not

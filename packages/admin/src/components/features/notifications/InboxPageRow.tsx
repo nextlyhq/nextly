@@ -30,6 +30,7 @@ import { useId, useState } from "react";
 import { Link } from "@admin/components/ui/link";
 import { cn } from "@admin/lib/utils";
 
+import { AlertActions } from "./AlertActions";
 import { canBeDone, InboxRowContent, isOpenAlert } from "./InboxRow";
 import { noticeSource } from "./notice-source";
 import type { InboxView, Notice } from "./notices-api";
@@ -110,6 +111,9 @@ export function InboxPageRow({
         />
         <RowMenu notice={notice} view={view} />
       </div>
+      {open && !grouped ? (
+        <AlertActions notice={notice} className="pb-3 pl-14 pr-4" />
+      ) : null}
       {expanded ? (
         <div id={detailId} className="pb-3 pl-12 pr-4">
           {grouped ? (

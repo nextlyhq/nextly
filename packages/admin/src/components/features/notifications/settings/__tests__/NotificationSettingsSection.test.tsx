@@ -244,6 +244,38 @@ describe("the Notifications section", () => {
     ).toBeEnabled();
   });
 
+  it("locks the Webhook disabled email on, with its own short reason, and keeps In the app free", async () => {
+    renderSection([
+      row("webhooks.disabled", "Webhook disabled", {
+        tab: "alerts",
+        emailTiming: "immediate",
+        locked: { inApp: false, email: true },
+        emailAlwaysReason:
+          "Always on: a disabled webhook's missed events are kept only 30 days by default",
+      }),
+    ]);
+    const email = await screen.findByRole("switch", {
+      name: "Webhook disabled: Email",
+    });
+    expect(email).toBeChecked();
+    expect(email).toBeDisabled();
+    expect(
+      screen.getByText(
+        "Always on: a disabled webhook's missed events are kept only 30 days by default"
+      )
+    ).toBeVisible();
+    // Not the critical kinds' reason: this one is a warning.
+    expect(
+      screen.queryByText("Critical alerts always reach you one way")
+    ).toBeNull();
+    const inApp = screen.getByRole("switch", {
+      name: "Webhook disabled: In the app",
+    });
+    expect(inApp).toBeEnabled();
+    await userEvent.click(email);
+    expect(server.asked.filter(each => each.startsWith("PATCH"))).toEqual([]);
+  });
+
   it("shows a kind that can't be emailed as always in the app, with no switch to press", async () => {
     renderSection([NOT_SENDING]);
     const table = await screen.findByRole("table", { name: "Alerts" });

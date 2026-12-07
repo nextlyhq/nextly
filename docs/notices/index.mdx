@@ -71,6 +71,8 @@ Each switch starts at the kind's default and saves at once, for that person only
 | Assigned to you, Approved, Changes requested        | on         | on, at once          |
 | Release stopped, Release missed its time (critical) | on         | on, at once          |
 | API key expiring                                    | on         | can't email this one |
+| Webhook disabled                                    | on         | always, at once      |
+| Scheduled work isn't running (critical)             | on         | off; at once if on   |
 
 - **In the app off** hides that kind's notices from your Inbox and its counts. They are still kept,
   and come back, read or unread as they were, when you turn it on again. Their email still goes if
@@ -79,6 +81,9 @@ Each switch starts at the kind's default and saves at once, for that person only
 - **A critical alert always reaches you one way.** Turn one of its switches off and the other is
   locked on, with the reason. A kind that can never be emailed shows "can't email this one"; if it
   is also critical, In the app is always on.
+- **The Webhook disabled email is always on.** Its Email switch is locked on, with the reason: a
+  disabled webhook's missed events are kept only 30 days by default, so everyone who may manage
+  webhooks is told.
 - **A workflow email also follows the site's own switch** in that workflow's settings. It is sent
   only when both are on. Where the site has turned it off in every workflow, the row says "Turned
   off for this site"; where in some, "Turned off for some workflows".
@@ -176,6 +181,46 @@ someone opens their alerts. It is not critical.
 
 Both alerts also declare email, at most once an hour, for when notice emails follow each kind's
 settings; until then, neither is emailed.
+
+### Who a disabled webhook alert reaches
+
+When every delivery to a webhook endpoint has failed for good for a day, the site disables it. Every
+super admin and everyone who may manage webhooks (the endpoint's creator among them while they
+still may) get one alert per endpoint, each their own, at warning level, never critical:
+"Webhook disabled: Orders". It names the address's host, since when it has failed, the last error
+and how many events it has missed since, and offers **Enable**, which opens the endpoint, where
+turning it back on offers to resend the missed events. Its one email is the one sent when the site
+disables the endpoint; the alert sends no other.
+
+From twelve hours into the run of failures, before it is disabled, the same alert reads "Webhook
+failing: Orders", "Will be disabled on 28 Nov, 18:30 UTC unless a delivery succeeds". That is in the
+app only. When the site disables the endpoint, the same alert says so, back at the top and unread
+again, and the endpoint's open failed delivery alerts are fixed at the same moment, since this one
+stands for them. More failures, or more missed events, only change its counts: it keeps its place
+and its read state.
+
+The alert can't be marked Done while it is open. It is fixed for everyone when the endpoint is
+enabled, when it is deleted, or, while it is only failing, when a delivery to it arrives.
+
+### Who a scheduled work alert reaches
+
+Scheduled publishing, releases, queued email and webhook deliveries run only when something calls
+the site's jobs trigger (see [When scheduled work stops](/docs/jobs#when-scheduled-work-stops)). When no pass has run for more than 15
+minutes and work is waiting, every super admin and everyone who may manage background jobs get one
+alert for the site, each their own: "Scheduled work is late", a warning, saying when the queue last
+ran. Once a scheduled release or publish is missed, it becomes "Scheduled work isn't running: a
+scheduled release was missed", critical, back at the top and unread again. It is still one alert.
+If queued email is waiting on the same queue, the alert says how many emails are waiting, rather
+than a second alert about email. Nothing is said on a site that started less than an hour ago and
+has never run a pass, or under `next dev`.
+
+The alert offers **Run now**, to people who may run background jobs, and the setup guide. It is
+worked out whenever the admin is read, since a stopped queue can't report itself. It can't be marked
+Done while it is open, and it is fixed for everyone once a pass runs and nothing due is left over.
+
+Its email is off by default. Turn it on in Notification settings and you get one email when the
+alert first reaches you for an incident, sent straight through the site's email provider, never the
+job queue, which is the thing that has stopped.
 
 ### Who an abandoned plugin event alert reaches
 
