@@ -43,6 +43,7 @@ import { seedLiveAuthor } from "../../releases/__tests__/helpers/live-author";
 import { abandonDurableDeliveries } from "../abandon";
 import {
   PLUGIN_EVENT_ABANDONED_NOTICE,
+  abandonedDeliveryAlerts,
   pluginPagePath,
   pluginSubjectOf,
 } from "../delivery-abandoned-notice";
@@ -375,6 +376,7 @@ describe.each(getConfiguredTestDialects())(
       // the delivery and gave up on it, so this one's success never lands.
       clock = new Date(T0.getTime() + 60_000);
       const later = createDurableSubscribers();
+      let handled = false;
       later.register(SEO, PAID, "indexer", async event => {
         await adapter.update(
           "nextly_plugin_event_deliveries",
@@ -386,10 +388,27 @@ describe.each(getConfiguredTestDialects())(
             ],
           }
         );
+        handled = true;
       });
       await events.record(PAID, { order: "o-2" });
+      const before = await stored(t);
       await dispatch(later);
 
+      // The handler ran to its end, and the takeover was written: this
+      // dispatcher's success reached its write and did not land.
+      expect(handled).toBe(true);
+      const [taken] = await adapter.select<{ lockedBy: unknown }>(
+        "nextly_plugin_event_deliveries",
+        {
+          columns: ["lockedBy"],
+          where: {
+            and: [{ column: "subscriber", op: "=", value: `${SEO}:indexer` }],
+          },
+        }
+      );
+      expect(taken?.lockedBy).toBe("another-dispatcher");
+      // The one item from before, still open; no item of a new failure.
+      expect(await stored(t)).toEqual(before);
       expect(await openFor(t, SEO)).toEqual([admin]);
     });
 
@@ -419,6 +438,51 @@ describe.each(getConfiguredTestDialects())(
 
       expect((await stored(t)).filter(row => row.open)).toEqual([]);
     }, 120_000);
+
+    it("leaves open a give-up recorded while a success's write is under way", async () => {
+      const { t, adapter, events } = await boot(dialect);
+      const { admin } = await people(t);
+      // A success on SEO whose settling write takes a second, and another
+      // dispatcher's give-up on SEO recorded half-way through it.
+      clock = new Date(T0.getTime() + 60_000);
+      let armed = false;
+      const slow = new Proxy(adapter, {
+        get(target, property, receiver) {
+          if (property === "transaction" && armed) {
+            armed = false;
+            return async (work: (tx: unknown) => Promise<unknown>) => {
+              await abandonedDeliveryAlerts().failed({
+                id: "elsewhere",
+                subscriber: `${SEO}:sitemap`,
+                failedAt: new Date(clock.getTime() + 500),
+              });
+              clock = new Date(clock.getTime() + 1000);
+              return target.transaction(work as never);
+            };
+          }
+          const value = Reflect.get(target, property, receiver) as unknown;
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+      const later = createDurableSubscribers();
+      later.register(SEO, PAID, "indexer", () => {
+        // The next transaction is the success's settling write.
+        armed = true;
+      });
+      await events.record(PAID, { order: "o-1" });
+      expect(
+        await dispatchDurableEvents({
+          adapter: slow,
+          subscribers: later,
+          now: () => clock,
+          random: () => 0,
+          maxAttempts: 1,
+        })
+      ).toMatchObject({ delivered: 1 });
+
+      // The give-up came after the success began to settle: still open.
+      expect(await openFor(t, SEO)).toEqual([admin]);
+    });
 
     it("closes the alert of a delivery an operator abandons", async () => {
       const { t, adapter, events, dispatch } = await boot(dialect);

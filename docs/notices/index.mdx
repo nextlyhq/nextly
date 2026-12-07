@@ -158,10 +158,15 @@ plugin declares. Someone who stops being a super admin keeps their rows, withhel
 that will be retried tells nobody. It goes to the Inbox only, never by email.
 
 The alert is fixed for everyone when a later delivery to any of that plugin's subscribers succeeds,
-or when an operator abandons the delivery themselves with `nextly events abandon`. It is also fixed,
-as soon as someone opens their alerts, once none of this alert's own deliveries is still given up on, or
-once the site starts without the plugin or with it turned off. Turning the plugin back on doesn't
-reopen it. It is not critical.
+or when an operator abandons the delivery themselves with `nextly events abandon`. When someone opens
+their alerts, it is also fixed once none of this alert's own deliveries is still given up on, or once
+the site starts without the plugin or with it turned off. Turning the plugin back on doesn't reopen
+it. It is not critical.
+
+Closing is best effort and bounded, so a fixed alert may stay open a little longer. A success or an
+abandon closes at most a thousand of a plugin's open alerts at a time, and stops when its pass runs
+out of time; opening the alerts closes only what it can confirm, in bounded reads. Whatever is left
+closes at the plugin's next success or abandon. An alert is never closed while its problem stands.
 
 ### Done
 

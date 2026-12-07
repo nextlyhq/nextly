@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SanitizedNextlyConfig } from "../../../collections/config/define-config";
 import { container } from "../../../di/container";
 import { buildPluginAdminMeta } from "../../../plugins/admin-meta";
+import { recordBootName } from "../../../plugins/plugin-consent";
 import type { PluginDefinition } from "../../../plugins/plugin-context";
 import {
   setBootedConfig,
@@ -215,6 +216,30 @@ describe("the alert's subject", () => {
   });
 });
 
+describe("a plugin that renames itself in its init", () => {
+  /** A booted plugin whose `init` changed its name after the boot recorded it. */
+  function renamedPlugin(): void {
+    const definition = plugin("@acme/seo", { label: "SEO" });
+    recordBootName(definition);
+    definition.name = "@acme/seo-renamed";
+    boot.registered = true;
+    setBootedConfig({ plugins: [definition] } as never);
+    setHandlerConfig({} as unknown as SanitizedNextlyConfig);
+  }
+
+  it("is still installed, by the name it booted under", () => {
+    renamedPlugin();
+    expect(pluginsRemoved(["@acme/seo"])).toEqual(new Set());
+  });
+
+  it("links to the page the admin serves it at, by its live name", async () => {
+    renamedPlugin();
+    expect(await PLUGIN_EVENT_ABANDONED_NOTICE.link?.(["@acme/seo"])).toEqual(
+      new Map([["@acme/seo", pluginPagePath("@acme/seo-renamed")]])
+    );
+  });
+});
+
 describe("where the alert leads", () => {
   it("is the plugin's page, by the admin's slug for it", () => {
     expect(pluginPagePath("@acme/seo")).toBe("/admin/plugins/acme-seo");
@@ -322,12 +347,23 @@ function fakes(options: {
   tablePresent?: boolean;
   /** How many of the first recordings throw. */
   recordFailures?: number;
+  /** How many of the first table probes fail in passing. */
+  readyFailures?: number;
+  /** Answer a subject's read with every subject's rows, as MySQL's collation can. */
+  looseSubjects?: boolean;
 }) {
   const recorded: unknown[] = [];
   const resolved: { subjectId: string; occurrence?: string }[] = [];
   let failuresLeft = options.recordFailures ?? 0;
+  let readyFailuresLeft = options.readyFailures ?? 0;
   container.register("noticesService", () => ({
-    ready: vi.fn(async () => options.tablePresent ?? true),
+    ready: vi.fn(async () => {
+      if (readyFailuresLeft > 0) {
+        readyFailuresLeft -= 1;
+        return false;
+      }
+      return options.tablePresent ?? true;
+    }),
     record: vi.fn(async (input: unknown) => {
       if (failuresLeft > 0) {
         failuresLeft -= 1;
@@ -365,10 +401,12 @@ function fakes(options: {
         const after = valueOf(read?.where, "occurrence") as string | undefined;
         const limit = (read as { limit?: number } | undefined)?.limit;
         const open = items
-          .filter(item =>
-            Array.isArray(subject)
-              ? subject.includes(item.subjectId)
-              : subject === undefined || subject === item.subjectId
+          .filter(
+            item =>
+              options.looseSubjects === true ||
+              (Array.isArray(subject)
+                ? subject.includes(item.subjectId)
+                : subject === undefined || subject === item.subjectId)
           )
           .filter(item => !closed.has(`${item.subjectId} ${item.occurrence}`))
           .filter(item => after === undefined || item.occurrence < after)
@@ -503,6 +541,25 @@ describe("what the dispatcher's give-up records", () => {
     }
   });
 
+  it("records the alert when the notices table answers only on a second probe", async () => {
+    vi.useFakeTimers();
+    try {
+      configure([{ name: "@acme/seo" }]);
+      people.superAdmins = new Set(["admin"]);
+      const { recorded } = fakes({ readyFailures: 1 });
+      const failing = abandonedDeliveryAlerts().failed({
+        id: "d1",
+        subscriber: "@acme/seo:sitemap",
+        failedAt: FAILED_AT,
+      });
+      await vi.runAllTimersAsync();
+      await failing;
+      expect(recorded).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("does not try recording again once the pass's time is spent", async () => {
     const warn = vi.fn();
     container.register("logger", () => ({ warn }));
@@ -581,6 +638,22 @@ describe("what a later success and an operator's abandon close", () => {
     );
     expect(resolved).toEqual([
       expect.objectContaining({ subjectId: "@acme/seo", occurrence: before }),
+    ]);
+  });
+
+  it("closes only its own plugin's items when MySQL's collation reads another's too", async () => {
+    const { resolved } = fakes({
+      looseSubjects: true,
+      openOccurrences: [
+        { subjectId: "@acme/cafe", occurrence: before },
+        { subjectId: "@acme/café", occurrence: after },
+      ],
+    });
+    await abandonedDeliveryAlerts().delivered(
+      new Map([["@acme/cafe", new Date(FAILED_AT.getTime() + 120_000)]])
+    );
+    expect(resolved).toEqual([
+      expect.objectContaining({ subjectId: "@acme/cafe", occurrence: before }),
     ]);
   });
 

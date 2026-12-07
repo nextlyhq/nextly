@@ -285,32 +285,34 @@ export async function dispatchDurableEvents(
     abandonedDeliveryAlerts().delivered(latestSuccess, {
       deadline: options.deadline,
     });
-  for (const delivery of due) {
-    if (spent()) {
-      await closeFixedAlerts();
-      return result;
+  try {
+    for (const delivery of due) {
+      if (spent()) return result;
+      const outcome = await runDelivery({
+        adapter,
+        dialect,
+        subscribers,
+        delivery,
+        runnerId,
+        at: now(),
+        now,
+        leaseMs,
+        maxAttempts,
+        random: options.random,
+        dueWhere,
+        deadline: options.deadline,
+        settled: (subscriber, settledAt) =>
+          latestSuccess.set(pluginOfSubscriber(subscriber), settledAt),
+      });
+      if (outcome !== "skipped") result[outcome] += 1;
     }
-    const outcome = await runDelivery({
-      adapter,
-      dialect,
-      subscribers,
-      delivery,
-      runnerId,
-      at: now(),
-      now,
-      leaseMs,
-      maxAttempts,
-      random: options.random,
-      dueWhere,
-      // Read after its write landed, so a give-up recorded meanwhile sees it.
-      deadline: options.deadline,
-      settled: (subscriber, settledAt) =>
-        latestSuccess.set(pluginOfSubscriber(subscriber), settledAt),
-    });
-    if (outcome !== "skipped") result[outcome] += 1;
+    return result;
+  } finally {
+    // However the pass ends, a delivery that throws included: the
+    // successes that already landed fix what they fix. Never throws, so the
+    // pass's own error is the one that reaches its caller.
+    await closeFixedAlerts();
   }
-  await closeFixedAlerts();
-  return result;
 }
 
 /**
@@ -467,6 +469,9 @@ async function runDelivery(
     return "failed";
   }
 
+  // The success's time, taken before its write: a give-up recorded while the
+  // write is under way is later than it, and stays open.
+  const settledAt = run.now();
   // Delivered: and when it was the event's last open delivery, the event is
   // finished.
   const landed = await adapter.transaction(tx =>
@@ -485,7 +490,7 @@ async function runDelivery(
       )
     )
   );
-  if (landed) run.settled?.(delivery.subscriber, run.now());
+  if (landed) run.settled?.(delivery.subscriber, settledAt);
   return "delivered";
 }
 

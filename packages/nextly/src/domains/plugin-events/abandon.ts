@@ -164,17 +164,22 @@ export async function abandonDurableDeliveries(
       }
     );
     const abandoned: AbandonedDelivery[] = [];
-    for (const delivery of page) {
-      if (options.dryRun || (await abandonOne(adapter, delivery, now()))) {
-        abandoned.push(delivery);
+    try {
+      for (const delivery of page) {
+        if (options.dryRun || (await abandonOne(adapter, delivery, now()))) {
+          abandoned.push(delivery);
+        }
+      }
+    } finally {
+      // An operator has dealt with them: the alerts of those abandoned, where
+      // core had given up on them, are closed once per page, those of a page
+      // cut short by an error too. Never throws, so the error is the one the
+      // command reports.
+      if (!options.dryRun) {
+        await abandonedDeliveryAlerts(adapter).abandoned(abandoned);
       }
     }
     result.push(...abandoned);
-    // An operator has dealt with them: their alerts, where core had given up
-    // on them, are closed, once per page. Never throws.
-    if (!options.dryRun) {
-      await abandonedDeliveryAlerts(adapter).abandoned(abandoned);
-    }
     if (page.length < pageSize) return result;
     after = page[page.length - 1]?.id;
   }

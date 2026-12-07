@@ -37,6 +37,7 @@ import { z } from "zod";
 
 import { container } from "../../di/container";
 import { isServicesRegistered } from "../../di/service-access";
+import { bootNameOf } from "../../plugins/plugin-consent";
 import { pluginAdminSlug } from "../../plugins/plugin-slug";
 import {
   bootedPlugins,
@@ -135,20 +136,32 @@ export function pluginPagePath(plugin: string): string {
  * Read here rather than through the admin's plugin list, which would bring
  * the whole plugin admin surface into the dispatcher for one string.
  */
-function configuredPlugins(): Map<string, string> | undefined {
+function configuredPlugins(): Map<string, BootedPlugin> | undefined {
   if (!isServicesRegistered()) return undefined;
   const overrides = getHandlerConfig()?.admin?.pluginOverrides;
   return new Map(
     bootedPlugins()
       .filter(plugin => plugin.enabled !== false)
       .map(plugin => {
+        // Shown as the admin shows it now, by its live name.
         const appearance = {
           ...plugin.admin?.appearance,
           ...overrides?.[pluginAdminSlug(plugin.name)]?.appearance,
         };
-        return [plugin.name, appearance.label || plugin.name];
+        // Known by the name it booted under: what its subscribers, and so
+        // its alerts, are keyed by, though its `init` may rename it.
+        return [
+          bootNameOf(plugin),
+          { name: plugin.name, label: appearance.label || plugin.name },
+        ];
       })
   );
+}
+
+/** A booted plugin as the alert shows it: its live name and its label. */
+interface BootedPlugin {
+  name: string;
+  label: string;
 }
 
 /**
@@ -156,15 +169,15 @@ function configuredPlugins(): Map<string, string> | undefined {
  * before anything has booted.
  */
 export function pluginLabelOf(plugin: string): string {
-  return configuredPlugins()?.get(plugin) ?? plugin;
+  return configuredPlugins()?.get(plugin)?.label ?? plugin;
 }
 
 /** The booted plugins' names, by the alert subject each is known by. */
-function bootedBySubject(): Map<string, string> | undefined {
+function bootedBySubject(): Map<string, BootedPlugin> | undefined {
   const configured = configuredPlugins();
   if (configured === undefined) return undefined;
   return new Map(
-    [...configured.keys()].map(plugin => [pluginSubjectOf(plugin), plugin])
+    [...configured].map(([plugin, booted]) => [pluginSubjectOf(plugin), booted])
   );
 }
 
@@ -290,7 +303,10 @@ function pluginLinks(
     new Map(
       subjects.flatMap(subject => {
         const plugin = booted?.get(subject);
-        return plugin === undefined ? [] : [[subject, pluginPagePath(plugin)]];
+        // The page the admin serves it at: by its live name.
+        return plugin === undefined
+          ? []
+          : [[subject, pluginPagePath(plugin.name)]];
       })
     )
   );
@@ -323,7 +339,10 @@ export const PLUGIN_EVENT_ABANDONED_NOTICE: OperationalNoticeKind<AbandonedDeliv
     // after the alert was raised reads the same as the sidebar.
     render: (data, { grouped }) =>
       abandonedDeliveryWords(
-        { ...data, label: configuredPlugins()?.get(data.plugin) ?? data.label },
+        {
+          ...data,
+          label: configuredPlugins()?.get(data.plugin)?.label ?? data.label,
+        },
         grouped ?? 1
       ),
     link: pluginLinks,
@@ -394,23 +413,33 @@ const RECORD_WAITS_MS = [100, 400];
  * {@link RECORD_WAITS_MS} when it throws: a give-up is never selected again
  * once committed, so a passing failure would otherwise leave it with no
  * alert. Recording is idempotent, so a try that landed before it threw adds
- * nothing the next time. Not tried again once `spent` says the caller's time
- * is up. Throws the last failure.
+ * nothing the next time. `record` answers whether it landed: `false` is a
+ * try that could not start (the notices table not answering), tried again
+ * like a failure but never reported as one. Not tried again once `spent` says
+ * the caller's time is up. Throws the last failure; `false` when the last try
+ * could not start.
  */
 async function withRetries(
-  record: () => Promise<void>,
+  record: () => Promise<boolean>,
   spent: () => boolean
-): Promise<void> {
+): Promise<boolean> {
   for (let attempt = 0; ; attempt += 1) {
+    let failure: { error: unknown } | undefined;
     try {
-      await record();
-      return;
+      if (await record()) return true;
     } catch (error) {
-      const wait = RECORD_WAITS_MS[attempt];
-      // Not tried again once the caller's time is spent.
-      if (wait === undefined || spent()) throw error;
-      await new Promise(done => setTimeout(done, wait));
+      failure = { error };
     }
+    const wait = RECORD_WAITS_MS[attempt];
+    const giveUp = () => {
+      if (failure !== undefined) throw failure.error;
+      return false;
+    };
+    // Not tried again once the caller's time is spent, before the wait or
+    // after it.
+    if (wait === undefined || spent()) return giveUp();
+    await new Promise(done => setTimeout(done, wait));
+    if (spent()) return giveUp();
   }
 }
 
@@ -459,26 +488,42 @@ async function openItemsPage(
   db: Pick<VersionsDbApi, "select">,
   plugin: string,
   after: string | undefined
-): Promise<{ occurrences: string[]; full: boolean }> {
-  const rows = await db.select<{ occurrence: unknown }>(NOTICES_TABLE, {
-    columns: ["occurrence"],
-    where: {
-      and: [
-        { column: "subjectType", op: "=", value: "plugin" },
-        { column: "subjectId", op: "=", value: pluginSubjectOf(plugin) },
-        { column: "kind", op: "=", value: PLUGIN_EVENT_ABANDONED_NOTICE.key },
-        { column: "resolvedAt", op: "IS NULL" },
-        ...(after === undefined
-          ? []
-          : [{ column: "occurrence", op: "<" as const, value: after }]),
-      ],
-    },
-    orderBy: [{ column: "occurrence", direction: "desc" }],
-    limit: OPEN_ROWS_PAGE,
-  });
+): Promise<{ occurrences: string[]; last: string | undefined }> {
+  const subject = pluginSubjectOf(plugin);
+  const rows = await db.select<{ subjectId: unknown; occurrence: unknown }>(
+    NOTICES_TABLE,
+    {
+      columns: ["subjectId", "occurrence"],
+      where: {
+        and: [
+          { column: "subjectType", op: "=", value: "plugin" },
+          { column: "subjectId", op: "=", value: subject },
+          { column: "kind", op: "=", value: PLUGIN_EVENT_ABANDONED_NOTICE.key },
+          { column: "resolvedAt", op: "IS NULL" },
+          ...(after === undefined
+            ? []
+            : [{ column: "occurrence", op: "<" as const, value: after }]),
+        ],
+      },
+      orderBy: [{ column: "occurrence", direction: "desc" }],
+      limit: OPEN_ROWS_PAGE,
+    }
+  );
   return {
-    occurrences: [...new Set(rows.map(row => String(row.occurrence)))],
-    full: rows.length === OPEN_ROWS_PAGE,
+    // Exactly this plugin's: MySQL's usual collation also matches another
+    // plugin's subject that differs only by accent or case.
+    occurrences: [
+      ...new Set(
+        rows
+          .filter(row => String(row.subjectId) === subject)
+          .map(row => String(row.occurrence))
+      ),
+    ],
+    // The cursor moves past every row read, the other plugin's included.
+    last:
+      rows.length === OPEN_ROWS_PAGE
+        ? String(rows[rows.length - 1].occurrence)
+        : undefined,
   };
 }
 
@@ -502,7 +547,7 @@ async function closePage(
       occurrence,
     });
   }
-  return page.full ? page.occurrences[page.occurrences.length - 1] : undefined;
+  return page.last;
 }
 
 /**
@@ -605,10 +650,14 @@ export function abandonedDeliveryAlerts(
       try {
         // Inside the guard: a container that cannot build the service is a
         // failure to log like any other, never one thrown at the dispatcher.
-        const found = await ready();
         const adapter = installedAdapter();
-        if (found === undefined || adapter === undefined) return;
+        if (adapter === undefined) return;
         await withRetries(async () => {
+          // Asked on every try: a probe that failed in passing reads as a
+          // table not there, and a give-up is never selected again, so its
+          // alert would be lost. A table truly not there stays quiet.
+          const found = await ready();
+          if (found === undefined) return false;
           for (const userId of await superAdmins(adapter)) {
             await found.service.record({
               kind: PLUGIN_EVENT_ABANDONED_NOTICE,
@@ -620,6 +669,7 @@ export function abandonedDeliveryAlerts(
               actor: null,
             });
           }
+          return true;
         }, spent);
       } catch (error) {
         logger().warn(
