@@ -61,6 +61,7 @@ import { useLocalization } from "@admin/hooks/useLocalization";
 import { useTakeoverLayout } from "@admin/hooks/useTakeoverLayout";
 import { editsOffered, useUpdateAnswer } from "@admin/hooks/useUpdateAnswer";
 import { conditionFieldNames } from "@admin/lib/builder/takeoverLayout";
+import { collectionSingularLabel } from "@admin/lib/collection-label";
 import {
   versionForLanguage,
   type ShownCopy,
@@ -82,6 +83,7 @@ import { smartPublishHandler } from "../publish-parts/smart-publish-handler";
 import type { SmartPublish } from "../publish-parts/useSmartPublish";
 import { isRemovedFromCode } from "../removed-from-code-notice";
 import { RemovedFromCodeNotice } from "../RemovedFromCodeNotice";
+import { RemovedStageNote } from "../review/RemovedStageNote";
 import { storedStampOf } from "../review/review-words";
 import { ReviewChanges } from "../review/ReviewChanges";
 import { ReviewStatusLine } from "../review/ReviewStatusLine";
@@ -1900,6 +1902,20 @@ export function EntryForm({
                                       <StepRefusalNote
                                         refusal={review.refusal}
                                         onDismiss={review.clearRefusal}
+                                        className={DOCUMENT_COLUMN_INSET}
+                                      />
+                                      {/* A part left in a stage the workflow
+                                    no longer has: said above the form, with
+                                    its leading step. */}
+                                      <RemovedStageNote
+                                        part={review.part}
+                                        status={editedStatus.status}
+                                        singular={collectionSingularLabel(
+                                          collection
+                                        )}
+                                        workflowSlug={
+                                          review.workflow?.slug ?? null
+                                        }
                                         className={DOCUMENT_COLUMN_INSET}
                                       />
                                       {savedEntryId === "" ? null : (

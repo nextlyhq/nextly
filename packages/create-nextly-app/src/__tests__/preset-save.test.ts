@@ -12,6 +12,7 @@ import { resolvePlan, type PlanEnvironment } from "../plan";
 import { readPreset } from "../plan/preset";
 import {
   presetAnswersOf,
+  presetExists,
   presetNameFor,
   presetSavedMessage,
   savePreset,
@@ -179,6 +180,22 @@ describe("the preset's name", () => {
       ).rejects.toThrow(/preset name/);
     }
     expect(await readdir(dir)).toEqual([]);
+  });
+});
+
+describe("whether a preset is saved already", () => {
+  it("is no with no presets folder, and yes once one of that name is saved", async () => {
+    const options = { settingsFolder: settingsFolder() };
+    expect(await presetExists("acme", options)).toBe(false);
+    await savePreset("acme", resolvePlan({ start: "blank" }, ENV), options);
+    expect(await presetExists("acme", options)).toBe(true);
+    expect(await presetExists("other", options)).toBe(false);
+  });
+
+  it("refuses a name that is not one file name", async () => {
+    await expect(
+      presetExists("../escape", { settingsFolder: settingsFolder() })
+    ).rejects.toThrow(/preset name/);
   });
 });
 

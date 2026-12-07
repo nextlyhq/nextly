@@ -7,7 +7,7 @@
  * @experimental
  */
 import { randomUUID } from "node:crypto";
-import { mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { nextlySettingsFolder } from "@nextlyhq/telemetry/settings-folder";
@@ -57,11 +57,45 @@ export function presetAnswersOf(
 /** A preset's name: one file name, starting with a letter or a number. */
 const PRESET_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
+/** Where the preset `name` is kept: one plain file name, so never outside its folder. */
+function presetFile(name: string, settingsFolder: string | undefined): string {
+  if (!PRESET_NAME.test(name)) {
+    throw new Error(
+      `"${name}" can't be a preset name: use letters, numbers, ".", "_" and "-".`
+    );
+  }
+  return path.join(
+    settingsFolder ?? nextlySettingsFolder(),
+    "presets",
+    `${name}.json`
+  );
+}
+
+/**
+ * Whether the preset `name` is already saved, so the review can ask before
+ * replacing it. A missing presets folder has none.
+ *
+ * @experimental
+ */
+export async function presetExists(
+  name: string,
+  options: { settingsFolder?: string } = {}
+): Promise<boolean> {
+  try {
+    await stat(presetFile(name, options.settingsFolder));
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
+}
+
 /**
  * Saves the plan's answers as the preset `name`: `presets/<name>.json` in
  * the settings folder, made if missing. Written to a temporary file and
  * renamed, so a preset is never left half-written; one of the same name is
- * replaced. Returns the file's path.
+ * replaced, so the review asks first (`presetExists`). Returns the file's
+ * path.
  *
  * @experimental
  */
@@ -70,18 +104,8 @@ export async function savePreset(
   plan: SetupPlan,
   options: { settingsFolder?: string; chosen?: readonly DetectedAnswer[] } = {}
 ): Promise<string> {
-  // One plain file name, so the preset can't land outside its folder.
-  if (!PRESET_NAME.test(name)) {
-    throw new Error(
-      `"${name}" can't be a preset name: use letters, numbers, ".", "_" and "-".`
-    );
-  }
-  const folder = path.join(
-    options.settingsFolder ?? nextlySettingsFolder(),
-    "presets"
-  );
-  await mkdir(folder, { recursive: true });
-  const file = path.join(folder, `${name}.json`);
+  const file = presetFile(name, options.settingsFolder);
+  await mkdir(path.dirname(file), { recursive: true });
   // Its own temporary file each time, so two saves never share one.
   const temporary = `${file}.${randomUUID()}.tmp`;
   const preset = {
