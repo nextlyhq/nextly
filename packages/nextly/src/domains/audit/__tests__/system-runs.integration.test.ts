@@ -30,6 +30,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createScratchDatabase } from "../../../__tests__/helpers/fresh-database";
@@ -161,6 +162,29 @@ async function writeAsSiteIn(
     { title }
   );
   expect(created.success).toBe(true);
+}
+
+/**
+ * The savepoint methods of a transaction's context, which every dialect's
+ * test server offers; a context without them fails the test that needs them.
+ */
+function contextSavepoints(
+  tx: TransactionContext
+): Required<
+  Pick<
+    TransactionContext,
+    "savepoint" | "rollbackToSavepoint" | "releaseSavepoint"
+  >
+> {
+  const { savepoint, rollbackToSavepoint, releaseSavepoint } = tx;
+  if (!savepoint || !rollbackToSavepoint || !releaseSavepoint) {
+    throw new Error("This transaction's context sets no savepoints.");
+  }
+  return {
+    savepoint: name => savepoint.call(tx, name),
+    rollbackToSavepoint: name => rollbackToSavepoint.call(tx, name),
+    releaseSavepoint: name => releaseSavepoint.call(tx, name),
+  };
 }
 
 /** One post as the person writes it. */
@@ -796,6 +820,75 @@ describe.each(getConfiguredTestDialects())("system runs (%s)", dialect => {
 
     // The place is taken now: a later write from it adds no row this start.
     await writeAsSite(t, "later");
+    expect(runRows(await rows(t))).toHaveLength(1);
+  }, 120_000);
+
+  // MySQL joins a nested transaction flat, with no savepoint of its own, so a
+  // part that throws there fails the whole transaction: the case below takes
+  // its savepoint through the transaction's context instead, on every dialect.
+  it.skipIf(dialect === "mysql")(
+    "records a place again when a savepoint rolls back over its row inside a transaction that commits",
+    async () => {
+      const t = await boot(dialect);
+      await t.adapter.transaction(async tx => {
+        // A part of the transaction, its own savepoint, writes from the place
+        // and rolls back: its row goes with it.
+        await t.adapter
+          .transaction(async inner => {
+            await writeAsSiteIn(t, inner, "undone");
+            throw new Error("the part refuses");
+          })
+          .catch(() => undefined);
+        // The transaction writes from the place again, and commits.
+        await writeAsSiteIn(t, tx, "kept");
+      });
+      // The control: the part's write went back, the transaction's stood.
+      expect(
+        (await t.nextly.find({ collection: "posts" })).items.map(
+          item => (item as { title?: unknown }).title
+        )
+      ).toEqual(["kept"]);
+      expect(runRows(await rows(t))).toHaveLength(1);
+    },
+    120_000
+  );
+
+  it("records a place again when the transaction's context rolls back to a savepoint set before its row", async () => {
+    const t = await boot(dialect);
+    await t.adapter.transaction(async tx => {
+      const savepoints = contextSavepoints(tx);
+      await savepoints.savepoint("part");
+      await writeAsSiteIn(t, tx, "undone");
+      // The rollback takes the row with the write.
+      await savepoints.rollbackToSavepoint("part");
+      await savepoints.releaseSavepoint("part");
+      await writeAsSiteIn(t, tx, "kept");
+    });
+    // The control: the rollback took the first write, and the second stood.
+    expect(
+      (await t.nextly.find({ collection: "posts" })).items.map(
+        item => (item as { title?: unknown }).title
+      )
+    ).toEqual(["kept"]);
+    expect(runRows(await rows(t))).toHaveLength(1);
+  }, 120_000);
+
+  it("keeps a place held when the transaction's context rolls back to a savepoint set after its row", async () => {
+    const t = await boot(dialect);
+    await t.adapter.transaction(async tx => {
+      const savepoints = contextSavepoints(tx);
+      await writeAsSiteIn(t, tx, "kept");
+      // Set after the row, so the rollback leaves the row standing.
+      await savepoints.savepoint("later");
+      await savepoints.rollbackToSavepoint("later");
+      await savepoints.releaseSavepoint("later");
+      await writeAsSiteIn(t, tx, "again");
+    });
+    expect(
+      (await t.nextly.find({ collection: "posts" })).items
+        .map(item => (item as { title?: unknown }).title)
+        .sort()
+    ).toEqual(["again", "kept"]);
     expect(runRows(await rows(t))).toHaveLength(1);
   }, 120_000);
 

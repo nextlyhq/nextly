@@ -954,9 +954,11 @@ const recordedSystemWrites = new Set<string>();
  * The places whose row an open transaction attempt has written, not yet
  * committed: keyed by the attempt (`transactionInFlow`), which dies with it,
  * so an attempt that rolls back, or is discarded for a retry, takes its
- * places with it and holds none.
+ * places with it and holds none. Each place keeps whether its row has since
+ * been undone: a savepoint it was written in rolled back, inside an attempt
+ * that goes on.
  */
-const tentativeSystemWrites = new WeakMap<object, Set<string>>();
+const tentativeSystemWrites = new WeakMap<object, Map<string, () => boolean>>();
 
 /** The row a system write outside any run is recorded with. */
 function systemWriteRow(
@@ -987,7 +989,8 @@ function systemWriteRow(
  * transaction commits. Until then it is held by the attempt alone, so a second
  * write from the place in the same attempt writes no second row, while an
  * attempt that rolls back, or is discarded for a retry, leaves the place free
- * for the next write. Outside a transaction the row stands once written, and
+ * for the next write, as does a savepoint rolled back over the row inside an
+ * attempt that goes on. Outside a transaction the row stands once written, and
  * the place is taken then; an `insert` that throws takes nothing.
  */
 export async function recordSystemWriteOnce(
@@ -1007,10 +1010,13 @@ export async function recordSystemWriteOnce(
     }
     return;
   }
-  const held = tentativeSystemWrites.get(attempt.mark) ?? new Set<string>();
-  if (held.has(callSite)) return;
+  const held =
+    tentativeSystemWrites.get(attempt.mark) ?? new Map<string, () => boolean>();
+  const earlier = held.get(callSite);
+  // Held by a row this attempt wrote that still stands.
+  if (earlier !== undefined && !earlier()) return;
   await insert(systemWriteRow(callSite, write));
-  held.add(callSite);
+  held.set(callSite, attempt.writtenHereUndone);
   tentativeSystemWrites.set(attempt.mark, held);
   await attempt.afterCommit(() => {
     recordedSystemWrites.add(callSite);
@@ -1024,7 +1030,12 @@ export async function recordSystemWriteOnce(
  * records none.
  */
 function transactionAttemptInFlow():
-  | { mark: object; afterCommit(effect: () => unknown): Promise<void> }
+  | {
+      mark: object;
+      /** Whether a write made now has since been undone by a savepoint's rollback. */
+      writtenHereUndone: () => boolean;
+      afterCommit(effect: () => unknown): Promise<void>;
+    }
   | undefined {
   const effects = heldEffects();
   if (effects === undefined) return undefined;
@@ -1032,6 +1043,7 @@ function transactionAttemptInFlow():
   if (inFlow === undefined) return undefined;
   return {
     mark: inFlow.transaction,
+    writtenHereUndone: () => inFlow.madeHereUndone(),
     afterCommit: effect => effects.afterCommit(effect),
   };
 }
@@ -1059,7 +1071,9 @@ export async function countRunWrite(
 interface HeldEffects {
   afterCommit(effect: () => unknown): Promise<void>;
   /** The transaction attempt the flow is inside, by its mark; see the adapter. */
-  transactionInFlow?(): { transaction: object } | undefined;
+  transactionInFlow?():
+    | { transaction: object; madeHereUndone(): boolean }
+    | undefined;
 }
 
 /** The adapter the host registered, as the holder of effects; `undefined` before one is. */
