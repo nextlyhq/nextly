@@ -162,13 +162,44 @@ function SourceHalf({
   );
 }
 
+/** No groups around a field. */
+const NO_GROUPS: readonly object[] = [];
+
+/**
+ * `inherited`, folded over the unnamed groups around a field, outermost first,
+ * each condition read from the form now: what the form passes down to the
+ * field when it draws those groups.
+ */
+export function useGateAround(
+  within: readonly object[] = NO_GROUPS,
+  inherited: FieldGate = OPEN_GATE,
+  basePath = ""
+): FieldGate {
+  const paths = within.map(group =>
+    conditionSourcePath(fieldAdminGates(group).condition, basePath)
+  );
+  const read = paths.filter((path): path is string => path !== undefined);
+  const watched: unknown = useWatch({
+    name: read,
+    disabled: read.length === 0,
+  });
+  const values = Array.isArray(watched) ? watched : [];
+  return within.reduce<FieldGate>((gate, group, index) => {
+    const path = paths[index];
+    const value: unknown =
+      path === undefined ? undefined : values[read.indexOf(path)];
+    return effectiveFieldGate(group, gate, value);
+  }, inherited);
+}
+
 /** The form's own decision about the field, so one left out takes its source along. */
 function useFieldGate({
   translated,
   basePath = "",
-  inherited = OPEN_GATE,
+  inherited: given = OPEN_GATE,
   readOnly,
 }: TranslationFieldRowProps): FieldGate {
+  const inherited = useGateAround(translated.within, given, basePath);
   const condition = conditionSourcePath(
     fieldAdminGates(translated.field).condition,
     basePath

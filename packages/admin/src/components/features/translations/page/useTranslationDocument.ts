@@ -19,8 +19,13 @@
 
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import type { FieldConfig } from "nextly/config";
+import { useMemo } from "react";
 
 import type { LocaleTranslationMeta } from "@admin/components/features/entries/translation-meta";
+import {
+  historyEnabledFrom,
+  historyRetentionFrom,
+} from "@admin/components/features/versions/history-enabled";
 import { useCollectionSchema } from "@admin/hooks/queries/useCollections";
 import {
   singleDocumentKeys,
@@ -35,6 +40,8 @@ import { singleApi } from "@admin/services/singleApi";
 import type { TranslationUnit } from "@admin/services/translationUnits";
 import { getCollectionFields } from "@admin/types/collection";
 import type { RemovedFromCodeMark } from "@admin/types/removed-from-code";
+
+import { fieldsWrittenPerLanguage } from "./translation-fields";
 
 /** A document as a read answers it. */
 export type DocumentRow = Record<string, unknown>;
@@ -55,6 +62,12 @@ export interface TranslationSchema {
   readsDraft: boolean;
   useAsTitle: string | undefined;
   removed: RemovedFromCodeMark;
+  /** Whether it keeps versions; undefined where the schema doesn't say. */
+  historyEnabled: boolean | undefined;
+  /** How many versions of a document it keeps, where the schema says. */
+  retention: number | false | undefined;
+  /** Whether a workflow may hold its publishing; undefined where not said. */
+  workflowExpected: boolean | undefined;
 }
 
 export interface TranslationDocument {
@@ -86,6 +99,33 @@ function fieldsOf(declared: readonly object[] | undefined): FieldConfig[] {
     : (declared as unknown as FieldConfig[]);
 }
 
+/** What the schema says of history, read as the editor reads it. */
+function historyOf(
+  schema: object
+): Pick<TranslationSchema, "historyEnabled" | "retention"> {
+  return {
+    historyEnabled: historyEnabledFrom(schema),
+    retention: historyRetentionFrom(schema),
+  };
+}
+
+/**
+ * The fields a language's page writes, by the declarations of a schema read
+ * (`fieldsOf` picks them out of it); undefined until the read arrives.
+ */
+export function useFieldsWrittenPerLanguage<T>(
+  read: T | undefined,
+  declared: (read: T) => readonly object[] | undefined
+): ReadonlySet<string> | undefined {
+  // Picked out here, so the answer is kept for as long as the declarations
+  // are the same: no list at all is always the one empty list.
+  const fields = read === undefined ? undefined : fieldsOf(declared(read));
+  return useMemo(
+    () => (fields === undefined ? undefined : fieldsWrittenPerLanguage(fields)),
+    [fields]
+  );
+}
+
 /** The schema hook's answer for either kind, and whether it is still coming. */
 interface SchemaAnswer {
   schema: TranslationSchema | undefined;
@@ -110,6 +150,8 @@ function ofCollection(data: CollectionRead, slug: string): TranslationSchema {
     readsDraft: readsHeldDraft(data),
     useAsTitle: data.admin?.useAsTitle,
     removed: data,
+    ...historyOf(data),
+    workflowExpected: data.workflow != null,
   };
 }
 
@@ -123,6 +165,10 @@ function ofSingle(data: SingleRead, slug: string): TranslationSchema {
     readsDraft: data.draftsEnabled === true,
     useAsTitle: undefined,
     removed: data,
+    ...historyOf(data),
+    // The schema read carries `workflow`, which the admin's type for it does
+    // not declare.
+    workflowExpected: "workflow" in data ? data.workflow != null : undefined,
   };
 }
 

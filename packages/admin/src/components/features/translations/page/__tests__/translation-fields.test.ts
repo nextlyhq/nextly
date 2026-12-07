@@ -6,7 +6,11 @@
 import type { FieldConfig } from "nextly/config";
 import { describe, expect, it } from "vitest";
 
-import { translationFields, valuesPerLanguage } from "../translation-fields";
+import {
+  fieldsWrittenPerLanguage,
+  translationFields,
+  valuesPerLanguage,
+} from "../translation-fields";
 
 const field = (
   name: string,
@@ -128,6 +132,24 @@ describe("translationFields", () => {
     expect(names(set.rows)).toEqual(["note"]);
   });
 
+  it("keeps the unnamed groups around a field, whose gates the form passes down", () => {
+    const outer = { type: "group", label: "About", fields: [] as never[] };
+    const inner = {
+      type: "group",
+      admin: { readOnly: true },
+      fields: [] as never[],
+    };
+    inner.fields = [field("note", "text")] as never[];
+    outer.fields = [inner] as never[];
+    const set = translationFields([outer as never, field("title", "text")], {
+      _allLocales: perLanguage("note", "title"),
+    });
+    expect(set.rows.map(row => row.within)).toEqual([
+      [outer, inner],
+      undefined,
+    ]);
+  });
+
   it("leaves out what the form hides, alone or by the group around it", () => {
     const hidden = { admin: { hidden: true } };
     const set = translationFields(
@@ -168,5 +190,19 @@ describe("valuesPerLanguage", () => {
     expect(
       valuesPerLanguage({ _allLocales: { title: { en: "x" }, odd: "x" } })
     ).toEqual({ title: { en: "x" } });
+  });
+});
+
+describe("fieldsWrittenPerLanguage", () => {
+  it("names the text of its own kept per language, and nothing else", () => {
+    const written = fieldsWrittenPerLanguage([
+      field("title", "text"),
+      field("slug", "text", { localized: false }),
+      field("price", "number"),
+      field("page", "blocks"),
+      field("slides", "repeater", { fields: [field("caption", "text")] }),
+      field("", "group", { fields: [field("summary", "textarea")] }),
+    ]);
+    expect([...written].sort()).toEqual(["summary", "title"]);
   });
 });
