@@ -4,7 +4,7 @@
  * Two parts.
  *
  * Every run, on MySQL and SQLite: the plans. A log of 12,000 activity rows and
- * 4,000 security rows is read once for each single filter the read takes,
+ * 12,000 security rows is read once for each single filter the read takes,
  * the SQL each read sends is captured (never written here), and the plan the
  * database chooses for it is read after the statistics are current. Each of
  * the two tables must be read through an index, never scanned whole, for
@@ -237,7 +237,12 @@ async function analyze(t: TestNextly, dialect: TestDialect): Promise<void> {
   }
 }
 
-/** A seed of `n` activity rows and `n / 3` security rows, in the read's mix. */
+/**
+ * A seed of `n` activity rows and `n` security rows, in the read's mix. As
+ * many of each, so neither table is small beside a read's batch: a planner
+ * reads a table whole when a batch is a large share of it, which a large log
+ * never is.
+ */
 async function seedMix(t: TestNextly, n: number): Promise<void> {
   const collections = [
     "perf_posts",
@@ -279,9 +284,9 @@ async function seedMix(t: TestNextly, n: number): Promise<void> {
   ];
   await insertSecurity(
     t,
-    Array.from({ length: Math.floor(n / 3) }, (_, i) => ({
+    Array.from({ length: n }, (_, i) => ({
       id: randomUUID(),
-      createdAt: at(-i * 21),
+      createdAt: at(-i * 7),
       kind: kinds[i % kinds.length],
       actorKind: i % kinds.length === 1 ? "anonymous" : "staff",
       actorUserId: i % kinds.length === 1 ? null : i % 2 === 0 ? PERSON : OTHER,

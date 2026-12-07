@@ -110,7 +110,7 @@ import {
  * so how far a page reads before it answers short is never the caller's to
  * set: a page of one row reads as far as a page of a hundred.
  */
-const BATCH_ROWS = 200;
+const BATCH_ROWS = 100;
 /**
  * How many rows are judged at a time: at least a page and one more, so a page
  * fills in one step, and no more than that where a page is small, so a small
