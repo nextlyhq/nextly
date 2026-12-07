@@ -156,6 +156,9 @@ function ChoiceRow({
   );
 }
 
+/** No key removed yet: one set for every render, so the list's memo holds. */
+const NONE_REMOVED: ReadonlySet<string> = new Set();
+
 /** A move the queue is holding until the unsaved-changes ask is answered. */
 interface HeldMove {
   /** Where the held move goes; undefined when it is the run's end. */
@@ -185,11 +188,15 @@ export function TranslationQueue({
   const queryClient = useQueryClient();
   const [itemDirty, setItemDirty] = useState(false);
   const [held, setHeld] = useState<HeldMove | undefined>(undefined);
-  // Keys served earlier in this run, dropped from the list locally until the
-  // server's answer agrees — a save must never offer its own item again.
-  const [removedKeys, setRemovedKeys] = useState<ReadonlySet<string>>(
-    new Set()
-  );
+  // Keys served earlier in this run, per language, dropped from the list
+  // locally until the server's answer agrees — a save must never offer its
+  // own item again. A key names a field and not a language, and a field saved
+  // in one language is still work in the others, so each language keeps its
+  // own. The work filter is not part of it: a saved field leaves Missing and
+  // Out of date alike.
+  const [removedByLanguage, setRemovedByLanguage] = useState<
+    ReadonlyMap<string, ReadonlySet<string>>
+  >(new Map());
 
   // The language is resolved BEFORE the query, so the source language is
   // never asked for.
@@ -198,6 +205,21 @@ export function TranslationQueue({
     localeParam,
     targets.map(t => t.code)
   );
+
+  const removedKeys =
+    (active === undefined ? undefined : removedByLanguage.get(active)) ??
+    NONE_REMOVED;
+  const setRemovedKeys = (
+    update: (previous: ReadonlySet<string>) => ReadonlySet<string>
+  ) => {
+    if (active === undefined) return;
+    setRemovedByLanguage(previous =>
+      new Map(previous).set(
+        active,
+        update(previous.get(active) ?? NONE_REMOVED)
+      )
+    );
+  };
 
   const query = useTranslationQueue({ locale: active, work });
 

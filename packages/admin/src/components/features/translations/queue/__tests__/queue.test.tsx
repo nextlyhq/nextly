@@ -494,6 +494,82 @@ describe("the queue's item", () => {
     expect(Object.keys(payloads[0])).not.toContain("summary");
   });
 
+  it("drops a saved field from its own language's list and no other", async ({
+    onTestFinished,
+  }) => {
+    branding.value = {
+      plugins: [],
+      locales: {
+        defaultLocale: "en",
+        fallback: true,
+        locales: [
+          { code: "en", label: "English", rtl: false, fallbackLocale: [] },
+          { code: "es", label: "Spanish", rtl: false, fallbackLocale: ["en"] },
+          { code: "fr", label: "French", rtl: false, fallbackLocale: ["en"] },
+        ],
+      },
+    };
+    // Every language's queue holds the same field, as it does before anyone
+    // translates it.
+    const { protectedApi } = await import("@admin/lib/api/protectedApi");
+    const realGet = protectedApi.get;
+    const queuePage = {
+      items: [
+        {
+          kind: "collection",
+          collection: "pages",
+          collectionLabel: "Pages",
+          id: "a1",
+          title: "About",
+          updatedAt: "2026-12-06T10:00:00.000Z",
+          fields: [{ name: "title", label: "Title", state: "missing" }],
+        },
+      ],
+      meta: { total: 1, limit: 50 },
+    };
+    const get = vi
+      .spyOn(protectedApi, "get")
+      .mockImplementation(
+        <T,>(path: string): Promise<T> =>
+          path.startsWith("/translations/fields")
+            ? Promise.resolve(queuePage as T)
+            : realGet<T>(path)
+      );
+    onTestFinished(() => get.mockRestore());
+    const { TranslationQueue } = await import("../TranslationQueue");
+    const view = renderWithProviders(
+      <TranslationQueue
+        localeParam="es"
+        work="missing"
+        documentParam={{ kind: "collection", slug: "pages", id: "a1" }}
+        fieldParam="title"
+      />
+    );
+    const listed = { name: "Title of About, Missing, in Pages" };
+    const group = await screen.findByRole("group", { name: "Title" });
+    const input = within(group).getByRole("textbox", { name: "Title" });
+    await userEvent.clear(input);
+    await userEvent.type(input, "Acerca");
+    await userEvent.click(
+      screen.getByRole("button", { name: "Save and next" })
+    );
+    // Saved in Spanish: the Spanish list no longer offers it.
+    await waitFor(() =>
+      expect(screen.queryByRole("button", listed)).toBeNull()
+    );
+
+    view.rerender(
+      <TranslationQueue
+        localeParam="fr"
+        work="missing"
+        documentParam={undefined}
+        fieldParam={undefined}
+      />
+    );
+    // Still missing in French, so the French list still offers it.
+    expect(await screen.findByRole("button", listed)).toBeTruthy();
+  });
+
   it("offers no save to a reader who may only look, and says so", async () => {
     reader.update = "refused";
     const { QueueItem } = await import("../QueueItem");
