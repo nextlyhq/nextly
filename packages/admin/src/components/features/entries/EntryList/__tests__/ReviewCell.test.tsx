@@ -38,7 +38,7 @@ function part(overrides: Partial<RowPartReview>): RowPartReview {
 
 describe("ReviewCell", () => {
   it("draws each part with a stage, naming a language part's language, and whom it waits for", () => {
-    render(
+    const { container } = render(
       <ReviewCell
         parts={[
           part({
@@ -55,8 +55,11 @@ describe("ReviewCell", () => {
         ]}
       />
     );
-    expect(screen.getByText("Legal check (ES)")).toBeInTheDocument();
-    expect(screen.getByText("Draft")).toBeInTheDocument();
+    const stages = [...container.querySelectorAll("[data-stage-shape]")];
+    expect(stages.map(stage => stage.textContent)).toEqual([
+      "Legal check (ES)",
+      "Draft",
+    ]);
     expect(screen.getByText("Waiting for Legal desk")).toBeInTheDocument();
   });
 
@@ -92,7 +95,7 @@ describe("ReviewCell", () => {
         stageLabel: "Writing",
         removedStage: { name: "factCheck", label: "Fact check" },
       },
-      "Fact check (removed)",
+      "Fact check removed",
     ],
   ])(
     "draws a %s stage as its shape beside its words, never as a pill",
@@ -110,7 +113,7 @@ describe("ReviewCell", () => {
     }
   );
 
-  it("draws a stage's shape in the colour Settings saved for it, and a removed stage's in the text's", () => {
+  it("draws a stage's shape in the colour Settings saved for it, and a removed stage's in red", () => {
     const { container } = render(
       <ReviewCell
         parts={[
@@ -136,8 +139,44 @@ describe("ReviewCell", () => {
       ["in-review", "removed"]
     );
     expect(glyphs[0]).toHaveClass("text-warning-text");
-    expect(glyphs[1]?.getAttribute("class")).not.toMatch(/-text\b/);
-    expect(screen.getByText("Fact check (removed) (ES)")).toBeInTheDocument();
+    // Red, as the design draws a removed stage, never the colour of the stage it reads as.
+    expect(glyphs[1]).toHaveClass("text-danger-text");
+    expect(glyphs[1]).not.toHaveClass("text-warning-text");
+  });
+
+  it("names a removed stage with the word removed apart, and a language as its own element, never two brackets", () => {
+    const { container } = render(
+      <ReviewCell
+        parts={[
+          part({
+            part: "es",
+            stage: "writing",
+            stageLabel: "Writing",
+            removedStage: { name: "factCheck", label: "Fact check" },
+          }),
+          part({ part: "fr", stage: "legal", stageLabel: "Legal check" }),
+        ]}
+      />
+    );
+    const [removed, legal] = [
+      ...container.querySelectorAll("[data-stage-shape]"),
+    ];
+    expect(removed).toHaveTextContent(/^Fact check removed \(ES\)$/);
+    expect(legal).toHaveTextContent(/^Legal check \(FR\)$/);
+    // "removed" is its own muted word and the language its own element, so no label carries
+    // two bracket groups.
+    expect(removed?.querySelector("[data-stage-removed]")).toHaveTextContent(
+      /^removed$/
+    );
+    expect(removed?.querySelector("[data-stage-removed]")).toHaveClass(
+      "text-muted-foreground"
+    );
+    expect(removed?.querySelector("[data-stage-part]")).toHaveTextContent(
+      /^\(ES\)$/
+    );
+    for (const stage of [removed, legal]) {
+      expect(stage?.textContent?.match(/\(/g) ?? []).toHaveLength(1);
+    }
   });
 
   it("says a part left in a removed stage needs review again, rather than whom it waited for", () => {

@@ -161,7 +161,6 @@ function StageWords({
   part: PartReview & { stage: string };
 }): JSX.Element {
   const live = status === "published";
-  const removed = part.removedStage;
   const { stage, after } = stageLineWords(part, live);
   // The stage is words with a shape beside them, so it never rests on colour,
   // and plain text, never a control.
@@ -177,16 +176,15 @@ function StageWords({
       >
         {live ? "Published" : "Draft"}
         {" · "}
-        {/* The shape is drawn in the stage's colour as Settings saved it. */}
+        {/* The shape is drawn in the stage's colour as Settings saved it; a
+            removed stage's square is red whatever it is given. */}
         {shape === null ? (
           stage
         ) : (
           <StageShape
             shape={shape}
             label={stage}
-            // A removed stage has no colour of its own any more: its square is
-            // drawn in the text's, not in the colour of the stage it reads as.
-            colour={removed === null ? part.stageColour : null}
+            colour={part.stageColour}
             className="align-middle"
           />
         )}

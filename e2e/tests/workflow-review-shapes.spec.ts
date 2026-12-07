@@ -99,7 +99,7 @@ test("the Review column draws each stage's kind as the editor does, a removed st
     ["review", "in-review", "In review"],
     ["approved", "approved", "Approved"],
     ["sent-back", "changes-requested", "Drafting"],
-    ["removed", "removed", `${REMOVED} (removed)`],
+    ["removed", "removed", `${REMOVED} removed`],
   ];
   for (const theme of ["light", "dark"] as const) {
     await openList(page, stamp, theme);

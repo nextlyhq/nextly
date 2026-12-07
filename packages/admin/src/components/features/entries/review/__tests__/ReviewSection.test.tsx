@@ -617,6 +617,7 @@ describe("ReviewSection", () => {
         part({
           stage: "drafting",
           stageLabel: "Drafting",
+          stageColour: "#2563eb",
           reviewStage: false,
           steps: [],
           removedStage: { name: "factCheck", label: "Fact check" },
@@ -628,6 +629,12 @@ describe("ReviewSection", () => {
     const glyph = section.querySelector("[data-stage-glyph]");
     expect(glyph).toHaveAttribute("data-stage-glyph", "removed");
     expect(glyph).toHaveAttribute("aria-hidden", "true");
+    // The pill and its square are red, as the design draws a removed stage, never in the blue
+    // of the stage it reads as.
+    const pill = glyph?.parentElement;
+    expect(pill).toHaveClass("bg-danger-surface", "text-danger-text");
+    expect(pill).not.toHaveClass("bg-info-surface");
+    expect(glyph).toHaveClass("text-danger-text");
     expect(facts(section).Stage).toBe("Drafting");
     expect(section).toHaveTextContent(
       "Was in Fact check, which no longer exists"

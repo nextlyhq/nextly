@@ -75,7 +75,7 @@ describe("useLanguageReviewStages", () => {
     expect(result.current).toEqual({
       de: { label: "In review", shape: "in-review" },
       fr: {
-        label: "Fact check (removed) · treated as Drafting",
+        label: "Fact check removed · treated as Drafting",
         shape: "removed",
       },
     });

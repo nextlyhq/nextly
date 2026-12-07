@@ -297,8 +297,10 @@ describe("ReviewStatusLine, for a part left in a stage the workflow no longer ha
     expect(stage).toHaveTextContent("Stage “Fact check” no longer exists");
     const glyph = stage?.querySelector("svg");
     expect(glyph).toHaveAttribute("aria-hidden", "true");
-    // Drawn in the line's own colour, not in the colour of the stage it reads as.
-    expect(glyph?.getAttribute("class")).not.toMatch(/-text\b/);
+    // Drawn in red, as the design draws a removed stage, not in the colour of the stage it
+    // reads as.
+    expect(glyph).toHaveClass("text-danger-text");
+    expect(glyph).not.toHaveClass("text-warning-text");
   });
 
   it("says the same on a live page, without calling them changes in a stage", () => {

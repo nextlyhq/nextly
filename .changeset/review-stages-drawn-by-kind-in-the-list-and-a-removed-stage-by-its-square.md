@@ -30,6 +30,6 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-The entry list's Review column draws each stage by the shape of its kind, as the editor does: a dashed ring while being written, a half-filled circle in review, a ticked disc once approved, and a triangle where changes were asked for. A document left in a stage its workflow no longer has shows a dashed square with that stage's name, in the list, the status line ("Stage “Fact check” no longer exists · treated as Drafting"), the Review section and the Languages panel.
+The entry list's Review column draws each stage by the shape of its kind, as the editor does: a dashed ring while being written, a half-filled circle in review, a ticked disc once approved, and a triangle where changes were asked for. A document left in a stage its workflow no longer has shows a red dashed square with that stage's name, in the list ("Fact check removed"), the status line ("Stage “Fact check” no longer exists · treated as Drafting"), the Review section and the Languages panel.
 
 The review state and each list row's `_review` parts carry `reviewStage` (experimental): whether the part's stage is one an approval leaves.

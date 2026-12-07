@@ -6,7 +6,7 @@
  * Each part with a stage is drawn as its stage's words after the shape of its kind, as the
  * editor's status line draws it (`stageShapeOf`, the one answer both read), a language part naming
  * its language, so a document whose languages stand apart says which stands where. A part left in
- * a stage the workflow no longer has names that stage, "Fact check (removed)", by the dashed
+ * a stage the workflow no longer has names that stage, "Fact check removed", by the red dashed
  * square. Beside them, whom the first one waits for and when it is due, or that it needs review
  * again where its stage was removed. A document with nothing waiting to go live says so in words.
  * What it shows is each row's `_review`, which the list read places as the document's own review
@@ -85,8 +85,9 @@ function FirstPartWait({ part }: { part: RowPartReview }): JSX.Element | null {
 
 /**
  * One part's stage: the shape of its kind, drawn in the stage's colour, then its words. A removed
- * stage is named, not the stage it reads as, and its square keeps the text's colour, as the
- * editor's status line draws it.
+ * stage is named, not the stage it reads as, followed by the word "removed" in muted text, and
+ * its square is red, as the editor's status line draws it. A language part's language follows as
+ * an element of its own, so no label carries two bracket groups: "Fact check removed (ES)".
  */
 function StagedPartWords({
   part,
@@ -95,17 +96,32 @@ function StagedPartWords({
   part: RowPartReview;
   shape: StageShapeKind;
 }): JSX.Element {
+  const removed = part.removedStage;
   const stage =
-    part.removedStage === null
-      ? (part.stageLabel ?? part.stage ?? "")
-      : `${part.removedStage.label} (removed)`;
-  const label =
-    part.part === null ? stage : `${stage} (${part.part.toUpperCase()})`;
+    removed === null ? (part.stageLabel ?? part.stage ?? "") : removed.label;
   return (
     <StageShape
       shape={shape}
-      label={label}
-      colour={part.removedStage === null ? part.stageColour : null}
+      label={
+        <>
+          {stage}
+          {removed === null ? null : (
+            <>
+              {" "}
+              <span className="text-muted-foreground" data-stage-removed="">
+                removed
+              </span>
+            </>
+          )}
+          {part.part === null ? null : (
+            <>
+              {" "}
+              <span data-stage-part="">({part.part.toUpperCase()})</span>
+            </>
+          )}
+        </>
+      }
+      colour={part.stageColour}
       className="whitespace-nowrap"
     />
   );

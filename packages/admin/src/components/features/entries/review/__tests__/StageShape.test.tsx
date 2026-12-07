@@ -89,6 +89,16 @@ describe("a stage's shape", () => {
     expect(svg.querySelector("[fill='currentColor']")).toBeNull();
   });
 
+  it("draws a removed stage's square in red, whatever colour it is given", () => {
+    const blue = STAGE_SWATCHES.find(swatch => swatch.id === "info");
+    for (const colour of [undefined, blue?.value, "#123456"]) {
+      const svg = glyph("removed", colour);
+      expect(svg).toHaveClass("text-danger-text");
+      expect(svg).not.toHaveClass("text-info-text");
+      expect(svg.getAttribute("style") ?? "").not.toMatch(/color/);
+    }
+  });
+
   it("draws every kind apart from the others with no colour to tell them by", () => {
     const kinds: StageShapeKind[] = [
       "drafting",
@@ -224,6 +234,16 @@ describe.each([
       }
     }
   );
+
+  // The removed square's red sits on the same surfaces, and on the Review section's pill, which
+  // is drawn red for it, and on a row's muted fill.
+  it("the removed square's red stands out from every surface it sits on at 3:1", () => {
+    for (const surface of [...SURFACES, "muted", "danger-surface"]) {
+      expect(
+        contrast(tokenIn(block, "danger-text"), tokenIn(block, surface))
+      ).toBeGreaterThanOrEqual(3);
+    }
+  });
 
   it.each(SHAPE_COLOURS)(
     "$name: the approved disc's tick stands out from the disc at 3:1",

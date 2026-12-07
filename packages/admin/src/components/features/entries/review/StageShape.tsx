@@ -8,13 +8,16 @@
  * it (`removedStage`), so the square says the stage is gone where the words say which.
  *
  * The shape is drawn in the stage's colour as Settings saved it, or in the text's own colour for
- * a stage with none, and is hidden from assistive technology: the words are what is read. It is
- * never a control, so a stage reads as a fact and not as something to press.
+ * a stage with none, and is hidden from assistive technology: the words are what is read. A
+ * removed stage's square is always red (the danger status's text token), as the design draws it:
+ * it has no colour of its own any more, and the colour of the stage it reads as would suggest
+ * that stage holds it. It is never a control, so a stage reads as a fact and not as something to
+ * press.
  *
  * @module components/features/entries/review/StageShape
  */
 
-import type { JSX } from "react";
+import type { JSX, ReactNode } from "react";
 
 import { stageColourOf } from "@admin/components/features/settings/workflows/stage-colours";
 import { cn } from "@admin/lib/utils";
@@ -68,8 +71,11 @@ export function stageShapeOf(part: StagedPart): StageShapeKind | null {
 
 export interface StageShapeProps {
   shape: StageShapeKind;
-  /** The stage in words, as the surface says it ("In review", "Changes in review"). */
-  label: string;
+  /**
+   * The stage in words, as the surface says it ("In review", "Changes in review"), with any
+   * element of its own after them (a language, the word "removed").
+   */
+  label: ReactNode;
   /** The stage's colour as Settings saved it, which the shape is drawn in; none keeps the text's. */
   colour?: string | null | undefined;
   className?: string;
@@ -96,12 +102,17 @@ export function StageShape({
 /**
  * The classes and style that draw a shape in a stage's colour: a palette swatch's text token,
  * which reads at AA in light and dark; a stored value outside the palette as itself, as its dot
- * is drawn; nothing for a stage with no colour, which keeps the text's.
+ * is drawn; nothing for a stage with no colour, which keeps the text's. A removed stage's square
+ * is red whatever it is given, measured at 3:1 on every surface it sits on in light and dark.
  */
-function glyphColour(colour: string | null | undefined): {
+function glyphColour(
+  shape: StageShapeKind,
+  colour: string | null | undefined
+): {
   className?: string;
   style?: { color: string };
 } {
+  if (shape === "removed") return { className: "text-danger-text" };
   const drawn = stageColourOf(colour ?? undefined);
   if (drawn.kind === "swatch") return { className: drawn.swatch.label };
   if (drawn.kind === "custom") return { style: { color: drawn.value } };
@@ -116,7 +127,7 @@ function glyphColour(colour: string | null | undefined): {
  * - a ring half filled for one in review;
  * - a filled disc with a tick knocked out of it, in the page's background token, once approved;
  * - a triangle with an exclamation mark where changes were asked for;
- * - a dashed square with a cross in it for a stage the workflow no longer has.
+ * - a dashed square with a cross in it, in red, for a stage the workflow no longer has.
  *
  * Each kind differs in outline as well as fill, so the shapes stay apart with no colour at all.
  */
@@ -127,7 +138,7 @@ export function StageGlyph({
   shape: StageShapeKind;
   colour?: string | null | undefined;
 }): JSX.Element {
-  const { className, style } = glyphColour(colour);
+  const { className, style } = glyphColour(shape, colour);
   return (
     <svg
       data-stage-glyph={shape}

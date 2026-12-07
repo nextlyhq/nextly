@@ -25,6 +25,7 @@ import { Button } from "@nextlyhq/ui";
 import { Fragment, type JSX } from "react";
 import type React from "react";
 
+import { STAGE_SWATCHES } from "@admin/components/features/settings/workflows/stage-colours";
 import { StagePill } from "@admin/components/features/settings/workflows/StagePill";
 import { useReviewState } from "@admin/hooks/queries/useReviewState";
 import { useAdminDateFormatter } from "@admin/hooks/useAdminDateFormatter";
@@ -179,6 +180,18 @@ function PartBlock({
 }
 
 /**
+ * The colour a removed stage's pill is drawn in: the red swatch, as the design draws a stage the
+ * workflow no longer has, rather than the colour of the stage it reads as.
+ */
+const REMOVED_STAGE_COLOUR = STAGE_SWATCHES.find(
+  swatch => swatch.id === "danger"
+)?.value;
+
+/** The colour a part's stage pill is drawn in: red for a removed stage, else the stage's own. */
+const stagePillColour = (part: PartReview): string | null | undefined =>
+  part.removedStage === null ? part.stageColour : REMOVED_STAGE_COLOUR;
+
+/**
  * Where a part in review stands, as label and value rows: its stage (as
  * Settings shows it, its saved label on its colour), who it waits for, who it
  * is assigned to, and when it is due.
@@ -195,7 +208,7 @@ function PartFacts({ part }: { part: PartReview }): JSX.Element {
       value: (
         <StagePill
           label={part.stageLabel ?? part.stage ?? ""}
-          colour={part.stageColour}
+          colour={stagePillColour(part)}
           mark={shape === null ? undefined : <StageGlyph shape={shape} />}
         />
       ),
