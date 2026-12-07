@@ -123,6 +123,28 @@ describe("a job row's Retry and Cancel", () => {
     ).toEqual(items);
   });
 
+  it("opens by keyboard with focus on its first item, and keeps it open", async () => {
+    showTable([job()]);
+    const user = userEvent.setup();
+    // Focus is on the menu's button as it opens, unlike a click's, which
+    // opens it before focus moves.
+    menuFor(/^Actions for email:send, failed/).focus();
+    await user.keyboard("{Enter}");
+
+    const menu = await screen.findByRole("menu");
+    await waitFor(() =>
+      expect(
+        within(menu).getByRole("menuitem", { name: "Retry" })
+      ).toHaveFocus()
+    );
+    // Past the moment a stray hand-off would take focus back to the button.
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("menu")).getByRole("menuitem", { name: "Retry" })
+    ).toHaveFocus();
+  });
+
   it.each(["succeeded", "cancelled"])("draws no menu on a %s job", status => {
     showTable([job({ status })]);
     expect(table().queryByRole("button", { name: /^Actions for/ })).toBeNull();

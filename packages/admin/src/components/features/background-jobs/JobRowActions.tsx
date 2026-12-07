@@ -91,6 +91,10 @@ function focusNearestMenu(menus: readonly HTMLElement[]): void {
  * before the button leaves the page, while the rows around it are still
  * there, so the menus around it are read then; where the button had focus,
  * focus is handed on once the rows have settled rather than lost with it.
+ * React also calls it with nothing each time the button is drawn again:
+ * the menu's trigger hands the button a newly composed ref on every draw.
+ * So focus is handed on only where the button has really left the page; a
+ * button drawn again keeps focus, and the menu it is opening stays open.
  * `handOn` focuses the menu while it is still on the page, otherwise the
  * next row's menu, the previous row's where it was the last, or the page's
  * heading where no menu is left. `handOnIfRowGone` does so only once the
@@ -114,14 +118,16 @@ function useMenuHandOn(): {
     if (shown.current === null) focusNearestMenu(nearest.current);
     else shown.current.focus();
   }, []);
-  // Stable, so React calls it only as the button is drawn and removed.
   const menuRef = useCallback(
     (menu: HTMLButtonElement | null) => {
       const going = shown.current;
       shown.current = menu;
       if (menu !== null || going === null) return;
       nearest.current = menusAround(going);
-      if (document.activeElement === going) queueMicrotask(handOn);
+      if (document.activeElement !== going) return;
+      queueMicrotask(() => {
+        if (!going.isConnected) handOn();
+      });
     },
     [handOn]
   );
