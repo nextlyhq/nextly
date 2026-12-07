@@ -787,7 +787,7 @@ function exposedGc(): () => void {
 
 const LARGE_ROWS = 100_000;
 /** The memory a whole export may add, whatever the log's length. */
-const HEAP_BOUND_BYTES = 64 * 1024 * 1024;
+const HEAP_BOUND_BYTES = 32 * 1024 * 1024;
 
 describe.each(getConfiguredTestDialects())(
   "the Activity log's export of a large log (%s)",
@@ -866,12 +866,12 @@ describe.each(getConfiguredTestDialects())(
             chunks,
             peakHeldGrowthMb: Math.round(peak / 1024 / 1024),
           };
+          expect(peak, format).toBeLessThan(HEAP_BOUND_BYTES);
           // CSV: the header and a record per row. JSON: a line per row, the
           // head's and the trailer's; its rows include the CSV export's own
           // record, written before it began.
           const rowsHeld = LARGE_ROWS + (format === "json" ? 1 : 0);
           expect(lineEnds, format).toBe(rowsHeld + (format === "csv" ? 1 : 2));
-          expect(peak, format).toBeLessThan(HEAP_BOUND_BYTES);
         }
 
         const out = process.env.NEXTLY_ACTIVITY_EXPORT_OUT;
