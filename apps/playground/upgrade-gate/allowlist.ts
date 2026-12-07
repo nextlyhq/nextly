@@ -124,6 +124,14 @@ const INBOX_INDEX_ADDED =
 const JOB_PERSON_MARKS_ADDED =
   "The jobs table gains three nullable columns: when a person cancelled a running job, who retried or cancelled a job and when, and the dedupe key a failed job released, which a retry gives back. Each is new and NULL on every job an installation already holds, so nothing it held changes.";
 
+/**
+ * Why the webhooks table gains its failure-run and switch-off columns: how
+ * many deliveries in a row failed for good and since when, and when and why
+ * the site disabled the endpoint, and when a person enabled it again.
+ */
+const WEBHOOK_SWITCH_OFF_COLUMN_ADDED =
+  "The webhooks table gains nullable columns keeping an endpoint's run of failed deliveries and the record of the site disabling it. Each is new and NULL on every row an installation holds, which reads as no failures and never disabled, so nothing it held changes.";
+
 export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
   {
     operation:
@@ -162,6 +170,75 @@ export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
       "add column nextly_jobs.person_actions: text null collate utf8mb4_0900_ai_ci",
     dialects: ["mysql"],
     reason: JOB_PERSON_MARKS_ADDED,
+  },
+  {
+    operation: "add column nextly_webhooks.failure_count: integer null",
+    dialects: ["postgresql", "sqlite"],
+    reason: WEBHOOK_SWITCH_OFF_COLUMN_ADDED,
+  },
+  {
+    operation: "add column nextly_webhooks.failure_count: int null",
+    dialects: ["mysql"],
+    reason: WEBHOOK_SWITCH_OFF_COLUMN_ADDED,
+  },
+  {
+    operation: "add column nextly_webhooks.switched_off_reason: text null",
+    dialects: ["postgresql", "sqlite"],
+    reason: WEBHOOK_SWITCH_OFF_COLUMN_ADDED,
+  },
+  {
+    operation:
+      "add column nextly_webhooks.switched_off_reason: text null collate utf8mb4_0900_ai_ci",
+    dialects: ["mysql"],
+    reason: WEBHOOK_SWITCH_OFF_COLUMN_ADDED,
+  },
+  {
+    operation:
+      "add column nextly_webhooks.failing_since: timestamp without time zone null",
+    dialects: ["postgresql"],
+    reason: WEBHOOK_SWITCH_OFF_COLUMN_ADDED,
+  },
+  {
+    operation: "add column nextly_webhooks.failing_since: datetime null",
+    dialects: ["mysql"],
+    reason: WEBHOOK_SWITCH_OFF_COLUMN_ADDED,
+  },
+  {
+    operation: "add column nextly_webhooks.failing_since: integer null",
+    dialects: ["sqlite"],
+    reason: WEBHOOK_SWITCH_OFF_COLUMN_ADDED,
+  },
+  {
+    operation:
+      "add column nextly_webhooks.switched_off_at: timestamp without time zone null",
+    dialects: ["postgresql"],
+    reason: WEBHOOK_SWITCH_OFF_COLUMN_ADDED,
+  },
+  {
+    operation: "add column nextly_webhooks.switched_off_at: datetime null",
+    dialects: ["mysql"],
+    reason: WEBHOOK_SWITCH_OFF_COLUMN_ADDED,
+  },
+  {
+    operation: "add column nextly_webhooks.switched_off_at: integer null",
+    dialects: ["sqlite"],
+    reason: WEBHOOK_SWITCH_OFF_COLUMN_ADDED,
+  },
+  {
+    operation:
+      "add column nextly_webhooks.switched_off_until: timestamp without time zone null",
+    dialects: ["postgresql"],
+    reason: WEBHOOK_SWITCH_OFF_COLUMN_ADDED,
+  },
+  {
+    operation: "add column nextly_webhooks.switched_off_until: datetime null",
+    dialects: ["mysql"],
+    reason: WEBHOOK_SWITCH_OFF_COLUMN_ADDED,
+  },
+  {
+    operation: "add column nextly_webhooks.switched_off_until: integer null",
+    dialects: ["sqlite"],
+    reason: WEBHOOK_SWITCH_OFF_COLUMN_ADDED,
   },
   {
     operation: "add column dc_forms_locales.settings: jsonb null",

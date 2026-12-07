@@ -65,6 +65,7 @@ import { existingDocumentIds } from "../../services/lib/readable-documents";
 import {
   historyOfRemovedDocuments,
   statedKindOf,
+  statesAnotherKind,
   subjectOf,
   withoutDocument,
 } from "./activity-subject";
@@ -358,10 +359,14 @@ const DOCUMENT_AUDIT_KINDS: ReadonlySet<string> = new Set([
  * The security rows an owner alone reads, named rather than left to the
  * fall-through: a request refused by the cross-site check names nobody and no
  * document, so no one's own read rule can judge it. Typed against the kinds,
- * so a renamed kind fails to compile here.
+ * so a renamed kind fails to compile here. A retention window changing is
+ * configuration taking effect rather than anything a person did, and it names
+ * no person, list or document whose read rule could judge it, so the record of
+ * the change is the owners'.
  */
 const OWNER_AUDIT_KINDS: ReadonlySet<string> = new Set<SecurityKind>([
   "csrf-failed",
+  "audit-retention-changed",
 ]);
 
 /** The rule a security kind is named under, with what that rule needs. */
@@ -545,13 +550,12 @@ function installLevelNeed(
   const registered = documents.kinds.get(slug);
   if (registered === undefined) return { kind: "unjudgeable" };
   // A row naming no document is judged by its slug's rule only while the
-  // slug is still the kind the row was written for: a collection's row (a
-  // row from before rows stated their kind is a collection's) under a slug a
-  // Single now holds, or the reverse, is judged by nothing. So is one in a
-  // language the site no longer has.
-  const stated = statedKindOf(row) ?? "collection";
+  // slug is still the kind the row was written for (`statesAnotherKind`, the
+  // rule the dashboard's feed reads rows by too); otherwise nothing judges
+  // it. So is one in a language the site no longer has.
   const locale = textOf(row.locale) ?? null;
-  return stated === registered && languageKnown(locale, documents)
+  return !statesAnotherKind(row, documents.kinds) &&
+    languageKnown(locale, documents)
     ? { kind: "entity", slug, locale, expected: registered }
     : { kind: "unjudgeable" };
 }

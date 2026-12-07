@@ -96,6 +96,7 @@ const fakeAdapter = () => {
     select: empty,
     update: empty,
     insertMany: empty,
+    insert: async <T>(): Promise<T> => undefined as T,
   };
   const transaction: WebhookDrainDatabase["transaction"] = <T>(
     fn: (ctx: never) => Promise<T>

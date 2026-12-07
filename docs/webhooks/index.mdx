@@ -26,8 +26,10 @@ An endpoint subscribes to event types by their exact ids, or to `*` for every cu
 one. Core's are `entry.created`, `entry.updated`, `entry.deleted`, `entry.published`,
 `entry.unpublished`, `entry.status_changed`, `single.updated`, `single.published`,
 `single.unpublished`, `media.uploaded`, `media.updated`, `media.deleted`, `user.created`,
-`user.deleted`, `release.scheduled`, `release.published`, `release.stopped`, `release.cancelled`
-and the form builder's `form.submission.created`. `*` is the only wildcard. `GET /admin/api/webhooks/event-types` lists every type an endpoint may
+`user.deleted`, `workflow.stage_changed` (a part of a document changed its workflow stage or lost
+its approval; see [Workflows: Events](/docs/workflows#events)), `release.scheduled`,
+`release.published`, `release.stopped`, `release.cancelled` and the form builder's
+`form.submission.created`. `*` is the only wildcard. `GET /admin/api/webhooks/event-types` lists every type an endpoint may
 subscribe to, with the plugin or `core` that declares it, to anyone who may read, create or update
 webhooks.
 
@@ -80,12 +82,12 @@ A [release](/docs/releases) sends an event of its own when it is scheduled, publ
 cancelled, so another system can act on the release as a whole, not one document at a time. Each is
 recorded in the same transaction as the change it describes: a change that fails sends nothing.
 
-| Type                | When                                                                                 | `actor` in `data`                                  |
-| ------------------- | ------------------------------------------------------------------------------------ | -------------------------------------------------- |
-| `release.scheduled` | It is scheduled, or rescheduled: a new time, or a stopped release scheduled again    | The person or API key who scheduled it             |
-| `release.published` | It ran, at its time or by **Publish now**                                            | The release for a run at its time; for Publish now, who asked |
-| `release.stopped`   | It can't go ahead: a document has a problem, is no longer approved, or is shared with a release that has one | The system                                        |
-| `release.cancelled` | It is cancelled                                                                      | The person or API key who cancelled it             |
+| Type                | When                                                                                                         | `actor` in `data`                                             |
+| ------------------- | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------- |
+| `release.scheduled` | It is scheduled, or rescheduled: a new time, or a stopped release scheduled again                            | The person or API key who scheduled it                        |
+| `release.published` | It ran, at its time or by **Publish now**                                                                    | The release for a run at its time; for Publish now, who asked |
+| `release.stopped`   | It can't go ahead: a document has a problem, is no longer approved, or is shared with a release that has one | The system                                                    |
+| `release.cancelled` | It is cancelled                                                                                              | The person or API key who cancelled it                        |
 
 Its resource is `{ "kind": "release", "id": "…" }`. Its `data` holds the release's id, name, kind
 (`single` for a document scheduled on its own, otherwise `release`), its state after the change (a
@@ -96,7 +98,10 @@ publishes or unpublishes it, never by its content:
 ```json
 {
   "type": "release.scheduled",
-  "resource": { "kind": "release", "id": "01937c2e-5b1a-7f00-8a00-000000000001" },
+  "resource": {
+    "kind": "release",
+    "id": "01937c2e-5b1a-7f00-8a00-000000000001"
+  },
   "actor": { "type": "user", "id": "user_42" },
   "data": {
     "id": "01937c2e-5b1a-7f00-8a00-000000000001",
@@ -106,8 +111,20 @@ publishes or unpublishes it, never by its content:
     "scheduledAt": "2027-03-01T09:00:00.000Z",
     "occurredAt": "2027-02-20T14:12:05.000Z",
     "documents": [
-      { "kind": "collection", "slug": "posts", "id": "post_1", "locale": null, "action": "publish" },
-      { "kind": "single", "slug": "homepage", "id": "home_1", "locale": null, "action": "unpublish" }
+      {
+        "kind": "collection",
+        "slug": "posts",
+        "id": "post_1",
+        "locale": null,
+        "action": "publish"
+      },
+      {
+        "kind": "single",
+        "slug": "homepage",
+        "id": "home_1",
+        "locale": null,
+        "action": "unpublish"
+      }
     ],
     "actor": { "kind": "person", "id": "user_42" },
     "previousScheduledAt": "2027-02-25T09:00:00.000Z"
@@ -129,7 +146,13 @@ none. The other three carry the same fields without it:
     "scheduledAt": "2027-03-01T09:00:00.000Z",
     "occurredAt": "2027-03-01T09:00:02.000Z",
     "documents": [
-      { "kind": "collection", "slug": "posts", "id": "post_1", "locale": null, "action": "publish" }
+      {
+        "kind": "collection",
+        "slug": "posts",
+        "id": "post_1",
+        "locale": null,
+        "action": "publish"
+      }
     ],
     "actor": { "kind": "release", "id": "01937c2e-5b1a-7f00-8a00-000000000001" }
   }
@@ -147,7 +170,13 @@ none. The other three carry the same fields without it:
     "scheduledAt": "2027-03-01T09:00:00.000Z",
     "occurredAt": "2027-03-01T09:00:01.000Z",
     "documents": [
-      { "kind": "collection", "slug": "posts", "id": "post_1", "locale": null, "action": "publish" }
+      {
+        "kind": "collection",
+        "slug": "posts",
+        "id": "post_1",
+        "locale": null,
+        "action": "publish"
+      }
     ],
     "actor": { "kind": "system" },
     "reason": {
@@ -169,7 +198,13 @@ none. The other three carry the same fields without it:
     "scheduledAt": "2027-03-01T09:00:00.000Z",
     "occurredAt": "2027-02-27T16:40:00.000Z",
     "documents": [
-      { "kind": "collection", "slug": "posts", "id": "post_1", "locale": null, "action": "publish" }
+      {
+        "kind": "collection",
+        "slug": "posts",
+        "id": "post_1",
+        "locale": null,
+        "action": "publish"
+      }
     ],
     "actor": { "kind": "person", "id": "user_42" }
   }
@@ -279,6 +314,113 @@ Delivery is then retried on a schedule:
 A `2xx` response counts as delivered. A `429` or any `5xx` is retried. Other `4xx`
 responses are not retried, because a receiver rejecting the request as malformed will
 reject it again.
+
+## An endpoint that keeps failing
+
+A delivery **fails for good** when its retries run out, when the receiver refuses it with a
+`4xx`, or when the endpoint can never be sent to (no signing secret, or an address
+deliveries may not go to). Nextly keeps count of an endpoint's deliveries that failed for
+good in a row. The run starts with its first failure, and any delivery that arrives ends it.
+
+- **Failing.** Once a run has lasted 12 hours with no delivery arriving, the endpoint is
+  marked failing, with `switchOffAt`, the earliest time it can be disabled: the later of a
+  day after the run's first failure and the time the endpoint is read. It is disabled at
+  the first delivery that fails for good from then on, once 5 in a row have. This is worked out whenever the
+  endpoint is read, so it shows even if nothing was sent in between.
+- **Disabled after failing.** When a delivery fails for good, at least 5 in a row have, and
+  the run began 24 hours ago or more, Nextly disables the endpoint. It records when and why,
+  and ends the deliveries still waiting for it. The reason is in fixed words: the last
+  answer's status and its standard phrase (`503 Service Unavailable`), or what kept the
+  request from an answer ("The connection was refused", "The request timed out", "The
+  address's host name could not be found", "The secure connection failed", or "The
+  connection failed"), never the receiver's or the network's own text. The day is counted from
+  the run's first failure, so time with nothing to send before the run counts for nothing: an
+  endpoint idle for a week whose next 5 deliveries fail is not disabled until that run is a
+  day old.
+- **One email.** Everyone who may manage webhooks gets one email, "Webhook disabled:
+  {name}", naming the endpoint, its address's host, since when it failed, how many
+  deliveries failed for good and the last one's time and error, how long events are kept
+  (your [retention](/docs/webhooks/retention)), that you'll be offered to resend them once
+  it's turned back on, and a link to the
+  endpoint's page, where the whole address is shown. The endpoint's creator is among them
+  while they may still manage webhooks. No other email is sent for that switch-off. The email
+  is queued with the switch-off and sent by the next background jobs run
+  ([background jobs](/docs/jobs)); it needs an email provider
+  ([email](/docs/guides/email)). It names the host only, because many webhook addresses
+  carry their secret in the path.
+
+These limits are fixed. A delivery that was never sent doesn't count: a test send, one to an
+endpoint that is already disabled or deleted, and one whose event can't be sent.
+
+After an upgrade, the count starts with the first delivery that fails for good from then on:
+deliveries that failed before the upgrade are not counted. The run starts at that failure, so
+an endpoint that was already failing every delivery is marked failing 12 hours into that new
+run, and disabled at a delivery that fails for good at least 24 hours into it, once 5 in a
+row have. Run
+`nextly migrate` after upgrading: it adds the columns the count is kept in.
+
+### Missed events and turning it back on
+
+While an endpoint is disabled after failing, the events it would have received are kept in the
+outbox and counted as **missed events**: the deliveries that were waiting or retrying when it
+was disabled, any made for it while it was off, and every later event its subscription
+matches. If it is disabled again before an offer to resend was answered, the earlier missed
+events stay in the offer. Turn it back on with **Enable** (or by setting `enabled: true`): the
+failing mark and the count start again from nothing, and nothing is resent by itself. Missed
+events are judged by when they were fanned out to endpoints. An event recorded while it was
+off but still waiting to be fanned out when it is turned back on is delivered as usual when
+the next run fans it out; until then it may be counted in the offer, and it is sent once
+either way. You are then offered, once, to resend the missed events. Declining stops only that
+resend, never the ordinary delivery of other events:
+
+| Request                                              | What it does                    |
+| ---------------------------------------------------- | ------------------------------- |
+| `POST /admin/api/webhooks/:id/missed-events/resend`  | Sends each missed event once    |
+| `POST /admin/api/webhooks/:id/missed-events/decline` | Ends the offer; nothing is sent |
+
+Both need a signed-in person who may manage webhooks (`update-webhooks`). Only events from
+while the endpoint was disabled are resent, never one delivered normally after it was turned
+back on. A missed event that already had a delivery is sent again on that delivery, so it
+keeps one entry in the delivery history. Until the offer is resent or declined, the
+endpoint's delivery history is kept whatever its age, so an event delivered while it was
+back on is never mistaken for a missed one. Events are kept 30 days by default
+([retention](/docs/webhooks/retention)), so missed events older than the outbox keeps can't
+be resent.
+
+An endpoint read carries the state, marked experimental: `GET /admin/api/webhooks/:id` and
+the list, and from server code `nextly.webhooks.get({ id })` and `nextly.webhooks.list()`,
+which answer the same fields and, with `overrideAccess: false`, ask the same permission
+(`read-webhooks` or `update-webhooks`). REST sends times as ISO strings; the Direct API
+answers `Date` objects:
+
+```ts
+// REST: GET /admin/api/webhooks/:id
+type WebhookStatesJson = {
+  // Set while the endpoint is on and its run has lasted 12 hours or more.
+  failing: { since: string; switchOffAt: string } | null;
+  // Set while Nextly has it disabled, and after Enable until the offer is answered.
+  // `until` is when it was enabled again (the window's end), or null while it is still
+  // disabled; it stays set if a person disables it again before answering, so read
+  // `enabled` to know whether the offer can be answered now.
+  switchedOff: {
+    at: string;
+    reason: string;
+    missedEvents: number;
+    until: string | null;
+  } | null;
+};
+
+// Direct API: nextly.webhooks.get({ id })
+type WebhookStates = {
+  failing: { since: Date; switchOffAt: Date } | null;
+  switchedOff: {
+    at: Date;
+    reason: string;
+    missedEvents: number;
+    until: Date | null;
+  } | null;
+};
+```
 
 ## Delivery history
 

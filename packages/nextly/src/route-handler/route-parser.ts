@@ -3310,6 +3310,28 @@ function parseWebhookRoutes(
     };
   }
 
+  // POST /api/webhooks/:id/missed-events/resend and .../decline → answer the
+  // offer to resend what an endpoint missed while the site had it switched
+  // off (session-only).
+  if (
+    id &&
+    subresource === "missed-events" &&
+    (subId === "resend" || subId === "decline") &&
+    additionalParams.length === 0
+  ) {
+    if (httpMethod !== "POST") return null;
+    routeParams.webhookId = id;
+    return {
+      service: "webhooks",
+      operation: "single",
+      method:
+        subId === "resend"
+          ? "resendMissedWebhookEvents"
+          : "declineMissedWebhookEvents",
+      routeParams,
+    };
+  }
+
   // Nothing else here nests further than one level, so any deeper path is not a
   // route. Without this, `/webhooks/:id/secret/anything` would still match the
   // secret branch and hand back active signing secrets.
