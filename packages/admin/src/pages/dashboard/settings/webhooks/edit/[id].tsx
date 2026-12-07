@@ -75,37 +75,49 @@ const EditWebhookContent: React.FC<{ id: string }> = ({ id }) => {
   const canManageWebhooks = useCan("update-webhooks");
   const canDelete = canDeleteWebhooks || canManageWebhooks;
 
+  // Answers the form with the endpoint as saved, which the form resets to, so
+  // a save that keeps the page open leaves nothing unsaved; `null` when
+  // nothing was saved, which leaves the form as it is.
   const handleSubmit = useCallback(
-    (values: WebhookFormValues) => {
-      if (!webhook) return;
-      const input = toUpdateInput(values, { original: webhook });
-      // An empty patch would fail the server's "at least one field" rule; a
-      // no-op save is a no-op, not an error.
-      if (Object.keys(input).length === 0) {
-        toast.info("No changes to save.");
-        return;
-      }
-      doUpdate(
-        { id, input },
-        {
-          onSuccess: saved => {
-            toast.success("Endpoint updated", {
-              description: `"${values.name}" has been saved.`,
-            });
-            // A save that enabled an endpoint the site had disabled opens
-            // the resend offer, which is answered here, so the page stays.
-            if (input.enabled === true && resendOffer(saved) !== null) {
-              sayEnabled(saved);
-              return;
-            }
-            navigateTo(ROUTES.SETTINGS_WEBHOOKS);
-          },
-          onError: (err: Error) => {
-            toast.error("Update failed", { description: apiErrorMessage(err) });
-          },
+    (values: WebhookFormValues) =>
+      new Promise<WebhookFormValues | null>(resolve => {
+        if (!webhook) {
+          resolve(null);
+          return;
         }
-      );
-    },
+        const input = toUpdateInput(values, { original: webhook });
+        // An empty patch would fail the server's "at least one field" rule;
+        // a no-op save is a no-op, not an error.
+        if (Object.keys(input).length === 0) {
+          toast.info("No changes to save.");
+          resolve(null);
+          return;
+        }
+        doUpdate(
+          { id, input },
+          {
+            onSuccess: saved => {
+              toast.success("Endpoint updated", {
+                description: `"${values.name}" has been saved.`,
+              });
+              resolve(toFormValues(saved));
+              // A save that enabled an endpoint the site had disabled opens
+              // the resend offer, which is answered here, so the page stays.
+              if (input.enabled === true && resendOffer(saved) !== null) {
+                sayEnabled(saved);
+                return;
+              }
+              navigateTo(ROUTES.SETTINGS_WEBHOOKS);
+            },
+            onError: (err: Error) => {
+              toast.error("Update failed", {
+                description: apiErrorMessage(err),
+              });
+              resolve(null);
+            },
+          }
+        );
+      }),
     [doUpdate, id, sayEnabled, webhook]
   );
 
@@ -156,9 +168,9 @@ const EditWebhookContent: React.FC<{ id: string }> = ({ id }) => {
         }
         configuration={
           <WebhookForm
-            // Read again when Enable in the notice turns the endpoint on, so
-            // the form's Enabled switch shows what the endpoint now is.
-            key={String(webhook.enabled)}
+            // Not remounted when Enable in the notice turns the endpoint on:
+            // the form moves its Enabled switch alone, so the person's other
+            // unsaved edits (a corrected URL) stay to be saved.
             defaultValues={toFormValues(webhook)}
             eventTypes={eventTypes.data}
             eventTypesFailed={eventTypes.isError}
