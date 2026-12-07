@@ -1787,6 +1787,25 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
           if (!wasLocalized && isLocalized) {
             assertLocalizationConfigured("single", slug);
           }
+          // The workflow it names, judged with the fields and localization this apply stores, as
+          // every schema save is (`judgeBuilderSave`): under this apply's lock and before its
+          // first write, so a field the workflow's drafts cannot hold is refused, not applied.
+          await (
+            await import(
+              "../../domains/dynamic-collections/services/builder-workflow-refresh"
+            )
+          ).judgeBuilderSave(
+            "single",
+            slug,
+            {
+              status: single.status === true,
+              versions: single.versions,
+              localized: wasLocalized,
+              fields: single.fields ?? [],
+              workflow: single.workflow,
+            },
+            { fields, localized: isLocalized }
+          );
 
           const currentVersion = single.schemaVersion ?? 1;
           // Reject a stale UI save before any DDL runs so two admins editing the

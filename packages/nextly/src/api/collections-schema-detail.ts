@@ -359,24 +359,25 @@ export const PATCH = withErrorHandler(
         }
 
         // Update collection (source: "ui" to enforce locking rules)
-        return registry.updateCollection(slug, updateData, {
+        const written = await registry.updateCollection(slug, updateData, {
           source: "ui",
         });
-      }
-    );
-
-    // The workflow it names takes effect in this process, as after the Builder's own save. The
-    // route takes no workflow, so none is passed as sent.
-    await (
-      await import(
-        "../domains/dynamic-collections/services/builder-workflow-refresh"
-      )
-    ).refreshAfterBuilderSave(
-      {},
-      {
-        kind: "collection",
-        slug,
-        workflow: (updated as { workflow?: unknown } | null)?.workflow,
+        // The workflow it names takes effect in this process, as after the Builder's own save, in
+        // the same critical section as the write, so refreshes serialize with saves. The route
+        // takes no workflow, so none is passed as sent.
+        await (
+          await import(
+            "../domains/dynamic-collections/services/builder-workflow-refresh"
+          )
+        ).refreshAfterBuilderSave(
+          {},
+          {
+            kind: "collection",
+            slug,
+            workflow: (written as { workflow?: unknown } | null)?.workflow,
+          }
+        );
+        return written;
       }
     );
 

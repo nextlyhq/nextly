@@ -1398,6 +1398,25 @@ const COLLECTIONS_METHODS: Record<
           if (!wasLocalized && isLocalized) {
             assertLocalizationConfigured("collection", p.collectionName);
           }
+          // The workflow it names, judged with the fields and localization this apply stores, as
+          // every schema save is (`judgeBuilderSave`): under this apply's lock and before its
+          // first write, so a field the workflow's drafts cannot hold is refused, not applied.
+          await (
+            await import(
+              "../../domains/dynamic-collections/services/builder-workflow-refresh"
+            )
+          ).judgeBuilderSave(
+            "collection",
+            p.collectionName,
+            {
+              status: collection.status === true,
+              versions: collection.versions,
+              localized: wasLocalized,
+              fields: collection.fields ?? [],
+              workflow: (collection as { workflow?: string | null }).workflow,
+            },
+            { fields, localized: isLocalized }
+          );
 
           const adapter = getAdapterFromDI();
           if (!adapter) {

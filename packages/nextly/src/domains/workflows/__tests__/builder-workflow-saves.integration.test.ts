@@ -19,7 +19,13 @@
  *   against, and refused by.
  *
  * - a workflow named through the exported collections service, with no Builder route in between,
- *   is in force as soon as the save returns: the publish gate holds an unapproved publish.
+ *   is in force as soon as the save returns: the publish gate holds an unapproved publish;
+ * - a save's refresh of the workflows runs in the save's own critical section: a save made while
+ *   an earlier save's refresh is still reading is refused until it ends, so the earlier refresh
+ *   never publishes its older judgement over the later save's attachment;
+ * - a confirmed schema change (`applySchemaChanges`, `applySingleSchemaChanges`) is judged as every
+ *   schema save is: a password field added to an entity on Review is refused before any DDL, the
+ *   row and the table as they were.
  *
  * On SQLite, where a deploy boots again on the same database: a collection handed to the Schema
  * Builder whose old code entry remains in the configuration is the Builder's, so the workflow its
@@ -34,6 +40,8 @@
 process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
   "test-secret-must-be-at-least-32-characters-long!!";
+
+import { AsyncLocalStorage } from "node:async_hooks";
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -56,6 +64,7 @@ import type { ServiceContainer } from "../../../services";
 import type { CollectionsHandler } from "../../../services/collections-handler";
 import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
 import { defineCollection } from "../../../collections/config/define-collection";
+import { container } from "../../../di/container";
 import { clearServices } from "../../../di/register";
 import { CollectionRegistryService } from "../../collections/services/collection-registry-service";
 import { clearRegistryRowCache } from "../../dynamic-collections/services/collection-row-cache";
@@ -495,6 +504,103 @@ describe.each(getConfiguredTestDialects())(
       }
       expect(refused).toBe(true);
     });
+  }
+);
+
+describe.each(getConfiguredTestDialects())(
+  "a save's workflows refresh, and a confirmed schema change, against other saves (%s)",
+  dialect => {
+    it("refuses a save made while an earlier save's refresh is reading, so the later attachment survives", async () => {
+      await boot(dialect);
+      await make("collection");
+      // The registry read the earlier save's refresh makes, once that save has removed the
+      // workflow: before it answers, another save names Review again.
+      const adapter = container.get<DrizzleAdapter>("adapter");
+      const read = adapter.executeQuery.bind(adapter);
+      // The later save runs as another request does, outside the earlier save's async context: work
+      // started inside a lock holder's context would run in its claim.
+      const asAnotherRequest = AsyncLocalStorage.snapshot();
+      let later: "refused" | "saved" | undefined;
+      const spy = vi
+        .spyOn(adapter, "executeQuery")
+        .mockImplementation(async (...args: Parameters<typeof read>) => {
+          const rows = await read(...args);
+          const sql = String(args[0]);
+          const news = (rows as Doc[]).find(row => row.slug === NEWS);
+          if (
+            later === undefined &&
+            sql.includes("FROM dynamic_collections") &&
+            news !== undefined &&
+            (news.workflow === null || news.workflow === undefined)
+          ) {
+            later = "saved";
+            try {
+              await asAnotherRequest(() =>
+                builderSave("collection", { workflow: "review" })
+              );
+            } catch {
+              later = "refused";
+            }
+          }
+          return rows;
+        });
+      try {
+        await builderSave("collection", { workflow: null });
+      } finally {
+        spy.mockRestore();
+      }
+      // Held off while the earlier save's refresh ran, the later save is made again once it ended.
+      expect(later).toBe("refused");
+      await builderSave("collection", { workflow: "review" });
+
+      expect((await rowOf("collection"))?.workflow).toBe("review");
+      expect(workflowAttachedTo("collection", NEWS)?.workflow.slug).toBe(
+        "review"
+      );
+    });
+
+    it.each(KINDS)(
+      "refuses a confirmed schema change adding a password field to a %s on Review, before any DDL",
+      async kind => {
+        await boot(dialect);
+        await make(kind);
+        const before = await rowOf(kind);
+        const fields = [...FIELDS, { name: "secret", type: "password" }];
+        const confirm = {
+          fields,
+          confirmed: true,
+          schemaVersion: Number(before?.schema_version ?? 1),
+        };
+
+        await expect(
+          kind === "collection"
+            ? dispatchCollections(
+                {} as ServiceContainer,
+                "applySchemaChanges",
+                { collectionName: NEWS },
+                confirm
+              )
+            : dispatchSingles(
+                "applySingleSchemaChanges",
+                { slug: HOME },
+                confirm
+              )
+        ).rejects.toMatchObject({
+          publicData: {
+            errors: [expect.objectContaining({ path: "workflow" })],
+          },
+        });
+
+        const after = await rowOf(kind);
+        expect(after?.schema_version).toEqual(before?.schema_version);
+        expect(JSON.stringify(after?.fields)).not.toContain("secret");
+        await expect(
+          (app().adapter as unknown as DrizzleAdapter).executeQuery(
+            `SELECT secret FROM ${String(before?.table_name)}`
+          )
+        ).rejects.toThrow();
+      }
+    );
   }
 );
 

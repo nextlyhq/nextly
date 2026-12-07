@@ -484,10 +484,15 @@ export class CollectionMetadataService extends BaseService {
         // registry row, and must not create the lock table on a role without DDL rights.
         issuesDdl: this.isDevelopment(),
       },
-      () => this.createCollectionExcluded(data)
+      // The workflow it names takes effect in this process, for every caller of this service, in
+      // the same critical section as the write: refreshes serialize with saves, so an older one
+      // never publishes over a newer save's.
+      async () => {
+        const created = await this.createCollectionExcluded(data);
+        await workflowsFollowSave(created, data, data.name.toLowerCase());
+        return created;
+      }
     );
-    // The workflow it names takes effect in this process, for every caller of this service.
-    await workflowsFollowSave(result, data, data.name.toLowerCase());
     return result;
   }
 
@@ -1319,11 +1324,15 @@ export class CollectionMetadataService extends BaseService {
         // option change writes the registry row alone.
         issuesDdl: collectionSaveIssuesDdl(body, this.isDevelopment()),
       },
-      () => this.updateCollectionExcluded(params, body)
+      // A change to its workflow, or to what the workflow needs, takes effect in this process, for
+      // every caller of this service, in the same critical section as the write: refreshes
+      // serialize with saves, so an older one never publishes over a newer save's.
+      async () => {
+        const updated = await this.updateCollectionExcluded(params, body);
+        await workflowsFollowSave(updated, body, params.collectionName);
+        return updated;
+      }
     );
-    // A change to its workflow, or to what the workflow needs, takes effect in this process, for
-    // every caller of this service.
-    await workflowsFollowSave(result, body, params.collectionName);
     return result;
   }
 
@@ -2467,7 +2476,7 @@ function noticingDdl<A extends object>(adapter: A, onDdl: () => void): A {
  * After a collection save this service made, its workflow takes effect in this process
  * (`refreshAfterBuilderSave`): the one place every collection create and update reaches, the
  * Builder's, the exported services' and plugins' alike, so none has to ask for it and none asks
- * twice. Nothing where the save was refused.
+ * twice. Called holding the save's schema lock. Nothing where the save was refused.
  */
 async function workflowsFollowSave(
   result: MetadataServiceResult,
