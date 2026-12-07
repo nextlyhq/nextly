@@ -66,12 +66,20 @@ const GONE_WORDS: Record<OwnerGoneReason, string> = {
   "not-finished-sign-up": "has not finished signing up",
 };
 
+/**
+ * Where the first administrator is made, as one sentence without its full stop: the refusal of a
+ * command that needs a person and `nextly whoami`'s answer before there is one both say it.
+ */
+export function firstAdminWhere(): string {
+  return `Create one on the admin's setup page, ${ADMIN_SETUP_PAGE}, or with \`${CREATE_ADMIN_COMMAND_LINE}\``;
+}
+
 /** A command that needs a person, on a database with no active administrator yet. */
 export function firstAdminMissing(command: string): CliError {
   return new CliError("FIRST_ADMIN_MISSING", {
     what: "Create the first admin first: this database has no active administrator yet.",
     why: `On a database on this machine the command line acts as a person, and \`nextly ${command}\` needs one. Until an administrator exists, only setup commands run, such as \`nextly migrate\`.`,
-    next: `Create one on the admin's setup page, ${ADMIN_SETUP_PAGE}, or with \`${CREATE_ADMIN_COMMAND_LINE}\`, then run the command again.`,
+    next: `${firstAdminWhere()}, then run the command again.`,
   });
 }
 

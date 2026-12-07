@@ -189,8 +189,13 @@ describe.each(getConfiguredTestDialects())(
       expect(who(await resolveActingPerson(adapterOf(n), here))).toBe(
         "FIRST_ADMIN_MISSING"
       );
-      const refused = await whoami(n, here);
-      expect(refused).toEqual({ code: 2, lines: [] });
+      // Whoami answers, as setup work runs then: no one yet, and where the first one is made.
+      const answered = await whoami(n, here);
+      expect(answered.code).toBe(2);
+      expect(answered.lines[0]).toMatch(
+        / · acts as no one yet: there is no administrator$/
+      );
+      expect(answered.lines[1]).toContain("nextly users create --role admin");
       // Nor can anyone be chosen until then.
       expect((await whoami(n, here, "ed@example.test")).code).toBe(2);
     });

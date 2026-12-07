@@ -55,6 +55,15 @@ Until the database has an active administrator, only setup and project work runs
 
 The commands that work on the site's data stop with [`FIRST_ADMIN_MISSING`](/docs/cli/errors/first-admin-missing) and exit code 2: `media orphans`, `media remove-sizes`, `media reindex-usage`, `events report`, `events abandon`, `webhooks:prune`, `i18n:restore`, `workflow:stranded` and `workflow:move-stranded`. Create the first administrator on the admin's setup page, `/admin/setup`, or with [`nextly users create --role admin`](/docs/cli/users-create). Where no one was chosen for this project and database, they then become the person the command line acts as, with no further step; a choice kept from an earlier database at the same address still applies, and `nextly whoami --set <email>` replaces it.
 
+`nextly whoami` itself answers that the command line acts as no one yet, and exits with code 2:
+
+```text
+local · /home/you/app/data/nextly.db · SQLite · acts as no one yet: there is no administrator
+Next: Create one on the admin's setup page, /admin/setup, or with `nextly users create --role admin`.
+```
+
+`nextly whoami --set <email>` has no one to choose yet, and stops with `FIRST_ADMIN_MISSING`.
+
 ## Once there is an administrator
 
 Every command acts as the person `whoami` names, setup work included. If the chosen person is deactivated, deleted or never finished signing up, or the record of choices can't be read, every command that reaches the database stops with exit code 2; none falls back to someone else.
