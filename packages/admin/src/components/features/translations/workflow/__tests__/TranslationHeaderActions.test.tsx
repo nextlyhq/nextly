@@ -8,7 +8,7 @@ import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { render, screen, waitFor, within } from "@admin/__tests__/utils";
+import { act, render, screen, waitFor, within } from "@admin/__tests__/utils";
 import { StepRefusalNote } from "@admin/components/features/entries/review/StepRefusalNote";
 import type { ReleaseDocumentRef } from "@admin/types/releases";
 import type {
@@ -172,6 +172,7 @@ interface HeaderProps {
   document?: ReleaseDocumentRef;
   held?: string;
   workflowExpected?: boolean;
+  storedStamp?: string;
   isSaving?: boolean;
   publishReason?: string;
 }
@@ -208,6 +209,7 @@ function Header({
   document = post,
   held,
   workflowExpected,
+  storedStamp,
   ...drawn
 }: HeaderProps): ReactElement {
   const review = useTranslationReview({
@@ -215,6 +217,7 @@ function Header({
     language: "es",
     isDirty: drawn.facts?.isDirty ?? false,
     held,
+    storedStamp,
     ...(workflowExpected === undefined ? {} : { workflowExpected }),
   });
   return <Drawn review={review} {...drawn} />;
@@ -643,6 +646,34 @@ describe("a translation header at this moment", () => {
     }
     await userEvent.click(approve);
     expect(stepSpy).not.toHaveBeenCalled();
+  });
+
+  it("waits with every step, busy, while the review is read again after a save", async () => {
+    fetchSpy.mockResolvedValue(attached(part(inReview(true))));
+    const { rerender } = render(<Header facts={REVIEWER} storedStamp="s1" />);
+    const approve = (): HTMLElement =>
+      screen.getByRole("button", { name: "Approve" });
+    const request = (): HTMLElement =>
+      screen.getByRole("button", { name: "Request changes…" });
+    await screen.findByRole("button", { name: "Approve" });
+    expect(approve()).not.toHaveAttribute("aria-busy");
+
+    let land: (value: unknown) => void = () => undefined;
+    fetchSpy.mockReturnValueOnce(
+      new Promise(resolve => {
+        land = resolve;
+      })
+    );
+    // A save stores a new version, and the review is asked again.
+    rerender(<Header facts={REVIEWER} storedStamp="s2" />);
+    await waitFor(() => expect(approve()).toHaveAttribute("aria-busy", "true"));
+    expect(request()).toHaveAttribute("aria-busy", "true");
+    await userEvent.click(approve());
+    expect(stepSpy).not.toHaveBeenCalled();
+
+    act(() => land(attached(part(inReview(true)))));
+    await waitFor(() => expect(approve()).not.toHaveAttribute("aria-busy"));
+    expect(request()).not.toHaveAttribute("aria-busy");
   });
 
   it("waits with the publish and the save while the language is saved, ahead of any other reason", async () => {
