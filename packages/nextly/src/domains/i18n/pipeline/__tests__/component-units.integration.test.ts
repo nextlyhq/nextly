@@ -101,6 +101,13 @@ async function boot(dialect: TestDialect): Promise<void> {
           fieldGroup({ name: "plain", component: "cu_plain" }),
         ],
       }),
+      // Its only text is a top-level component's: it has no translation table
+      // of its own.
+      defineCollection({
+        slug: "cu_seo_only",
+        localized: true,
+        fields: [fieldGroup({ name: "seo", component: "cu_seo" })],
+      }),
     ],
     singles: [
       defineSingle({
@@ -515,3 +522,66 @@ describe("translation units of a top-level component", () => {
     }
   );
 });
+
+describe.each(getConfiguredTestDialects())(
+  "a collection whose only text is a top-level component (%s)",
+  dialect => {
+    /** A page of `cu_seo_only` written in English, then saved in Spanish as made from it. */
+    async function savedInSpanish(): Promise<TranslatedDocument> {
+      await boot(dialect);
+      const created = (await t!.nextly.create({
+        collection: "cu_seo_only",
+        locale: "en",
+        data: { seo: { metaTitle: "Meta" } },
+      } as never)) as unknown as { item: { id: string } };
+      const document: TranslatedDocument = {
+        kind: "collection",
+        slug: "cu_seo_only",
+        id: created.item.id,
+      };
+      const saved = await handler().updateEntry(
+        {
+          collectionName: document.slug,
+          entryId: document.id,
+          overrideAccess: true,
+          locale: "es",
+          user: { id: "ann" },
+        },
+        {
+          seo: { metaTitle: "Meta es" },
+          _provenance: {
+            "seo#.metaTitle": {
+              origin: "translated",
+              sourceLocale: "en",
+              sourceFingerprint: valueFingerprint("Meta"),
+            },
+          },
+          _overwrite: true,
+        }
+      );
+      expect(saved).toMatchObject({ success: true });
+      return document;
+    }
+
+    it("records a text saved in Spanish as Spanish", async () => {
+      const document = await savedInSpanish();
+      // Filed under the language the component was saved in, never the
+      // default one, though the collection has no translation row to name it.
+      expect(await recordsOf(document, "es")).toContainEqual(
+        expect.objectContaining({
+          fieldPath: "seo#.metaTitle",
+          partState: "live",
+          sourceLocale: "en",
+        })
+      );
+      // The English text keeps a record of its own writing, made from no
+      // other language: the Spanish save's is not filed there.
+      expect(await recordsOf(document, "en")).not.toContainEqual(
+        expect.objectContaining({
+          fieldPath: "seo#.metaTitle",
+          sourceLocale: "en",
+        })
+      );
+    });
+  }
+);

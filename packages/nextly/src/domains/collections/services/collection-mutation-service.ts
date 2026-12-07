@@ -20074,7 +20074,13 @@ export class CollectionMutationService extends BaseService {
                   : null,
               structuresFrom: localizedUpdate,
               componentWrite: { data: componentFieldData, fields },
-              componentWriteLocale: localizedUpdate?.writeLocale,
+              // The language the components are saved in: the translation's
+              // where there is one, else the one the request names, as the
+              // component save resolves it (`componentLocale` below).
+              componentWriteLocale:
+                localizedUpdate?.writeLocale ??
+                this.componentSnapshotLocale(params.locale) ??
+                undefined,
             });
           }
 
