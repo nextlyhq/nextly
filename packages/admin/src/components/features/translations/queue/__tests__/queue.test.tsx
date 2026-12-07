@@ -398,6 +398,34 @@ describe("the queue's list", () => {
     await userEvent.click(screen.getByRole("button", { name: "Load more" }));
     expect(onLoadMore).toHaveBeenCalledOnce();
   });
+
+  it("keeps Load more on a page with no fields that still names a next one", async () => {
+    const onLoadMore = vi.fn();
+    const { QueueList } = await import("../QueueList");
+    renderWithProviders(
+      <QueueList
+        pages={[
+          {
+            documents: [],
+            meta: { total: 3, limit: 50, nextCursor: "abc" },
+          },
+        ]}
+        selected={undefined}
+        removedKeys={new Set()}
+        isLoading={false}
+        isError={false}
+        errorMessage={undefined}
+        isFetchingNextPage={false}
+        hasNextPage
+        onLoadMore={onLoadMore}
+        onSelect={() => {}}
+      />
+    );
+    // Not the end of the queue: the next page may hold the work.
+    expect(screen.queryByText("Nothing is left to translate here.")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Load more" }));
+    expect(onLoadMore).toHaveBeenCalledOnce();
+  });
 });
 
 describe("the queue's item", () => {

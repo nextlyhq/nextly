@@ -40,7 +40,11 @@ const STATE_MARK: Record<string, string> = {
 
 function ListSkeleton(): JSX.Element {
   return (
-    <div className="flex flex-col gap-2 p-1" role="status" aria-label="Loading the queue">
+    <div
+      className="flex flex-col gap-2 p-1"
+      role="status"
+      aria-label="Loading the queue"
+    >
       <Skeleton className="h-10 w-full" />
       <Skeleton className="h-10 w-full" />
       <Skeleton className="h-10 w-full" />
@@ -59,15 +63,19 @@ function ListSkeleton(): JSX.Element {
  * could not be trusted — and one sentence covers all three without claiming
  * any of them.
  */
-function NotConsultedNotice({ sources }: { sources: string[] }): JSX.Element | null {
+function NotConsultedNotice({
+  sources,
+}: {
+  sources: string[];
+}): JSX.Element | null {
   if (sources.length === 0) return null;
   return (
     <Alert>
       <AlertTitle>Not everything was checked</AlertTitle>
       <AlertDescription>
-        These collections were left out of this answer: {sources.join(", ")}. That
-        happens when a collection can&rsquo;t be read just now. Reload to see
-        whether it was temporary.
+        These collections were left out of this answer: {sources.join(", ")}.
+        That happens when a collection can&rsquo;t be read just now. Reload to
+        see whether it was temporary.
       </AlertDescription>
     </Alert>
   );
@@ -92,9 +100,9 @@ function CannotAnswerNotice({
     <Alert>
       <AlertTitle>Some collections can&rsquo;t be fully checked yet</AlertTitle>
       <AlertDescription>
-        These collections don&rsquo;t record when each language was last written,
-        so nothing can tell whether their translations have fallen behind:{" "}
-        {sources.join(", ")}.{" "}
+        These collections don&rsquo;t record when each language was last
+        written, so nothing can tell whether their translations have fallen
+        behind: {sources.join(", ")}.{" "}
         {remedy === "sync" ? (
           <>
             Restart the app (or re-run <code>nextly db:sync</code>) to add it
@@ -113,7 +121,16 @@ function CannotAnswerNotice({
 
 interface QueueListProps {
   /** The pages that have arrived, in order. */
-  pages: readonly { documents: QueueDocumentFields[]; meta: { total: number; nextCursor?: string; notConsulted?: string[]; unanswerable?: string[]; unanswerableRemedy?: "migrate" | "sync" } }[];
+  pages: readonly {
+    documents: QueueDocumentFields[];
+    meta: {
+      total: number;
+      nextCursor?: string;
+      notConsulted?: string[];
+      unanswerable?: string[];
+      unanswerableRemedy?: "migrate" | "sync";
+    };
+  }[];
   /** The selected item, or none while nothing is selected. */
   selected: QueueItemKey | undefined;
   /** Keys served earlier in this run and dropped locally, still in flight. */
@@ -141,7 +158,10 @@ export function QueueList({
 }: QueueListProps): JSX.Element {
   if (isError) {
     return (
-      <p role="alert" className="px-1 py-8 text-center text-sm text-muted-foreground">
+      <p
+        role="alert"
+        className="px-1 py-8 text-center text-sm text-muted-foreground"
+      >
         Couldn&rsquo;t load the queue. {errorMessage}
       </p>
     );
@@ -154,11 +174,25 @@ export function QueueList({
 
   if (isLoading && documents.length === 0) return <ListSkeleton />;
 
+  const loadMore = (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      disabled={isFetchingNextPage}
+      onClick={onLoadMore}
+    >
+      {isFetchingNextPage ? "Loading…" : "Load more"}
+    </Button>
+  );
+
   if (items.length === 0) {
     // Said, rather than shown as an empty list. And "nothing" is a claim about
     // EVERYTHING, so it is qualified the worklist's empty state qualifies it:
     // with sources left unconsulted, no rows is the one result that cannot be
-    // distinguished from work nobody checked for.
+    // distinguished from work nobody checked for. A page can arrive with no
+    // fields and still name a next one, so while the cursor says more is
+    // known, the list says only that the loaded items hold nothing.
     const checked = (meta?.notConsulted?.length ?? 0) === 0;
     return (
       <div className="flex flex-col gap-4">
@@ -168,10 +202,13 @@ export function QueueList({
           remedy={meta?.unanswerableRemedy}
         />
         <p className="px-1 py-8 text-center text-sm text-muted-foreground">
-          {checked
-            ? "Nothing is left to translate here."
-            : "Nothing was found in the sources that could be checked."}
+          {hasNextPage
+            ? "Nothing left in the loaded items. More may follow."
+            : checked
+              ? "Nothing is left to translate here."
+              : "Nothing was found in the sources that could be checked."}
         </p>
+        {hasNextPage ? loadMore : null}
       </div>
     );
   }
@@ -190,9 +227,14 @@ export function QueueList({
           );
           if (fields.length === 0) return null;
           return (
-            <li key={`${row.collection}:${row.id}`} className="border-b border-border py-2 last:border-b-0">
+            <li
+              key={`${row.collection}:${row.id}`}
+              className="border-b border-border py-2 last:border-b-0"
+            >
               <p className="flex min-w-0 items-baseline gap-2 px-1 pb-1">
-                <span className="truncate text-sm font-medium">{row.title}</span>
+                <span className="truncate text-sm font-medium">
+                  {row.title}
+                </span>
                 <span className="truncate text-xs text-muted-foreground">
                   {row.collectionLabel}
                 </span>
@@ -220,7 +262,9 @@ export function QueueList({
                       >
                         <span className="truncate">{item.fieldLabel}</span>
                         <Badge
-                          variant={item.state === "missing" ? "secondary" : "outline"}
+                          variant={
+                            item.state === "missing" ? "secondary" : "outline"
+                          }
                           className="shrink-0"
                         >
                           {STATE_MARK[item.state] ?? item.state}
@@ -234,25 +278,15 @@ export function QueueList({
           );
         })}
       </ol>
-      {hasNextPage ? (
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={isFetchingNextPage}
-          onClick={onLoadMore}
-        >
-          {isFetchingNextPage ? "Loading…" : "Load more"}
-        </Button>
-      ) : (
-        documents.length > 0 && (
-          <p className="px-1 text-xs text-muted-foreground">
-            {meta?.total !== undefined && meta.total > items.length
-              ? `End of the loaded items — ${items.length} shown of about ${meta.total} documents with work.`
-              : "Nothing further is known to need work."}
-          </p>
-        )
-      )}
+      {hasNextPage
+        ? loadMore
+        : documents.length > 0 && (
+            <p className="px-1 text-xs text-muted-foreground">
+              {meta?.total !== undefined && meta.total > items.length
+                ? `End of the loaded items — ${items.length} shown of about ${meta.total} documents with work.`
+                : "Nothing further is known to need work."}
+            </p>
+          )}
     </div>
   );
 }
