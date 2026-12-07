@@ -19,6 +19,7 @@ import {
   type RunOutput,
 } from "./output/run";
 import { ui } from "./output/ui";
+import { withoutPageLabel } from "./page-labels";
 import {
   AGENT_RULES,
   CODING_TOOLS,
@@ -98,11 +99,20 @@ interface CliOptions {
   skills?: boolean;
   // Commander sets it from --no-telemetry: false only when that is passed.
   telemetry?: boolean;
+  // The page label a copied install command carries, as typed; read only
+  // into install_started, through the fixed list.
+  from?: string;
 }
 
-/** The command as typed, every connection string in it masked. */
+/**
+ * The command as typed, every connection string in it masked and `--from`
+ * left out: the page label is never shown, whatever was typed for it.
+ */
 function commandLine(args: readonly string[]): string {
-  return scrubbed(["create-nextly-app", ...args].join(" "), args);
+  return scrubbed(
+    ["create-nextly-app", ...withoutPageLabel(args)].join(" "),
+    args
+  );
 }
 
 /**
@@ -533,6 +543,13 @@ export function buildProgram(deps: ProgramDeps = {}): Command {
       "--no-telemetry",
       "Send no anonymous usage data, and save that answer on this machine"
     )
+    // @experimental: set by the copy buttons on nextlyhq.com. Only a label
+    // on the fixed list is kept, anything else is "other", and it goes
+    // nowhere but install_started: never printed, written or saved.
+    .option(
+      "--from <label>",
+      "The nextlyhq.com page this command was copied from; sent only with anonymous usage data"
+    )
     .option(
       "-t, --template <template>",
       "Old name for --start (blank, plugin); the blog template was removed"
@@ -728,6 +745,7 @@ function openUsage(
       noTelemetry: options.telemetry === false,
       terminal: Boolean(stdin.isTTY),
       asks: run.interactive,
+      from: options.from,
     },
     deps
   );
