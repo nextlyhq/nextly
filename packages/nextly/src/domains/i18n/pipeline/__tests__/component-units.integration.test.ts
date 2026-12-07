@@ -272,6 +272,51 @@ async function liveFingerprintOf(
   )?.valueFingerprint;
 }
 
+/** The document's records whose path begins with `prefix`, in every language and part. */
+async function recordsUnder(
+  document: TranslatedDocument,
+  prefix: string
+): Promise<{ locale: string; partState: string; fieldPath: string }[]> {
+  const rows = await t!.adapter.select<{
+    scopeSlug: string;
+    entryId: string;
+    locale: string;
+    partState: string;
+    fieldPath: string;
+  }>(PROVENANCE);
+  return rows.filter(
+    row =>
+      row.scopeSlug === document.slug &&
+      row.fieldPath.startsWith(prefix) &&
+      (document.kind === "single" || row.entryId === document.id)
+  );
+}
+
+/**
+ * The document's suggestions for the texts of its component field, in every
+ * language; with `row`, only those of that instance, which an address names.
+ */
+async function suggestionsOn(
+  document: TranslatedDocument,
+  field: string,
+  row?: string
+): Promise<unknown[]> {
+  const rows = await t!.adapter.select<{
+    scopeSlug: string;
+    entryId: string;
+    fieldPath: string;
+    unitAddress: unknown;
+  }>(TRANSLATION_SUGGESTIONS_TABLE);
+  return rows.filter(
+    suggestion =>
+      suggestion.scopeSlug === document.slug &&
+      suggestion.fieldPath === field &&
+      (row === undefined ||
+        JSON.stringify(suggestion.unitAddress).includes(row)) &&
+      (document.kind === "single" || suggestion.entryId === document.id)
+  );
+}
+
 /** A suggestion for one text of the document, made from its English value. */
 function suggested(
   address: UnitAddress,
@@ -939,6 +984,110 @@ describe("translation units of a top-level component", () => {
         records: 0,
         suggestions: 0,
       });
+    }
+  );
+
+  /** A person's save of `data` in `locale`, as either kind of document takes it. */
+  async function saveAs(
+    document: TranslatedDocument,
+    locale: string,
+    data: Record<string, unknown>
+  ): Promise<void> {
+    const as = { overrideAccess: true, locale, user: { id: "ann" } };
+    const body = { ...data, _overwrite: true };
+    const saved =
+      document.kind === "single"
+        ? await singles().update(document.slug, body, as)
+        : await handler().updateEntry(
+            { collectionName: document.slug, entryId: document.id, ...as },
+            body
+          );
+    expect(saved, JSON.stringify(saved)).toMatchObject({ success: true });
+  }
+
+  // Broken by a save that clears a component field being read as a patch of
+  // the stored instances, as it was: the instance was deleted, and the record
+  // of its text was kept as a text left out, with its open suggestion.
+  it.each(SITES)(
+    "$kind: forgets the records of a component a save clears",
+    async ({ dialect, kind }) => {
+      await boot(dialect);
+      const document = await made(kind, {
+        title: "A page",
+        seo: { metaTitle: "Home" },
+      });
+      // Spanish is saved for the component's text, and a suggestion is left
+      // open on it in French.
+      await saveAs(document, "es", { seo: { metaTitle: "Casa" } });
+      await submitSuggestion(document, TRUSTED, {
+        locale: "fr",
+        address: [{ field: "seo" }, { field: "metaTitle" }],
+        value: "Accueil",
+        origin: "machine",
+        engine: "e1",
+        sourceLocale: "en",
+        sourceFingerprint: valueFingerprint("Home"),
+      });
+      // CONTROL: each language holds a record of the text, and French a
+      // suggestion on it.
+      const before = await recordsUnder(document, "seo#");
+      expect(before.map(row => row.locale).sort()).toEqual(["en", "es"]);
+      expect(await suggestionsOn(document, "seo")).toHaveLength(1);
+
+      await saveAs(document, "en", { seo: null });
+
+      const read =
+        document.kind === "single"
+          ? await singles().get(document.slug, {
+              overrideAccess: true,
+              locale: "en",
+            })
+          : await handler().getEntry({
+              collectionName: document.slug,
+              entryId: document.id,
+              overrideAccess: true,
+              locale: "en",
+            });
+      expect((read.data as { seo: unknown }).seo).toBeNull();
+      expect(await recordsUnder(document, "seo#")).toEqual([]);
+      expect(await suggestionsOn(document, "seo")).toEqual([]);
+    }
+  );
+
+  // The repeater's form of the same clear: an empty list.
+  it.each(SITES)(
+    "$kind: forgets the records of a repeater a save empties",
+    async ({ dialect, kind }) => {
+      await boot(dialect);
+      const document = await made(kind, {
+        title: "A page",
+        features: [{ label: "Fast" }],
+      });
+      const [id] = await featureIds(document);
+      await saveAs(document, "es", {
+        features: [{ id, label: "rápido" }],
+      });
+      await submitSuggestion(document, TRUSTED, {
+        locale: "fr",
+        address: [{ field: "features" }, { row: id }, { field: "label" }],
+        value: "Rapide",
+        origin: "machine",
+        engine: "e1",
+        sourceLocale: "en",
+        sourceFingerprint: valueFingerprint("Fast"),
+      });
+      const under = `features#${id}`;
+      // CONTROL: each language holds a record of the instance's text, and
+      // French a suggestion on it.
+      expect(
+        (await recordsUnder(document, under)).map(row => row.locale).sort()
+      ).toEqual(["en", "es"]);
+      expect(await suggestionsOn(document, "features", id)).toHaveLength(1);
+
+      await saveAs(document, "en", { features: [] });
+
+      expect(await recordsUnder(document, under)).toEqual([]);
+      expect(await suggestionsOn(document, "features", id)).toEqual([]);
     }
   );
 

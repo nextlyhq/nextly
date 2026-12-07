@@ -303,6 +303,7 @@ import {
   type ProvenanceClaims,
 } from "../../i18n/provenance/provenance-claims";
 import {
+  clearsContainer,
   copySourceRevisions,
   discardDraftProvenance,
   forgetDocumentProvenance,
@@ -15972,6 +15973,9 @@ export class CollectionMutationService extends BaseService {
     // instances by its own path. The shapes are read here, on the write's own connection, as
     // the container shapes beside them are; a field with no text to translate has none.
     const componentValues: Record<string, unknown> = {};
+    // A component's instances are written as a patch of the stored ones, but an explicit clear
+    // of a component field is not a patch: it removes what the field held.
+    const patchedContainers = new Set<string>();
     if (args.componentWrite !== undefined) {
       const componentShapes = await componentFieldShapesOf(
         args.componentWrite.fields,
@@ -15981,6 +15985,9 @@ export class CollectionMutationService extends BaseService {
         if (args.componentWrite.data[field] === undefined) continue;
         shapes.set(field, shape);
         componentValues[field] = args.componentWrite.data[field];
+        if (!clearsContainer(args.componentWrite.data[field], shape)) {
+          patchedContainers.add(field);
+        }
       }
     }
     await recordWrittenValues(tx, {
@@ -15994,7 +16001,7 @@ export class CollectionMutationService extends BaseService {
       shapes,
       // A component's instances are written as a patch of the stored ones: a text left out of
       // one is stored as it was.
-      patchedContainers: new Set(Object.keys(componentValues)),
+      patchedContainers,
       // Each language's counter as it stands, for a copy to be judged against the version of its
       // source it says it read.
       languageRevisions: await copySourceRevisions(
@@ -16174,6 +16181,8 @@ export class CollectionMutationService extends BaseService {
         field,
         structure: args.saved[field],
         shape,
+        // A component field written as `null` is an instance the write removed.
+        clearedRemoves: true,
       }));
     if (written.length === 0) return;
     const document = {

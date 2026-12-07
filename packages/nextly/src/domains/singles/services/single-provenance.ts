@@ -21,6 +21,7 @@ import {
 import { componentSourceReaderOf } from "../../i18n/provenance/component-source-text";
 import type { ProvenanceClaims } from "../../i18n/provenance/provenance-claims";
 import {
+  clearsContainer,
   copySourceRevisions,
   forgetRemovedRowsProvenance,
   recordWrittenValues,
@@ -195,10 +196,13 @@ async function forgetRemovedSingleRows(
   deps: Pick<SingleProvenanceDeps, "adapter" | "logger">,
   tx: TransactionContext,
   single: { slug: string; entryId: string },
-  written: readonly Pick<
+  written: readonly (Pick<
     SharedStructureWritten,
     "field" | "structure" | "shape"
-  >[]
+  > & {
+    /** Set for a placed component's field: see `forgetRemovedRowsProvenance`. */
+    clearedRemoves?: boolean;
+  })[]
 ): Promise<void> {
   if (written.length === 0) return;
   const document = {
@@ -333,6 +337,11 @@ export async function recordSingleProvenance(
     | {
         shapes: ReadonlyMap<string, SharedStructureShape>;
         fields: readonly unknown[];
+        /**
+         * The fields written as a patch of their stored instances. An explicit clear of a
+         * component field is not a patch: it removes what the field held.
+         */
+        patched: ReadonlySet<string>;
       }
     | undefined;
   if (write.componentWrite !== undefined) {
@@ -341,10 +350,14 @@ export async function recordSingleProvenance(
       tx.getDrizzle()
     );
     const componentValues: Record<string, unknown> = {};
+    const patched = new Set<string>();
     for (const [field, shape] of componentShapes) {
       if (write.componentWrite.data[field] === undefined) continue;
       shapes.set(field, shape);
       componentValues[field] = write.componentWrite.data[field];
+      if (!clearsContainer(write.componentWrite.data[field], shape)) {
+        patched.add(field);
+      }
     }
     if (Object.keys(componentValues).length > 0) {
       Object.assign(values, componentValues);
@@ -353,6 +366,7 @@ export async function recordSingleProvenance(
           [...componentShapes].filter(([field]) => field in componentValues)
         ),
         fields: write.componentWrite.fields,
+        patched,
       };
     }
   }
@@ -367,7 +381,7 @@ export async function recordSingleProvenance(
     // A component's instances are written as a patch of the stored ones: a text left out of
     // one is stored as it was.
     patchedContainers: new Set(
-      componentFields === undefined ? [] : componentFields.shapes.keys()
+      componentFields === undefined ? [] : componentFields.patched
     ),
     // Each language's counter as it stands, for a copy to be judged against the version of its
     // source it says it read.
@@ -405,6 +419,8 @@ export async function recordSingleProvenance(
         field,
         structure: data[field],
         shape,
+        // A component field written as `null` is an instance the write removed.
+        clearedRemoves: true,
       }))
     );
   }

@@ -1417,11 +1417,35 @@ interface WrittenStructure {
   /** The structure written, as stored (JSON text allowed). */
   structure: unknown;
   shape: SharedStructureShape;
+  /**
+   * Whether a structure written as `null` is an instance the write removed, which then holds no
+   * row and no text. A placed component's is: its field is `null` once its instance is deleted.
+   * A container's own structure is one for every language and is `null` where nothing was ever
+   * written in it: its texts are still places to translate, and their records stay.
+   */
+  clearedRemoves?: boolean;
+}
+
+/**
+ * Whether a value a write gives a container is an explicit clear of it: `null`, or an empty list
+ * for a repeater. A clear removes what the container held; it is not a patch of it, so nothing
+ * it held is kept as left out.
+ */
+export function clearsContainer(
+  value: unknown,
+  shape: { kind: string } | undefined
+): boolean {
+  return (
+    value === null ||
+    (shape?.kind === "repeater" && Array.isArray(value) && value.length === 0)
+  );
 }
 
 /** Every path a record of a row or a text in a structure may be kept under. */
 function pathsInStructure(written: WrittenStructure): Set<string> {
   const { field, structure, shape } = written;
+  // An instance the write removed holds no row and no text.
+  if (written.clearedRemoves === true && structure === null) return new Set();
   const texts = documentTexts(
     { [field]: structure },
     { names: [field], shapes: new Map([[field, shape]]) }
@@ -1444,7 +1468,8 @@ function pathsInStructure(written: WrittenStructure): Set<string> {
  * its records go with it everywhere, as its text does (`pruneOverlaysOfRemovedRows`), rather than
  * lingering as those of a row a language no longer has. A held draft's records are its own, and go
  * live or are discarded with it. With `sources` (where the table that keeps source text is there),
- * the text only those records named goes too.
+ * the text only those records named goes too. A structure written `clearedRemoves` and as `null`
+ * is an instance the write removed: every record under its field goes.
  *
  * @experimental
  */
