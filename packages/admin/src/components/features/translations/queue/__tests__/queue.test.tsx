@@ -37,6 +37,8 @@ const api = vi.hoisted(() => ({
 const schemas = vi.hoisted(() => ({
   collection: undefined as unknown,
   single: undefined as unknown,
+  // A collection read that failed again, beside the one already answered.
+  error: null as Error | null,
 }));
 const reader = vi.hoisted(() => ({
   update: "allowed" as "allowed" | "refused",
@@ -80,7 +82,7 @@ vi.mock("@admin/hooks/queries/useCollections", async importOriginal => ({
   useCollectionSchema: (slug: string | undefined) => ({
     data: slug === undefined ? undefined : schemas.collection,
     isLoading: false,
-    error: null,
+    error: slug === undefined ? null : schemas.error,
   }),
 }));
 vi.mock("@admin/hooks/queries/useSingles", async importOriginal => ({
@@ -731,6 +733,36 @@ describe("the queue's item", () => {
       screen.getByRole("button", { name }) as HTMLButtonElement;
     expect(button("Save and next").disabled).toBe(true);
     expect(button("Skip").disabled).toBe(false);
+  });
+
+  it("keeps the words typed where a read fails again over one already answered", async ({
+    onTestFinished,
+  }) => {
+    onTestFinished(() => {
+      schemas.error = null;
+    });
+    const { QueueItem } = await import("../QueueItem");
+    const item = () => (
+      <QueueItem
+        item={ITEM}
+        target={{ code: "es", label: "Spanish", rtl: false }}
+        defaultLocale="en"
+        onSaved={() => {}}
+        onSkipped={() => {}}
+        onDirtyChange={() => {}}
+      />
+    );
+    const view = renderWithProviders(item());
+    const group = await screen.findByRole("group", { name: "Title" });
+    const input = within(group).getByRole("textbox", { name: "Title" });
+    await userEvent.clear(input);
+    await userEvent.type(input, "Acerca");
+
+    // The collection is read again and that read fails; the last one stays.
+    schemas.error = new Error("The server didn't answer.");
+    view.rerender(item());
+    expect(await screen.findByText(/from the last read/)).toBeTruthy();
+    expect(screen.getByDisplayValue("Acerca")).toBeTruthy();
   });
 
   it("offers no save to a reader who may only look, and says so", async () => {

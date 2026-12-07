@@ -136,7 +136,16 @@ export function QueueItem(props: QueueItemProps): JSX.Element {
     [set, item.field]
   );
 
-  if (read.error !== null) {
+  // A failed read stands alone only where there is nothing to draw. One that
+  // failed again over what was already read keeps the editor, and the words
+  // typed in it, and is said above it.
+  if (
+    read.error !== null &&
+    (schema === undefined ||
+      live === undefined ||
+      written === undefined ||
+      units === undefined)
+  ) {
     return (
       <Alert variant="destructive">
         <AlertDescription>
@@ -182,7 +191,7 @@ export function QueueItem(props: QueueItemProps): JSX.Element {
     );
   }
   const removed = isRemovedFromCode(schema.removed);
-  return (
+  const editor = (
     <LoadedItem
       // Another field, another document, or another language is another
       // form: the words typed, the version they began from and where a save
@@ -206,6 +215,24 @@ export function QueueItem(props: QueueItemProps): JSX.Element {
       onSkipped={props.onSkipped}
       onDirtyChange={props.onDirtyChange}
     />
+  );
+  // The editor keeps its place whether or not the notice is above it, so a
+  // notice coming or going never draws it afresh.
+  return (
+    <>
+      {read.error !== null ? (
+        <Alert variant="destructive" className="mb-4">
+          <AlertDescription>
+            {apiErrorMessage(
+              read.error,
+              "The translation couldn't be read again."
+            )}{" "}
+            What&rsquo;s shown is from the last read.
+          </AlertDescription>
+        </Alert>
+      ) : null}
+      {editor}
+    </>
   );
 }
 
