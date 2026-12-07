@@ -23,8 +23,8 @@ import { toDbError } from "../../database/errors";
 // NextlyError.fromDatabaseError. Public message stays generic per §13.8;
 // the underlying DbError is preserved as `cause` and rich DB context
 // (kind, dialect, code) flows into logContext automatically.
+import { keptHistoryOfRemovedDocuments } from "../../domains/audit/activity-log-access";
 import {
-  historyOfRemovedDocuments,
   statedKindOf,
   stringOr,
   subjectOf,
@@ -1668,8 +1668,11 @@ export class ActivityLogService extends BaseService {
         scope
       )
     );
-    const redacted = await historyOfRemovedDocuments(
+    // A deleted entry's history, kept by the Activity log's own rule: only for a reader of its
+    // collection in the language the row records.
+    const redacted = await keptHistoryOfRemovedDocuments(
       documentRows.filter(row => !readable.has(row)),
+      caller,
       scope
     );
     return page.flatMap(row => {

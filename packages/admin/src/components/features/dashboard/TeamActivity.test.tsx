@@ -106,6 +106,25 @@ const titles = () =>
     .queryAllByTestId("entity-row-title")
     .map(n => /Doc \d+/.exec(n.textContent ?? "")?.[0]);
 
+/** Each drawn stacked row's title, meta line and spoken form, in order. */
+const rowsSaid = () =>
+  screen.getAllByTestId("entity-row").map(entry => ({
+    title: within(entry).getByTestId("entity-row-title").textContent,
+    meta: within(entry).queryByTestId("entity-row-meta")?.textContent,
+    spoken: entry.querySelector(".sr-only")?.textContent,
+  }));
+
+/** A spoken form with its relative time, which depends on the clock, as "<when>". */
+const withWhen = (spoken: string | undefined) =>
+  spoken?.replace(/, posts, \S.*$/, ", posts, <when>");
+
+/** An agent's row: through the command door, for Ana, approved on phone. */
+const agentFields: Record<string, Field> = {
+  agentName: "Claude Code",
+  door: "command",
+  approvedVia: "phone",
+};
+
 describe("the Team activity card", () => {
   it("uses the standard empty state when there is nothing to show", () => {
     draw([]);
@@ -313,13 +332,9 @@ describe("the Team activity card", () => {
     expect(only).not.toHaveTextContent("blog_posts");
   });
 
-  it("names the agent that acted for the person, with the approval beside them", () => {
+  it("leads an agent's row with the agent, and names who it acted for, the approval and the door under it", () => {
     draw([
-      row(1, {
-        agentName: "Claude Code",
-        door: "command",
-        approvedVia: "phone",
-      }),
+      row(1, agentFields),
       row(2, { door: "local" }),
       row(3, {
         actorType: "system",
@@ -338,11 +353,10 @@ describe("the Team activity card", () => {
       .getAllByTestId("entity-row-title")
       .map(title => title.textContent);
     expect(said).toEqual([
-      // The clauses about the actor close with a comma, so the verb reads
-      // as theirs.
-      expect.stringContaining(
-        "Claude Code, for Ana, approved on phone, saved Doc 1"
-      ),
+      // The agent leads its own sentence at every width.
+      "Claude Code saved Doc 1",
+      // A person's own clauses stay in the title, closed with a comma, so the verb reads as
+      // theirs.
       expect.stringContaining("Ana, from the command line, saved Doc 2"),
       // A deployment's own commas are inside its name.
       expect.stringContaining(
@@ -351,41 +365,88 @@ describe("the Team activity card", () => {
       expect.stringContaining("Ana saved Doc 4"),
       expect.stringContaining("Malik, Sara saved Doc 5"),
     ]);
-    // Wide, the clauses stay in the title: the meta line names the collection alone, and a row
-    // that reads well as seen has no separate spoken form.
-    const entries = screen.getAllByTestId("entity-row");
-    expect(
-      entries.map(
-        entry => within(entry).queryByTestId("entity-row-meta")?.textContent
-      )
-    ).toEqual(["posts", "posts", "posts", "posts", "posts"]);
-    expect(entries.map(entry => entry.querySelector(".sr-only"))).toEqual([
-      null,
-      null,
-      null,
-      null,
-      null,
+    // Under the agent's row: who it acted for, the approval, the door, then the collection.
+    // Every other row keeps its clauses in the title: its meta line names the collection alone,
+    // and a row that reads well as seen has no separate spoken form.
+    const said2 = rowsSaid();
+    expect(said2.map(r => r.meta)).toEqual([
+      "for Ana · approved on phone · Command line · posts",
+      "posts",
+      "posts",
+      "posts",
+      "posts",
     ]);
+    // The agent's row is heard as one sentence, clauses in place, then what its line adds.
+    expect(said2.map(r => withWhen(r.spoken))).toEqual([
+      "Claude Code, for Ana, approved on phone, saved Doc 1, Command line, posts, <when>",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]);
+  });
+
+  it("names each door an agent came through in words, and none the phrase already says", () => {
+    draw(
+      [
+        row(1, { ...agentFields, door: "chat-app" }),
+        row(2, { ...agentFields, door: "local" }),
+        // A door this build has no word for is left unsaid, never shown as its code.
+        row(3, { ...agentFields, door: "fax" }),
+        row(4, { agentName: "Claude Code", door: null }),
+      ],
+      { limit: 10 }
+    );
+    expect(rowsSaid().map(r => r.meta)).toEqual([
+      "for Ana · approved on phone · AI app · posts",
+      "for Ana · from the command line · approved on phone · posts",
+      "for Ana · approved on phone · posts",
+      "for Ana · posts",
+    ]);
+  });
+
+  it("says an agent acted with a key, without naming the key's door twice", () => {
+    draw([
+      row(1, {
+        actorType: "apiKey",
+        userId: "1a2b3c4d5e6f",
+        userName: null,
+        userEmail: null,
+        agentName: "Cursor",
+        door: "rest-key",
+      }),
+    ]);
+    const [said] = rowsSaid();
+    expect(said?.title).toBe("Cursor saved Doc 1");
+    expect(said?.meta).toBe("with API key · 1a2b3c4d · posts");
+  });
+
+  it("says a refusal under the agent, where it was refused", () => {
+    draw([
+      row(1, {
+        ...agentFields,
+        approvedVia: "admin",
+        approvalDecision: "refused",
+      }),
+    ]);
+    const [said] = rowsSaid();
+    expect(said?.title).toBe("Claude Code saved Doc 1");
+    expect(said?.meta).toBe(
+      "for Ana · refused in the admin · Command line · posts"
+    );
+  });
+
+  it("keeps the person's avatar beside an agent's row, since the agent acted as them", () => {
+    draw([row(1, agentFields)]);
+    expect(screen.getByTestId("entity-row-leading")).toHaveTextContent(/^A$/);
   });
 
   describe("below the width that holds the whole phrase", () => {
     beforeEach(() => screenIsWide(false));
 
-    /** Each drawn row's title, meta line and spoken form, in order. */
-    const rowsSaid = () =>
-      screen.getAllByTestId("entity-row").map(entry => ({
-        title: within(entry).getByTestId("entity-row-title").textContent,
-        meta: within(entry).queryByTestId("entity-row-meta")?.textContent,
-        spoken: entry.querySelector(".sr-only")?.textContent,
-      }));
-
     it("keeps who acted in the title and moves how it arrived to the meta line, saying it all aloud", () => {
       draw([
-        row(1, {
-          agentName: "Claude Code",
-          door: "command",
-          approvedVia: "phone",
-        }),
+        row(1, agentFields),
         row(2, { door: "local" }),
         row(3, {
           actorType: "system",
@@ -410,18 +471,17 @@ describe("the Team activity card", () => {
         expect.stringContaining("Ana saved Doc 4"),
       ]);
       expect(said.map(r => r.meta)).toEqual([
-        "for Ana · approved on phone · posts",
+        // The same order as at every other width.
+        "for Ana · approved on phone · Command line · posts",
         "from the command line · posts",
         "approved in the admin · posts",
         "posts",
       ]);
       // Heard as the whole sentence, clauses in place; a row with none reads well as seen.
-      // Heard with the collection and when after it, which the hidden row text would have said.
-      const thenSaid = /, posts, \S.*$/;
-      expect(
-        said.map(r => r.spoken?.replace(thenSaid, ", posts, <when>"))
-      ).toEqual([
-        "Claude Code, for Ana, approved on phone, saved Doc 1, posts, <when>",
+      // Heard with the door, the collection and when after it, which the hidden row text would
+      // have said.
+      expect(said.map(r => withWhen(r.spoken))).toEqual([
+        "Claude Code, for Ana, approved on phone, saved Doc 1, Command line, posts, <when>",
         "Ana, from the command line, saved Doc 2, posts, <when>",
         "Deployment (Vercel build, commit 3f2a1c9), approved in the admin, saved Doc 3, posts, <when>",
         undefined,
@@ -437,19 +497,58 @@ describe("the Team activity card", () => {
         /^Ana, from the command line, saved Doc 1, 3 times, posts, \S/
       );
     });
+  });
 
-    it("keeps the whole phrase in a large card's table, which has the room", () => {
-      draw([row(1, { agentName: "Claude Code", approvedVia: "phone" })], {
+  describe("in a large card's table", () => {
+    /** Each table row's cells' text, in order. */
+    const cellsSaid = () =>
+      screen.getAllByTestId("list-card-table-row").map(tableRow =>
+        within(tableRow)
+          .getAllByRole("cell")
+          .map(cell => cell.textContent)
+      );
+
+    it("keeps a person's whole phrase in the title, and draws no column for clauses", () => {
+      draw([row(1, { door: "local", approvedVia: "admin" }), row(2)], {
         tier: "large",
       });
-      const [tableRow] = screen.getAllByTestId("list-card-table-row");
-      expect(tableRow).toHaveTextContent(
-        "Claude Code, for Ana, approved on phone, saved Doc 1"
-      );
-      // No column for the clauses the title already says.
+      expect(cellsSaid().map(cells => cells.slice(0, 2))).toEqual([
+        [
+          "AAna, from the command line, approved in the admin, saved Doc 1",
+          "posts",
+        ],
+        ["AAna saved Doc 2", "posts"],
+      ]);
       expect(
         screen.queryByRole("columnheader", { name: "How" })
       ).not.toBeInTheDocument();
+    });
+
+    it("leads an agent's row with the agent, and says who it acted for in the How column", () => {
+      draw([row(1, agentFields), row(2, { door: "local" }), row(3)], {
+        tier: "large",
+      });
+      expect(
+        screen.getByRole("columnheader", { name: "How" })
+      ).toBeInTheDocument();
+      // One table says the clauses in one place: every row's go to the column.
+      expect(cellsSaid().map(cells => cells.slice(0, 3))).toEqual([
+        [
+          "AClaude Code saved Doc 1",
+          "for Ana · approved on phone · Command line",
+          "posts",
+        ],
+        ["AAna saved Doc 2", "from the command line", "posts"],
+        ["AAna saved Doc 3", "—", "posts"],
+      ]);
+      // A table's cells are read one by one, so each title is named by its own text, with no
+      // spoken form saying the cells beside it again.
+      expect(
+        screen
+          .getAllByTestId("list-card-table-row")
+          .map(tableRow => within(tableRow).getByRole("link"))
+          .map(link => link.getAttribute("aria-label"))
+      ).toEqual([null, null, null]);
     });
   });
 
