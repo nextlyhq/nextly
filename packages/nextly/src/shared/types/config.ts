@@ -1454,7 +1454,80 @@ function adminEnvironmentProblems(
   ];
 }
 
+/**
+ * Marks a configuration `sanitizeConfig` produced. Registered (`Symbol.for`), so
+ * every copy of this module a process loads reads the same one, and not
+ * enumerable, so a spread copy of the config, which may have been changed since,
+ * carries no claim to have been sanitized as it now stands.
+ */
+const SANITIZED = Symbol.for("nextly.sanitizedConfig");
+
+/** Whether `config` is one `sanitizeConfig` produced, unchanged in identity since. */
+export function isSanitizedConfig(
+  config: unknown
+): config is SanitizedNextlyConfig {
+  return (
+    typeof config === "object" &&
+    config !== null &&
+    (config as Record<symbol, unknown>)[SANITIZED] === true
+  );
+}
+
+/**
+ * The retention a configuration resolves to, from the block it was written in
+ * or, for a sanitized configuration arriving again without that block, from
+ * the value the first pass resolved.
+ *
+ * A sanitized config keeps the RESOLVED policies (`auditRetention`,
+ * `webhookRetention`, `webhookAuditEnabled`) and not the `audit` and `webhooks`
+ * blocks they came from. Resolved from the blocks alone, a second pass put the
+ * defaults back: a site keeping its logs forever was pruned at 90 and 180 days.
+ * The block wins where it is present, so a config that sets one on top of a
+ * sanitized copy is honoured.
+ */
+function resolvedRetention(
+  config: NextlyConfig
+): Pick<
+  SanitizedNextlyConfig,
+  "webhookRetention" | "auditRetention" | "webhookAuditEnabled"
+> {
+  const earlier = config as NextlyConfig &
+    Partial<
+      Pick<
+        SanitizedNextlyConfig,
+        "webhookRetention" | "auditRetention" | "webhookAuditEnabled"
+      >
+    >;
+  const webhooksWritten = config.webhooks !== undefined;
+  return {
+    // Null means the user switched retention off; an absent `webhooks` key
+    // resolves to the defaults, since the event ledger fills whether or not
+    // webhooks are used.
+    webhookRetention:
+      !webhooksWritten && earlier.webhookRetention !== undefined
+        ? earlier.webhookRetention
+        : resolveWebhookRetentionConfig(config.webhooks?.retention),
+    // Resolved rather than passed through, and the resolution is the part
+    // that matters: omitting `audit` entirely produces the default windows,
+    // which DELETE rows past them. Keeping everything is `false` — at a single
+    // window or at the whole block — so it is stated rather than implied by
+    // absence.
+    auditRetention:
+      config.audit === undefined && earlier.auditRetention !== undefined
+        ? earlier.auditRetention
+        : resolveAuditRetentionConfig(config.audit?.retention),
+    // Off unless explicitly enabled; the org-wide audit log flips this to keep
+    // recording events when an install has no delivery endpoints.
+    webhookAuditEnabled: webhooksWritten
+      ? (config.webhooks?.audit ?? false)
+      : (earlier.webhookAuditEnabled ?? false),
+  };
+}
+
 export function sanitizeConfig(config: NextlyConfig): SanitizedNextlyConfig {
+  // Sanitizing is idempotent: a config this already produced is returned as it
+  // is, rather than resolved again from blocks it no longer carries.
+  if (isSanitizedConfig(config)) return config;
   // The environment badge's label and tone, refused at boot rather than drawn
   // wrong on every dashboard.
   checkedAdminEnvironment(config.admin?.environment);
@@ -1604,23 +1677,14 @@ export function sanitizeConfig(config: NextlyConfig): SanitizedNextlyConfig {
       ? normalizeLocalization(config.localization)
       : undefined,
     languageAddresses: config.languageAddresses,
-    // Resolved once at boot so nothing downstream re-derives it. Null means the
-    // user switched retention off; an absent `webhooks` key resolves to the
-    // defaults, since the event ledger fills whether or not webhooks are used.
-    webhookRetention: resolveWebhookRetentionConfig(config.webhooks?.retention),
-    // Resolved rather than passed through, and the resolution is the part that
-    // matters: omitting `audit` entirely produces the default windows, which
-    // DELETE rows past them. Keeping everything is `false` — at a single window
-    // or at the whole block — so it is stated rather than implied by absence.
-    auditRetention: resolveAuditRetentionConfig(config.audit?.retention),
+    // Resolved once at boot so nothing downstream re-derives it; see
+    // `resolvedRetention` for why a sanitized config's own values are kept.
+    ...resolvedRetention(config),
     // Resolved here for the same reason as the two above: omitting `email`
     // entirely still produces a window, so a delivery log is bounded by default
     // rather than growing until someone notices the column that governs it was
     // never read.
     emailRetention: resolveEmailRetentionConfig(config.email?.retention),
-    // Off unless explicitly enabled; the org-wide audit log flips this to keep
-    // recording events when an install has no delivery endpoints.
-    webhookAuditEnabled: config.webhooks?.audit ?? false,
     // Always true: the setting chooses no layout any longer (see the property's doc).
     perLanguageStorage: true,
     // Carried as written; the boot decides whether it locks AI off, beside the
@@ -1630,8 +1694,10 @@ export function sanitizeConfig(config: NextlyConfig): SanitizedNextlyConfig {
   // What the configuration wrote of the deprecated setting, kept off the published type for the
   // start's warning alone. A config sanitized already, as the CLI sanitizes an export written with
   // `defineConfig` again, carries it under the symbol and keeps it.
-  return recordPerLanguageStorageWritten(
+  const result = recordPerLanguageStorageWritten(
     sanitized,
     config.experimental?.perLanguageStorage ?? perLanguageStorageWritten(config)
   );
+  Object.defineProperty(result, SANITIZED, { value: true, enumerable: false });
+  return result;
 }
