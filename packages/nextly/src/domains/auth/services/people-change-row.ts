@@ -14,6 +14,7 @@
  */
 
 import { getService } from "../../../di";
+import { drizzleHandleOf } from "../../../shared/lib/drizzle-handle-of";
 import {
   buildAuditLogWriter,
   type AuditEvent,
@@ -51,6 +52,19 @@ export async function recordPeopleChange(
   if (Object.keys(metadata).length > 0) event.metadata = metadata;
   await buildAuditLogWriter(getService as (name: string) => unknown).write(
     event,
-    { tx }
+    { tx: writerHandleOf(tx) }
   );
+}
+
+/**
+ * The handle the security writer joins `tx` through. A Drizzle transaction is
+ * handed over as it is. The adapter's transaction context is not: its own
+ * Drizzle handle is Drizzle's, whose `transaction` sends a second BEGIN down
+ * the connection and commits the change with it, so the adapter's pooled
+ * handle is handed over instead, whose `transaction` joins the one the flow
+ * has open, as a service's own transactions join it (`withTransaction`).
+ */
+function writerHandleOf(tx: unknown): unknown {
+  if (drizzleHandleOf(tx) === tx) return tx;
+  return (getService("adapter") as { getDrizzle(): unknown }).getDrizzle();
 }

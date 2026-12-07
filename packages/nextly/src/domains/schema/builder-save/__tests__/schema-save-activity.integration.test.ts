@@ -1,0 +1,219 @@
+/**
+ * A Schema Builder save writes one activity row, naming the type and the
+ * fields it added, removed and changed, in the transaction that records the
+ * save's files: a save rolled back there leaves none, and a save nobody made
+ * (no request caller) is the site's own work and writes none here.
+ */
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import { runWithRequestCaller } from "../../../../auth/caller-scope";
+import { defineConfig } from "../../../../config";
+import { createAdapter } from "../../../../database/factory";
+import {
+  createTestNextly,
+  getConfiguredTestDialects,
+  type TestDialect,
+  type TestNextly,
+} from "../../../../plugins/test-nextly";
+import type { UiSchemaEntity } from "../../../../schemas/_zod/ui-schema";
+import { _resetEnvCache } from "../../../../shared/lib/env";
+import { activityRowKindReading } from "../../../audit/kind-readings";
+import {
+  writeCollectionSave,
+  type CollectionSave,
+  type CollectionSaveDeps,
+} from "../collection-save";
+
+let dir: string;
+let instance: TestNextly | undefined;
+let previousDialect: string | undefined;
+let previousUrl: string | undefined;
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "nextly-schema-activity-"));
+  mkdirSync(join(dir, "migrations"));
+  previousDialect = process.env.DB_DIALECT;
+  previousUrl = process.env.DATABASE_URL;
+});
+
+afterEach(async () => {
+  await instance?.destroy();
+  instance = undefined;
+  if (previousDialect === undefined) delete process.env.DB_DIALECT;
+  else process.env.DB_DIALECT = previousDialect;
+  if (previousUrl === undefined) delete process.env.DATABASE_URL;
+  else process.env.DATABASE_URL = previousUrl;
+  _resetEnvCache();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+/** An app over a fresh database of `dialect`; SQLite in a file of this case's folder. */
+async function boot(dialect: TestDialect): Promise<TestNextly> {
+  if (dialect !== "sqlite") return createTestNextly({ dialect });
+  const url = `file:${join(dir, "test.db")}`;
+  process.env.DB_DIALECT = "sqlite";
+  process.env.DATABASE_URL = url;
+  _resetEnvCache();
+  const adapter = await createAdapter({ type: "sqlite", url } as Parameters<
+    typeof createAdapter
+  >[0]);
+  return createTestNextly({ adapter });
+}
+
+const quiet = { info: () => {}, warn: () => {}, error: () => {} };
+
+function posts(fields: UiSchemaEntity["fields"]): UiSchemaEntity {
+  return {
+    slug: "posts",
+    labels: { singular: "Post", plural: "Posts" },
+    fields,
+  } as UiSchemaEntity;
+}
+
+const text = (name: string, extra: Record<string, unknown> = {}) =>
+  ({ name, type: "text", ...extra }) as UiSchemaEntity["fields"][number];
+
+/** The admin making a save, as the request pins them. */
+const ADMIN = {
+  userId: "admin-1",
+  actor: { type: "user" as const, id: "admin-1" },
+};
+
+describe.each(getConfiguredTestDialects())(
+  "a Schema Builder save's activity row (%s)",
+  dialect => {
+    let t: TestNextly;
+
+    beforeEach(async () => {
+      t = await boot(dialect);
+      instance = t;
+    });
+
+    function deps(): CollectionSaveDeps {
+      return {
+        adapter: t.adapter as unknown as DrizzleAdapter,
+        config: defineConfig({
+          collections: [],
+          db: { migrationsDir: "./migrations" },
+        }),
+        projectRoot: dir,
+        migrationsDir: join(dir, "migrations"),
+        applies: true,
+        logger: quiet,
+      };
+    }
+
+    async function rows() {
+      const stored = await t.adapter.select<Record<string, unknown>>(
+        "activity_log",
+        { where: { and: [{ column: "collection", op: "=", value: "schema" }] } }
+      );
+      return stored.map(row => ({
+        action: String(row.action),
+        userId: String(row.userId),
+        entryId: String(row.entryId),
+        subjectKind: row.subjectKind == null ? null : String(row.subjectKind),
+        metadata:
+          typeof row.metadata === "string"
+            ? (JSON.parse(row.metadata) as Record<string, unknown>)
+            : (row.metadata as Record<string, unknown> | null),
+      }));
+    }
+
+    const save = (change: CollectionSave, options = {}) =>
+      runWithRequestCaller(ADMIN, () =>
+        writeCollectionSave(deps(), change, options)
+      );
+
+    it("records a collection made, then changed, by field name", async () => {
+      await save({
+        slug: "posts",
+        previous: null,
+        entity: posts([text("title")]),
+        change: "create",
+      });
+      await save({
+        slug: "posts",
+        previous: posts([text("title")]),
+        entity: posts([text("title", { label: "Headline" }), text("rank")]),
+        change: "update",
+      });
+      const recorded = await rows();
+      expect(recorded).toEqual(
+        expect.arrayContaining([
+          {
+            action: "create",
+            userId: "admin-1",
+            entryId: "posts",
+            subjectKind: "settings",
+            metadata: { kind: "collection", fieldsAdded: ["title"] },
+          },
+          {
+            action: "update",
+            userId: "admin-1",
+            entryId: "posts",
+            subjectKind: "settings",
+            metadata: {
+              kind: "collection",
+              fieldsAdded: ["rank"],
+              fieldsChanged: ["title"],
+              changedFields: ["fields"],
+            },
+          },
+        ])
+      );
+      expect(recorded).toHaveLength(2);
+      expect(
+        activityRowKindReading({
+          subjectKind: "settings",
+          collection: "schema",
+        }).label
+      ).toBe("Schema");
+    });
+
+    it("leaves no row for a save rolled back in the transaction that records its files", async () => {
+      await expect(
+        save(
+          {
+            slug: "posts",
+            previous: null,
+            entity: posts([text("title")]),
+            change: "create",
+          },
+          {
+            inLastTransaction: () =>
+              Promise.reject(new Error("registry write refused")),
+          }
+        )
+      ).rejects.toThrow();
+      expect(await rows()).toEqual([]);
+
+      // Positive control: the same save, its registry write taken, writes one.
+      await save(
+        {
+          slug: "posts",
+          previous: null,
+          entity: posts([text("title")]),
+          change: "create",
+        },
+        { inLastTransaction: () => Promise.resolve() }
+      );
+      expect((await rows()).map(row => row.action)).toEqual(["create"]);
+    });
+
+    it("writes no row for a save no request made", async () => {
+      await writeCollectionSave(deps(), {
+        slug: "posts",
+        previous: null,
+        entity: posts([text("title")]),
+        change: "create",
+      });
+      expect(await rows()).toEqual([]);
+    });
+  }
+);

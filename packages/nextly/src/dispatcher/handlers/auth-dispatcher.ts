@@ -611,6 +611,24 @@ const RBAC_METHODS: Record<string, MethodHandler<RbacContainer>> = {
   },
 };
 
+
+/**
+ * The methods {@link AUTH_METHODS} dispatches, by name: read from the map
+ * itself, so a method added to it is in this list. What a check over every
+ * dispatched operation enumerates.
+ */
+export const AUTH_METHOD_NAMES: readonly string[] = Object.freeze(
+  Object.keys(AUTH_METHODS)
+);
+
+/**
+ * The methods {@link RBAC_METHODS} dispatches, by name: read from the map
+ * itself, so a method added to it is in this list. What a check over every
+ * dispatched operation enumerates.
+ */
+export const RBAC_METHOD_NAMES: readonly string[] = Object.freeze(
+  Object.keys(RBAC_METHODS)
+);
 // ============================================================
 // Dispatch entrypoints
 // ============================================================
@@ -669,6 +687,15 @@ const IDENTITY_METHODS: Record<string, MethodHandler<IdentityService>> = {
  * identity service, as the auth ones take its auth service: it is the one
  * service they reach.
  */
+/**
+ * The methods {@link IDENTITY_METHODS} dispatches, by name: read from the map
+ * itself, so a method added to it is in this list. What a check over every
+ * dispatched operation enumerates.
+ */
+export const IDENTITY_METHOD_NAMES: readonly string[] = Object.freeze(
+  Object.keys(IDENTITY_METHODS)
+);
+
 export function dispatchIdentities(
   services: ServiceContainer,
   method: string,

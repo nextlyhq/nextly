@@ -587,8 +587,8 @@ async function writeCollectionSaveHeld(
     // transaction that records the files where they run in one, so the row
     // commits with the save or not at all (`schema-activity`).
     const inLastTransaction = async () => {
-      await options.inLastTransaction?.();
       await recordSchemaSave(deps.adapter, save);
+      await options.inLastTransaction?.();
     };
     const written = await writeSave(deps, save, {
       ...options,

@@ -637,12 +637,6 @@ export class RoleMutationService extends BaseService {
             childRows as Array<{ childRoleId: unknown }>
           ).map(r => String(r.childRoleId));
 
-          // In the role's transaction, with what it was made holding.
-          await recordRoleCreated(executor, this.tables, options.by, {
-            id,
-            permissionIds: assignedPermIds,
-            inherits: assignedChildRoleIds,
-          });
 
           return { assignedPermIds, assignedChildRoleIds };
         };
@@ -654,15 +648,22 @@ export class RoleMutationService extends BaseService {
         // edited since is stored as it is now. The content expiry this change owes is
         // queued before it is written.
         return changingRoleGrants(async () => {
-          const result = await this.adapter.transaction(async tx =>
-            runMutations(tx.getDrizzle(), [
+          const result = await this.adapter.transaction(async tx => {
+            const made = await runMutations(tx.getDrizzle(), [
               ...(await storedAsPlainLocked(
                 tx,
                 uniqueIds,
                 this.adapter.getCapabilities().maxParamsPerQuery
               )),
-            ])
-          );
+            ]);
+            // In the role's transaction, with what it was made holding.
+            await recordRoleCreated(tx, this.tables, options.by, {
+              id,
+              permissionIds: made.assignedPermIds,
+              inherits: made.assignedChildRoleIds,
+            });
+            return made;
+          });
 
           // Awaited, and the ordering is the invariant rather than a preference:
           // a runtime that freezes after responding can abandon an unawaited

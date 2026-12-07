@@ -394,6 +394,15 @@ const USER_METHODS: Record<string, MethodHandler<UsersService>> = {
 };
 
 /**
+ * The methods {@link USER_METHODS} dispatches, by name: read from the map
+ * itself, so a method added to it is in this list. What a check over every
+ * dispatched operation enumerates.
+ */
+export const USER_METHOD_NAMES: readonly string[] = Object.freeze(
+  Object.keys(USER_METHODS)
+);
+
+/**
  * Dispatch a user-service method call. The caller passes the
  * `ServiceContainer` so we can look up `container.users` without
  * re-importing the container type into every handler.
