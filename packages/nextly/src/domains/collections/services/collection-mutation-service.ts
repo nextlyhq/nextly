@@ -26246,6 +26246,15 @@ export class CollectionMutationService extends BaseService {
             },
           });
         }
+        // An instance the update removed goes in every language with its rows,
+        // so its text's records and suggestions go with it, as on the other
+        // update path. Only the fields this update gave are read.
+        await this.forgetRemovedComponentRows(tx, {
+          entryId,
+          collectionName: params.collectionName,
+          saved: { ...callerComponents, ...restoredComponents },
+          fields,
+        });
         // Which media items the entry uses now, from what this update stored.
         // A held edit stored nothing, so it changes nothing here either.
         await this.recordEntryMediaUsage(tx, {

@@ -796,6 +796,152 @@ describe("translation units of a top-level component", () => {
     }
   );
 
+  // Broken by the body behind every `*InTransaction` method and the batch
+  // updates, `updateEntryWrite`, saving the instances an update keeps and
+  // never forgetting those it removes, as it did: their records and
+  // suggestions stayed, for texts no document holds.
+  it.each(getConfiguredTestDialects())(
+    "collection (%s): forgets the records of an instance a transaction update removes",
+    async dialect => {
+      await boot(dialect);
+      const service = container.get<CollectionService>("collectionService");
+      const context = { overrideAccess: true };
+      await service.warmLocalizedReadiness("pages");
+      /**
+       * An entry of two instances, created through a transaction, both saved in
+       * Spanish, with a suggestion left open on the second's other text.
+       */
+      const withTwo = async (title: string) => {
+        const entry = await service.withTransaction(tx =>
+          service.createEntryInTransaction(
+            tx,
+            "pages",
+            { title, features: [{ label: "Fast" }, { label: "Slow" }] },
+            context
+          )
+        );
+        const document: TranslatedDocument = {
+          kind: "collection",
+          slug: "pages",
+          id: entry.id,
+        };
+        const [first, second] = await featureIds(document);
+        const saved = await handler().updateEntry(
+          {
+            collectionName: "pages",
+            entryId: entry.id,
+            overrideAccess: true,
+            locale: "es",
+            user: { id: "ann" },
+          },
+          {
+            features: [
+              { id: first, label: "rápido" },
+              { id: second, label: "lento" },
+            ],
+            _overwrite: true,
+          }
+        );
+        expect(saved).toMatchObject({ success: true });
+        await submitSuggestion(
+          document,
+          TRUSTED,
+          suggested(
+            [{ field: "features" }, { row: second }, { field: "guarded" }],
+            "lento",
+            "Slow"
+          )
+        );
+        return { document, id: entry.id, first, second };
+      };
+      /**
+       * What remains under the removed instance's row: records in every
+       * language, and suggestions (which name the instance in their address).
+       */
+      const leftUnder = async (entry: {
+        document: TranslatedDocument;
+        second: string;
+      }) => {
+        const prefix = `features#${entry.second}`;
+        const ofEntry = (row: { scopeSlug: string; entryId: string }) =>
+          row.scopeSlug === "pages" && row.entryId === entry.document.id;
+        const records = await t!.adapter.select<{
+          scopeSlug: string;
+          entryId: string;
+          fieldPath: string;
+        }>(PROVENANCE);
+        const suggestions = await t!.adapter.select<{
+          scopeSlug: string;
+          entryId: string;
+          unitAddress: unknown;
+        }>(TRANSLATION_SUGGESTIONS_TABLE);
+        return {
+          records: records.filter(
+            row => ofEntry(row) && row.fieldPath.startsWith(prefix)
+          ).length,
+          suggestions: suggestions.filter(
+            row =>
+              ofEntry(row) &&
+              JSON.stringify(row.unitAddress).includes(entry.second)
+          ).length,
+        };
+      };
+
+      // A caller's transaction.
+      const inTransaction = await withTwo("A page");
+      // CONTROL: the second instance has records and an open suggestion.
+      const before = await leftUnder(inTransaction);
+      expect(before.records).toBeGreaterThan(0);
+      expect(before.suggestions).toBe(1);
+      await service.withTransaction(tx =>
+        service.updateEntryInTransaction(
+          tx,
+          "pages",
+          inTransaction.id,
+          {
+            features: [{ id: inTransaction.first, label: "Fast" }],
+            _overwrite: true,
+          },
+          context
+        )
+      );
+      expect(await leftUnder(inTransaction)).toEqual({
+        records: 0,
+        suggestions: 0,
+      });
+      // The instance kept keeps its own.
+      expect(
+        await liveFingerprintOf(
+          inTransaction.document,
+          "es",
+          `features#${inTransaction.first}.label`
+        )
+      ).toBe(valueFingerprint("rápido"));
+
+      // A batch.
+      const inBatch = await withTwo("Another page");
+      expect((await leftUnder(inBatch)).suggestions).toBe(1);
+      const updated = await service.updateMany(
+        "pages",
+        [
+          {
+            id: inBatch.id,
+            data: {
+              features: [{ id: inBatch.first, label: "Fast" }],
+              _overwrite: true,
+            },
+          },
+        ],
+        context
+      );
+      expect(updated.errors).toEqual([]);
+      expect(await leftUnder(inBatch)).toEqual({
+        records: 0,
+        suggestions: 0,
+      });
+    }
+  );
+
   it.each(SITES)(
     "$kind: records a component text saved with a claim of its own",
     async ({ dialect, kind }) => {
