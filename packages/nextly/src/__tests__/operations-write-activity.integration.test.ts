@@ -1,27 +1,30 @@
 /**
  * Every operation that changes the site's state writes a row saying so.
  *
- * Two populations, each read from the structure that defines it, never from
- * a list kept here:
+ * The population is read from the structures that route a request, never
+ * from a list kept here:
  *
  * - the one operation list (`CORE_OPERATIONS`): every operation whose level,
- *   or a level it raises to, is `draft` or above;
- * - the operations the REST dispatcher serves for people, roles and their
- *   access, and a plugin's settings, read from the method maps it dispatches
- *   on (`*_METHOD_NAMES`).
+ *   or a level it raises to, is `draft` or above, by its id;
+ * - every service the REST dispatcher serves (`DISPATCHED_SERVICES`) and every
+ *   one the route handler serves itself (`DIRECT_DISPATCH_SERVICES`): by
+ *   method where the service dispatches from a map that names its methods
+ *   (`*_METHOD_NAMES`), and as the service where it branches in code;
+ * - the few writers a request reaches outside both, named in
+ *   {@link ROUTE_WRITERS}: the one hand-kept part, said so.
  *
- * Every member must be in {@link LEDGER}, and every ledger entry must be a
- * member: a new operation fails here until it says what it records, and an
- * entry for one that is gone fails too. An entry that records or reads is run
- * against a fixture site by the probe (`helpers/operation-records-probe`),
- * which compares every table before and after: one that changed a table must
- * have written a row of what it declares, and one declared to read must have
- * changed nothing. An entry exempt or pending says why, in words.
+ * Every member must be in {@link LEDGER}, and every ledger entry a member, so
+ * a new operation, method or service fails here until it says what it
+ * records. An entry that records or reads is run against a fixture site by
+ * the probe (`helpers/operation-records-probe`), which compares every table
+ * before and after: one that changed a table must have written a row of what
+ * it declares, and one declared to read must have changed nothing. An entry
+ * not run is exempt, with a category from {@link EXEMPT_CATEGORIES} and its
+ * reason, or pending, with what it follows.
  *
- * The probe's own controls run first, on operations planted for it: one that
- * changes a table and writes nothing must be reported by name, one that
- * records must not, and one that changes nothing must be reported as inert
- * rather than pass.
+ * The check's own controls run on members and operations planted for it: a
+ * service the ledger does not name, an operation list holding one operation
+ * that records and one that does not, and the probe's own verdicts.
  */
 
 // Sessions sign with `env.NEXTLY_SECRET`; set before any module reads env.
@@ -30,6 +33,8 @@ process.env.NEXTLY_SECRET =
   "test-secret-must-be-at-least-32-characters-long!!";
 
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -37,6 +42,7 @@ import { z } from "zod";
 import { runWithRequestCaller } from "../auth/caller-scope";
 import { appPasswordDigester } from "../di/password-digester";
 import { ServiceDispatcher } from "../dispatcher";
+import { DISPATCHED_SERVICES } from "../dispatcher/dispatcher";
 import {
   AUTH_METHOD_NAMES,
   IDENTITY_METHOD_NAMES,
@@ -46,6 +52,7 @@ import { dispatchPluginSettings } from "../dispatcher/handlers/plugin-settings-d
 import { USER_METHOD_NAMES } from "../dispatcher/handlers/user-dispatcher";
 import { USER_FIELDS_METHOD_NAMES } from "../dispatcher/handlers/user-field-dispatcher";
 import { recordSettingsActivity } from "../domains/audit/record-settings-activity";
+import type { WebhookEndpointService } from "../domains/webhooks/services/webhook-endpoint-service";
 import { CORE_OPERATIONS } from "../operations/core";
 import type { OperationDefinition, RiskLevel } from "../operations/definition";
 import { levelRank } from "../operations/levels";
@@ -56,7 +63,9 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../plugins/test-nextly";
-import type { ServiceContainer } from "../services";
+import { DIRECT_DISPATCH_SERVICES } from "../routeHandler";
+import { ServiceContainer } from "../services";
+import type { GeneralSettingsService } from "../services/general-settings/general-settings-service";
 import type { ServiceType } from "../dispatcher/types";
 
 import {
@@ -91,11 +100,49 @@ interface Site {
   update: string;
 }
 
+/**
+ * Why an operation is not run by this check:
+ * - `read-only`: it changes nothing;
+ * - `no-door`: no request, Direct API call or operation reaches it;
+ * - `personal`: it changes only the caller's own view (pins, a layout, a
+ *   notice read), which no one else sees;
+ * - `transient`: a claim that lapses on its own (an advisory lock);
+ * - `own-suite`: it records, and `suite` holds it to that.
+ */
+const EXEMPT_CATEGORIES = [
+  "read-only",
+  "no-door",
+  "personal",
+  "transient",
+  "own-suite",
+] as const;
+
+type ExemptCategory = (typeof EXEMPT_CATEGORIES)[number];
+
 /** What one operation does, as this check holds it to. */
 type Entry =
   | (Declared & { readonly run: (site: Site) => Promise<void> })
-  | { readonly exempt: string }
-  | { readonly pending: string };
+  | {
+      readonly exempt: {
+        readonly category: ExemptCategory;
+        readonly reason: string;
+        /** For `own-suite`: the suite, from the package root. */
+        readonly suite?: string;
+      };
+    }
+  | { readonly pending: { readonly follows: string; readonly reason: string } };
+
+const exempt = (
+  category: ExemptCategory,
+  reason: string,
+  suite?: string
+): Entry => ({
+  exempt: suite ? { category, reason, suite } : { category, reason },
+});
+
+const pending = (follows: string, reason: string): Entry => ({
+  pending: { follows, reason },
+});
 
 /** Dispatch one method as the admin's request, as REST dispatches it. */
 async function dispatch(
@@ -144,6 +191,10 @@ const records = (
   records: rows,
   run: site => dispatch(site, service, method, params(site), body?.(site)),
 });
+
+/** What every pending entry follows. */
+const FOLLOW_UP =
+  "the follow-up change that brings the job Retry and Cancel rows";
 
 /** No transport reaches the auth method map: no REST route, Direct API call or operation names its service. */
 const NO_DOOR =
@@ -307,19 +358,22 @@ const LEDGER: Record<string, Entry> = {
   "rbac.deleteRole": records(["role-deleted"], "rbac", "deleteRole", s => ({
     roleId: s.otherRole,
   })),
-  "rbac.ensurePermission": {
-    pending:
-      "A permission's own definition made, edited or deleted through the API is not recorded yet; permissions are declared in code and seeded, and these doors follow in their own change with a kind of their own.",
-  },
-  "rbac.updatePermission": {
-    pending: "As `rbac.ensurePermission`: a permission's definition edited.",
-  },
-  "rbac.deletePermission": {
-    pending: "As `rbac.ensurePermission`: a permission's definition deleted.",
-  },
-  "rbac.deletePermissionById": {
-    pending: "As `rbac.ensurePermission`: a permission's definition deleted.",
-  },
+  "rbac.ensurePermission": pending(
+    FOLLOW_UP,
+    "A permission's own definition made through the API is not recorded yet; permissions are declared in code and seeded, and these doors get a kind of their own."
+  ),
+  "rbac.updatePermission": pending(
+    FOLLOW_UP,
+    "As `rbac.ensurePermission`: a permission's definition edited."
+  ),
+  "rbac.deletePermission": pending(
+    FOLLOW_UP,
+    "As `rbac.ensurePermission`: a permission's definition deleted."
+  ),
+  "rbac.deletePermissionById": pending(
+    FOLLOW_UP,
+    "As `rbac.ensurePermission`: a permission's definition deleted."
+  ),
 
   // A person's external identities.
   "identities.listUserIdentities": reads(
@@ -327,31 +381,34 @@ const LEDGER: Record<string, Entry> = {
     "listUserIdentities",
     s => ({ userId: s.person })
   ),
-  "identities.unlinkUserIdentity": {
-    pending:
-      "An external identity unlinked from an account is not recorded yet; it follows with the identity rows, in a change of its own.",
-  },
+  "identities.unlinkUserIdentity": pending(
+    FOLLOW_UP,
+    "An external identity unlinked from an account is not recorded yet."
+  ),
 
   // The auth method map, which no door reaches.
-  "auth.registerUser": { exempt: NO_DOOR },
-  "auth.verifyCredentials": { exempt: NO_DOOR },
-  "auth.changePassword": { exempt: NO_DOOR },
-  "auth.generatePasswordResetToken": { exempt: NO_DOOR },
-  "auth.resetPasswordWithToken": { exempt: NO_DOOR },
-  "auth.generateEmailVerificationToken": { exempt: NO_DOOR },
-  "auth.verifyEmail": { exempt: NO_DOOR },
-  "auth.cleanupExpiredTokens": { exempt: NO_DOOR },
+  "auth.registerUser": exempt("no-door", NO_DOOR),
+  "auth.verifyCredentials": exempt("no-door", NO_DOOR),
+  "auth.changePassword": exempt("no-door", NO_DOOR),
+  "auth.generatePasswordResetToken": exempt("no-door", NO_DOOR),
+  "auth.resetPasswordWithToken": exempt("no-door", NO_DOOR),
+  "auth.generateEmailVerificationToken": exempt("no-door", NO_DOOR),
+  "auth.verifyEmail": exempt("no-door", NO_DOOR),
+  "auth.cleanupExpiredTokens": exempt("no-door", NO_DOOR),
 
   // The user fields, a settings area of their own.
-  "userFields.listUserFields": { exempt: "A read." },
-  "userFields.getField": { exempt: "A read." },
-  "userFields.createField": {
-    pending:
-      "User fields are a settings area whose rows follow in a change of their own, with the languages settings: the actor is not yet passed through their doors.",
-  },
-  "userFields.updateField": { pending: "As `userFields.createField`." },
-  "userFields.deleteField": { pending: "As `userFields.createField`." },
-  "userFields.reorderFields": { pending: "As `userFields.createField`." },
+  "userFields.listUserFields": exempt("read-only", "Lists the user fields."),
+  "userFields.getField": exempt("read-only", "Reads one user field."),
+  "userFields.createField": pending(
+    FOLLOW_UP,
+    "User fields are a settings area whose doors do not pass the actor yet."
+  ),
+  "userFields.updateField": pending(FOLLOW_UP, "As `userFields.createField`."),
+  "userFields.deleteField": pending(FOLLOW_UP, "As `userFields.createField`."),
+  "userFields.reorderFields": pending(
+    FOLLOW_UP,
+    "As `userFields.createField`."
+  ),
 
   // A plugin's settings, saved by a person through the plugin settings route.
   "pluginSettings.updatePluginSettings": {
@@ -382,6 +439,152 @@ const LEDGER: Record<string, Entry> = {
       );
     },
   },
+
+  // The services the route handler serves itself, and the dispatcher's that
+  // branch in code rather than from a named map: one entry each.
+  "webhooks.*": {
+    records: ["webhooks"],
+    run: async site => {
+      const endpoints = site.t.getService(
+        "webhookEndpointService"
+      ) as unknown as WebhookEndpointService;
+      await endpoints.createEndpoint(
+        {
+          name: "Orders",
+          url: "https://93.184.216.34/hooks",
+          eventTypes: ["entry.updated"],
+        } as never,
+        site.admin,
+        { type: "user", id: site.admin }
+      );
+    },
+  },
+  "generalSettings.*": {
+    records: ["settings"],
+    run: async site => {
+      await (
+        site.t.getService(
+          "generalSettingsService"
+        ) as unknown as GeneralSettingsService
+      ).updateSettings(
+        { applicationName: "Acme" },
+        { type: "user", id: site.admin }
+      );
+    },
+  },
+  "adminMeta.sidebarGroups": {
+    records: ["settings"],
+    run: async site => {
+      await (
+        site.t.getService(
+          "generalSettingsService"
+        ) as unknown as GeneralSettingsService
+      ).updateCustomSidebarGroups([{ slug: "shop", name: "Shop" }], {
+        type: "user",
+        id: site.admin,
+      });
+    },
+  },
+  "collections.*": exempt(
+    "own-suite",
+    "An entry's writes are recorded by the content trail, and a collection's Schema Builder save by the save writer, each held by its suite.",
+    "src/domains/audit/__tests__/mutation-activity.integration.test.ts"
+  ),
+  "singles.*": exempt(
+    "own-suite",
+    "As `collections.*`, for a Single.",
+    "src/domains/audit/__tests__/single-save-activity.integration.test.ts"
+  ),
+  "field-groups.*": exempt(
+    "own-suite",
+    "A component's Schema Builder save goes through the save writer, which records every save of the three kinds.",
+    "src/domains/schema/builder-save/__tests__/schema-save-activity.integration.test.ts"
+  ),
+  "schema.*": exempt(
+    "own-suite",
+    "As `field-groups.*`: every Schema Builder save, through the save writer.",
+    "src/domains/schema/builder-save/__tests__/schema-save-activity.integration.test.ts"
+  ),
+  "emailProviders.*": exempt(
+    "own-suite",
+    "A provider made, changed or deleted is recorded after it commits.",
+    "src/domains/email/__tests__/provider-activity.test.ts"
+  ),
+  "emailTemplates.*": exempt(
+    "own-suite",
+    "A template changed or reset is recorded after it commits.",
+    "src/domains/email/__tests__/template-activity.test.ts"
+  ),
+  "apiKeys.*": exempt(
+    "own-suite",
+    "A key made, changed or revoked writes its security row in its transaction.",
+    "src/domains/auth/__tests__/api-key-audit-rows.integration.test.ts"
+  ),
+  "previewLinks.*": exempt(
+    "own-suite",
+    "A preview link made or revoked writes its security row.",
+    "src/api/__tests__/preview-links-recorded.integration.test.ts"
+  ),
+  "workflows.*": exempt(
+    "own-suite",
+    "A workflow's settings saved are recorded under `settings`.",
+    "src/domains/workflows/__tests__/workflow-settings-api.integration.test.ts"
+  ),
+  "jobs.*": pending(
+    FOLLOW_UP,
+    "A person's Retry or Cancel of a background job is recorded once the jobs change that adds them lands, in the same transaction as the attempt that succeeds."
+  ),
+  "languages.*": pending(
+    FOLLOW_UP,
+    "The site's languages saved are not recorded yet: their door does not pass the actor."
+  ),
+  "releases.*": pending(
+    FOLLOW_UP,
+    "A release renamed or deleted is recorded; one made, scheduled or given a member is not yet."
+  ),
+  "translations.*": pending(
+    FOLLOW_UP,
+    "A translation's suggestions kept or dismissed are not yet run by this check."
+  ),
+  "files.*": pending(
+    FOLLOW_UP,
+    "A private file's upload is not yet run by this check."
+  ),
+  "notices.*": exempt(
+    "personal",
+    "A notice read or dismissed is the reader's own; no one else sees it."
+  ),
+  "dashboard.*": exempt(
+    "personal",
+    "Pins, the widget layout and the setup card are the person's own view."
+  ),
+  "documentLock.*": exempt(
+    "transient",
+    "An advisory claim on a document that lapses on its own and refuses no write."
+  ),
+  "ai.*": exempt(
+    "read-only",
+    "Answers whether AI is configured and what the caller may do with it."
+  ),
+  "previewUrl.*": exempt("read-only", "Answers a document's preview address."),
+  "contentEvents.*": exempt("read-only", "Reads a subject's content events."),
+  "scheduledWork.*": exempt(
+    "read-only",
+    "Answers whether scheduled work runs."
+  ),
+  "rolesScreen.*": exempt(
+    "read-only",
+    "Answers what the roles screen shows for each collection and Single."
+  ),
+  "email.*": exempt(
+    "read-only",
+    "The Email hub's delivery log reads; a search by address records itself."
+  ),
+  "authRouter.*": exempt(
+    "own-suite",
+    "Sign-ins, sign-ups, password changes and refused cross-site requests are recorded by the auth router's handlers.",
+    "src/domains/audit/__tests__/no-values-in-rows.integration.test.ts"
+  ),
 };
 
 /** A plugin with settings, for the plugin settings route to save. */
@@ -399,18 +602,51 @@ const settingsPlugin = definePlugin({
  */
 const PLUGIN_SETTINGS_METHODS = ["getPluginSettings", "updatePluginSettings"];
 
-/** The dispatched operations, read from the maps they are dispatched from. */
-function dispatchedOperations(): string[] {
-  const of = (service: string, names: readonly string[]) =>
-    names.map(name => `${service}.${name}`);
-  return [
-    ...of("users", USER_METHOD_NAMES),
-    ...of("rbac", RBAC_METHOD_NAMES),
-    ...of("auth", AUTH_METHOD_NAMES),
-    ...of("identities", IDENTITY_METHOD_NAMES),
-    ...of("userFields", USER_FIELDS_METHOD_NAMES),
-    ...of("pluginSettings", PLUGIN_SETTINGS_METHODS),
-  ].sort();
+/**
+ * The writers a request reaches outside both service tables: the custom
+ * sidebar groups' admin route and the auth router. The one hand-kept part of
+ * the population, because neither is routed through a table.
+ */
+const ROUTE_WRITERS = ["adminMeta.sidebarGroups", "authRouter.*"] as const;
+
+/** The services whose methods are dispatched from a map naming them. */
+const METHOD_MAPS: Readonly<Record<string, readonly string[]>> = {
+  users: USER_METHOD_NAMES,
+  rbac: RBAC_METHOD_NAMES,
+  auth: AUTH_METHOD_NAMES,
+  identities: IDENTITY_METHOD_NAMES,
+  userFields: USER_FIELDS_METHOD_NAMES,
+  pluginSettings: PLUGIN_SETTINGS_METHODS,
+};
+
+/** The structures a request is routed through, for the population. */
+interface Routing {
+  dispatched: readonly string[];
+  direct: Iterable<string>;
+  operations: readonly Pick<OperationDefinition, "id" | "level" | "raise">[];
+}
+
+const ROUTING: Routing = {
+  dispatched: DISPATCHED_SERVICES,
+  direct: DIRECT_DISPATCH_SERVICES,
+  operations: CORE_OPERATIONS,
+};
+
+/**
+ * Every operation a request reaches: each service the dispatcher or the route
+ * handler serves, by method where a map names its methods and as the service
+ * where it does not, the route writers outside both, and every operation on
+ * the list that can change state.
+ */
+function population(routing: Routing): string[] {
+  const members = new Set<string>(ROUTE_WRITERS);
+  for (const service of [...routing.dispatched, ...routing.direct]) {
+    const methods = METHOD_MAPS[service];
+    if (methods === undefined) members.add(`${service}.*`);
+    else for (const method of methods) members.add(`${service}.${method}`);
+  }
+  for (const id of writingOperations(routing.operations)) members.add(id);
+  return [...members].sort();
 }
 
 /**
@@ -429,12 +665,58 @@ function writingOperations(
     .sort();
 }
 
-/** What the ledger lacks of `population`, and what it holds beyond it. */
-function membership(population: readonly string[], ledger: readonly string[]) {
+/** What the ledger lacks of `members`, and what it holds beyond them. */
+function membership(
+  members: readonly string[],
+  ledger: Readonly<Record<string, Entry>>
+) {
+  const named = Object.keys(ledger);
   return {
-    missing: population.filter(name => !ledger.includes(name)),
-    extra: ledger.filter(name => !population.includes(name)),
+    missing: members.filter(name => !named.includes(name)),
+    extra: named.filter(name => !members.includes(name)),
   };
+}
+
+/** Each entry whose exemption or pending mark does not say why, by name. */
+function unexplained(ledger: Readonly<Record<string, Entry>>): string[] {
+  return Object.entries(ledger)
+    .filter(([, entry]) => {
+      if ("exempt" in entry) {
+        const { category, reason, suite } = entry.exempt;
+        if (!(EXEMPT_CATEGORIES as readonly string[]).includes(category)) {
+          return true;
+        }
+        if (reason.trim() === "") return true;
+        if (category === "own-suite") {
+          return suite === undefined || !existsSync(join(PACKAGE_ROOT, suite));
+        }
+        return false;
+      }
+      if ("pending" in entry) {
+        return (
+          entry.pending.follows.trim() === "" ||
+          entry.pending.reason.trim() === ""
+        );
+      }
+      return false;
+    })
+    .map(([name]) => name)
+    .sort();
+}
+
+/** The package root, where an `own-suite` exemption's suite is named from. */
+const PACKAGE_ROOT = join(__dirname, "..", "..");
+
+/** The ledger's entries the probe runs: those that record or read. */
+function runnable(
+  ledger: Readonly<Record<string, Entry>>,
+  site: Site
+): ProbedOperation[] {
+  return Object.entries(ledger).flatMap(([name, entry]) =>
+    "run" in entry
+      ? [{ name, declared: entry, run: () => entry.run(site) }]
+      : []
+  );
 }
 
 async function boot(dialect: TestDialect): Promise<Site> {
@@ -470,28 +752,56 @@ async function boot(dialect: TestDialect): Promise<Site> {
   };
 }
 
-describe("the populations the check reads", () => {
-  it("holds every dispatched operation in the ledger, and nothing else", () => {
-    const population = dispatchedOperations();
-    // The population was read: each map gave its methods.
-    expect(population).toContain("rbac.setRolePermissions");
-    expect(population).toContain("users.updateUser");
-    expect(membership(population, Object.keys(LEDGER))).toEqual({
-      missing: [],
-      extra: [],
+describe("the population the check reads", () => {
+  it("holds every operation a request reaches in the ledger, and nothing else", () => {
+    const members = population(ROUTING);
+    // Read from each source: a method map, a dispatched service that
+    // branches in code, a service the route handler serves, a route writer.
+    expect(members).toEqual(
+      expect.arrayContaining([
+        "rbac.setRolePermissions",
+        "collections.*",
+        "webhooks.*",
+        "jobs.*",
+        "adminMeta.sidebarGroups",
+      ])
+    );
+    expect(membership(members, LEDGER)).toEqual({ missing: [], extra: [] });
+  });
+
+  it("finds a service added to the dispatcher that the ledger does not name", () => {
+    const planted = population({
+      ...ROUTING,
+      dispatched: [...ROUTING.dispatched, "backups"],
     });
+    expect(membership(planted, LEDGER).missing).toEqual(["backups.*"]);
   });
 
   it("finds a method added to a map that the ledger does not name", () => {
-    const planted = [...dispatchedOperations(), "rbac.renameEveryRole"].sort();
-    expect(membership(planted, Object.keys(LEDGER)).missing).toEqual([
+    const planted = [...population(ROUTING), "rbac.renameEveryRole"].sort();
+    expect(membership(planted, LEDGER).missing).toEqual([
       "rbac.renameEveryRole",
     ]);
   });
 
-  it("holds every operation on the one list that can change state in the ledger", () => {
-    const writing = writingOperations(CORE_OPERATIONS);
-    expect(membership(writing, Object.keys(LEDGER)).missing).toEqual([]);
+  it("says why for every entry it does not run, in a category it knows", () => {
+    expect(unexplained(LEDGER)).toEqual([]);
+    // The control: an unknown category, an empty reason, a missing suite.
+    expect(
+      unexplained({
+        "planted.unknown": {
+          exempt: { category: "because" as never, reason: "x" },
+        },
+        "planted.empty": exempt("read-only", " "),
+        "planted.suite": exempt("own-suite", "x", "src/no-such-suite.test.ts"),
+        "planted.pending": pending("", "x"),
+      })
+    ).toEqual([
+      "planted.empty",
+      "planted.pending",
+      "planted.suite",
+      "planted.unknown",
+    ]);
   });
 
   it("selects the list's operations by level, a raised one included", () => {
@@ -568,23 +878,73 @@ describe.each(getConfiguredTestDialects())(
       ]);
     });
 
+    it("runs a planted operation list through the same path, reporting the operation that records nothing", async () => {
+      const site = await boot(dialect);
+      // An operation list of two that change state, as the one list will
+      // hold them, each with its ledger entry.
+      const routing: Routing = {
+        dispatched: [],
+        direct: [],
+        operations: [
+          { id: "planted.roles.describe", level: "change" },
+          { id: "planted.roles.rename", level: "change" },
+        ],
+      };
+      const ledger: Record<string, Entry> = {
+        "adminMeta.sidebarGroups": LEDGER["adminMeta.sidebarGroups"]!,
+        "authRouter.*": LEDGER["authRouter.*"]!,
+        "planted.roles.describe": {
+          records: ["role-updated"],
+          run: async s => {
+            await new ServiceContainer(s.t.adapter).roles.updateRole(
+              s.role,
+              { description: "Described" },
+              { userId: s.admin, actor: { type: "user", id: s.admin } }
+            );
+          },
+        },
+        "planted.roles.rename": {
+          records: ["role-updated"],
+          run: async s => {
+            await s.t.adapter.update(
+              "roles",
+              { name: "Renamed" },
+              { and: [{ column: "id", op: "=", value: s.role }] }
+            );
+          },
+        },
+      };
+      // The list's members are what the ledger names, and both are run.
+      expect(membership(population(routing), ledger)).toEqual({
+        missing: [],
+        extra: [],
+      });
+      const ran = runnable(ledger, site).filter(op =>
+        op.name.startsWith("planted.")
+      );
+      const { observations, findings } = await probeOperations(site.t, ran);
+      expect(observations.map(o => o.name)).toEqual([
+        "planted.roles.describe",
+        "planted.roles.rename",
+      ]);
+      expect(findings.map(f => [f.name, f.verdict])).toEqual([
+        ["planted.roles.rename", "unrecorded"],
+      ]);
+    });
+
     it("finds a row for every operation that changed state, and no change from any read", async () => {
       const site = await boot(dialect);
-      const ran: ProbedOperation[] = Object.entries(LEDGER).flatMap(
-        ([name, entry]) =>
-          "run" in entry
-            ? [{ name, declared: entry, run: () => entry.run(site) }]
-            : []
-      );
+      const ran = runnable(LEDGER, site);
       const { observations, findings } = await probeOperations(site.t, ran);
       // Every runnable entry was run and read, in full.
       expect(observations.map(o => o.name)).toEqual(ran.map(op => op.name));
       expect(findings).toEqual([]);
-      // Every exemption and every pending entry says why.
-      for (const entry of Object.values(LEDGER)) {
-        if ("exempt" in entry) expect(entry.exempt.length).toBeGreaterThan(0);
-        if ("pending" in entry) expect(entry.pending.length).toBeGreaterThan(0);
-      }
     });
+
+    // Recorded once the jobs change lands, beside the job's own record of
+    // the person's action, in the transaction of the attempt that succeeds.
+    it.todo(
+      "records a person's Retry or Cancel of a background job here, as well as on the job"
+    );
   }
 );

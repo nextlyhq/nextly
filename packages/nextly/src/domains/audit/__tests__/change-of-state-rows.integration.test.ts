@@ -917,6 +917,13 @@ describe.each(getConfiguredTestDialects())(
       expect(rows).toHaveLength(2);
     });
 
+    // Pending until the jobs change that adds Retry and Cancel lands: the row
+    // is written in the transaction of the attempt that succeeds, beside the
+    // job's own record of the person's action, and a refused one writes none.
+    it.todo(
+      "records a person's Retry or Cancel of a background job, as well as on the job"
+    );
+
     it("records the site's settings saved, naming the settings that moved", async () => {
       const i = await boot(dialect);
       await ok(
