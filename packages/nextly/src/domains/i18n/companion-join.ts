@@ -1250,9 +1250,17 @@ function componentRowsSql(args: {
 }
 
 /**
- * The latest `_updated_at` of the document's translation rows in `language` of one placed
- * component, or NULL where it has none: what `readComponentLanguages` reports as `updatedAt`.
- * Asked only of a component whose translation table carries the column (`stamped`).
+ * One row of the union of a language's stamps ({@link latestStampSql}): the column each row set
+ * gives its latest stamp under, and the alias that union is read by.
+ */
+const STAMP = sql.identifier("stamp");
+const STAMPS = sql.identifier("nx_stamps");
+
+/**
+ * The row set of the document's translation rows in `language` of one placed component, as one
+ * row of {@link latestStampSql}: its latest `_updated_at`, or NULL where it has none. What
+ * `readComponentLanguages` reports as `updatedAt`. Asked only of a component whose translation
+ * table carries the column (`stamped`).
  */
 function componentStampSql(args: {
   component: PlacedComponentTranslations;
@@ -1260,20 +1268,20 @@ function componentStampSql(args: {
   parentTableName: string;
   language: SQL;
 }): SQL {
-  return sql`(SELECT MAX(${COMPONENT_TEXT}.${sql.identifier(COMPANION_UPDATED_AT_COLUMN)}) ${componentRowsSql(
+  return sql`SELECT MAX(${COMPONENT_TEXT}.${sql.identifier(COMPANION_UPDATED_AT_COLUMN)}) AS ${STAMP} ${componentRowsSql(
     {
       component: args.component,
       mainIdColumn: args.mainIdColumn,
       parentTableName: args.parentTableName,
       locale: args.language,
     }
-  )})`;
+  )}`;
 }
 
 /**
- * The `_updated_at` of the document's own translation row in `language`, or NULL where it has
- * none or the row has no stamp: what `readEntityStamps` reads. Its content is not asked, as that
- * read does not ask it.
+ * The row set of the document's own translation rows in `language`, as one row of
+ * {@link latestStampSql}: their latest `_updated_at`, or NULL where there is no row or no stamp.
+ * What `readEntityStamps` reads. Its content is not asked, as that read does not ask it.
  */
 function entityStampSql(
   table: CompanionTableRef,
@@ -1281,26 +1289,38 @@ function entityStampSql(
   language: SQL
 ): SQL {
   const own = sql.identifier("nx_stale_own");
-  return sql`(SELECT MAX(${own}.${sql.identifier(COMPANION_UPDATED_AT_COLUMN)}) FROM ${table} ${own}
+  return sql`SELECT MAX(${own}.${sql.identifier(COMPANION_UPDATED_AT_COLUMN)}) AS ${STAMP} FROM ${table} ${own}
     WHERE ${own}.${sql.identifier("_parent")} = ${mainIdColumn}
-    AND ${own}.${sql.identifier("_locale")} = ${language})`;
+    AND ${own}.${sql.identifier("_locale")} = ${language}`;
 }
 
 /**
- * The later of two stamps, either of which may be NULL: {@link laterStamp} in SQL.
+ * The latest of the stamps of `rowSets`, any of which may be NULL: {@link laterStamp} in SQL.
+ * Each row set gives one row (`entityStampSql`, `componentStampSql`), and one aggregate `MAX`
+ * takes the latest over their union.
  *
- * 🔴 Spelled out, never `GREATEST` or a scalar `MAX(a, b)`: their NULL rules differ by dialect
- * (PostgreSQL's `GREATEST` skips a NULL; MySQL's `GREATEST` and SQLite's scalar `MAX` return
- * NULL), and a NULL here is a language with no stamp on one side, which must leave the other's.
+ * 🔴 Never `GREATEST` or a scalar `MAX(a, b)`: their NULL rules differ by dialect (PostgreSQL's
+ * `GREATEST` skips a NULL; MySQL's `GREATEST` and SQLite's scalar `MAX` return NULL), and a NULL
+ * here is a language with no stamp in one row set, which must leave the others'. The aggregate
+ * `MAX` skips a NULL on every dialect, and is NULL only where every row set's is: a language with
+ * no stamp anywhere.
+ *
+ * 🔴 Each row set is written once. Folded two at a time, a `CASE` repeats each of its arguments,
+ * and the statement grew fourfold per stamped component: at six it held more bind parameters
+ * than SQLite takes. Each row set refers to the outer row (`mainIdColumn`), which every dialect
+ * accepts from a derived table inside a scalar subquery.
  */
-function laterStampSql(a: SQL, b: SQL): SQL {
-  return sql`(CASE WHEN ${a} IS NULL THEN ${b} WHEN ${b} IS NULL THEN ${a} WHEN ${a} > ${b} THEN ${a} ELSE ${b} END)`;
+function latestStampSql(rowSets: readonly SQL[]): SQL {
+  return sql`(SELECT MAX(${STAMPS}.${STAMP}) FROM (${sql.join(
+    rowSets,
+    sql` UNION ALL `
+  )}) ${STAMPS})`;
 }
 
 /**
  * {@link componentLanguageStale} in SQL: whether the language is stale once its top-level
  * components' stamps are weighed beside its own row's. Each language's stamp is the latest of its
- * own row's and its stamped components' rows' ({@link laterStampSql}); the source's, strictly
+ * own row's and its stamped components' rows' ({@link latestStampSql}); the source's, strictly
  * after the target's, is stale, and either one missing is unknown, never stale. Where provenance
  * is recorded, the language's records decide (`languageOutOfDateSql`), the source being the one
  * they claim (`stampSourceOf`).
@@ -1329,19 +1349,17 @@ function componentStaleCondition(args: {
     component => component.stamped === true
   );
   const stampIn = (language: SQL): SQL =>
-    stamped.reduce(
-      (latest, component) =>
-        laterStampSql(
-          latest,
-          componentStampSql({
-            component,
-            mainIdColumn,
-            parentTableName,
-            language,
-          })
-        ),
-      entityStampSql(table, mainIdColumn, language)
-    );
+    latestStampSql([
+      entityStampSql(table, mainIdColumn, language),
+      ...stamped.map(component =>
+        componentStampSql({
+          component,
+          mainIdColumn,
+          parentTableName,
+          language,
+        })
+      ),
+    ]);
   const entryId = sql`${mainIdColumn}`;
   const target = sql`${locale}`;
   const source = stampSourceOf({
