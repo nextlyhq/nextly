@@ -645,8 +645,11 @@ describe("translation units of a top-level component", () => {
       expect(await fingerprintOf("es")).toBe(valueFingerprint("g-es"));
       await save("es", { features: [{ id, label: "veloz" }] });
       expect(await fingerprintOf("es")).toBe(valueFingerprint("g-es"));
-      // The same in the default language: the text left out keeps its own.
+      // The same in the default language: the text left out keeps its own. The
+      // record is named first, so a save that leaves no English record cannot
+      // keep one by comparing nothing with nothing.
       const english = await fingerprintOf("en");
+      expect(english).toBe(valueFingerprint("G"));
       await save("en", { features: [{ id, label: "Quick" }] });
       expect(await fingerprintOf("en")).toBe(english);
     }
