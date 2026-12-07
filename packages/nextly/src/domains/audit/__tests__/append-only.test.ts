@@ -302,14 +302,12 @@ describe("the docs' MySQL triggers", () => {
       // Read from the MySQL schema, which is the one the trigger runs on, so
       // a column added to the table and not to the trigger fails here rather
       // than staying editable on MySQL.
-      const table = Object.values(mysqlBundle).find(
+      const table = (Object.values(mysqlBundle) as unknown[]).find(
         (value): value is Table =>
           is(value, Table) && getTableName(value) === name
       );
-      expect(table, name).toBeDefined();
-      const columns = Object.values(getColumns(table as Table)).map(
-        c => c.name
-      );
+      if (table === undefined) throw new Error(`no MySQL table ${name}`);
+      const columns = Object.values(getColumns(table)).map(c => c.name);
       const editable = grantedUpdateColumns().get(name) ?? new Set<string>();
       expect([...triggerHeldColumns(name)].sort()).toEqual(
         columns.filter(column => !editable.has(column)).sort()
