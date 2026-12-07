@@ -171,8 +171,12 @@ admin's browser tab, and every minute while it is open.
 A plugin that hides the admin's `notifications` control, through `hide` or `hideDefaults` in its
 `contributes.admin.header`, hides the Inbox button. The Inbox page still opens at `/admin/inbox`.
 
-Notices are kept for as long as the [activity log](/docs/audit-log) keeps its records (90 days by
-default, set by `audit.retention`), and a person's notices are deleted with their account.
+The Inbox keeps a notice for 90 days after it was last recorded: its first report, its latest
+replacement, or, for an alert, when it was fixed, whichever is latest. A notice marked Done is kept
+for a year from when it was marked Done, and an open alert is kept for as long as it is open. These
+windows are fixed. The [activity log](/docs/audit-log)'s `audit.retention` setting doesn't change
+them, so a site that keeps its activity log forever (`audit.retention: false`) still has its Inbox
+cleaned up on these windows. A person's notices are deleted with their account.
 
 ## Reading notices
 
