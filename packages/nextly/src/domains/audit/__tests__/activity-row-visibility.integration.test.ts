@@ -91,6 +91,23 @@ const grantLookup = vi.hoisted(() => ({
   aloneAnswers: false,
 }));
 
+/** How many times the entity reader was asked for verdicts, while counted. */
+const verdictAsks = vi.hoisted(() => ({ count: 0 }));
+
+vi.mock("../../../auth/entity-read-access", async importOriginal => {
+  const actual =
+    await importOriginal<typeof import("../../../auth/entity-read-access")>();
+  return {
+    ...actual,
+    entityReadVerdicts: (
+      ...args: Parameters<typeof actual.entityReadVerdicts>
+    ) => {
+      verdictAsks.count += 1;
+      return actual.entityReadVerdicts(...args);
+    },
+  };
+});
+
 vi.mock("../../../auth/access/resolve-actor", async importOriginal => {
   const actual =
     await importOriginal<typeof import("../../../auth/access/resolve-actor")>();
@@ -1691,6 +1708,42 @@ describe.each(getConfiguredTestDialects())(
       for (const kind of documentKinds) {
         expect(offered, kind).not.toContain(kind);
       }
+    });
+
+    it("answers an owner the same when a lookup of their grants fails, their roles still saying they are one", async () => {
+      const f = await boot(dialect);
+      const all = parseActivityLogQuery(new URLSearchParams({ limit: "100" }), {
+        aiOff: false,
+        pluginFilters: [],
+      });
+      const readAs = async (userId: string) => {
+        const reader = { auth: session(userId), caller: readerOf(userId) };
+        return {
+          page: await listActivityLog(f.t.adapter, reader, all),
+          choices: await activityLogFilterChoices(f.t.adapter, reader),
+        };
+      };
+      // An owner's choices are decided by the verdicts too: what they may
+      // read of each collection and Single.
+      verdictAsks.count = 0;
+      const answered = await readAs(f.owner);
+      expect(verdictAsks.count).toBeGreaterThan(0);
+      expect(answered.page.incomplete).toBe(false);
+      expect(answered.choices.targets.collections.length).toBeGreaterThan(0);
+
+      // Their grants cannot be read, but their roles say they are an owner,
+      // which is all an owner's answer needs: the same rows, the same
+      // collections, and complete.
+      grantLookup.failsFor = f.owner;
+      const failing = await readAs(f.owner);
+      expect(failing.page.items.map(item => item.id)).toEqual(
+        answered.page.items.map(item => item.id)
+      );
+      expect(failing.page.incomplete).toBe(false);
+      expect(failing.choices.targets.collections).toEqual(
+        answered.choices.targets.collections
+      );
+      expect(failing.choices.incomplete).toBe(false);
     });
 
     it("records an unruled collection as unanswered, not refused, when the reader's grants cannot be read", async () => {

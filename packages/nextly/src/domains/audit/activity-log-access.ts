@@ -740,12 +740,18 @@ async function entityVerdicts(
  * rather than fails does; here the check is recorded as unanswered, so its
  * rows are kept by the narrowing, withheld by the rules, and the answer says
  * it is incomplete. The dashboard's card keeps the entity reader's answer.
+ *
+ * An owner keeps it too: an owner's answer rests on the roles that make them
+ * one, which the entity reader keeps when only their grants cannot be read,
+ * so a failed grant lookup must not withhold from an owner what their roles
+ * already answer.
  */
 function logEntityVerdicts(
   asked: readonly { slug: string; locale: string | null }[],
-  caller: ReadCaller
+  viewer: ResolvedViewer
 ): Promise<EntityVerdicts> {
-  return withLookupsThatFail(() => entityVerdicts(asked, caller));
+  if (viewer.owner) return entityVerdicts(asked, viewer.caller);
+  return withLookupsThatFail(() => entityVerdicts(asked, viewer.caller));
 }
 
 /** One slug's verdict in one language, added to `verdicts`. */
@@ -846,7 +852,7 @@ async function contentVerdicts<T extends ActivityLogRow>(
     readableSlugs,
     failed,
     unanswered,
-  } = await logEntityVerdicts(asked, viewer.caller);
+  } = await logEntityVerdicts(asked, viewer);
   const noted = new Map(unanswered);
   const probeFailed = (slug: string, error: unknown) => {
     if (!noted.has(slug)) noted.set(slug, failureCode(error));
@@ -1443,7 +1449,7 @@ async function registeredVerdicts(
   const slugs = [...viewer.documents.kinds.keys()];
   const verdicts = await logEntityVerdicts(
     slugs.flatMap(slug => languages.map(locale => ({ slug, locale }))),
-    viewer.caller
+    viewer
   );
   return { slugs, verdicts };
 }
