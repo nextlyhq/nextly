@@ -10,6 +10,14 @@
  *   leading with Approve, Publish held, and the status line under the title;
  * - `?state=ready`: the same, with "Choose what to publish…" open on "Ready to publish?";
  * - `?state=reason`: the same dialog asking the reason to publish without review;
+ * - `?state=held`: the note as a publisher who may not approve it sees it, Publish held and
+ *   pressed, "Ready to publish?" open in its held state. The review state is answered with
+ *   every step refused to this account, which is what such a publisher's read says; the page
+ *   and the server are otherwise as they are;
+ * - `?state=approved`: the note approved, Publish leading free and the status line's stage drawn
+ *   as the approved shape;
+ * - `?state=rereading`: a reviewer's edit saved, with the review state's read that follows held
+ *   at the network, so Approve shows busy until it lands;
  * - `?state=changes-asked`: the note sent back with a request for changes whose comment holds a
  *   long unbroken token, so the note under the title must wrap it at every width;
  * - `/admin/collections/history-notes?state=no-workflow`: an editor no workflow holds.
@@ -84,6 +92,29 @@ async function choosing(page) {
   await page.getByRole("region", { name: "Ready to publish?" }).waitFor();
 }
 
+/**
+ * Answers the review state as a publisher who may not take its steps reads it: each step
+ * refused to this account. Everything else of the answer is the server's own.
+ */
+async function asPublisher(page) {
+  await page.route("**/admin/api/workflows/review-state**", async route => {
+    const response = await route.fetch();
+    const json = await response.json();
+    const body = json.item ?? json;
+    for (const part of body.parts ?? []) {
+      for (const step of part.steps ?? []) step.mayTake = false;
+    }
+    await route.fulfill({ response, json });
+  });
+}
+
+/** Holds every later read of the review state at the network, for the capture to see the wait. */
+async function holdReviewReads(page) {
+  await page.route("**/admin/api/workflows/review-state**", () => {
+    // Never answered: the page is closed after its capture.
+  });
+}
+
 export default async (page, { route }) => {
   const state = new URL(route, "http://capture").searchParams.get("state");
   if (state === null) return;
@@ -119,6 +150,24 @@ export default async (page, { route }) => {
     );
     return;
   }
+  if (state === "approved") {
+    await stepped(page, id, "approve");
+    await opened(
+      page,
+      "reviewed-notes",
+      id,
+      page.locator('[data-stage-glyph="approved"]').first()
+    );
+    return;
+  }
+  if (state === "held") {
+    await asPublisher(page);
+    const publish = page.locator('[data-action="publish"][data-held]');
+    await opened(page, "reviewed-notes", id, publish);
+    await publish.click();
+    await page.getByRole("dialog", { name: "Ready to publish?" }).waitFor();
+    return;
+  }
   await opened(
     page,
     "reviewed-notes",
@@ -126,6 +175,20 @@ export default async (page, { route }) => {
     page.getByRole("button", { name: "Approve" }).first()
   );
   if (state === "header") return;
+  if (state === "rereading") {
+    await page
+      .getByRole("textbox", { name: "Summary" })
+      .fill("What changes for readers when the spring range goes live, in May.");
+    await holdReviewReads(page);
+    await page.getByRole("button", { name: "More ways to publish" }).click();
+    await page
+      .getByRole("menuitem", { name: /^(Save draft|Save changes|Save)$/ })
+      .click();
+    await page
+      .locator('[data-action="review-step:approve"][aria-busy="true"]')
+      .waitFor();
+    return;
+  }
   await choosing(page);
   if (state === "ready") return;
   await page.getByRole("button", { name: "Publish without review…" }).click();
