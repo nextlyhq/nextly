@@ -453,6 +453,16 @@ describeEachDialect("db:sync and what the database refuses", dialect => {
       expect(said.join("\n")).toContain("refused by the database");
       expect(dataSteps.taken).toBe(1);
       expect(await statusOf(SEO.slug)).toBe("failed");
+      // The watched pass goes on watching, and its run ends failed with the
+      // entities it could not sync, as a run that stops on them does.
+      const rows = await syncRows();
+      expect(rows).toHaveLength(2);
+      expect(rows).toEqual(
+        expect.arrayContaining([
+          { outcome: "finished" },
+          { outcome: "failed", failedReason: "ENTITIES_NOT_SYNCED" },
+        ])
+      );
     }, 120_000);
 
     // A re-sync never takes the data steps, refused or not, so it names no password left either.

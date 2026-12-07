@@ -394,7 +394,10 @@ function onItsOwn<T>(
 ): Promise<T> {
   const adapter = target.adapter;
   if (adapter.getCapabilities().dialect !== "sqlite") return work();
-  if (adapter.inTransaction()) return serializeOnSqlite(adapter, work);
+  // The very check `withSession` refuses on, so the two cannot disagree.
+  if (adapter.transactionOpenInFlow()) {
+    return serializeOnSqlite(adapter, work);
+  }
   return adapter.withSession(() => work());
 }
 
@@ -948,17 +951,18 @@ export function isSystemActor(actor?: RequestActor | null): boolean {
 const recordedSystemWrites = new Set<string>();
 
 /**
- * The row for a system write made outside any run, the first time this start
- * that `callSite` makes one; `undefined` every time after. One System row per
- * place per start: a write is never dropped unrecorded, and a loop of them is
- * not a row each. Its counts are the first write's.
+ * The places whose row an open transaction attempt has written, not yet
+ * committed: keyed by the attempt (`transactionInFlow`), which dies with it,
+ * so an attempt that rolls back, or is discarded for a retry, takes its
+ * places with it and holds none.
  */
-function systemWriteRowOnce(
+const tentativeSystemWrites = new WeakMap<object, Set<string>>();
+
+/** The row a system write outside any run is recorded with. */
+function systemWriteRow(
   callSite: string,
   write: { verb: RunWriteVerb; collection: string }
-): LogActivityInput | undefined {
-  if (recordedSystemWrites.has(callSite)) return undefined;
-  recordedSystemWrites.add(callSite);
+): LogActivityInput {
   const counts = new Map([[write.verb, new Map([[write.collection, 1]])]]);
   return runRow(
     {
@@ -975,42 +979,61 @@ function systemWriteRowOnce(
 
 /**
  * Record a system write made outside any run, through `insert`: the one System
- * row `callSite` gets this start, the first time it writes; nothing after.
+ * row `callSite` gets this start, the first time it writes; nothing after. Its
+ * counts are the first write's. A write is never dropped unrecorded, and a loop
+ * of them is not a row each.
  *
- * The place is handed back when the row does not last: when `insert` throws,
- * and, for a row written in the caller's transaction, when that transaction
- * rolls back afterwards (a plugin's transaction that writes and then throws),
- * so the next write from the place is recorded rather than dropped for the
- * rest of the start.
+ * Where the flow is inside a transaction, the place is taken only once that
+ * transaction commits. Until then it is held by the attempt alone, so a second
+ * write from the place in the same attempt writes no second row, while an
+ * attempt that rolls back, or is discarded for a retry, leaves the place free
+ * for the next write. Outside a transaction the row stands once written, and
+ * the place is taken then; an `insert` that throws takes nothing.
  */
 export async function recordSystemWriteOnce(
   callSite: string,
   write: { verb: RunWriteVerb; collection: string },
-  insert: (row: LogActivityInput) => Promise<void>,
-  options: {
-    /**
-     * Whether `insert` writes inside the caller's transaction (a content
-     * write's row), which can roll back after it: only then is the place
-     * handed back on that rollback. A row written on its own (a settings
-     * change's) stands once written.
-     */
-    inCallersTransaction: boolean;
-  }
+  insert: (row: LogActivityInput) => Promise<void>
 ): Promise<void> {
-  const row = systemWriteRowOnce(callSite, write);
-  if (row === undefined) return;
-  const release = () => {
-    recordedSystemWrites.delete(callSite);
+  if (recordedSystemWrites.has(callSite)) return;
+  const attempt = transactionAttemptInFlow();
+  if (attempt === undefined) {
+    recordedSystemWrites.add(callSite);
+    try {
+      await insert(systemWriteRow(callSite, write));
+    } catch (error) {
+      recordedSystemWrites.delete(callSite);
+      throw error;
+    }
+    return;
+  }
+  const held = tentativeSystemWrites.get(attempt.mark) ?? new Set<string>();
+  if (held.has(callSite)) return;
+  await insert(systemWriteRow(callSite, write));
+  held.add(callSite);
+  tentativeSystemWrites.set(attempt.mark, held);
+  await attempt.afterCommit(() => {
+    recordedSystemWrites.add(callSite);
+  });
+}
+
+/**
+ * The transaction attempt the calling flow is inside, as the adapter knows it
+ * (`transactionInFlow`): its mark, the same object for every call inside it,
+ * and its after-commit holder. `undefined` outside one, or where the adapter
+ * records none.
+ */
+function transactionAttemptInFlow():
+  | { mark: object; afterCommit(effect: () => unknown): Promise<void> }
+  | undefined {
+  const effects = heldEffects();
+  if (effects === undefined) return undefined;
+  const inFlow = effects.transactionInFlow?.();
+  if (inFlow === undefined) return undefined;
+  return {
+    mark: inFlow.transaction,
+    afterCommit: effect => effects.afterCommit(effect),
   };
-  try {
-    await insert(row);
-  } catch (error) {
-    release();
-    throw error;
-  }
-  if (options.inCallersTransaction) {
-    await heldEffects()?.afterRollback(release);
-  }
 }
 
 /**
@@ -1032,31 +1055,11 @@ export async function countRunWrite(
   await effects.afterCommit(() => run.count(verb, collection));
 }
 
-/**
- * Whether this flow is inside a transaction it holds open, which a write it
- * makes now joins, through the adapter, on every dialect: a row written then
- * goes back with that transaction's rollback. Outside one (and in an effect
- * a transaction left behind once it ended) a row stands once written.
- */
-export function flowInTransaction(): boolean {
-  try {
-    const adapter: unknown = container.get("adapter");
-    return (
-      adapter !== null &&
-      typeof adapter === "object" &&
-      "inTransaction" in adapter &&
-      typeof adapter.inTransaction === "function" &&
-      adapter.inTransaction() === true
-    );
-  } catch {
-    return false;
-  }
-}
-
 /** The part of the adapter that holds an effect until its transaction ends. */
 interface HeldEffects {
   afterCommit(effect: () => unknown): Promise<void>;
-  afterRollback(effect: () => unknown): Promise<void>;
+  /** The transaction attempt the flow is inside, by its mark; see the adapter. */
+  transactionInFlow?(): { transaction: object } | undefined;
 }
 
 /** The adapter the host registered, as the holder of effects; `undefined` before one is. */
@@ -1066,9 +1069,7 @@ function heldEffects(): HeldEffects | undefined {
     return adapter !== null &&
       typeof adapter === "object" &&
       "afterCommit" in adapter &&
-      typeof adapter.afterCommit === "function" &&
-      "afterRollback" in adapter &&
-      typeof adapter.afterRollback === "function"
+      typeof adapter.afterCommit === "function"
       ? (adapter as HeldEffects)
       : undefined;
   } catch {

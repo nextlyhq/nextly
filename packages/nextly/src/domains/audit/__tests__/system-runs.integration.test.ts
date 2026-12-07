@@ -770,6 +770,46 @@ describe.each(getConfiguredTestDialects())("system runs (%s)", dialect => {
     });
   }, 120_000);
 
+  it("records a place once when its first transaction is retried, the retry's row the one kept", async () => {
+    const t = await boot(dialect);
+    let attempt = 0;
+    await t.adapter.transaction(
+      async tx => {
+        attempt += 1;
+        await writeAsSiteIn(t, tx, `attempt ${attempt}`);
+        if (attempt === 1) throw new Error("retry this attempt");
+      },
+      {
+        retryCount: 1,
+        retryWhen: error =>
+          error instanceof Error && error.message === "retry this attempt",
+      }
+    );
+    expect(attempt).toBe(2);
+    // The control: the first attempt's write went back, the retry's stood.
+    expect(
+      (await t.nextly.find({ collection: "posts" })).items.map(
+        item => (item as { title?: unknown }).title
+      )
+    ).toEqual(["attempt 2"]);
+    expect(runRows(await rows(t))).toHaveLength(1);
+
+    // The place is taken now: a later write from it adds no row this start.
+    await writeAsSite(t, "later");
+    expect(runRows(await rows(t))).toHaveLength(1);
+  }, 120_000);
+
+  it("records a place once when one transaction writes from it twice", async () => {
+    const t = await boot(dialect);
+    await t.adapter.transaction(async tx => {
+      await writeAsSiteIn(t, tx, "first");
+      await writeAsSiteIn(t, tx, "second");
+    });
+    expect(runRows(await rows(t))).toHaveLength(1);
+    await writeAsSite(t, "later");
+    expect(runRows(await rows(t))).toHaveLength(1);
+  }, 120_000);
+
   it("counts a content edit to a published entry as an update, and only a status change as an unpublish", async () => {
     const t = await boot(dialect, {
       collections: [

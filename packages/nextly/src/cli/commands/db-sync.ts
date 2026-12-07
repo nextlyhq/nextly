@@ -540,7 +540,7 @@ export async function runDbSync(
     );
 
     // Step 6, and the entities the sync could not bring up to date (`finishAfterSync`).
-    await finishAfterSync({
+    const watchedFailure = await finishAfterSync({
       takesDataSteps,
       notSynced,
       storedData,
@@ -550,7 +550,9 @@ export async function runDbSync(
       watch: options.watch === true,
       logger,
     });
-    await endSchemaSync(sync);
+    // A watch goes on past entities it could not sync, and its pass's run
+    // ends failed with them, as a run that stops on them does.
+    await endSchemaSync(sync, ...(watchedFailure ? [watchedFailure] : []));
 
     // Step 7: Watch mode. Gated on any entity kind this command syncs, not just
     // collections and singles: `loadConfig({ watch: true })` has already opened
@@ -639,7 +641,8 @@ async function endSchemaSync(
  * run that syncs every entity, and the run names the passwords still stored as given.
  *
  * Then the entities the sync could not sync: a run ends with them, and exit code 1; a watch reports
- * them and goes on watching, as it does for a re-sync.
+ * them and goes on watching, as it does for a re-sync, and answers the failure it reported, so the
+ * pass is recorded as failed.
  */
 async function finishAfterSync(args: {
   takesDataSteps: boolean;
@@ -650,7 +653,7 @@ async function finishAfterSync(args: {
   fieldTypes: Parameters<typeof runWithFieldTypes>[0];
   watch: boolean;
   logger: CommandContext["logger"];
-}): Promise<void> {
+}): Promise<CliError | undefined> {
   const { storedData, notSynced, logger } = args;
   if (args.takesDataSteps) {
     await takeStoredDataSteps(args);
@@ -658,11 +661,12 @@ async function finishAfterSync(args: {
   const storedDataRefused = storedData.refusal();
   if (storedDataRefused !== null) throw storedDataRefused;
 
-  if (notSynced.length === 0) return;
+  if (notSynced.length === 0) return undefined;
   const failure = entitiesNotSynced([...notSynced]);
   if (!args.watch) throw failure;
   // In full, as a run ends with it: its next step and its page.
   logger.error(formatCliError(failure));
+  return failure;
 }
 
 /** Step 6 of `finishAfterSync`: the steps, or, with an entity not synced, why they wait. */

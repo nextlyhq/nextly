@@ -44,7 +44,6 @@ import {
   countRunWrite,
   currentSystemRun,
   isSystemActor,
-  flowInTransaction,
   recordSystemWriteOnce,
   type RunWriteVerb,
 } from "./system-run";
@@ -256,10 +255,9 @@ async function settleSystemSettingsWrite(
   await recordSystemWriteOnce(
     `settings:${input.collection}:${verb}`,
     { verb, collection: input.collection },
-    row => service.logActivityOrThrow(row),
     // The row's own transaction joins one the flow holds open, and goes back
     // with it; outside one, it stands once written.
-    { inCallersTransaction: flowInTransaction() }
+    row => service.logActivityOrThrow(row)
   );
   return true;
 }

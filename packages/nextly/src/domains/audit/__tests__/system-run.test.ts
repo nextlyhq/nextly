@@ -112,8 +112,7 @@ describe("a system write outside any run", () => {
       { verb, collection: "posts" },
       async row => {
         written = row;
-      },
-      { inCallersTransaction: false }
+      }
     );
     return written;
   }
@@ -148,8 +147,7 @@ describe("a system write outside any run", () => {
         { verb: "created", collection: "posts" },
         async () => {
           throw new Error("activity_log unavailable");
-        },
-        { inCallersTransaction: false }
+        }
       )
     ).rejects.toThrow("activity_log unavailable");
     expect(await once("collection:posts:created", "created")).toBeDefined();
