@@ -67,6 +67,7 @@ import { existingDocumentIds } from "../../services/lib/readable-documents";
 import {
   historyOfRemovedDocuments,
   statedKindOf,
+  statesAnotherKind,
   subjectOf,
   withoutDocument,
 } from "./activity-subject";
@@ -551,13 +552,12 @@ function installLevelNeed(
   const registered = documents.kinds.get(slug);
   if (registered === undefined) return { kind: "unjudgeable" };
   // A row naming no document is judged by its slug's rule only while the
-  // slug is still the kind the row was written for: a collection's row (a
-  // row from before rows stated their kind is a collection's) under a slug a
-  // Single now holds, or the reverse, is judged by nothing. So is one in a
-  // language the site no longer has.
-  const stated = statedKindOf(row) ?? "collection";
+  // slug is still the kind the row was written for (`statesAnotherKind`, the
+  // rule the dashboard's feed reads rows by too); otherwise nothing judges
+  // it. So is one in a language the site no longer has.
   const locale = textOf(row.locale) ?? null;
-  return stated === registered && languageKnown(locale, documents)
+  return !statesAnotherKind(row, documents.kinds) &&
+    languageKnown(locale, documents)
     ? { kind: "entity", slug, locale, expected: registered }
     : { kind: "unjudgeable" };
 }

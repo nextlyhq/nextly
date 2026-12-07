@@ -23,6 +23,8 @@ import type {
 } from "../../services/lib/document-visibility";
 import { existingDocumentIds } from "../../services/lib/readable-documents";
 
+import { namesAnotherKindNow } from "./kind-registered-now";
+
 /**
  * What an activity row is about.
  *
@@ -65,6 +67,24 @@ export function statedKindOf(
   return stated === "collection" || stated === "single" || stated === "settings"
     ? stated
     : undefined;
+}
+
+/**
+ * Whether a row states one kind of content while its slug is registered now
+ * as the other: a collection's row (or one from before rows stated their
+ * kind, which is a collection's or a settings change's, never a Single's)
+ * under a slug a Single has since taken, or a Single's row under a slug a
+ * collection now holds. Such a row is about something gone, and no read rule
+ * the slug answers to now may judge it. The one rule for this, which the
+ * dashboard's feed and the Activity log both read rows by.
+ */
+export function statesAnotherKind(
+  row: Record<string, unknown>,
+  kinds: ReadonlyMap<string, "collection" | "single">
+): boolean {
+  const slug = stringOr(row.collection);
+  if (slug === undefined) return false;
+  return namesAnotherKindNow(slug, statedKindOf(row), kinds);
 }
 
 /** A decided document subject, with the language the write was made in. */
@@ -145,6 +165,12 @@ export function subjectOf(
   // Single row is written with its live id, so this drops only a row that was
   // not, rather than showing it to everyone as an install-level event.
   if (stated === "single" && !entryId) return { kind: "undecidable" };
+
+  // A row about a kind of content the slug no longer is, with a document or
+  // without one: nothing the slug answers to now may judge it, so it is
+  // neither shown on the strength of the slug's read nor taken for an
+  // install-level event.
+  if (statesAnotherKind(row, kinds)) return { kind: "undecidable" };
 
   // No entry id, or a row that says it is a settings change: an install-level
   // event with no document to authorize.
