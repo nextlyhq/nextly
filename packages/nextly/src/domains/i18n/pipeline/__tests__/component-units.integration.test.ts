@@ -30,6 +30,7 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../../../../plugins/test-nextly";
+import type { CollectionService } from "../../../../services/collections";
 import type { CollectionsHandler } from "../../../../services/collections-handler";
 import type { SingleEntryService } from "../../../../services/singles/single-entry-service";
 import { TRANSLATION_SOURCES_TABLE } from "../../../../schemas/translation-sources";
@@ -242,6 +243,33 @@ async function recordsOf(
         (document.kind === "single" || row.entryId === document.id)
     )
     .sort((a, b) => b.partState.localeCompare(a.partState));
+}
+
+/**
+ * The fingerprint the document's live record of `path` names in `locale`, or
+ * none where it has no record.
+ */
+async function liveFingerprintOf(
+  document: TranslatedDocument,
+  locale: string,
+  path: string
+): Promise<string | undefined> {
+  const rows = await t!.adapter.select<{
+    scopeSlug: string;
+    entryId: string;
+    locale: string;
+    fieldPath: string;
+    partState: string;
+    valueFingerprint: string;
+  }>(PROVENANCE);
+  return rows.find(
+    row =>
+      row.scopeSlug === document.slug &&
+      row.locale === locale &&
+      row.fieldPath === path &&
+      row.partState === "live" &&
+      (document.kind === "single" || row.entryId === document.id)
+  )?.valueFingerprint;
 }
 
 /** A suggestion for one text of the document, made from its English value. */
@@ -652,6 +680,119 @@ describe("translation units of a top-level component", () => {
       expect(english).toBe(valueFingerprint("G"));
       await save("en", { features: [{ id, label: "Quick" }] });
       expect(await fingerprintOf("en")).toBe(english);
+    }
+  );
+
+  // Broken by the bodies behind every `*InTransaction` method and the batch
+  // writes, `createEntryWrite` and `updateEntryWrite`, saving a component's
+  // text without recording it, as they did: its source had no record, and a
+  // translation of it could not be told out of date.
+  it.each(getConfiguredTestDialects())(
+    "collection (%s): records a component text saved through a transaction, and one updated through one",
+    async dialect => {
+      await boot(dialect);
+      const service = container.get<CollectionService>("collectionService");
+      const context = { overrideAccess: true };
+      await service.warmLocalizedReadiness("pages");
+      /**
+       * A document's data, new each time: a create shapes the object it is
+       * given in place, writing its instance's id into it.
+       */
+      const data = (title: string) => ({
+        title,
+        features: [{ label: "Fast", guarded: "G" }],
+      });
+      /** The entry's first instance, and its two texts' paths. */
+      const textsOf = async (id: string) => {
+        const document: TranslatedDocument = {
+          kind: "collection",
+          slug: "pages",
+          id,
+        };
+        const [instance] = await featureIds(document);
+        return {
+          document,
+          instance,
+          label: `features#${instance}.label`,
+          guarded: `features#${instance}.guarded`,
+        };
+      };
+      const recorded = {
+        label: valueFingerprint("Quick"),
+        // A text the patch leaves out keeps the record of the text it keeps.
+        guarded: valueFingerprint("G"),
+      };
+
+      // A caller's transaction.
+      const entry = await service.withTransaction(tx =>
+        service.createEntryInTransaction(tx, "pages", data("A page"), context)
+      );
+      const inTransaction = await textsOf(entry.id);
+      expect(
+        await liveFingerprintOf(
+          inTransaction.document,
+          "en",
+          inTransaction.guarded
+        )
+      ).toBe(valueFingerprint("G"));
+      await service.withTransaction(tx =>
+        service.updateEntryInTransaction(
+          tx,
+          "pages",
+          entry.id,
+          {
+            features: [{ id: inTransaction.instance, label: "Quick" }],
+            _overwrite: true,
+          },
+          context
+        )
+      );
+      expect(
+        await liveFingerprintOf(
+          inTransaction.document,
+          "en",
+          inTransaction.label
+        )
+      ).toBe(recorded.label);
+      expect(
+        await liveFingerprintOf(
+          inTransaction.document,
+          "en",
+          inTransaction.guarded
+        )
+      ).toBe(recorded.guarded);
+
+      // A batch.
+      const created = await service.createMany(
+        "pages",
+        [data("Another page")],
+        context
+      );
+      expect(created.errors).toEqual([]);
+      const inBatch = await textsOf(created.ids[0]);
+      expect(
+        await liveFingerprintOf(inBatch.document, "en", inBatch.guarded)
+      ).toBe(valueFingerprint("G"));
+      const updated = await service.updateMany(
+        "pages",
+        [
+          {
+            id: created.ids[0],
+            data: {
+              features: [{ id: inBatch.instance, label: "Quick" }],
+              _overwrite: true,
+            },
+          },
+        ],
+        context
+      );
+      expect(updated.errors).toEqual([]);
+      expect(
+        await liveFingerprintOf(inBatch.document, "en", inBatch.label)
+      ).toBe(recorded.label);
+      expect(
+        await liveFingerprintOf(inBatch.document, "en", inBatch.guarded)
+      ).toBe(recorded.guarded);
     }
   );
 

@@ -24348,6 +24348,31 @@ export class CollectionMutationService extends BaseService {
             )
           ),
         });
+        // The components' text is recorded once their save gave each instance
+        // its id, written into `componentFieldData` in place, in the language
+        // they were saved in, as the other create path records it. A write on
+        // a handed transaction names no language: it writes the default one,
+        // which the component save resolves the same way. Inside the
+        // savepoint, so a recording that fails takes the row back with it.
+        const componentLocale =
+          localizedWrite?.writeLocale ??
+          this.componentSnapshotLocale(undefined);
+        if (componentLocale !== null) {
+          await this.recordComponentProvenance(tx, {
+            entryId: String((entry as { id: string }).id),
+            locale: componentLocale,
+            companionTableName: localizedWrite?.companionTableName,
+            saved: componentFieldData,
+            fields,
+            parentTable: tableName,
+            savedBy: actorForWrite(params.actor, params.user),
+            provenance: {
+              collectionName: params.collectionName,
+              claims: provenance.claims,
+              promotesDraft: false,
+            },
+          });
+        }
         // A create that puts its entry live is a publish: the gate's verdict, on this
         // transaction once the entry has its id. A part held back refuses the create, and the
         // savepoint takes the row back with it.
@@ -26195,6 +26220,30 @@ export class CollectionMutationService extends BaseService {
             // The row's own content, carried by the assembled document the
             // gate judged: a legacy stored fraction under it is the row's.
             assembledFromStorage: true,
+          });
+        }
+        // The components' text is recorded once the saves gave each instance
+        // they added its id: the caller's own values and the row's content a
+        // publish restores, as the other update path records them. A write on
+        // a handed transaction names no language and promotes no pending
+        // draft: it writes the default one, and no draft's record moves.
+        const componentLocale =
+          localizedUpdate?.writeLocale ??
+          this.componentSnapshotLocale(undefined);
+        if (componentLocale !== null) {
+          await this.recordComponentProvenance(tx, {
+            entryId,
+            locale: componentLocale,
+            companionTableName: localizedUpdate?.companionTableName,
+            saved: { ...callerComponents, ...restoredComponents },
+            fields,
+            parentTable: tableName,
+            savedBy: actorForWrite(params.actor, params.user),
+            provenance: {
+              collectionName: params.collectionName,
+              claims: provenance.claims,
+              promotesDraft: false,
+            },
           });
         }
         // Which media items the entry uses now, from what this update stored.
