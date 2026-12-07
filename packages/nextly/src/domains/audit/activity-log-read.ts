@@ -885,6 +885,12 @@ function personName(
   return null;
 }
 
+/** The names an actor's words are made of. */
+interface WordsFrom {
+  name?: string | null;
+  forPerson?: string | null;
+}
+
 function actorOf(
   entry: ActivityLogRow,
   actor: RowActor,
@@ -893,35 +899,7 @@ function actorOf(
 ): ActivityLogActor {
   const key = actorKeyOf(entry, actor);
   const keyInfo = key ? names.keys.get(key) : undefined;
-  const person = personName(entry, actor.actorId, names.users);
-  const title = textOf(entry.row.entryTitle);
-  let wordsFrom: { name?: string | null; forPerson?: string | null };
-  switch (actor.kind) {
-    case "agent":
-      wordsFrom = actor.throughKey
-        ? {
-            name: keyInfo?.name ?? null,
-            forPerson: keyInfo?.maker
-              ? (names.users.get(keyInfo.maker) ?? null)
-              : null,
-          }
-        : { name: person };
-      break;
-    case "api-key":
-      wordsFrom = { name: keyInfo?.name ?? null };
-      break;
-    case "automation":
-      wordsFrom = { name: title, forPerson: person };
-      break;
-    case "release":
-      wordsFrom = { name: title };
-      break;
-    case "plugin":
-      wordsFrom = { name: actor.actorId };
-      break;
-    default:
-      wordsFrom = { name: person };
-  }
+  const wordsFrom = wordsFromOf(entry, actor, names, keyInfo);
   const words = actorWording(actor, {
     ...wordsFrom,
     principalMark: principalMarkOf(actor),
@@ -932,40 +910,95 @@ function actorOf(
     source: actor.source,
     words,
     ...(named.person ? { person: named.person } : {}),
-    // A key's own row names its key in the words. An agent's row through a
-    // key names only the person, so its key is given only to a reader who
-    // may read API key changes, by the rule that names a key's maker.
-    ...(key && (!actor.throughKey || readsMakers)
-      ? {
-          key: {
-            id: key,
-            name: keyInfo?.name ?? null,
-            madeBy: actor.throughKey
-              ? (wordsFrom.forPerson ?? null)
-              : makerNamed(keyInfo?.maker ?? null, names, readsMakers),
-          },
-        }
-      : {}),
-    ...(actor.kind === "agent"
-      ? {
-          agent: {
-            name: actor.agentName,
-            door: textOf(entry.row.door),
-            session: textOf(entry.row.agentSessionId),
-            approvedVia: actor.approvedVia,
-            decision: actor.approvalDecision,
-          },
-        }
-      : {}),
-    ...(actor.kind === "deployment"
-      ? {
-          deployment: {
-            host: actor.deploymentHost,
-            commit: actor.deploymentCommit,
-          },
-        }
-      : {}),
+    ...keyPartOf(actor, key, keyInfo, wordsFrom, names, readsMakers),
+    ...agentPartOf(entry, actor),
   };
+}
+
+/** What `actor`'s words are made of: their name, and whom they acted for. */
+function wordsFromOf(
+  entry: ActivityLogRow,
+  actor: RowActor,
+  names: PageNames,
+  keyInfo: { name: string | null; maker: string | null } | undefined
+): WordsFrom {
+  const person = () => personName(entry, actor.actorId, names.users);
+  const title = () => textOf(entry.row.entryTitle);
+  switch (actor.kind) {
+    case "agent":
+      return actor.throughKey
+        ? {
+            name: keyInfo?.name ?? null,
+            forPerson: keyInfo?.maker
+              ? (names.users.get(keyInfo.maker) ?? null)
+              : null,
+          }
+        : { name: person() };
+    case "api-key":
+      return { name: keyInfo?.name ?? null };
+    case "automation":
+      return { name: title(), forPerson: person() };
+    case "release":
+      return { name: title() };
+    case "plugin":
+      return { name: actor.actorId };
+    default:
+      return { name: person() };
+  }
+}
+
+/**
+ * The key an actor used, as an item says it. A key's own row names its key
+ * in the words. An agent's row through a key names only the person, so its
+ * key is given only to a reader who may read API key changes, by the rule
+ * that names a key's maker.
+ */
+function keyPartOf(
+  actor: RowActor,
+  key: string | null,
+  keyInfo: { name: string | null; maker: string | null } | undefined,
+  wordsFrom: WordsFrom,
+  names: PageNames,
+  readsMakers: boolean
+): Pick<ActivityLogActor, "key"> {
+  if (!key) return {};
+  if (actor.throughKey && !readsMakers) return {};
+  return {
+    key: {
+      id: key,
+      name: keyInfo?.name ?? null,
+      madeBy: actor.throughKey
+        ? (wordsFrom.forPerson ?? null)
+        : makerNamed(keyInfo?.maker ?? null, names, readsMakers),
+    },
+  };
+}
+
+/** An agent's or a deployment's own facts, for an actor that is one. */
+function agentPartOf(
+  entry: ActivityLogRow,
+  actor: RowActor
+): Pick<ActivityLogActor, "agent" | "deployment"> {
+  if (actor.kind === "agent") {
+    return {
+      agent: {
+        name: actor.agentName,
+        door: textOf(entry.row.door),
+        session: textOf(entry.row.agentSessionId),
+        approvedVia: actor.approvedVia,
+        decision: actor.approvalDecision,
+      },
+    };
+  }
+  if (actor.kind === "deployment") {
+    return {
+      deployment: {
+        host: actor.deploymentHost,
+        commit: actor.deploymentCommit,
+      },
+    };
+  }
+  return {};
 }
 
 /**
@@ -976,21 +1009,16 @@ function actorOf(
  */
 function namedOf(
   actor: RowActor,
-  wordsFrom: { name?: string | null; forPerson?: string | null },
+  wordsFrom: WordsFrom,
   words: string,
   keyMaker: string | null
 ): { person?: { id: string | null; name: string } } {
   if (actor.variant !== "named") return {};
-  const asPerson =
-    actor.kind === "person" || (actor.kind === "agent" && !actor.throughKey);
-  if (asPerson && actor.principal) {
-    return actor.principal.erased
-      ? {}
-      : { person: { id: null, name: principalWordsOf(actor, words) } };
-  }
-  if (asPerson) {
-    const name = wordsFrom.name ?? null;
-    return name === null ? {} : { person: { id: actor.actorId, name } };
+  if (
+    actor.kind === "person" ||
+    (actor.kind === "agent" && !actor.throughKey)
+  ) {
+    return ownPersonOf(actor, wordsFrom.name ?? null, words);
   }
   if (actor.kind === "agent" || actor.kind === "automation") {
     const name = wordsFrom.forPerson ?? null;
@@ -998,6 +1026,20 @@ function namedOf(
     return name === null ? {} : { person: { id, name } };
   }
   return {};
+}
+
+/** A person acting as themselves, or the person an agent acted as. */
+function ownPersonOf(
+  actor: RowActor,
+  name: string | null,
+  words: string
+): { person?: { id: string | null; name: string } } {
+  if (actor.principal) {
+    return actor.principal.erased
+      ? {}
+      : { person: { id: null, name: principalWordsOf(actor, words) } };
+  }
+  return name === null ? {} : { person: { id: actor.actorId, name } };
 }
 
 /**
