@@ -960,6 +960,7 @@ These routes read and move review state for collections and Singles that have a 
       "stageLabel": "Legal check",
       "stageColour": null,
       "publishable": false,
+      "reviewStage": true,
       "enteredAt": "2026-11-17T09:00:00.000Z",
       "enteredBy": "alice",
       "assignee": { "kind": "user", "id": "rita" },
@@ -1018,6 +1019,8 @@ What the fields mean:
 - **`part`:** a language code, or `null` for the shared part. A document that is not translated has only the shared part.
 - **`stage`:** `null` for a live part with nothing waiting to go live.
 - **`stageLabel`, `stageColour`:** the stage as Settings shows it: the label and colour saved there, else the code's label and `null`.
+- **`publishable`:** whether the part's stage allows publishing.
+- **`reviewStage`** (experimental): whether the part's stage is a review stage, one a step of kind `approve` leaves. With `publishable` and `lastMove`, it tells the kinds of stage apart whatever a workflow names them: still being written, in review, approved, or sent back for changes.
 - **`approval`:** `{ versionNo, by, at }` where the part holds an approval, else `null`.
 - **`revision` and `version`:** what a step sends back as what it saw.
 - **`reviewedVersionNo`:** the number of the part's version under review: its newest recorded version, in its language or, for the shared part, in any language. It is what approving the part approves; `null` for a part never saved.
@@ -1241,7 +1244,7 @@ On a collection a workflow holds, four more reserved conditions keep entries by 
 
 #### Each row's review state (experimental)
 
-`?reviewState=true` (the Direct API's `reviewState: true`) gives each row of a collection a workflow holds its review state under `_review`: `{ parts: [...] }`, each part with its `stage`, `stageLabel`, `stageColour`, `publishable`, `enteredAt`, `assignee`, `dueAt`, `waitingFor`, the `revision` and `version` a step names as `seen`, and `removedStage`, as the review state names it. Each part is placed as `GET /workflows/review-state` places it, read for the whole page at once, among the parts the read may see. A visitor's rows, and the rows of a collection no workflow holds, carry no `_review` key.
+`?reviewState=true` (the Direct API's `reviewState: true`) gives each row of a collection a workflow holds its review state under `_review`: `{ parts: [...] }`, each part with its `stage`, `stageLabel`, `stageColour`, `publishable`, `reviewStage`, `enteredAt`, `assignee`, `dueAt`, `waitingFor`, the `revision` and `version` a step names as `seen`, and `removedStage`, as the review state names it. Each part is placed as `GET /workflows/review-state` places it, read for the whole page at once, among the parts the read may see. A visitor's rows, and the rows of a collection no workflow holds, carry no `_review` key.
 
 Each part's `lastMove` (experimental) is the review state's last move, narrowed to what a list needs to tell its stages apart: `{ "kind", "at", "to" }`, the kind it was recorded as (`workflow-submit`, `workflow-approve`, `workflow-request-changes`, `workflow-move`, and the moves a deploy, a discard or a publish records), when, and the stage it moved into. `null` for a part that never moved. A part sent back for changes stands in a writing stage like one never submitted; its `lastMove` is what tells them apart. A page's last moves are read together, in two statements for up to 500 rows.
 

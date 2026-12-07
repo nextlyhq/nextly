@@ -128,6 +128,13 @@ export interface PartReview {
   stageColour: string | null;
   /** Whether its stage allows publishing. */
   publishable: boolean;
+  /**
+   * Whether its stage is a review stage: one an approval leaves (`isReviewStage`). With
+   * `publishable` and `lastMove`, what an admin draws the kind of stage a part stands in from.
+   *
+   * @experimental
+   */
+  reviewStage: boolean;
   enteredAt: Date | null;
   enteredBy: string | null;
   assignee: ReviewAssignee | null;
@@ -271,6 +278,7 @@ export async function reviewStateOf(
         stageLabel: stage === null ? null : shown(stage).label,
         stageColour: stage === null ? null : shown(stage).colour,
         publishable: stage !== null && allowsPublish(workflow, stage),
+        reviewStage: stage !== null && isReviewStage(workflow, stage),
         enteredAt: state?.enteredAt ?? null,
         enteredBy: state?.enteredBy ?? null,
         assignee: state?.assignee ?? null,
