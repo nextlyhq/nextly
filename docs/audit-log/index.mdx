@@ -41,6 +41,7 @@ reader may see. A record is shown only to someone who may read what it is about:
 | A person's role being given or taken away | Read users **and** read roles |
 | An API key being created, changed or revoked | Read API keys |
 | A collection being closed to, or opened again for, super-admin | Read roles |
+| An export of the log | Read users; and the person who exported, for their own exports |
 | A plugin's own record | Read settings |
 | Anything else | Owners only |
 
@@ -209,7 +210,7 @@ may not see. `meta.incomplete` is true when records were left out because a chec
 answered. There is no total. `GET /api/activity-log/filters` lists the choices each filter has
 for the reader, and `GET /api/activity-log/activity/<id>` or `/security/<id>` reads one record.
 
-Reading the log records nothing.
+Reading the log records nothing. Exporting it is recorded: see [Exporting the log](/docs/audit-log/export).
 
 ### Upgrading a large log
 

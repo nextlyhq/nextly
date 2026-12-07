@@ -1,0 +1,108 @@
+---
+title: Exporting the log
+description: Download the records a filtered view of the log holds, as CSV or as versioned JSON, and how each export is recorded.
+---
+
+`GET /api/activity-log/export` writes every record the reader's filtered view of the log holds
+into one file, newest first. It is experimental: its parameters and the CSV's columns may change
+before the Activity log page ships. The JSON format is versioned, and changes only as described
+below.
+
+| Parameter | Means |
+| --- | --- |
+| `format` | `csv` or `json`. Required; anything else is refused |
+| The read's filters | The same filters as [`GET /api/activity-log`](/docs/audit-log#reading-the-log): `type`, `source`, `from`, `to`, `who`, `target`, `action`, the agent filter and a plugin's filters |
+
+`limit` and `before` are refused: an export always starts at the newest record and reads to the
+oldest. The file holds exactly the records walking the list with the same filters gives the
+same reader, in the same order, checked the same way. A record the reader can't see isn't in the
+file, and owners alone get the IP address and browser of sign-ins.
+
+The answer is a download (`Content-Disposition: attachment`), named
+`activity-log-<date>.csv` or `.json` after the day in the site's time zone. It is streamed: the
+site reads a page of records only once the previous one has been sent, so a long log doesn't
+need the whole file in memory. A refusal or a failure before the first record comes back as an
+ordinary error answer, never as a file.
+
+## Who may export
+
+A person signed in to the admin, holding **View activity log**. An API key is refused with
+`403`: an agent or a script exporting the log's personal data isn't this route's to allow.
+A key can still page through `GET /api/activity-log`, which records nothing.
+
+## How an export is recorded
+
+Each export adds one security record, **Activity log exported**, filed under **Data and
+system**, before the first byte is sent. It names who exported, with the request's IP address
+and browser, and holds two facts:
+
+| Fact | Holds |
+| --- | --- |
+| `format` | `csv` or `json` |
+| `filters` | The filters the export was made under, as the read parsed them: ids, never names |
+
+The record is written before anything else, so an export stopped by the reader or cut short by
+the host still leaves its trace. For the same reason it holds no row count and no outcome:
+records are never changed once written, and neither is known when it is written. If the record
+can't be stored, the export is refused rather than sent.
+
+Owners and people who can read users see every export record. Everyone else with **View
+activity log** sees their own exports, and only those.
+
+## CSV
+
+The file starts with a UTF-8 byte-order mark, so a spreadsheet opens accented names as written,
+and each record ends with CRLF. The columns are what a record's details show:
+
+| Column | Holds |
+| --- | --- |
+| When | The time, ISO 8601 with the site's offset |
+| Type, What, Action | The record's Type, its kind, and what happened ("Saved", "Published", "Failed sign-in") |
+| Who | Who acted, in words ("Claude Code, for Sara Malik, approved on phone") |
+| Actor kind, Source | The kind of actor and its Source |
+| Agent, Door, Session, Approval | For an agent's record: the agent, how it arrived, its session and the approval behind it |
+| Deployment | The deployment's host and short commit |
+| Target, Target kind, Target id | What the record is about |
+| Changed fields | The names of the fields a change touched, separated by `; ` |
+| Details | The record's declared facts, as compact JSON |
+| Language | The content language the record names |
+| Reference | The record's id |
+| IP address, Browser | Owners' exports only: anyone else's file has neither column, header included |
+
+Every cell is quoted, with its own quotes doubled. A cell that starts with `=`, `+`, `-`, `@`,
+their full-width forms (`＝` `＋` `－` `＠`), a tab, a carriage return or a line feed gets a
+leading apostrophe, so a spreadsheet never runs it as a formula
+([OWASP's advice](https://owasp.org/www-community/attacks/CSV_Injection)). The apostrophe stays
+in the data: a tool that needs the exact values should read the JSON export.
+
+## JSON: `nextly-activity/1`
+
+The JSON file is one object, a record to a line:
+
+```json
+{"format":"nextly-activity/1","exportedAt":"2026-12-07T11:31:07.000+05:00","filters":{"types":["security"],"sources":[],"plugin":[]},"owner":false,"rows":[
+{"id":"security:5b3c…","record":"security","at":"2026-12-07T11:20:51.000+05:00","type":{"id":"security","label":"Sign-ins and security"},"kind":{"id":"login-succeeded","label":"Signed in"},"what":{"action":"login-succeeded"},"actor":{"kind":"person","source":"people","words":"Sara Malik"},"target":{"kind":"user","id":"…","label":"Sara Malik","exists":true}}
+],"incomplete":false,"complete":true}
+```
+
+| Field | Holds |
+| --- | --- |
+| `format` | `nextly-activity/1`. Always first, so a reader can check the version before reading on |
+| `exportedAt` | When the export began, in the site's time zone |
+| `filters` | The filters, as the read parsed them |
+| `owner` | Whether records may carry `ipAddress` and `userAgent` |
+| `rows` | Each record exactly as `GET /api/activity-log` answers it, times included |
+| `incomplete` | `true` when some records were left out because a check couldn't be answered |
+| `complete` | Written only after the last record. A file without it was cut short |
+
+A version stays `nextly-activity/1` while fields are only added. Removing or renaming a field,
+or changing what one holds, makes `nextly-activity/2`.
+
+## Limits
+
+- There is no cap on rows or dates: the [retention windows](/docs/audit-log#retention) bound
+  the log. An export of 100,000 records took about 5 seconds on SQLite and 12 on PostgreSQL 17
+  in Nextly's tests; the time depends on the database and the filters.
+- A host that limits how long a request may run can cut a very long export short. The file then
+  ends without `complete`, or the CSV without its last records. Narrow the dates and export in
+  parts.
