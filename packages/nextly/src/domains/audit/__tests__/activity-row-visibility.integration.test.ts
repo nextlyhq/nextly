@@ -1990,36 +1990,32 @@ describe.each(getConfiguredTestDialects())(
 
     it("leaves an owner's checks unanswered, not refused, when their roles cannot be read after they were", async () => {
       const f = await boot(dialect);
-      // The roles say the reader is an owner, and then cannot be read: the
-      // checks that rest on them must not answer from the grants alone.
+      // Rows only a collection's verdict decides, one at a time: a
+      // collection with no rule (asked of the roles and grants) and one with
+      // a rule (asked whether the reader is a super-admin first).
+      const alone = (label: string) =>
+        f.rows.filter(entry => f.labelOf(entry) === label);
+      const rowsOf = ["posts-read", "fragile-read"].map(alone);
+      for (const rows of rowsOf) expect(rows).toHaveLength(1);
+      // The roles say the reader is an owner: the control, each row shown in
+      // a whole answer.
       const viewer = await viewerOf(f.owner);
-      const before = await visibleActivityRows(f.rows, viewer);
-      expect(before.incomplete).toBe(false);
-      const shown = before.rows.map(f.labelOf);
-      for (const label of ["post", "fragile-entry"]) {
-        expect(shown).toContain(label);
+      for (const rows of rowsOf) {
+        expect(await visibleActivityRows(rows, viewer)).toEqual({
+          rows,
+          incomplete: false,
+        });
       }
-
+      // Then the roles cannot be read: the checks that rest on them must
+      // not answer from the grants alone, a refusal in a whole answer.
       roleRead.failsFor = f.owner;
       actorRead.fails = true;
-      const warn = vi.spyOn(getNextlyLogger(), "warn");
-      const after = await visibleActivityRows(f.rows, viewer);
-      expect(after.incomplete).toBe(true);
-      const kept = after.rows.map(f.labelOf);
-      for (const label of ["post", "fragile-entry"]) {
-        expect(kept).not.toContain(label);
+      for (const rows of rowsOf) {
+        expect(
+          await visibleActivityRows(rows, viewer),
+          f.labelOf(rows[0])
+        ).toEqual({ rows: [], incomplete: true });
       }
-      const withheld = warn.mock.calls
-        .map(([payload]) => payload as Record<string, unknown>)
-        .flatMap(payload =>
-          Array.isArray(payload.withheld)
-            ? (payload.withheld as { slug: string }[])
-            : []
-        )
-        .map(entry => entry.slug);
-      // A collection with no rule (asked of the roles and grants) and one
-      // with a rule (asked whether the reader is a super-admin) alike.
-      expect(withheld).toEqual(expect.arrayContaining([POSTS, FRAGILE]));
     });
 
     it("says a page is incomplete when the owner check cannot be answered, even with nothing left to read", async () => {

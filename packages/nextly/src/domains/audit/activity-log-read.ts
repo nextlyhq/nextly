@@ -245,21 +245,29 @@ export interface ActivityLogActor {
   deployment?: { host: string | null; commit: string | null };
 }
 
-/** What a row is about, as an item says it. */
-export interface ActivityLogTarget {
-  kind: "entry" | "single" | "collection" | "settings" | "user" | "key";
-  /** The collection or Single, or the settings area. */
-  slug?: string;
-  /** The entry, person or key. */
-  id?: string;
-  /** Its title or name, as the row recorded it or as it is now. */
-  label?: string | null;
+/**
+ * What a row is about, as an item says it: `slug` is the collection, the
+ * Single or the settings area, `id` the entry, person or key, and `label` its
+ * title or name, as the row recorded it or as it is now.
+ */
+export type ActivityLogTarget =
+  /** An entry that still exists, or whose deletion the read did not see. */
+  | {
+      kind: "entry";
+      slug: string;
+      id: string;
+      label?: string | null;
+      exists: true;
+    }
   /**
-   * Whether it still exists, where the read can say. `false` for an entry or
-   * Single whose document is gone: the row then carries no id or title.
+   * An entry found deleted: no id and no title. A Single is replaced rather
+   * than removed, so only an entry is ever gone.
    */
-  exists?: boolean;
-}
+  | { kind: "entry"; slug: string; exists: false }
+  | { kind: "single"; slug: string; label?: string | null }
+  | { kind: "collection" | "settings"; slug: string }
+  /** A person or key, and whether they still exist. */
+  | { kind: "user" | "key"; id: string; label: string | null; exists: boolean };
 
 /**
  * One row of the Activity log, from either record: the shape the list, a row
