@@ -67,8 +67,8 @@ function labelIn(
   return choices?.find(choice => choice.id === id)?.label ?? id;
 }
 
-/** A Type's or Source's select: one value, a named list, or another list. */
-function listControl<T extends string>(spec: {
+/** What a Type's or Source's select is built from. */
+interface ListSpec<T extends string> {
   key: "type" | "source";
   label: string;
   anyLabel: string;
@@ -77,65 +77,99 @@ function listControl<T extends string>(spec: {
   offered: readonly ActivityLogChoice[] | undefined;
   named: readonly { ids: readonly T[]; label: string }[];
   apply: (ids: T[]) => ActivityLogFilters;
-}): FilterControl {
-  const { ids, offered, named } = spec;
-  const labelOf = (id: string) => labelIn(offered, id);
-  const offeredIds = new Set((offered ?? []).map(choice => choice.id));
-  // A named list is offered only when each of its parts is.
-  const lists = named.filter(list => list.ids.every(id => offeredIds.has(id)));
-  const match = named.find(
-    list =>
-      list.ids.length === ids.length && list.ids.every(id => ids.includes(id))
+}
+
+/** A list's value in the select. */
+function listValue(ids: readonly string[]): string {
+  return `${LIST}${ids.join(",")}`;
+}
+
+/** The value the select holds for `ids`: none, one, a named list, or another list. */
+function listSelectValue<T extends string>(
+  ids: readonly T[],
+  match: { ids: readonly T[] } | undefined
+): string {
+  if (ids.length === 0) return ANY;
+  if (ids.length === 1) return ids[0];
+  return match ? listValue(match.ids) : OTHER_LIST;
+}
+
+/**
+ * The named lists the select offers: each whose parts are all offered, and
+ * the one the address chose, shown but not chosen again, when it isn't.
+ */
+function namedListOptions<T extends string>(
+  spec: ListSpec<T>,
+  offeredIds: ReadonlySet<string>,
+  match: { ids: readonly T[]; label: string } | undefined
+): FilterOption[] {
+  const lists = spec.named.filter(list =>
+    list.ids.every(id => offeredIds.has(id))
   );
-  const value =
-    ids.length === 0
-      ? ANY
-      : ids.length === 1
-        ? ids[0]
-        : match
-          ? `${LIST}${match.ids.join(",")}`
-          : OTHER_LIST;
-  const singles: FilterOption[] = (offered ?? []).map(choice => ({
+  const held = match && !lists.includes(match) ? [match] : [];
+  return [
+    ...lists.map(list => ({ value: listValue(list.ids), label: list.label })),
+    ...held.map(list => ({
+      value: listValue(list.ids),
+      label: list.label,
+      disabled: true,
+    })),
+  ];
+}
+
+/** The single choices, the address's own value first while the choices are not in. */
+function singleOptions<T extends string>(
+  spec: ListSpec<T>,
+  offeredIds: ReadonlySet<string>
+): FilterOption[] {
+  const singles = (spec.offered ?? []).map(choice => ({
     value: choice.id,
     label: choice.label,
   }));
-  // Before the choices arrive, the value from the address is still shown.
-  if (ids.length === 1 && !offeredIds.has(ids[0])) {
-    singles.unshift({ value: ids[0], label: labelOf(ids[0]), disabled: true });
-  }
-  const listOptions: FilterOption[] = [
-    ...lists,
-    ...(match && !lists.includes(match) ? [match] : []),
-  ].map(list => ({
-    value: `${LIST}${list.ids.join(",")}`,
-    label: list.label,
-    ...(lists.includes(list) ? {} : { disabled: true }),
-  }));
-  const options: FilterOption[] = [
-    ...(value === OTHER_LIST
+  const [only] = spec.ids;
+  return spec.ids.length === 1 && !offeredIds.has(only)
+    ? [
+        { value: only, label: labelIn(spec.offered, only), disabled: true },
+        ...singles,
+      ]
+    : singles;
+}
+
+/** A Type's or Source's select: one value, a named list, or another list. */
+function listControl<T extends string>(spec: ListSpec<T>): FilterControl {
+  const { ids } = spec;
+  const offeredIds = new Set((spec.offered ?? []).map(choice => choice.id));
+  const match = spec.named.find(
+    list =>
+      list.ids.length === ids.length && list.ids.every(id => ids.includes(id))
+  );
+  const value = listSelectValue(ids, match);
+  const singles = singleOptions(spec, offeredIds);
+  const lists = namedListOptions(spec, offeredIds, match);
+  // "People and agents" sits after Agents, as the prototype offers it.
+  const agentsAt = singles.findIndex(option => option.value === "agents");
+  const at =
+    spec.key === "source" && agentsAt >= 0 ? agentsAt + 1 : singles.length;
+  const other: FilterOption[] =
+    value === OTHER_LIST
       ? [
           {
             value: OTHER_LIST,
-            label: listSummary(spec.key, ids.map(labelOf)),
+            label: listSummary(
+              spec.key,
+              ids.map(id => labelIn(spec.offered, id))
+            ),
             disabled: true,
           },
         ]
-      : []),
+      : [];
+  const options: FilterOption[] = [
+    ...other,
     { value: ANY, label: spec.anyLabel },
-    ...singles,
+    ...singles.slice(0, at),
+    ...lists,
+    ...singles.slice(at),
   ];
-  // "People and agents" sits after Agents, as the prototype offers it.
-  const afterAgents =
-    spec.key === "source" ? singles.findIndex(o => o.value === "agents") : -1;
-  if (afterAgents >= 0) {
-    options.splice(
-      options.indexOf(singles[afterAgents]) + 1,
-      0,
-      ...listOptions
-    );
-  } else {
-    options.push(...listOptions);
-  }
   return {
     key: spec.key,
     label: spec.label,

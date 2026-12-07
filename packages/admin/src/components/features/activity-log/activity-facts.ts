@@ -319,32 +319,33 @@ export function factLines(
   });
 }
 
+/** Operating systems by a user agent's mark, the more particular first. */
+const SYSTEMS: readonly (readonly [string, RegExp])[] = [
+  ["Windows", /Windows/],
+  ["iOS", /iPhone|iPad/],
+  ["macOS", /Mac OS X|Macintosh/],
+  ["Android", /Android/],
+  ["Linux", /Linux/],
+];
+
+/** Browsers by a user agent's mark and version, the more particular first. */
+const BROWSERS: readonly (readonly [string, RegExp])[] = [
+  ["Edge", /Edg\/(\d+)/],
+  ["Firefox", /Firefox\/(\d+)/],
+  ["Chrome", /Chrome\/(\d+)/],
+  ["Safari", /Version\/(\d+)[.\d]* (Mobile\/\S+ )?Safari\//],
+];
+
 /**
  * A browser in a few words, "Chrome 131 on Windows", read from its user
  * agent; undefined for one it cannot read, which is then shown whole.
  */
 export function browserWords(userAgent: string): string | undefined {
-  const os = /Windows/.test(userAgent)
-    ? "Windows"
-    : /iPhone|iPad/.test(userAgent)
-      ? "iOS"
-      : /Mac OS X|Macintosh/.test(userAgent)
-        ? "macOS"
-        : /Android/.test(userAgent)
-          ? "Android"
-          : /Linux/.test(userAgent)
-            ? "Linux"
-            : undefined;
-  const browsers: [string, RegExp][] = [
-    ["Edge", /Edg\/(\d+)/],
-    ["Firefox", /Firefox\/(\d+)/],
-    ["Chrome", /Chrome\/(\d+)/],
-    ["Safari", /Version\/(\d+)[.\d]* (Mobile\/\S+ )?Safari\//],
-  ];
-  for (const [name, pattern] of browsers) {
+  const os = SYSTEMS.find(([, pattern]) => pattern.test(userAgent))?.[0];
+  for (const [name, pattern] of BROWSERS) {
     const match = pattern.exec(userAgent);
-    if (match)
-      return os ? `${name} ${match[1]} on ${os}` : `${name} ${match[1]}`;
+    if (!match) continue;
+    return os ? `${name} ${match[1]} on ${os}` : `${name} ${match[1]}`;
   }
   return undefined;
 }

@@ -23,7 +23,7 @@ import type {
   ActivityLogItem,
 } from "./activity-log-types";
 import type { RowView } from "./activity-row-model";
-import type { TargetRef } from "./activity-sentences";
+import type { SentenceTarget, TargetRef } from "./activity-sentences";
 import {
   ActorAvatar,
   TONE_CLASS,
@@ -147,37 +147,49 @@ function historyRefOf(item: ActivityLogItem): TargetRef | undefined {
   return undefined;
 }
 
-/** The "What happened" lines. */
-function whatLines(row: RowView, context: DetailContext): DetailLine[] {
-  const { item, sentence } = row;
+/** What a target's line notes beneath it: gone, closed to owners, or where it lives. */
+function targetNote(
+  item: ActivityLogItem,
+  named: SentenceTarget,
+  collection: string | undefined
+): string | undefined {
   const target = item.target;
-  const lines: DetailLine[] = [
-    { term: "Action", value: actionOf(item, context) },
-  ];
-  const named = sentence.kind === "phrase" ? sentence.target : undefined;
-  if (target && named) {
-    const collection = target.slug
-      ? context.collection(target.slug)
-      : undefined;
-    const deleted = target.kind === "entry" && target.exists === false;
-    lines.push({
+  if (target?.kind === "entry" && target.exists === false) {
+    return "This entry was deleted, so it has no History to open.";
+  }
+  if (item.closedToOwners && collection) {
+    return `${collection} is closed to owners, so only its name is shown.`;
+  }
+  if (target?.kind === "entry" && collection && named.quoted) {
+    return `In ${collection}`;
+  }
+  return undefined;
+}
+
+/** The target's line: what the row is about, linked while it exists. */
+function targetLines(row: RowView, context: DetailContext): DetailLine[] {
+  const target = row.item.target;
+  const named =
+    row.sentence.kind === "phrase" ? row.sentence.target : undefined;
+  if (!target || !named) return [];
+  const collection = target.slug ? context.collection(target.slug) : undefined;
+  const note = targetNote(row.item, named, collection);
+  return [
+    {
       term: TARGET_TERMS[target.kind] ?? "Target",
       value: <TargetText target={named} hrefOf={context.hrefOf} />,
-      ...(deleted
-        ? { note: "This entry was deleted, so it has no History to open." }
-        : item.closedToOwners && collection
-          ? {
-              note: `${collection} is closed to owners, so only its name is shown.`,
-            }
-          : target.kind === "entry" && collection && named.quoted
-            ? { note: `In ${collection}` }
-            : {}),
-    });
-  }
-  for (const fact of factLines(item.facts, iso =>
-    fullWhen(new Date(iso), context.clock)
-  )) {
-    lines.push({
+      ...(note ? { note } : {}),
+    },
+  ];
+}
+
+/** The row's declared facts, each in its words and tone. */
+function factDetailLines(
+  item: ActivityLogItem,
+  clock: SiteClock
+): DetailLine[] {
+  return factLines(item.facts, iso => fullWhen(new Date(iso), clock)).map(
+    fact => ({
       term: fact.label,
       value: (
         <span
@@ -188,18 +200,27 @@ function whatLines(row: RowView, context: DetailContext): DetailLine[] {
           {fact.value}
         </span>
       ),
-    });
-  }
-  lines.push({
-    term: "When",
-    value: fullWhen(new Date(item.at), context.clock),
-    note: context.zone,
-  });
-  lines.push({
-    term: "Reference",
-    value: <code className="font-mono text-xs">{item.id}</code>,
-  });
-  return lines;
+    })
+  );
+}
+
+/** The "What happened" lines. */
+function whatLines(row: RowView, context: DetailContext): DetailLine[] {
+  const { item } = row;
+  return [
+    { term: "Action", value: actionOf(item, context) },
+    ...targetLines(row, context),
+    ...factDetailLines(item, context.clock),
+    {
+      term: "When",
+      value: fullWhen(new Date(item.at), context.clock),
+      note: context.zone,
+    },
+    {
+      term: "Reference",
+      value: <code className="font-mono text-xs">{item.id}</code>,
+    },
+  ];
 }
 
 /**

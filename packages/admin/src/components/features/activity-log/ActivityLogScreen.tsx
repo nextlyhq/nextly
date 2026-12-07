@@ -31,13 +31,17 @@ import {
   zoneLabel,
   type SiteClock,
 } from "./activity-log-time";
-import type { ActivityLogFilterChoices } from "./activity-log-types";
+import type {
+  ActivityLogChoice,
+  ActivityLogFilterChoices,
+} from "./activity-log-types";
 import {
   rowViewOf,
   sessionWords,
   type RowContext,
   type RowView,
 } from "./activity-row-model";
+import type { TargetRef } from "./activity-sentences";
 import { ActivityDetailPanel, type DetailContext } from "./ActivityDetailPanel";
 import {
   ActivityLogBody,
@@ -161,6 +165,36 @@ function namesOf(
   };
 }
 
+/** What the details panel is handed, from the page's clock, choices and links. */
+function detailContextOf(parts: {
+  clock: SiteClock;
+  zone: string;
+  hrefOf: (ref: TargetRef) => string | undefined;
+  collection: (slug: string) => string;
+  choices: ActivityLogFilterChoices | undefined;
+  session: string | undefined;
+  onWho: (who: string) => void;
+  onSession: (session: string) => void;
+}): DetailContext {
+  const { choices, hrefOf } = parts;
+  const labelIn = (
+    list: readonly ActivityLogChoice[] | undefined,
+    id: string
+  ) => list?.find(choice => choice.id === id)?.label;
+  return {
+    ...parts,
+    historyHref: ref => {
+      const href = hrefOf(ref);
+      return href ? withQuery(href, { history: 1 }) : undefined;
+    },
+    actionLabel: id => labelIn(choices?.actions, id),
+    sourceLabel: id => labelIn(choices?.sources, id),
+    // AI is on where the read offers the agent filter; until it answers, no
+    // session link is offered rather than one that may be refused.
+    sessionsOffered: choices?.agents !== undefined,
+  };
+}
+
 /** The site's clock, from General Settings: its zone and its 12- or 24-hour time. */
 function useSiteClock(): SiteClock {
   const { timezone, timeFormat } = useAdminDateFormatter();
@@ -216,9 +250,6 @@ export function ActivityLogScreen({
     [choices, rows, collection, today]
   );
   const filtered = isFiltered(filters);
-  // AI is on where the read offers the agent filter; until it answers, no
-  // session link is offered rather than one that may be refused.
-  const sessionsOffered = choices?.agents !== undefined;
   const setFilters = (next: Filters) => writeFilters(next, address);
   const clear = () => setFilters(NO_FILTERS);
 
@@ -237,22 +268,16 @@ export function ActivityLogScreen({
     plugins: {},
   });
 
-  const detailContext: DetailContext = {
+  const detailContext = detailContextOf({
     clock,
     zone,
     hrefOf,
-    historyHref: ref => {
-      const href = hrefOf(ref);
-      return href ? withQuery(href, { history: 1 }) : undefined;
-    },
     collection,
-    actionLabel: id => choices?.actions.find(action => action.id === id)?.label,
-    sourceLabel: id => choices?.sources.find(source => source.id === id)?.label,
-    sessionsOffered,
+    choices,
     session: filters.session,
     onWho: who => filterFromPanel({ ...NO_FILTERS, who }),
     onSession: session => filterFromPanel(toSession(session)),
-  };
+  });
 
   const failedFirst = list.isError && rows.length === 0 && !refused.dropping;
   const state = bodyStateOf({
@@ -271,6 +296,13 @@ export function ActivityLogScreen({
     empty: state === "empty" && !filtered,
     filtered,
     names,
+  };
+  // Rows left out by the list or by the choices, and a later page that failed.
+  const incomplete = list.incomplete || choices?.incomplete === true;
+  const laterFailed = list.isError && rows.length > 0;
+  const retry = () => {
+    list.refetch();
+    void choicesRead.refetch();
   };
   const footer = (
     <LoadMoreFooter
@@ -315,13 +347,10 @@ export function ActivityLogScreen({
           <ListNotes
             loaded={more.loaded}
             notice={refused.notice}
-            incomplete={list.incomplete || choices?.incomplete === true}
-            laterFailed={list.isError && rows.length > 0}
+            incomplete={incomplete}
+            laterFailed={laterFailed}
             privacy={settled}
-            onRetry={() => {
-              list.refetch();
-              void choicesRead.refetch();
-            }}
+            onRetry={retry}
           />
           <ActivityLogBody
             state={state}
@@ -334,7 +363,7 @@ export function ActivityLogScreen({
                 rows={rows}
                 hrefOf={hrefOf}
                 session={filters.session}
-                sessionsOffered={sessionsOffered}
+                sessionsOffered={detailContext.sessionsOffered}
                 onOpen={row.open}
                 onSession={session => setFilters(toSession(session))}
                 footer={footer}

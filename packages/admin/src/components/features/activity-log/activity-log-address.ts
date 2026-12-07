@@ -229,26 +229,31 @@ export function addressValuesOf(
   filters: ActivityLogFilters,
   plugins: readonly string[] = []
 ): Record<string, string | null> {
-  const values: Record<string, string | null> = {
-    type: filters.types.length > 0 ? filters.types.join(",") : null,
-    source: filters.sources.length > 0 ? filters.sources.join(",") : null,
-    date: filters.date ?? null,
-    from: filters.date ? null : (filters.from ?? null),
-    to: filters.date ? null : (filters.to ?? null),
-    who: filters.who ?? null,
-    target: filters.target ?? null,
-    action: filters.action ?? null,
-    agent: filters.agent ?? null,
-    for: filters.for ?? null,
-    door: filters.door ?? null,
-    session: filters.session ?? null,
+  const list = (ids: readonly string[]) =>
+    ids.length > 0 ? ids.join(",") : null;
+  // A relative span stands in for a range: never both in one address.
+  const range = filters.date ? {} : { from: filters.from, to: filters.to };
+  const named: Record<string, string | undefined> = {
+    date: filters.date,
+    ...range,
+    who: filters.who,
+    target: filters.target,
+    action: filters.action,
+    agent: filters.agent,
+    for: filters.for,
+    door: filters.door,
+    session: filters.session,
   };
+  const values: Record<string, string | null> = {
+    type: list(filters.types),
+    source: list(filters.sources),
+    from: null,
+    to: null,
+  };
+  for (const [key, value] of Object.entries(named)) values[key] = value ?? null;
   // Every plugin key the address held is named too, so one cleared leaves.
   for (const key of plugins) values[key] = null;
-  for (const [key, value] of Object.entries(filters.plugins)) {
-    values[key] = value;
-  }
-  return values;
+  return { ...values, ...filters.plugins };
 }
 
 /** The filters as a query string, without the leading `?`. */
@@ -354,6 +359,37 @@ export function readParamsOf(
   return params;
 }
 
+/** The filters without what one refused parameter names. */
+function withoutParameter(
+  filters: ActivityLogFilters,
+  issue: { path?: string; code?: string }
+): ActivityLogFilters {
+  const path = issue.path ?? "";
+  if (issue.code === "AI_OFF" || AGENT_KEYS.some(key => key === path)) {
+    const sources = filters.sources.filter(source => source !== "agents");
+    return withoutAgentFields({ ...filters, sources });
+  }
+  switch (path) {
+    case "from":
+    case "to": {
+      const { date: _d, from: _f, to: _t, ...rest } = filters;
+      return rest;
+    }
+    case "type":
+      return { ...filters, types: [] };
+    case "source":
+      return withSources(filters, []);
+    case "who":
+    case "target":
+    case "action": {
+      const { [path]: _gone, ...rest } = filters;
+      return rest;
+    }
+  }
+  const { [path]: _gone, ...plugins } = filters.plugins;
+  return { ...filters, plugins };
+}
+
 /**
  * What a refusal naming `paths` leaves of the filters: each named read
  * parameter dropped, with its address keys. `AI_OFF` drops the agent filter
@@ -364,44 +400,11 @@ export function withoutRefused(
   filters: ActivityLogFilters,
   issues: readonly { path?: string; code?: string }[]
 ): ActivityLogFilters | null {
-  let next: ActivityLogFilters = filters;
-  let dropped = false;
-  for (const issue of issues) {
-    const path = issue.path ?? "";
-    if (issue.code === "AI_OFF" || AGENT_KEYS.some(key => key === path)) {
-      const sources = next.sources.filter(source => source !== "agents");
-      const cleared = withoutAgentFields({ ...next, sources });
-      dropped ||=
-        serializeActivityLogFilters(cleared) !==
-        serializeActivityLogFilters(next);
-      next = cleared;
-      continue;
-    }
-    if (path === "from" || path === "to") {
-      const { date: _d, from: _f, to: _t, ...rest } = next;
-      dropped ||= Boolean(next.date || next.from || next.to);
-      next = rest;
-      continue;
-    }
-    if (path === "type" || path === "source") {
-      const key = path === "type" ? "types" : "sources";
-      dropped ||= next[key].length > 0;
-      next = path === "type" ? { ...next, types: [] } : withSources(next, []);
-      continue;
-    }
-    if (path === "who" || path === "target" || path === "action") {
-      dropped ||= next[path] !== undefined;
-      const { [path]: _gone, ...rest } = next;
-      next = rest;
-      continue;
-    }
-    if (Object.hasOwn(next.plugins, path)) {
-      const { [path]: _gone, ...plugins } = next.plugins;
-      next = { ...next, plugins };
-      dropped = true;
-    }
-  }
-  return dropped ? next : null;
+  const next = issues.reduce(withoutParameter, filters);
+  return serializeActivityLogFilters(next) ===
+    serializeActivityLogFilters(filters)
+    ? null
+    : next;
 }
 
 /** "2 sources: Keys, Automations", for a list the select can't show. */
@@ -491,72 +494,120 @@ function targetChipText(target: string, names: FilterNames): string {
   return `Target: ${names.target(target) ?? "1 target"}`;
 }
 
+/** One chip's builder: its text for the filters, or nothing when it is not chosen. */
+type ChipOf = (
+  filters: ActivityLogFilters,
+  names: FilterNames
+) => FilterChip | undefined;
+
+/** The filters without the given keys. */
+function without(
+  filters: ActivityLogFilters,
+  ...keys: (keyof ActivityLogFilters)[]
+): ActivityLogFilters {
+  const next = { ...filters };
+  for (const key of keys) delete next[key];
+  return next;
+}
+
+/** A chip for one plain key: its text, cleared by removing the key. */
+function keyChip(
+  key: "who" | "action" | "agent" | "for" | "door" | "session",
+  text: (value: string, names: FilterNames) => string
+): ChipOf {
+  return (filters, names) => {
+    const value = filters[key];
+    return value === undefined
+      ? undefined
+      : { key, text: text(value, names), cleared: without(filters, key) };
+  };
+}
+
+/** Each chip, in the controls' order. */
+const CHIPS: readonly ChipOf[] = [
+  (filters, names) => {
+    const text = listLabel(filters.types, NAMED_TYPE_LISTS, names.type, "type");
+    return text
+      ? {
+          key: "type",
+          text: `Type: ${text}`,
+          cleared: { ...filters, types: [] },
+        }
+      : undefined;
+  },
+  (filters, names) => {
+    const text = listLabel(
+      filters.sources,
+      NAMED_SOURCE_LISTS,
+      names.source,
+      "source"
+    );
+    return text
+      ? {
+          key: "source",
+          text: `Source: ${text}`,
+          cleared: withSources(filters, []),
+        }
+      : undefined;
+  },
+  keyChip(
+    "who",
+    (value, names) =>
+      `Who: ${names.who(value) ?? (value.startsWith("key:") ? "1 API key" : "1 person")}`
+  ),
+  (filters, names) =>
+    filters.target === undefined
+      ? undefined
+      : {
+          key: "target",
+          text: targetChipText(filters.target, names),
+          cleared: without(filters, "target"),
+        },
+  keyChip("action", (value, names) => `Action: ${names.action(value)}`),
+  (filters, names) => {
+    const text = dateChipText(filters, names);
+    return text === undefined
+      ? undefined
+      : { key: "date", text, cleared: without(filters, "date", "from", "to") };
+  },
+  keyChip("agent", value => `Agent: ${value}`),
+  keyChip(
+    "for",
+    (value, names) => `For ${names.person(value) ?? "one person"}`
+  ),
+  keyChip("door", value => `Door: ${doorChoiceLabel(value) ?? value}`),
+  keyChip("session", (value, names) => {
+    const who = names.session(value);
+    return who ? `One agent session: ${who}` : "One agent session";
+  }),
+];
+
+/** The date filter's chip: a span's name, or a range's two days. */
+function dateChipText(
+  filters: ActivityLogFilters,
+  names: FilterNames
+): string | undefined {
+  if (filters.date) return ACTIVITY_LOG_DATE_LABELS[filters.date];
+  if (!filters.from && !filters.to) return undefined;
+  const first = filters.from ? names.day(filters.from) : "the start";
+  const last = filters.to ? names.day(filters.to) : "now";
+  return `${first} – ${last}`;
+}
+
 /** The chosen filters as chips, in the controls' order. */
 export function filterChips(
   filters: ActivityLogFilters,
   names: FilterNames
 ): FilterChip[] {
-  const chips: FilterChip[] = [];
-  const add = (key: string, text: string, cleared: ActivityLogFilters) =>
-    chips.push({ key, text, cleared });
-  const types = listLabel(filters.types, NAMED_TYPE_LISTS, names.type, "type");
-  if (types) add("type", `Type: ${types}`, { ...filters, types: [] });
-  const sources = listLabel(
-    filters.sources,
-    NAMED_SOURCE_LISTS,
-    names.source,
-    "source"
-  );
-  if (sources) add("source", `Source: ${sources}`, withSources(filters, []));
-  if (filters.who) {
-    const { who: _w, ...rest } = filters;
-    const name =
-      names.who(filters.who) ??
-      (filters.who.startsWith("key:") ? "1 API key" : "1 person");
-    add("who", `Who: ${name}`, rest);
-  }
-  if (filters.target) {
-    const { target: _t, ...rest } = filters;
-    add("target", targetChipText(filters.target, names), rest);
-  }
-  if (filters.action) {
-    const { action: _a, ...rest } = filters;
-    add("action", `Action: ${names.action(filters.action)}`, rest);
-  }
-  if (filters.date) {
-    const { date: _d, ...rest } = filters;
-    add("date", ACTIVITY_LOG_DATE_LABELS[filters.date], rest);
-  } else if (filters.from || filters.to) {
-    const { from: _f, to: _t, ...rest } = filters;
-    const first = filters.from ? names.day(filters.from) : "the start";
-    const last = filters.to ? names.day(filters.to) : "now";
-    add("date", `${first} – ${last}`, rest);
-  }
-  if (filters.agent) {
-    const { agent: _a, ...rest } = filters;
-    add("agent", `Agent: ${filters.agent}`, rest);
-  }
-  if (filters.for) {
-    const { for: _f, ...rest } = filters;
-    add("for", `For ${names.person(filters.for) ?? "one person"}`, rest);
-  }
-  if (filters.door) {
-    const { door: _d, ...rest } = filters;
-    add("door", `Door: ${doorChoiceLabel(filters.door) ?? filters.door}`, rest);
-  }
-  if (filters.session) {
-    const { session: _s, ...rest } = filters;
-    const who = names.session(filters.session);
-    add(
-      "session",
-      who ? `One agent session: ${who}` : "One agent session",
-      rest
-    );
-  }
+  const chips = CHIPS.flatMap(chipOf => chipOf(filters, names) ?? []);
   for (const [parameter, value] of Object.entries(filters.plugins)) {
     const { [parameter]: _p, ...plugins } = filters.plugins;
     const named = names.plugin(parameter, value);
-    add(parameter, `${named.label}: ${named.value}`, { ...filters, plugins });
+    chips.push({
+      key: parameter,
+      text: `${named.label}: ${named.value}`,
+      cleared: { ...filters, plugins },
+    });
   }
   return chips;
 }
