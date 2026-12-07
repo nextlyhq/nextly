@@ -144,6 +144,7 @@ import {
   populateCompanionFields,
   populateCompanionFieldsAllLocales,
   populateTranslationStatus,
+  readComponentLanguages,
   selectEntryWithCompanion,
   structuresBeside,
 } from "../../i18n/companion-join";
@@ -2508,9 +2509,25 @@ export class SingleQueryService extends BaseService {
           ...provenanceFieldsOf(companion.localizedFields),
         }
       : undefined;
+    // A language whose only text is in a top-level component keeps it on that component's own
+    // translation table, as on a collection: such a language is translated, and judged stale
+    // with the components' stamps beside its own row's.
+    const componentLanguages =
+      readiness === "ready" &&
+      (typeof docId === "string" || typeof docId === "number")
+        ? await readComponentLanguages({
+            adapter: this.adapter,
+            parentTable: singleMeta.tableName,
+            fields: singleMeta.fields,
+            ids: [docId],
+            locales: this.localization.locales.map(l => l.code),
+            stamps: !publicRead,
+          })
+        : undefined;
     await populateTranslationStatus({
       db: this.adapter.getDrizzle(),
       companionTable: companion.table,
+      componentLanguages,
       pendingChangeLocales,
       provenance,
       localizedFields: companion.localizedFields,

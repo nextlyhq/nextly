@@ -12,15 +12,19 @@
  * @module domains/i18n/companion-join
  */
 
+import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 import { and, eq, inArray, sql, type SQL, type SQLWrapper } from "drizzle-orm";
 
 import { batches } from "../../auth/access/retired-manage-permissions";
 import { isMissingNamedColumnError } from "../../database/missing-column";
+import { getService } from "../../di";
+import { STORAGE_FORMAT } from "../../schemas/storage-format";
 import {
   lockedForRead,
   type ReadingAdapter,
 } from "../../shared/lib/read-transaction-scope";
+import { extractFieldGroupReferences } from "../field-groups/storage/field-group-field-type";
 import { RELEASE_PUBLISHED_STATUS } from "../releases/release-scope";
 import { DOCUMENT_REVISION_COLUMN } from "../versions/document-revision";
 import { draftsKeptByPart } from "../versions/part-drafts";
@@ -36,9 +40,17 @@ import {
   type FieldProvenance,
   type ProvenanceScope,
 } from "./provenance/field-status";
-import type { CompanionReadiness } from "./runtime/companion-readiness";
+import {
+  cachedCompanionReadiness,
+  isCompanionReady,
+  resolveCompanionColumn,
+  type CompanionReadiness,
+} from "./runtime/companion-readiness";
 import { buildCompanionStampTable } from "./runtime/companion-stamp-table";
-import { withComponentShapes } from "./runtime/component-shapes";
+import {
+  componentFieldShapesOf,
+  withComponentShapes,
+} from "./runtime/component-shapes";
 import {
   assembleStoredValue,
   type SharedStructureShape,
@@ -1264,7 +1276,8 @@ export const TRANSLATION_OVERVIEW_KEY = "_translations";
 export interface LocaleTranslationMeta {
   /**
    * Whether this locale has meaningful content — a companion row with at least one non-blank
-   * localized field. Mirrors the read-time "blank = untranslated, falls back" rule (spec §8), so a
+   * localized field, or a non-blank text in one of the document's top-level components' own
+   * translation rows. Mirrors the read-time "blank = untranslated, falls back" rule (spec §8), so a
    * present-but-all-blank row reads as untranslated. The default locale is always `true` (it is the
    * fallback source and the entry itself exists in it).
    */
@@ -1372,6 +1385,309 @@ export interface TranslationStatusArgs {
    * them, so each of their languages is reported as the release will publish it.
    */
   revealed?: ReadonlySet<unknown>;
+  /**
+   * Each document's languages' text in its top-level components, by
+   * {@link documentLanguageKey} (`readComponentLanguages`): a language whose only text is there
+   * is translated, and is judged stale with the components' stamps beside its own row's. Absent
+   * for an entity with no such component, whose languages are judged by their own rows alone.
+   */
+  componentLanguages?: ReadonlyMap<string, ComponentLanguage>;
+}
+
+/** One document's language in its top-level components (`readComponentLanguages`). */
+export interface ComponentLanguage {
+  /** Whether a component instance holds a non-blank translated value in the language. */
+  content: boolean;
+  /**
+   * The latest `_updated_at` of the language's rows in the components' translation tables, in
+   * epoch milliseconds; absent where no row has one or the stamps were not read.
+   */
+  updatedAt?: number;
+}
+
+/** A stamp as Drizzle reads it back, in epoch milliseconds, or undefined for none. */
+function stampMillis(value: unknown): number | undefined {
+  if (value instanceof Date) {
+    const ms = value.getTime();
+    return Number.isNaN(ms) ? undefined : ms;
+  }
+  return undefined;
+}
+
+/** The later of two stamps, either of which may be unknown. */
+function laterStamp(
+  a: number | undefined,
+  b: number | undefined
+): number | undefined {
+  if (a === undefined) return b;
+  if (b === undefined) return a;
+  return Math.max(a, b);
+}
+
+/**
+ * Each page document's languages' text in its top-level components — a component placed at the
+ * document's top level keeps its instances as rows of their own tables, and each language's text
+ * of an instance on that component's translation table, keyed `_parent` = the instance's id —
+ * by {@link documentLanguageKey}. Batched over the page: per placed component, one read of the
+ * instances of every document (`_parent_id IN ids`), one of their translation rows, and, with
+ * `stamps`, one of those rows' `_updated_at`. A component whose translation table is not there,
+ * or whose text no language keeps its own of, is not read; an entity with no such component
+ * reads nothing and gets an empty map.
+ */
+export async function readComponentLanguages(args: {
+  adapter: DrizzleAdapter;
+  /** The documents' own table, which each instance names. */
+  parentTable: string;
+  /** The entity's own fields, the component fields among them. */
+  fields: readonly unknown[];
+  ids: readonly (string | number)[];
+  locales: readonly string[];
+  /** Whether to read the rows' `_updated_at` too: false where staleness is not reported. */
+  stamps: boolean;
+}): Promise<Map<string, ComponentLanguage>> {
+  const out = new Map<string, ComponentLanguage>();
+  if (args.ids.length === 0 || args.locales.length === 0) return out;
+  const shapes = await componentFieldShapesOf(args.fields);
+  if (shapes.size === 0) return out;
+  const { buildCompanionSchema } = await import("./runtime/companion-io");
+  const parentIds = args.ids.map(String);
+  const entryOf = (key: string): ComponentLanguage => {
+    let entry = out.get(key);
+    if (entry === undefined) {
+      entry = { content: false };
+      out.set(key, entry);
+    }
+    return entry;
+  };
+  for (const field of shapes.keys()) {
+    const def = args.fields.find(
+      (each): each is StructuredField =>
+        typeof each === "object" &&
+        each !== null &&
+        (each as { name?: unknown }).name === field
+    );
+    if (def === undefined) continue;
+    const { single, many } = extractFieldGroupReferences(def);
+    const slugs = many ?? (single === undefined ? [] : [single]);
+    for (const slug of slugs) {
+      const meta = await getService(
+        "fieldGroupRegistryService"
+      ).getComponentBySlug(slug);
+      if (meta === null) continue;
+      const companion = buildCompanionSchema({
+        slug: meta.slug,
+        tableName: meta.tableName,
+        fields: meta.fields as Parameters<
+          typeof buildCompanionSchema
+        >[0]["fields"],
+        dialect: args.adapter.dialect,
+        status: false,
+      });
+      if (companion === null) continue;
+      const name = companion.companionTableName;
+      const ready =
+        cachedCompanionReadiness(args.adapter, name) === "ready" ||
+        (await isCompanionReady(args.adapter, name));
+      if (!ready) continue;
+      const instances = await args.adapter.select<Record<string, unknown>>(
+        meta.tableName,
+        {
+          columns: ["id", STORAGE_FORMAT.columns.parentId],
+          where: {
+            and: [
+              {
+                column: STORAGE_FORMAT.columns.parentId,
+                op: "IN",
+                value: parentIds,
+              },
+              {
+                column: STORAGE_FORMAT.columns.parentTable,
+                op: "=",
+                value: args.parentTable,
+              },
+              {
+                column: STORAGE_FORMAT.columns.parentField,
+                op: "=",
+                value: field,
+              },
+            ],
+          },
+        }
+      );
+      // Each instance's document, by the instance's id as its translation rows name it.
+      const documentOf = new Map<string, string>();
+      for (const instance of instances) {
+        const id = instance.id;
+        const parent = instance[STORAGE_FORMAT.columns.parentId];
+        if (typeof id !== "string" && typeof id !== "number") continue;
+        if (typeof parent !== "string" && typeof parent !== "number") continue;
+        documentOf.set(String(id), String(parent));
+      }
+      if (documentOf.size === 0) continue;
+      const instanceIds = instances
+        .map(instance => instance.id)
+        .filter(
+          (id): id is string | number =>
+            typeof id === "string" || typeof id === "number"
+        );
+      const columns = companion.localizedFields.map(ref => ref.column);
+      const rows = await args.adapter.select<Record<string, unknown>>(name, {
+        columns: ["_parent", "_locale", ...columns],
+        where: {
+          and: [
+            { column: "_parent", op: "IN", value: instanceIds },
+            { column: "_locale", op: "IN", value: [...args.locales] },
+          ],
+        },
+      });
+      for (const row of rows) {
+        const document = documentOf.get(String(row._parent));
+        if (document === undefined) continue;
+        const entry = entryOf(
+          documentLanguageKey(document, String(row._locale))
+        );
+        if (columns.some(column => !isBlank(row[column]))) {
+          entry.content = true;
+        }
+      }
+      // The stamps through their own narrow handle, as the entity's are, and only where the
+      // translation table physically carries the column: one that predates it has none to give,
+      // and its languages are then judged by the entity's own rows alone.
+      if (
+        !args.stamps ||
+        !(await resolveCompanionColumn(
+          args.adapter,
+          name,
+          COMPANION_UPDATED_AT_COLUMN
+        ))
+      ) {
+        continue;
+      }
+      const stamp = buildCompanionStampTable(name, args.adapter.dialect);
+      const db = args.adapter.getDrizzle() as SelectableDb;
+      const stamped = await db
+        .select({
+          _parent: stamp.parent,
+          _locale: stamp.locale,
+          updatedAt: stamp.updatedAt,
+        })
+        .from(stamp.table)
+        .where(
+          and(
+            inArray(stamp.parent as never, instanceIds.map(String)),
+            inArray(stamp.locale as never, [...args.locales])
+          )
+        );
+      for (const row of stamped) {
+        const document = documentOf.get(String(row._parent));
+        if (document === undefined) continue;
+        const entry = entryOf(
+          documentLanguageKey(document, String(row._locale))
+        );
+        entry.updatedAt = laterStamp(
+          entry.updatedAt,
+          stampMillis(row.updatedAt)
+        );
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Each page document's own translation rows' `_updated_at`, by {@link documentLanguageKey}, in
+ * epoch milliseconds: read only where a document has component text to weigh them against.
+ * Empty where the column is not there, as {@link readStaleLocales} reports nothing then.
+ */
+async function readEntityStamps(
+  db: SelectableDb,
+  companionTableName: string,
+  dialect: SupportedDialect,
+  ids: (string | number)[],
+  locales: string[]
+): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  const stamp = buildCompanionStampTable(companionTableName, dialect);
+  let rows: Record<string, unknown>[];
+  try {
+    rows = await db
+      .select({
+        _parent: stamp.parent,
+        _locale: stamp.locale,
+        updatedAt: stamp.updatedAt,
+      })
+      .from(stamp.table)
+      .where(
+        and(
+          inArray(stamp.parent as never, ids),
+          inArray(stamp.locale as never, locales)
+        )
+      );
+  } catch (error) {
+    if (isMissingNamedColumnError(error, COMPANION_UPDATED_AT_COLUMN))
+      return out;
+    throw error;
+  }
+  for (const row of rows) {
+    const ms = stampMillis(row.updatedAt);
+    if (ms === undefined) continue;
+    out.set(documentLanguageKey(String(row._parent), String(row._locale)), ms);
+  }
+  return out;
+}
+
+/**
+ * Whether a document's language is stale once its top-level components' text is weighed beside
+ * its own row: {@link readStaleLocales}' rule, with each language's stamp the latest of its own
+ * row's and its component rows'. Where its values' provenance is recorded, those decide
+ * (`languageOutOfDateSql`): stale when one of them is out of date, and by the stamps only where
+ * none is recorded or one's source cannot be told; the stamps are compared with the source the
+ * records claim (the greatest, as `stampSourceLocaleSql` takes it), else the default language.
+ * Strict, and unknown (never stale) where either stamp is missing.
+ */
+function componentLanguageStale(args: {
+  entryId: string;
+  code: string;
+  defaultLocale: string;
+  provenance: boolean;
+  fields: Record<string, FieldProvenance> | undefined;
+  entityStamps: ReadonlyMap<string, number>;
+  components: ReadonlyMap<string, ComponentLanguage>;
+}): boolean {
+  const records = Object.values(args.fields ?? {}).flatMap(field => [
+    field,
+    ...Object.values(field.texts ?? {}),
+  ]);
+  if (
+    args.provenance &&
+    Object.values(args.fields ?? {}).some(field => field.outOfDate === true)
+  ) {
+    return true;
+  }
+  const claimed = args.provenance
+    ? records
+        .map(record => record.sourceLocale)
+        .filter((locale): locale is string => typeof locale === "string")
+        .sort()
+        .pop()
+    : undefined;
+  const source = claimed ?? args.defaultLocale;
+  const stampOf = (locale: string): number | undefined => {
+    const key = documentLanguageKey(args.entryId, locale);
+    return laterStamp(
+      args.entityStamps.get(key),
+      args.components.get(key)?.updatedAt
+    );
+  };
+  const target = stampOf(args.code);
+  const from = stampOf(source);
+  const byStamp = target !== undefined && from !== undefined && from > target;
+  if (!byStamp) return false;
+  if (!args.provenance || records.length === 0) return true;
+  // A record whose source cannot be compared leaves the language to its stamp.
+  return records.some(
+    record => record.origin !== "original" && record.outOfDate === undefined
+  );
 }
 
 /**
@@ -1561,13 +1877,47 @@ export async function populateTranslationStatus(
         ids.map(String)
       )
     : undefined;
+  // The documents' own rows' stamps, to weigh beside their components': read only where a
+  // component holds a row of the page in some language and staleness is reported at all.
+  const components = args.componentLanguages;
+  const entityStamps =
+    args.staleness && components !== undefined && components.size > 0
+      ? await readEntityStamps(
+          db,
+          args.staleness.companionTableName,
+          args.staleness.dialect,
+          ids,
+          locales
+        )
+      : new Map<string, number>();
 
   for (const row of rows) {
     const perLocaleRows = byParent.get(row[idKey]) ?? {};
     const revealed = args.revealed?.has(row[idKey]) === true;
+    const entryId = String(row[idKey]);
+    // Whether any of the document's languages has a row in its components at all: one that has
+    // none is judged by its own rows alone, exactly as an entity with no component.
+    const hasComponentRows =
+      components !== undefined &&
+      locales.some(code => components.has(documentLanguageKey(entryId, code)));
     const meta: Record<string, LocaleTranslationMeta> = {};
     for (const code of locales) {
+      const fields = fieldProvenance?.get(documentLanguageKey(entryId, code));
       meta[code] = buildLocaleMeta({
+        componentContent:
+          components?.get(documentLanguageKey(entryId, code))?.content === true,
+        componentStale: () =>
+          hasComponentRows &&
+          args.staleness !== undefined &&
+          componentLanguageStale({
+            entryId,
+            code,
+            defaultLocale,
+            provenance: args.provenance !== undefined,
+            fields,
+            entityStamps,
+            components: components ?? new Map(),
+          }),
         code,
         perLocaleRows,
         localizedFields,
@@ -1577,9 +1927,7 @@ export async function populateTranslationStatus(
         revealed,
         isStale: (locale: string) =>
           staleKeys.has(`${String(row[idKey])}::${locale}`),
-        fields: fieldProvenance?.get(
-          documentLanguageKey(String(row[idKey]), code)
-        ),
+        fields,
       });
     }
     markPendingChanges(
@@ -1712,6 +2060,17 @@ function buildLocaleMeta(args: {
   isStale: (locale: string) => boolean;
   /** The language's fields' provenance, where recorded. */
   fields?: Record<string, FieldProvenance>;
+  /**
+   * Whether the language holds text in the document's top-level components, whose instances
+   * keep it on their own translation tables: such a language is translated though its own row
+   * holds nothing.
+   */
+  componentContent?: boolean;
+  /**
+   * Whether the language is stale once its components' stamps are weighed beside its own row's
+   * (`componentLanguageStale`); asked only of a language with content, beside `isStale`.
+   */
+  componentStale?: () => boolean;
 }): LocaleTranslationMeta {
   const { code, perLocaleRows, localizedFields, defaultLocale, hasStatus } =
     args;
@@ -1720,8 +2079,9 @@ function buildLocaleMeta(args: {
     : rowInStatusScope(perLocaleRows[code], args.statusValues);
 
   const hasContent =
-    !!companionRow &&
-    localizedFields.some(f => !isBlank(companionRow[f.column]));
+    (!!companionRow &&
+      localizedFields.some(f => !isBlank(companionRow[f.column]))) ||
+    args.componentContent === true;
   const entry: LocaleTranslationMeta = {
     translated: code === defaultLocale ? true : hasContent,
   };
@@ -1755,7 +2115,11 @@ function buildLocaleMeta(args: {
   ) {
     entry.fields = args.fields;
   }
-  if (code !== defaultLocale && hasContent && args.isStale(code)) {
+  if (
+    code !== defaultLocale &&
+    hasContent &&
+    (args.isStale(code) || args.componentStale?.() === true)
+  ) {
     entry.stale = true;
   }
   return entry;

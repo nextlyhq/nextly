@@ -166,8 +166,10 @@ import {
   populateCompanionFields,
   populateCompanionFieldsAllLocales,
   populateTranslationStatus,
+  readComponentLanguages,
   selectEntryWithCompanion,
   structuresIn,
+  type ComponentLanguage,
   TRANSLATION_FILTER_STATES,
   TRANSLATION_OVERVIEW_KEY,
   type TranslationFilterState,
@@ -1489,9 +1491,17 @@ export class CollectionQueryService extends BaseService {
           ...provenanceFieldsOf(companion.localizedFields),
         }
       : undefined;
+    // A language whose only text is in a top-level component keeps it on that component's own
+    // translation table: read for the whole page at once, so such a language is reported as
+    // translated, and judged stale with the components' stamps beside its own row's.
+    const componentLanguages =
+      readiness === "ready"
+        ? await this.componentLanguagesOf(collectionName, rows, publicRead)
+        : undefined;
     await populateTranslationStatus({
       db: this.db as never,
       companionTable: companion.table,
+      componentLanguages,
       pendingChangeLocales,
       provenance,
       readiness,
@@ -1538,6 +1548,34 @@ export class CollectionQueryService extends BaseService {
       statusValues:
         companion.hasStatus && statusFilter ? statusFilter.values : undefined,
       revealed,
+    });
+  }
+
+  /**
+   * The page's documents' languages' text in the collection's top-level components
+   * (`readComponentLanguages`), batched over the page; empty for a collection with none. The
+   * stamps are read only where staleness is reported, which a public read is not told.
+   */
+  private async componentLanguagesOf(
+    collectionName: string,
+    rows: Record<string, unknown>[],
+    publicRead: boolean
+  ): Promise<Map<string, ComponentLanguage> | undefined> {
+    if (!this.localization) return undefined;
+    const collection =
+      await this.collectionService.getCollection(collectionName);
+    return readComponentLanguages({
+      adapter: this.adapter,
+      parentTable: collectionTableName(collection, collectionName),
+      fields: collectionFieldsFor(collection),
+      ids: rows
+        .map(r => r.id)
+        .filter(
+          (id): id is string | number =>
+            typeof id === "string" || typeof id === "number"
+        ),
+      locales: this.localization.locales.map(l => l.code),
+      stamps: !publicRead,
     });
   }
 
