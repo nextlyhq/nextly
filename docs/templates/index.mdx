@@ -3,7 +3,7 @@ title: Templates
 description: Starter projects you can scaffold with create-nextly-app.
 ---
 
-Templates are starter projects you scaffold via `create-nextly-app`. The CLI prompts you to pick one during setup, or you can pass `--template <name>` for a non-interactive scaffold. Each template ships a working `nextly.config.ts`, the standard project layout, and (for non-blank templates) example collections, singles, and frontend pages.
+Templates are starter projects you scaffold via `create-nextly-app`. The CLI prompts you to pick one during setup, or you can pass `--template <name>` for a non-interactive scaffold. Each template ships a working `nextly.config.ts` and the standard project layout, and comes with the CLI itself, so making a project needs the network only to install its packages.
 
 ## Scaffold a project
 
@@ -34,13 +34,13 @@ Without `--template`, the CLI prompts you to pick one. To skip the prompt, pass 
 
 ```bash
 pnpm create nextly-app@alpha my-app --template blank
-pnpm create nextly-app@alpha my-app --template blog
 ```
 
 ## Available templates
 
 - **[Blank](/docs/templates/blank)** -- Empty config, define your own schemas. Good when you want to start from scratch.
-- **[Blog](/docs/templates/blog)** -- Complete blog with posts, categories, tags, frontend pages, and demo content. Good when you want a working starter to learn from.
+
+The Blog template was removed. To write a blog's pages in code, start from Blank and follow [Build your front end in code](/docs/guides/build-your-front-end-in-code). A project made from the Blog template before keeps working: its code and its sample-content route are its own.
 
 More templates are planned for the beta release.
 

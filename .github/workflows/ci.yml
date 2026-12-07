@@ -2971,18 +2971,11 @@ jobs:
             Scaffold build / Scaffold blank-pnpm9
             Scaffold build / Scaffold blank-pnpm11
             Scaffold build / Scaffold blank-bundled
-            Scaffold build / Scaffold blog-code-first
-            Scaffold build / Scaffold blog-visual
-            Scaffold build / Scaffold blog-cache-components
             Scaffold build / Scaffold existing-create-next-app
             Scaffold build / First deploy (blank, postgresql)
             Scaffold build / First deploy (blank, mysql)
             Scaffold build / First deploy (blank, sqlite)
-            Scaffold build / First deploy (blog-code-first, postgresql)
-            Scaffold build / First deploy (blog-code-first, mysql)
-            Scaffold build / First deploy (blog-code-first, sqlite)
             Scaffold build / First deploy on Windows (blank, sqlite)
-            Scaffold build / First deploy on Windows (blog-code-first, sqlite)
           token: ${{ github.token }}
 
       # Everything is inert but the paths scaffold-build.yml's pull-request
@@ -2994,7 +2987,7 @@ jobs:
           LAST_TESTED_SHA: ${{ steps.newer.outputs.last-tested-sha }}
           SCOPE_TITLE: Scaffold build scope
           INERT_PATHS: "."
-          ALWAYS_RUN_PATHS: '^(templates/(base|blank|blog)/|packages/create-nextly-app/|\.github/workflows/scaffold-build\.yml$|\.github/actions/serve-workspace-packages/)'
+          ALWAYS_RUN_PATHS: '^(templates/(base|blank)/|packages/create-nextly-app/|\.github/workflows/scaffold-build\.yml$|\.github/actions/serve-workspace-packages/)'
         run: node scripts/change-scope.mjs
 
   scaffold-build:

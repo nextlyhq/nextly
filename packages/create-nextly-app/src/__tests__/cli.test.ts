@@ -230,13 +230,13 @@ describe("validateTemplateName", () => {
   // The interactive prompt offers every registered template, so the flag has
   // to accept the same set or `--template plugin` is refused for a template
   // the prompt would have scaffolded.
-  it.each(["blank", "blog", "plugin"])("accepts the '%s' template", name => {
+  it.each(["blank", "plugin"])("accepts the '%s' template", name => {
     expect(validateTemplateName(name)).toBeUndefined();
   });
 
   it("rejects an unknown template and lists every registered one", () => {
     const error = validateTemplateName("nope");
     expect(error).toContain("'nope'");
-    expect(error).toContain("blank, blog, plugin");
+    expect(error).toContain("Use: blank, plugin");
   });
 });
