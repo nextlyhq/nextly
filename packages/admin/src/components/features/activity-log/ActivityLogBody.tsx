@@ -228,22 +228,31 @@ function StatusLine({
     <div
       className={
         on
-          ? "flex flex-wrap items-start gap-x-2 gap-y-1 text-[13px] text-muted-foreground"
+          ? "flex items-start gap-2 text-[13px] text-muted-foreground"
           : "sr-only"
       }
     >
       {on && <Icon className="mt-0.5 size-3.5 shrink-0" aria-hidden />}
-      <p role={live ? "status" : undefined}>{on ? children : null}</p>
-      {on && onRetry && (
-        <Button
-          variant="link"
-          size="sm"
-          className="h-auto p-0 text-[13px]"
-          onClick={onRetry}
-        >
-          Try again
-        </Button>
-      )}
+      {/* The words and Try again wrap as one text beside the icon, so on a
+          phone neither the icon nor the link is left on a line of its own. */}
+      <div className="min-w-0">
+        <p role={live ? "status" : undefined} className="inline">
+          {on ? children : null}
+        </p>
+        {on && onRetry && (
+          <>
+            {" "}
+            <Button
+              variant="link"
+              size="sm"
+              className="inline h-auto p-0 align-baseline text-[13px]"
+              onClick={onRetry}
+            >
+              Try again
+            </Button>
+          </>
+        )}
+      </div>
     </div>
   );
 }
