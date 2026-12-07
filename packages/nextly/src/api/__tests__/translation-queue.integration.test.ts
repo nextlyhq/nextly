@@ -45,6 +45,7 @@ vi.mock(
   }
 );
 
+import { expireCompanionReadiness } from "../../domains/i18n/runtime/companion-readiness";
 import { TRANSLATION_PROVENANCE_TABLE } from "../../schemas/translation-provenance";
 import { userWhoMay } from "../../__tests__/fixtures/permission-holders";
 import { defineCollection, defineSingle, text } from "../../config";
@@ -379,6 +380,32 @@ describe("the translation queue, per field", () => {
     expect(fresh?.fields[0].state).toBe("missing");
     const old = all.items.find(d => d.id === staleId);
     expect(old?.fields[0].state).toBe("outOfDate");
+  });
+
+  it("keeps a source with no stamp column in all for its missing fields, and names it unanswerable", async () => {
+    const t = await boot();
+    const note = (await t.nextly.create({
+      collection: "notes",
+      locale: "en",
+      data: { body: "A note" },
+    })) as unknown as { item: { id: string } };
+    // A translations table made before the stamp column cannot tell what is
+    // out of date, and can still tell what is missing.
+    await (
+      t.adapter as unknown as {
+        executeQuery(statement: string): Promise<unknown>;
+      }
+    ).executeQuery("ALTER TABLE dc_notes_locales DROP COLUMN _updated_at");
+    expireCompanionReadiness(t.adapter as never);
+
+    const { items, meta } = await queue("locale=de&state=all");
+    const mine = items.find(d => d.collection === "notes");
+    expect(mine).toMatchObject({ id: note.item.id });
+    expect(mine?.fields).toEqual([
+      { name: "body", label: "body", state: "missing" },
+    ]);
+    expect(meta.unanswerable).toEqual(["notes"]);
+    expect(meta.notConsulted).toBeUndefined();
   });
 
   it("refuses at the gate in silence, keeps out the rows a rule refuses, and a field no one may read", async () => {

@@ -275,13 +275,16 @@ export const getTranslationQueue = withErrorHandler(async (req: Request) => {
   );
   const withCapability = staleCapability?.collections ?? localized;
 
-  // The same classification the worklist applies. `all` keeps every readable
-  // source — its missing half is answerable everywhere — and names the ones
-  // whose staleness half cannot be told in `unanswerable` without dropping
-  // their rows.
+  // The same classification the worklist applies. Only `outOfDate` is asked
+  // as the staleness question, which drops a source that cannot answer it.
+  // `all` is asked as the missing question, so it keeps every readable source
+  // — its missing half is answerable everywhere, and the query's out-of-date
+  // arm answers nothing where the stamp column is absent — and the ones whose
+  // staleness half cannot be told are named in `unanswerable` below, without
+  // dropping their rows.
   const { eligible, unanswerable } = classifyForWorklist(
     withCapability,
-    work === "missing" ? "missing" : "stale",
+    work === "outOfDate" ? "stale" : "missing",
     readable
   );
   const { queried } = planWorklistFanOut(eligible, Number.POSITIVE_INFINITY);
