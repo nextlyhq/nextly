@@ -4320,6 +4320,14 @@ export function parseRestRoute(
     return { service: "languages", operation, method, routeParams };
   }
 
+  // The site's "Share anonymous usage data" switch, for Settings (@experimental). Only the bare
+  // path, as for the languages: a trailing segment is another address, which answers not found.
+  if (resource === "usage-data" && id === undefined) {
+    const method = httpMethod === "GET" ? "getUsageData" : "updateUsageData";
+    const operation = httpMethod === "GET" ? "single" : "update";
+    return { service: "usageData", operation, method, routeParams };
+  }
+
   // Handle General Settings endpoint
   if (resource === "general-settings") {
     const method =

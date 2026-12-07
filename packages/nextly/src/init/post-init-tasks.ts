@@ -135,8 +135,28 @@ export async function recordSiteFirstStartAtStart(
     // Meta may not be registered, or its table may not exist yet: the next
     // start records it.
   }
+  // The site's usage-data identity, made and kept the same way by both cold
+  // boots: see `recordUsageIdentityAtStart`.
+  await recordUsageIdentityAtStart();
   // Every start's other fact of its own, taken by both cold boots from here.
   await recordRetentionWindowsAtStart();
+}
+
+/**
+ * Make the site's random ID if its database has none, and keep the install
+ * ID the project's environment names (`domains/usage-data/at-start`). One
+ * read each on every later start; nothing is sent. Loaded here, not with
+ * this module, so a start pays for it only once it runs. Never throws.
+ */
+async function recordUsageIdentityAtStart(): Promise<void> {
+  try {
+    const { recordUsageIdentity } = await import(
+      "../domains/usage-data/at-start"
+    );
+    await recordUsageIdentity(getService("metaService"), process.env);
+  } catch {
+    // Meta may not be registered: the next start makes them.
+  }
 }
 
 /**
@@ -195,7 +215,8 @@ async function recordRetentionWindowsAtStart(): Promise<void> {
  * Run idempotent post-initialization tasks after services are registered.
  *
  * - Seeds built-in email templates (welcome, password-reset, email-verification, layout)
- * - Records when the site first started, once (`recordSiteFirstStarted`)
+ * - Records when the site first started, once (`recordSiteFirstStarted`),
+ *   and its usage-data identity (`recordUsageIdentityAtStart`)
  *
  * The user fields are not here: the start waits for them
  * (`provisionUserFieldsAtStart`), for the reason given there.
