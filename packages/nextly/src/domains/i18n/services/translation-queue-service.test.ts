@@ -6,12 +6,13 @@ import {
   decodeQueueCursor,
   encodeQueueCursor,
   standsAfter,
+  type QueueCursor,
 } from "./translation-queue-service";
 
 describe("the queue cursor", () => {
   it("travels round the wire as itself", () => {
-    const cursor = {
-      v: 1 as const,
+    const cursor: QueueCursor = {
+      v: 1,
       collections: {
         pages: ["2026-12-06T10:00:00.000Z", "doc-1"],
         notes: null,
