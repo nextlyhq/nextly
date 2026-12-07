@@ -5,6 +5,7 @@ import { classifyError } from "@nextlyhq/telemetry";
 import fs from "fs-extra";
 
 import { connectedLine, testConnection } from "./connection-test";
+import { connectInteractively } from "./connection-test/prompt";
 import {
   type BundledSkill,
   bundledSkillsVersion,
@@ -55,6 +56,7 @@ import {
   answersOfOptions,
   databaseTypeFor,
   planDatabaseOf,
+  planEnvironment,
   projectTypeFor,
 } from "./plan/from-flags";
 import {
@@ -63,6 +65,8 @@ import {
   formatPlanWarning,
 } from "./plan/warnings";
 import { DATABASE_CONFIGS, DATABASE_LABELS } from "./prompts/database";
+import { runGuidedSetup } from "./prompts/guided";
+import { guidedTerminal } from "./prompts/guided-terminal";
 import {
   DEFAULT_PROJECT_NAME,
   isExistingNextProject,
@@ -70,6 +74,7 @@ import {
   promptForProjectName,
 } from "./prompts/project-name";
 import { getTemplatePromptOptions } from "./prompts/template";
+import { usageDataOn } from "./review/usage-data";
 import type {
   CreateNextlyOptions,
   DatabaseConfig,
@@ -143,9 +148,10 @@ function stopAtConfig(
 async function refuseMixedManagers(
   appDir: string,
   selected: PackageManager,
-  startedAt: number
+  startedAt: number,
+  folder: { emptied?: boolean } = {}
 ): Promise<void> {
-  const signals = await packageManagerSignals(appDir);
+  const signals = await packageManagerSignals(appDir, folder);
   if (signals.every(signal => signal.manager === selected)) return;
   telemetry.capture("scaffold_failed", {
     stage: "detect",
@@ -244,6 +250,11 @@ export async function createNextly(
   options = withPlanAnswers(options);
   const existingProject =
     options.projectType !== "plugin" && (await isExistingNextProject(cwd));
+  // A new project on a terminal is set up by the guided questions and their
+  // review. A run that asks nothing (--yes, no terminal), an existing app,
+  // and a direct call that doesn't say a terminal is there keep the
+  // questions below.
+  const guided = options.interactive === true && !defaults && !existingProject;
 
   // --- PostgreSQL or MySQL with no string given reads DATABASE_URL ---
   //
@@ -369,6 +380,9 @@ export async function createNextly(
     // Interactive or defaults: get project name
     if (options.projectNameFromArg) {
       projectName = options.projectNameFromArg;
+    } else if (guided) {
+      // The guided setup's first question asks it.
+      projectName = undefined;
     } else if (!defaults) {
       // Single source of truth for the project-name prompt. The helper
       // funnels the user's answer through the same resolver as the
@@ -428,7 +442,8 @@ export async function createNextly(
   // Asked now, done later: the directory is emptied only after every check
   // that can still refuse the scaffold, so a refusal leaves it as it was.
   let clearTargetDir: string | undefined;
-  if (isFreshProject && projectName) {
+  // The guided setup asks this itself, through its own prompts.
+  if (isFreshProject && projectName && !guided) {
     const conflictTargetDir = installInCwd ? cwd : path.join(cwd, projectName);
     if (await isDirectoryNotEmpty(conflictTargetDir)) {
       const targetLabel = installInCwd
@@ -454,11 +469,104 @@ export async function createNextly(
     }
   }
 
-  // --- Step 2: Template selection ---
-
-  // The setup plan's answers today's questions give, for the plan the run
+  // The setup plan's answers the questions give, for the plan the run
   // reports; none for a run that asks nothing.
   const asked: PlanAnswers = {};
+  // What the guided setup's connection test found, when it ran one.
+  const guidedFindings: PlanFindings = {};
+  let testedByGuide = false;
+
+  // --- The guided questions and their review ---
+  //
+  // Every answer is asked, or shown on the review, before anything is
+  // written; the answers then take today's creation path below, as the
+  // flags do.
+  if (guided) {
+    const guidedResult = await runGuidedSetup({
+      cwd,
+      // Its folder question is asked by the guided setup, with its keys.
+      ...(isFreshProject && projectName
+        ? { named: { projectName, installInCwd } }
+        : {}),
+      // An explicit package manager is an answer too, as the install uses it.
+      given: {
+        ...(options.planAnswers ?? answersOfOptions(options)),
+        ...(options.packageManager === undefined
+          ? {}
+          : { packageManager: options.packageManager }),
+      },
+      ...(options.databaseUrl !== undefined
+        ? { connectionString: options.databaseUrl }
+        : {}),
+      databaseUrl: environmentUrl || undefined,
+      currentFolderName: cwdProjectName(cwd),
+      environmentFor: async (dir, emptied) => {
+        const env = await planEnvironment(dir);
+        return emptied
+          ? {
+              ...env,
+              detectedPackageManager: await newProjectPackageManager(dir, {
+                emptied,
+              }),
+            }
+          : env;
+      },
+      isNotEmpty: isDirectoryNotEmpty,
+      connect: (dialect, url, io) => connectInteractively(dialect, url, { io }),
+      // A dry run changes nothing, so it never offers to create a database.
+      dryRun: Boolean(options.dryRun),
+      usageData: usageDataOn(),
+      terminal: guidedTerminal(),
+    });
+    if (guidedResult.status === "cancelled") {
+      // A preset saved on the review is a change the person asked for.
+      p.cancel(
+        guidedResult.savedPreset === undefined
+          ? "Cancelled. No changes were made."
+          : `Cancelled. Nothing was created; the preset "${guidedResult.savedPreset}" stays saved.`
+      );
+      return;
+    }
+    const { folder, answers, plan } = guidedResult;
+    projectName = folder.projectName;
+    installInCwd = folder.installInCwd;
+    allowExistingTarget = folder.allowExistingTarget;
+    clearTargetDir = folder.clearTargetDir;
+    Object.assign(asked, answers);
+    Object.assign(guidedFindings, guidedResult.findings);
+    testedByGuide = guidedResult.connectionString !== undefined;
+    options = {
+      ...options,
+      projectType: projectTypeFor(plan.start),
+      database: databaseTypeFor(plan.db),
+      // The server string the questions tested, or a SQLite file given by
+      // flag, kept while the database is still SQLite.
+      databaseUrl:
+        guidedResult.connectionString ??
+        (plan.db === "sqlite" &&
+        options.databaseUrl !== undefined &&
+        connectionMismatch("sqlite", options.databaseUrl) === undefined
+          ? options.databaseUrl
+          : undefined),
+      skills: plan.agents.length > 0,
+      packageManager:
+        guidedResult.chosen.packageManager ?? options.packageManager,
+      git: plan.git,
+    };
+    // A package manager chosen on the review is held to the folder's own.
+    if (options.packageManager) {
+      // A folder whose files are to be removed holds no manager to them.
+      await refuseMixedManagers(
+        installInCwd ? cwd : path.join(cwd, projectName),
+        options.packageManager,
+        overallStartedAt,
+        { emptied: clearTargetDir !== undefined }
+      );
+    }
+  }
+
+  // --- Step 2: Template selection ---
+
   let projectType: StartTemplate;
 
   if (options.projectType) {
@@ -607,7 +715,7 @@ export async function createNextly(
   // --- The connection is tested before anything is written ---
 
   // What the test finds in the database, for the plan's warnings.
-  const findings: PlanFindings = {};
+  const findings: PlanFindings = { ...guidedFindings };
   //
   // For a run that asked no connection question: without a terminal, or
   // with --yes; and for every dry run, which reports the connection as
@@ -617,6 +725,7 @@ export async function createNextly(
     projectType !== "plugin" &&
     databaseType !== "sqlite" &&
     urlGiven &&
+    !testedByGuide &&
     (options.interactive === false || defaults || options.dryRun)
   ) {
     const tested = await testConnection(databaseType, databaseUrl);

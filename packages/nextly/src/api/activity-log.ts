@@ -23,6 +23,7 @@
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
 import { container } from "../di/container";
+import type { NextlyServiceConfig } from "../di/register";
 import {
   activityLogFilterChoices,
   activityLogQueryOf,
@@ -32,6 +33,7 @@ import {
 } from "../domains/audit/activity-log-read";
 import { NextlyError } from "../errors/nextly-error";
 import { getCachedNextly } from "../init";
+import { configuredTimezone } from "../shared/lib/date-formatting";
 
 import { readCaller } from "./authenticated-read";
 import {
@@ -84,7 +86,15 @@ const listRoute = async (request: Request): Promise<Response> => {
 /** GET /api/activity-log/filters */
 const filtersRoute = async (request: Request): Promise<Response> => {
   const { adapter, reader } = await readerOf(request);
-  return respondData({ ...(await activityLogFilterChoices(adapter, reader)) });
+  const config = container.get<NextlyServiceConfig>("config");
+  return respondData({
+    ...(await activityLogFilterChoices(adapter, reader, {
+      auditRetention: config?.auditRetention,
+      // The one zone every answer is rendered in, so a reader without the
+      // settings permission groups days as the rest of the admin does.
+      timezone: await configuredTimezone(),
+    })),
+  });
 };
 
 /** GET /api/activity-log/:record/:id */

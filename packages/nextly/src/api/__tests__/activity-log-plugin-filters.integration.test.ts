@@ -246,6 +246,73 @@ describe.each(getConfiguredTestDialects())(
       );
     });
 
+    it("show each row only the facts its kind declares now, a core kind's and a plugin's, and none for a kind nothing declares", async () => {
+      const { t, owner } = await boot(dialect, [PAGES]);
+      await emptyTheLog(t);
+      // Raw rows, as a row written before facts were projected, or by a
+      // writer that went around the projection, holds them: each carries a
+      // key its kind does not declare.
+      const planted = { planted: "a value nobody reviewed" };
+      await insertActivity(t, [
+        {
+          id: "providers",
+          createdAt: at(9),
+          actorType: "user",
+          userId: owner,
+          collection: "email-providers",
+          subjectKind: "settings",
+          metadata: {
+            providerType: "smtp",
+            changedFields: ["host"],
+            ...planted,
+          },
+        },
+      ]);
+      const security = (
+        id: string,
+        kind: string,
+        metadata: Record<string, string>,
+        second: number
+      ) => ({
+        id,
+        kind,
+        createdAt: at(second),
+        actorKind: "staff",
+        actorUserId: owner,
+        metadata: { ...metadata, ...planted },
+      });
+      await insertSecurity(t, [
+        security("key", "api-key-created", { apiKeyId: "k1", name: "Till" }, 8),
+        security(
+          "code",
+          "acme-pages.page-code-saved",
+          { collection: "posts", entryId: "p1", field: "code" },
+          7
+        ),
+        security("older", "acme-pages.older", { collection: "posts" }, 6),
+        security("removed", "gone-plugin.page-saved", { entryId: "p1" }, 5),
+      ]);
+      const read = await walk(owner, {});
+      const factsOf = (id: string) =>
+        read.items.find(item => item.id === id)?.facts;
+      // The declared keys still come through, and the planted one does not.
+      expect(factsOf("activity:providers")).toEqual({ providerType: "smtp" });
+      expect(
+        read.items.find(item => item.id === "activity:providers")?.changedFields
+      ).toEqual(["host"]);
+      expect(factsOf("security:key")).toEqual({ apiKeyId: "k1", name: "Till" });
+      expect(factsOf("security:code")).toEqual({
+        collection: "posts",
+        entryId: "p1",
+        field: "code",
+      });
+      // A kind declared with no facts, and one nothing declares now, show
+      // none.
+      expect(factsOf("security:older")).toBeUndefined();
+      expect(factsOf("security:removed")).toBeUndefined();
+      expect(JSON.stringify(read.items)).not.toContain("a value nobody");
+    });
+
     it("stop the app from starting when one names a column no filter may match", async () => {
       await expect(
         createTestNextly({ dialect, plugins: [REACHING] })

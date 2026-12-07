@@ -21,8 +21,7 @@
  *   ever show the reader (`activityRowNarrowing`), so a page fills from rows
  *   they may see, and the rest is decided here.
  * - Reading stops when the page has its rows and one more (so `hasNext` is a
- *   fact), when both records end, or at the work bound: ten rounds or 2,000
- *   rows read. A page stopped by the bound comes back short, with `hasNext`
+ *   fact), when both records end, or at the work bound: 2,000 rows read. A page stopped by the bound comes back short, with `hasNext`
  *   and a cursor past what was read, so a reader whose rows are rare among
  *   many they may not see still moves through the log a bounded step at a
  *   time.
@@ -49,6 +48,7 @@ import { aiTurnedOff } from "../ai/ai-switch";
 import {
   activityRowNarrowing,
   readableActivityContent,
+  readsKeyMakers,
   resolveActivityViewer,
   securityKindReadRule,
   visibleActivityRows,
@@ -77,6 +77,7 @@ import {
 import {
   ACTIVITY_TYPE_LABELS,
   ACTIVITY_TYPES,
+  declaredFactsOf,
   type ActivityKindReading,
 } from "./activity-types";
 import {
@@ -92,7 +93,9 @@ import {
 } from "./actor-kinds";
 import { ATTRIBUTION_DOORS } from "./attribution";
 import {
+  activityRowFacts,
   activityRowKindReading,
+  auditKindFacts,
   auditKindReading,
   isAgentRead,
 } from "./kind-readings";
@@ -102,6 +105,10 @@ import {
 } from "./plugin-audit-filters";
 import { publishedPluginAuditKindReadings } from "./plugin-audit-kinds";
 import { principalMark } from "./principal-mark";
+import {
+  activeAuditRetention,
+  type ResolvedAuditRetentionConfig,
+} from "./retention-config";
 import { SECURITY_KINDS } from "./security-kinds";
 import {
   SETTINGS_ACTIVITY_KINDS,
@@ -213,25 +220,63 @@ export interface ActivityLogAgent {
 /** The actor of a row, as an item says it. */
 export interface ActivityLogActor {
   kind: ActorKind;
+  /**
+   * @experimental Whether the row names who acted: `named`, or one of the two
+   * rows that name nobody, a failed sign-in by someone not signed in
+   * (`anonymous`) and a row that recorded no actor (`unrecorded`, of kind
+   * `system`). A reader branches on this rather than on the words.
+   */
+  variant: RowActor["variant"];
   source: ActivitySource;
   /** In plain words, never blank: "Sara Malik", "Claude Code, for Sara Malik". */
   words: string;
+  /**
+   * @experimental The person the row is by or for, where `words` names one:
+   * themselves, the person an agent acted for (or a key's maker an agent
+   * acted through), or who an automation runs as. `name` is the name `words`
+   * shows. `id` is their account's id, and `null` for a plugin-defined person,
+   * whose plugin's id is never shown. Absent where `words` names no person:
+   * an erased or deleted one, a key, a release, the system.
+   */
+  person?: { id: string | null; name: string };
+  /**
+   * @experimental The API key an actor acted with: a key's own row, or an
+   * agent acting through one, which `words` does not name, so it is given
+   * only to a reader who may read API key changes. `name` is the key's name,
+   * `null` once the key is gone. `madeBy` is the name of the person who made the key:
+   * on an agent's row, as `words` names them; on a key's own row, only for a
+   * reader who may read API key changes (an owner, or a reader of the API
+   * keys list, by the rule those rows are read by), and `null` for anyone
+   * else, as it is once the maker is gone.
+   */
+  key?: { id: string; name: string | null; madeBy: string | null };
   agent?: ActivityLogAgent;
   deployment?: { host: string | null; commit: string | null };
 }
 
-/** What a row is about, as an item says it. */
-export interface ActivityLogTarget {
-  kind: "entry" | "single" | "collection" | "settings" | "user" | "key";
-  /** The collection or Single, or the settings area. */
-  slug?: string;
-  /** The entry, person or key. */
-  id?: string;
-  /** Its title or name, as the row recorded it or as it is now. */
-  label?: string | null;
-  /** Whether it still exists, where the read can say. */
-  exists?: boolean;
-}
+/**
+ * What a row is about, as an item says it: `slug` is the collection, the
+ * Single or the settings area, `id` the entry, person or key, and `label` its
+ * title or name, as the row recorded it or as it is now.
+ */
+export type ActivityLogTarget =
+  /** An entry that still exists, or whose deletion the read did not see. */
+  | {
+      kind: "entry";
+      slug: string;
+      id: string;
+      label?: string | null;
+      exists: true;
+    }
+  /**
+   * An entry found deleted: no id and no title. A Single is replaced rather
+   * than removed, so only an entry is ever gone.
+   */
+  | { kind: "entry"; slug: string; exists: false }
+  | { kind: "single"; slug: string; label?: string | null }
+  | { kind: "collection" | "settings"; slug: string }
+  /** A person or key, and whether they still exist. */
+  | { kind: "user" | "key"; id: string; label: string | null; exists: boolean };
 
 /**
  * One row of the Activity log, from either record: the shape the list, a row
@@ -609,7 +654,7 @@ export async function listActivityLog(
       ? undefined
       : walked.lastTaken;
   return {
-    items: await itemsOf(adapter, shown, viewer.owner),
+    items: await itemsOf(adapter, shown, itemReaderOf(viewer)),
     hasNext: continueAt !== undefined,
     ...(continueAt === undefined
       ? {}
@@ -662,7 +707,7 @@ export async function readActivityLogRow(
       logContext: { record, reason: "activity-row-not-shown" },
     });
   }
-  const [item] = await itemsOf(adapter, shown, owner);
+  const [item] = await itemsOf(adapter, shown, itemReaderOf(viewer));
   return item;
 }
 
@@ -849,69 +894,197 @@ function personName(
   return null;
 }
 
+/** The names an actor's words are made of. */
+interface WordsFrom {
+  name?: string | null;
+  forPerson?: string | null;
+}
+
 function actorOf(
   entry: ActivityLogRow,
   actor: RowActor,
-  names: PageNames
+  names: PageNames,
+  readsMakers: boolean
 ): ActivityLogActor {
   const key = actorKeyOf(entry, actor);
   const keyInfo = key ? names.keys.get(key) : undefined;
-  const person = personName(entry, actor.actorId, names.users);
-  const title = textOf(entry.row.entryTitle);
-  let wordsFrom: { name?: string | null; forPerson?: string | null };
+  const wordsFrom = wordsFromOf(entry, actor, names, keyInfo);
+  const words = actorWording(actor, {
+    ...wordsFrom,
+    principalMark: principalMarkOf(actor),
+  });
+  const named = namedOf(actor, wordsFrom, words, keyInfo?.maker ?? null);
+  return {
+    kind: actor.kind,
+    variant: actor.variant,
+    source: actor.source,
+    words,
+    ...(named.person ? { person: named.person } : {}),
+    ...keyPartOf(actor, key, keyInfo, wordsFrom, names, readsMakers),
+    ...agentPartOf(entry, actor),
+  };
+}
+
+/** What `actor`'s words are made of: their name, and whom they acted for. */
+function wordsFromOf(
+  entry: ActivityLogRow,
+  actor: RowActor,
+  names: PageNames,
+  keyInfo: { name: string | null; maker: string | null } | undefined
+): WordsFrom {
+  const person = () => personName(entry, actor.actorId, names.users);
+  const title = () => textOf(entry.row.entryTitle);
   switch (actor.kind) {
     case "agent":
-      wordsFrom = actor.throughKey
+      return actor.throughKey
         ? {
             name: keyInfo?.name ?? null,
             forPerson: keyInfo?.maker
               ? (names.users.get(keyInfo.maker) ?? null)
               : null,
           }
-        : { name: person };
-      break;
+        : { name: person() };
     case "api-key":
-      wordsFrom = { name: keyInfo?.name ?? null };
-      break;
+      return { name: keyInfo?.name ?? null };
     case "automation":
-      wordsFrom = { name: title, forPerson: person };
-      break;
+      return { name: title(), forPerson: person() };
     case "release":
-      wordsFrom = { name: title };
-      break;
+      return { name: title() };
     case "plugin":
-      wordsFrom = { name: actor.actorId };
-      break;
+      return { name: actor.actorId };
     default:
-      wordsFrom = { name: person };
+      return { name: person() };
   }
+}
+
+/**
+ * The key an actor used, as an item says it. A key's own row names its key
+ * in the words. An agent's row through a key names only the person, so its
+ * key is given only to a reader who may read API key changes, by the rule
+ * that names a key's maker.
+ */
+function keyPartOf(
+  actor: RowActor,
+  key: string | null,
+  keyInfo: { name: string | null; maker: string | null } | undefined,
+  wordsFrom: WordsFrom,
+  names: PageNames,
+  readsMakers: boolean
+): Pick<ActivityLogActor, "key"> {
+  if (!key) return {};
+  if (actor.throughKey && !readsMakers) return {};
   return {
-    kind: actor.kind,
-    source: actor.source,
-    words: actorWording(actor, {
-      ...wordsFrom,
-      principalMark: principalMarkOf(actor),
-    }),
-    ...(actor.kind === "agent"
-      ? {
-          agent: {
-            name: actor.agentName,
-            door: textOf(entry.row.door),
-            session: textOf(entry.row.agentSessionId),
-            approvedVia: actor.approvedVia,
-            decision: actor.approvalDecision,
-          },
-        }
-      : {}),
-    ...(actor.kind === "deployment"
-      ? {
-          deployment: {
-            host: actor.deploymentHost,
-            commit: actor.deploymentCommit,
-          },
-        }
-      : {}),
+    key: {
+      id: key,
+      name: keyInfo?.name ?? null,
+      madeBy: actor.throughKey
+        ? (wordsFrom.forPerson ?? null)
+        : makerNamed(keyInfo?.maker ?? null, names, readsMakers),
+    },
   };
+}
+
+/** An agent's or a deployment's own facts, for an actor that is one. */
+function agentPartOf(
+  entry: ActivityLogRow,
+  actor: RowActor
+): Pick<ActivityLogActor, "agent" | "deployment"> {
+  if (actor.kind === "agent") {
+    return {
+      agent: {
+        name: actor.agentName,
+        door: textOf(entry.row.door),
+        session: textOf(entry.row.agentSessionId),
+        approvedVia: actor.approvedVia,
+        decision: actor.approvalDecision,
+      },
+    };
+  }
+  if (actor.kind === "deployment") {
+    return {
+      deployment: {
+        host: actor.deploymentHost,
+        commit: actor.deploymentCommit,
+      },
+    };
+  }
+  return {};
+}
+
+/**
+ * The person `words` names for `actor`, from the same names `words` was made
+ * of, so the item never names anyone its words don't: a person or an agent's
+ * principal by `name`, a key's maker by `forPerson`, an automation's run-as
+ * person by `forPerson`; a plugin-defined person as their words, with no id.
+ */
+function namedOf(
+  actor: RowActor,
+  wordsFrom: WordsFrom,
+  words: string,
+  keyMaker: string | null
+): { person?: { id: string | null; name: string } } {
+  if (actor.variant !== "named") return {};
+  if (
+    actor.kind === "person" ||
+    (actor.kind === "agent" && !actor.throughKey)
+  ) {
+    return ownPersonOf(actor, wordsFrom.name ?? null, words);
+  }
+  if (actor.kind === "agent" || actor.kind === "automation") {
+    const name = wordsFrom.forPerson ?? null;
+    const id = actor.kind === "agent" ? keyMaker : actor.actorId;
+    return name === null ? {} : { person: { id, name } };
+  }
+  return {};
+}
+
+/** A person acting as themselves, or the person an agent acted as. */
+function ownPersonOf(
+  actor: RowActor,
+  name: string | null,
+  words: string
+): { person?: { id: string | null; name: string } } {
+  if (actor.principal) {
+    return actor.principal.erased
+      ? {}
+      : { person: { id: null, name: principalWordsOf(actor, words) } };
+  }
+  return name === null ? {} : { person: { id: actor.actorId, name } };
+}
+
+/**
+ * Who made a key, on the key's own row, for a reader who may be told:
+ * `readsKeyMakers`, the rule a key's own security rows are read under.
+ */
+function makerNamed(
+  maker: string | null,
+  names: PageNames,
+  readsMakers: boolean
+): string | null {
+  if (!readsMakers || maker === null) return null;
+  return names.users.get(maker) ?? null;
+}
+
+/**
+ * A plugin-defined person's own words: the whole of a person's words, or the
+ * part after "for " in an agent's.
+ */
+function principalWordsOf(actor: RowActor, words: string): string {
+  if (actor.kind !== "agent") return words;
+  const name = actor.agentName ?? "Agent";
+  const rest = words.slice(`${name}, for `.length);
+  const approval = rest.indexOf(", ");
+  return approval === -1 ? rest : rest.slice(0, approval);
+}
+
+/**
+ * Whether a row's entry was found deleted, which the visibility pass marks
+ * when it takes the entry out of the row. A row redacted for any other reason
+ * (a closed collection, a link for owners only, a row nothing can judge)
+ * names an entry that may still exist, and is not marked.
+ */
+function documentGone(row: Record<string, unknown>): boolean {
+  return row.documentGone === true;
 }
 
 /** What an activity row is about. */
@@ -927,9 +1100,11 @@ function activityTargetOf(row: Record<string, unknown>): ActivityLogTarget {
   if (subject === "single") {
     return { kind: "single", slug, label: textOf(row.entryTitle) };
   }
+  // A Single is replaced rather than removed, so only an entry is ever gone.
+  if (documentGone(row)) return { kind: "entry", slug, exists: false };
   const id = textOf(row.entryId);
-  // A row whose entry the rules took out (deleted since, or closed to the
-  // reader) names its collection alone.
+  // A row whose entry the rules took out for another reason (closed to the
+  // reader, or one nothing can judge) names its collection alone.
   return id === null
     ? { kind: "collection", slug }
     : { kind: "entry", slug, id, label: textOf(row.entryTitle), exists: true };
@@ -964,6 +1139,9 @@ function securityTargetOf(
   if (single !== null) return { kind: "single", slug: single };
   const collection = textOf(metadata?.collection);
   if (collection === null) return null;
+  if (documentGone(entry.row)) {
+    return { kind: "entry", slug: collection, exists: false };
+  }
   const id = textOf(metadata?.entryId) ?? textOf(metadata?.id);
   return id === null
     ? { kind: "collection", slug: collection }
@@ -988,12 +1166,22 @@ function activityKindId(row: Record<string, unknown>): string {
     : (textOf(row.subjectKind) ?? "collection");
 }
 
-/** A row's facts: its metadata, without the changed field names. */
+/**
+ * A row's facts: the metadata keys its kind declares, as the row's writer
+ * keeps them (`declaredFactsOf`), without the changed field names, which an
+ * item carries apart. A row written before that projection, or by a writer
+ * that went around it, shows no other key; a kind nothing declares now shows
+ * none.
+ */
 function factsOf(
-  metadata: Record<string, unknown> | null
+  metadata: Record<string, unknown> | null,
+  declared: readonly string[]
 ): Record<string, unknown> | undefined {
   if (metadata === null) return undefined;
-  const { changedFields: _fields, ...facts } = metadata;
+  const { changedFields: _fields, ...facts } = declaredFactsOf(
+    metadata,
+    declared
+  );
   return Object.keys(facts).length > 0 ? facts : undefined;
 }
 
@@ -1010,6 +1198,8 @@ interface RecordParts {
   what: ActivityLogItem["what"];
   target: ActivityLogTarget | null;
   changedFields?: string[];
+  /** The metadata keys the row's kind declares. */
+  facts: readonly string[];
 }
 
 /** An activity row's own parts. */
@@ -1022,15 +1212,17 @@ function activityParts(row: Record<string, unknown>): RecordParts {
     keptEvent: row.keptEvent,
   });
   const changedFields = changedFieldsOf(row.metadata);
+  const rowKind = {
+    subjectKind: textOf(row.subjectKind),
+    collection: String(row.collection),
+    action: textOf(row.action),
+    agentName: textOf(row.agentName),
+    agentSessionId: textOf(row.agentSessionId),
+  };
   return {
     record: "activity",
-    reading: activityRowKindReading({
-      subjectKind: textOf(row.subjectKind),
-      collection: String(row.collection),
-      action: textOf(row.action),
-      agentName: textOf(row.agentName),
-      agentSessionId: textOf(row.agentSessionId),
-    }),
+    reading: activityRowKindReading(rowKind),
+    facts: activityRowFacts(rowKind),
     kindId: activityKindId(row),
     what: {
       action: String(row.action),
@@ -1047,6 +1239,7 @@ function securityParts(entry: ActivityLogRow, names: PageNames): RecordParts {
   return {
     record: "security",
     reading: auditKindReading(kind),
+    facts: auditKindFacts(kind),
     kindId: kind,
     what: { action: kind },
     target: securityTargetOf(entry, names),
@@ -1056,10 +1249,11 @@ function securityParts(entry: ActivityLogRow, names: PageNames): RecordParts {
 /** A row's optional details: its facts, language, closure and owner-only fields. */
 function detailsOf(
   entry: ActivityLogRow,
-  owner: boolean
+  owner: boolean,
+  declared: readonly string[]
 ): Partial<ActivityLogItem> {
   const { row } = entry;
-  const facts = factsOf(activityMetadataOf(row.metadata));
+  const facts = factsOf(activityMetadataOf(row.metadata), declared);
   const locale = textOf(row.locale);
   return {
     ...(facts ? { facts } : {}),
@@ -1072,11 +1266,29 @@ function detailsOf(
   };
 }
 
+/**
+ * What an item may tell its reader beyond the row: the IP address and
+ * browser (an owner's alone), and who made an API key on the key's own row
+ * (`readsKeyMakers`).
+ */
+interface ItemReader {
+  owner: boolean;
+  readsKeyMakers: boolean;
+}
+
+/** The item reader `viewer` is. */
+function itemReaderOf(viewer: ActivityViewer): ItemReader {
+  return {
+    owner: viewer.kind === "resolved" && viewer.owner,
+    readsKeyMakers: readsKeyMakers(viewer),
+  };
+}
+
 function itemOf(
   entry: ActivityLogRow,
   actor: RowActor,
   names: PageNames,
-  owner: boolean
+  reader: ItemReader
 ): ActivityLogItem {
   const parts =
     entry.source === "activity"
@@ -1092,10 +1304,10 @@ function itemOf(
     },
     kind: { id: parts.kindId, label: parts.reading.label },
     what: parts.what,
-    actor: actorOf(entry, actor, names),
+    actor: actorOf(entry, actor, names, reader.readsKeyMakers),
     target: parts.target,
     ...(parts.changedFields ? { changedFields: parts.changedFields } : {}),
-    ...detailsOf(entry, owner),
+    ...detailsOf(entry, reader.owner, parts.facts),
   };
 }
 
@@ -1103,14 +1315,14 @@ function itemOf(
 async function itemsOf(
   adapter: DrizzleAdapter,
   rows: readonly ActivityLogRow[],
-  owner: boolean
+  reader: ItemReader
 ): Promise<ActivityLogItem[]> {
   const read = rows.map(entry => ({
     entry,
     actor: rowActor(storedActorOf(entry)),
   }));
   const names = await namesOf(adapter, read);
-  return read.map(({ entry, actor }) => itemOf(entry, actor, names, owner));
+  return read.map(({ entry, actor }) => itemOf(entry, actor, names, reader));
 }
 
 // --------------------------------------------------------- filter choices --
@@ -1152,7 +1364,71 @@ export interface ActivityLogFilterChoices {
     label: string;
     choices?: PluginAuditFilterChoice[];
   }[];
+  /**
+   * How long each record keeps its rows, as the site's configuration sets
+   * them.
+   *
+   * @experimental
+   */
+  retention: ActivityLogRetention;
+  /**
+   * The site's IANA time zone, as its general settings set it, or `null`
+   * where none is set, so a reader groups days in their own zone, as every
+   * other answer leaves them.
+   *
+   * @experimental
+   */
+  timezone: string | null;
   incomplete: boolean;
+}
+
+/**
+ * What the site says that the filters answer carries, read by the route
+ * where the site's services are: the retention it was configured with, and
+ * the time zone its general settings name.
+ *
+ * @experimental
+ */
+export interface ActivityLogSite {
+  /** The site's configured retention, before any reload. */
+  auditRetention?: ResolvedAuditRetentionConfig;
+  /** The site's time zone, or `null` where none is set. */
+  timezone?: string | null;
+}
+
+/**
+ * How long each record keeps its rows, in milliseconds. `false` keeps them
+ * forever.
+ *
+ * @experimental
+ */
+export interface ActivityLogRetention {
+  /** Content activity (`activity_log`). */
+  activityMaxAgeMs: number | false;
+  /** Sign-ins and security (`audit_log`). */
+  securityMaxAgeMs: number | false;
+  /**
+   * Agents' reads. They are content activity rows, pruned with the rest of
+   * `activity_log`, so this is the window that applies to them now, not a
+   * window of their own: none prunes them apart yet.
+   */
+  agentReadsMaxAgeMs: number | false;
+}
+
+/**
+ * The windows the retention passes prune with: the reloaded policy, else the
+ * built one. None at all prunes nothing, so it reads as kept forever.
+ */
+function retentionOf(
+  built: ResolvedAuditRetentionConfig | undefined
+): ActivityLogRetention {
+  const policy = activeAuditRetention(built);
+  const activityMaxAgeMs = policy?.activityMaxAgeMs ?? false;
+  return {
+    activityMaxAgeMs,
+    securityMaxAgeMs: policy?.authMaxAgeMs ?? false,
+    agentReadsMaxAgeMs: activityMaxAgeMs,
+  };
 }
 
 /** How many people, keys, roles or agent names one list of choices offers. */
@@ -1191,10 +1467,27 @@ async function choicesFrom(
 }
 
 /**
- * Every agent the log names, in one read of each record: an owner's choices,
- * since an owner is shown every row.
+ * The first {@link MAX_CHOICES} of `names` in order, and whether any were
+ * left out, which says the choices are incomplete.
  */
-async function everyAgentNamed(adapter: DrizzleAdapter): Promise<string[]> {
+function firstChoices(names: ReadonlySet<string>): {
+  names: string[];
+  incomplete: boolean;
+} {
+  return {
+    names: [...names].sort((x, y) => x.localeCompare(y)).slice(0, MAX_CHOICES),
+    incomplete: names.size > MAX_CHOICES,
+  };
+}
+
+/**
+ * Every agent the log names, in one read of each record: an owner's choices,
+ * since an owner is shown every row. One past the bound is read, so a cut
+ * list says so.
+ */
+async function everyAgentNamed(
+  adapter: DrizzleAdapter
+): Promise<{ names: string[]; incomplete: boolean }> {
   const names = new Set<string>();
   for (const trail of ["activity", "security"] as const) {
     const rows = await adapter.select<Record<string, unknown>>(
@@ -1203,7 +1496,7 @@ async function everyAgentNamed(adapter: DrizzleAdapter): Promise<string[]> {
         columns: ["agentName"],
         distinct: true,
         where: { and: [{ column: "agentName", op: "IS NOT NULL" }] },
-        limit: MAX_CHOICES,
+        limit: MAX_CHOICES + 1,
       }
     );
     for (const row of rows) {
@@ -1211,7 +1504,7 @@ async function everyAgentNamed(adapter: DrizzleAdapter): Promise<string[]> {
       if (name) names.add(name);
     }
   }
-  return [...names].sort((x, y) => x.localeCompare(y)).slice(0, MAX_CHOICES);
+  return firstChoices(names);
 }
 
 /**
@@ -1230,7 +1523,7 @@ async function agentChoices(
   userId: string
 ): Promise<{ names: string[]; incomplete: boolean }> {
   if (viewer.owner) {
-    return { names: await everyAgentNamed(adapter), incomplete: false };
+    return everyAgentNamed(adapter);
   }
   if (!peopleReader && userId === "") return { names: [], incomplete: false };
   const query: ActivityLogQuery = {
@@ -1256,9 +1549,14 @@ async function agentChoices(
     const name = textOf(entry.row.agentName);
     if (name) names.add(name);
   }
+  const first = firstChoices(names);
   return {
-    names: [...names].sort((x, y) => x.localeCompare(y)).slice(0, MAX_CHOICES),
-    incomplete: !walked.ended || walked.incomplete || viewer.ownerUnknown,
+    names: first.names,
+    incomplete:
+      first.incomplete ||
+      !walked.ended ||
+      walked.incomplete ||
+      viewer.ownerUnknown,
   };
 }
 
@@ -1385,7 +1683,8 @@ async function agentFilterChoicesOf(
  */
 export async function activityLogFilterChoices(
   adapter: DrizzleAdapter,
-  reader: ActivityLogReader
+  reader: ActivityLogReader,
+  site: ActivityLogSite = {}
 ): Promise<ActivityLogFilterChoices> {
   const viewer = await resolveActivityViewer(reader.auth, reader.caller);
   const aiOff = aiTurnedOff();
@@ -1424,6 +1723,8 @@ export async function activityLogFilterChoices(
       roles,
       keys,
     },
+    retention: retentionOf(site.auditRetention),
+    timezone: site.timezone ?? null,
     // A collection or Single whose check could not be answered is not
     // offered, and an agent walk the bound stopped, and the answer says
     // some may be missing.
