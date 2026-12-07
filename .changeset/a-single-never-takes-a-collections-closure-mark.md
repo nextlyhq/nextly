@@ -30,4 +30,4 @@
 "@nextlyhq/plugin-commerce": patch
 ---
 
-A Single no longer takes a collection's "closed to super-admin" mark. A collection closed from the admin keeps its mark stored after it is removed, and a Single made later under the same slug was refused to its owners by every reader that asks whether an entity may be read (the dashboard's cards, the activity log and others). Closing now applies to a collection alone, as the access gate already asked it; a closed collection is refused to super-admins as before.
+A Single no longer takes a collection's "closed to super-admin" mark. A collection closed from the admin keeps its mark stored after it is removed, and a Single made later under the same slug was refused to its owners by every reader that asks whether an entity may be read (the dashboard's cards, the activity log and others). Closing now applies to a collection alone, as the access gate already asked it; a closed collection is refused to super-admins as before. What the removed collection left under the slug stays out of sight: its rows stay off the dashboard's Team activity card, and its deleted documents' history is read by no one, owners included.
