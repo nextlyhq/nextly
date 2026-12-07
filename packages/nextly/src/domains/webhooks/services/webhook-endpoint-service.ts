@@ -43,6 +43,7 @@ import type {
   nextlyWebhooks as webhooksSqlite,
   nextlyWebhookDeliveries as deliveriesSqlite,
 } from "../../../schemas/webhooks/sqlite";
+import type { RequestActor } from "../../../auth/request-actor";
 import { BaseService } from "../../../shared/base-service";
 import {
   ExternalUrlError,
@@ -73,6 +74,7 @@ import {
 } from "../secret-entries";
 import { runEndpointProbe, type WebhookTestResult } from "../test-endpoint";
 import { REDACTED_HEADER_VALUE } from "../types";
+import { recordWebhookChange } from "../webhook-activity";
 import type { WebhookEventSubscription } from "../types";
 
 /**
@@ -244,6 +246,52 @@ async function lockedLiveRow<R>(
 }
 
 /**
+ * A stored value as it compares: a JSON column read back as text on SQLite is
+ * parsed, so an array or object compares by content, not by spelling.
+ */
+function storedShape(value: unknown): string {
+  if (typeof value === "string") {
+    try {
+      return JSON.stringify(JSON.parse(value));
+    } catch {
+      return JSON.stringify(value);
+    }
+  }
+  return JSON.stringify(value ?? null);
+}
+
+/**
+ * The names of the fields an update moves on `row`, as the request names
+ * them. A field sent as it stands moves nothing, as an edit form resends
+ * every field. Compared, never recorded: a header's value is a credential.
+ */
+function movedFields(
+  row: WebhookRow,
+  patch: UpdateWebhookEndpointInput
+): string[] {
+  const moved: string[] = [];
+  if (patch.name !== undefined && patch.name !== row.name) moved.push("name");
+  if (patch.url !== undefined && patch.url !== row.url) moved.push("url");
+  if (
+    patch.eventTypes !== undefined &&
+    storedShape(patch.eventTypes) !== storedShape(row.eventTypes)
+  ) {
+    moved.push("eventTypes");
+  }
+  // Truthiness, not a strict compare: SQLite stores the flag as 0/1.
+  if (patch.enabled !== undefined && patch.enabled !== Boolean(row.enabled)) {
+    moved.push("enabled");
+  }
+  if (
+    patch.headers !== undefined &&
+    storedShape(patch.headers) !== storedShape(row.headers)
+  ) {
+    moved.push("headers");
+  }
+  return moved;
+}
+
+/**
  * The subset of the Drizzle fluent API a write needs, so a `BaseService`
  * transaction handle (typed `unknown`) can be narrowed without pulling in a
  * dialect-specific driver type. Matches the `DrizzleTransactionLike` shape used
@@ -253,6 +301,22 @@ interface DrizzleWriteExecutor {
   update(table: unknown): {
     set(data: unknown): { where(condition: unknown): Promise<unknown> };
   };
+}
+
+/** The read of an endpoint's name, in a transaction. */
+interface DrizzleNameReader {
+  select(fields: unknown): {
+    from(table: unknown): {
+      where(condition: unknown): {
+        limit(count: number): Promise<Array<{ name: string }>>;
+      };
+    };
+  };
+}
+
+/** The insert a new endpoint's row is written with, in its transaction. */
+interface DrizzleInsertExecutor {
+  insert(table: unknown): { values(row: unknown): Promise<unknown> };
 }
 
 /** Replace every stored header value with the redaction placeholder. */
@@ -561,7 +625,19 @@ export class WebhookEndpointService extends BaseService {
       updatedAt: now,
     };
 
-    await this.query(() => this.db.insert(this.table).values(row));
+    // The endpoint and its row in one transaction: a row is never written
+    // for an endpoint that was not, nor an endpoint left unrecorded.
+    await this.query(() =>
+      this.withTransaction(async tx => {
+        await (tx as DrizzleInsertExecutor).insert(this.table).values(row);
+        await recordWebhookChange(tx, {
+          action: "create",
+          webhookId: row.id,
+          name: row.name,
+          actor: createdBy === null ? null : { type: "user", id: createdBy },
+        });
+      })
+    );
     await this.refreshRecordingGate();
 
     return { endpoint: this.toSummary(row), secret };
@@ -605,7 +681,8 @@ export class WebhookEndpointService extends BaseService {
    */
   async updateEndpoint(
     id: string,
-    patch: UpdateWebhookEndpointInput
+    patch: UpdateWebhookEndpointInput,
+    actor?: RequestActor | null
   ): Promise<WebhookEndpointSummary> {
     if (patch.url !== undefined) {
       // Not found before a URL is resolved, as every other read answers it.
@@ -613,7 +690,7 @@ export class WebhookEndpointService extends BaseService {
       await this.assertDeliverableUrl(patch.url);
     }
     const { endpoint } = await this.changeThenRead(id, () =>
-      this.writeUpdate(id, patch)
+      this.writeUpdate(id, patch, actor)
     );
     return endpoint;
   }
@@ -621,7 +698,8 @@ export class WebhookEndpointService extends BaseService {
   /** The update's write, and what follows it once committed. */
   private async writeUpdate(
     id: string,
-    patch: UpdateWebhookEndpointInput
+    patch: UpdateWebhookEndpointInput,
+    actor: RequestActor | null | undefined
   ): Promise<void> {
     // The row is read under its lock and written in the same transaction, so
     // what the write decides from it (turned back on or not) is what is
@@ -659,6 +737,23 @@ export class WebhookEndpointService extends BaseService {
         // plain field update cannot skip it, and in the same transaction, so
         // the endpoint is never off with deliveries still queued for it.
         if (patch.enabled === false) await endQueuedDeliveries(tx, id, now);
+        // In the same transaction, under the row's lock, judged against the
+        // row as it stood: a switch-off the site committed first is read as
+        // off, so turning it on is recorded as turning it on.
+        const moved = movedFields(row, patch);
+        const switched = moved.includes("enabled")
+          ? patch.enabled
+            ? ("switched-on" as const)
+            : ("switched-off" as const)
+          : undefined;
+        await recordWebhookChange(tx, {
+          action: "update",
+          webhookId: id,
+          name: patch.name ?? row.name,
+          changedFields: moved,
+          ...(switched ? { operation: switched } : {}),
+          actor,
+        });
         return true;
       })
     );
@@ -739,9 +834,10 @@ export class WebhookEndpointService extends BaseService {
    */
   async setEnabled(
     id: string,
-    enabled: boolean
+    enabled: boolean,
+    actor?: RequestActor | null
   ): Promise<WebhookEndpointSummary> {
-    return this.updateEndpoint(id, { enabled });
+    return this.updateEndpoint(id, { enabled }, actor);
   }
 
   /**
@@ -757,7 +853,10 @@ export class WebhookEndpointService extends BaseService {
    * this is for one you are finished with but whose record still matters. A row
    * once retired is not resurrected — a later registration is a new endpoint.
    */
-  async deleteEndpoint(id: string): Promise<void> {
+  async deleteEndpoint(
+    id: string,
+    actor?: RequestActor | null
+  ): Promise<void> {
     // Whether it is there, not how it reads: retiring an endpoint never
     // waits on its missed events being counted.
     if (!(await this.isLive(id))) throw this.notFound(id);
@@ -776,7 +875,14 @@ export class WebhookEndpointService extends BaseService {
     // what the delivery history needs and is what is kept.
     await this.query(() =>
       this.withTransaction(async tx => {
-        const txDb = tx as DrizzleWriteExecutor;
+        const txDb = tx as DrizzleWriteExecutor & DrizzleNameReader;
+        // Its name as it stood, read in the deletion's transaction, for the
+        // row that records it.
+        const [named] = await txDb
+          .select({ name: this.table.name })
+          .from(this.table)
+          .where(and(eq(this.table.id, id), isNull(this.table.deletedAt)))
+          .limit(1);
         await txDb
           .update(this.table)
           .set({
@@ -788,6 +894,15 @@ export class WebhookEndpointService extends BaseService {
           })
           .where(eq(this.table.id, id));
         await this.cancelQueuedDeliveries(txDb, id, "webhook deleted");
+        // Only when this deletion found it: one deleted at the same moment
+        // by another request is that request's to record.
+        if (named === undefined) return;
+        await recordWebhookChange(tx, {
+          action: "delete",
+          webhookId: id,
+          name: named.name,
+          actor,
+        });
       })
     );
     await this.refreshRecordingGate();
@@ -873,11 +988,14 @@ export class WebhookEndpointService extends BaseService {
     mutate: (
       row: { secretHash: unknown; secretPrefix: string; createdAt: Date },
       now: Date
-    ) => { entries: StoredSecretEntry[]; result: T }
+    ) => { entries: StoredSecretEntry[]; result: T; moved: boolean },
+    operation: "secret-rotated" | "old-secrets-expired",
+    actor: RequestActor | null | undefined
   ): Promise<T> {
     const outcome = await this.query(() =>
       this.adapter.transaction(async tx => {
         const row = await lockedLiveRow<{
+          name: string;
           secretHash: unknown;
           secretPrefix: string;
           createdAt: Date;
@@ -885,7 +1003,7 @@ export class WebhookEndpointService extends BaseService {
         if (row === null) return null;
 
         const now = new Date();
-        const { entries, result } = mutate(row, now);
+        const { entries, result, moved } = mutate(row, now);
         await tx.update(
           "nextly_webhooks",
           {
@@ -895,6 +1013,17 @@ export class WebhookEndpointService extends BaseService {
           },
           { and: [{ column: "id", op: "=", value: id }] }
         );
+        // Named, never the secret: a rotation always moves the secret, an
+        // expiry only when it retired one.
+        if (moved) {
+          await recordWebhookChange(tx, {
+            action: "update",
+            webhookId: id,
+            name: row.name,
+            operation,
+            actor,
+          });
+        }
         return { result };
       })
     );
@@ -918,12 +1047,13 @@ export class WebhookEndpointService extends BaseService {
    */
   async rotateSecret(
     id: string,
-    input: RotateWebhookSecretInput = {}
+    input: RotateWebhookSecretInput = {},
+    actor?: RequestActor | null
   ): Promise<CreatedWebhookEndpoint> {
     const overlapSeconds = this.resolveOverlapSeconds(input.overlapSeconds);
 
     const { result: secret, endpoint } = await this.changeThenRead(id, () =>
-      this.rotateLockedSecrets(id, overlapSeconds)
+      this.rotateLockedSecrets(id, overlapSeconds, actor)
     );
     return { endpoint, secret };
   }
@@ -931,7 +1061,8 @@ export class WebhookEndpointService extends BaseService {
   /** The rotation's write under the row lock, and the registry refreshed. */
   private async rotateLockedSecrets(
     id: string,
-    overlapSeconds: number
+    overlapSeconds: number,
+    actor: RequestActor | null | undefined
   ): Promise<string> {
     const secret = await this.withLockedSecrets(id, (row, now) => {
       const fresh = generateWebhookSecret();
@@ -953,8 +1084,8 @@ export class WebhookEndpointService extends BaseService {
           ).toISOString(),
         });
       }
-      return { entries, result: fresh };
-    });
+      return { entries, result: fresh, moved: true };
+    }, "secret-rotated", actor);
 
     // The delivery path reads secrets from its own row, but the cached registry
     // still lists this endpoint; invalidate so nothing serves a stale copy.
@@ -968,14 +1099,25 @@ export class WebhookEndpointService extends BaseService {
    * switched. Runs under the same row lock, so it cannot race a rotation or a
    * delete. A no-op (beyond a timestamp touch) when there is nothing to expire.
    */
-  async expireOldSecrets(id: string): Promise<WebhookEndpointSummary> {
+  async expireOldSecrets(
+    id: string,
+    actor?: RequestActor | null
+  ): Promise<WebhookEndpointSummary> {
     const { endpoint } = await this.changeThenRead(id, async () => {
-      await this.withLockedSecrets(id, (row, now) => {
-        const primaryOnly = this.liveSecretEntries(row, now).filter(
-          entry => entry.expiresAt === null
-        );
-        return { entries: primaryOnly, result: undefined };
-      });
+      await this.withLockedSecrets(
+        id,
+        (row, now) => {
+          const live = this.liveSecretEntries(row, now);
+          const primaryOnly = live.filter(entry => entry.expiresAt === null);
+          return {
+            entries: primaryOnly,
+            result: undefined,
+            moved: primaryOnly.length < live.length,
+          };
+        },
+        "old-secrets-expired",
+        actor
+      );
       await this.refreshRecordingGate();
     });
     return endpoint;
@@ -1195,13 +1337,18 @@ export class WebhookEndpointService extends BaseService {
    * @throws {NextlyError} `NOT_FOUND` for no live endpoint; `CONFLICT` while
    *   it is still off, or when there is no offer to act on.
    */
-  async resendMissedEvents(id: string): Promise<{ resent: number }> {
+  async resendMissedEvents(
+    id: string,
+    actor?: RequestActor | null
+  ): Promise<{ resent: number }> {
     const resent = await this.settleMissedEvents(
       id,
       async (tx, row, window) => {
         const missed = await missedEvents(tx, toEndpoint({ ...row }), window);
         return resendMissedEvents(tx, id, missed, new Date());
-      }
+      },
+      "missed-resent",
+      actor
     );
     return { resent };
   }
@@ -1212,8 +1359,16 @@ export class WebhookEndpointService extends BaseService {
    *
    * @throws {NextlyError} as {@link resendMissedEvents} does.
    */
-  async declineMissedEvents(id: string): Promise<void> {
-    await this.settleMissedEvents(id, () => Promise.resolve(0));
+  async declineMissedEvents(
+    id: string,
+    actor?: RequestActor | null
+  ): Promise<void> {
+    await this.settleMissedEvents(
+      id,
+      () => Promise.resolve(0),
+      "missed-declined",
+      actor
+    );
   }
 
   /**
@@ -1227,7 +1382,9 @@ export class WebhookEndpointService extends BaseService {
       tx: TransactionContext,
       row: WebhookRow,
       window: MissedEventsWindow
-    ) => Promise<number>
+    ) => Promise<number>,
+    operation: "missed-resent" | "missed-declined",
+    actor: RequestActor | null | undefined
   ): Promise<number> {
     const outcome = await this.query(() =>
       this.adapter.transaction(async tx => {
@@ -1250,6 +1407,16 @@ export class WebhookEndpointService extends BaseService {
           },
           { and: [{ column: "id", op: "=", value: id }] }
         );
+        // The person's answer, in the transaction that ends the offer: of
+        // two answers given at once, only the one that found it is recorded.
+        await recordWebhookChange(tx, {
+          action: "update",
+          webhookId: id,
+          name: row.name,
+          operation,
+          ...(operation === "missed-resent" ? { resent: count } : {}),
+          actor,
+        });
         return { count };
       })
     );

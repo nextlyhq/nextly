@@ -89,6 +89,9 @@ const fakeAdapter = () => {
     update: empty,
     insertMany: empty,
     insert: async <T>(): Promise<T> => undefined as T,
+    // The switch-off's activity row is written through it; nothing here
+    // switches an endpoint off.
+    getDrizzle: <T>(): T => undefined as T,
   };
   const transaction: WebhookDrainDatabase["transaction"] = <T>(
     fn: (ctx: never) => Promise<T>

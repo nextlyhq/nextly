@@ -271,7 +271,12 @@ const USER_METHODS: Record<string, MethodHandler<UsersService>> = {
       const b = body as { passwordHash?: string } | undefined;
       if (!p.userId || !b?.passwordHash)
         throw new Error("UserId and passwordHash are required");
-      await svc.updatePasswordHash(p.userId, b.passwordHash);
+      // Who the request authenticated as, for the change's security row.
+      await svc.updatePasswordHash(
+        p.userId,
+        b.passwordHash,
+        currentRequestCaller()
+      );
       return respondAction("Password hash updated.");
     },
   },

@@ -40,6 +40,7 @@ import {
   securityActorColumns,
   type SecurityActor,
 } from "./api-key-service";
+import { recordPeopleChange } from "./people-change-row";
 import { refuseLinkingPublicRole } from "./public-role";
 import { refuseGrantingSuperAdmin } from "./super-admin-grant";
 
@@ -99,16 +100,7 @@ async function recordRoleChange(
   if (ends && !Number.isNaN(ends.getTime())) {
     metadata.expiresAt = ends.toISOString();
   }
-  const event: AuditEvent = {
-    kind,
-    targetUserId: userId,
-    metadata,
-    ...securityActorColumns(by, metadata),
-  };
-  await buildAuditLogWriter(getService as (name: string) => unknown).write(
-    event,
-    { tx }
-  );
+  await recordPeopleChange(tx, kind, by, { targetUserId: userId, metadata });
 }
 
 /**
@@ -116,7 +108,7 @@ async function recordRoleChange(
  * `tx`, written by the deletion once it has erased the person: it names who
  * deleted them and the deleted account's id, and nothing that identifies the
  * person. A key that deleted it is named by its maker, with the key's id in
- * the metadata; `by` is that actor, as {@link deletionActor} read it. A row
+ * the metadata; `by` is that actor, as {@link securityActorFor} read it. A row
  * that cannot be stored never fails the deletion.
  */
 export async function recordUserDeleted(
@@ -143,12 +135,12 @@ export async function recordUserDeleted(
 }
 
 /**
- * Who made a deletion, as its row names them: a person, or a key with its
- * maker's account; none for trusted server code. Read in `tx` before the
- * deletion locks the account it removes, so the deletion can lock this one
- * first, as every other change locks its actor's account first.
+ * Who made a change to people or their access, as its security row names
+ * them: a person, or a key with its maker's account; none for trusted server
+ * code. Read in `tx` before the change locks the rows it writes, so the
+ * change can lock this account first, as every such change does.
  */
-export async function deletionActor(
+export async function securityActorFor(
   tx: unknown,
   actor: RequestActor | undefined
 ): Promise<SecurityActor | undefined> {

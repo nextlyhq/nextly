@@ -27,6 +27,7 @@ import {
   withSessionCacheHeaders,
 } from "../../api/response-shapes";
 import { currentRequestCaller } from "../../auth/caller-scope";
+import type { SecurityActor } from "../../domains/auth/services/api-key-service";
 import { NextlyError } from "../../errors/nextly-error";
 import type { ServiceContainer } from "../../services";
 import { toPaginationMeta } from "../helpers/service-envelope";
@@ -69,6 +70,16 @@ function assignmentRefusal(statusCode: number): NextlyError {
     });
   }
   return NextlyError.internal({ logContext: { statusCode } });
+}
+
+/**
+ * Who a role change dispatched here is recorded as made by: the caller the
+ * request authenticated as, or `null`, core, for server code dispatching
+ * with no request. Never omitted, which would read as the site's own work
+ * and write no row (`role-change-rows`).
+ */
+function requestCaller(): SecurityActor | null {
+  return currentRequestCaller() ?? null;
 }
 
 /** A role made through a request may not be marked as a system role. */
@@ -260,8 +271,11 @@ const RBAC_METHODS: Record<string, MethodHandler<RbacContainer>> = {
       // only `false`, and the service decides a role made here is not a
       // system role.
       const { isSystem: _requested, ...input } = b as Record<string, unknown>;
+      // Who the request authenticated as, for the role's security row;
+      // `null` for server code dispatching with no request, recorded as core.
       const role = await c.roles.createRole(
-        input as Parameters<typeof c.roles.createRole>[0]
+        input as Parameters<typeof c.roles.createRole>[0],
+        { by: requestCaller() }
       );
       return respondMutation("Role created.", role, { status: 201 });
     },
@@ -270,14 +284,15 @@ const RBAC_METHODS: Record<string, MethodHandler<RbacContainer>> = {
     execute: async (c, p, body) => {
       if (!p.roleId || !body)
         throw new Error("RoleId and changes data are required");
-      const role = await c.roles.updateRole(p.roleId, body);
+      const role = await c.roles.updateRole(p.roleId, body, requestCaller());
       return respondMutation("Role updated.", role);
     },
   },
   deleteRole: {
     execute: async (c, p) => {
       const role = await c.roles.deleteRole(
-        requireParam(p, "roleId", "RoleId")
+        requireParam(p, "roleId", "RoleId"),
+        requestCaller()
       );
       return respondMutation("Role deleted.", role);
     },
@@ -399,10 +414,11 @@ const RBAC_METHODS: Record<string, MethodHandler<RbacContainer>> = {
       // addPermissionToRole may return void or a row; either way, the
       // useful info for the client is the role/action/resource trio
       // they just changed.
-      await c.rolePermissions.addPermissionToRole(p.roleId, {
-        action: b.action,
-        resource: b.resource,
-      });
+      await c.rolePermissions.addPermissionToRole(
+        p.roleId,
+        { action: b.action, resource: b.resource },
+        requestCaller()
+      );
       return respondAction("Permission added to role.", {
         roleId: p.roleId,
         action: b.action,
@@ -419,10 +435,11 @@ const RBAC_METHODS: Record<string, MethodHandler<RbacContainer>> = {
         // NextlyError(NOT_FOUND) for missing rows, which propagates to
         // the caller as an error response.
         const perm = await c.permissions.getPermissionById(p.permissionId);
-        await c.rolePermissions.removePermissionFromRole(p.roleId, {
-          action: perm.action,
-          resource: perm.resource,
-        });
+        await c.rolePermissions.removePermissionFromRole(
+          p.roleId,
+          { action: perm.action, resource: perm.resource },
+          requestCaller()
+        );
         return respondAction("Permission removed from role.", {
           roleId: p.roleId,
           permissionId: p.permissionId,
@@ -434,10 +451,11 @@ const RBAC_METHODS: Record<string, MethodHandler<RbacContainer>> = {
           "RoleId and permission data (action, resource) are required"
         );
       }
-      await c.rolePermissions.removePermissionFromRole(p.roleId, {
-        action: b.action,
-        resource: b.resource,
-      });
+      await c.rolePermissions.removePermissionFromRole(
+        p.roleId,
+        { action: b.action, resource: b.resource },
+        requestCaller()
+      );
       return respondAction("Permission removed from role.", {
         roleId: p.roleId,
         action: b.action,
@@ -456,7 +474,8 @@ const RBAC_METHODS: Record<string, MethodHandler<RbacContainer>> = {
       // asked for is stored as the plain four it stands for.
       const stored = await c.rolePermissions.setRolePermissions(
         p.roleId,
-        permissionIds
+        permissionIds,
+        { by: requestCaller() }
       );
       return respondAction("Role permissions updated.", {
         roleId: p.roleId,
@@ -563,7 +582,11 @@ const RBAC_METHODS: Record<string, MethodHandler<RbacContainer>> = {
       if (!childRoleId || !p.parentRoleId) {
         throw new Error("ChildRoleId and parentRoleId parameters are required");
       }
-      await c.roleInheritance.addRoleInheritance(childRoleId, p.parentRoleId);
+      await c.roleInheritance.addRoleInheritance(
+        childRoleId,
+        p.parentRoleId,
+        requestCaller()
+      );
       return respondAction("Role inheritance added.", {
         childRoleId,
         parentRoleId: p.parentRoleId,
@@ -577,7 +600,8 @@ const RBAC_METHODS: Record<string, MethodHandler<RbacContainer>> = {
       }
       await c.roleInheritance.removeRoleInheritance(
         p.childRoleId,
-        p.parentRoleId
+        p.parentRoleId,
+        requestCaller()
       );
       return respondAction("Role inheritance removed.", {
         childRoleId: p.childRoleId,

@@ -43,6 +43,8 @@ import type { EMAIL_PROVIDER_ACTIVITY_COLLECTION } from "../email/provider-activ
 import type { EMAIL_TEMPLATE_ACTIVITY_COLLECTION } from "../email/template-activity";
 import type { PLUGIN_SETTINGS_ACTIVITY_COLLECTION } from "../plugins/settings-activity";
 import type { RELEASE_ACTIVITY_COLLECTION } from "../releases/release-activity";
+import type { SCHEMA_ACTIVITY_COLLECTION } from "../schema/builder-save/schema-activity";
+import type { WEBHOOK_ACTIVITY_COLLECTION } from "../webhooks/webhook-activity";
 
 import type { ActivityKindDeclaration } from "./activity-types";
 
@@ -63,7 +65,9 @@ export type SettingsActivityNamespace =
   | typeof EMAIL_TEMPLATE_ACTIVITY_COLLECTION
   | typeof PLUGIN_SETTINGS_ACTIVITY_COLLECTION
   | typeof RELEASE_ACTIVITY_COLLECTION
-  | typeof EMAIL_DELIVERY_ACTIVITY_COLLECTION;
+  | typeof EMAIL_DELIVERY_ACTIVITY_COLLECTION
+  | typeof WEBHOOK_ACTIVITY_COLLECTION
+  | typeof SCHEMA_ACTIVITY_COLLECTION;
 
 /** The field names a settings change touched, which every namespace may carry. */
 const CHANGED_FIELDS = "changedFields";
@@ -84,12 +88,43 @@ export const SETTINGS_ACTIVITY_KINDS = {
     label: "Email templates",
     facts: ["templateKind", "operation", CHANGED_FIELDS],
   },
-  // A plugin's settings, and a workflow's (entries `workflow:<slug>`), which
-  // share the resource their routes are authorized with.
+  // The site's settings, a plugin's, and a workflow's (entries
+  // `workflow:<slug>`), which share the resource their routes are authorized
+  // with. `area` names which of the site's own settings a row is about:
+  // `general`, or `sidebar-groups` for the admin's custom sidebar groups.
   settings: {
     type: "settings",
-    label: "Plugin and workflow settings",
-    facts: ["plugin", "workflow", "grants", CHANGED_FIELDS],
+    label: "Settings",
+    facts: ["area", "plugin", "workflow", "grants", CHANGED_FIELDS],
+  },
+  // Webhook endpoints made, changed, switched off or on, deleted, and their
+  // missed events resent or declined. Read under `read-webhooks`, the
+  // permission the webhooks screen asks. `operation` names what happened
+  // beyond a plain change (`switched-off`, `switched-on`, `missed-resent`,
+  // `missed-declined`, `secret-rotated`, `old-secrets-expired`); the site's
+  // own switch-off adds `failures`, the failures in a row that ended it, and
+  // `status`, the last answer's HTTP status; a resend adds `resent`, how many
+  // events were queued again. Never an address, a header or an error's text.
+  webhooks: {
+    type: "settings",
+    label: "Webhooks",
+    facts: ["operation", "failures", "status", "resent", CHANGED_FIELDS],
+  },
+  // Schema Builder saves: a collection's, a Single's or a component's fields
+  // saved or the type deleted. One row per save, naming the type and the
+  // fields it added, removed and changed, by name; `changedFields` says
+  // whether its fields or which of its own settings moved. No permission is
+  // named after it, so owners read it.
+  schema: {
+    type: "data",
+    label: "Schema",
+    facts: [
+      "kind",
+      "fieldsAdded",
+      "fieldsRemoved",
+      "fieldsChanged",
+      CHANGED_FIELDS,
+    ],
   },
   // Renamed and deleted releases. Read under `read-content-releases`, the
   // permission the release list itself asks. Content, as a release is what

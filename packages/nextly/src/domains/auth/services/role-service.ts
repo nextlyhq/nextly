@@ -5,6 +5,7 @@ import { BaseService } from "../../../services/base-service";
 import type { Logger } from "../../../services/shared";
 
 import type { BuiltInRole } from "./public-role";
+import type { RoleChangeBy } from "./role-change-rows";
 import {
   type CreateRoleOptions,
   RoleMutationService,
@@ -209,6 +210,8 @@ export class RoleService extends BaseService {
    *
    * @param roleId - The role ID to update
    * @param changes - Fields to update
+   * @param by - Who is changing it, named by its security rows
+   *   (`role-change-rows`)
    * @throws NextlyError(NOT_FOUND) if no role has this id.
    * @throws NextlyError(FORBIDDEN) if the role is a system role.
    */
@@ -221,19 +224,22 @@ export class RoleService extends BaseService {
       level?: number;
       permissionIds?: string[];
       childRoleIds?: string[];
-    }
+    },
+    by?: RoleChangeBy
   ): Promise<void> {
-    return this.mutationService.updateRole(roleId, changes);
+    return this.mutationService.updateRole(roleId, changes, by);
   }
 
   /**
    * Delete a role and cascade delete related data.
    *
    * @param roleId - The role ID to delete
+   * @param by - Who is deleting it, named by its security row
+   *   (`role-change-rows`)
    * @throws NextlyError(NOT_FOUND) if no role has this id.
    * @throws NextlyError(FORBIDDEN) if the role is a system role.
    */
-  deleteRole(roleId: string): Promise<void> {
-    return this.mutationService.deleteRole(roleId);
+  deleteRole(roleId: string, by?: RoleChangeBy): Promise<void> {
+    return this.mutationService.deleteRole(roleId, by);
   }
 }

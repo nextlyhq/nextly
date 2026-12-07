@@ -258,6 +258,7 @@ import {
   withSaveRecords,
   type StartedSave,
 } from "./save-in-progress";
+import { recordSchemaSave } from "./schema-activity";
 import {
   appliedFieldsOf,
   appliedRenames,
@@ -582,6 +583,13 @@ async function writeCollectionSaveHeld(
   // where one is open around it (`withSaveRecords`), as its outcome allows.
   return withSaveRecords(async () => {
     const bounds = boundsFor(deps);
+    // The save's activity row, written with the caller's registry write in the
+    // transaction that records the files where they run in one, so the row
+    // commits with the save or not at all (`schema-activity`).
+    const inLastTransaction = async () => {
+      await options.inLastTransaction?.();
+      await recordSchemaSave(deps.adapter, save);
+    };
     const written = await writeSave(deps, save, {
       ...options,
       // The file runs here, planned from the history: a translations table
@@ -617,12 +625,7 @@ async function writeCollectionSaveHeld(
         if (applied === "partly-applied") {
           return await afterPartWayPush(deps, save, written, options.onSettled);
         }
-        await recordWhatWasPushed(
-          deps,
-          written,
-          options.inLastTransaction,
-          pushed
-        );
+        await recordWhatWasPushed(deps, written, inLastTransaction, pushed);
       } else if (deps.applies) {
         // A translated entity's file archives the languages it takes out of translation into
         // `nextly_i18n_archive`, which a database `nextly migrate` has not prepared lacks. Made
@@ -646,7 +649,7 @@ async function writeCollectionSaveHeld(
             written.files,
             written.table,
             bounds,
-            options.inLastTransaction,
+            inLastTransaction,
             hold
           )
         );
@@ -663,6 +666,11 @@ async function writeCollectionSaveHeld(
         );
         pushed = true;
         if (applied === "partly-applied") written.started.left();
+        else await recordSchemaSave(deps.adapter, save);
+      } else {
+        // The files are written for the deploy's `nextly migrate` to apply:
+        // the save is made, with no transaction of its own to record it in.
+        await recordSchemaSave(deps.adapter, save);
       }
       return finishedResult(deps, written);
     } catch (error) {

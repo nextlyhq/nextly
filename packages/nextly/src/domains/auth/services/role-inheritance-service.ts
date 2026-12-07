@@ -10,12 +10,19 @@ import type {
 import { NextlyError } from "../../../errors";
 import { BaseService } from "../../../services/base-service";
 import type { Logger } from "../../../services/shared";
+import { rowLockServer } from "../../audit/audit-log-writer";
 import {
   refuseRemovingLastSuperAdmin,
   type LastSuperAdminTx,
 } from "../../users/services/last-super-admin";
 
+import { lockSecurityActor } from "./api-key-service";
 import { refuseLinkingPublicRole } from "./public-role";
+import {
+  inheritsOf,
+  recordRoleUpdated,
+  type RoleChangeBy,
+} from "./role-change-rows";
 import { listDescendantRoleIds } from "./role-descendants";
 import {
   afterRoleGrantsChanged,
@@ -59,11 +66,14 @@ export class RoleInheritanceService extends BaseService {
    *
    * @param childRoleId - Child role ID (inherits from parent)
    * @param parentRoleId - Parent role ID (provides permissions)
+   * @param by - Who is making the change, named by the parent role's
+   *   `role-updated` row; see `role-change-rows` for `null` and none
    * @throws Error if self-inheritance or cycle would be created
    */
   async addRoleInheritance(
     requestedChildRoleId: string,
-    requestedParentRoleId: string
+    requestedParentRoleId: string,
+    by?: RoleChangeBy
   ): Promise<void> {
     // Judged and written as the roles' rows spell their ids. MySQL matches
     // ids case-insensitively, so a request can name a role in another case:
@@ -100,6 +110,9 @@ export class RoleInheritanceService extends BaseService {
           [childRoleId],
           { parentRoleId, childRoleId }
         );
+        // After the super-admin lock, before the role's own rows.
+        await this.lockActor(tx, by);
+        const inheritsBefore = await inheritsOf(tx, this.tables, parentRoleId);
         const txDb = tx as RBACDatabaseInstance;
         const { roleInherits } = this.tables;
 
@@ -135,6 +148,13 @@ export class RoleInheritanceService extends BaseService {
           const msg = String(error?.message || "").toLowerCase();
           if (!(code === "ER_DUP_ENTRY" || msg.includes("duplicate"))) throw e;
         }
+        // Read back rather than assumed: a duplicate another request wrote
+        // first leaves nothing this one added, and no row.
+        await recordRoleUpdated(tx, this.tables, by, parentRoleId, {
+          changed: [],
+          inheritsBefore,
+          inheritsAfter: await inheritsOf(tx, this.tables, parentRoleId),
+        });
       });
 
       await afterRoleGrantsChanged(childRoleId);
@@ -146,10 +166,12 @@ export class RoleInheritanceService extends BaseService {
    *
    * @param childRoleId - Child role ID
    * @param parentRoleId - Parent role ID
+   * @param by - Who is making the change, as for {@link addRoleInheritance}
    */
   async removeRoleInheritance(
     childRoleId: string,
-    parentRoleId: string
+    parentRoleId: string,
+    by?: RoleChangeBy
   ): Promise<void> {
     await this.refuseEditingSystemRole(parentRoleId);
     // The content expiry this change owes is queued before it is written; the
@@ -165,6 +187,8 @@ export class RoleInheritanceService extends BaseService {
           this.dialect,
           { kind: "removeInheritance", parentRoleId, childRoleId }
         );
+        await this.lockActor(tx, by);
+        const inheritsBefore = await inheritsOf(tx, this.tables, parentRoleId);
         await (tx as RBACDatabaseInstance)
           .delete(this.tables.roleInherits)
           .where(
@@ -173,6 +197,11 @@ export class RoleInheritanceService extends BaseService {
               eq(this.tables.roleInherits.parentRoleId, parentRoleId)
             )
           );
+        await recordRoleUpdated(tx, this.tables, by, parentRoleId, {
+          changed: [],
+          inheritsBefore,
+          inheritsAfter: await inheritsOf(tx, this.tables, parentRoleId),
+        });
       });
 
       await afterRoleGrantsChanged(childRoleId);
@@ -188,6 +217,19 @@ export class RoleInheritanceService extends BaseService {
    *
    * @throws {NextlyError} `forbidden` when `roleId` is a system role.
    */
+  /**
+   * Lock the account of who is making an inheritance change in `tx`, before
+   * the role's own rows (see `lockSecurityActor`).
+   */
+  private lockActor(tx: unknown, by: RoleChangeBy): Promise<void> {
+    return lockSecurityActor(
+      tx,
+      rowLockServer(this.adapter, this.dialect),
+      this.tables.users,
+      by ?? undefined
+    );
+  }
+
   /** `id` as its role's row spells it, or as given when no role has it. */
   private async storedRoleId(id: string): Promise<string> {
     const { roles } = this.tables;

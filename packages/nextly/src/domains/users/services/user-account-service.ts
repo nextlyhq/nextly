@@ -27,6 +27,12 @@ import { NextlyError } from "../../../errors";
 import { BaseService } from "../../../services/base-service";
 import type { Logger } from "../../../services/shared";
 import { requireFilterValue } from "../../../shared/lib/require-filter-value";
+import { rowLockServer } from "../../audit/audit-log-writer";
+import {
+  lockSecurityActor,
+  type SecurityActor,
+} from "../../auth/services/api-key-service";
+import { recordPeopleChange } from "../../auth/services/people-change-row";
 import { parseInterfaceLanguage } from "../interface-language";
 
 import { isPasswordSet } from "./password-presence";
@@ -185,8 +191,13 @@ export class UserAccountService extends BaseService {
     assertProfileTextFits(changes);
     const interfaceLanguage = parseInterfaceLanguage(changes);
     // Validate that user exists first. getUserById throws NOT_FOUND when
-    // missing; we let that propagate unchanged.
-    await this.queryService.getUserById(userId);
+    // missing; we let that propagate unchanged. Kept, so the security row
+    // names only the details this edit moves.
+    const current = (await this.queryService.getUserById(userId)) as {
+      id: string | number;
+      name?: string | null;
+      image?: string | null;
+    };
 
     const { users } = this.tables;
 
@@ -207,8 +218,40 @@ export class UserAccountService extends BaseService {
       updateData.interfaceLanguage = interfaceLanguage;
     }
 
+    // The person's own details that moved. Their interface language is a
+    // preference of their own, which changes nothing anyone else sees, so it
+    // is not among them.
+    const changed = (["name", "image"] as const).filter(
+      field =>
+        updateData[field] !== undefined &&
+        (updateData[field] ?? null) !== (current[field] ?? null)
+    );
+    // The person, as the account the row reads it from, by its stored id.
+    const self = String(current.id);
+
     try {
-      await this.db.update(users).set(updateData).where(eq(users.id, userId));
+      // The edit and its row in one transaction, the person named as who
+      // made it: the row commits with the edit, or neither does.
+      await this.withTransaction(async tx => {
+        await lockSecurityActor(
+          tx,
+          rowLockServer(this.adapter, this.dialect),
+          users,
+          { userId: self, actor: { type: "user", id: self } }
+        );
+        await (tx as typeof this.db)
+          .update(users)
+          .set(updateData)
+          .where(eq(users.id, userId));
+        if (changed.length > 0) {
+          await recordPeopleChange(
+            tx,
+            "user-updated",
+            { userId: self, actor: { type: "user", id: self } },
+            { targetUserId: self, metadata: { changed } }
+          );
+        }
+      });
     } catch (error) {
       // Pattern B: unique-violation on (email) → DUPLICATE; everything else
       // routes through fromDatabaseError. §13.8: no identifiers in the
@@ -245,7 +288,8 @@ export class UserAccountService extends BaseService {
    */
   async updatePasswordHash(
     userId: number | string,
-    passwordHash: string
+    passwordHash: string,
+    by?: SecurityActor
   ): Promise<void> {
     // Before any read: the one password write whose hash comes from outside,
     // so it must be one. A raw password sent here was stored as given; it is
@@ -288,12 +332,22 @@ export class UserAccountService extends BaseService {
 
     try {
       await this.withTransaction(async tx => {
+        await lockSecurityActor(
+          tx,
+          rowLockServer(this.adapter, this.dialect),
+          this.tables.users,
+          by
+        );
         await updateUserEndingSessions(
           tx as PasswordWriteTx,
           this.tables,
           this.dialect,
           { userId, set, adapter: this.adapter }
         );
+        // Who set it and for whom, in the same transaction.
+        await recordPeopleChange(tx, "password-changed", by, {
+          targetUserId: String(user.id),
+        });
       });
     } catch (err) {
       // Normalise raw driver errors so the kind is preserved.

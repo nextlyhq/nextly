@@ -33,6 +33,7 @@ import { UserAccountService } from "../../users/services/user-account-service";
 import { UserQueryService } from "../../users/services/user-query-service";
 import { generateInviteTokenValue, hashInviteToken } from "../lib/invite-token";
 
+import { recordPeopleChange } from "./people-change-row";
 import {
   AUTH_TOKEN_LIFETIME_MS,
   lockAccount,
@@ -1274,6 +1275,15 @@ export class AuthService extends BaseService {
             reason: "account-deactivated",
           });
         }
+        // The moment the account becomes usable, recorded in the same
+        // transaction, naming the invited person as who took it up.
+        const person = String(invite.userId);
+        await recordPeopleChange(
+          tx,
+          "user-invite-accepted",
+          { userId: person, actor: { type: "user", id: person } },
+          { targetUserId: person }
+        );
       });
     } catch (error) {
       if (NextlyError.is(error)) throw error;

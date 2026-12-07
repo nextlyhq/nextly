@@ -319,9 +319,10 @@ type RowNeed =
   | { readonly kind: "document"; readonly ref: DocumentRef };
 
 /**
- * The security rows each list guards. A role change names a person and a
- * role, so it needs both; a key's change needs the API keys' list; every
- * other kind here names a person.
+ * The security rows each list guards. A role given or taken names a person
+ * and a role, so it needs both; a key's change needs the API keys' list; a
+ * role's own change, made or deleted, needs the roles list; every other kind
+ * here names a person.
  */
 const AUDIT_KINDS_BY_LISTS: ReadonlyMap<string, readonly SystemList[]> =
   new Map([
@@ -329,6 +330,20 @@ const AUDIT_KINDS_BY_LISTS: ReadonlyMap<string, readonly SystemList[]> =
     ["login-succeeded", ["users"]],
     ["password-changed", ["users"]],
     ["user-deleted", ["users"]],
+    // An account added, invited, changed, switched off or on, or an
+    // invitation taken up: read on the users list, as its deletion is.
+    ["user-created", ["users"]],
+    ["user-invited", ["users"]],
+    ["user-invite-accepted", ["users"]],
+    ["user-updated", ["users"]],
+    ["user-deactivated", ["users"]],
+    ["user-reactivated", ["users"]],
+    // A role made, changed or deleted, or what it grants: read on the Roles
+    // screen, beside the role itself.
+    ["role-created", ["roles"]],
+    ["role-updated", ["roles"]],
+    ["role-permissions-changed", ["roles"]],
+    ["role-deleted", ["roles"]],
     ["role-assigned", ["users", "roles"]],
     ["role-revoked", ["users", "roles"]],
     // Set on the Roles screen, beside the roles it narrows.

@@ -173,7 +173,7 @@ export function createPluginSettingsStore(
       return rowsFor(database, owner);
     },
 
-    async mutate(owner, keys, computeRows) {
+    async mutate(owner, keys, computeRows, afterWrite) {
       // ONE transaction for the whole update, and the READ is inside it.
       //
       // Two things depend on that. A patch touching several top-level keys is
@@ -232,6 +232,9 @@ export function createPluginSettingsStore(
         await writer
           .delete(table)
           .where(and(eq(table.owner, owner), eq(table.key, OWNER_LOCK_KEY)));
+        // The caller's record of the change, on the same handle, so it
+        // commits with the rows or not at all.
+        if (afterWrite) await afterWrite(writer);
       };
 
       // SQLite cannot take the Drizzle path: better-sqlite3 refuses an async

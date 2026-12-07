@@ -24,11 +24,22 @@ import type { Logger } from "../../../../services/shared";
 import { runReadsAndWritesInTransaction } from "../../../../shared/lib/read-transaction-scope";
 import { requireFilterValue } from "../../../../shared/lib/require-filter-value";
 import { isUniqueViolation } from "../../../../shared/lib/unique-violation";
+import { rowLockServer } from "../../../audit/audit-log-writer";
 import {
   refuseRemovingLastSuperAdmin,
   type LastSuperAdminTx,
 } from "../../../users/services/last-super-admin";
+import { lockSecurityActor } from "../api-key-service";
 import { PUBLIC_ROLE_SLUG, refuseLinkingPublicRole } from "../public-role";
+import {
+  grantsOf,
+  inheritsOf,
+  recordRoleCreated,
+  recordRoleDeleted,
+  recordRolePermissionsChanged,
+  recordRoleUpdated,
+  type RoleChangeBy,
+} from "../role-change-rows";
 import {
   afterRoleGrantsChanged,
   changingRoleGrants,
@@ -44,6 +55,12 @@ export interface CreateRoleOptions {
    * conflict itself, so one is logged at debug rather than warn.
    */
   quietOnConflict?: boolean;
+  /**
+   * Who is making the role, named by its security row; `null` for trusted
+   * server code, recorded as core. Omitted, the site is making it by itself
+   * (a seed), which writes no row (`role-change-rows`).
+   */
+  by?: RoleChangeBy;
 }
 
 /**
@@ -571,6 +588,8 @@ export class RoleMutationService extends BaseService {
             uniqueChildRoleIds,
             { roleSlug: input.slug }
           );
+          // After the super-admin lock, before the role's own rows.
+          await this.lockActor(executor, options.by);
           await executor.insert(this.tables.roles).values(roleData);
 
           // In runs, each binding no more than one statement may: up to four
@@ -617,6 +636,13 @@ export class RoleMutationService extends BaseService {
           const assignedChildRoleIds = (
             childRows as Array<{ childRoleId: unknown }>
           ).map(r => String(r.childRoleId));
+
+          // In the role's transaction, with what it was made holding.
+          await recordRoleCreated(executor, this.tables, options.by, {
+            id,
+            permissionIds: assignedPermIds,
+            inherits: assignedChildRoleIds,
+          });
 
           return { assignedPermIds, assignedChildRoleIds };
         };
@@ -730,7 +756,8 @@ export class RoleMutationService extends BaseService {
       level?: number;
       permissionIds?: string[];
       childRoleIds?: string[];
-    }
+    },
+    by?: RoleChangeBy
   ): Promise<void> {
     // NOTE: This method temporarily includes logic from other services
     // Will be refactored to use RolePermissionService and RoleInheritanceService
@@ -801,6 +828,20 @@ export class RoleMutationService extends BaseService {
           },
         });
       }
+
+      // The details this edit moves, by name, for its security row: a field
+      // sent as it stands is no change to it.
+      const detailsMoved = [
+        ...(unchanged(changes.name, currentRole.name) ? [] : ["name"]),
+        ...(unchanged(changes.slug, currentRole.slug) ? [] : ["slug"]),
+        ...(unchanged(changes.description, currentRole.description)
+          ? []
+          : ["description"]),
+        ...(changes.level === undefined ||
+        Number(changes.level) === Number(currentRole.level)
+          ? []
+          : ["level"]),
+      ];
 
       // Build update data
       const updateData: Record<string, unknown> = {};
@@ -911,6 +952,17 @@ export class RoleMutationService extends BaseService {
                 }
               );
             }
+            // Who is editing, locked before the role's own rows, and what the
+            // role granted and inherited before this edit, for its rows.
+            await this.lockActor(tx.getDrizzle(), by);
+            const grantsBefore =
+              changes.permissionIds !== undefined
+                ? await grantsOf(tx.getDrizzle(), this.tables, storedRoleId)
+                : undefined;
+            const inheritsBefore =
+              changes.childRoleIds !== undefined
+                ? await inheritsOf(tx.getDrizzle(), this.tables, storedRoleId)
+                : undefined;
             // Update role basic fields if any provided
             if (Object.keys(updateData).length > 0) {
               await tx.update(
@@ -986,6 +1038,27 @@ export class RoleMutationService extends BaseService {
                 );
               }
             }
+
+            // What the edit moved, in its transaction: its details and the
+            // roles it inherits in one row, what it grants in another.
+            await recordRoleUpdated(tx, this.tables, by, storedRoleId, {
+              changed: detailsMoved,
+              ...(inheritsBefore
+                ? {
+                    inheritsBefore,
+                    inheritsAfter: new Set(uniqueChildRoleIds),
+                  }
+                : {}),
+            });
+            if (grantsBefore) {
+              await recordRolePermissionsChanged(
+                tx,
+                this.tables,
+                by,
+                storedRoleId,
+                grantsBefore
+              );
+            }
           });
 
         if (grantsChange) {
@@ -1018,6 +1091,19 @@ export class RoleMutationService extends BaseService {
   }
 
   /**
+   * Lock the account of who is making a role change in `db`, the change's
+   * transaction, before the role's own rows (see `lockSecurityActor`).
+   */
+  private lockActor(db: unknown, by: RoleChangeBy): Promise<void> {
+    return lockSecurityActor(
+      db,
+      rowLockServer(this.adapter, this.dialect),
+      this.tables.users,
+      by ?? undefined
+    );
+  }
+
+  /**
    * Delete a role and cascade delete related data.
    *
    * This method wraps all database mutations in a transaction to ensure atomicity.
@@ -1028,7 +1114,7 @@ export class RoleMutationService extends BaseService {
    * @param roleId - The role ID to delete
    * @returns Success/failure status
    */
-  async deleteRole(roleId: string): Promise<void> {
+  async deleteRole(roleId: string, by?: RoleChangeBy): Promise<void> {
     try {
       // Validate input
       validateRoleId(roleId);
@@ -1086,6 +1172,20 @@ export class RoleMutationService extends BaseService {
             this.tables,
             this.dialect,
             { kind: "deleteRole", roleId }
+          );
+          // Who is deleting it, locked before the role's own rows, and the
+          // row naming the role written while it is still there to name.
+          await this.lockActor(tx.getDrizzle(), by);
+          const holders = await tx.select("user_roles", {
+            columns: ["id"],
+            where: this.whereEq("roleId", roleId),
+          });
+          await recordRoleDeleted(
+            tx,
+            this.tables,
+            by,
+            String(role.id),
+            holders.length
           );
           // Cascade first, then the role, so nothing references a row that is
           // already gone if the database is enforcing keys.

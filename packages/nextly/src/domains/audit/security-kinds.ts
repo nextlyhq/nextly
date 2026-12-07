@@ -210,6 +210,107 @@ export const SECURITY_KINDS = {
     facts: ["collection", "id", "delivery", "apiKeyId"],
   },
   /**
+   * An account was created ready to sign in. Names who created it and the
+   * account, never its address. Facts: `via`, how it came to be (`admin` for
+   * a person or a key in the admin or the API, `signup` for a person
+   * registering themselves, `setup` for the install's first administrator,
+   * `external` for a first sign-in through a login provider, `plugin` for a
+   * plugin's own creation, `server` for the site's own code), and `apiKeyId`
+   * when a key did it. Someone registering themselves, or arriving through a
+   * provider, is named as who did it.
+   */
+  "user-created": {
+    type: "people",
+    label: "User added",
+    facts: ["via", "apiKeyId"],
+  },
+  /**
+   * An account was created without a password, with a link for its person
+   * to set one. Names who invited them and the account, never its address.
+   */
+  "user-invited": {
+    type: "people",
+    label: "User invited",
+    facts: ["apiKeyId"],
+  },
+  /**
+   * An invited person set their password through the link and the account
+   * became usable. Names the person as both who did it and whom it is about.
+   */
+  "user-invite-accepted": {
+    type: "people",
+    label: "Invitation accepted",
+    facts: [],
+  },
+  /**
+   * An account's details were changed, by someone else or by its person.
+   * Facts: `changed`, the names of the fields that moved (never a value, and
+   * never the password, roles or activation, which have rows of their own),
+   * and `apiKeyId` when a key did it.
+   */
+  "user-updated": {
+    type: "people",
+    label: "User changed",
+    facts: ["changed", "apiKeyId"],
+  },
+  /** An account was switched off: it can no longer sign in. */
+  "user-deactivated": {
+    type: "people",
+    label: "User deactivated",
+    facts: ["apiKeyId"],
+  },
+  /** A switched-off account was switched on again. */
+  "user-reactivated": {
+    type: "people",
+    label: "User reactivated",
+    facts: ["apiKeyId"],
+  },
+  /**
+   * A role was created. Facts: the role by `roleId` and `role` (its slug),
+   * `permissions` and `inherits`, the slugs it was created holding and the
+   * roles it was created inheriting, and `apiKeyId` when a key did it.
+   */
+  "role-created": {
+    type: "people",
+    label: "Role created",
+    facts: ["roleId", "role", "permissions", "inherits", "apiKeyId"],
+  },
+  /**
+   * A role's own details or the roles it inherits were changed. Facts: the
+   * role, `changed` (the names of the details that moved), `inheritsAdded`
+   * and `inheritsRemoved` (role slugs), and `apiKeyId`.
+   */
+  "role-updated": {
+    type: "people",
+    label: "Role changed",
+    facts: [
+      "roleId",
+      "role",
+      "changed",
+      "inheritsAdded",
+      "inheritsRemoved",
+      "apiKeyId",
+    ],
+  },
+  /**
+   * What a role grants was changed, in one save: one row naming every
+   * permission the save gave (`added`) and took (`removed`), by slug.
+   */
+  "role-permissions-changed": {
+    type: "people",
+    label: "Role's permissions changed",
+    facts: ["roleId", "role", "added", "removed", "apiKeyId"],
+  },
+  /**
+   * A role was deleted, and with it every assignment of it. Facts: the role,
+   * and `holders`, how many people held it.
+   */
+  "role-deleted": {
+    type: "people",
+    label: "Role deleted",
+    facts: ["roleId", "role", "holders", "apiKeyId"],
+  },
+  /**
    * An account was deleted. Names who deleted it and the deleted account's
    * id, and nothing that identifies the person; `apiKeyId` when a key did it.
    */

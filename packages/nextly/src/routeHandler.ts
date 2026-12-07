@@ -2864,7 +2864,10 @@ async function handleAdminMetaSidebarGroups(req: Request): Promise<Response> {
       );
     }
     const svc = container.get<GeneralSettingsService>("generalSettingsService");
-    const updated = await svc.updateCustomSidebarGroups(validated);
+    const updated = await svc.updateCustomSidebarGroups(
+      validated,
+      actorFromAuthContext(authResult)
+    );
 
     // respondMutation. The updated groups array is the
     // mutation `item` and the toast message is server-authored.

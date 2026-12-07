@@ -1,12 +1,15 @@
 /**
  * Audit domain — the activity entry a SETTINGS mutation records.
  *
- * Settings resources are not content: they have no collection, no entry and no
- * write transaction to join. They are recorded AFTER their write commits, which
- * is the opposite of {@link recordMutationActivity} and deliberate. The mutation
- * has already happened by then, so turning a completed change into a reported
- * failure because the trail could not be written would tell the caller the
- * opposite of the truth.
+ * Settings resources are not content: they have no collection and no entry.
+ * A change made in a transaction of its own hands it over (`{ tx }`), and its
+ * row is then written inside it, as {@link recordMutationActivity} writes a
+ * content row: the row commits with the change, a change rolled back leaves
+ * none, and a row that cannot be written takes the change down with it rather
+ * than leave it unrecorded. A change with no transaction to join is recorded
+ * AFTER its write commits, deliberately: the mutation has already happened by
+ * then, so turning a completed change into a reported failure because the
+ * trail could not be written would tell the caller the opposite of the truth.
  *
  * Two rules shape every entry, and both come from the first resource recorded
  * this way — email providers, whose rows hold the credentials that send
@@ -31,6 +34,8 @@ import { NextlyError } from "../../errors";
 import type {
   ActivityLogAction,
   ActivityLogService,
+  ActivityWriteDb,
+  LogActivityInput,
 } from "../../services/dashboard/activity-log-service";
 import { SYSTEM_CONTEXT } from "../../shared/types";
 
@@ -135,6 +140,13 @@ export interface SettingsActivityInput {
   metadata?: Record<string, unknown>;
   actor?: RequestActor | null;
   /**
+   * The site itself made the change, on its own, as no person: a webhook it
+   * switched off after it kept failing. Recorded as the System, whatever
+   * `actor` says. Only for a change the site decides by itself; a change
+   * made on a person's request names the person.
+   */
+  bySite?: true;
+  /**
    * Whether the entry must be written: an actor that names no one, an
    * activity log that is not set up, or a write that fails then throws
    * rather than recording nothing, for an action its caller refuses to take
@@ -148,26 +160,47 @@ export interface SettingsActivityInput {
  *
  * Empty is only meaningful for an update. A create and a delete carry no field
  * list because the action already says what they did, so an absent list there
- * is a full description rather than an empty one.
+ * is a full description rather than an empty one. So is an update's named
+ * `operation`.
  */
 function worthRecording(input: SettingsActivityInput): boolean {
   if (input.action !== "update") return true;
+  // A named operation says itself what moved where no field name can: an
+  // offer answered, a secret rotated. Its writer records it only once it has.
+  if (input.metadata?.operation !== undefined) return true;
   return (input.changedFields?.length ?? 0) > 0;
 }
+
+/** How one settings row is written, as opposed to what it records. */
+export interface SettingsActivityWriteOptions {
+  /**
+   * The transaction of the change the row records, as a Drizzle handle: a
+   * Drizzle transaction, or a transaction context's `getDrizzle()`. The row
+   * is written inside it, so it commits with the change and a change rolled
+   * back leaves none; a write that fails fails the change.
+   */
+  tx?: unknown;
+}
+
+/** The System, as a row the site wrote by itself names it. */
+const SITE_ACTOR = { type: "system", id: "system" } as const;
 
 /**
  * Record one settings mutation.
  *
  * PROPAGATES a write failure to its caller, which is what makes the failure
- * visible: each caller wraps this and logs against the resource it was
- * recording. An audit write that took the surrounding request down would make
- * the trail a liability rather than a record, so the caller swallows it after
- * logging — but a seam that swallowed it here would leave nothing to log.
+ * visible. Without `tx`, each caller wraps this and logs against the resource
+ * it was recording: an audit write that took the surrounding request down
+ * would make the trail a liability rather than a record, so the caller
+ * swallows it after logging — but a seam that swallowed it here would leave
+ * nothing to log. With `tx`, the failure fails the change, as it must for a
+ * row that commits with it.
  */
 export async function recordSettingsActivity(
-  input: SettingsActivityInput
+  input: SettingsActivityInput,
+  options: SettingsActivityWriteOptions = {}
 ): Promise<void> {
-  const actor = recordableActor(input.actor);
+  const actor = input.bySite ? SITE_ACTOR : recordableActor(input.actor);
   if (!actor) {
     if (input.required) {
       throw NextlyError.internal({
@@ -194,18 +227,10 @@ export async function recordSettingsActivity(
     return;
   }
 
-  // Deliberately NOT wrapped in a catch here. A rejection has to reach the
-  // caller's own handler, which logs it against the resource being recorded —
-  // swallowing it at this seam would make a trail that stopped being written
-  // invisible, which is worse than the failure it hides. Callers own the
-  // never-throw guarantee and the log line that goes with it.
-  const write = input.required
-    ? service.logActivityOrThrow.bind(service)
-    : service.logActivity.bind(service);
-  await write({
+  const row: LogActivityInput = {
     actorType: actor.type,
     userId: actor.id,
-    attribution: actor.attribution,
+    attribution: "attribution" in actor ? actor.attribution : undefined,
     action: input.action,
     collection: input.collection,
     entryId: input.entityId,
@@ -215,7 +240,22 @@ export async function recordSettingsActivity(
     subjectKind: "settings",
     entryTitle: input.entityTitle,
     metadata: settingsRowFacts(input),
-  });
+  };
+  // In the change's transaction: never caught, so a row that cannot be
+  // written rolls the change back with it.
+  if (options.tx !== undefined) {
+    await service.logActivityInTx(options.tx as ActivityWriteDb, row);
+    return;
+  }
+  // Deliberately NOT wrapped in a catch here. A rejection has to reach the
+  // caller's own handler, which logs it against the resource being recorded —
+  // swallowing it at this seam would make a trail that stopped being written
+  // invisible, which is worse than the failure it hides. Callers own the
+  // never-throw guarantee and the log line that goes with it.
+  const write = input.required
+    ? service.logActivityOrThrow.bind(service)
+    : service.logActivity.bind(service);
+  await write(row);
 }
 
 /**

@@ -1,0 +1,56 @@
+/**
+ * The security row for a change to people or their access: an account made,
+ * invited, changed, switched off or on, a role given or taken, a role made,
+ * changed or deleted.
+ *
+ * One writer for all of them, so every such row names its actor alike: a
+ * person, a key by its maker with the key's id in the metadata, or core for
+ * trusted server code (`securityActorColumns`). Written in the change's
+ * transaction, so it commits with the change and a change rolled back leaves
+ * none. A row that cannot be stored never fails the change: the writer
+ * absorbs its own failures.
+ *
+ * @module domains/auth/services/people-change-row
+ */
+
+import { getService } from "../../../di";
+import {
+  buildAuditLogWriter,
+  type AuditEvent,
+  type AuditEventKind,
+} from "../../audit/audit-log-writer";
+
+import { securityActorColumns, type SecurityActor } from "./api-key-service";
+
+/** What one people-and-access row records beside its kind and actor. */
+export interface PeopleChange {
+  /** The account the change is about, where it is about one. */
+  targetUserId?: string;
+  /** The facts its kind declares; nothing else is kept. */
+  metadata?: Record<string, unknown>;
+}
+
+/**
+ * Write the security row of `kind`, made by `by`, in `tx`, the change's
+ * transaction.
+ */
+export async function recordPeopleChange(
+  tx: unknown,
+  kind: AuditEventKind,
+  by: SecurityActor | undefined,
+  change: PeopleChange = {}
+): Promise<void> {
+  const metadata: Record<string, unknown> = { ...change.metadata };
+  const event: AuditEvent = {
+    kind,
+    ...(change.targetUserId === undefined
+      ? {}
+      : { targetUserId: change.targetUserId }),
+    ...securityActorColumns(by, metadata),
+  };
+  if (Object.keys(metadata).length > 0) event.metadata = metadata;
+  await buildAuditLogWriter(getService as (name: string) => unknown).write(
+    event,
+    { tx }
+  );
+}

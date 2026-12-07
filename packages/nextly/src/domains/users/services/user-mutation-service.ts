@@ -99,6 +99,7 @@ import type { Logger } from "../../../services/shared";
 import { affectedRowCount } from "../../../shared/lib/affected-row-count";
 import { storageTypeToken } from "../../../shared/lib/plugin-storage";
 import { requireFilterValue } from "../../../shared/lib/require-filter-value";
+import { sameStoredValue } from "../../../shared/lib/same-stored-value";
 import { isUniqueViolation } from "../../../shared/lib/unique-violation";
 import type { UserConfig, UserFieldConfig } from "../../../users/config/types";
 import { rowLockServer } from "../../audit/audit-log-writer";
@@ -124,7 +125,7 @@ import {
   type TokenTable,
 } from "../../auth/services/token-account-binding";
 import {
-  deletionActor,
+  securityActorFor,
   recordUserDeleted,
 } from "../../auth/services/user-role-service";
 import {
@@ -156,6 +157,12 @@ import {
 } from "./last-super-admin";
 import { passwordColumns, updateUserEndingSessions } from "./password-write";
 import { activationChanges } from "./user-activation";
+import {
+  creationVia,
+  creatorOf,
+  recordUserCreated,
+  recordUserUpdate,
+} from "./user-change-rows";
 import type { UserExtSchemaService } from "./user-ext-schema-service";
 
 /**
@@ -1124,6 +1131,24 @@ export class UserMutationService extends BaseService {
       await this.withTransaction(async tx => {
         const txDb = tx as DrizzleTransactionLike;
 
+        // Who made the account, for its security row: the request's person
+        // or key, locked first as every change to people locks its actor;
+        // with none, the person arriving through the provider made it.
+        const creator = await creatorOf(
+          txDb,
+          "external",
+          _context,
+          newUserId
+        );
+        if (!creator.madeThemselves) {
+          await lockSecurityActor(
+            txDb,
+            rowLockServer(this.adapter, this.dialect),
+            this.tables.users,
+            creator.by
+          );
+        }
+
         // Re-checked HERE, holding whatever account it finds: the check above
         // is a read, and the last remaining user could be deleted between it
         // and this insert.
@@ -1237,6 +1262,10 @@ export class UserMutationService extends BaseService {
           email,
           name: input.name,
           actor: _context ?? null,
+        });
+        await recordUserCreated(txDb, creator.by, newUserId, {
+          invited: false,
+          via: "external",
         });
       });
     } catch (err) {
@@ -1532,6 +1561,8 @@ export class UserMutationService extends BaseService {
       // also uses — the two had drifted, and only one of them told anybody a
       // user existed.
       let userCreatedRecorded = false;
+      // How the account came to be, and who made it, for its security row.
+      const via = creationVia(caller, actor);
       const recordCreatedEvent = async (txDb: DrizzleTransactionLike) => {
         userCreatedRecorded = await this.recordUserCreatedInTx(txDb, {
           userId: newUserId,
@@ -1539,6 +1570,26 @@ export class UserMutationService extends BaseService {
           name: userData.name ?? null,
           actor: actor ?? null,
         });
+        await recordUserCreated(txDb, createdBy, newUserId, {
+          invited: isInvite,
+          via,
+        });
+      };
+      // Who made the account, read and locked in its transaction before the
+      // account's own rows, as every change to people locks its actor first.
+      let createdBy: SecurityActor | undefined;
+      const lockCreator = async (txDb: DrizzleTransactionLike) => {
+        const creator = await creatorOf(txDb, via, actor, newUserId);
+        createdBy = creator.by;
+        // The new account is not there to lock until it is inserted.
+        if (!creator.madeThemselves) {
+          await lockSecurityActor(
+            txDb,
+            rowLockServer(this.adapter, this.dialect),
+            this.tables.users,
+            createdBy
+          );
+        }
       };
 
       // A plugin's create holds an existing account for the length of the
@@ -1683,6 +1734,7 @@ export class UserMutationService extends BaseService {
       const insertAccount = async (txDb: DrizzleTransactionLike) => {
         const superAdminRoleId = await lockForBootstrap(txDb);
         await judgeRequestedRoles(txDb);
+        await lockCreator(txDb);
         await requireExistingAccount(txDb);
         await txDb.insert(users).values(values);
         // Before the first-administrator grant, which then finds an account
@@ -2160,6 +2212,10 @@ export class UserMutationService extends BaseService {
         ? this.getUserExtTable()
         : null;
       let userExtWriteFailed = false;
+      // The custom fields whose stored value the write moved, by name, for
+      // the update's security row. A form resends every field, so a field
+      // sent as it stands is not among them.
+      let customFieldsMoved: string[] = [];
       const writeCustomFields = async (txDb: DrizzleTransactionLike) => {
         if (!customFieldTable) return;
         try {
@@ -2167,12 +2223,17 @@ export class UserMutationService extends BaseService {
           // Required by Drizzle ORM — runtime-generated tables need untyped db access
           const db = txDb as unknown as DrizzleChain;
           // Check if user_ext row exists. DrizzleChain await resolves
-          // to Record<string, unknown>[] already.
+          // to Record<string, unknown>[] already. The whole row, so what the
+          // update moves can be told from what it resends.
           const existingExt = await db
-            .select({ id: customFieldTable.id })
+            .select()
             .from(customFieldTable)
             .where(eq(customFieldTable.user_id as Column, currentUser.id))
             .limit(1);
+          const stored = existingExt[0] ?? {};
+          customFieldsMoved = Object.keys(customFieldUpdates).filter(
+            name => !sameStoredValue(stored[name], customFieldUpdates[name])
+          );
 
           if (existingExt.length > 0) {
             // UPDATE existing row with changed fields only
@@ -2283,6 +2344,14 @@ export class UserMutationService extends BaseService {
                 txDb
               );
             }
+            // Who is making the change, locked before the account's own row
+            // is written, for the security rows written below.
+            await lockSecurityActor(
+              txDb,
+              rowLockServer(this.adapter, this.dialect),
+              this.tables.users,
+              by
+            );
             if (hasFieldUpdates && endsSessions) {
               await updateUserEndingSessions(txDb, this.tables, this.dialect, {
                 userId: currentUser.id,
@@ -2324,6 +2393,14 @@ export class UserMutationService extends BaseService {
               );
             }
             if (withCustomFields) await writeCustomFields(txDb);
+            // Last, in the same transaction: what the update moved, named.
+            await recordUserUpdate(
+              txDb,
+              by,
+              String(currentUser.id),
+              hasFieldUpdates ? updateData : {},
+              withCustomFields ? customFieldsMoved : []
+            );
           });
         try {
           await writeAccount(customFieldTable !== null);
@@ -3190,7 +3267,7 @@ export class UserMutationService extends BaseService {
         // every change to people and their access locks in. Taken last,
         // inside the deletion's security row, it would wait behind locks this
         // deletion already holds.
-        const deletedBy = by ?? (await deletionActor(txDb, actor));
+        const deletedBy = by ?? (await securityActorFor(txDb, actor));
         await lockSecurityActor(
           txDb,
           rowLockServer(this.adapter, this.dialect),
