@@ -225,7 +225,7 @@ async function eligibilityProblem(
 function builderWords(kind: "collection" | "single"): typeof NOT_ELIGIBLE {
   const entity = kind === "collection" ? "collection" : "Single";
   const turnOn = () =>
-    `it does not keep drafts: turn on Status and Drafts for this ${entity} in the Schema Builder.`;
+    `it does not keep drafts: turn on Status and Version history for this ${entity} in the Schema Builder.`;
   return {
     ...NOT_ELIGIBLE,
     "drafts-off": turnOn,
@@ -711,6 +711,35 @@ export function workflowCandidates(): WorkflowCandidate[] {
           .filter(entry => entry.builtIn !== true)
           .map(entry => entry.workflow)
       );
+}
+
+/**
+ * Every workflow a Builder collection or Single may name (`workflowCandidates`), each as registered
+ * where something attaches it, else unused: attached to no collection or Single. The one list
+ * Settings shows and the Schema Builder offers, so a workflow nothing uses yet can be named, and
+ * its stages labelled, before anything attaches it. A workflow defined in code is registered from
+ * the configuration file the others are; the built-in "Review" from none.
+ */
+export function listedWorkflows(): RegisteredWorkflow[] {
+  const registered = registeredWorkflows();
+  const configPath =
+    registered.find(entry => entry.builtIn !== true)?.configPath ?? null;
+  const listed = workflowCandidates().map(
+    candidate =>
+      registered.find(
+        entry => entry.workflow.slug === candidate.workflow.slug
+      ) ?? {
+        workflow: candidate.workflow,
+        definitionHash: workflowDefinitionHash(candidate.workflow),
+        configPath: candidate.builtIn ? null : configPath,
+        collections: [],
+        singles: [],
+        ...(candidate.builtIn ? { builtIn: true } : {}),
+      }
+  );
+  // A registered workflow is always one a Builder entity may name; kept all the same, so none
+  // attached is ever left out of the list.
+  return [...listed, ...registered.filter(entry => !listed.includes(entry))];
 }
 
 /** The judgement in force: the registry, the fallbacks and what a Builder entity may name. */

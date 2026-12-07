@@ -55,7 +55,7 @@ import {
 } from "./holders";
 import { BUILT_IN_ACTIONS, WORKFLOW_PERMISSION_GROUP } from "./permissions";
 import {
-  registeredWorkflows,
+  listedWorkflows,
   workflowAttachedTo,
   type RegisteredWorkflow,
 } from "./registry";
@@ -464,31 +464,44 @@ async function stageCountsOf(
 }
 
 /**
- * Every registered workflow: its stages and steps as a diagram draws them, where it is
- * registered, its attachments, and how many documents are recorded in each stage.
+ * A workflow's stages as every list shows them: as the code defines them, with each one's primary
+ * step, whether it is a review stage, and its label and colour as saved in Settings.
+ */
+async function summaryStages(
+  adapter: DrizzleAdapter,
+  workflow: Workflow
+): Promise<WorkflowSummary["stages"]> {
+  const shown = await readStagePresentation(adapter, workflow);
+  return definedStages(workflow).map(stage => ({
+    ...stage,
+    primaryStep: primaryStep(workflow, stage.name)?.name ?? null,
+    review: isReviewStage(workflow, stage.name),
+    shownLabel: shown(stage.name).label,
+    colour: shown(stage.name).colour,
+  }));
+}
+
+/**
+ * Every workflow a collection or Single may use (`listedWorkflows`): its stages and steps as a
+ * diagram draws them, where it is registered, its attachments, and how many documents are recorded
+ * in each stage. One nothing attaches yet is listed too, with no attachments and nothing counted,
+ * so its stages can be labelled before it is used.
  */
 export async function listWorkflowSummaries(
   adapter: DrizzleAdapter
 ): Promise<WorkflowSummary[]> {
   const summaries: WorkflowSummary[] = [];
-  const workflows = registeredWorkflows();
+  const workflows = listedWorkflows();
   // Every workflow's stages but the first, counted in one read.
   const grouped = await groupedStageCounts(adapter, workflows);
   for (const registered of workflows) {
     const { workflow, collections, singles } = registered;
     const grantable = grantableActions(workflow);
-    const shown = await readStagePresentation(adapter, workflow);
     summaries.push({
       slug: workflow.slug,
       label: workflow.label,
       configPath: projectPath(registered.configPath),
-      stages: definedStages(workflow).map(stage => ({
-        ...stage,
-        primaryStep: primaryStep(workflow, stage.name)?.name ?? null,
-        review: isReviewStage(workflow, stage.name),
-        shownLabel: shown(stage.name).label,
-        colour: shown(stage.name).colour,
-      })),
+      stages: await summaryStages(adapter, workflow),
       steps: workflow.steps.map((step, index) => ({
         ...definedSteps(workflow)[index],
         grantable: grantable.has(step.name),
@@ -511,6 +524,40 @@ export async function listWorkflowSummaries(
     });
   }
   return summaries;
+}
+
+/** A workflow a Schema Builder collection or Single may name, as the Builder offers it. */
+export interface WorkflowCandidateSummary {
+  slug: string;
+  label: string;
+  /** Whether it is core's built-in "Review" rather than a workflow the site defines in code. */
+  builtIn: boolean;
+  /** Its stages, each as every surface shows it: the label and colour saved in Settings. */
+  stages: { name: string; shownLabel: string; colour: string | null }[];
+}
+
+/**
+ * Every workflow a Schema Builder collection or Single may name, as the Builder offers it: the
+ * list Settings shows (`listedWorkflows`), each with its stages as every list shows them
+ * (`summaryStages`). Nothing of its attachments, settings or counts, which the Builder does not
+ * show and a schema editor may not be allowed to read.
+ */
+export async function listWorkflowCandidates(
+  adapter: DrizzleAdapter
+): Promise<WorkflowCandidateSummary[]> {
+  const candidates: WorkflowCandidateSummary[] = [];
+  for (const listed of listedWorkflows()) {
+    const { workflow } = listed;
+    candidates.push({
+      slug: workflow.slug,
+      label: workflow.label,
+      builtIn: listed.builtIn === true,
+      stages: (await summaryStages(adapter, workflow)).map(
+        ({ name, shownLabel, colour }) => ({ name, shownLabel, colour })
+      ),
+    });
+  }
+  return candidates;
 }
 
 /**
@@ -547,9 +594,12 @@ export function workflowDefinitionOf(
   };
 }
 
-/** The registered workflow `slug`, or not found. */
+/**
+ * The workflow `slug` among those listed (`listedWorkflows`), registered or not yet used, or not
+ * found: its settings are read and changed whether or not anything attaches it yet.
+ */
 function registeredWorkflow(slug: string): RegisteredWorkflow {
-  const registered = registeredWorkflows().find(
+  const registered = listedWorkflows().find(
     entry => entry.workflow.slug === slug
   );
   if (!registered) {

@@ -261,14 +261,14 @@ describe("a Builder entity's workflow, judged by the registry", () => {
         slug: "news",
         workflow: "review",
         reason: "cannot-attach",
-        why: "it does not keep drafts: turn on Status and Drafts for this collection in the Schema Builder.",
+        why: "it does not keep drafts: turn on Status and Version history for this collection in the Schema Builder.",
       },
       {
         kind: "single",
         slug: "home",
         workflow: "review",
         reason: "cannot-attach",
-        why: "it does not keep drafts: turn on Status and Drafts for this Single in the Schema Builder.",
+        why: "it does not keep drafts: turn on Status and Version history for this Single in the Schema Builder.",
       },
     ]);
   });
@@ -519,7 +519,7 @@ describe("the Builder's entities as its definition file records them", () => {
         slug: "notes",
         workflow: "review",
         reason: "cannot-attach",
-        why: "it does not keep drafts: turn on Status and Drafts for this collection in the Schema Builder.",
+        why: "it does not keep drafts: turn on Status and Version history for this collection in the Schema Builder.",
       },
     ]);
   });
@@ -571,7 +571,7 @@ describe("a Builder save that names a workflow", () => {
         )
       )
     ).toEqual([
-      "workflow: `review` cannot be chosen for `home`: it does not keep drafts: turn on Status and Drafts for this Single in the Schema Builder.",
+      "workflow: `review` cannot be chosen for `home`: it does not keep drafts: turn on Status and Version history for this Single in the Schema Builder.",
     ]);
   });
 

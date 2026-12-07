@@ -26,6 +26,7 @@ import { toNextlyAuthError } from "../auth/middleware/to-nextly-error";
 import type { RequestActor } from "../auth/request-actor";
 import { container } from "../di/container";
 import {
+  SCHEMA_CHANGE_PERMISSIONS,
   SYSTEM_READ_POLICY,
   SYSTEM_WRITE_POLICY,
   type RouteGrant,
@@ -37,6 +38,7 @@ import {
   documentTableOn,
 } from "../domains/workflows/part-versions";
 import { readableAttachedEntities } from "../domains/workflows/readable-attached";
+import { workflowFallbacks } from "../domains/workflows/registry";
 import {
   assignMany,
   reviewStateOf,
@@ -61,6 +63,7 @@ import {
   type WaitingPosition,
 } from "../domains/workflows/waiting-cursor";
 import {
+  listWorkflowCandidates,
   listWorkflowSummaries,
   readWorkflowSettingsView,
   refuseDefinitionKeys,
@@ -356,6 +359,18 @@ const SETTINGS_READ: RouteGrant = {
     ...SYSTEM_WRITE_POLICY.settings.update.anyOf,
   ],
 };
+
+/** A list's meta where the list is answered whole, on one page. */
+function wholeList(total: number) {
+  return {
+    total,
+    page: 1,
+    limit: total,
+    totalPages: 1,
+    hasNext: false,
+    hasPrev: false,
+  };
+}
 
 /** Who a settings change is recorded as: the person, or the key itself. */
 const actorOf = (asker: WorkflowAsker): RequestActor | null => {
@@ -852,17 +867,31 @@ export const workflowOperations = {
   async list(asker: WorkflowAsker) {
     await assertGrant(asker, SETTINGS_READ);
     const items = await listWorkflowSummaries(adapter());
-    return {
-      items,
-      meta: {
-        total: items.length,
-        page: 1,
-        limit: items.length,
-        totalPages: 1,
-        hasNext: false,
-        hasPrev: false,
-      },
-    };
+    return { items, meta: wholeList(items.length) };
+  },
+
+  /**
+   * The workflows a Schema Builder collection or Single may name, each with its stages as every
+   * surface shows them (`listWorkflowCandidates`). Asked of what the Builder's schema saves ask,
+   * every one of them, not of reading settings: a schema editor picks a workflow without
+   * necessarily being allowed to read Settings.
+   */
+  async candidates(asker: WorkflowAsker) {
+    for (const permission of SCHEMA_CHANGE_PERMISSIONS) {
+      await assertGrant(asker, permission);
+    }
+    const items = await listWorkflowCandidates(adapter());
+    return { items, meta: wholeList(items.length) };
+  },
+
+  /**
+   * The Schema Builder collections and Singles whose workflow this start could not use, each with
+   * why (`workflowFallbacks`): read by whoever may read the workflows list.
+   */
+  async fallbacks(asker: WorkflowAsker) {
+    await assertGrant(asker, SETTINGS_READ);
+    const items = [...workflowFallbacks()];
+    return { items, meta: wholeList(items.length) };
   },
 
   /** A workflow's settings, as they read now. */
@@ -928,6 +957,16 @@ const ROUTES: Record<
 > = {
   async listWorkflows(_request, asker) {
     const { items, meta } = await workflowOperations.list(asker);
+    return configurationResponse(respondList(items, meta));
+  },
+
+  async listWorkflowCandidates(_request, asker) {
+    const { items, meta } = await workflowOperations.candidates(asker);
+    return configurationResponse(respondList(items, meta));
+  },
+
+  async listWorkflowFallbacks(_request, asker) {
+    const { items, meta } = await workflowOperations.fallbacks(asker);
     return configurationResponse(respondList(items, meta));
   },
 
