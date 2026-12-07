@@ -572,6 +572,48 @@ describe("the translation queue, per field", () => {
     await expect(lookup2.resolveSingleDocumentId("banner")).resolves.toBeNull();
   });
 
+  it("neither probes nor names a Single the caller may not read", async () => {
+    current = await createTestNextly({
+      collections: [
+        defineCollection({
+          slug: "notes",
+          localized: true,
+          access: { read: () => true },
+          fields: [text({ name: "body", localized: true })],
+        }),
+      ],
+      singles: [
+        defineSingle({
+          slug: "banner",
+          localized: true,
+          fields: [text({ name: "headline", localized: true })],
+        }),
+      ],
+      localization: { locales: ["en", "de"], defaultLocale: "en" },
+    });
+    const t = current;
+    // The caller may read the notes and not the banner.
+    await userWhoMay(t, "u1", "read", ["notes"]);
+    await t.nextly.updateSingle({
+      slug: "banner",
+      locale: "en",
+      data: { headline: "Sale", _overwrite: true },
+    } as never);
+    // The banner's translations table cannot tell what is out of date: a
+    // probe of it would name the banner as unanswerable.
+    await (
+      t.adapter as unknown as {
+        executeQuery(statement: string): Promise<unknown>;
+      }
+    ).executeQuery("ALTER TABLE single_banner_locales DROP COLUMN _updated_at");
+    expireCompanionReadiness(t.adapter as never);
+
+    const { items, meta } = await queue("locale=de&state=all");
+    expect(items.some(d => d.collection === "banner")).toBe(false);
+    expect(meta.unanswerable).toBeUndefined();
+    expect(meta.notConsulted).toBeUndefined();
+  });
+
   it("refuses a state the queue does not answer, and leaves the worklist's answer as it is", async () => {
     await boot();
     // The queue's own vocabulary is missing | outOfDate | all.

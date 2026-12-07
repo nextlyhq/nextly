@@ -718,26 +718,6 @@ async function singleWork(args: {
         return "failed";
       }
       if (id === null) return null;
-      // A Single whose translations table predates the stamp column cannot
-      // answer its staleness half: named as unanswerable, as a collection is.
-      // Nothing was learned about its schema, so a FAILED probe names it as
-      // not consulted instead of unanswerable.
-      if (work !== "missing" && adapter !== undefined) {
-        try {
-          const answers = await resolveCompanionColumn(
-            adapter,
-            `${single.tableName}_locales`,
-            COMPANION_UPDATED_AT_COLUMN
-          );
-          if (!answers) {
-            unanswerable.push(single.slug);
-            if (work === "outOfDate") return null;
-          }
-        } catch {
-          failed.push(single.slug);
-          return "failed";
-        }
-      }
       const result = await singleEntries
         .get(single.slug, {
           user: caller.user,
@@ -759,6 +739,29 @@ async function singleWork(args: {
           failed.push(single.slug);
         }
         return null;
+      }
+      // A Single whose translations table predates the stamp column cannot
+      // answer its staleness half: named as unanswerable, as a collection is.
+      // Nothing was learned about its schema, so a FAILED probe names it as
+      // not consulted instead of unanswerable. Asked only after the read
+      // above admitted the caller, as a collection's probe is asked only of
+      // a readable collection: a Single the caller may not read is neither
+      // probed nor named.
+      if (work !== "missing" && adapter !== undefined) {
+        try {
+          const answers = await resolveCompanionColumn(
+            adapter,
+            `${single.tableName}_locales`,
+            COMPANION_UPDATED_AT_COLUMN
+          );
+          if (!answers) {
+            unanswerable.push(single.slug);
+            if (work === "outOfDate") return null;
+          }
+        } catch {
+          failed.push(single.slug);
+          return "failed";
+        }
       }
       const doc = (result.data ?? {}) as Record<string, unknown>;
       const overview = overviewOf(doc, locale);
