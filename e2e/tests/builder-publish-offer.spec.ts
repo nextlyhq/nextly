@@ -369,7 +369,7 @@ test("makes a set the site default from the Header & footer list, asking first a
     const row = page.locator("tr", {
       has: page.getByRole("link", { name: `Site ${s}` }),
     });
-    await row.getByRole("button", { name: "Row actions" }).click();
+    await row.getByRole("button", { name: /^Actions for / }).click();
     await page.getByRole("menuitem", { name: "Make site default" }).click();
 
     await expect(offer(page)).toContainText(
@@ -388,7 +388,7 @@ test("makes a set the site default from the Header & footer list, asking first a
     expect(after.meta.defaultLayout).toBe(site);
 
     // The default's own row no longer offers to become it.
-    await row.getByRole("button", { name: "Row actions" }).click();
+    await row.getByRole("button", { name: /^Actions for / }).click();
     await expect(page.getByRole("menuitem", { name: "Export" })).toBeVisible();
     await expect(
       page.getByRole("menuitem", { name: "Make site default" })
