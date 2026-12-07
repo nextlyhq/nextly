@@ -12,6 +12,7 @@ import {
   useEditorRestoreSurface,
   useFormRestore,
 } from "@admin/components/features/versions/useEditorRestoreSurface";
+import type { TranslationUnit } from "@admin/services/translationUnits";
 import type { VersionScope } from "@admin/services/versionApi";
 
 import {
@@ -62,6 +63,7 @@ interface Input {
   scope?: VersionScope;
   readOnly?: boolean;
   historyEnabled?: boolean | undefined;
+  units?: readonly Pick<TranslationUnit, "address" | "canEdit">[];
 }
 
 interface Output {
@@ -79,6 +81,7 @@ function usePage({
   scope = post,
   readOnly = false,
   historyEnabled = true,
+  units,
 }: Input): Output {
   const form = useForm<Record<string, unknown>>({
     defaultValues: {
@@ -107,6 +110,7 @@ function usePage({
     restore,
     fields,
     rows,
+    units,
     readOnly,
     historyEnabled,
   });
@@ -147,6 +151,19 @@ describe("what a restore may put back on a translation page", () => {
     expect(result.current.editor.canEdit("locked")).toBe(false);
     // Shut by the container around it.
     expect(result.current.editor.canEdit("boxed")).toBe(false);
+  });
+
+  it("is never a field the server says the person may not change, though the editor lets them", () => {
+    const { result } = page({
+      units: [
+        { address: [{ field: "caption" }], canEdit: false },
+        { address: [{ field: "title" }], canEdit: true },
+      ],
+    });
+    // The editor's own gates let it be changed; the server's do not.
+    expect(result.current.own.canEdit("caption")).toBe(true);
+    expect(result.current.editor.canEdit("caption")).toBe(false);
+    expect(result.current.editor.canEdit("title")).toBe(true);
   });
 
   it("is never a field that is in neither the form nor the rows", () => {
