@@ -219,7 +219,8 @@ export function useTestEndpoint(): UseMutationResult<
 /**
  * Resend the events an endpoint missed while the site had it disabled. The
  * endpoint is read again, since the offer ends, and so is its delivery log,
- * where the resent events appear.
+ * where the resent events appear. Read again on a refusal too: a 409 means
+ * the offer was answered elsewhere, and the page must stop offering it.
  */
 export function useResendMissedEvents(): UseMutationResult<
   ResendMissedEventsResult,
@@ -230,7 +231,7 @@ export function useResendMissedEvents(): UseMutationResult<
   const queryClient = useQueryClient();
   return useMutation<ResendMissedEventsResult, Error, string>({
     mutationFn: id => webhookApi.resendMissedEvents(id),
-    onSuccess: (_result, id) => {
+    onSettled: (_result, _error, id) => {
       void queryClient.invalidateQueries({ queryKey: webhookKeys.all() });
       void queryClient.invalidateQueries({
         queryKey: deliveryKeys.endpoint(id),
@@ -239,7 +240,10 @@ export function useResendMissedEvents(): UseMutationResult<
   });
 }
 
-/** Decline the resend offer; the endpoint is read again, without it. */
+/**
+ * Decline the resend offer; the endpoint is read again, without it, and on
+ * a refusal too, since that means the offer was answered elsewhere.
+ */
 export function useDeclineMissedEvents(): UseMutationResult<
   void,
   Error,
@@ -249,7 +253,7 @@ export function useDeclineMissedEvents(): UseMutationResult<
   const queryClient = useQueryClient();
   return useMutation<void, Error, string>({
     mutationFn: id => webhookApi.declineMissedEvents(id),
-    onSuccess: () => {
+    onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: webhookKeys.all() });
     },
   });

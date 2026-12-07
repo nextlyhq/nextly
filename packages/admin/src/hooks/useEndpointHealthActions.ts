@@ -124,7 +124,9 @@ function sayFailure(
 /**
  * An offer opened by Enable on the list is said once here, on arrival, and
  * takes focus. The mark is read in a state initializer, so on the first
- * render only, and said once the endpoint has loaded.
+ * render only, and said once a read of the endpoint carries the offer: a
+ * page visited before draws its older read (still disabled) first, from the
+ * cache, and the fresh one after.
  */
 function useArrivalFromList(
   id: string,
@@ -134,9 +136,9 @@ function useArrivalFromList(
   const [arrivedFromEnable] = useState(() => takeOfferJustOpened(id));
   const [said, setSaid] = useState(false);
   if (!arrivedFromEnable || said || webhook === null) return;
-  setSaid(true);
   const offer = resendOffer(webhook);
   if (offer === null) return;
+  setSaid(true);
   say(offerQuestion(offer.missedEvents));
   setFocus("offer");
 }

@@ -17,9 +17,18 @@
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { render, screen, waitFor, within } from "@admin/__tests__/utils";
-import { useWebhook } from "@admin/hooks/queries/useWebhooks";
-import { useEndpointHealthActions } from "@admin/hooks/useEndpointHealthActions";
+import {
+  createTestQueryClient,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@admin/__tests__/utils";
+import { useWebhook, webhookKeys } from "@admin/hooks/queries/useWebhooks";
+import {
+  markOfferJustOpened,
+  useEndpointHealthActions,
+} from "@admin/hooks/useEndpointHealthActions";
 import { formatDateTime } from "@admin/lib/dates/format";
 import type {
   ResendMissedEventsResult,
@@ -275,6 +284,87 @@ describe("the resend offer", () => {
     expect(api.declineMissedEvents).toHaveBeenCalledTimes(1);
     expect(api.resendMissedEvents).not.toHaveBeenCalled();
     expect(spoken()).toContain("Missed events won’t be resent.");
+  });
+});
+
+describe("an offer answered elsewhere", () => {
+  beforeEach(() => {
+    server.endpoint = {
+      ...BASE,
+      enabled: true,
+      switchedOff: {
+        ...BASE.switchedOff!,
+        until: ENABLED_AT,
+        failures: null,
+        failingSince: null,
+      },
+    };
+  });
+
+  it("is read again when the server refuses an answer, so the stale offer goes", async () => {
+    const user = userEvent.setup();
+    render(<Page />);
+    const resend = await screen.findByRole("button", {
+      name: "Resend missed events (14)",
+    });
+    // Another manager declined it meanwhile: the server holds no offer now
+    // and refuses this answer.
+    server.endpoint = { ...current(), switchedOff: null };
+    api.resendMissedEvents.mockRejectedValueOnce(
+      new Error("There are no missed events to resend.")
+    );
+    await user.click(resend);
+
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: /Resend missed events/ })
+      ).toBeNull()
+    );
+    expect(screen.queryByRole("button", { name: "Don’t resend" })).toBeNull();
+    expect(spoken()).toContain("Could not resend the missed events.");
+  });
+
+  it("is read again when the server refuses a decline, too", async () => {
+    const user = userEvent.setup();
+    render(<Page />);
+    const decline = await screen.findByRole("button", { name: "Don’t resend" });
+    server.endpoint = { ...current(), switchedOff: null };
+    api.declineMissedEvents.mockRejectedValueOnce(
+      new Error("There are no missed events to resend.")
+    );
+    await user.click(decline);
+
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Don’t resend" })).toBeNull()
+    );
+    expect(spoken()).toContain("Could not decline the resend.");
+  });
+});
+
+describe("arriving from Enable on the list", () => {
+  it("says the offer and moves focus to it even when an older read draws first", async () => {
+    // The page was visited before Enable on the list, so its cached read
+    // (still disabled) draws first, and the fresh one, with the offer, after.
+    const queryClient = createTestQueryClient();
+    queryClient.setQueryData(webhookKeys.detail("wh_1"), structuredClone(BASE));
+    server.endpoint = {
+      ...BASE,
+      enabled: true,
+      switchedOff: {
+        ...BASE.switchedOff!,
+        until: ENABLED_AT,
+        failures: null,
+        failingSince: null,
+      },
+    };
+    markOfferJustOpened("wh_1");
+    render(<Page />, { queryClient });
+
+    const resend = await screen.findByRole("button", {
+      name: "Resend missed events (14)",
+    });
+    await waitFor(() => expect(document.activeElement).toBe(resend));
+    expect(spoken()).toBe("Enabled. Resend the 14 missed events?");
   });
 });
 
