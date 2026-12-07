@@ -12615,16 +12615,8 @@ export class CollectionMutationService extends BaseService {
                     collectionName: params.collectionName,
                     promotesDraft: true,
                   },
-                  componentWrite: {
-                    data: promoted.componentFieldData,
-                    fields: promotion?.context.fields ?? fields,
-                  },
-                  componentWriteLocale:
-                    promoted.translation?.writeLocale ??
-                    promoted.locale ??
-                    undefined,
                 });
-                await this.writeRelations(tx, {
+                const savedComponents = await this.writeRelations(tx, {
                   collectionName: params.collectionName,
                   entryId: params.entryId,
                   tableName,
@@ -12643,6 +12635,35 @@ export class CollectionMutationService extends BaseService {
                     promoted.locale ?? undefined,
                     promoted.payload
                   ),
+                });
+                // The draft's component text goes live once the save gave
+                // each instance it added its id, its held record with it; an
+                // instance the draft removed goes, and its records with it.
+                const promotedFields = promotion?.context.fields ?? fields;
+                const componentLocale =
+                  promoted.translation?.writeLocale ??
+                  this.componentSnapshotLocale(promoted.locale ?? undefined);
+                if (componentLocale !== null) {
+                  await this.recordComponentProvenance(tx, {
+                    entryId: params.entryId,
+                    locale: componentLocale,
+                    companionTableName:
+                      promoted.translation?.companionTableName,
+                    saved: savedComponents,
+                    fields: promotedFields,
+                    parentTable: tableName,
+                    savedBy: actorForWrite(params.actor, params.user),
+                    provenance: {
+                      collectionName: params.collectionName,
+                      promotesDraft: true,
+                    },
+                  });
+                }
+                await this.forgetRemovedComponentRows(tx, {
+                  entryId: params.entryId,
+                  collectionName: params.collectionName,
+                  saved: savedComponents,
+                  fields: promotedFields,
                 });
               }
             );
