@@ -121,6 +121,16 @@ vi.mock("@admin/lib/navigation", async importOriginal => {
   navigation.setSearchParams.mockImplementation(actual.setSearchParams);
   return { ...actual, setSearchParams: navigation.setSearchParams };
 });
+// The page's review of an out-of-date field, as the queue item offers it:
+// what changed in the source, and keeping the translation as it stands.
+const review = vi.hoisted(() => ({ change: vi.fn(), keep: vi.fn() }));
+vi.mock("@admin/services/sourceReviewApi", () => ({
+  fetchSourceChange: review.change,
+  keepTranslation: review.keep,
+}));
+
+const VALUE = "v".repeat(64);
+const SOURCE = "s".repeat(64);
 
 const COLLECTION = {
   name: "pages",
@@ -505,6 +515,15 @@ describe("the queue's item", () => {
         Promise.resolve(read.everyLanguage ? LIVE : WRITTEN)
     );
     api.update.mockResolvedValue({ item: { ...WRITTEN, _rev: "3.es:2" } });
+    review.change.mockResolvedValue({
+      available: true,
+      sourceLocale: "en",
+      before: "About",
+      after: "About, changed",
+      valueFingerprint: VALUE,
+      sourceFingerprint: SOURCE,
+    });
+    review.keep.mockResolvedValue({});
   });
 
   it("shows the source beside the field, marks it out of date, and saves one field", async () => {
@@ -700,6 +719,94 @@ describe("the queue's item", () => {
       _overwrite: true,
     });
     await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
+  });
+
+  it("offers the page's review under an out-of-date field, and a kept translation moves the run on", async () => {
+    const { QueueItem } = await import("../QueueItem");
+    const onSaved = vi.fn();
+    renderWithProviders(
+      <QueueItem
+        item={ITEM}
+        target={{ code: "es", label: "Spanish", rtl: false }}
+        defaultLocale="en"
+        onSaved={onSaved}
+        onSkipped={() => {}}
+        onDirtyChange={() => {}}
+      />
+    );
+    const group = await screen.findByRole("group", { name: "Title" });
+    const toggle = within(group).getByRole("button", {
+      name: "What changed: Title",
+    });
+    // Nothing is read of the source until the review is opened.
+    expect(review.change).not.toHaveBeenCalled();
+    await userEvent.click(toggle);
+    await screen.findByRole("group", { name: "Out of date: Title" });
+    expect(review.change).toHaveBeenCalledWith({
+      document: ITEM.document,
+      locale: "es",
+      field: "title",
+    });
+
+    // The translation is still right: kept as it stands, with no edit made
+    // for it, and marked reviewed against what was shown.
+    await userEvent.click(
+      screen.getByRole("button", { name: "Keep current: Title" })
+    );
+    await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
+    expect(review.keep).toHaveBeenCalledWith(
+      { document: ITEM.document, locale: "es", field: "title" },
+      { valueFingerprint: VALUE, sourceFingerprint: SOURCE }
+    );
+    expect(api.update).not.toHaveBeenCalled();
+  });
+
+  it("offers no review under a field that is not out of date", async () => {
+    api.entryUnits.mockResolvedValue([
+      { ...UNITS[0], outOfDate: false },
+      UNITS[1],
+    ]);
+    const { QueueItem } = await import("../QueueItem");
+    renderWithProviders(
+      <QueueItem
+        item={ITEM}
+        target={{ code: "es", label: "Spanish", rtl: false }}
+        defaultLocale="en"
+        onSaved={() => {}}
+        onSkipped={() => {}}
+        onDirtyChange={() => {}}
+      />
+    );
+    const group = await screen.findByRole("group", { name: "Title" });
+    expect(
+      within(group).queryByRole("button", { name: "What changed: Title" })
+    ).toBeNull();
+  });
+
+  it("offers a reader who may not write no way to keep the translation", async () => {
+    reader.update = "refused";
+    const { QueueItem } = await import("../QueueItem");
+    const onSaved = vi.fn();
+    renderWithProviders(
+      <QueueItem
+        item={ITEM}
+        target={{ code: "es", label: "Spanish", rtl: false }}
+        defaultLocale="en"
+        onSaved={onSaved}
+        onSkipped={() => {}}
+        onDirtyChange={() => {}}
+      />
+    );
+    const group = await screen.findByRole("group", { name: "Title" });
+    await userEvent.click(
+      within(group).getByRole("button", { name: "What changed: Title" })
+    );
+    await screen.findByRole("group", { name: "Out of date: Title" });
+    expect(
+      screen.queryByRole("button", { name: "Keep current: Title" })
+    ).toBeNull();
+    expect(screen.queryByRole("button", { name: "Edit: Title" })).toBeNull();
+    expect(onSaved).not.toHaveBeenCalled();
   });
 
   it("offers no save for a field the server says may not be changed, and keeps Skip", async () => {

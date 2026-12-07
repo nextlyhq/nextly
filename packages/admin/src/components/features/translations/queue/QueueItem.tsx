@@ -23,6 +23,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ComponentProps,
   type FormEvent,
   type JSX,
 } from "react";
@@ -72,6 +73,7 @@ import {
   type DocumentRow,
 } from "@admin/components/features/translations/page/useTranslationDocument";
 import { useTranslationForm } from "@admin/components/features/translations/page/useTranslationForm";
+import { FieldSourceReview } from "@admin/components/features/translations/review/FieldSourceReview";
 import {
   Alert,
   AlertDescription,
@@ -465,6 +467,29 @@ function LoadedItem(props: LoadedItemProps): JSX.Element {
     onSaved();
   };
 
+  // A translation kept as it stands is marked reviewed: the field is no
+  // longer out of date, and the run moves on as a save makes it.
+  const keptAndMoveOn = () => {
+    leaveGuard.current?.();
+    onSaved();
+  };
+
+  // The page's review, under an out-of-date field: a translation that is
+  // still right is marked reviewed from here, with no edit made for it.
+  const review = (state: { readOnly: boolean; focusField: () => void }) => (
+    <FieldSourceReview
+      document={item.document}
+      field={row}
+      target={target}
+      languageOf={code => languageOf(site, code)}
+      origin={translations?.[target.code]?.fields?.[row.name]?.origin}
+      isSaving={editing.isSaving}
+      reload={reload}
+      onKept={keptAndMoveOn}
+      {...state}
+    />
+  );
+
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
     if (!rowReadOnly && !editing.isSaving) void saveAndNext();
@@ -530,6 +555,7 @@ function LoadedItem(props: LoadedItemProps): JSX.Element {
                   languageOf={code => languageOf(site, code)}
                   labelOf={code => labelOfCode(site, code)}
                   onSourceChange={setChosen}
+                  review={review}
                 />
               </TranslationCards>
             </form>
@@ -584,9 +610,17 @@ function LoadedItem(props: LoadedItemProps): JSX.Element {
           ) : null}
         </div>
         <p role="status" className="mt-2 text-sm text-muted-foreground">
-          {unchanged && !editing.isDirty
-            ? "Nothing was changed, so nothing was saved. Change the translation, or skip this field."
-            : null}
+          {unchanged && !editing.isDirty ? (
+            outOfDate ? (
+              <>
+                Nothing was changed, so nothing was saved. If the translation is
+                still right, open What changed and keep it as it is; otherwise
+                change it, or skip this field.
+              </>
+            ) : (
+              "Nothing was changed, so nothing was saved. Change the translation, or skip this field."
+            )
+          ) : null}
         </p>
 
         <VersionConflictDialog
@@ -658,6 +692,8 @@ interface ItemRowProps {
   languageOf: (code: string) => TranslationLanguage;
   labelOf: (code: string) => string;
   onSourceChange: (code: string) => void;
+  /** The page's review, drawn under the field where it is out of date. */
+  review: ComponentProps<typeof TranslationFieldRow>["review"];
 }
 
 /** One field: its source beside it, its mark, and its empty slots. */
@@ -674,6 +710,7 @@ function ItemRow(props: ItemRowProps): JSX.Element {
     languageOf,
     labelOf,
     onSourceChange,
+    review,
   } = props;
   return (
     <TranslationFieldRow
@@ -699,6 +736,7 @@ function ItemRow(props: ItemRowProps): JSX.Element {
       // The suggestion slot stands empty until suggestions exist, and this is
       // where they land.
       suggestion={undefined}
+      review={review}
     />
   );
 }

@@ -240,6 +240,29 @@ describe("keeping the translation", () => {
     );
   });
 
+  it("tells a page that moves on once the document is read again", async () => {
+    const onKept = vi.fn();
+    await open({ onKept });
+    await userEvent.click(keep()!);
+
+    await waitFor(() => expect(onKept).toHaveBeenCalledOnce());
+    // The read comes first: what the page shows next is the document as it
+    // now stands, its translation marked as reviewed.
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(reload.mock.invocationCallOrder[0]).toBeLessThan(
+      onKept.mock.invocationCallOrder[0]!
+    );
+  });
+
+  it("tells it even where the read again fails, since the translation was kept", async () => {
+    const onKept = vi.fn();
+    reload.mockRejectedValue(new Error("The server is away."));
+    await open({ onKept });
+    await userEvent.click(keep()!);
+
+    await waitFor(() => expect(onKept).toHaveBeenCalledOnce());
+  });
+
   it("says why it was refused, and shows the source as it now is", async () => {
     post.mockRejectedValue(new Error("The source changed."));
     get
