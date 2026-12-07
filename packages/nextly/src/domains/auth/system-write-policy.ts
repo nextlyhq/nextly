@@ -164,6 +164,8 @@ const ROLE_OR_PERMISSION_READ: RouteGrant = {
  * - Email deliveries: `read-email-deliveries`, for the delivery log, queued
  *   email, each template's last send and whether queued email is overdue.
  *   `manage-email-deliveries` does not include it.
+ * - Webhooks: `read-webhooks` or `update-webhooks`, for the endpoint list and
+ *   one endpoint, as the webhook routes ask.
  *
  * The Direct API asks field groups no grant: it reads them as the builder's
  * palette does, open to any signed-in caller.
@@ -204,6 +206,14 @@ export const SYSTEM_READ_POLICY = {
   },
   emailDeliveries: {
     read: only("read", "email-deliveries"),
+  },
+  webhooks: {
+    read: {
+      anyOf: [
+        { action: "read", resource: "webhooks" },
+        { action: "update", resource: "webhooks" },
+      ],
+    },
   },
 } as const satisfies Record<string, Record<string, RouteGrant>>;
 
