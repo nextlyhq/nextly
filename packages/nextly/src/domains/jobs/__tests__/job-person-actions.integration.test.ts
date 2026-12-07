@@ -617,19 +617,24 @@ describe.each(getConfiguredTestDialects())(
         expect(await openAlertsFor(t, id)).toBe(0);
       });
 
-      it("adds a new open item beside the first when a retried job fails for good again", async () => {
+      it("shows a job that is retried and fails for good again once, with its newest error", async () => {
         const t = await boot(dialect);
         const { operator } = await people(t);
-        const { slug } = kind();
+        const { slug, control } = kind();
         const id = await queue(t, slug, { dedupeKey: `order-${seq}` });
+        control.error = "the first error";
         await run(t, id);
         await t.nextly.jobs.retry({ id, ...as(operator) });
+        control.error = "the second error";
         await run(t, id);
         expect((await stored(t, id)).state).toBe("failed");
-        // One person (the operator; there is no super admin here), an item
-        // per failure: the job is still failed, so both stay open.
-        expect(await alertsFor(t, id)).toBe(2);
-        expect(await openAlertsFor(t, id)).toBe(2);
+        // One person (the operator; there is no super admin here): an item
+        // per failure, of which only the newest is open.
+        const items = await failureItemsOf(t, id);
+        expect(items).toHaveLength(2);
+        expect(items.filter(item => item.open)).toMatchObject([
+          { error: "the second error" },
+        ]);
       });
 
       it("closes when the failed job is cancelled", async () => {
@@ -1185,8 +1190,9 @@ describe.each(getConfiguredTestDialects())(
         const key = `order-${seq}`;
         const { slug, control } = kind();
         const a = await queue(t, slug, { dedupeKey: key });
-        // A's first failure, at a time of its own.
+        // A's failures, each at a time of its own.
         const firstAt = new Date(Date.now() + 3_600_000);
+        const secondAt = new Date(Date.now() + 7_200_000);
         await pass(t, storeOf(t), undefined, () => firstAt);
         const first = jobFailureOccurrence(a, firstAt);
         expect(await failureItemsOf(t, a)).toMatchObject([
@@ -1204,7 +1210,8 @@ describe.each(getConfiguredTestDialects())(
             if (input.id === b) {
               control.fail = true;
               await t.nextly.jobs.retry({ id: a, ...as(operator) });
-              await run(t, a);
+              // Its new failure, after the first.
+              await pass(t, storeOf(t), undefined, () => secondAt);
             }
             return recorded;
           },
@@ -1219,7 +1226,7 @@ describe.each(getConfiguredTestDialects())(
         expect(items.find(item => item.occurrence === first)?.open).toBe(false);
       });
 
-      it("keeps a newer failure untouched when an older failure is reported late, and a success closes both", async () => {
+      it("keeps a newer failure open when an older one is reported late, fixes the late one, and a success fixes the newer", async () => {
         const t = await boot(dialect);
         const { operator } = await people(t);
         const { slug, control } = kind();
@@ -1254,7 +1261,7 @@ describe.each(getConfiguredTestDialects())(
           items.find(
             item => item.occurrence === jobFailureOccurrence(id, firstAt)
           )
-        ).toMatchObject({ open: true, error: "the first error" });
+        ).toMatchObject({ open: false, error: "the first error" });
 
         await t.nextly.jobs.retry({ id, ...as(operator) });
         control.fail = false;

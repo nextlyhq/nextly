@@ -3,7 +3,7 @@
  * admin and everyone who may manage background jobs, naming the job and its
  * last error, and linked to the jobs screen filtered to that job's kind.
  *
- * One item per failure for good, grouped by the job's slug, so five failures
+ * One open item per failed job, grouped by the job's slug, so five failed jobs
  * of one kind read as one row: "5 'email:send' jobs failed".
  *
  * Its subject is the WORK the job did, not the job's row: a job with a dedupe
@@ -22,12 +22,14 @@
  * retries can fail again, and that is a new failure, never a rewrite of the
  * last one. So a success closes exactly the failures it saw, a later failure
  * stays open, and a failure reported late writes its own item and cannot
- * replace a newer one.
+ * replace a newer one. A job still shows once, with its newest failure: a
+ * newer failure fixes the same job's older items as it is recorded, and one
+ * reported late is fixed at once, leaving the newer open.
  *
  * A person acting on the failed job decides it too. Retried, its alerts stay
  * open while the job waits and runs again: the work is not done yet. They are
- * fixed when the retried job finishes (the runner says so); a new failure adds
- * an item beside them, under the subject they already had. Cancelled, they
+ * fixed when the retried job finishes (the runner says so); a new failure
+ * takes their place, under the subject they already had. Cancelled, they
  * are fixed at once (the cancel says so): nobody is left to act. A retried job
  * may no longer hold the key it failed under, which is why its items are found
  * by the job's id, the start of each item's occurrence, rather than by the
@@ -411,7 +413,7 @@ export interface JobFailureAlerts {
   /**
    * A job failed for good, its failure written at `failedAt`: a new item, named
    * by the job and that time. A retried job that fails again is recorded under
-   * the subject its earlier failure has, beside it.
+   * the subject its earlier failure has, and that older item is fixed.
    */
   failed(job: FailedJob, lastError: string, failedAt: Date): Promise<void>;
   /**
@@ -457,20 +459,25 @@ export function jobFailureAlerts(
         // check asks it: a Retry landing in between is not a recovery, and the
         // alert stays open until the retried job finishes.
         if (db !== undefined && !(await failureUnfinished(db, job.id))) return;
+        // This failure, by its job and when it was written: a later failure
+        // of the same job is another item, and this one, reported late, can
+        // never replace it.
+        const occurrence = jobFailureOccurrence(job.id, failedAt);
         await service.recordForAudience({
           kind: JOB_FAILED_NOTICE,
           subjectId: await failureSubject(job),
-          // This failure, by its job and when it was written: a later
-          // failure of the same job is another item, and this one, reported
-          // late, can never replace it.
-          occurrence: jobFailureOccurrence(job.id, failedAt),
+          occurrence,
           data: { slug: job.slug, error: failedJobErrorLine(lastError) },
           // The site's own runner, not anyone's act.
           actor: null,
         });
-        if (db !== undefined && !(await failureUnfinished(db, job.id))) {
-          await resolveItems(service, await itemsOfJob(db, job.id));
-        }
+        if (db === undefined) return;
+        await resolveItems(
+          service,
+          (await failureUnfinished(db, job.id))
+            ? await supersededItems(db, job.id, occurrence)
+            : await itemsOfJob(db, job.id)
+        );
       } catch (error) {
         logger?.warn("A failed job's alert could not be recorded", {
           jobId: job.id,
@@ -542,6 +549,37 @@ export function jobFailureAlerts(
   };
 }
 
+/**
+ * When an occurrence's failure was written, in milliseconds: the time after
+ * its last `@`. An item from before the time was part of the name has none,
+ * and reads as older than any failure that has one.
+ */
+function failedAtOf(occurrence: string): number {
+  const at = occurrence.lastIndexOf("@");
+  if (at === -1) return Number.NEGATIVE_INFINITY;
+  const time = Date.parse(occurrence.slice(at + 1));
+  return Number.isNaN(time) ? Number.NEGATIVE_INFINITY : time;
+}
+
+/**
+ * A job shows once, with its newest failure: of its open items, the ones a
+ * failure just recorded as `occurrence` supersedes. Those older than it are
+ * fixed; and when a newer one is already open (this failure was reported
+ * late), it is this one that is fixed, never the newer.
+ */
+async function supersededItems(
+  db: AlertsDb,
+  jobId: string,
+  occurrence: string
+): Promise<FailedJobItem[]> {
+  const items = await itemsOfJob(db, jobId);
+  const time = failedAtOf(occurrence);
+  const newer = items.some(item => failedAtOf(item.occurrence) > time);
+  return items.filter(item =>
+    item.occurrence === occurrence ? newer : failedAtOf(item.occurrence) < time
+  );
+}
+
 /** Whether this job's failure is not over: {@link failuresUnfinished}. */
 async function failureUnfinished(
   db: AlertsDb,
@@ -569,8 +607,8 @@ async function resolveItems(
  * as {@link failedWorkSubject} gives it. A job without a key may be one a
  * person retried, whose key was released when it first failed: while its
  * first failure's alert is open, its subject is kept, read from that alert,
- * so a second failure of the same job is recorded beside the first, under
- * the same subject. Once that alert was fixed (later work under the key
+ * so a second failure of the same job takes the first's place, under the
+ * same subject. Once that alert was fixed (later work under the key
  * finished), the new failure is under the job's own subject.
  */
 async function failureSubject(job: FailedJob): Promise<string> {
