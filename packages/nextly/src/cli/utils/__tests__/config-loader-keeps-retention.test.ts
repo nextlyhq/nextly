@@ -44,15 +44,36 @@ const DEFINE_CONFIG = join(
   "define-config.ts"
 );
 const LOADER = join(PACKAGE, "src", "cli", "utils", "config-loader.ts");
+const SANITIZE = join(PACKAGE, "src", "shared", "types", "config.ts");
 
 const DAY = 24 * 60 * 60 * 1000;
 
-/** Each case's configuration, as written in its `nextly.config.ts`. */
+/**
+ * Each case's `nextly.config.ts`: the export, made by `defineConfig` or by
+ * the bare `sanitizeConfig`, which validates nothing.
+ */
 const CONFIGS = {
-  forever: "{ audit: { retention: false } }",
-  longWindow: `{ audit: { retention: { activityMaxAgeMs: ${400 * DAY} } } }`,
-  webhooksOff: "{ webhooks: { retention: false, audit: true } }",
+  forever: { by: "defineConfig", body: "{ audit: { retention: false } }" },
+  longWindow: {
+    by: "defineConfig",
+    body: `{ audit: { retention: { activityMaxAgeMs: ${400 * DAY} } } }`,
+  },
+  webhooksOff: {
+    by: "defineConfig",
+    body: `{ webhooks: { retention: false, audit: true } }`,
+  },
+  webhookWindows: {
+    by: "defineConfig",
+    body: `{ webhooks: { retention: { eventsMaxAgeMs: ${365 * DAY}, deliveriesMaxAgeMs: ${60 * DAY} } } }`,
+  },
+  sanitizedNotValidated: {
+    by: "sanitizeConfig",
+    body: `{ localization: { locales: ["en"], defaultLocale: "fr" } }`,
+  },
 } as const;
+
+/** Where each way of making an export is imported from. */
+const SOURCES = { defineConfig: DEFINE_CONFIG, sanitizeConfig: SANITIZE };
 
 /**
  * Under this package, so the compiled file's own imports resolve against its
@@ -68,13 +89,13 @@ afterAll(() => rmSync(ROOT, { recursive: true, force: true }));
 
 /** Write each case's project, load all of them through the loader, and read back. */
 function loadEach(): Record<keyof typeof CONFIGS, Record<string, unknown>> {
-  for (const [name, body] of Object.entries(CONFIGS)) {
+  for (const [name, { by, body }] of Object.entries(CONFIGS)) {
     const dir = join(ROOT, name);
     mkdirSync(dir);
     writeFileSync(
       join(dir, "nextly.config.ts"),
-      `import { defineConfig } from ${JSON.stringify(DEFINE_CONFIG)};\n` +
-        `export default defineConfig(${body});\n`
+      `import { ${by} } from ${JSON.stringify(SOURCES[by])};\n` +
+        `export default ${by}(${body});\n`
     );
   }
   const script = join(ROOT, "load.mts");
@@ -84,8 +105,12 @@ function loadEach(): Record<keyof typeof CONFIGS, Record<string, unknown>> {
       "const out = {};\n" +
       `for (const name of ${JSON.stringify(Object.keys(CONFIGS))}) {\n` +
       "  clearConfigCache();\n" +
-      `  const { config } = await loadConfig({ cwd: ${JSON.stringify(ROOT)} + "/" + name });\n` +
-      "  out[name] = { auditRetention: config.auditRetention, webhookRetention: config.webhookRetention, webhookAuditEnabled: config.webhookAuditEnabled };\n" +
+      "  try {\n" +
+      `    const { config } = await loadConfig({ cwd: ${JSON.stringify(ROOT)} + "/" + name });\n` +
+      "    out[name] = { auditRetention: config.auditRetention, webhookRetention: config.webhookRetention, webhookAuditEnabled: config.webhookAuditEnabled };\n" +
+      "  } catch (error) {\n" +
+      "    out[name] = { refused: String(error?.logContext?.reason ?? error?.code), why: String(error?.cause?.message ?? error?.logContext?.cause ?? error?.message) };\n" +
+      "  }\n" +
       "}\n" +
       'process.stdout.write("RESULT " + JSON.stringify(out) + "\\n");\n'
   );
@@ -115,6 +140,21 @@ describe("a configuration file loaded by the CLI", () => {
   it("keeps a 400-day activity window", () => {
     expect(loaded().longWindow.auditRetention).toMatchObject({
       activityMaxAgeMs: 400 * DAY,
+    });
+  }, 180_000);
+
+  it("keeps custom webhook windows", () => {
+    expect(loaded().webhookWindows.webhookRetention).toMatchObject({
+      eventsMaxAgeMs: 365 * DAY,
+      deliveriesMaxAgeMs: 60 * DAY,
+    });
+  }, 180_000);
+
+  it("validates an export the bare sanitizer made, and refuses an invalid one", () => {
+    // Refused by validation, naming what is wrong, and not by anything else
+    // about loading the file.
+    expect(loaded().sanitizedNotValidated).toMatchObject({
+      why: expect.stringContaining("localization.defaultLocale 'fr'"),
     });
   }, 180_000);
 
