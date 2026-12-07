@@ -20,7 +20,15 @@
  *   at the network, so Approve shows busy until it lands;
  * - `?state=changes-asked`: the note sent back with a request for changes whose comment holds a
  *   long unbroken token, so the note under the title must wrap it at every width;
+ * - `?state=removed`: the note left in a stage the workflow no longer has, its status line and
+ *   Review section drawing the dashed square;
+ * - `?state=list-shapes`: the notes list, searched to five notes of the view's own, one in each
+ *   kind of stage (Drafting, In review, Approved, sent back for changes, a removed stage), so the
+ *   Review column draws every shape;
  * - `/admin/collections/history-notes?state=no-workflow`: an editor no workflow holds.
+ *
+ * A removed stage is staged in the visual check's own database (`e2e/support/removed-stage.mjs`),
+ * since no request can leave a part in a stage the running workflow does not define.
  *
  *   pnpm visual-check "/admin/collections/reviewed-notes?state=header" \
  *     --prepare scripts/visual-check/scenarios/workflow-editor.mjs
@@ -28,7 +36,58 @@
  * @module scripts/visual-check/scenarios/workflow-editor
  */
 
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { leaveSharedPartInRemovedStage } from "../../../e2e/support/removed-stage.mjs";
+
 const API = "/admin/api";
+
+/** The visual check's own database, the production suite's: never the one `pnpm dev:app` uses. */
+const CHECK_DB = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "../../../apps/playground/data/e2e-prod.db"
+);
+
+/** A stage the review workflow does not have, as a deploy that removed it leaves a note in. */
+const REMOVED = "factCheck";
+
+/** Leaves a submitted note in {@link REMOVED}, or throws naming what failed. */
+function leftInRemovedStage(id) {
+  const changed = leaveSharedPartInRemovedStage(CHECK_DB, {
+    collection: "reviewed-notes",
+    id,
+    stage: REMOVED,
+  });
+  if (changed !== 1) {
+    throw new Error(
+      `leaving note ${id} in a removed stage changed ${changed} rows`
+    );
+  }
+}
+
+/**
+ * Five notes, one in each kind of stage, titled after `stamp` so a search finds them alone: what
+ * the Review column draws a shape for.
+ */
+async function oneInEachKind(page, stamp) {
+  const note = kind =>
+    created(page, "reviewed-notes", {
+      title: `${stamp} ${kind}`,
+      summary: "What changes for readers when the spring range goes live.",
+    });
+  await note("drafting");
+  const review = await note("in review");
+  const approved = await note("approved");
+  const sentBack = await note("sent back");
+  const removed = await note("removed stage");
+  for (const id of [review, approved, sentBack, removed]) {
+    await stepped(page, id, "submit");
+  }
+  await stepped(page, approved, "approve");
+  await stepped(page, sentBack, "requestChanges", "Shorten the intro.");
+  leftInRemovedStage(removed);
+}
 
 /** Answers the JSON of a write, or throws naming what failed. */
 async function sent(response, what) {
@@ -130,11 +189,33 @@ export default async (page, { route }) => {
     );
     return;
   }
+  if (state === "list-shapes") {
+    const stamp = `Spring notes ${Date.now().toString(36)}`;
+    await oneInEachKind(page, stamp);
+    await page.goto("/admin/collections/reviewed-notes", { waitUntil: "load" });
+    await page.locator("[data-entry-search-input]").fill(stamp);
+    await page
+      .locator('[data-row-id] [data-stage-shape="removed"]')
+      .filter({ visible: true })
+      .first()
+      .waitFor({ timeout: 30_000 });
+    return;
+  }
   const id = await created(page, "reviewed-notes", {
     title: "Spring launch notes",
     summary: "What changes for readers when the spring range goes live.",
   });
   await stepped(page, id, "submit");
+  if (state === "removed") {
+    leftInRemovedStage(id);
+    await opened(
+      page,
+      "reviewed-notes",
+      id,
+      page.locator('[data-stage-glyph="removed"]').first()
+    );
+    return;
+  }
   if (state === "changes-asked") {
     await stepped(
       page,
@@ -178,7 +259,9 @@ export default async (page, { route }) => {
   if (state === "rereading") {
     await page
       .getByRole("textbox", { name: "Summary" })
-      .fill("What changes for readers when the spring range goes live, in May.");
+      .fill(
+        "What changes for readers when the spring range goes live, in May."
+      );
     await holdReviewReads(page);
     await page.getByRole("button", { name: "More ways to publish" }).click();
     await page

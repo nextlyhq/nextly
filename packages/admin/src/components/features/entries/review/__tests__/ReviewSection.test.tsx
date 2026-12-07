@@ -64,6 +64,8 @@ function part(over: Partial<PartReview> = {}): PartReview {
     stageLabel: "In review",
     stageColour: null,
     publishable: false,
+    reviewStage: true,
+    removedStage: null,
     enteredAt: null,
     enteredBy: null,
     assignee: null,
@@ -607,6 +609,29 @@ describe("ReviewSection", () => {
     const stage = glyph?.parentElement;
     expect(stage).toHaveTextContent("In review");
     expect(stage?.closest("button")).toBeNull();
+  });
+
+  it("draws a part left in a removed stage by the dashed square, as the stage it reads as, and names the removed one", async () => {
+    fetchSpy.mockResolvedValue(
+      answer(
+        part({
+          stage: "drafting",
+          stageLabel: "Drafting",
+          reviewStage: false,
+          steps: [],
+          removedStage: { name: "factCheck", label: "Fact check" },
+        })
+      )
+    );
+    render(<ReviewSection document={post} />);
+    const section = await screen.findByRole("region", { name: "Review" });
+    const glyph = section.querySelector("[data-stage-glyph]");
+    expect(glyph).toHaveAttribute("data-stage-glyph", "removed");
+    expect(glyph).toHaveAttribute("aria-hidden", "true");
+    expect(facts(section).Stage).toBe("Drafting");
+    expect(section).toHaveTextContent(
+      "Was in Fact check, which no longer exists"
+    );
   });
 
   it("says a step taken to assistive technology, not only in a toast", async () => {

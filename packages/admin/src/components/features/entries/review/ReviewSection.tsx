@@ -215,14 +215,23 @@ function PartFacts({ part }: { part: PartReview }): JSX.Element {
         ]),
   ];
   return (
-    <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1 text-xs">
-      {rows.map(row => (
-        <Fragment key={row.term}>
-          <dt className="text-muted-foreground">{row.term}</dt>
-          <dd className="min-w-0 text-foreground">{row.value}</dd>
-        </Fragment>
-      ))}
-    </dl>
+    <>
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1 text-xs">
+        {rows.map(row => (
+          <Fragment key={row.term}>
+            <dt className="text-muted-foreground">{row.term}</dt>
+            <dd className="min-w-0 text-foreground">{row.value}</dd>
+          </Fragment>
+        ))}
+      </dl>
+      {/* The stage it reads as is the pill's; the stage it was left in, which
+          the workflow no longer has, is named under it. */}
+      {part.removedStage === null ? null : (
+        <p className="text-xs text-muted-foreground">
+          Was in {part.removedStage.label}, which no longer exists
+        </p>
+      )}
+    </>
   );
 }
 

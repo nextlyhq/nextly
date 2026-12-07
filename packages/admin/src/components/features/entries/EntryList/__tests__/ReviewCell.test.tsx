@@ -1,7 +1,12 @@
 /**
- * The Review column's cell: each part with a stage as its stage's pill, a language part naming
- * its language; whom the first waits for and when it is due; a document with nothing to review
- * says so. And the column itself is offered only for a collection a workflow holds.
+ * The Review column's cell: each part with a stage as its words after the shape of its kind, the
+ * shapes the editor's status line draws, read from the row's `_review` by the same answer; a
+ * language part naming its language; whom the first waits for and when it is due; a part left in
+ * a removed stage named by the dashed square; a document with nothing to review says so. And the
+ * column itself is offered only for a collection a workflow holds.
+ *
+ * The plausible broken cell: the stage's pill and colour dot, which tells no kind apart without
+ * colour, or a kind read from the stage's name. The stages below are named as no kind is.
  */
 import { describe, expect, it } from "vitest";
 
@@ -18,6 +23,9 @@ function part(overrides: Partial<RowPartReview>): RowPartReview {
     stageLabel: null,
     stageColour: null,
     publishable: false,
+    reviewStage: false,
+    lastMove: null,
+    removedStage: null,
     enteredAt: null,
     assignee: null,
     dueAt: null,
@@ -50,6 +58,103 @@ describe("ReviewCell", () => {
     expect(screen.getByText("Legal check (ES)")).toBeInTheDocument();
     expect(screen.getByText("Draft")).toBeInTheDocument();
     expect(screen.getByText("Waiting for Legal desk")).toBeInTheDocument();
+  });
+
+  it.each<[string, Partial<RowPartReview>, string]>([
+    ["drafting", { stage: "writing", stageLabel: "Writing" }, "Writing"],
+    [
+      "in-review",
+      { stage: "legal", stageLabel: "Legal check", reviewStage: true },
+      "Legal check",
+    ],
+    [
+      "approved",
+      { stage: "cleared", stageLabel: "Cleared", publishable: true },
+      "Cleared",
+    ],
+    [
+      "changes-requested",
+      {
+        stage: "writing",
+        stageLabel: "Writing",
+        lastMove: {
+          kind: "workflow-request-changes",
+          at: "2026-12-01T09:00:00.000Z",
+          to: "writing",
+        },
+      },
+      "Writing",
+    ],
+    [
+      "removed",
+      {
+        stage: "writing",
+        stageLabel: "Writing",
+        removedStage: { name: "factCheck", label: "Fact check" },
+      },
+      "Fact check (removed)",
+    ],
+  ])(
+    "draws a %s stage as its shape beside its words, never as a pill",
+    (shape, over, words) => {
+      const { container } = render(<ReviewCell parts={[part(over)]} />);
+      const stage = container.querySelector("[data-stage-shape]");
+      expect(stage).toHaveAttribute("data-stage-shape", shape);
+      expect(stage).toHaveTextContent(words);
+      // The shape is for the eye; the words beside it are what is read.
+      expect(stage?.querySelector("svg")).toHaveAttribute(
+        "aria-hidden",
+        "true"
+      );
+      expect(container.querySelector(".rounded-full")).toBeNull();
+    }
+  );
+
+  it("draws a stage's shape in the colour Settings saved for it, and a removed stage's in the text's", () => {
+    const { container } = render(
+      <ReviewCell
+        parts={[
+          part({
+            part: "en",
+            stage: "legal",
+            stageLabel: "Legal check",
+            stageColour: "#d97706",
+            reviewStage: true,
+          }),
+          part({
+            part: "es",
+            stage: "writing",
+            stageLabel: "Writing",
+            stageColour: "#d97706",
+            removedStage: { name: "factCheck", label: "Fact check" },
+          }),
+        ]}
+      />
+    );
+    const glyphs = [...container.querySelectorAll("[data-stage-glyph]")];
+    expect(glyphs.map(glyph => glyph.getAttribute("data-stage-glyph"))).toEqual(
+      ["in-review", "removed"]
+    );
+    expect(glyphs[0]).toHaveClass("text-warning-text");
+    expect(glyphs[1]?.getAttribute("class")).not.toMatch(/-text\b/);
+    expect(screen.getByText("Fact check (removed) (ES)")).toBeInTheDocument();
+  });
+
+  it("says a part left in a removed stage needs review again, rather than whom it waited for", () => {
+    render(
+      <ReviewCell
+        parts={[
+          part({
+            stage: "writing",
+            stageLabel: "Writing",
+            waitingFor: { kind: "user", id: "alice", name: "Alice" },
+            removedStage: { name: "factCheck", label: "Fact check" },
+          }),
+        ]}
+      />
+    );
+    expect(screen.getByText("Needs review again")).toBeInTheDocument();
+    expect(screen.queryByText(/Waiting for/)).not.toBeInTheDocument();
   });
 
   it("says a document with nothing waiting to go live has nothing to review", () => {
