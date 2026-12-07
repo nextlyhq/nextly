@@ -587,8 +587,9 @@ describe("the scan, on a source planted for it", () => {
   it("keeps a table's binding through a cast", () => {
     expect(
       scanPlanted(
-        `export async function clear(db, tables) {
-           const t = (tables.auditLog as unknown as Table)!;
+        `import { auditLog } from "../../schemas";
+         export async function clear(db) {
+           const t = (auditLog as unknown as Table)!;
            await db.update(t).set({ kind: "x" });
          }`
       ).map(placeOf)
