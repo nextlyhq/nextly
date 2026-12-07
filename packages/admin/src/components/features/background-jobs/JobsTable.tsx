@@ -96,6 +96,23 @@ const JobErrorCell: React.FC<{ error: string | null }> = ({ error }) => {
   );
 };
 
+/**
+ * Each column's width, in pixels. Laid out by these rather than by what the
+ * rows hold, the table fits a wide screen with each row's "…" menu in view:
+ * laid out by its content, a long error or a long "who acted" line pushed
+ * the menus past the right edge, out of sight until the table was scrolled.
+ * Long words and errors wrap inside their column instead.
+ */
+const COLUMN_WIDTH = {
+  status: 132,
+  slug: 232,
+  attemptCount: 100,
+  lastError: 248,
+  dueAt: 104,
+  updatedAt: 132,
+  actions: 68,
+} as const;
+
 export interface JobsTableProps {
   rows: JobListItem[];
   isLoading?: boolean;
@@ -122,16 +139,20 @@ export const JobsTable: React.FC<JobsTableProps> = ({
       {
         name: "status",
         header: "Status",
+        width: COLUMN_WIDTH.status,
         cell: ({ row }) => <JobStatusBadge status={row.status} />,
       },
       {
         name: "slug",
         header: "Job",
+        width: COLUMN_WIDTH.slug,
         cell: ({ row }) => {
           const note = jobRowNote(row, now);
           return (
             <span className="flex flex-col gap-0.5">
-              <span className="font-medium text-foreground">{row.slug}</span>
+              <span className="font-medium break-words text-foreground">
+                {row.slug}
+              </span>
               {note !== null && (
                 <span className="text-xs text-muted-foreground">{note}</span>
               )}
@@ -142,6 +163,7 @@ export const JobsTable: React.FC<JobsTableProps> = ({
       {
         name: "attemptCount",
         header: "Attempts",
+        width: COLUMN_WIDTH.attemptCount,
         hideOnMobile: true,
         cell: ({ row }) => (
           <span className="text-sm tabular-nums text-muted-foreground">
@@ -156,11 +178,13 @@ export const JobsTable: React.FC<JobsTableProps> = ({
         // to deliver.
         name: "lastError",
         header: "Last error",
+        width: COLUMN_WIDTH.lastError,
         cell: ({ row }) => <JobErrorCell error={row.lastError} />,
       },
       {
         name: "dueAt",
         header: "Due",
+        width: COLUMN_WIDTH.dueAt,
         hideOnMobile: true,
         cell: ({ row }) => {
           const due = dueAt(row);
@@ -179,6 +203,7 @@ export const JobsTable: React.FC<JobsTableProps> = ({
       {
         name: "updatedAt",
         header: "Last activity",
+        width: COLUMN_WIDTH.updatedAt,
         cell: ({ row }) => (
           <span
             className="text-sm text-muted-foreground"
@@ -195,6 +220,7 @@ export const JobsTable: React.FC<JobsTableProps> = ({
         header: <span className="sr-only">Actions</span>,
         hideLabelOnMobile: true,
         align: "right",
+        width: COLUMN_WIDTH.actions,
         cell: ({ row }) => <JobRowActions job={row} now={now} />,
       },
     ],
