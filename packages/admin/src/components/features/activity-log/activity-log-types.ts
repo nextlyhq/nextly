@@ -122,25 +122,53 @@ export interface ActivityLogActor {
   key?: ActivityLogKey;
 }
 
+/** An entry the read did not find deleted, by its collection, id and title. */
+export interface ActivityLogLiveEntry {
+  kind: "entry";
+  slug: string;
+  id: string;
+  label?: string | null;
+  exists: true;
+}
+
+/** A deleted entry: named by its collection alone, with no id or title. */
+export interface ActivityLogGoneEntry {
+  kind: "entry";
+  slug: string;
+  exists: false;
+}
+
+/** A Single, which is replaced rather than removed, so never gone. */
+export interface ActivityLogSingleTarget {
+  kind: "single";
+  slug: string;
+  label?: string | null;
+}
+
 /**
- * What a row is about. `slug` names the collection, Single or settings area;
- * `id` the entry, person or key; `label` its title or name.
+ * A collection itself, or an entry the read left out (named by its
+ * collection), or a settings area.
  */
+export interface ActivityLogAreaTarget {
+  kind: "collection" | "settings";
+  slug: string;
+}
+
+/** A person or an API key, by id and name, and whether it still exists. */
+export interface ActivityLogAccountTarget {
+  kind: "user" | "key";
+  id: string;
+  label: string | null;
+  exists: boolean;
+}
+
+/** What a row is about. */
 export type ActivityLogTarget =
-  /** An entry the read did not find deleted. */
-  | {
-      kind: "entry";
-      slug: string;
-      id: string;
-      label?: string | null;
-      exists: true;
-    }
-  /** A deleted entry: named by its collection alone, with no id or title. */
-  | { kind: "entry"; slug: string; exists: false }
-  | { kind: "single"; slug: string; label?: string | null }
-  /** A collection itself, or an entry the read left out: named by the collection. */
-  | { kind: "collection" | "settings"; slug: string }
-  | { kind: "user" | "key"; id: string; label: string | null; exists: boolean };
+  | ActivityLogLiveEntry
+  | ActivityLogGoneEntry
+  | ActivityLogSingleTarget
+  | ActivityLogAreaTarget
+  | ActivityLogAccountTarget;
 
 /** A row's choice, by its id and label: its Type, or its kind. */
 export interface ActivityLogLabelled {
