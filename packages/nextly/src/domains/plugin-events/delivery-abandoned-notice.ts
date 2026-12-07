@@ -47,8 +47,8 @@ import { PLUGIN_EVENT_DELIVERIES_TABLE } from "../../schemas/plugin-events";
 import { isSuperAdmin } from "../../services/lib/permissions";
 import type { Logger } from "../../services/shared";
 import { consoleLogger } from "../../shared/types";
+import { superAdmins } from "../auth/api-key-expiry-alerts";
 import { errorForLog } from "../media/remove-stored-files";
-import { audienceHolders } from "../notices/notice-audience";
 import {
   defineNoticeKind,
   NOTICE_REFERENCE_MAX,
@@ -173,28 +173,90 @@ export function pluginsRemoved(subjects: readonly string[]): Set<string> {
   return new Set(subjects.filter(subject => !booted.has(subject)));
 }
 
+/** Ids per statement: SQLite's lowest per-statement parameter limit is 999. */
+const ID_CHUNK = 500;
+
+/** These values a statement's worth at a time. */
+function chunks<T>(values: readonly T[]): T[][] {
+  const runs: T[][] = [];
+  for (let at = 0; at < values.length; at += ID_CHUNK) {
+    runs.push(values.slice(at, at + ID_CHUNK));
+  }
+  return runs;
+}
+
+/** The delivery an item is about, read back from its occurrence. */
+function deliveryOf(occurrence: string): string {
+  return occurrence.slice(0, occurrence.lastIndexOf("@"));
+}
+
 /**
- * Of these subjects, the plugins none of whose deliveries is still given up
- * on: every one was since delivered, abandoned or pruned. Catches an abandon
- * whose own closing was cut short. Read from the given-up deliveries, the
- * few an operator still has to deal with, by the status index; filtered by
- * plugin here because a delivery is keyed by a hash of its subscriber.
+ * Of these subjects, the plugins none of whose items' deliveries is still
+ * given up on: each was since abandoned, or pruned. Catches an abandon whose
+ * own closing was cut short. Read through the items themselves: each names
+ * its delivery, so the deliveries are asked for by id, never the site's
+ * whole backlog, and the work is bounded by the open items.
  */
 async function pluginsNoLongerFailing(
   db: Pick<VersionsDbApi, "select">,
   subjects: readonly string[]
 ): Promise<Set<string>> {
-  const rows = await db.select<{ subscriber: unknown }>(
-    PLUGIN_EVENT_DELIVERIES_TABLE,
-    {
-      columns: ["subscriber"],
-      where: { and: [{ column: "status", op: "=", value: "failed" }] },
+  if (subjects.length === 0) return new Set();
+  // Each open item's delivery, by subject. Every super admin holds a row of
+  // one item, so a delivery is counted once.
+  const deliveriesOf = new Map<string, Set<string>>();
+  for (const run of chunks(subjects)) {
+    const rows = await db.select<{ subjectId: unknown; occurrence: unknown }>(
+      NOTICES_TABLE,
+      {
+        columns: ["subjectId", "occurrence"],
+        where: {
+          and: [
+            { column: "subjectType", op: "=", value: "plugin" },
+            { column: "subjectId", op: "IN", value: run },
+            {
+              column: "kind",
+              op: "=",
+              value: PLUGIN_EVENT_ABANDONED_NOTICE.key,
+            },
+            { column: "resolvedAt", op: "IS NULL" },
+          ],
+        },
+      }
+    );
+    for (const row of rows) {
+      const subject = String(row.subjectId);
+      const ids = deliveriesOf.get(subject) ?? new Set<string>();
+      ids.add(deliveryOf(String(row.occurrence)));
+      deliveriesOf.set(subject, ids);
     }
+  }
+  const asked = [
+    ...new Set([...deliveriesOf.values()].flatMap(ids => [...ids])),
+  ];
+  const stillFailed = new Set<string>();
+  for (const run of chunks(asked)) {
+    const rows = await db.select<{ id: unknown }>(
+      PLUGIN_EVENT_DELIVERIES_TABLE,
+      {
+        columns: ["id"],
+        where: {
+          and: [
+            { column: "id", op: "IN", value: run },
+            { column: "status", op: "=", value: "failed" },
+          ],
+        },
+      }
+    );
+    for (const row of rows) stillFailed.add(String(row.id));
+  }
+  return new Set(
+    subjects.filter(subject => {
+      const ids = deliveriesOf.get(subject);
+      // A subject with no open item has nothing left to close.
+      return ids !== undefined && ![...ids].some(id => stillFailed.has(id));
+    })
   );
-  const failing = new Set(
-    rows.map(row => pluginSubjectOf(pluginOfSubscriber(String(row.subscriber))))
-  );
-  return new Set(subjects.filter(subject => !failing.has(subject)));
 }
 
 /** Each subject whose plugin is still booted, with that plugin's page. */
@@ -297,22 +359,27 @@ function logger(): Pick<Logger, "warn"> {
     : consoleLogger;
 }
 
+/** Tries at recording one give-up's alert, and the waits between them. */
+const RECORD_WAITS_MS = [100, 400];
+
 /**
- * Every super admin now. The holders of a permission no role is meant to be
- * granted are the super-admin role's people and anyone granted it after all;
- * each is then asked the one super-admin question, so a grant of that
- * permission reaches no one who is not a super admin.
+ * Run `record` until it lands, trying again after each wait in
+ * {@link RECORD_WAITS_MS} when it throws: a give-up is never selected again
+ * once committed, so a passing failure would otherwise leave it with no
+ * alert. Recording is idempotent, so a try that landed before it threw adds
+ * nothing the next time. Throws the last failure.
  */
-async function superAdmins(adapter: DrizzleAdapter): Promise<string[]> {
-  const holders = await audienceHolders(adapter, {
-    action: "manage",
-    resource: "plugin-events",
-  });
-  const admins: string[] = [];
-  for (const userId of holders) {
-    if (await isSuperAdmin(userId)) admins.push(userId);
+async function withRetries(record: () => Promise<void>): Promise<void> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await record();
+      return;
+    } catch (error) {
+      const wait = RECORD_WAITS_MS[attempt];
+      if (wait === undefined) throw error;
+      await new Promise(done => setTimeout(done, wait));
+    }
   }
-  return admins;
 }
 
 /** A delivery given up on, as the dispatcher holds it. */
@@ -364,17 +431,39 @@ async function openItems(
   return [...new Set(rows.map(row => String(row.occurrence)).filter(keep))];
 }
 
-/** Close one item of this plugin. */
-async function closeItem(
-  service: NoticesService,
+/** Items closed one by one per call at most; the rest close later. */
+const CLOSE_ONE_BY_ONE_MAX = 50;
+
+/**
+ * Close this plugin's open items that `keep` accepts. When it accepts every
+ * open item, the usual case, they are closed in one statement for the whole
+ * plugin; otherwise one by one, at most {@link CLOSE_ONE_BY_ONE_MAX} a call,
+ * the rest left to a later success, an abandon or the next read's `resolve`.
+ * Either way bounded, so a plugin with a long backlog of give-ups never holds
+ * the dispatcher for a round trip per one.
+ */
+async function closeItems(
+  found: { service: NoticesService; db: Pick<VersionsDbApi, "select"> },
   plugin: string,
-  occurrence: string
+  keep: (occurrence: string) => boolean
 ): Promise<void> {
-  await service.resolve({
-    kind: PLUGIN_EVENT_ABANDONED_NOTICE,
-    subjectId: pluginSubjectOf(plugin),
-    occurrence,
-  });
+  const open = await openItems(found.db, plugin, () => true);
+  const closing = open.filter(keep);
+  if (closing.length === 0) return;
+  if (closing.length === open.length) {
+    await found.service.resolve({
+      kind: PLUGIN_EVENT_ABANDONED_NOTICE,
+      subjectId: pluginSubjectOf(plugin),
+    });
+    return;
+  }
+  for (const occurrence of closing.slice(0, CLOSE_ONE_BY_ONE_MAX)) {
+    await found.service.resolve({
+      kind: PLUGIN_EVENT_ABANDONED_NOTICE,
+      subjectId: pluginSubjectOf(plugin),
+      occurrence,
+    });
+  }
 }
 
 /**
@@ -442,17 +531,19 @@ export function abandonedDeliveryAlerts(
         const found = await ready();
         const adapter = installedAdapter();
         if (found === undefined || adapter === undefined) return;
-        for (const userId of await superAdmins(adapter)) {
-          await found.service.record({
-            kind: PLUGIN_EVENT_ABANDONED_NOTICE,
-            userId,
-            subjectId: pluginSubjectOf(plugin),
-            occurrence: abandonedOccurrence(delivery),
-            data: { plugin, label: pluginLabelOf(plugin) },
-            // The site's own dispatcher, not anyone's act.
-            actor: null,
-          });
-        }
+        await withRetries(async () => {
+          for (const userId of await superAdmins(adapter)) {
+            await found.service.record({
+              kind: PLUGIN_EVENT_ABANDONED_NOTICE,
+              userId,
+              subjectId: pluginSubjectOf(plugin),
+              occurrence: abandonedOccurrence(delivery),
+              data: { plugin, label: pluginLabelOf(plugin) },
+              // The site's own dispatcher, not anyone's act.
+              actor: null,
+            });
+          }
+        });
       } catch (error) {
         logger().warn(
           "An abandoned plugin event's alert could not be recorded",
@@ -477,13 +568,11 @@ export function abandonedDeliveryAlerts(
           // Only the items given up on by this success: another delivery can
           // be given up on, and record its alert, after this one landed.
           const until = deliveredAt.getTime();
-          for (const occurrence of await openItems(
-            found.db,
+          await closeItems(
+            found,
             plugin,
             occurrence => failedAtOf(occurrence) <= until
-          )) {
-            await closeItem(found.service, plugin, occurrence);
-          }
+          );
         } catch (error) {
           logger().warn(
             "A plugin's abandoned event alerts could not be closed",
@@ -515,14 +604,9 @@ export function abandonedDeliveryAlerts(
       for (const [plugin, ids] of byPlugin) {
         try {
           // Matched whole: "d10@…" is not an item of "d1".
-          for (const occurrence of await openItems(
-            found.db,
-            plugin,
-            occurrence =>
-              ids.has(occurrence.slice(0, occurrence.lastIndexOf("@")))
-          )) {
-            await closeItem(found.service, plugin, occurrence);
-          }
+          await closeItems(found, plugin, occurrence =>
+            ids.has(deliveryOf(occurrence))
+          );
         } catch (error) {
           logger().warn(
             "An abandoned plugin event's alert could not be closed",

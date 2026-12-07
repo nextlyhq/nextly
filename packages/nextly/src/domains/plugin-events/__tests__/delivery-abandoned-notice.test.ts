@@ -42,12 +42,14 @@ vi.mock("../../../di/service-access", async importOriginal => ({
 
 /** Who holds the alert's permission, and who of them is a super admin. */
 const people = vi.hoisted(() => ({
-  holders: [] as string[],
   superAdmins: new Set<string>(),
 }));
-vi.mock("../../notices/notice-audience", async importOriginal => ({
-  ...(await importOriginal<typeof import("../../notices/notice-audience")>()),
-  audienceHolders: async () => people.holders,
+vi.mock("../../auth/api-key-expiry-alerts", async importOriginal => ({
+  ...(await importOriginal<
+    typeof import("../../auth/api-key-expiry-alerts")
+  >()),
+  // Every super admin now, as the shared enumeration answers it.
+  superAdmins: async () => [...people.superAdmins],
 }));
 vi.mock("../../../services/lib/permissions", async importOriginal => ({
   ...(await importOriginal<
@@ -94,7 +96,6 @@ afterEach(() => {
   container.clear();
   // Back to "nothing has booted".
   boot.registered = false;
-  people.holders = [];
   people.superAdmins = new Set();
   setHandlerConfig(null as unknown as SanitizedNextlyConfig);
   vi.restoreAllMocks();
@@ -244,13 +245,42 @@ describe("when a plugin counts as removed", () => {
 
   it("is when none of its deliveries is still given up on", async () => {
     configure([{ name: "@acme/seo" }, { name: "@acme/forms" }]);
-    fakes({ failedSubscribers: ["@acme/forms:receipt"] });
+    fakes({
+      openOccurrences: [
+        { subjectId: "@acme/seo", occurrence: `d1@${FAILED_AT.toISOString()}` },
+        {
+          subjectId: "@acme/forms",
+          occurrence: `d2@${FAILED_AT.toISOString()}`,
+        },
+      ],
+      failedIds: ["d2"],
+    });
     expect(
       await PLUGIN_EVENT_ABANDONED_NOTICE.resolve?.([
         "@acme/seo",
         "@acme/forms",
       ])
     ).toEqual(new Set(["@acme/seo"]));
+  });
+
+  it("asks for the open items' own deliveries by id, never the site's backlog", async () => {
+    configure([{ name: "@acme/seo" }]);
+    // An unrelated plugin's thousand deliveries still given up on.
+    const backlog = Array.from({ length: 1000 }, (_, n) => `other-${n}`);
+    const { select } = fakes({
+      openOccurrences: [`d1@${FAILED_AT.toISOString()}`],
+      failedIds: [...backlog, "d1"],
+    });
+    expect(
+      await PLUGIN_EVENT_ABANDONED_NOTICE.resolve?.(["@acme/seo"])
+    ).toEqual(new Set());
+    const deliveryReads = select.mock.calls.filter(
+      ([table]) => table === "nextly_plugin_event_deliveries"
+    );
+    expect(deliveryReads).toHaveLength(1);
+    expect(JSON.stringify(deliveryReads[0]![1])).toContain(
+      '{"column":"id","op":"IN","value":["d1"]}'
+    );
   });
 
   it("is never, before anything has booted", async () => {
@@ -263,31 +293,61 @@ describe("when a plugin counts as removed", () => {
 
 /** A notices service and adapter in the container that record what they are asked. */
 function fakes(options: {
-  openOccurrences?: string[];
-  /** The subscribers of the deliveries still given up on. */
-  failedSubscribers?: string[];
+  /** Open items, each a subject and an occurrence; `@acme/seo` by default. */
+  openOccurrences?: (string | { subjectId: string; occurrence: string })[];
+  /** The deliveries still given up on, by id. */
+  failedIds?: string[];
   /** Whether the notices table is there. */
   tablePresent?: boolean;
+  /** How many of the first recordings throw. */
+  recordFailures?: number;
 }) {
   const recorded: unknown[] = [];
-  const resolved: unknown[] = [];
+  const resolved: { subjectId: string; occurrence?: string }[] = [];
+  let failuresLeft = options.recordFailures ?? 0;
   container.register("noticesService", () => ({
     ready: vi.fn(async () => options.tablePresent ?? true),
     record: vi.fn(async (input: unknown) => {
+      if (failuresLeft > 0) {
+        failuresLeft -= 1;
+        throw new Error("a passing failure");
+      }
       recorded.push(input);
       return { created: true, id: "n" };
     }),
-    resolve: vi.fn(async (input: unknown) => {
-      resolved.push(input);
-      return 1;
-    }),
+    resolve: vi.fn(
+      async (input: { subjectId: string; occurrence?: string }) => {
+        resolved.push(input);
+        return 1;
+      }
+    ),
   }));
-  const select = vi.fn(async (table: string) =>
-    table === "nextly_notices"
-      ? (options.openOccurrences ?? []).map(occurrence => ({ occurrence }))
-      : (options.failedSubscribers ?? []).map(subscriber => ({
-          subscriber,
-        }))
+  const items = (options.openOccurrences ?? []).map(item =>
+    typeof item === "string"
+      ? { subjectId: "@acme/seo", occurrence: item }
+      : item
+  );
+  /** The value of the condition on `column` in a read's `and`. */
+  const valueOf = (where: unknown, column: string): unknown =>
+    (
+      (where as { and?: { column?: string; value?: unknown }[] } | undefined)
+        ?.and ?? []
+    ).find(condition => condition.column === column)?.value;
+  const select = vi.fn(
+    async (table: string, read?: { where?: unknown }): Promise<unknown[]> => {
+      if (table === "nextly_notices") {
+        const subject = valueOf(read?.where, "subjectId");
+        return items.filter(item =>
+          Array.isArray(subject)
+            ? subject.includes(item.subjectId)
+            : subject === undefined || subject === item.subjectId
+        );
+      }
+      const ids = valueOf(read?.where, "id");
+      return (options.failedIds ?? [])
+        .filter(id => Array.isArray(ids) && ids.includes(id))
+        .map(id => ({ id }));
+    }
   );
   container.register("adapter", () => ({ select }));
   return { recorded, resolved, select };
@@ -298,7 +358,6 @@ describe("what the dispatcher's give-up records", () => {
     configure([{ name: "@acme/seo", label: "SEO" }]);
     // Someone granted the permission the holders are found by is a holder,
     // but not a super admin.
-    people.holders = ["admin-1", "admin-2", "granted"];
     people.superAdmins = new Set(["admin-1", "admin-2"]);
     const { recorded, resolved } = fakes({});
     await abandonedDeliveryAlerts().failed({
@@ -324,7 +383,6 @@ describe("what the dispatcher's give-up records", () => {
   it("records a long-named plugin under a subject that fits", async () => {
     const long = `@acme/${"x".repeat(200)}`;
     configure([{ name: long }]);
-    people.holders = ["admin"];
     people.superAdmins = new Set(["admin"]);
     const { recorded } = fakes({});
     await abandonedDeliveryAlerts().failed({
@@ -342,7 +400,6 @@ describe("what the dispatcher's give-up records", () => {
     configure([{ name: "@acme/seo", label: "SEO" }], {
       "acme-seo": { appearance: { label: "Search" } },
     });
-    people.holders = ["admin"];
     people.superAdmins = new Set(["admin"]);
     const { recorded } = fakes({});
     await abandonedDeliveryAlerts().failed({
@@ -395,6 +452,49 @@ describe("what the dispatcher's give-up records", () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
+  it("records the alert when the first try at recording it fails", async () => {
+    vi.useFakeTimers();
+    try {
+      configure([{ name: "@acme/seo" }]);
+      people.superAdmins = new Set(["admin"]);
+      const { recorded } = fakes({ recordFailures: 1 });
+      const failing = abandonedDeliveryAlerts().failed({
+        id: "d1",
+        subscriber: "@acme/seo:sitemap",
+        failedAt: FAILED_AT,
+      });
+      await vi.runAllTimersAsync();
+      await failing;
+      expect(recorded).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("warns with the delivery when every try at recording fails", async () => {
+    vi.useFakeTimers();
+    try {
+      const warn = vi.fn();
+      container.register("logger", () => ({ warn }));
+      people.superAdmins = new Set(["admin"]);
+      const { recorded } = fakes({ recordFailures: 3 });
+      const failing = abandonedDeliveryAlerts().failed({
+        id: "d1",
+        subscriber: "@acme/seo:sitemap",
+        failedAt: FAILED_AT,
+      });
+      await vi.runAllTimersAsync();
+      await failing;
+      expect(recorded).toEqual([]);
+      expect(warn).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({ deliveryId: "d1" })
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("never throws at the dispatcher", async () => {
     container.register("noticesService", () => {
       throw new Error("no service");
@@ -424,6 +524,28 @@ describe("what a later success and an operator's abandon close", () => {
     expect(resolved).toEqual([
       expect.objectContaining({ subjectId: "@acme/seo", occurrence: before }),
     ]);
+  });
+
+  it("a success that fixes every open item closes them in one call", async () => {
+    const { resolved } = fakes({ openOccurrences: [before] });
+    await abandonedDeliveryAlerts().delivered(
+      new Map([["@acme/seo", new Date(FAILED_AT.getTime() + 120_000)]])
+    );
+    expect(resolved).toEqual([
+      { kind: PLUGIN_EVENT_ABANDONED_NOTICE, subjectId: "@acme/seo" },
+    ]);
+  });
+
+  it("closes at most fifty items one by one, leaving the rest for later", async () => {
+    const early = Array.from({ length: 60 }, (_, n) =>
+      abandonedOccurrence({ id: `e${n}`, failedAt: FAILED_AT })
+    );
+    const { resolved } = fakes({ openOccurrences: [...early, after] });
+    await abandonedDeliveryAlerts().delivered(
+      new Map([["@acme/seo", new Date(FAILED_AT.getTime() + 1000)]])
+    );
+    expect(resolved).toHaveLength(50);
+    expect(resolved.every(call => call.occurrence !== after)).toBe(true);
   });
 
   it("a pass's successes read each plugin's open items once", async () => {
