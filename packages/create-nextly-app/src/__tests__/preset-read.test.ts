@@ -177,7 +177,9 @@ describe("--preset with a team's file", () => {
     );
     expect(result.code).toBe(1);
     expect(result.stderr).toContain("colour");
-    expect(documentOf(result).errors[0]?.message).toContain("colour");
+    expect(documentOf(result).errors[0]?.message).toContain(
+      "holds a key it doesn't know: colour"
+    );
     expect(await readdir(work)).toEqual(["team.json"]);
   });
 
@@ -191,6 +193,8 @@ describe("--preset with a team's file", () => {
     });
     expect(result.code).toBe(1);
     expect(result.stderr).toContain("theme");
+    // The article follows the word it comes before: "an answer", not "a answer".
+    expect(result.stderr).toContain("holds an answer it doesn't know: theme");
   });
 
   it("holding a connection string is refused: a preset never carries one", async () => {
