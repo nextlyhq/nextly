@@ -8,17 +8,21 @@
  *       Database             SQLite                   Change
  *     Detected
  *       Package manager      pnpm                     Change
- *     Usage data: on
+ *       Usage data: on · change
+ *         Anonymous: never your name, code, file paths or secrets. https://nextlyhq.com/docs/telemetry
  *     ▲ SQLite on Vercel loses data on every deploy. Pick PostgreSQL or MySQL.
  *
  *     › Create project    Back    Save as preset
  *
- * The focus moves over each "Change", then the three actions, and is marked
- * with "›" as well as colour, so it reads without colour too.
+ * The focus moves over each "Change", the usage row's "change" while usage
+ * data is on (it turns it off), then the three actions, and is marked with
+ * "›" as well as colour, so it reads without colour too.
  *
  * @experimental
  */
 import pc from "picocolors";
+
+import { reviewRowText } from "../usage-data/notice";
 
 import type { ReviewModel, ReviewRow } from "./model";
 
@@ -36,7 +40,10 @@ const ACTIONS: readonly { action: ReviewAction; label: string }[] = [
   { action: "save", label: "Save as preset" },
 ];
 
-/** Every "Change", top to bottom, then the three actions. */
+/** The usage row's id among the items: its "change" turns usage data off. */
+export const USAGE_ROW = "usageData";
+
+/** Every "Change", top to bottom, the usage row's while on, then the three actions. */
 export function reviewItems(model: ReviewModel): ReviewItem[] {
   return [
     ...model.sections.flatMap(section =>
@@ -44,6 +51,7 @@ export function reviewItems(model: ReviewModel): ReviewItem[] {
         .filter(row => row.changeable)
         .map(row => ({ kind: "change" as const, id: row.id }))
     ),
+    ...(model.usage.on ? [{ kind: "change" as const, id: USAGE_ROW }] : []),
     ...ACTIONS.map(({ action }) => ({ kind: "action" as const, action })),
   ];
 }
@@ -82,7 +90,7 @@ export function reviewFrame(
   const width = size.columns ? size.columns - 1 : Number.POSITIVE_INFINITY;
   const body = bodyLines(model, focused, width);
   const end = [
-    `  ${pc.dim(cut(`Usage data: ${model.usageData ? "on" : "off"}`, width - 2))}`,
+    ...usageLines(model, focused, width),
     ...model.warnings.flatMap(warning =>
       // A wrapped warning's next lines hang under its text, past the "▲ ".
       wrap(`▲ ${warning}`, width - 4).map(
@@ -106,6 +114,33 @@ export function reviewFrame(
   // One row is left for the cursor, below the screen.
   const room = size.rows ? size.rows - 1 - head.length - end.length : undefined;
   return [...head, ...windowed(body, room), ...end].join("\n");
+}
+
+/**
+ * The usage row: "Usage data: on · change", its "change" focusable, and the
+ * sentence saying what usage data is under it; off, one line saying why and,
+ * where a person turned it off, how to turn it back on.
+ */
+function usageLines(
+  model: ReviewModel,
+  focused: ReviewItem | undefined,
+  width: number
+): string[] {
+  const { line, sentence } = reviewRowText(model.usage);
+  if (!model.usage.on) return [`    ${pc.dim(cut(line, width - 4))}`];
+  const on = focused?.kind === "change" && focused.id === USAGE_ROW;
+  const label = line.slice(0, line.lastIndexOf(" change") + 1);
+  const change = line.slice(label.length);
+  return [
+    `  ${on ? pc.cyan("›") : " "} ${pc.dim(cut(label, width - 4 - change.length))}${
+      on ? pc.cyan(pc.underline(change)) : pc.dim(change)
+    }`,
+    ...(sentence
+      ? wrap(sentence, width - 6).map(
+          text => `      ${pc.dim(cut(text, width - 6))}`
+        )
+      : []),
+  ];
 }
 
 /** A line of the answers, and whether the focus is on it. */

@@ -16,6 +16,10 @@ import { TRANSPORT_PROPERTIES } from "./catalog.js";
 // never rejects and writes nothing to standard output or standard error. A
 // sender is only ever created once a guard has said usage data is on, so a
 // run that is off never reaches `fetch` at all.
+//
+// A flush given its own `timeoutMs` waits at most that (capped at the same 2
+// seconds) and neither reads nor spends the run's shared time, so a run can
+// send as it goes without using up the time its closing event needs.
 
 /** One event as PostHog's batch endpoint reads it. */
 export interface WireEvent {
@@ -41,11 +45,20 @@ export interface SenderOptions {
   fetch?: typeof fetch;
 }
 
+/** How one flush waits. */
+export interface FlushOptions {
+  /**
+   * Wait at most this long for this flush alone (capped at 2 seconds),
+   * instead of from the run's shared 2 seconds, which it leaves untouched.
+   */
+  timeoutMs?: number;
+}
+
 export interface Sender {
   /** Queues an event already checked against the catalog. */
   enqueue(event: WireEvent): void;
   /** Sends what is queued in one request. Never rejects. */
-  flush(): Promise<void>;
+  flush(options?: FlushOptions): Promise<void>;
 }
 
 /**
@@ -75,11 +88,16 @@ export function createSender(opts: SenderOptions): Sender {
   // What is left of the run's waiting time, spent by each flush in turn.
   let remaining = Math.min(opts.timeoutMs ?? SEND_BUDGET_MS, SEND_BUDGET_MS);
 
-  async function flush(): Promise<void> {
+  async function flush(options: FlushOptions = {}): Promise<void> {
     if (queue.length === 0) return;
     const events = queue;
     queue = [];
-    if (remaining <= 0) return;
+    const own =
+      options.timeoutMs === undefined
+        ? undefined
+        : Math.min(Math.max(0, options.timeoutMs), SEND_BUDGET_MS);
+    const wait = own ?? remaining;
+    if (wait <= 0) return;
 
     const started = performance.now();
     const controller = new AbortController();
@@ -88,7 +106,7 @@ export function createSender(opts: SenderOptions): Sender {
       timer = setTimeout(() => {
         controller.abort();
         resolve();
-      }, remaining);
+      }, wait);
       // A pending send must never keep the process alive on its own.
       timer.unref?.();
     });
@@ -114,7 +132,8 @@ export function createSender(opts: SenderOptions): Sender {
       await Promise.race([request, outOfTime]);
     } finally {
       clearTimeout(timer);
-      remaining -= performance.now() - started;
+      // Only a flush on the shared time spends it.
+      if (own === undefined) remaining -= performance.now() - started;
     }
   }
 
