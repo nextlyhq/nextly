@@ -76,6 +76,30 @@ function approvalClause(
   return place && decision ? `${decision} ${place}` : undefined;
 }
 
+/**
+ * The door an agent came through, as a row's quiet line names it. `local`
+ * has none here: the phrase already says "from the command line" for it, and
+ * a `deploy` row is a deployment's, not an agent's.
+ */
+const AGENT_DOOR_WORDS: Readonly<Record<string, string>> = {
+  command: "Command line",
+  "chat-app": "AI app",
+  "rest-key": "API key",
+};
+
+/**
+ * The door an agent's row came through, in words ("Command line", "AI app",
+ * "API key"), or nothing for a door that has none, or one this build has no
+ * word for, rather than printing its code. Not part of the phrase: a row that
+ * shows the phrase's parts apart says it beside them, so the history's
+ * sentence stays as it is.
+ */
+export function agentDoorWord(
+  door: string | null | undefined
+): string | undefined {
+  return wordFor(AGENT_DOOR_WORDS, door);
+}
+
 /** How many characters of a commit are shown, as hosts and git show one. */
 const SHORT_COMMIT_LENGTH = 7;
 
