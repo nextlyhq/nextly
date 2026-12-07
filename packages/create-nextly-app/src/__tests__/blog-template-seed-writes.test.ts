@@ -28,6 +28,8 @@ const seedData: Pick<SeedData, "siteSettings" | "navigation" | "homepage"> = {
   homepage: { heroTitle: "Hello" },
 };
 
+// The seed is trusted server work: each write asks for trust, since the
+// shared instance is checked unless it does.
 describe("the blog seed's updates", () => {
   it("patches an existing post with the version its lookup read", async () => {
     const update = vi.fn(async () => ({}));
@@ -38,6 +40,7 @@ describe("the blog seed's updates", () => {
     );
     expect(update).toHaveBeenCalledWith({
       collection: "posts",
+      overrideAccess: true,
       id: "post-1",
       data: { categories: ["c1"], tags: undefined, _rev: "3" },
     });
@@ -53,6 +56,7 @@ describe("the blog seed's updates", () => {
       );
       expect(update).toHaveBeenCalledWith({
         collection: "posts",
+        overrideAccess: true,
         id: "post-1",
         data: {
           categories: undefined,
@@ -73,6 +77,7 @@ describe("the blog seed's updates", () => {
     );
     expect(update).toHaveBeenCalledWith({
       collection: "posts",
+      overrideAccess: true,
       id: "post-1",
       data: { categories: undefined, tags: undefined, _rev: "3" },
     });

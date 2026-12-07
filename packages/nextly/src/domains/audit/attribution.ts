@@ -257,7 +257,7 @@ export function holdsKnownCredential(text: string): boolean {
 /**
  * An authorization scheme's word with the space after it, taken out whole so
  * the value that followed is read as the start of the text, as the shared
- * whole-value shapes read a value: "Bearer ghp_…" is read as "ghp_…".
+ * whole-value shapes read a value: "Bearer <token>" is read as "<token>".
  */
 const AUTH_SCHEME_WORD = /\b(?:bearer|basic)\s+/gi;
 

@@ -99,8 +99,8 @@ describe.each(getConfiguredTestDialects())(
         data: { title: "Hello", cover: used },
       });
 
-      expect(await media().isInUse(used)).toBe(true);
-      expect(await media().isInUse(free)).toBe(false);
+      expect(await media().isInUse(used, { as: "system" })).toBe(true);
+      expect(await media().isInUse(free, { as: "system" })).toBe(false);
 
       // The document stops using it: nothing does.
       await t.nextly.update({
@@ -108,22 +108,22 @@ describe.each(getConfiguredTestDialects())(
         id: String(post.item.id),
         data: { cover: null, _overwrite: true },
       });
-      expect(await media().isInUse(used)).toBe(false);
+      expect(await media().isInUse(used, { as: "system" })).toBe(false);
     });
 
     it("reads every item as in use while the usage record is not built", async () => {
       const { t, item } = await boot(dialect);
       const free = await item("free");
-      expect(await media().isInUse(free)).toBe(false);
+      expect(await media().isInUse(free, { as: "system" })).toBe(false);
 
       await t.getService("metaService").delete(MEDIA_USAGE_RECORDED_KEY);
 
-      expect(await media().isInUse(free)).toBe(true);
+      expect(await media().isInUse(free, { as: "system" })).toBe(true);
     });
 
     it("reads an id no item has as in use", async () => {
       await boot(dialect);
-      expect(await media().isInUse(randomUUID())).toBe(true);
+      expect(await media().isInUse(randomUUID(), { as: "system" })).toBe(true);
     });
   }
 );

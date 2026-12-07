@@ -455,8 +455,11 @@ async function drawnFor(
   if (bound.holds !== "media") return true;
   if (typeof value !== "string" && typeof value !== "number") return false;
   const nextly = await getCachedNextly();
+  // Read as the server, as the renderer reads the images a page draws,
+  // whatever the Public role holds: otherwise a site that took `read-media`
+  // off it would have a drawn image read here as missing.
   const record: unknown = await nextly.media
-    .findByID({ id: String(value), disableErrors: true })
+    .findByID({ id: String(value), disableErrors: true, overrideAccess: true })
     .catch(() => null);
   if (!isPlainRecord(record)) return false;
   // Drawn only where the renderer's own address filter lets its url be
