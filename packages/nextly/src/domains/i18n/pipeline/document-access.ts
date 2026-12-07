@@ -319,7 +319,7 @@ export async function readablePaths(
       entry: data,
       // A trusted call that enforces field access is judged for the person it
       // names, and the rules run though the call itself is trusted.
-      user: enforced ? caller.fieldAccessUser ?? caller.user : caller.user,
+      user: enforced ? (caller.fieldAccessUser ?? caller.user) : caller.user,
       authenticatedScope: caller.authenticatedScope,
       overrideAccess: caller.overrideAccess === true && !enforced,
     })

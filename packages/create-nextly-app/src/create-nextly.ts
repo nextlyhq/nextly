@@ -1,10 +1,8 @@
 import path from "path";
 
-import * as p from "@clack/prompts";
 import * as telemetry from "@nextlyhq/telemetry";
 import { classifyError } from "@nextlyhq/telemetry";
 import fs from "fs-extra";
-import pc from "picocolors";
 
 import { connectedLine, testConnection } from "./connection-test";
 import {
@@ -61,7 +59,21 @@ import {
   getDefaultApproach,
   shouldUseBundledTemplate,
 } from "./lib/templates";
-import { existingTablesWarning, formatPlanWarning } from "./plan/warnings";
+// The prompt layer and colours, shaped for a screen that is not a terminal
+// and for --json, where standard output holds only the JSON document.
+import { pc, ui as p } from "./output/ui";
+import { CODING_TOOLS, type PlanAnswers } from "./plan";
+import {
+  answersOfOptions,
+  databaseTypeFor,
+  planDatabaseOf,
+  projectTypeFor,
+} from "./plan/from-flags";
+import {
+  type PlanFindings,
+  existingTablesWarning,
+  formatPlanWarning,
+} from "./plan/warnings";
 import { getApproachPromptOptions } from "./prompts/approach";
 import { DATABASE_CONFIGS, DATABASE_LABELS } from "./prompts/database";
 import {
@@ -88,6 +100,7 @@ import {
   detectPackageManager,
   detectPluginPackage,
   detectProject,
+  newProjectPackageManager,
   packageManagerSignals,
 } from "./utils/detect";
 import { emptyDirectory, isDirectoryNotEmpty } from "./utils/fs";
@@ -172,6 +185,24 @@ async function refuseMixedManagers(
 }
 
 /**
+ * The options with each of `planAnswers` read into the option it answers
+ * (the template, the database, the skills) where that option is left out,
+ * so a call's plan answers choose what is made, not only what is checked.
+ */
+function withPlanAnswers(options: CreateNextlyOptions): CreateNextlyOptions {
+  const answers = options.planAnswers;
+  if (!answers) return options;
+  return {
+    ...options,
+    projectType:
+      options.projectType ??
+      (answers.start && projectTypeFor(answers.start, false)),
+    database: options.database ?? (answers.db && databaseTypeFor(answers.db)),
+    skills: options.skills ?? (answers.agents && answers.agents.length > 0),
+  };
+}
+
+/**
  * Main entry point for scaffolding Nextly in a Next.js project.
  *
  * Two flows:
@@ -223,6 +254,7 @@ export async function createNextly(
   // app. Run from inside a Next.js app, which is a natural place to start a
   // plugin for it, it still takes the fresh-scaffold path: installing into the
   // app would add app dependencies and config and never copy the plugin.
+  options = withPlanAnswers(options);
   const existingProject =
     options.projectType !== "plugin" && (await isExistingNextProject(cwd));
 
@@ -258,8 +290,10 @@ export async function createNextly(
   // --- The connection string agrees with the database ---
   //
   // Here, not only in the command line, so a direct call cannot write a URL
-  // beside another database's dialect and adapter.
-  if (options.databaseUrl !== undefined) {
+  // beside another database's dialect and adapter. A Plugin's playground
+  // runs on SQLite and writes no string: one given is set aside below, with
+  // a notice, so there is no database to check it against.
+  if (options.databaseUrl !== undefined && options.projectType !== "plugin") {
     const mismatch = connectionMismatch(options.database, options.databaseUrl);
     if (mismatch) {
       p.cancel(mismatch);
@@ -291,11 +325,10 @@ export async function createNextly(
         target !== undefined &&
         (await isDirectoryNotEmpty(target)),
       targetLabel: installInCwd ? "the current folder" : `"${folderName}"`,
-      projectType: options.projectType,
+      answers: options.planAnswers ?? answersOfOptions(options),
+      blog: options.projectType === "blog",
       approach: options.approach,
-      database: options.database,
       databaseUrl: options.databaseUrl,
-      skills: options.skills,
     });
     if (missing.length > 0) {
       telemetry.capture("scaffold_failed", {
@@ -303,7 +336,7 @@ export async function createNextly(
         error_code: "unknown",
         duration_ms: Date.now() - overallStartedAt,
       });
-      p.cancel(missingAnswersMessage(missing));
+      p.cancel(missingAnswersMessage(missing), "missing-answers");
       process.exit(1);
     }
   }
@@ -438,6 +471,9 @@ export async function createNextly(
 
   // --- Step 2: Template selection ---
 
+  // The setup plan's answers today's questions give, for the plan the run
+  // reports; none for a run that asks nothing.
+  const asked: PlanAnswers = {};
   let projectType: ProjectType;
 
   if (options.projectType) {
@@ -463,6 +499,7 @@ export async function createNextly(
 
     // If user selects the disabled "coming soon" hint, fall back to blank
     projectType = isValidTemplateSelection(template) ? template : "blank";
+    asked.start = projectType === "plugin" ? "plugin" : "blank";
   }
 
   // A plugin builds and tests on tools with a higher Node floor than the
@@ -563,6 +600,7 @@ export async function createNextly(
     }
 
     databaseType = db;
+    asked.db = planDatabaseOf(db);
   }
 
   const database: DatabaseConfig = {
@@ -626,15 +664,19 @@ export async function createNextly(
   }
 
   // --- The connection is tested before anything is written ---
+
+  // What the test finds in the database, for the plan's warnings.
+  const findings: PlanFindings = {};
   //
   // For a run that asked no connection question: without a terminal, or
-  // with --yes. A placeholder, used when no string was given at all, is not
+  // with --yes; and for every dry run, which reports the connection as
+  // checked. A placeholder, used when no string was given at all, is not
   // tested: the person is told to set DATABASE_URL in .env instead.
   if (
     projectType !== "plugin" &&
     databaseType !== "sqlite" &&
     urlGiven &&
-    (options.interactive === false || defaults)
+    (options.interactive === false || defaults || options.dryRun)
   ) {
     const tested = await testConnection(databaseType, databaseUrl);
     if (!tested.ok) {
@@ -666,6 +708,7 @@ export async function createNextly(
     );
     if (tested.variantWarning) p.log.warn(tested.variantWarning);
     if (tested.existingTables) {
+      findings.existingTables = tested.existingTables;
       p.log.warn(
         formatPlanWarning(existingTablesWarning(tested.existingTables), {
           terminal: Boolean(process.stdout.isTTY),
@@ -686,7 +729,8 @@ export async function createNextly(
   let agentSkillsVersion = "";
   if (projectType !== "plugin" && options.skills !== false) {
     let addSkills = true;
-    if (!defaults) {
+    // Asked only when no flag or preset answered it.
+    if (!defaults && options.skills === undefined) {
       const answer = await p.confirm({
         message:
           "Add Nextly skills for coding agents (Claude Code, Codex, Cursor)?",
@@ -697,6 +741,8 @@ export async function createNextly(
         return;
       }
       addSkills = answer;
+      // The skills serve each of the three coding tools.
+      asked.agents = answer ? CODING_TOOLS : [];
     }
     if (addSkills) {
       try {
@@ -712,6 +758,42 @@ export async function createNextly(
         process.exit(1);
       }
     }
+  }
+
+  // --- Every answer is in and checked; nothing is written yet ---
+
+  // A new project's package manager, as the scaffold below reads it from the
+  // folder chosen, once its conflict is answered: emptied, it keeps no
+  // lockfile, so the launcher decides.
+  const newProjectDir =
+    isFreshProject && projectName
+      ? installInCwd
+        ? cwd
+        : path.join(cwd, projectName)
+      : undefined;
+  options.onAnswered?.(asked, findings, {
+    packageManager:
+      newProjectDir === undefined
+        ? undefined
+        : await newProjectPackageManager(newProjectDir, {
+            emptied: clearTargetDir !== undefined,
+          }),
+  });
+  /** A dry run's end: where the project would be, and how to make it. */
+  const finishDryRun = () =>
+    options.onFinished?.({
+      path:
+        isFreshProject && projectName && !installInCwd
+          ? path.join(cwd, projectName)
+          : cwd,
+      next: ["Run the same command without --dry-run to create it."],
+    });
+  // A new project stops here. An existing app goes on through the checks
+  // below that read it and refuse before writing (its router, its Nextly
+  // version, the files the install would write from) and stops after them.
+  if (options.dryRun && isFreshProject) {
+    finishDryRun();
+    return;
   }
 
   // --- Scaffold project from template ---
@@ -907,6 +989,12 @@ export async function createNextly(
     } catch (error) {
       stopAtConfig(error, overallStartedAt, databaseUrl, commandArguments);
     }
+  }
+
+  // An existing app's dry run, every read-only check passed.
+  if (options.dryRun) {
+    finishDryRun();
+    return;
   }
 
   // --- Install dependencies ---
@@ -1156,6 +1244,10 @@ export async function createNextly(
   }
 
   p.note(lines.join("\n"), "Next steps");
+  options.onFinished?.({
+    path: cwd,
+    next: lines.map(line => line.trim()).filter(line => line.length > 0),
+  });
 
   // A password given in the arguments is already in shell history and was
   // visible in the process list; the scaffold cannot undo that, but it can

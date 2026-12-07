@@ -16,14 +16,16 @@
       "import": "./dist/index.mjs",
       "require": "./dist/index.cjs"
     },
-    "./setup-plan.schema.json": "./src/plan/setup-plan.schema.json"
+    "./setup-plan.schema.json": "./src/plan/setup-plan.schema.json",
+    "./preset.schema.json": "./src/plan/preset.schema.json"
   },
   "files": [
     "dist",
     "bin",
     "skills",
     "templates",
-    "src/plan/setup-plan.schema.json"
+    "src/plan/setup-plan.schema.json",
+    "src/plan/preset.schema.json"
   ],
   "scripts": {
     "build": "tsdown --config-loader tsx",

@@ -79,7 +79,15 @@ interface SiteFontsRouteContext extends SiteSettingsRouteContext {
   db: FontsFolderDatabase;
   dialect: FontsFolderDialect;
   /** The media library, which deletes a folder an add made but lost. */
-  services: { media: { deleteFolder(folderId: string): Promise<unknown> } };
+  services: {
+    media: {
+      deleteFolder(
+        folderId: string,
+        deleteContents?: boolean,
+        opts?: { as: "system" }
+      ): Promise<unknown>;
+    };
+  };
 }
 
 /** The slice of the Direct API an add stores and registers through. */
@@ -619,8 +627,11 @@ async function fontsFolder(
               throw error;
             }),
         remove: async id => {
-          // Trusted, as the folder was made, and refused unless empty.
-          await ctx.services.media.deleteFolder(id);
+          // Trusted, as the folder was made (the plugin acting as itself),
+          // and refused unless empty.
+          await ctx.services.media.deleteFolder(id, undefined, {
+            as: "system",
+          });
         },
       },
       fontsFolderClaims(ctx.db, ctx.dialect)

@@ -78,6 +78,13 @@ const editor = () => `/collections/translator-notes/${noteId}`;
 const spanishPage = () =>
   `/translations/collections/translator-notes/${noteId}?locale=es`;
 
+/** Opens the document in a language, from the Languages menu. */
+async function openLanguage(name: RegExp): Promise<void> {
+  await page.getByRole("button", { name: /^Languages/ }).click();
+  // A row waits, as the menu says, until it is known who holds the document.
+  await page.getByRole("menuitem", { name }).click();
+}
+
 /** Whether `url` asks the capabilities answer for `locale`. */
 function asksCapabilitiesIn(locale: string) {
   return (url: URL) =>
@@ -104,7 +111,7 @@ test("edits the English and opens the Spanish read-only, showing nothing that sa
     await route.continue();
   });
 
-  await page.getByRole("button", { name: "Open Spanish" }).click();
+  await openLanguage(/^Spanish/);
   await expect.poll(() => asked).toBe(true);
 
   // The admin waits for the Spanish answer: neither the editor nor the

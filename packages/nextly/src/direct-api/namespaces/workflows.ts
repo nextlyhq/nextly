@@ -4,9 +4,9 @@
  * settings, from server code.
  *
  * Each runs the operation the REST route runs (`api/workflows`), so one caller gets one answer
- * through either door. A trusted call (the Direct API's default, `overrideAccess: true`) takes a
- * step as the system, which may not approve or request changes, and no read check holds it back.
- * A checked call (`overrideAccess: false`) names who it is for, as a REST request is signed in,
+ * through either door. A trusted call (`overrideAccess: true`) takes a step as the system, which
+ * may not approve or request changes, and no read check holds it back. A checked call (the
+ * default) names who it is for, as a REST request is signed in, one naming nobody is refused,
  * and is held to the same read check and step rules as that request; one made for an API key
  * names the key, by `apiKeyId`.
  *
@@ -248,7 +248,7 @@ export function createWorkflowsNamespace(
                 path: "user",
                 code: "WORKFLOW_WAITING_NEEDS_A_CALLER",
                 message:
-                  "What waits is read for someone: make the call with `overrideAccess: false` and a `user`.",
+                  "What waits is read for someone: make the call with a `user`.",
               },
             ],
           });
