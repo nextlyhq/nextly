@@ -390,20 +390,26 @@ function wordFor(
 }
 
 /**
- * ", approved on phone", or nothing for a row no approval stands behind, and
- * nothing for a place or a decision this build has no word for, rather than
- * calling an unknown decision an approval. The admin's history sentence reads
- * the same stored values the same way.
+ * "approved on phone", or null for a row no approval stands behind, and null
+ * for a place or a decision this build has no word for, rather than calling
+ * an unknown decision an approval. The admin's history sentence reads the
+ * same stored values the same way. An export's Approval column says it too.
  */
-function approvalWords(actor: RowActor): string {
-  const place = wordFor(APPROVAL_PLACES, actor.approvedVia);
-  const decided = wordFor(
-    APPROVAL_DECISIONS,
-    actor.approvalDecision ?? "approved"
-  );
+export function approvalWording(
+  approvedVia: string | null,
+  approvalDecision: string | null
+): string | null {
+  const place = wordFor(APPROVAL_PLACES, approvedVia);
+  const decided = wordFor(APPROVAL_DECISIONS, approvalDecision ?? "approved");
   return place !== undefined && decided !== undefined
-    ? `, ${decided} ${place}`
-    : "";
+    ? `${decided} ${place}`
+    : null;
+}
+
+/** ", approved on phone", or nothing: {@link approvalWording} in a phrase. */
+function approvalWords(actor: RowActor): string {
+  const words = approvalWording(actor.approvedVia, actor.approvalDecision);
+  return words === null ? "" : `, ${words}`;
 }
 
 /** The commit as a reader is shown it: its first seven digits. */

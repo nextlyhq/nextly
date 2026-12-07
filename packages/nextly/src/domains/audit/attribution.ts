@@ -44,6 +44,20 @@ export const ATTRIBUTION_DOORS = [
 export type AttributionDoor = (typeof ATTRIBUTION_DOORS)[number];
 
 /**
+ * Each door in plain words, as an export's Door column names it. Typed by the
+ * doors, so a door added without words fails to compile.
+ */
+export const ATTRIBUTION_DOOR_LABELS: Readonly<
+  Record<AttributionDoor, string>
+> = Object.freeze({
+  local: "On their own machine",
+  command: "Command line",
+  "chat-app": "AI app",
+  "rest-key": "API key",
+  deploy: "Deploy pipeline",
+});
+
+/**
  * Whether `value` is a door the rows record. Exported so a reader filtering by
  * one refuses exactly what no row could hold.
  */

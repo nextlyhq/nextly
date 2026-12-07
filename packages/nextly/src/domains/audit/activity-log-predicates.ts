@@ -398,6 +398,11 @@ export function narrowingCondition(
   if (trail === "security") {
     return anyOf(
       oneOf("kind", narrowing.securityKinds),
+      // The kinds whose actor reads their own rows: the reader's own alone.
+      allOf(
+        oneOf("kind", narrowing.ownRows.kinds),
+        eq("actorUserId", narrowing.ownRows.actorUserId)
+      ),
       narrowing.pluginKinds
         ? allOf(
             { column: "kind", op: "LIKE", value: "%.%" },

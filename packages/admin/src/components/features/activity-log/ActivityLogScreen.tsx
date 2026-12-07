@@ -54,6 +54,7 @@ import {
 } from "./ActivityLogBody";
 import { ActivityLogFilters } from "./ActivityLogFilters";
 import { ActivityLogList } from "./ActivityLogList";
+import { ActivityLogExport } from "./ExportDialog";
 import { RetentionLine } from "./RetentionLine";
 import {
   useLoadMore,
@@ -80,10 +81,15 @@ export interface ActivityLogView {
   empty: boolean;
   filtered: boolean;
   names: FilterNames;
+  /** Read the list again: after an export, so its own row shows. */
+  refresh: () => void;
 }
 
 export interface ActivityLogScreenProps {
-  /** The header's actions, given the view as it stands. None by default. */
+  /**
+   * More of the header's actions, given the view as it stands, after Export.
+   * None by default.
+   */
   actions?: (view: ActivityLogView) => ReactNode;
 }
 
@@ -386,6 +392,7 @@ export function ActivityLogScreen({
     empty: state === "empty" && !filtered,
     filtered,
     names,
+    refresh: () => list.refetch(),
   };
   const retry = () => {
     list.refetch();
@@ -405,7 +412,12 @@ export function ActivityLogScreen({
       title="Activity log"
       description="Every change on this site, and who or what made it."
       crumb="Activity log"
-      actions={actions?.(view)}
+      actions={
+        <>
+          <ActivityLogExport view={view} />
+          {actions?.(view)}
+        </>
+      }
     >
       <div className="grid gap-3.5">
         {/* Close under the intro it qualifies, as the prototype sets it. */}
