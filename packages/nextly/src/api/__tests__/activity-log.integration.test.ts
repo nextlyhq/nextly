@@ -42,6 +42,7 @@ import { getDialectTables } from "../../database/index";
 import { POOL_WAIT_TIMEOUT_CODE } from "../../database/pool-wait-code";
 import { forgetAILock, recordAILock } from "../../domains/ai/ai-switch";
 import { presetHolder } from "../../domains/audit/__tests__/activity-log-viewers";
+import { SECURITY_KINDS } from "../../domains/audit/security-kinds";
 import {
   createTestNextly,
   getConfiguredTestDialects,
@@ -837,6 +838,21 @@ describe.each(getConfiguredTestDialects())(
       expect(choices.sources.map(s => s.id)).not.toContain("agents");
       expect(choices).not.toHaveProperty("agents");
       expect(choices).not.toHaveProperty("doors");
+    });
+
+    it("offers an owner every declared security kind under its own label", async () => {
+      const f = await boot(dialect);
+      const choices = (await (
+        await get(f.owner, ["activity-log", "filters"])
+      ).json()) as { actions: { id: string; label: string }[] };
+      // Read from the declarations, so a kind declared later is offered the
+      // day it is declared, without a list here to keep up.
+      for (const [kind, declared] of Object.entries(SECURITY_KINDS)) {
+        expect(choices.actions, kind).toContainEqual({
+          id: kind,
+          label: declared.label,
+        });
+      }
     });
 
     it("shows each reader their rows through the route: IP addresses to owners, nothing without the permission", async () => {
