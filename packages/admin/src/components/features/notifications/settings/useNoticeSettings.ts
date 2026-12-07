@@ -75,6 +75,18 @@ export function useUpdateNoticeSetting(): UseMutationResult<
   });
 }
 
+/** What "Reset to defaults" is filed under, so every mount can see it out. */
+const SETTINGS_RESET_KEY = [...NOTICES_KEY, "settings", "reset"] as const;
+
+/**
+ * Whether a Reset is being saved, by any mount of the section: one sent
+ * before the person left and came back is still out, and a change sent
+ * meanwhile could land first and be removed by it.
+ */
+export function useNoticeSettingsResetting(): boolean {
+  return useIsMutating({ mutationKey: SETTINGS_RESET_KEY }) > 0;
+}
+
 /** "Reset to defaults", then read every Inbox view, count and setting again. */
 export function useResetNoticeSettings(): UseMutationResult<
   { reset: number },
@@ -83,6 +95,7 @@ export function useResetNoticeSettings(): UseMutationResult<
 > {
   const queryClient = useQueryClient();
   return useMutation({
+    mutationKey: SETTINGS_RESET_KEY,
     mutationFn: () => noticeSettingsApi.reset(),
     onError: settingFailed,
     onSettled: () =>

@@ -34,7 +34,8 @@ describe("reading several workflows' settings", () => {
     const slugs = Array.from({ length: 1001 }, (_, n) => `wf-${n}`);
     const found = await readWorkflowsSettings(db, slugs);
     expect(asked).toEqual([500, 500, 1]);
-    expect(found.size).toBe(1001);
+    // Every workflow asked for and no other, not merely as many.
+    expect([...found.keys()].sort()).toEqual([...slugs].sort());
     expect(found.get("wf-1000")?.settings.emails?.approved).toBe(false);
   });
 

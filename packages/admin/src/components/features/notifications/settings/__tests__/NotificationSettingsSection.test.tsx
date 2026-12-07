@@ -124,13 +124,29 @@ function wrapper(): (props: { children: ReactNode }) => ReactElement {
   );
 }
 
-function renderSection(rows: NoticeSetting[]): void {
+/**
+ * The section over these rows; its unmount, and its wrapper, so a test can
+ * mount it again over the same query client, as returning to the page does.
+ */
+function renderSection(rows: NoticeSetting[]): {
+  unmount: () => void;
+  again: () => void;
+} {
   server.rows = rows.map(each => ({
     ...each,
     defaults: { ...each.defaults },
     locked: { ...each.locked },
   }));
-  render(<NotificationSettingsSection />, { wrapper: wrapper() });
+  const shared = wrapper();
+  const { unmount } = render(<NotificationSettingsSection />, {
+    wrapper: shared,
+  });
+  return {
+    unmount,
+    again: () => {
+      render(<NotificationSettingsSection />, { wrapper: shared });
+    },
+  };
 }
 
 /** The kinds a group's table lists, by the group's heading. */
@@ -346,6 +362,34 @@ describe("the Notifications section", () => {
     });
     await waitFor(() => expect(other).toHaveAttribute("aria-disabled", "true"));
     // Pressed while Reset is out, it sends nothing.
+    await userEvent.click(other);
+    expect(server.asked.filter(each => each.startsWith("PATCH"))).toEqual([]);
+    answer();
+    await waitFor(() =>
+      expect(other).toHaveAttribute("aria-disabled", "false")
+    );
+  });
+
+  it("holds every switch while a Reset sent before the section came back still saves", async () => {
+    let answer: () => void = () => undefined;
+    server.hold = new Promise(resolve => {
+      answer = resolve;
+    });
+    const section = renderSection([
+      { ...ASSIGNED, email: false, overridden: true },
+      TRANSLATIONS,
+    ]);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Reset to defaults" })
+    );
+    // Away from the section and back while the Reset is still out.
+    section.unmount();
+    section.again();
+    const other = await screen.findByRole("switch", {
+      name: "Translations out of date: Email",
+    });
+    await waitFor(() => expect(other).toHaveAttribute("aria-disabled", "true"));
+    // A change sent now could land before the Reset and be removed by it.
     await userEvent.click(other);
     expect(server.asked.filter(each => each.startsWith("PATCH"))).toEqual([]);
     answer();

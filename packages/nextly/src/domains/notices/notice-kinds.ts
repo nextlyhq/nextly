@@ -201,7 +201,8 @@ interface NoticeKindFields<TData> {
    * The site-wide switch the kind's area keeps over its email, where it has
    * one ({@link NoticeSiteEmail}), so a person's settings can say when the
    * site has turned it off. The area applies its own switch where it sends;
-   * this only reports it. Omitted, the kind has none.
+   * this only reports it. Omitted, the kind has none. A critical kind has
+   * none: it always reaches the person one way.
    *
    * @experimental
    */
@@ -369,6 +370,11 @@ function declarationProblem<TData>(kind: NoticeKind<TData>): string | null {
   const critical: unknown = kind.critical;
   if (critical !== undefined && typeof critical !== "boolean") {
     return "critical must be true or false.";
+  }
+  // A site switch over a critical alert's email could leave it no way to
+  // reach a person who turned In the app off, so a critical kind has none.
+  if (critical === true && kind.siteEmail !== undefined) {
+    return "a critical alert always reaches people, so it has no site email switch.";
   }
   if (intent !== "operational") {
     if (critical === true) return "only an alert can be critical.";

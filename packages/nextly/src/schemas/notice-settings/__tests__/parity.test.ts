@@ -18,10 +18,12 @@ import * as my from "../mysql";
 import * as pg from "../postgres";
 import * as sl from "../sqlite";
 
-// The postgresql and mysql tables this file reads; the unit setup loads only
-// the run's own dialect, as an app's adapter would.
+// Every dialect's tables this file reads; the unit setup loads only the
+// run's own dialect, as an app's adapter would, and a run may name any.
 beforeAll(async () => {
-  await Promise.all(["postgresql", "mysql"].map(d => loadDialectTables(d)));
+  await Promise.all(
+    ["postgresql", "mysql", "sqlite"].map(d => loadDialectTables(d))
+  );
 });
 
 /** Property and column name of every column. */

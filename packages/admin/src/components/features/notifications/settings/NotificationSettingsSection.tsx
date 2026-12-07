@@ -38,6 +38,7 @@ import { NOTIFICATIONS_ANCHOR } from "./notification-settings-href";
 import {
   useNoticeSettingSaving,
   useNoticeSettings,
+  useNoticeSettingsResetting,
   useResetNoticeSettings,
   useUpdateNoticeSetting,
 } from "./useNoticeSettings";
@@ -52,6 +53,8 @@ export function NotificationSettingsSection(): JSX.Element {
   const settings = useNoticeSettings();
   const reset = useResetNoticeSettings();
   const saving = useNoticeSettingSaving();
+  // Any Reset still out, this mount's or one sent before it.
+  const resetting = useNoticeSettingsResetting();
   const anchor = useRef<HTMLDivElement>(null);
 
   // Opened by its address from the Inbox's links: brought into view once
@@ -81,7 +84,7 @@ export function NotificationSettingsSection(): JSX.Element {
   const changed = rows.some(row => row.overridden);
   // Never alongside a row's save: one landing after Reset would bring its
   // choice back, and one starting during it would be undone by it.
-  const resetUnavailable = !changed || reset.isPending || saving;
+  const resetUnavailable = !changed || resetting || saving;
 
   return (
     <div
@@ -100,7 +103,7 @@ export function NotificationSettingsSection(): JSX.Element {
             key={tab}
             heading={heading}
             rows={group}
-            resetting={reset.isPending}
+            resetting={resetting}
           />
         );
       })}
