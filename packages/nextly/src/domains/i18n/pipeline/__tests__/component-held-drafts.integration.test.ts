@@ -226,5 +226,57 @@ describe.each(getConfiguredTestDialects())(
         })
       );
     });
+
+    it("keeps the live records of an instance a held edit removes", async () => {
+      await boot(dialect);
+      const document: TranslatedDocument = { kind: "single", slug: "home" };
+      const english = await singles().update(
+        "home",
+        {
+          title: "Home",
+          features: [{ label: "Fast" }, { label: "Slow" }],
+          status: "published",
+          _overwrite: true,
+        },
+        { overrideAccess: true, locale: "en" }
+      );
+      expect(english).toMatchObject({ success: true });
+      const [kept, removed] = await featureIds(document);
+      // Both instances' texts go live in Spanish.
+      const spanish = await singles().update(
+        "home",
+        {
+          title: "Inicio",
+          features: [
+            { id: kept, label: "rápido" },
+            { id: removed, label: "lento" },
+          ],
+          status: "published",
+          _overwrite: true,
+        },
+        { overrideAccess: true, locale: "es" }
+      );
+      expect(spanish).toMatchObject({ success: true });
+      const liveAt = async (path: string) =>
+        (await recordsOf(document, "es")).some(
+          row => row.fieldPath === path && row.partState === "live"
+        );
+      // POPULATION CONTROL: the instance about to be left out has a live
+      // Spanish record.
+      expect(await liveAt(labelPath(removed))).toBe(true);
+
+      // A Spanish edit keeping the first instance alone is held.
+      const held = await singles().update(
+        "home",
+        { features: [{ id: kept, label: "rápido" }], _overwrite: true },
+        { overrideAccess: true, locale: "es" }
+      );
+      expect(held).toMatchObject({ success: true });
+      expect(await pendingLocales(document)).toEqual(["es"]);
+      // The instance is still live, and so are its records.
+      expect(await featureIds(document, "es")).toEqual([kept, removed]);
+      expect(await liveAt(labelPath(removed))).toBe(true);
+      expect(await liveAt(labelPath(kept))).toBe(true);
+    });
   }
 );

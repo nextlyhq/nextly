@@ -389,8 +389,13 @@ export async function recordSingleProvenance(
     sources: await singleWriteSources(deps, tx, write, componentFields),
   });
   // An instance the write removed from a component field goes in every language with its rows,
-  // so its text's records and suggestions go with it.
-  if (componentFields !== undefined && write.componentWrite !== undefined) {
+  // so its text's records and suggestions go with it. A held edit writes no component rows: the
+  // instance stays live, and so do its records, until the draft is published.
+  if (
+    componentFields !== undefined &&
+    write.componentWrite !== undefined &&
+    write.partState !== "draft"
+  ) {
     const data = write.componentWrite.data;
     await forgetRemovedSingleRows(
       deps,
