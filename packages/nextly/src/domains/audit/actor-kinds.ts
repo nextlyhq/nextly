@@ -116,6 +116,13 @@ interface StoredActorColumnsBase {
   actorId: string | null | undefined;
   /** `audit_log.actor_principal_kind`: a plugin-defined person's kind. */
   actorPrincipalKind?: string | null;
+  /**
+   * `audit_log.actor_principal_id`: that person's id in their plugin, or, once
+   * they are erased, the digest that replaced it.
+   */
+  actorPrincipalId?: string | null;
+  /** Whether the row's actor was erased (`identity_erased_at` is set). */
+  identityErased?: boolean;
   /** The agent that acted for the actor, by name. */
   agentName?: string | null;
   /** Where the approval behind the row was decided: phone, browser or admin. */
@@ -162,6 +169,16 @@ export interface RowActor {
   variant: "named" | "anonymous" | "unrecorded";
   /** The stored actor reference: a plugin's name for a plugin actor. */
   actorId: string | null;
+  /**
+   * The plugin-defined person a person's or an agent's row names, where it
+   * names one rather than a user: their kind (`<plugin>:<name>`), their id in
+   * that plugin, and whether they were erased.
+   */
+  principal: {
+    kind: string;
+    id: string | null;
+    erased: boolean;
+  } | null;
   /** The agent, for an agent's row. */
   agentName: string | null;
   /** Whether the agent acted through an API key rather than as a person. */
@@ -274,6 +291,25 @@ function attributedKind(
   return base;
 }
 
+/**
+ * The plugin-defined person a person's or an agent's row names, from its
+ * principal columns; none for any other actor, or a row naming none.
+ */
+function principalOf(
+  stored: StoredActorColumns,
+  kind: ActorKind
+): RowActor["principal"] {
+  const principalKind = present(stored.actorPrincipalKind);
+  if (principalKind === null || (kind !== "person" && kind !== "agent")) {
+    return null;
+  }
+  return {
+    kind: principalKind,
+    id: present(stored.actorPrincipalId),
+    erased: stored.identityErased === true,
+  };
+}
+
 /** A stored row's actor: its kind, its Source and what it is worded from. */
 export function rowActor(stored: StoredActorColumns): RowActor {
   const base = baseActorOf(stored);
@@ -283,6 +319,7 @@ export function rowActor(stored: StoredActorColumns): RowActor {
     source: ACTOR_KIND_SOURCES[kind],
     variant,
     actorId: present(stored.actorId),
+    principal: principalOf(stored, kind),
     agentName: kind === "agent" ? present(stored.agentName) : null,
     throughKey: kind === "agent" && base.kind === "api-key",
     approvedVia: present(stored.approvedVia),
@@ -309,6 +346,11 @@ export interface ActorNames {
    * key an agent used.
    */
   forPerson?: string | null;
+  /**
+   * For a plugin-defined person, the mark that tells them apart from others
+   * of their kind (`principalMark`), never their id.
+   */
+  principalMark?: string | null;
 }
 
 /** What a person reads as once they no longer exist. */
@@ -376,9 +418,35 @@ function deploymentWords(actor: RowActor): string {
     : `Deployment (${host}, commit ${commit.slice(0, SHORT_COMMIT)})`;
 }
 
+/**
+ * A plugin-defined person in words: their kind's name and plugin, with the
+ * mark the read gave them ("Customer 3f2a1c (accounts)"), or "Deleted user"
+ * once they were erased. Their kind names no display name, so none is
+ * claimed, and their id is never shown.
+ */
+function principalWords(
+  principal: NonNullable<RowActor["principal"]>,
+  mark: string | null
+): string {
+  if (principal.erased) return DELETED_USER;
+  const colon = principal.kind.indexOf(":");
+  const plugin = colon > 0 ? principal.kind.slice(0, colon) : null;
+  const name = colon >= 0 ? principal.kind.slice(colon + 1) : principal.kind;
+  const label = name === "" ? "Member" : name[0].toUpperCase() + name.slice(1);
+  return `${label}${mark ? ` ${mark}` : ""}${plugin ? ` (${plugin})` : ""}`;
+}
+
+/** The person a person's row, or an agent acting as one, names. */
+function personWords(actor: RowActor, names: ActorNames): string {
+  if (actor.principal) {
+    return principalWords(actor.principal, present(names.principalMark));
+  }
+  return present(names.name) ?? DELETED_USER;
+}
+
 /** Who an agent acted for: the person, or the key's maker, or the key. */
 function agentPrincipal(actor: RowActor, names: ActorNames): string {
-  if (!actor.throughKey) return present(names.name) ?? DELETED_USER;
+  if (!actor.throughKey) return personWords(actor, names);
   const maker = present(names.forPerson);
   if (maker !== null) return maker;
   const key = present(names.name);
@@ -391,7 +459,9 @@ function agentPrincipal(actor: RowActor, names: ActorNames): string {
  * schedule>, for <person who set it up>"; "Plugin <name>"; "Release <name>";
  * "Deployment (<host>, commit <short sha>)"; or "System". A failed sign-in
  * reads "Someone (not signed in)" and a row with no recorded actor "Unknown
- * (not recorded)". A person who no longer exists reads "Deleted user", and an
+ * (not recorded)". A plugin-defined person reads as their kind, with a mark
+ * telling them apart ("Customer 3f2a1c (accounts)"). A person who no longer
+ * exists, or a plugin-defined person erased, reads "Deleted user", and an
  * agent's name stays beside them.
  */
 export function actorWording(actor: RowActor, names: ActorNames = {}): string {
@@ -400,7 +470,7 @@ export function actorWording(actor: RowActor, names: ActorNames = {}): string {
   if (actor.variant === "unrecorded") return UNRECORDED_ACTOR;
   switch (actor.kind) {
     case "person":
-      return name ?? DELETED_USER;
+      return personWords(actor, names);
     case "agent":
       return `${actor.agentName ?? "Agent"}, for ${agentPrincipal(actor, names)}${approvalWords(actor)}`;
     case "api-key":

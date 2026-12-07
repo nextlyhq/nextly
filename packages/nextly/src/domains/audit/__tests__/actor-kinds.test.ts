@@ -240,6 +240,52 @@ describe("a person who no longer exists", () => {
   });
 });
 
+describe("a plugin-defined person", () => {
+  const principal = {
+    actorType: "shop:customer",
+    actorId: null,
+    actorPrincipalKind: "shop:customer",
+    actorPrincipalId: "ana@example.com",
+  };
+
+  it("reads as their kind and plugin with the read's mark, never their id, and never Deleted user", () => {
+    const actor = rowActor(principal);
+    expect(actor.kind).toBe("person");
+    expect(actor.source).toBe("people");
+    expect(actorWording(actor, { principalMark: "3f2a1c" })).toBe(
+      "Customer 3f2a1c (shop)"
+    );
+    // With no mark given, still their kind, never an account that is gone.
+    expect(actorWording(actor)).toBe("Customer (shop)");
+  });
+
+  it("an agent acting for one names them the same way", () => {
+    const actor = rowActor({ ...principal, agentName: "Claude Code" });
+    expect(actor.kind).toBe("agent");
+    expect(actorWording(actor, { principalMark: "3f2a1c" })).toBe(
+      "Claude Code, for Customer 3f2a1c (shop)"
+    );
+  });
+
+  it("reads Deleted user once erased, whatever mark is given", () => {
+    const actor = rowActor({
+      ...principal,
+      actorPrincipalId: "digest-of-the-erased",
+      identityErased: true,
+    });
+    expect(actorWording(actor, { principalMark: "3f2a1c" })).toBe(
+      "Deleted user"
+    );
+  });
+
+  it("leaves a person's row as it was", () => {
+    const actor = rowActor({ actorType: "staff", actorId: PERSON_ID });
+    expect(actor.principal).toBeNull();
+    expect(actorWording(actor, { name: "Sara Malik" })).toBe("Sara Malik");
+    expect(actorWording(actor, { name: null })).toBe("Deleted user");
+  });
+});
+
 describe("the rest of the wording", () => {
   it("says where an approval was given, and a refusal as a refusal", () => {
     const base = { actorType: "user", actorId: PERSON_ID, agentName: "Cursor" };

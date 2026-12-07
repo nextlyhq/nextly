@@ -99,6 +99,7 @@ import {
   type PluginAuditFilterChoice,
 } from "./plugin-audit-filters";
 import { publishedPluginAuditKindReadings } from "./plugin-audit-kinds";
+import { principalMark } from "./principal-mark";
 import { SECURITY_KINDS } from "./security-kinds";
 import {
   SETTINGS_ACTIVITY_KINDS,
@@ -186,6 +187,7 @@ const SECURITY_COLUMNS = [
   "targetUserId",
   "actorKind",
   "actorPrincipalKind",
+  "actorPrincipalId",
   "metadata",
   "identityErasedAt",
   ...ATTRIBUTION_COLUMNS,
@@ -663,6 +665,8 @@ function storedActorOf(
     actorType: textOf(row.actorKind),
     actorId: textOf(row.actorUserId),
     actorPrincipalKind: textOf(row.actorPrincipalKind),
+    actorPrincipalId: textOf(row.actorPrincipalId),
+    identityErased: erased(row),
     ...attribution,
   };
 }
@@ -782,6 +786,16 @@ async function namesOf(
   return { users, keys };
 }
 
+/**
+ * The mark a plugin-defined person's words carry, keyed so it never shows or
+ * gives away their id; none once they were erased, when the id is a digest.
+ */
+function principalMarkOf(actor: RowActor): string | null {
+  const principal = actor.principal;
+  if (!principal || principal.erased || principal.id === null) return null;
+  return principalMark(principal.kind, principal.id);
+}
+
 /** Whether a row's actor was erased: its personal data is gone. */
 function erased(row: Record<string, unknown>): boolean {
   return row.identityErasedAt !== null && row.identityErasedAt !== undefined;
@@ -839,7 +853,10 @@ function actorOf(
   return {
     kind: actor.kind,
     source: actor.source,
-    words: actorWording(actor, wordsFrom),
+    words: actorWording(actor, {
+      ...wordsFrom,
+      principalMark: principalMarkOf(actor),
+    }),
     ...(actor.kind === "agent"
       ? {
           agent: {

@@ -1109,6 +1109,51 @@ describe.each(getConfiguredTestDialects())(
       expect(walked.pages).toBeGreaterThan(1);
     });
 
+    it("words a plugin-defined person as their kind with a mark, never their id, and an erased one as erased", async () => {
+      const f = await boot(dialect);
+      await emptyTheLog(f.t);
+      const row = (
+        id: string,
+        second: number,
+        columns: Record<string, unknown>
+      ) => ({
+        id,
+        kind: "shop.order-placed",
+        createdAt: at(second),
+        ...columns,
+      });
+      const customer = (principalId: string) => ({
+        actorKind: "shop:customer",
+        actorPrincipalKind: "shop:customer",
+        actorPrincipalId: principalId,
+      });
+      await insertSecurity(f.t, [
+        row("ana", 4, customer("ana@example.com")),
+        row("ben", 3, customer("ben@example.com")),
+        row("gone", 2, {
+          ...customer("digest-of-an-erased-customer"),
+          identityErasedAt: at(1),
+        }),
+        row("staff", 1, { actorKind: "staff", actorUserId: f.editor }),
+      ]);
+      const read = await page(f.owner, { limit: "10" });
+      const words = new Map(
+        read.items.map(item => [
+          item.id.replace("security:", ""),
+          item.actor.words,
+        ])
+      );
+      expect(words.get("ana")).toMatch(/^Customer [0-9a-f]{6} \(shop\)$/);
+      expect(words.get("ben")).toMatch(/^Customer [0-9a-f]{6} \(shop\)$/);
+      // Two people of one kind are told apart, and neither's id is shown.
+      expect(words.get("ana")).not.toBe(words.get("ben"));
+      expect([...words.values()].join(" ")).not.toMatch(/example\.com/);
+      expect(words.get("gone")).toBe("Deleted user");
+      // A person's row is worded as before: by their name now.
+      expect(words.get("staff")).not.toBe("Deleted user");
+      expect(words.get("staff")).toBe(f.editor);
+    });
+
     it("answers the same whatever the page's size and however many rows it may not see, under the bound", async () => {
       const f = await boot(dialect);
       await emptyTheLog(f.t);
