@@ -558,9 +558,26 @@ async function newestFixed(
     orderBy: [{ column: "occurrence", direction: "desc" }],
     limit: FIXED_READ,
   });
-  // Each outage once: when it began, and when it was fixed, or `null` while
-  // any of its alerts is still open.
-  const outages = new Map<string, { began: number; fixedAt: number | null }>();
+  return floorAfterFixed(outagesByStart(rows), delivered);
+}
+
+/**
+ * One "Email isn't sending" outage, from its alerts: when it began, in ms,
+ * and when it was fixed, or `null` while any of its alerts is still open.
+ */
+interface FixedOrOpenOutage {
+  began: number;
+  fixedAt: number | null;
+}
+
+/**
+ * Each outage once, earliest first, from its alerts' rows (one per person):
+ * fixed at the latest of its alerts' fix times, and open while any is.
+ */
+function outagesByStart(
+  rows: ReadonlyArray<{ occurrence: string; resolvedAt: unknown }>
+): FixedOrOpenOutage[] {
+  const outages = new Map<string, FixedOrOpenOutage>();
   for (const row of rows) {
     const began = Date.parse(row.occurrence);
     if (!Number.isFinite(began)) continue;
@@ -573,7 +590,19 @@ async function newestFixed(
         fixedAt === null ? null : Math.max(known.fixedAt, fixedAt);
     }
   }
-  const ordered = [...outages.values()].sort((a, b) => a.began - b.began);
+  return [...outages.values()].sort((a, b) => a.began - b.began);
+}
+
+/**
+ * The floor {@link newestFixed} reads from `ordered` (earliest first): for
+ * each fixed outage no logged delivery has followed, the later of its start
+ * and when it was fixed, the fix counted only up to just before the next
+ * outage began.
+ */
+function floorAfterFixed(
+  ordered: readonly FixedOrOpenOutage[],
+  delivered: number | null
+): number | null {
   let floor: number | null = null;
   for (let index = 0; index < ordered.length; index += 1) {
     const outage = ordered[index];
