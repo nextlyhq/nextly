@@ -27,6 +27,7 @@
 
 import { superAdminRefusedOn } from "../../auth/access/closed-to-super-admin-refusal";
 import { declaresRule } from "../../auth/access/decide";
+import { actorForUser } from "../../auth/access/resolve-actor";
 import {
   registeredReadLanguagesFor,
   withRuleLanguage,
@@ -717,6 +718,18 @@ async function entityVerdicts(
     failed: new Set(),
     unanswered: new Map(),
   };
+  // A person's roles and grants that cannot be read answer nothing about any
+  // entity. The entity reader takes such a lookup for holding nothing, a
+  // refusal, as every reader that refuses rather than fails does; the log
+  // asks first and records each entity as unanswered instead, so its rows are
+  // kept from the narrowing, withheld, and the answer says it is incomplete.
+  const lookupFailure = await grantLookupFailure(access);
+  if (lookupFailure !== undefined) {
+    for (const { slug } of asked) {
+      verdicts.unanswered.set(slug, failureCode(lookupFailure.error));
+    }
+    return verdicts;
+  }
   for (const [locale, slugs] of byLocale) {
     const ask = () => entityReadVerdicts(slugs, access);
     // A row's language is judged as a read of that language is.
@@ -729,6 +742,22 @@ async function entityVerdicts(
     }
   }
   return verdicts;
+}
+
+/**
+ * Why a signed-in person's roles and grants cannot be read, or nothing when
+ * they can, or when the caller is a key, whose grants are in hand.
+ */
+async function grantLookupFailure(
+  access: ReturnType<typeof readAccessCaller>
+): Promise<{ error: unknown } | undefined> {
+  if (access.authMethod === "api-key" || !access.userId) return undefined;
+  try {
+    await actorForUser(access.userId);
+    return undefined;
+  } catch (error) {
+    return { error };
+  }
 }
 
 /** One slug's verdict in one language, added to `verdicts`. */

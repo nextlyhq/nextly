@@ -75,6 +75,11 @@ import { presetHolder, readerOf, session } from "./activity-log-viewers";
  */
 const ownerCheck = vi.hoisted(() => ({ failNext: 0 }));
 
+/** A reader whose grants cannot be read, on demand. */
+const grantLookup = vi.hoisted(() => ({
+  failsFor: undefined as string | undefined,
+}));
+
 vi.mock("../../../services/lib/permissions", async importOriginal => {
   const actual =
     await importOriginal<typeof import("../../../services/lib/permissions")>();
@@ -86,6 +91,12 @@ vi.mock("../../../services/lib/permissions", async importOriginal => {
       ownerCheck.failNext > 0 && ownerCheck.failNext--
         ? Promise.reject(new Error("the roles could not be read"))
         : actual.isSuperAdminOrRefuse(...args),
+    listEffectiveGrants: (
+      ...args: Parameters<typeof actual.listEffectiveGrants>
+    ) =>
+      grantLookup.failsFor !== undefined && args[0] === grantLookup.failsFor
+        ? Promise.reject(new Error("the grants could not be read"))
+        : actual.listEffectiveGrants(...args),
   };
 });
 
@@ -208,6 +219,7 @@ afterEach(async () => {
   probe.failsFor = undefined;
   ruleFailure.on = false;
   ownerCheck.failNext = 0;
+  grantLookup.failsFor = undefined;
   vi.restoreAllMocks();
   await current?.destroy();
   current = undefined;
@@ -1551,6 +1563,41 @@ describe.each(getConfiguredTestDialects())(
       expect(
         warn.mock.calls.filter(([payload]) => "withheld" in (payload as object))
       ).toEqual([]);
+    });
+
+    it("says a page is incomplete when the reader's grants cannot be read, and still refuses what a real denial refuses", async () => {
+      const f = await boot(dialect);
+      const read = async () =>
+        listActivityLog(
+          f.t.adapter,
+          { auth: session(f.editor), caller: readerOf(f.editor) },
+          parseActivityLogQuery(new URLSearchParams({ limit: "100" }), {
+            aiOff: false,
+            pluginFilters: [],
+          })
+        );
+      // The control: the Editor's grants read, a collection they may read is
+      // shown, and a row its read rule refuses them is left out, a complete
+      // answer.
+      const answered = await read();
+      const labels = (items: { id: string }[]) => items.map(item => item.id);
+      const post = `activity:${String(f.rows.find(e => f.labelOf(e) === "post")?.row.id)}`;
+      const hidden = `activity:${String(f.rows.find(e => f.labelOf(e) === "rule-hidden")?.row.id)}`;
+      expect(labels(answered.items)).toContain(post);
+      expect(labels(answered.items)).not.toContain(hidden);
+      expect(answered.incomplete).toBe(false);
+
+      // Their grants cannot be read: nothing is decided about any collection
+      // by them, so the answer says some rows may be missing. Nothing is
+      // shown that the answered read did not show, and the row the rule
+      // refuses stays refused.
+      grantLookup.failsFor = f.editor;
+      const unanswered = await read();
+      expect(unanswered.incomplete).toBe(true);
+      expect(labels(unanswered.items)).not.toContain(hidden);
+      for (const id of labels(unanswered.items)) {
+        expect(labels(answered.items)).toContain(id);
+      }
     });
 
     it("says a page is incomplete when the owner check cannot be answered, even with nothing left to read", async () => {
