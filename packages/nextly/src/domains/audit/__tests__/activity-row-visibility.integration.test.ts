@@ -1506,6 +1506,17 @@ describe.each(getConfiguredTestDialects())(
       const partial = await listActivityLog(f.t.adapter, reader, query);
       expect(partial.items).toEqual([]);
       expect(partial.incomplete).toBe(true);
+
+      // Filters no record can match at all (security rows, of an action only
+      // the activity record holds), so nothing is read: still incomplete.
+      const nothing = parseActivityLogQuery(
+        new URLSearchParams({ type: "security", action: "created" }),
+        { aiOff: false, pluginFilters: [] }
+      );
+      ownerCheck.failNext = 1;
+      const unread = await listActivityLog(f.t.adapter, reader, nothing);
+      expect(unread.items).toEqual([]);
+      expect(unread.incomplete).toBe(true);
     });
 
     it("judges a localized Single's preview-link row, and a collection's row naming no document, in the language each records", async () => {
