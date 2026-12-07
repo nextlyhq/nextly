@@ -45,16 +45,24 @@ const reload = vi.fn();
 
 const ENTRY = { kind: "collection", slug: "authors", id: "a 1" } as const;
 
-function Harness(props: Partial<FieldSourceReviewProps>) {
-  const form = useForm<Record<string, unknown>>({
-    defaultValues: { bio: "El zorro rápido" },
-  });
+/** The harness's field: its name in the form, and the form's stored values. */
+interface HarnessField {
+  name?: string;
+  defaults?: Record<string, unknown>;
+}
+
+function Harness({
+  name = "bio",
+  defaults = { bio: "El zorro rápido" },
+  ...props
+}: Partial<FieldSourceReviewProps> & HarnessField) {
+  const form = useForm<Record<string, unknown>>({ defaultValues: defaults });
   return (
     <FormProvider {...form}>
-      <input aria-label="Biography" {...form.register("bio")} />
+      <input aria-label="Biography" {...form.register(name)} />
       <FieldSourceReview
         document={ENTRY}
-        field={{ name: "bio", label: "Biography" }}
+        field={{ name, label: "Biography" }}
         target={SPANISH}
         languageOf={code =>
           code === "en" ? ENGLISH : { code, label: code, rtl: false }
@@ -70,7 +78,7 @@ function Harness(props: Partial<FieldSourceReviewProps>) {
   );
 }
 
-const render = (props: Partial<FieldSourceReviewProps> = {}) =>
+const render = (props: Partial<FieldSourceReviewProps> & HarnessField = {}) =>
   renderWithProviders(<Harness {...props} />);
 const toggle = () =>
   screen.getByRole("button", { name: "What changed: Biography" });
@@ -78,7 +86,9 @@ const keep = () =>
   screen.queryByRole("button", { name: "Keep current: Biography" });
 const edit = () => screen.queryByRole("button", { name: "Edit: Biography" });
 /** Opens the review, and the group it is drawn in. */
-async function open(props: Partial<FieldSourceReviewProps> = {}) {
+async function open(
+  props: Partial<FieldSourceReviewProps> & HarnessField = {}
+) {
   render(props);
   await userEvent.click(toggle());
   return within(
@@ -235,6 +245,20 @@ describe("keeping the translation", () => {
     ).toBeInTheDocument();
     // The stored text, not what is being typed over it.
     expect(review.getByText("El zorro rápido")).toBeInTheDocument();
+  });
+
+  it("shows the stored text of a field the form keeps nested", async () => {
+    const review = await open({
+      name: "seo.title",
+      defaults: { seo: { title: "El zorro guardado" } },
+    });
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "Biography" }),
+      "!"
+    );
+
+    // Read through the field's path, not as one key of the stored values.
+    expect(review.getByText("El zorro guardado")).toBeInTheDocument();
   });
 
   it("does nothing while the page saves", async () => {

@@ -12,7 +12,7 @@
  */
 
 import { useId, useState, type JSX } from "react";
-import { useFormContext, useFormState, useWatch } from "react-hook-form";
+import { get, useFormContext, useFormState, useWatch } from "react-hook-form";
 
 import { ChevronDown, ChevronRight } from "@admin/components/icons";
 import { Button } from "@admin/components/ui";
@@ -96,8 +96,9 @@ function Comparison({
   const formState = useFormState({ control, name, exact: true });
   const value: unknown = useWatch({ control, name });
   const changed = getFieldState(name, formState).isDirty;
-  // Stored, whatever is being typed over it.
-  const stored: unknown = formState.defaultValues?.[name];
+  // Stored, whatever is being typed over it: read through the field's path,
+  // as the form keeps a container's values nested.
+  const stored: unknown = get(formState.defaultValues, name);
   return (
     <>
       <OutOfDateReview
