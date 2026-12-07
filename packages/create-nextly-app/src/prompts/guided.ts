@@ -20,6 +20,7 @@ import type {
 } from "../connection-test/prompt";
 import type { ServerDialect } from "../connection-test/types";
 import {
+  presetExists,
   presetNameFor,
   presetSavedMessage,
   savePreset,
@@ -61,6 +62,7 @@ import type {
 } from "./flow/types";
 import {
   askFolderConflict,
+  askReplacePreset,
   connectionIO,
   type AskedAt,
   type FolderAnswer,
@@ -552,7 +554,7 @@ class GuidedSession {
       case "create":
         return { status: "end", result: this.created(answers, plan) };
       case "save":
-        await this.save(plan);
+        if ((await this.save(plan)) === "cancel") return this.cancelled();
         return { status: "again", answers };
       case "back":
         return { status: "flow", result: await this.backToLast(answers) };
@@ -579,20 +581,30 @@ class GuidedSession {
     };
   }
 
-  /** Saves the preset, saying so above the review, which opens again. */
-  private async save(plan: SetupPlan): Promise<void> {
+  /**
+   * Saves the preset, saying so above the review, which opens again. One of
+   * the same name is replaced only once the person says so; Go back or Esc
+   * writes nothing, and Ctrl+C cancels the run.
+   */
+  private async save(plan: SetupPlan): Promise<"done" | "cancel"> {
     const name = presetNameFor((this.folder as FolderChoice).projectName);
+    const where =
+      this.options.settingsFolder === undefined
+        ? {}
+        : { settingsFolder: this.options.settingsFolder };
     try {
+      if (await presetExists(name, where)) {
+        this.fresh();
+        const answer = await askReplacePreset(this.segment, name);
+        this.fresh();
+        if (answer === "interrupt") return "cancel";
+        if (answer === "back") return "done";
+      }
       // The package manager and git only where the person chose them.
       const chosen = (["packageManager", "git"] as const).filter(
         key => this.chosen[key] !== undefined
       );
-      await savePreset(name, plan, {
-        chosen,
-        ...(this.options.settingsFolder === undefined
-          ? {}
-          : { settingsFolder: this.options.settingsFolder }),
-      });
+      await savePreset(name, plan, { chosen, ...where });
       this.options.terminal.output.write(
         `${pc.green("◇")} ${presetSavedMessage(name)}\n`
       );
@@ -601,6 +613,7 @@ class GuidedSession {
     } catch (error) {
       this.message = `The preset could not be saved: ${(error as Error).message}`;
     }
+    return "done";
   }
 
   /** The usage row's "change": usage data off for the rest of the run, said once. */
