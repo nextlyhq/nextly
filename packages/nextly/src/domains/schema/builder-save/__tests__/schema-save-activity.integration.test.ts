@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { runWithRequestCaller } from "../../../../auth/caller-scope";
 import { defineConfig } from "../../../../config";
@@ -28,6 +28,37 @@ import {
   type CollectionSave,
   type CollectionSaveDeps,
 } from "../collection-save";
+
+/**
+ * Every write the settings recorder is asked for, passed through: whether a
+ * save's row was handed the transaction the save's files are recorded in.
+ * The activity service's own write would join that transaction anyway, so
+ * the row alone cannot show the save handed it over.
+ */
+const recorder = vi.hoisted(() => ({
+  calls: [] as Array<{ collection: string; tx: unknown; inFlow: boolean }>,
+  adapter: undefined as undefined | { inTransaction(): boolean },
+}));
+
+vi.mock("../../../audit/record-settings-activity", async importOriginal => {
+  const actual =
+    await importOriginal<
+      typeof import("../../../audit/record-settings-activity")
+    >();
+  return {
+    ...actual,
+    recordSettingsActivity: async (
+      ...args: Parameters<typeof actual.recordSettingsActivity>
+    ) => {
+      recorder.calls.push({
+        collection: args[0].collection,
+        tx: args[1]?.tx,
+        inFlow: recorder.adapter?.inTransaction() ?? false,
+      });
+      return actual.recordSettingsActivity(...args);
+    },
+  };
+});
 
 let dir: string;
 let instance: TestNextly | undefined;
@@ -92,6 +123,8 @@ describe.each(getConfiguredTestDialects())(
     beforeEach(async () => {
       t = await boot(dialect);
       instance = t;
+      recorder.calls = [];
+      recorder.adapter = t.adapter as unknown as { inTransaction(): boolean };
     });
 
     function deps(): CollectionSaveDeps {
@@ -209,6 +242,22 @@ describe.each(getConfiguredTestDialects())(
         { inLastTransaction: () => Promise.resolve() }
       );
       expect((await rows()).map(row => row.action)).toEqual(["create"]);
+    });
+
+    it("hands its row the transaction that records the save's files", async () => {
+      await save({
+        slug: "posts",
+        previous: null,
+        entity: posts([text("title")]),
+        change: "create",
+      });
+      const schemaCalls = recorder.calls.filter(
+        call => call.collection === "schema"
+      );
+      // Written once, from inside the files' transaction, and handed it.
+      expect(schemaCalls).toHaveLength(1);
+      expect(schemaCalls[0]?.inFlow).toBe(true);
+      expect(schemaCalls[0]?.tx).toBeDefined();
     });
 
     it("writes no row for a save no request made", async () => {
