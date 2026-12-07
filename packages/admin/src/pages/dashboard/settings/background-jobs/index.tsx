@@ -8,11 +8,12 @@
  * publish looks exactly like one that was not due yet. This screen is the place
  * that difference becomes visible.
  *
- * The list is READ-ONLY, deliberately. No retry, cancel or requeue: each is a
- * write on already-authorized work and needs its own decision about who may
- * perform it, and offering them beside a read would settle those questions by
- * omission. The one write here is Run now, in the notice shown while scheduled
- * work is late or not running: a whole pass, as a scheduler runs it.
+ * Three writes are offered, each under the permission that lets a person see
+ * this screen at all, `manage-background-jobs`: Retry and Cancel in each
+ * job's own row menu (there is no job detail screen), and Run now, in the
+ * notice shown while scheduled work is late or not running: a whole pass, as
+ * a scheduler runs it. What Retry and Cancel may do is the server's rule; the
+ * screen offers them where that rule would and says what each refusal means.
  *
  * Two honesty rules shape the layout. Failures are stated ABOVE the table,
  * because an operator opening this page is nearly always answering "did the
@@ -52,8 +53,7 @@ import {
 
 const BACKGROUND_JOBS_PAGE = {
   title: "Background Jobs",
-  description:
-    "What the queue recently ran, and what it could not finish. Read-only.",
+  description: "What the queue recently ran, and what it could not finish.",
   crumb: "Background Jobs",
 } as const;
 
@@ -187,11 +187,11 @@ function JobsWindowNote({
           them.{" "}
         </>
       )}
-      Finished jobs are pruned — after {DEFAULT_JOB_RETENTION_DAYS} days unless
-      this installation configured otherwise — so a job missing from this list
-      may have run and been cleaned up rather than never having run. Refreshes
-      every {Math.round(JOBS_POLL_INTERVAL_MS / 1000)} seconds while this tab is
-      open.
+      Finished and cancelled jobs are pruned — after{" "}
+      {DEFAULT_JOB_RETENTION_DAYS} days unless this installation configured
+      otherwise — so a job missing from this list may have run and been cleaned
+      up rather than never having run. Refreshes every{" "}
+      {Math.round(JOBS_POLL_INTERVAL_MS / 1000)} seconds while this tab is open.
     </p>
   );
 }

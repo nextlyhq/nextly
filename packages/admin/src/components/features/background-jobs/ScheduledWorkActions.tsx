@@ -28,8 +28,11 @@ import { apiErrorMessage } from "@admin/lib/api/parseApiError";
 
 import { runOutcomeWords } from "./scheduled-work-words";
 
-/** Focus the page's own heading, where focus goes once its control is gone. */
-function focusPageHeading(): void {
+/**
+ * Focus the page's own heading, where focus goes once its control is gone.
+ * A job row's Cancel hands focus here too, since its menu goes with it.
+ */
+export function focusPageHeading(): void {
   const heading = document.querySelector<HTMLElement>("main h1, h1");
   if (heading === null) return;
   // Headings take focus only when told they may; told so only from code.

@@ -30,7 +30,10 @@ import {
 
 const { useJobs } = vi.hoisted(() => ({ useJobs: vi.fn() }));
 
-vi.mock("@admin/hooks/queries/useJobs", () => ({
+vi.mock("@admin/hooks/queries/useJobs", async importOriginal => ({
+  // The row actions' mutation is the real one; only the list read is
+  // answered here.
+  ...(await importOriginal<object>()),
   useJobs: (params: unknown, opts: unknown) => useJobs(params, opts),
   JOBS_POLL_INTERVAL_MS: 15_000,
 }));

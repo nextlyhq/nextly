@@ -141,6 +141,19 @@ describe("JobFailureSummary", () => {
     expect(screen.getByRole("status")).toHaveTextContent("releases:drain");
   });
 
+  it("points at the rows' Retry and Cancel on the jobs screen only", () => {
+    // On the jobs screen the rows are right below; elsewhere the notice's
+    // link leads there, and pointing at rows that aren't shown would mislead.
+    useJobs.mockReturnValue(holding([job()]));
+    const { unmount } = render(<JobFailureSummary linkToMonitor={false} />);
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Retry or cancel it from its row."
+    );
+    unmount();
+    render(<JobFailureSummary />);
+    expect(screen.getByRole("status")).not.toHaveTextContent(/from its row/);
+  });
+
   it("reports a count from a TRUNCATED window as a lower bound", () => {
     /*
      * `hasNext` says the server held more rows than this read asked for, so

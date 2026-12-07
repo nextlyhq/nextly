@@ -3,8 +3,11 @@
 /**
  * The recent-jobs table.
  *
- * Presentational: the parent owns the window size and the status filter, and
- * every change is reported back. There is no pagination, because the endpoint
+ * The parent owns the window size and the status filter, and every change is
+ * reported back. Each row says who last retried or cancelled its job, or that
+ * a sweep runs by itself, under the job's name, and ends in the job's own
+ * "…" menu (`JobRowActions`). The screen is shown only to people who may
+ * manage background jobs, the permission Retry and Cancel need too. There is no pagination, because the endpoint
  * has none to offer — it answers "the most recent N" over a table that is
  * pruned behind you, and a page number into that is a promise it cannot keep.
  */
@@ -29,8 +32,12 @@ import {
   type JobWindowSize,
 } from "@admin/types/jobs";
 
+import { jobRowNote } from "./job-action-words";
+import { JobRowActions } from "./JobRowActions";
 import {
+  dueAt,
   formatJobAge,
+  formatJobPastAge,
   formatJobTimestamp,
   JobStatusBadge,
   jobStatusPresentation,
@@ -38,22 +45,6 @@ import {
 
 /** Sentinel for the "no filter" option (Radix Select forbids an empty value). */
 const ALL = "all" as const;
-
-/**
- * When this job is next expected to run, or `null` when nothing is scheduled.
- *
- * `runAt` is the SCHEDULE and `nextAttemptAt` is the RETRY, and the core's own
- * due rule reads both — a job scheduled for next Tuesday and never attempted
- * has `runAt` set and `nextAttemptAt` null. Reading only the retry showed a
- * dash for exactly the case that motivates this screen: a release scheduled to
- * publish, which an operator opens the monitor to ask about.
- *
- * The retry wins when both are present, because it is the later decision: a
- * job that failed an attempt runs at its backoff, not at its original time.
- */
-export function dueAt(job: JobListItem): string | null {
-  return job.nextAttemptAt ?? job.runAt;
-}
 
 /** Longer than this and the cell offers to expand rather than clipping. */
 const ERROR_INLINE_LIMIT = 90;
@@ -136,9 +127,17 @@ export const JobsTable: React.FC<JobsTableProps> = ({
       {
         name: "slug",
         header: "Job",
-        cell: ({ row }) => (
-          <span className="font-medium text-foreground">{row.slug}</span>
-        ),
+        cell: ({ row }) => {
+          const note = jobRowNote(row, now);
+          return (
+            <span className="flex flex-col gap-0.5">
+              <span className="font-medium text-foreground">{row.slug}</span>
+              {note !== null && (
+                <span className="text-xs text-muted-foreground">{note}</span>
+              )}
+            </span>
+          );
+        },
       },
       {
         name: "attemptCount",
@@ -185,9 +184,18 @@ export const JobsTable: React.FC<JobsTableProps> = ({
             className="text-sm text-muted-foreground"
             title={formatJobTimestamp(row.updatedAt)}
           >
-            {formatJobAge(row.updatedAt, now)}
+            {formatJobPastAge(row.updatedAt, now)}
           </span>
         ),
+      },
+      {
+        // The row's own menu rather than the table's: the table names every
+        // row's menu "Row actions", and this one says which job it is for.
+        name: "actions",
+        header: <span className="sr-only">Actions</span>,
+        hideLabelOnMobile: true,
+        align: "right",
+        cell: ({ row }) => <JobRowActions job={row} now={now} />,
       },
     ],
     [now]
