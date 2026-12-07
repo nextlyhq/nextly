@@ -29,7 +29,10 @@ import {
 import { FormProvider } from "react-hook-form";
 
 import { DocumentLockBanner } from "@admin/components/features/entries/EntryForm/DocumentLockBanner";
-import { UnsavedChangesGuard } from "@admin/components/features/entries/EntryForm/UnsavedChangesGuard";
+import {
+  UnsavedChangesGuard,
+  useLeaveWithoutWarning,
+} from "@admin/components/features/entries/EntryForm/UnsavedChangesGuard";
 import { VersionConflictDialog } from "@admin/components/features/entries/EntryForm/VersionConflictDialog";
 import { EntryLocaleProvider } from "@admin/components/features/entries/EntryLocaleContext";
 import { isRemovedFromCode } from "@admin/components/features/entries/removed-from-code-notice";
@@ -334,6 +337,9 @@ function LoadedItem(props: LoadedItemProps): JSX.Element {
   // until the translator changes something.
   const [unchanged, setUnchanged] = useState(false);
   const pane = useRef<HTMLDivElement | null>(null);
+  // The guard's own leave, handed up by the child the guard wraps (see
+  // `GuardLeave`): the saves that move the run on are made up here.
+  const leaveGuard = useRef<(() => void) | undefined>(undefined);
 
   // The sources of the item's field, read the way the page reads them: the
   // server's list first, and where it names none, the languages' standing.
@@ -438,6 +444,10 @@ function LoadedItem(props: LoadedItemProps): JSX.Element {
         setUnchanged(true);
         return;
       }
+      // The save answered the guard's question, and the move it makes comes
+      // in this same breath: said first, because the guard still reads the
+      // form as the dirty one it last drew, and would hold the move to ask.
+      leaveGuard.current?.();
       onSaved();
     } finally {
       setSaving(false);
@@ -451,6 +461,7 @@ function LoadedItem(props: LoadedItemProps): JSX.Element {
   const saveAnywayAndNext = async () => {
     await editing.saveAnyway();
     if (rows.some(({ name }) => form.getFieldState(name).isDirty)) return;
+    leaveGuard.current?.();
     onSaved();
   };
 
@@ -480,6 +491,7 @@ function LoadedItem(props: LoadedItemProps): JSX.Element {
       busy={editing.isSaving}
       language={target.label}
     >
+      <GuardLeave to={leaveGuard} />
       <div ref={pane} className="@container/cards">
         {/* Said once, where the focus has landed: what is now being edited. */}
         <p aria-live="polite" className="sr-only">
@@ -587,6 +599,24 @@ function LoadedItem(props: LoadedItemProps): JSX.Element {
       </div>
     </UnsavedChangesGuard>
   );
+}
+
+/**
+ * The guard's own way of leaving without its question, handed to the item
+ * that drew the guard. Only what the guard wraps can read it, while the
+ * saves that move the run on are made above: so a child inside reads it and
+ * keeps it where the item finds it.
+ */
+function GuardLeave({
+  to,
+}: {
+  to: { current: (() => void) | undefined };
+}): JSX.Element | null {
+  const leave = useLeaveWithoutWarning();
+  useEffect(() => {
+    to.current = leave;
+  }, [leave, to]);
+  return null;
 }
 
 /** The unit of the text at `path`, of the rows the form holds. */
