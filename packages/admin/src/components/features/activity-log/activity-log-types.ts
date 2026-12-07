@@ -164,6 +164,8 @@ export interface ActivityLogItem extends ActivityLogOwnerDetails {
   changedFields?: string[];
   /** The row's declared facts. */
   facts?: Record<string, unknown>;
+  /** The language the change was made in, where the row is about one. */
+  locale?: string;
   /** Shown to an owner without the entry: its collection is closed to them. */
   closedToOwners?: true;
 }

@@ -12,7 +12,7 @@ import {
 } from "@nextlyhq/ui";
 import { useRef, type JSX, type ReactNode } from "react";
 
-import { History, Lock, X } from "@admin/components/icons";
+import { FileText, History, Lock, X } from "@admin/components/icons";
 import { Link } from "@admin/components/ui/link";
 import { humanizeFieldName } from "@admin/lib/field-label";
 
@@ -30,6 +30,7 @@ import {
   TargetText,
   TypeTag,
 } from "./ActivityLogList";
+import { useDocumentWayIn } from "./use-document-history";
 import { whoLines, type DetailLine } from "./WhoLines";
 
 /** Each kind of actor, as the panel's sub line names it. */
@@ -66,8 +67,6 @@ export interface DetailContext {
   clock: SiteClock;
   zone: string;
   hrefOf: (ref: TargetRef) => string | undefined;
-  /** The address that opens an entry or a Single with its History open. */
-  historyHref: (ref: TargetRef) => string | undefined;
   collection: (slug: string) => string;
   /** An action's label, from the read's choices. */
   actionLabel: (id: string) => string | undefined;
@@ -134,17 +133,6 @@ function actionOf(item: ActivityLogItem, context: DetailContext): string {
       ? ACTION_EVENTS[item.what.action]
       : item.what.action);
   return context.actionLabel(id) ?? item.kind.label;
-}
-
-/** Where an entry or a Single opens with its History. */
-function historyRefOf(item: ActivityLogItem): TargetRef | undefined {
-  const target = item.target;
-  if (!target?.slug || target.exists === false) return undefined;
-  if (target.kind === "entry" && target.id) {
-    return { kind: "entry", slug: target.slug, id: target.id };
-  }
-  if (target.kind === "single") return { kind: "single", slug: target.slug };
-  return undefined;
 }
 
 /** What a target's line notes beneath it: gone, closed to owners, or where it lives. */
@@ -287,8 +275,14 @@ function RowDetails({
   context: DetailContext;
 }): JSX.Element {
   const { item } = row;
-  const history = historyRefOf(item);
-  const historyHref = history ? context.historyHref(history) : undefined;
+  const named =
+    row.sentence.kind === "phrase" ? row.sentence.target : undefined;
+  // A gone document has no way in; a live one opens with its History only
+  // where the History rule offers it to this reader.
+  const wayIn = useDocumentWayIn(
+    named?.gone ? undefined : named?.ref,
+    context.hrefOf
+  );
   const ownerOnly =
     item.ipAddress !== undefined || item.userAgent !== undefined;
   const fields = item.changedFields ?? [];
@@ -299,22 +293,27 @@ function RowDetails({
       </Section>
       <Section title="What happened">
         <DetailList lines={whatLines(row, context)} />
-        {historyHref && (
+        {wayIn && (
           <div>
             <Button asChild variant="outline" size="sm">
-              <Link href={historyHref} className="gap-1.5">
-                <History className="size-4" aria-hidden />
-                Open its History
+              <Link href={wayIn.href} className="gap-1.5">
+                {wayIn.history ? (
+                  <History className="size-4" aria-hidden />
+                ) : (
+                  <FileText className="size-4" aria-hidden />
+                )}
+                {wayIn.history
+                  ? "Open its History"
+                  : named?.ref?.kind === "single"
+                    ? "Open the Single"
+                    : "Open the entry"}
               </Link>
             </Button>
           </div>
         )}
       </Section>
       {fields.length > 0 && (
-        <ChangedFields
-          fields={fields}
-          historyHolds={historyHref !== undefined}
-        />
+        <ChangedFields fields={fields} historyHolds={wayIn?.history === true} />
       )}
       {ownerOnly && (
         <Section title="Sign-in details" tag="owners only">

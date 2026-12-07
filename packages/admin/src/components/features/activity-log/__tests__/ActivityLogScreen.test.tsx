@@ -49,11 +49,23 @@ vi.mock("@admin/components/features/widgets/frame/collection-label", () => ({
     slug === "posts" ? "Blog posts" : slug,
 }));
 vi.mock("@admin/lib/navigation/useDocumentAddress", () => ({
-  useDocumentAddress: () => (doc: { slug: string; id?: string }) =>
-    `/admin/collections/${doc.slug}/${doc.id ?? ""}`,
+  useDocumentAddress:
+    () => (doc: { slug: string; id?: string }, options?: { locale?: string }) =>
+      `/admin/collections/${doc.slug}/${doc.id ?? ""}${
+        options?.locale ? `?locale=${options.locale}` : ""
+      }`,
+}));
+vi.mock("@admin/hooks/queries/useCollections", () => ({
+  useCollectionSchema: () => ({ data: undefined }),
+}));
+vi.mock("@admin/hooks/queries/useSingles", () => ({
+  useSingleSchema: () => ({ data: undefined }),
 }));
 vi.mock("@admin/hooks/useCurrentUserPermissions", () => ({
-  useCurrentUserPermissions: () => ({ hasPermission: () => true }),
+  useCurrentUserPermissions: () => ({
+    hasPermission: () => true,
+    canAccessCollection: () => true,
+  }),
 }));
 vi.mock("@admin/components/features/settings/SettingsLayout", () => ({
   SettingsLayout: ({
@@ -346,6 +358,19 @@ describe("a filter the read refused", () => {
       )
     ).toBeTruthy();
     expect(window.location.search).toBe("");
+  });
+});
+
+describe("a translated change", () => {
+  it("links to the translation it changed", async () => {
+    api.listActivityLog.mockResolvedValue(page([personSave({ locale: "fr" })]));
+    renderScreen();
+    const link = await screen.findByRole("link", {
+      name: "“Spring menu launch”",
+    });
+    expect(link.getAttribute("href")).toBe(
+      "/admin/collections/posts/post-1?locale=fr"
+    );
   });
 });
 

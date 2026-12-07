@@ -14,7 +14,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { rowViewOf, type RowContext } from "../activity-row-model";
 import type { ActivityLogItem } from "../activity-log-types";
@@ -40,6 +40,37 @@ import {
   unrecorded,
 } from "./fixtures";
 
+// The History rule itself runs; what it reads is set per test: the document
+// type's schema, and whether this reader may read its history.
+const history = vi.hoisted(() => ({
+  schema: undefined as Record<string, unknown> | undefined,
+  mayRead: true,
+}));
+vi.mock("@admin/hooks/queries/useCollections", () => ({
+  useCollectionSchema: (slug?: string) => ({
+    data: slug ? history.schema : undefined,
+  }),
+}));
+vi.mock("@admin/hooks/queries/useSingles", () => ({
+  useSingleSchema: (slug?: string) => ({
+    data: slug ? history.schema : undefined,
+  }),
+}));
+vi.mock("@admin/hooks/useCanRequest", () => ({
+  useCanRequest: () => history.mayRead,
+}));
+
+/** A type that keeps versions, with fields to draw them. */
+const VERSIONED = {
+  fields: [{ name: "title", type: "text" }],
+  versions: { enabled: true },
+};
+
+beforeEach(() => {
+  history.schema = VERSIONED;
+  history.mayRead = true;
+});
+
 const ROW: RowContext = {
   names: { collection: slug => (slug === "posts" ? "Blog posts" : slug) },
   clock: { timeZone: "UTC" },
@@ -50,16 +81,16 @@ function context(overrides: Partial<DetailContext> = {}): DetailContext {
   return {
     clock: { timeZone: "UTC" },
     zone: "UTC",
-    hrefOf: ref =>
-      ref.kind === "entry"
-        ? `/admin/collections/${ref.slug}/${ref.id}`
-        : undefined,
-    historyHref: ref =>
-      ref.kind === "entry"
-        ? `/admin/collections/${ref.slug}/${ref.id}?history=1`
-        : ref.kind === "single"
-          ? `/admin/singles/${ref.slug}?history=1`
-          : undefined,
+    hrefOf: ref => {
+      const language =
+        "locale" in ref && ref.locale ? `?locale=${ref.locale}` : "";
+      if (ref.kind === "entry") {
+        return `/admin/collections/${ref.slug}/${ref.id}${language}`;
+      }
+      return ref.kind === "single"
+        ? `/admin/singles/${ref.slug}${language}`
+        : undefined;
+    },
     collection: slug => (slug === "posts" ? "Blog posts" : slug),
     actionLabel: id =>
       ({ published: "Published", saved: "Saved" })[id as "saved"],
@@ -228,6 +259,49 @@ describe("what happened", () => {
     );
   });
 
+  it("opens the entry without its History where the History rule doesn't offer it", () => {
+    // A type that keeps no versions, and then a reader who may not read them.
+    for (const offer of [
+      () => (history.schema = { ...VERSIONED, versions: null }),
+      () => (history.mayRead = false),
+    ]) {
+      cleanup();
+      history.schema = VERSIONED;
+      history.mayRead = true;
+      offer();
+      const { dialog } = open(personSave());
+      expect(
+        within(dialog).queryByRole("link", { name: "Open its History" })
+      ).toBeNull();
+      expect(
+        within(dialog)
+          .getByRole("link", { name: "Open the entry" })
+          .getAttribute("href")
+      ).toBe("/admin/collections/posts/post-1");
+      const fields = within(dialog).getByRole("region", {
+        name: "Changed fields",
+      });
+      expect(fields.textContent).toContain(
+        "Only the fields’ names are kept here, never what they held."
+      );
+      expect(fields.textContent).not.toContain("History");
+    }
+  });
+
+  it("opens a translated change in its own language", () => {
+    const { dialog } = open(personSave({ locale: "fr" }));
+    expect(
+      within(dialog)
+        .getByRole("link", { name: "Open its History" })
+        .getAttribute("href")
+    ).toBe("/admin/collections/posts/post-1?locale=fr&history=1");
+    expect(
+      within(dialog)
+        .getByRole("link", { name: "“Spring menu launch”" })
+        .getAttribute("href")
+    ).toBe("/admin/collections/posts/post-1?locale=fr");
+  });
+
   it("says a deleted entry was deleted, and opens no History for it", () => {
     const { dialog } = open(
       personSave({
@@ -252,6 +326,9 @@ describe("what happened", () => {
     ).toBeNull();
     expect(
       within(dialog).queryByRole("link", { name: /an entry in/ })
+    ).toBeNull();
+    expect(
+      within(dialog).queryByRole("link", { name: "Open the entry" })
     ).toBeNull();
     expect(
       within(dialog).getByRole("region", { name: "Changed fields" }).textContent

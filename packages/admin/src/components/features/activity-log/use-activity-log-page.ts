@@ -204,9 +204,15 @@ export function useTargetHref(): (ref: TargetRef) => string | undefined {
     (ref: TargetRef): string | undefined => {
       switch (ref.kind) {
         case "entry":
-          return addressOf({ kind: "collection", slug: ref.slug, id: ref.id });
+          return addressOf(
+            { kind: "collection", slug: ref.slug, id: ref.id },
+            { locale: ref.locale }
+          );
         case "single":
-          return addressOf({ kind: "single", slug: ref.slug });
+          return addressOf(
+            { kind: "single", slug: ref.slug },
+            { locale: ref.locale }
+          );
         case "collection":
           return buildRoute(ROUTES.COLLECTION_ENTRIES, { slug: ref.slug });
         case "user":

@@ -18,8 +18,8 @@ import type { ActivityLogItem, ActivityLogTarget } from "./activity-log-types";
 
 /** Where a row's target leads, before the screen turns it into an address. */
 export type TargetRef =
-  | { kind: "entry"; slug: string; id: string }
-  | { kind: "single"; slug: string }
+  | { kind: "entry"; slug: string; id: string; locale?: string }
+  | { kind: "single"; slug: string; locale?: string }
   | { kind: "collection"; slug: string }
   | { kind: "user"; id: string }
   | { kind: "key"; id: string };
@@ -126,6 +126,14 @@ type TargetNamer = (
   collection: string | undefined
 ) => SentenceTarget;
 
+/**
+ * The language a row changed, for a link that opens that translation rather
+ * than the default language's.
+ */
+function languageOf(item: ActivityLogItem): { locale?: string } {
+  return item.locale ? { locale: item.locale } : {};
+}
+
 /** "an entry in Blog posts": an entry named by its collection alone. */
 function entryIn(collection: string | undefined): string {
   return `an entry in ${collection ?? "a collection"}`;
@@ -163,23 +171,30 @@ function namedTarget(
 /** How each kind of target is named. */
 const TARGET_NAMERS: Readonly<Record<ActivityLogTarget["kind"], TargetNamer>> =
   {
-    entry: (_item, target, collection) => {
+    entry: (item, target, collection) => {
       if (target.exists === false) return goneTarget(entryIn(collection));
       const ref: TargetRef | undefined =
         target.slug && target.id
-          ? { kind: "entry", slug: target.slug, id: target.id }
+          ? {
+              kind: "entry",
+              slug: target.slug,
+              id: target.id,
+              ...languageOf(item),
+            }
           : undefined;
       return target.label
         ? live(target.label, true, ref)
         : live(entryIn(collection), false, ref);
     },
-    single: (_item, target, collection) => {
+    single: (item, target, collection) => {
       const text = target.label || collection || "a Single";
       if (target.exists === false) return goneTarget(text);
       return live(
         text,
         false,
-        target.slug ? { kind: "single", slug: target.slug } : undefined
+        target.slug
+          ? { kind: "single", slug: target.slug, ...languageOf(item) }
+          : undefined
       );
     },
     // An agent's read names the collection it read. Any other row naming only

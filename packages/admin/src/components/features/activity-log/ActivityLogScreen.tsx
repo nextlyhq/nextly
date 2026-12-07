@@ -4,7 +4,6 @@ import { useMemo, useState, type JSX, type ReactNode } from "react";
 
 import { SettingsLayout } from "@admin/components/features/settings/SettingsLayout";
 import { useCollectionLabel } from "@admin/components/features/widgets/frame/collection-label";
-import { withQuery } from "@admin/constants/routes";
 import {
   useActivityLog,
   useActivityLogFilters,
@@ -177,17 +176,13 @@ function detailContextOf(parts: {
   onWho: (who: string) => void;
   onSession: (session: string) => void;
 }): DetailContext {
-  const { choices, hrefOf } = parts;
+  const { choices } = parts;
   const labelIn = (
     list: readonly ActivityLogChoice[] | undefined,
     id: string
   ) => list?.find(choice => choice.id === id)?.label;
   return {
     ...parts,
-    historyHref: ref => {
-      const href = hrefOf(ref);
-      return href ? withQuery(href, { history: 1 }) : undefined;
-    },
     actionLabel: id => labelIn(choices?.actions, id),
     sourceLabel: id => labelIn(choices?.sources, id),
     // AI is on where the read offers the agent filter; until it answers, no
