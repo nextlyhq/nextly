@@ -188,16 +188,22 @@ export async function seedSuperAdmin(
     if (roleAlreadyExists) {
       log("\n Ensuring Super Admin role has all permissions...");
       let assignedCount = 0;
+      // Only the grants the role did not hold yet are created: a seed run
+      // again over a role holding them all creates nothing.
+      let addedCount = 0;
 
       for (const permission of allPermissions) {
         try {
-          // addPermissionToRole returns void, so just call it
-          await rolePermissionService.addPermissionToRole(roleId, {
-            action: permission.action,
-            resource: permission.resource,
-            name: permission.name,
-          });
+          const added = await rolePermissionService.addPermissionToRole(
+            roleId,
+            {
+              action: permission.action,
+              resource: permission.resource,
+              name: permission.name,
+            }
+          );
           assignedCount++;
+          if (added) addedCount++;
         } catch (error) {
           // Permission might already be assigned, which is fine
           const errorMsg =
@@ -211,7 +217,7 @@ export async function seedSuperAdmin(
       }
 
       log(`Ensured ${assignedCount} permissions are assigned`);
-      created += assignedCount;
+      created += addedCount;
     }
 
     // Step 5: Assign Super Admin role to user, unless the caller leaves that

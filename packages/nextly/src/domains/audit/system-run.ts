@@ -49,6 +49,7 @@ import {
   serializeOnSqlite,
 } from "../../shared/lib/run-adapter-transaction";
 import { consoleLogger, SYSTEM_CONTEXT, type Logger } from "../../shared/types";
+import { isMissingTable } from "../field-groups/migration/session";
 import { MetaService } from "../meta/services/meta-service";
 import type { RELEASE_ACTIVITY_COLLECTION } from "../releases/release-activity";
 
@@ -336,7 +337,8 @@ export function currentSystemRun(): SystemRun | undefined {
 /**
  * The marker's key, value and lease, renewed while the run lasts. Written
  * best-effort: a database with no `nextly_meta` yet (an upgrade of an empty
- * database) has nowhere to keep one, and the run goes on without it.
+ * database) has nowhere to keep one, and the run goes on without it. Any
+ * other failure is warned of, as the run then goes unseen if it dies.
  */
 async function openMarker(run: OpenRun): Promise<void> {
   const marker: RunMarker = {
@@ -354,12 +356,24 @@ async function openMarker(run: OpenRun): Promise<void> {
     );
     run.marker = marker;
   } catch (error) {
-    loggerOf(run.target).debug(
-      "A system run keeps no marker: nextly_meta is not there yet.",
-      { run: run.kind, error: errorText(error) }
-    );
+    const dialect = run.target.adapter.getCapabilities().dialect;
+    if (isMissingTable(error, dialect)) {
+      loggerOf(run.target).debug(
+        "A system run keeps no marker: nextly_meta is not there yet.",
+        { run: run.kind, error: errorText(error) }
+      );
+    } else {
+      loggerOf(run.target).warn(
+        "A system run keeps no marker, so the next start will not see it if it stops part-way.",
+        { run: run.kind, error: errorText(error) }
+      );
+    }
     return;
   }
+  // A run that ended while its marker was being written keeps no heartbeat:
+  // its end has already passed the point where it would clear one. Checked
+  // with nothing awaited between here and the interval set below.
+  if (run.ended) return;
   // Renewed at a third of the lease, so two missed renewals still leave it
   // standing. Unreferenced: a run's lease never holds a process open.
   run.heartbeat = setInterval(

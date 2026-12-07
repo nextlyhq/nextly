@@ -5,9 +5,10 @@
  *
  * What a run writes, and when, is held by `system-runs.integration.test.ts`.
  */
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { container } from "../../../di/container";
+import { MetaService } from "../../meta/services/meta-service";
 import {
   currentSystemRun,
   failureCode,
@@ -190,6 +191,80 @@ describe("a system write inside a transaction whose row the adapter cannot vouch
     for (const effect of commits.splice(0)) effect();
     await write();
     expect(written).toHaveLength(2);
+  });
+});
+
+describe("a run that ends while its first marker is still being written", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("is left with no heartbeat once the marker lands", async () => {
+    vi.useFakeTimers();
+    let land: () => void = () => undefined;
+    vi.spyOn(MetaService.prototype, "insertIfAbsent").mockImplementation(
+      () =>
+        new Promise<void>(resolve => {
+          land = resolve;
+        })
+    );
+    vi.spyOn(MetaService.prototype, "delete").mockResolvedValue(undefined);
+    // A database that is not SQLite, so the marker is written straight away.
+    const target: SystemRunTarget = {
+      adapter: {
+        getCapabilities: () => ({ dialect: "postgresql" }),
+        getDrizzle: () => ({}),
+      } as unknown as SystemRunTarget["adapter"],
+    };
+    const run = await openSystemRun(
+      {
+        kind: "plugin-start",
+        title: "Plugin start-up",
+        actor: { kind: "system" },
+      },
+      target,
+      { marker: "first-write" }
+    );
+    // Its first write starts the marker's insert, still pending when it ends.
+    run.count("created", "posts");
+    const ending = finishSystemRun(run, "finished", { record: "never" });
+    land();
+    await ending;
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe("a run whose marker cannot be written", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("warns that it keeps none, for a failure other than a missing table", async () => {
+    vi.spyOn(MetaService.prototype, "insertIfAbsent").mockRejectedValue(
+      new Error("dialect tables not loaded")
+    );
+    const warned: string[] = [];
+    const target: SystemRunTarget = {
+      adapter: {
+        getCapabilities: () => ({ dialect: "postgresql" }),
+        getDrizzle: () => ({}),
+      } as unknown as SystemRunTarget["adapter"],
+      logger: {
+        debug: () => undefined,
+        info: () => undefined,
+        warn: (message: string) => {
+          warned.push(message);
+        },
+        error: () => undefined,
+      } as unknown as NonNullable<SystemRunTarget["logger"]>,
+    };
+    const run = await openSystemRun(
+      { kind: "seed", title: "Seed", actor: { kind: "system" } },
+      target
+    );
+    await finishSystemRun(run, "finished", { record: "never" });
+    expect(warned).toEqual([expect.stringContaining("keeps no marker")]);
   });
 });
 

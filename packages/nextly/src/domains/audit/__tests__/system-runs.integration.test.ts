@@ -316,6 +316,49 @@ describe.each(getConfiguredTestDialects())("system runs (%s)", dialect => {
     expect(runRows(await rows(t))).toHaveLength(1);
   }, 120_000);
 
+  it("counts only the grants a seed adds to the Super Admin role: none when run again, one when one was missing", async () => {
+    const t = await boot(dialect);
+    const seed = () =>
+      seedAll(t.adapter, {
+        silent: true,
+        superAdminEmail: "root@seed.test",
+        superAdminPassword: "Seed-password-123!",
+      });
+
+    expect((await seed()).success).toBe(true);
+    const afterFirst = runRows(await rows(t));
+    expect(afterFirst).toHaveLength(1);
+
+    // Everything there: no grant added, no row.
+    const again = await seed();
+    expect(again.created).toBe(0);
+    expect(runRows(await rows(t))).toHaveLength(1);
+
+    // One grant taken from the role: the next seed adds that one alone.
+    const [role] = await t.adapter.select<{ id: unknown }>("roles", {
+      columns: ["id"],
+      where: { and: [{ column: "slug", op: "=", value: "super-admin" }] },
+    });
+    const [grant] = await t.adapter.select<{ id: unknown }>(
+      "role_permissions",
+      {
+        columns: ["id"],
+        where: { and: [{ column: "roleId", op: "=", value: String(role.id) }] },
+        limit: 1,
+      }
+    );
+    await t.adapter.delete("role_permissions", {
+      and: [{ column: "id", op: "=", value: String(grant.id) }],
+    });
+    const third = await seed();
+    expect(third.created).toBe(1);
+    const recorded = runRows(await rows(t));
+    expect(recorded).toHaveLength(2);
+    expect(recorded.map(row => factsOf(row).counts)).toEqual(
+      expect.arrayContaining([{ created: 1 }])
+    );
+  }, 180_000);
+
   it("keeps a person's own write, made while a run goes on in another request, their own row", async () => {
     const t = await boot(dialect);
     let release: () => void = () => undefined;

@@ -32,6 +32,6 @@
 
 System work is recorded in the activity log as one row per run, no longer left out: a database upgrade (`nextly migrate`, or migrations a start runs), a schema sync (`nextly db:sync`), sample content loaded from the dashboard, the bootstrap seed, and a plugin's start-up writes. Each row names who or what ran it (System, the person, or the plugin), what ran, how long it took, how it ended and what it changed, counted, and no row is written per document. A run whose process dies is recorded as stopped at the next start. The site's own write outside any run is one System row per place per start. Run rows are read by whoever holds `read-settings` and stay off the dashboard's Team activity card.
 
-`seedAll` takes a named options type, `SeedAllOptions` (additive).
+`seedAll` takes a named options type, `SeedAllOptions` (additive). `ServiceContainer`'s `rolePermissions.addPermissionToRole` now resolves with whether the role gained a grant it did not hold (it resolved with nothing). Code that ignored the result is unaffected. A seed run again over a Super Admin role holding every grant now records nothing.
 
 `@nextlyhq/adapter-drizzle`: `TransactionInFlow` gains an experimental `madeHereUndone()`, which tells whether a write made where it was asked has since been undone by a savepoint's rollback. It is a new required member of an exported `@experimental` interface, so an implementation outside this package must add it. A transaction step can now be marked `flat` (a join that sets no savepoint of its own).

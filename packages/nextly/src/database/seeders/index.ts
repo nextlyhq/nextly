@@ -7,6 +7,7 @@ import {
   runInSystemRun,
   systemRunTargetFor,
 } from "../../domains/audit/system-run";
+import { loadDialectTables } from "../dialect-tables";
 
 import { seedPermissions, type SeederResult } from "./permissions";
 import { seederLog } from "./seeder-log";
@@ -76,6 +77,10 @@ export async function seedAll(
   // seeds unrecorded.
   const target = systemRunTargetFor(adapter);
   if (target === undefined) return seedAllUnrecorded(adapter, options);
+  // Its dialect's tables loaded before the run opens: an adapter built
+  // directly from an adapter package, rather than by createAdapter, has none
+  // loaded yet, and the run's marker is written through them.
+  await loadDialectTables(target.adapter.getCapabilities().dialect);
   const run = await openSystemRun(
     {
       kind: "seed",
