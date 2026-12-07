@@ -16,13 +16,11 @@
 import type { FieldConfig } from "../../collections/fields/types";
 import { NextlyError } from "../../errors";
 import { processGlobal } from "../../shared/process-global";
-import {
-  evaluateDraftSplitEligibility,
-  type DraftSplitDisabledReason,
-  type DraftSplitEligibility,
+import type {
+  DraftSplitDisabledReason,
+  DraftSplitEligibility,
 } from "../versions/draft-split-eligibility";
 import { resolveVersionsConfig } from "../versions/resolve-config";
-import { resolveComponentSchemas } from "../versions/restore-version";
 
 import {
   workflowAttachmentProblems,
@@ -185,6 +183,13 @@ async function draftSplitOf(
   // The predicate stops at those first, so a target they already refuse
   // reads no components.
   const asks = input.collectionHasStatus && input.draftsVersioningEnabled;
+  // Loaded where an attachment is judged, not with the registry: the registry is read on every
+  // request (a collection's read names its fallback), and these reach the version-restore graph.
+  const [{ evaluateDraftSplitEligibility }, { resolveComponentSchemas }] =
+    await Promise.all([
+      import("../versions/draft-split-eligibility"),
+      import("../versions/restore-version"),
+    ]);
   return evaluateDraftSplitEligibility({
     ...input,
     componentSchemas: asks
