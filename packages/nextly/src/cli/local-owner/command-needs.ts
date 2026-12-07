@@ -60,24 +60,24 @@ const system = (
 const STRUCTURE = system(SYSTEM_WRITE_POLICY.fieldGroups.update);
 
 /**
- * `i18n:restore`'s need: an update of the entity it chose to restore into, which it declares
- * before connecting, Builder-made entities included, in the language `--locale` names or every
- * language. A field group's archive restores into every
- * entity using it, a change to the site's structure, so it needs `update-settings`. A restore
- * that named no entity is held to that too, never let through on a guess from the slug.
+ * `i18n:restore`'s need at the gate: an update of the entity it chose to restore into, which it
+ * declares before connecting, Builder-made entities included, in the language `--locale` names.
+ * Without `--locale` the languages it would write are the archive's, which only the command reads:
+ * it judges them itself, before it writes any (`i18n-restore.ts`), so the gate asks nothing a
+ * broader guess would refuse. A field group's archive restores into every entity using it, a
+ * change to the site's structure, so it needs `update-settings`; a restore that named no entity
+ * is held to that too, never let through on a guess from the slug.
  */
 function restoreNeeds(options: CommandOptions, run: RunFacts): CommandNeed[] {
   const target = run.target;
   if (target === undefined || target.kind === "fieldGroup") return [STRUCTURE];
+  if (typeof options.locale !== "string" || options.locale === "") return [];
   return [
     {
       kind: "entity",
       action: "update",
       entity: { kind: target.kind, slug: target.slug },
-      // `--locale` restores that language alone; otherwise every archived language.
-      ...(typeof options.locale === "string" && options.locale !== ""
-        ? { languages: options.locale }
-        : {}),
+      languages: options.locale,
     },
   ];
 }

@@ -103,9 +103,11 @@ describe("the local owner rule's classification", () => {
         anyOf: [{ action: "update", resource: "settings" }],
       },
     ]);
+    // In the language `--locale` names; without one the command judges the archive's own languages
+    // before it writes, so the gate asks nothing a broader guess would refuse.
     expect(
       restore?.(
-        { collection: "home" },
+        { collection: "home", locale: "fr" },
         { target: { kind: "single", slug: "home" } }
       )
     ).toEqual([
@@ -113,8 +115,15 @@ describe("the local owner rule's classification", () => {
         kind: "entity",
         action: "update",
         entity: { kind: "single", slug: "home" },
+        languages: "fr",
       },
     ]);
+    expect(
+      restore?.(
+        { collection: "home" },
+        { target: { kind: "single", slug: "home" } }
+      )
+    ).toEqual([]);
     // A restore that connects before naming its entity is held to the structure permission,
     // never let through on a guess.
     expect(restore?.({ collection: "posts" }, {})).toEqual([

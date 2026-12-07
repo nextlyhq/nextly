@@ -57,6 +57,8 @@ import {
 const loaded = vi.hoisted(() => ({ config: undefined as unknown }));
 const record = vi.hoisted(() => ({ folder: "" }));
 
+// The loader's own cache is what the gate reads the loaded configuration from; both answer with
+// the test's configuration, as a real load would.
 vi.mock("../utils/config-loader", async importOriginal => ({
   ...(await importOriginal<typeof import("../utils/config-loader")>()),
   loadConfig: async () => ({
@@ -64,6 +66,7 @@ vi.mock("../utils/config-loader", async importOriginal => ({
     configPath: null,
     dependencies: [],
   }),
+  getCachedConfig: () => ({ config: loaded.config }),
 }));
 
 vi.mock("../local-owner/choice-store", async importOriginal => ({
@@ -119,6 +122,15 @@ const ENGLISH_ONLY_POSTS = defineCollection({
   dbName: `${TABLE_PREFIX}lposts`,
   localized: true,
   access: { update: ({ locales }) => locales.every(code => code === "en") },
+  fields: [text({ name: "title", localized: true })],
+});
+
+/** A localized collection whose rule lets an editor update any language but French. */
+const NO_FRENCH_POSTS = defineCollection({
+  slug: "posts",
+  dbName: `${TABLE_PREFIX}nfposts`,
+  localized: true,
+  access: { update: ({ locales }) => !locales.includes("fr") },
   fields: [text({ name: "title", localized: true })],
 });
 
@@ -336,6 +348,51 @@ describe.each(getConfiguredTestDialects())(
       expect(refused.code, refused.out).toBe(2);
       expect(refused.out).toContain("ACTING_PERSON_NOT_PERMITTED");
       expect(refused.out).not.toContain("Restored");
+    });
+
+    it("i18n:restore goes on where every language its archive holds is one the editor may write", async () => {
+      // The site has French too, which the editor's rule refuses; the archive holds German alone,
+      // which it allows.
+      const localization = { locales: ["en", "fr", "de"], defaultLocale: "en" };
+      loaded.config = defineConfig({
+        collections: [NO_FRENCH_POSTS],
+        localization,
+      });
+      const n = await boot(dialect, {
+        collections: [NO_FRENCH_POSTS],
+        localization,
+      });
+      await people(n, [
+        ["read", "posts"],
+        ["update", "posts"],
+      ]);
+      const post = await entry(n, "posts");
+      const adapter = adapterOf(n);
+      const { dialect: own } = adapter.getCapabilities();
+      await ensureI18nArchive(adapter, own);
+      await (
+        adapter.getDrizzle() as {
+          insert(table: unknown): { values(rows: unknown[]): Promise<unknown> };
+        }
+      )
+        .insert(nextlyI18nArchiveTables(own).nextlyI18nArchive)
+        .values([
+          {
+            collection: "posts",
+            entityKind: "collection",
+            entryId: post,
+            locale: "de",
+            field: "title",
+            value: "Hallo",
+          },
+        ]);
+
+      const restored = await nextly(["i18n:restore", "--collection", "posts"]);
+      // Past every check of the person, to the restore's own work: what it does with the archive
+      // is its own business, proved elsewhere.
+      expect(restored.out).not.toContain("ACTING_PERSON_NOT_PERMITTED");
+      expect(restored.code, restored.out).not.toBe(2);
+      expect(restored.out).toContain("Companion:");
     });
   }
 );
