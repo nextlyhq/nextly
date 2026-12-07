@@ -37,6 +37,7 @@ import {
   schemaDraftSplit,
 } from "../domains/versions/draft-split-eligibility";
 import { resolveBuilderWebhooks } from "../domains/webhooks/builder-webhooks";
+import { workflowFallbackOf } from "../domains/workflows/registry";
 import { shownWorkflowSummary } from "../domains/workflows/stage-presentation";
 import { NextlyError } from "../errors/nextly-error";
 import { getCachedNextly } from "../init";
@@ -136,6 +137,12 @@ export const GET = withErrorHandler(
       // The workflow that holds this Single's publishing, as the dispatcher's
       // read names it.
       workflow: await shownWorkflowSummary(
+        "single",
+        String((single as { slug?: string }).slug ?? "")
+      ),
+      // The workflow its definition file names that this start could not use, so the Schema
+      // Builder warns of it on the Single; null where there is none.
+      workflowFallback: workflowFallbackOf(
         "single",
         String((single as { slug?: string }).slug ?? "")
       ),

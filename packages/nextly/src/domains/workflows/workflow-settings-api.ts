@@ -178,6 +178,13 @@ export interface WorkflowSummary {
   stageCounts: Record<string, number>;
   collections: string[];
   singles: string[];
+  /**
+   * Those of `collections` and `singles` whose workflow is chosen in the Schema Builder, so
+   * Settings can tell them from the ones the code attaches.
+   */
+  setInBuilder: { collections: string[]; singles: string[] };
+  /** Whether it is core's built-in "Review" rather than a workflow the site defines in code. */
+  builtIn: boolean;
 }
 
 /** Whether each notification also sends an email. @experimental */
@@ -511,6 +518,11 @@ export async function listWorkflowSummaries(
       stageCounts: await stageCountsOf(adapter, registered, grouped),
       collections: [...collections],
       singles: [...singles],
+      setInBuilder: {
+        collections: [...(registered.setInBuilder?.collections ?? [])],
+        singles: [...(registered.setInBuilder?.singles ?? [])],
+      },
+      builtIn: registered.builtIn === true,
     });
   }
   return summaries;

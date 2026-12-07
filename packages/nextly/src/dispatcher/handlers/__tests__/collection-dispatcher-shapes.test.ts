@@ -129,6 +129,7 @@ import { previewDesiredSchema } from "../../../domains/schema/pipeline/preview";
 import { translatePipelinePreviewToLegacy } from "../../../domains/schema/legacy-preview/translate";
 import { readRemovedFromCodeStates } from "../../../domains/dynamic-collections/services/removed-from-code-state";
 import { publishDeclaredEntities } from "../../../domains/dynamic-collections/services/removed-from-code-writes";
+import { publishWorkflowFallbacks } from "../../../domains/workflows/registry";
 import { dispatchCollections } from "../collection-dispatcher";
 // Not mocked: the i18n enable guard reads the app config off the real
 // container, so these tests register one rather than stubbing the guard.
@@ -421,9 +422,45 @@ describe("dispatchCollections, single-doc reads (respondDoc)", () => {
     const response = result as Response;
     expect(response.status).toBe(200);
     const body = await response.json();
-    expect(body).toEqual(fakeCollection);
+    // The collection as stored, with no workflow fallback recorded for it.
+    expect(body).toEqual({ ...fakeCollection, workflowFallback: null });
     expect(body).not.toHaveProperty("data");
     expect(body).not.toHaveProperty("item");
+  });
+
+  it("getCollection names the workflow fallback this start recorded for the collection", async () => {
+    const fallback = {
+      kind: "collection" as const,
+      slug: "posts",
+      workflow: "legal",
+      reason: "missing" as const,
+      why: "the site defines no workflow named `legal`: define it in code, or name another.",
+    };
+    // Another collection's, and a Single's of the same slug, which the read leaves out.
+    const previous = publishWorkflowFallbacks([
+      { ...fallback, slug: "pages" },
+      { ...fallback, kind: "single" },
+      fallback,
+    ]);
+    try {
+      const container = makeContainer({
+        getCollection: vi.fn().mockResolvedValue({
+          success: true,
+          statusCode: 200,
+          message: "Collection fetched successfully",
+          data: { slug: "posts", name: "posts", fields: [] },
+        }),
+      });
+      const response = (await dispatchCollections(
+        container,
+        "getCollection",
+        { collectionName: "posts" },
+        undefined
+      )) as Response;
+      expect((await response.json()).workflowFallback).toEqual(fallback);
+    } finally {
+      publishWorkflowFallbacks(previous);
+    }
   });
 
   it("getEntry returns bare doc body", async () => {

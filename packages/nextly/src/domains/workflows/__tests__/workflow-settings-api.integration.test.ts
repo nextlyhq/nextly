@@ -62,7 +62,24 @@ import { RoleMutationService } from "../../auth/services/role/role-mutation-serv
 import { RolePermissionService } from "../../auth/services/role-permission-service";
 import { workflowDefinitionHash } from "../hash";
 import { holderAnswer } from "../holders";
-import { publishedWorkflows, publishWorkflows } from "../registry";
+import {
+  judgeWorkflowAttachments,
+  publishedWorkflows,
+  publishWorkflows,
+  type RegisteredWorkflow,
+} from "../registry";
+import type { Workflow } from "../types";
+
+/** A collection or Single that keeps drafts, as the registry judges it, with `workflow` attached. */
+function draftsTarget(slug: string, workflow?: Workflow) {
+  return {
+    slug,
+    status: true,
+    versions: { drafts: true },
+    fields: [],
+    ...(workflow === undefined ? {} : { workflow }),
+  };
+}
 import { createReviewState } from "../review-state-repository";
 import { updateWorkflowSettings } from "../workflow-settings-api";
 import { readWorkflowSettings } from "../workflow-settings-repository";
@@ -373,6 +390,95 @@ describe.each(getConfiguredTestDialects())(
           expect.objectContaining({ name: "cleared", allowsPublish: true }),
         ]);
         expect(handover).toMatchObject({ collections: ["memos"], singles: [] });
+      });
+
+      it("says which attachments were set in the Schema Builder, and which workflow is the built-in Review", async () => {
+        current = await bootSteps(dialect, undefined, {
+          tablePrefix: TABLE_PREFIX,
+        });
+        await admin();
+        // Code attachments only, as this boot registered them.
+        const fromCode = await door.list(SAM);
+        expect(
+          fromCode.map(each => [each.slug, each.setInBuilder, each.builtIn])
+        ).toEqual(
+          fromCode.map(each => [
+            each.slug,
+            { collections: [], singles: [] },
+            false,
+          ])
+        );
+
+        // The code's attachments as this boot judged them, and the Builder's entities: a Builder
+        // collection and a Builder Single naming the editorial workflow, another collection Review.
+        const codeTargets = (code: readonly RegisteredWorkflow[]) => ({
+          collections: code.flatMap(entry =>
+            entry.collections.map(slug => draftsTarget(slug, entry.workflow))
+          ),
+          singles: code.flatMap(entry =>
+            entry.singles.map(slug => draftsTarget(slug, entry.workflow))
+          ),
+        });
+        const builder = {
+          collections: [
+            { ...draftsTarget("builder_news"), workflow: "editorial" },
+            { ...draftsTarget("builder_notes"), workflow: "review" },
+          ],
+          singles: [
+            { ...draftsTarget("builder_footer"), workflow: "editorial" },
+          ],
+        };
+        const listedWith = async (code: readonly RegisteredWorkflow[]) => {
+          const { registered } = await judgeWorkflowAttachments(
+            codeTargets(code),
+            "/app/nextly.config.ts",
+            { readRegistry: false },
+            builder
+          );
+          const previous = publishWorkflows(registered);
+          try {
+            return await door.list(SAM);
+          } finally {
+            publishWorkflows(previous);
+          }
+        };
+
+        // This site's code attaches its own `review` (to `notes`), which the Builder uses.
+        const withOwnReview = await listedWith([
+          ...publishedWorkflows().values(),
+        ]);
+        expect(
+          withOwnReview.find(each => each.slug === "editorial")
+        ).toMatchObject({
+          setInBuilder: {
+            collections: ["builder_news"],
+            singles: ["builder_footer"],
+          },
+          builtIn: false,
+        });
+        expect(
+          withOwnReview.find(each => each.slug === "review")
+        ).toMatchObject({
+          collections: ["notes", "builder_notes"],
+          setInBuilder: { collections: ["builder_notes"], singles: [] },
+          builtIn: false,
+        });
+
+        // Without it, the Builder collection gets the built-in Review, registered by no file.
+        const withoutOwnReview = await listedWith(
+          [...publishedWorkflows().values()].filter(
+            entry => entry.workflow.slug !== "review"
+          )
+        );
+        expect(
+          withoutOwnReview.find(each => each.slug === "review")
+        ).toMatchObject({
+          collections: ["builder_notes"],
+          singles: [],
+          setInBuilder: { collections: ["builder_notes"], singles: [] },
+          builtIn: true,
+          configPath: null,
+        });
       });
 
       it("reads back each setting it saves, and records the change in the activity log", async () => {
