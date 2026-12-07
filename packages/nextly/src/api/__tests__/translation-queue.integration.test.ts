@@ -91,6 +91,30 @@ vi.mock(
   }
 );
 
+// An installation whose table of where translated values came from is not
+// there yet, as one that has not migrated is: nothing is recorded to read.
+const provenance = vi.hoisted(() => ({ absent: false }));
+vi.mock(
+  "../../domains/i18n/provenance/record-provenance",
+  async importActual => {
+    const actual =
+      await importActual<
+        typeof import("../../domains/i18n/provenance/record-provenance")
+      >();
+    return {
+      ...actual,
+      translationProvenancePresent: vi.fn(
+        async (
+          ...args: Parameters<typeof actual.translationProvenancePresent>
+        ): Promise<boolean> =>
+          provenance.absent
+            ? false
+            : actual.translationProvenancePresent(...args)
+      ),
+    };
+  }
+);
+
 import { expireCompanionReadiness } from "../../domains/i18n/runtime/companion-readiness";
 import { TRANSLATION_PROVENANCE_TABLE } from "../../schemas/translation-provenance";
 import { userWhoMay } from "../../__tests__/fixtures/permission-holders";
@@ -103,6 +127,7 @@ afterEach(async () => {
   lookup.fails.clear();
   draftRead.fails.clear();
   probe.fails.clear();
+  provenance.absent = false;
   await current?.destroy();
   current = undefined;
 });
@@ -164,7 +189,13 @@ async function wholeQueue(query: string): Promise<QueueBody[]> {
   throw new Error("the queue never ended");
 }
 
-async function boot(drafts = false): Promise<TestNextly> {
+/**
+ * The caller's sources. `drafts` holds a drafts-enabled collection's changes
+ * as working drafts; `held` adds a collection and a Single that have a status
+ * too, where a save over a live language is held while the live row stays as
+ * it was.
+ */
+async function boot(drafts = false, held = false): Promise<TestNextly> {
   current = await createTestNextly({
     collections: [
       defineCollection({
@@ -194,6 +225,21 @@ async function boot(drafts = false): Promise<TestNextly> {
         access: { read: () => true },
         fields: [text({ name: "body", localized: true })],
       }),
+      ...(held
+        ? [
+            defineCollection({
+              slug: "articles",
+              localized: true,
+              status: true,
+              versions: { drafts: true },
+              access: { read: () => true },
+              fields: [
+                text({ name: "title", localized: true }),
+                text({ name: "summary", localized: true }),
+              ],
+            }),
+          ]
+        : []),
       // A collection the caller may not read at all: excluded at the gate,
       // and not named — a source one may not read is not "not consulted".
       defineCollection({
@@ -208,10 +254,31 @@ async function boot(drafts = false): Promise<TestNextly> {
         localized: true,
         fields: [text({ name: "headline", localized: true })],
       }),
+      // A Single whose saved changes are held as drafts, as a drafts-held
+      // collection's are.
+      ...(held
+        ? [
+            defineSingle({
+              slug: "notice",
+              localized: true,
+              status: true,
+              versions: { drafts: true },
+              fields: [
+                text({ name: "headline", localized: true }),
+                text({ name: "smallPrint", localized: true }),
+              ],
+            }),
+          ]
+        : []),
     ],
     localization: { locales: ["en", "de"], defaultLocale: "en" },
   });
-  await userWhoMay(current, "u1", "read", ["pages", "notes", "banner"]);
+  await userWhoMay(current, "u1", "read", [
+    "pages",
+    "notes",
+    "banner",
+    ...(held ? ["articles", "notice"] : []),
+  ]);
   return current;
 }
 
@@ -221,7 +288,7 @@ type Update = (
   data: Record<string, unknown>
 ) => Promise<unknown>;
 
-function writerOf(t: TestNextly): { entry: Update } {
+function writerOf(t: TestNextly, slug = "pages"): { entry: Update } {
   const handler = t.getService(
     "collectionsHandler"
   ) as unknown as CollectionsHandler;
@@ -229,7 +296,7 @@ function writerOf(t: TestNextly): { entry: Update } {
     entry: (id, locale, data) =>
       handler.updateEntry(
         {
-          collectionName: "pages",
+          collectionName: slug,
           entryId: id,
           overrideAccess: true,
           locale,
@@ -244,10 +311,19 @@ async function createPage(
   t: TestNextly,
   data: Record<string, unknown>
 ): Promise<string> {
+  return createIn(t, "pages", { team: "public", ...data });
+}
+
+/** An entry of `collection` in English, with no access passed. */
+async function createIn(
+  t: TestNextly,
+  collection: string,
+  data: Record<string, unknown>
+): Promise<string> {
   const created = (await t.nextly.create({
-    collection: "pages",
+    collection,
     locale: "en",
-    data: { team: "public", ...data },
+    data,
   })) as unknown as { item: { id: string } };
   return created.item.id;
 }
@@ -815,6 +891,61 @@ describe("the translation queue, per field", () => {
     // unknown, the source's answer is unknown, and it is named as such.
     expect(items.find(d => d.id === id)).toBeUndefined();
     expect(meta.notConsulted).toEqual(["pages"]);
+  });
+
+  it("leaves a drafted field out of the missing work where no origin is recorded, by its language's pending change", async () => {
+    const t = await boot(false, true);
+    const { entry } = writerOf(t, "articles");
+    const id = await createIn(t, "articles", {
+      title: "Drafted",
+      summary: "S",
+      status: "published",
+    });
+    // German was never written. Over the published document a save with no
+    // status is held: the title is a working draft, and the live German row
+    // stays blank.
+    await entry(id, "de", { title: "Entwurf" });
+    // A page whose German holds nothing waiting.
+    const plain = await createPage(t, { title: "Plain", summary: "S" });
+    // An installation whose table of where values came from is not there yet:
+    // no held draft can be read from it.
+    provenance.absent = true;
+
+    const { items } = await queue("locale=de&state=missing");
+    // German holds a change that is not published, and its blank title may
+    // stand in that draft. Offered as missing, a translator would write over
+    // text someone has waiting. With nothing recorded, so may any other blank
+    // field of the language, so none of them is offered.
+    expect(items.find(d => d.collection === "articles")).toBeUndefined();
+    // A language with nothing waiting is asked as before.
+    expect(items.find(d => d.id === plain)?.fields.map(f => f.name)).toEqual([
+      "title",
+      "summary",
+    ]);
+  });
+
+  it("does the same for a Single whose language holds a change that is not published", async () => {
+    const t = await boot(false, true);
+    const single = (locale: string, data: Record<string, unknown>) =>
+      t.nextly.updateSingle({
+        slug: "notice",
+        locale,
+        data: { ...data, _overwrite: true },
+      } as never);
+    await single("en", {
+      headline: "Sale",
+      smallPrint: "While stocks last",
+      status: "published",
+    });
+    await single("de", { headline: "Angebot", status: "published" });
+    // Over the live German, a save with no status is held: the small print is
+    // a working draft, and the live German small print stays blank.
+    await single("de", { smallPrint: "Solange der Vorrat reicht" });
+    provenance.absent = true;
+
+    const { items } = await queue("locale=de&state=missing");
+    // Nothing in the Single is missing work.
+    expect(items.find(d => d.collection === "notice")).toBeUndefined();
   });
 
   it("names a source whose answer is broken as not consulted, and answers for the rest", async () => {

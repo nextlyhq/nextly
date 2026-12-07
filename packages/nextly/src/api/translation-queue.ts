@@ -25,6 +25,7 @@
 
 import { container, getService } from "../di";
 import { getAdapterFromDI } from "../dispatcher/helpers/di";
+import { isBlank } from "../domains/i18n/blank-value";
 import { COMPANION_UPDATED_AT_COLUMN } from "../domains/i18n/companion-columns";
 import { appLocalization } from "../domains/i18n/configured-locales";
 import {
@@ -186,7 +187,13 @@ interface FieldAnswer {
 function overviewOf(
   row: Record<string, unknown>,
   locale: string
-): { stale?: boolean; fields?: Record<string, FieldAnswer> } | undefined {
+):
+  | {
+      stale?: boolean;
+      pendingChange?: boolean;
+      fields?: Record<string, FieldAnswer>;
+    }
+  | undefined {
   const all = row._translations;
   if (typeof all !== "object" || all === null) return undefined;
   const mine = (all as Record<string, unknown>)[locale];
@@ -213,6 +220,31 @@ function labelOfField(
 }
 
 /**
+ * Where no held draft of `locale` was read for a document, which is every
+ * document on an installation whose table of where values came from is not
+ * there yet, the language's own overview says whether a saved change is
+ * waiting in it (`pendingChange`, read from the saved versions and not from
+ * that table). Where one is, a field the language holds no value of may stand
+ * in that draft, so none of them is called missing work: offered, a
+ * translator would write over text someone has waiting.
+ *
+ * Only the blank fields are held back, and nothing is called out of date by
+ * this: the record says no more than the overview did.
+ */
+function draftedByPendingChange(
+  perLanguage: Readonly<Record<string, Readonly<Record<string, unknown>>>>,
+  locale: string,
+  overview: { pendingChange?: boolean } | undefined
+): Record<string, FieldAnswer> | undefined {
+  if (overview?.pendingChange !== true) return undefined;
+  const drafted: Record<string, FieldAnswer> = {};
+  for (const [name, values] of Object.entries(perLanguage)) {
+    if (name !== "id" && isBlank(values[locale])) drafted[name] = {};
+  }
+  return drafted;
+}
+
+/**
  * One document's fields that are the work asked for, judged from what its read
  * carried: every language's values and the overview beside them, and this
  * language's held-draft records where they were read. The one place a
@@ -225,7 +257,10 @@ function fieldsOfDocument(args: {
   defaultLocale: string;
   /** The document, as the read carried it. */
   doc: Record<string, unknown>;
-  /** The held drafts of `locale` in the document, by field, where they were read. */
+  /**
+   * The held drafts of `locale` in the document, by field. Undefined where none
+   * were read, and then the language's own answer stands in for them.
+   */
   drafted: Record<string, FieldAnswer> | undefined;
   /** Each field's label, by name, from its schema. */
   labelOf: (name: string) => string;
@@ -242,7 +277,7 @@ function fieldsOfDocument(args: {
     // row: what it kept beside the row is what the caller may read.
     mayRead: readableInRead(perLanguage),
     provenance: overview?.fields,
-    drafted,
+    drafted: drafted ?? draftedByPendingChange(perLanguage, locale, overview),
     documentOutOfDate: overview?.stale === true,
     labelOf,
   });
