@@ -486,16 +486,16 @@ The Direct API throws the same error, with the reason in its `publicData`.
 ```ts
 import { nextly } from "nextly";
 
-// As a person: checked for manage-background-jobs, and recorded as theirs.
+// As a person: checked (the default) for manage-background-jobs, and
+// recorded as theirs.
 await nextly.jobs.retry({
   id: "a-failed-job-id",
   user: { id: "the-person-id" },
-  overrideAccess: false,
 });
 
-// As your own code: trusted. Recorded as the `user` the call names, and as
-// nobody's when it names none, as here.
-await nextly.jobs.cancel({ id: "a-waiting-job-id" });
+// As your own code: trusted only when the call says so. Recorded as the
+// `user` the call names, and as nobody's when it names none, as here.
+await nextly.jobs.cancel({ id: "a-waiting-job-id", overrideAccess: true });
 ```
 
 Both are experimental.
