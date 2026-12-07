@@ -167,12 +167,17 @@ describeEachDialect("a Single's saves in Recent activity", dialect => {
     // slug answers to now may judge them, so they go too, as the Activity log
     // treats them. Under the hidden collection's slug its own rows go, as it
     // is kept off, and the Single row names no Single's document, so the
-    // feed's own check drops it. Uneven counts per kind, so each wrong rule
-    // gives its own total: right is 0; the other kind's rows under a slug
-    // shown (1 + 2) 3; Singles not left out 5; collections not left out 6.
+    // feed's own check drops it. One row of a Single that is shown, naming
+    // its live document, must be counted, so a rule dropping everything
+    // under these slugs is told apart too. Uneven counts per kind, so each
+    // wrong rule gives its own total: right is 1; everything dropped 0; the
+    // other kind's rows under a slug shown (1 + 2) 4; Singles not left out
+    // 6; collections not left out 7.
     const flagsId = await save(FLAGS, { flag: "on" });
+    const settingsId = await save(SETTINGS, { siteName: "Acme" });
     const startedWith = await recentChanges(handle!, owner);
     const rows: [string, ActivitySubjectKind | null, number, string?][] = [
+      [SETTINGS, "single", 1, settingsId],
       [FLAGS, "single", 5, flagsId],
       [FLAGS, "collection", 1],
       [FLAGS, null, 2],
@@ -185,7 +190,7 @@ describeEachDialect("a Single's saves in Recent activity", dialect => {
         await log(handle!, owner, slug, kind, entryId);
       }
     }
-    expect((await recentChanges(handle!, owner)) - startedWith).toBe(0);
+    expect((await recentChanges(handle!, owner)) - startedWith).toBe(1);
   });
 
   it("counts in the figure only the rows the feed shows the reader, for a collection and a Single", async () => {

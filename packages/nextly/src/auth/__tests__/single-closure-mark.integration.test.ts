@@ -13,7 +13,8 @@
  * What the removed collection left behind stays out of sight: its rows,
  * stating a collection under a slug a Single now holds, are judged by nothing
  * the Single answers to, so the dashboard's Team activity card shows them to
- * no one, owners included.
+ * no one, owners included; and its deleted documents' history is read by no
+ * one, neither the owner past its mark nor the Single's readers.
  *
  * The controls: a collection carrying the same stored mark is still refused
  * to the owner, so the reader still reads marks at all; and where the content
@@ -131,6 +132,11 @@ describe.each(getConfiguredTestDialects())(
       registry.unanswered = true;
       // Nothing says the slug is a Single, so the mark is not lifted.
       expect(await canReadEntity(HOME, access)).toBe(false);
+      // Nor can it be ruled out that the slug was another kind's, so no
+      // deleted document's history under it is read.
+      expect(
+        await mayReadDeletedDocument({ kind: "single", slug: HOME }, access)
+      ).toBe(false);
     });
 
     it("is not applied to a Single's deleted-document history, and still is to a collection's", async () => {
@@ -144,6 +150,29 @@ describe.each(getConfiguredTestDialects())(
 
       expect(await mayReadDeletedDocument(single, access)).toBe(true);
       expect(await mayReadDeletedDocument(collection, access)).toBe(false);
+    });
+
+    it("keeps a removed collection's deleted documents' history closed under the Single that took its slug", async () => {
+      const { t, access } = await boot(dialect);
+      const reader = await userWhoMay(t, "scm-history-reader", "read", [HOME]);
+      const readerAccess = readAccessCaller({
+        user: { id: reader, roles: [] },
+      });
+      const single = { kind: "single" as const, slug: HOME };
+      const removed = { kind: "collection" as const, slug: HOME };
+      // Without any mark, the Single's reader reads the Single's history and
+      // never the removed collection's.
+      expect(await mayReadDeletedDocument(single, readerAccess)).toBe(true);
+      expect(await mayReadDeletedDocument(removed, readerAccess)).toBe(false);
+
+      await markBoth(t);
+
+      // The control: the owner reads the Single's history under the mark.
+      expect(await mayReadDeletedDocument(single, access)).toBe(true);
+      // The removed collection's history stays closed to the owner and to the
+      // Single's reader alike.
+      expect(await mayReadDeletedDocument(removed, access)).toBe(false);
+      expect(await mayReadDeletedDocument(removed, readerAccess)).toBe(false);
     });
 
     it("keeps the removed collection's rows off the Team activity card, for owners and the Single's readers alike", async () => {

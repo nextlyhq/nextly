@@ -19,6 +19,8 @@ import type {
 } from "../../services/lib/document-visibility";
 import { existingDocumentIds } from "../../services/lib/readable-documents";
 
+import { namesAnotherKindNow } from "./kind-registered-now";
+
 /**
  * What an activity row is about.
  *
@@ -78,13 +80,7 @@ export function statesAnotherKind(
 ): boolean {
   const slug = stringOr(row.collection);
   if (slug === undefined) return false;
-  const registered = kinds.get(slug);
-  if (registered === undefined) return false;
-  const stated = statedKindOf(row);
-  if (stated === "settings") return false;
-  // A row that states nothing under a settings area's name is that area's.
-  if (stated === undefined && isSettingsNamespace(slug)) return false;
-  return (stated ?? "collection") !== registered;
+  return namesAnotherKindNow(slug, statedKindOf(row), kinds);
 }
 
 /** A decided document subject, with the language the write was made in. */

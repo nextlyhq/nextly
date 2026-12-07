@@ -152,11 +152,17 @@ async function namesASingle(
  * refused by a mark a removed collection of its slug left stored, and is
  * judged as the Single it is. The registry is asked only where a mark would
  * refuse, so a read no mark touches pays nothing for it.
+ *
+ * `reading` is the kind of content the read is of, where the caller knows it
+ * (a deleted document states the kind it belonged to). A read of a
+ * collection's content keeps the mark whatever the slug names now; only a
+ * read of a Single's, or of whatever the slug is now, can lift it.
  */
 export async function closureVerdict(
   slug: string,
   caller: ReadAccessCaller,
-  rbac: RBACAccessControlService | undefined
+  rbac: RBACAccessControlService | undefined,
+  reading?: "collection" | "single"
 ): Promise<{ target: AccessTarget; refused: boolean }> {
   const target = targetOf(slug, rbac);
   const marked = await superAdminRefusedOn(slug, {
@@ -166,6 +172,7 @@ export async function closureVerdict(
       : {}),
   });
   if (!marked) return { target, refused: false };
+  if (reading === "collection") return { target, refused: true };
   return (await namesASingle(slug, rbac))
     ? { target: { ...target, kind: "single" }, refused: false }
     : { target, refused: true };
