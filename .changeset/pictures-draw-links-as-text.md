@@ -27,6 +27,7 @@
 "@nextlyhq/tsconfig": patch
 "@nextlyhq/builder": patch
 "@nextlyhq/module-specifiers": patch
+"@nextlyhq/mcp": patch
 ---
 
 In the page builder, the small pictures of a header & footer set and of a saved section draw their links and buttons as plain text. A picture sits inside a row or a tile that is itself a link or a choice, and a real link drawn in it nested one interactive element inside another. The pictures look the same. `DocumentMiniature` takes a new optional `linksAsText` input for this; without it a picture keeps the renderer's own links.

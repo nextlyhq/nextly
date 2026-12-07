@@ -62,7 +62,7 @@ describe("--yes alone", () => {
     const result = await run(["--yes", "--dry-run", "--json"], { cwd: work });
     expect(result.code, result.stderr).toBe(0);
     expect(documentOf(result).result?.path).toBe(
-      path.join(work, "my-nextly-app")
+      path.join(work, "my-nextly-site")
     );
   });
 

@@ -286,6 +286,12 @@ function pluginAuditKindReadings(
 export interface PublishedPluginAuditKind {
   /** Its Type and label, where the plugin gives them; absent the older way. */
   reading?: ActivityKindReading;
+  /**
+   * The metadata keys its rows may carry (`metadataKeys`), the same keys its
+   * events are held to when written (`collectPluginAuditKinds`). Absent on a
+   * kind published before facts were, which reads as declaring none.
+   */
+  facts?: readonly string[];
 }
 
 /**
@@ -299,7 +305,8 @@ export function pluginAuditKindsPublished(
   const kinds = new Map<string, PublishedPluginAuditKind>();
   for (const entry of declared) {
     const reading = readings.get(entry.kind);
-    kinds.set(entry.kind, reading ? { reading } : {});
+    const facts = [...(entry.metadataKeys ?? [])];
+    kinds.set(entry.kind, reading ? { reading, facts } : { facts });
   }
   return kinds;
 }
@@ -367,6 +374,17 @@ export function stagePluginAuditKinds(): {
     if (installing && held.kinds !== undefined) install(held.kinds);
   };
   return { commit: () => settle(true), abandon: () => settle(false) };
+}
+
+/**
+ * The metadata keys a running plugin declared for `kind`, or `undefined`
+ * where no running plugin declares it.
+ */
+export function publishedPluginAuditKindFacts(
+  kind: string
+): readonly string[] | undefined {
+  const declared = published.get(kind);
+  return declared === undefined ? undefined : (declared.facts ?? []);
 }
 
 /** What a running plugin declared about `kind`, or `undefined`. */

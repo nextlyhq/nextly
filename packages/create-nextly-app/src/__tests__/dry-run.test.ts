@@ -12,8 +12,9 @@ import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ui } from "./clack-recorder";
+import { KEYS, ui } from "./clack-recorder";
 import { documentOf, run } from "./flags-harness";
+import { REVIEW, drive, freshTerminal, withDriver } from "./questions-harness";
 import {
   type FakeRun,
   installFakeManagers,
@@ -37,8 +38,14 @@ const connection = vi.hoisted(() => ({
   result: { ok: true } as Record<string, unknown>,
   calls: 0,
 }));
-vi.mock("../connection-test", async importOriginal => ({
-  ...(await importOriginal<typeof import("../connection-test")>()),
+// The guided setup draws on a terminal of the test's own.
+vi.mock("../prompts/guided-terminal", async () =>
+  (await import("./questions-harness")).guidedTerminalModule()
+);
+vi.mock("../connection-test/test-connection", async importOriginal => ({
+  ...(await importOriginal<
+    typeof import("../connection-test/test-connection")
+  >()),
   testConnection: async () => {
     connection.calls += 1;
     return connection.result;
@@ -171,28 +178,38 @@ async function existingApp(
 }
 
 describe("--dry-run on a terminal", () => {
-  it("tests a connection string it was given, and stops when it fails", async () => {
+  it("tests a connection string it was given, and offers what to do when it fails", async () => {
     connection.result = {
       ok: false,
       cause: "unreachable",
       message: "Can't reach the PostgreSQL server at 127.0.0.1:1.",
     };
-    ui.answers.confirm = false;
-    const result = await run(
-      [
-        "my-app",
-        "--start",
-        "blank",
-        "--db",
-        "postgres",
-        "--database-url",
-        "postgresql://127.0.0.1:1/app",
-        "--dry-run",
-      ],
-      { cwd: work, tty: true }
+    freshTerminal();
+    const driver = drive([
+      { on: "◆ Where will the site run?", keys: [KEYS.tab] },
+      // Try again, Change the connection string, Back to the database question.
+      { on: "◆ What now?", keys: [KEYS.down, KEYS.down, KEYS.enter] },
+      { on: "◆ Database", keys: [KEYS.ctrlC] },
+    ]);
+    const result = await withDriver(
+      run(
+        [
+          "my-app",
+          "--start",
+          "blank",
+          "--db",
+          "postgres",
+          "--database-url",
+          "postgresql://127.0.0.1:1/app",
+          "--dry-run",
+        ],
+        { cwd: work, tty: true }
+      ),
+      driver
     );
     expect(connection.calls).toBe(1);
-    expect(result.code).toBe(1);
+    expect(ui.asked).toEqual([]);
+    expect(result.code).toBe(130);
     expect(await readdir(work)).toEqual([]);
   });
 });
@@ -211,7 +228,19 @@ describe("--dry-run after a folder conflict is answered", () => {
         path.join(target, "pnpm-lock.yaml"),
         "lockfileVersion: '9.0'\n"
       );
-      ui.answers.select = choice;
+      freshTerminal();
+      const driver = drive([
+        // Cancel operation, Remove existing files, Ignore files.
+        {
+          on: "◆ Target directory",
+          keys: [
+            ...(choice === "remove" ? [KEYS.down] : [KEYS.down, KEYS.down]),
+            KEYS.enter,
+          ],
+        },
+        { on: "◆ Where will the site run?", keys: [KEYS.tab] },
+        { on: REVIEW, keys: [KEYS.enter] },
+      ]);
       const result = await run(
         [
           "my-app",
@@ -226,6 +255,7 @@ describe("--dry-run after a folder conflict is answered", () => {
         ],
         { cwd: work, tty: true }
       );
+      await driver.done;
       expect(result.code, result.stderr).toBe(0);
       expect(result.shown).toContain(`package-manager: ${manager}`);
       expect(await readdir(target)).toEqual(["pnpm-lock.yaml"]);

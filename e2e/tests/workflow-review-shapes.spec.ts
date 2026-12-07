@@ -118,6 +118,7 @@ test("the Review column draws each stage's kind as the editor does, a removed st
       visibleRow(page, `Workflow note ${stamp} removed`)
     ).toContainText("Needs review again");
     await expectNoAxeViolations(page, { include: "[data-row-id]" });
+    await expectScrollRingOnKeyboardFocus(page);
   }
 
   // The editor says the same of the removed stage, by the same square.
@@ -183,4 +184,34 @@ function removedStageNote(page: Page): Locator {
   return page.getByRole("region", {
     name: `Stage “${REMOVED}” no longer exists`,
   });
+}
+
+/**
+ * The list's table is wider than its box here (the Review column is past the
+ * edge), so the box is a tab stop. Its focus ring is a layer over the box that
+ * is drawn only while the box has keyboard focus: left over the rows, it hid
+ * every cell from axe's contrast check above.
+ */
+async function expectScrollRingOnKeyboardFocus(page: Page): Promise<void> {
+  const box = page
+    .locator('[data-frame-part="list-rows"] [role="region"]')
+    .filter({ visible: true });
+  const ring = box.locator("xpath=following-sibling::span[1]");
+  await expect(box).toHaveAttribute("tabindex", "0");
+  await expect(ring).toBeHidden();
+  // Reached by Tab from the search above it, as a keyboard user reaches it.
+  await page.locator("[data-entry-search-input]").focus();
+  for (let stop = 0; stop < 40; stop += 1) {
+    if (await box.evaluate(element => element === document.activeElement)) {
+      break;
+    }
+    await page.keyboard.press("Tab");
+  }
+  await expect(box).toBeFocused();
+  await expect(ring).toBeVisible();
+  expect(
+    await ring.evaluate(element => getComputedStyle(element).outlineStyle)
+  ).toBe("solid");
+  await page.keyboard.press("Shift+Tab");
+  await expect(ring).toBeHidden();
 }
