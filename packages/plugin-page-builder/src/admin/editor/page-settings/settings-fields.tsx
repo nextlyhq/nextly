@@ -71,8 +71,8 @@ export function usePageFields(fieldName: string): PageFields | null {
 /** The Fields tab's body. */
 export function PageFieldsTab({ page }: { page: PageFields }): JSX.Element {
   return (
-    <div className="space-y-6">
-      <p className="text-sm text-muted-foreground">
+    <div className="nx-pb-page-settings__tab">
+      <p className="nx-pb-setting__note">
         Every other field of this page, the same form as the entry page.
       </p>
       {page.fields}
@@ -95,11 +95,11 @@ function OtherEditorLine({ field }: { field: EntryContentField }): JSX.Element {
     <div
       role="group"
       aria-labelledby={labelId}
-      className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border px-3 py-2.5"
+      className="nx-pb-page-settings__editor-line"
       // Where "Show me" finds the field: its way in takes the focus.
       data-field={field.name}
     >
-      <span id={labelId} className="text-sm font-medium">
+      <span id={labelId} className="nx-pb-setting__label">
         {field.label}
       </span>
       {"href" in href ? (
@@ -112,7 +112,7 @@ function OtherEditorLine({ field }: { field: EntryContentField }): JSX.Element {
           Open in builder
         </Button>
       ) : (
-        <span className="text-xs text-muted-foreground">
+        <span className="nx-pb-setting__hint">
           {"unavailable" in href ? href.unavailable : "Save the page first."}
         </span>
       )}

@@ -13,7 +13,9 @@ import { gotoAdmin } from "./support/admin";
 /** Adds a field through the picker: its type, found by search, and a label. */
 async function addField(page: Page, search: string, label: string) {
   await page.getByRole("button", { name: "Add field" }).first().click();
-  const picker = page.getByRole("dialog");
+  // The picker by its name: on a narrow window the new field's settings
+  // open as a dialog of their own as the picker closes.
+  const picker = page.getByRole("dialog", { name: "Add a field" });
   await picker
     .getByRole("combobox", { name: "Search field types" })
     .fill(search);
@@ -84,7 +86,7 @@ test("adds, edits and reorders a field", async ({ page }) => {
     "company"
   );
   await panel
-    .getByRole("textbox", { name: "Description" })
+    .getByRole("textbox", { name: "Help text" })
     .fill("Where you work");
 
   // Close the settings so the two cards have comparable heights (dnd-kit's
@@ -113,7 +115,7 @@ test("adds, edits and reorders a field", async ({ page }) => {
   await expect(
     page
       .getByRole("complementary", { name: "Field settings" })
-      .getByRole("textbox", { name: "Description" })
+      .getByRole("textbox", { name: "Help text" })
   ).toHaveValue("Where you work");
 });
 

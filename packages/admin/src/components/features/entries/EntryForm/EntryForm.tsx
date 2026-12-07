@@ -1526,6 +1526,9 @@ export function EntryForm({
             collection's list, then this entry. Standalone only — a modal has
             no page of its own to place. */}
         <DocumentTrail
+          // On a phone layout, by the editor's own width, the way back
+          // folds to its chevron with the editor's other phone folds.
+          compact={panel.mode === "sheet"}
           kind="entry"
           collectionSlug={collection.name}
           pluralLabel={
@@ -1986,6 +1989,7 @@ export function EntryForm({
                                       <EntryFormSidebar
                                         mode={mode}
                                         entry={entry}
+                                        partsReading={revealWaiting}
                                         {...(savedEntryId === ""
                                           ? {}
                                           : {

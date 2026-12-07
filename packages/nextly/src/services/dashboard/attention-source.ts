@@ -109,6 +109,7 @@ import {
 } from "../../domains/widgets/sources";
 import { ATTENTION_SOURCE_ID } from "../../domains/widgets/system-source-ids";
 import { registerSystemSource } from "../../domains/widgets/system-sources";
+import type { WidgetScope } from "../../domains/widgets/widget-scope";
 import { errorFromServiceEnvelope } from "../../errors/from-service-envelope";
 import { NextlyError } from "../../errors/nextly-error";
 import { getNextlyLogger } from "../../observability/logger";
@@ -573,15 +574,19 @@ function workflowReaders(caller: ReadCaller): DigestReader[] {
  */
 export async function readAttentionDigest(
   caller: ReadCaller,
-  opts?: { signal?: AbortSignal; now?: Date }
+  opts?: { signal?: AbortSignal; now?: Date; scope?: WidgetScope }
 ): Promise<AttentionDigestItem[]> {
   // One instant for every item, so each plugin item counts against the same "now".
   const now = opts?.now ?? new Date();
   const readers = [
     ...releaseReaders(caller),
     ...workflowReaders(caller),
-    // System problems, shown to super-admins alone (`systemProblemReaders`).
-    ...systemProblemReaders(caller),
+    // System problems, shown to super-admins alone (`systemProblemReaders`),
+    // through the batch's shared work where there is one.
+    ...systemProblemReaders(caller, {
+      now,
+      ...(opts?.scope === undefined ? {} : { scope: opts.scope }),
+    }),
     // Email that isn't sending: the alert's rule, for the alert's audience.
     ...emailSendingReaders(caller),
     ...pluginItemReaders(caller, now),
@@ -669,7 +674,7 @@ function takeWaiting(key: string): AttentionDigestItem[] | undefined {
 async function cardDigest(
   caller: ReadCaller,
   load: ReadAheadSide | undefined,
-  opts: { signal: AbortSignal; now: Date }
+  opts: { signal: AbortSignal; now: Date; scope?: WidgetScope }
 ): Promise<AttentionDigestItem[]> {
   const access =
     load === undefined ? undefined : readAheadAccess(caller, load.credential);

@@ -21,6 +21,8 @@
  * {@link emptyPostTitle} a post in a scheduled release lacks a required
  * value, and the next save of it is the event on which the server stops the
  * release itself, recording the stop and telling its owner.
+ * `workflow-release-stopped` stops one the same way, through an edit that
+ * withdraws an approval.
  *
  * @module e2e/tests/support/release-states
  */

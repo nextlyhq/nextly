@@ -22,11 +22,64 @@ import { entryHeading } from "../../lib/entry-heading";
 import type {
   ActivityLogAction,
   ActivityLogService,
+  ActivitySubjectKind,
   ActivityWriteDb,
 } from "../../services/dashboard/activity-log-service";
 import { computeChangedFields } from "../webhooks/envelope";
 
+import {
+  keepDeclaredFacts,
+  type ActivityKindDeclaration,
+} from "./activity-types";
 import { recordableActor } from "./record-settings-activity";
+
+/** What an entry's or a Single's row may say about its save. */
+const CONTENT_ROW_FACTS = [
+  "changedFields",
+  "published",
+  "publishedWithEdits",
+  "locales",
+  "shared",
+] as const;
+
+/**
+ * The content rows these recorders write, by `subject_kind`, with their Type,
+ * label and facts: the one home of what these kinds of row are. Every row
+ * here is Content, whoever wrote it; an agent's save is found by its Source,
+ * not by a Type of its own.
+ */
+export const CONTENT_ACTIVITY_KINDS = {
+  collection: {
+    type: "content",
+    label: "Entries",
+    facts: CONTENT_ROW_FACTS,
+  },
+  single: {
+    type: "content",
+    label: "Singles",
+    facts: CONTENT_ROW_FACTS,
+  },
+} as const satisfies Record<
+  Exclude<ActivitySubjectKind, "settings">,
+  ActivityKindDeclaration
+>;
+
+/** A content row's kind: an entry of a collection, or a Single. */
+type ContentActivityKind = keyof typeof CONTENT_ACTIVITY_KINDS;
+
+/**
+ * The metadata a content row keeps: its kind's declared facts, any other key
+ * dropped and reported, the row still written.
+ */
+function contentRowFacts(
+  kind: ContentActivityKind,
+  metadata: Record<string, unknown> | undefined
+): Record<string, unknown> | undefined {
+  return keepDeclaredFacts(metadata, CONTENT_ACTIVITY_KINDS[kind].facts, {
+    trail: "activity",
+    kind,
+  });
+}
 
 /**
  * What a write did to whether its document is live, as the write path knows it.
@@ -303,7 +356,7 @@ export async function recordMutationActivity(
   const service = registeredActivityLogService();
   if (!service) return;
 
-  const metadata = rowMetadata(input);
+  const metadata = contentRowFacts("collection", rowMetadata(input));
   // No name or email is passed: the write resolves both from the account under
   // the same lock that decides whether it still exists. The alternative — the
   // session's copy, carried down from the request — is a snapshot taken before
@@ -413,13 +466,16 @@ export async function recordSingleActivity(
   if (!actor) return;
   const service = registeredActivityLogService();
   if (!service) return;
-  const metadata = rowMetadata({
-    action: "update",
-    data: input.data,
-    previous: input.previous,
-    componentRows: input.componentRows,
-    publication: input.publication,
-  });
+  const metadata = contentRowFacts(
+    "single",
+    rowMetadata({
+      action: "update",
+      data: input.data,
+      previous: input.previous,
+      componentRows: input.componentRows,
+      publication: input.publication,
+    })
+  );
   await service.logActivityInTx(db(), {
     actorType: actor.type,
     userId: actor.id,

@@ -27,6 +27,7 @@ import type {
 } from "../direct-api/namespaces/rbac";
 import type { ReleasesNamespace } from "../direct-api/namespaces/releases";
 import type { TranslationsNamespace } from "../direct-api/namespaces/translations";
+import type { WebhooksNamespace } from "../direct-api/namespaces/webhooks";
 import type { WorkflowsNamespace } from "../direct-api/namespaces/workflows";
 import type {
   AuthResult,
@@ -1125,6 +1126,13 @@ export interface Nextly {
   emailDeliveries: EmailDeliveriesNamespace;
 
   /**
+   * @experimental The webhook endpoints, read only, as REST reads them: each
+   * with its failing mark and the site's switch-off record. Declared as the
+   * namespace's own type, as `jobs` is.
+   */
+  webhooks: WebhooksNamespace;
+
+  /**
    * A subject's content events — a document's or a release's — newest first,
    * page by page, refused exactly where REST would refuse the caller.
    *
@@ -1173,8 +1181,9 @@ export interface Nextly {
   ai: AINamespace;
 
   /**
-   * @experimental A translated field and its source: what changed in the source since the
-   * translation was made, and keeping the translation as it is.
+   * @experimental A translated document's texts: what changed in a field's source since its
+   * translation was made, keeping the translation as it is, the units to translate, and accepting
+   * or dismissing a suggestion for one.
    */
   translations: TranslationsNamespace;
 

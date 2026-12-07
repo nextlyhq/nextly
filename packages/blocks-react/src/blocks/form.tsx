@@ -28,6 +28,10 @@
 import { type BlockDefinition, defineBlock } from "@nextlyhq/blocks-engine";
 import type { ReactElement } from "react";
 
+// The package's own client entry, by its published name, so the bundle keeps
+// it a module of its own whose `"use client"` a host's bundler honors.
+import { SendingForm } from "@nextlyhq/blocks-react/form-state";
+
 import type {
   BlockRenderArgs,
   FormDrawing,
@@ -51,6 +55,7 @@ import {
   FORM_ROW_STYLE_KEY,
   FORM_SENT_MESSAGE,
   FORM_WORDS,
+  formControlId,
   formWords,
   type FormWordsDrawn,
 } from "./form-draw";
@@ -284,6 +289,20 @@ function providerScript(script: FormDrawing["script"]): ReactElement | null {
   return <script key="script" type="module" src={src} async />;
 }
 
+/**
+ * How the form posts to its own page, where it does: the page's route can
+ * take its post (`PageForms.send`), and it carries no file, which only the
+ * receiver's own address reads under the form's own size limits.
+ */
+function pageSend(
+  ctx: PageContext,
+  spec: FormSpec
+): NonNullable<NonNullable<PageContext["forms"]>["send"]> | undefined {
+  const send = ctx.forms?.send;
+  if (send === undefined || spec.multipart) return undefined;
+  return spec.fields.some(field => field.kind === "file") ? undefined : send;
+}
+
 /** One form, drawn from `spec`. */
 function drawForm(
   spec: FormSpec,
@@ -295,23 +314,25 @@ function drawForm(
   const stem =
     ctx.itemPosition === undefined ? node.id : `${node.id}-${ctx.itemPosition}`;
   const blockWords = spec.words ?? FORM_WORDS;
+  const onPage = pageSend(ctx, spec);
   const fields = drawFieldRows(spec.fields, {
     stem,
     partClass,
     words: blockWords,
     ...(spec.pictures === undefined ? {} : { pictures: spec.pictures }),
+    ...(onPage === undefined ? {} : { sending: true }),
   });
-  return (
-    <form
-      className={className}
-      {...attributes}
-      // The form is the width its rows read (`FORM_ROW_CSS`), only where it
-      // has a row of fields side by side.
-      {...(fields.rows ? { "data-nx-form-widths": "" } : {})}
-      // And the width its choices' columns read (`FORM_CHOICE_CSS`), only
-      // where a field lays its choices out.
-      {...(fields.choices ? { "data-nx-form-choices": "" } : {})}
-    >
+  const formMarks: Record<string, string> = {
+    className,
+    // The form is the width its rows read (`FORM_ROW_CSS`), only where it
+    // has a row of fields side by side.
+    ...(fields.rows ? { "data-nx-form-widths": "" } : {}),
+    // And the width its choices' columns read (`FORM_CHOICE_CSS`), only
+    // where a field lays its choices out.
+    ...(fields.choices ? { "data-nx-form-choices": "" } : {}),
+  };
+  const inside = (
+    <>
       {/* Hoisted and deduped by React: one copy per page. */}
       <style href={FORM_RESULT_STYLE_KEY} precedence="default">
         {FORM_RESULT_CSS}
@@ -331,6 +352,7 @@ function drawForm(
         sentMessage: spec.sentMessage,
         partClass,
         words: blockWords,
+        ...(onPage === undefined ? {} : { sending: true }),
       })}
       {spec.fields.some(field => field.required === true) ? (
         // Each required field says "required" to a screen reader itself, so
@@ -346,7 +368,45 @@ function drawForm(
         {spec.submitText}
       </button>
       {providerScript(spec.script)}
-    </form>
+    </>
+  );
+  if (onPage === undefined) {
+    return (
+      <form {...formMarks} {...attributes}>
+        {inside}
+      </form>
+    );
+  }
+  // Posted to its own page, which draws a refused post's answers and
+  // reasons into it, with or without a script.
+  return (
+    <SendingForm
+      send={onPage.action}
+      page={onPage.page}
+      stem={stem}
+      attributes={formMarks}
+      summary={{
+        className: partClass("message"),
+        heading: blockWords.invalid,
+        refused: blockWords.refused,
+        fields: spec.fields.flatMap((field, index) =>
+          field.kind === "hidden"
+            ? []
+            : [
+                {
+                  field: index,
+                  label: field.label,
+                  control: formControlId(stem, field, index),
+                  ...(field.refusal === undefined
+                    ? {}
+                    : { refusal: field.refusal }),
+                },
+              ]
+        ),
+      }}
+    >
+      {inside}
+    </SendingForm>
   );
 }
 
@@ -659,5 +719,11 @@ export const form: BlockDefinition<FormProps, PageContext> = defineBlock({
   },
   // Its fields and its button are interactive, and it is a form.
   contentModel: () => ({ is: ["flow", "form", "interactive"] }),
+  // A small client part, where the page takes the form's post itself
+  // (`SendingForm`): every form still works with no script.
+  island: {
+    reason:
+      "Sends without leaving the page, and draws a refused send's answers and reasons in place. Works without JavaScript too.",
+  },
   render: renderForm,
 });

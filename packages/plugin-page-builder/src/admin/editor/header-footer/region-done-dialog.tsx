@@ -100,18 +100,22 @@ export function RegionDoneDialog({
         if (!next && !busy) onAnswer("keep");
       }}
     >
-      <AlertDialogContent className="max-w-lg" data-region-done={area}>
+      <AlertDialogContent
+        // The builder's tokens: the quiet answers' colour reads them.
+        className="nx-builder-tokens"
+        data-region-done={area}
+      >
         {/* Keep editing, the dialog's cancel: first in the tree, so it takes
             the first focus, and drawn as the corner's close button. */}
         <AlertDialogCancel
-          className="absolute right-3 top-3 mt-0 size-8 border-transparent bg-transparent p-0 text-muted-foreground shadow-none sm:mt-0"
+          className="nx-pb-hf-question__close"
           aria-label={KEEP_EDITING}
           title={KEEP_EDITING}
           disabled={busy}
         >
-          <X className="size-4" aria-hidden="true" />
+          <X className="nx-pb-setting__icon" aria-hidden="true" />
         </AlertDialogCancel>
-        <AlertDialogHeader className="pr-8 text-left sm:text-left">
+        <AlertDialogHeader className="nx-pb-hf-question__header nx-pb-hf-question__header--beside-close">
           <AlertDialogTitle>{doneQuestion(area)}</AlertDialogTitle>
           <AlertDialogDescription>
             {doneDescription(area, mayPublish)}
@@ -121,13 +125,13 @@ export function RegionDoneDialog({
             set apart on the left; stacked full-width, the main answer on
             top, where they don't. Labels may wrap rather than overflow. */}
         <AlertDialogFooter
-          className="flex flex-col-reverse gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-end sm:space-x-0"
+          className="nx-pb-hf-question__answers"
           data-region-done-answers=""
         >
           <Button
             type="button"
             variant="ghost"
-            className="h-auto min-h-9 whitespace-normal text-muted-foreground sm:mr-auto"
+            className="nx-pb-hf-question__answer nx-pb-hf-question__discard"
             data-answer="quiet"
             disabled={busy}
             onClick={() => onAnswer("discard")}
@@ -138,7 +142,7 @@ export function RegionDoneDialog({
             <Button
               type="button"
               variant={mayPublish ? "outline" : "default"}
-              className="h-auto min-h-9 whitespace-normal"
+              className="nx-pb-hf-question__answer"
               data-answer={mayPublish ? "secondary" : "main"}
               disabled={busy}
               onClick={() => onAnswer("save")}
@@ -149,7 +153,7 @@ export function RegionDoneDialog({
           {mayPublish ? (
             <Button
               type="button"
-              className="h-auto min-h-9 whitespace-normal"
+              className="nx-pb-hf-question__answer"
               data-answer="main"
               disabled={busy}
               onClick={() => onAnswer("publish")}
@@ -163,7 +167,7 @@ export function RegionDoneDialog({
           {!draftable && !mayPublish ? (
             <Button
               type="button"
-              className="h-auto min-h-9 whitespace-normal"
+              className="nx-pb-hf-question__answer"
               data-answer="main"
               disabled={busy}
               onClick={() => onAnswer("keep")}
@@ -197,15 +201,21 @@ export function RegionPublishDialog({
         if (!next && !busy) onCancel();
       }}
     >
-      <AlertDialogContent className="max-w-md" data-region-publish={area}>
-        <AlertDialogHeader className="text-left sm:text-left">
+      <AlertDialogContent
+        className="nx-pb-hf-question--narrow"
+        data-region-publish={area}
+      >
+        <AlertDialogHeader className="nx-pb-hf-question__header">
           <AlertDialogTitle>{publishQuestion(area, reach)}</AlertDialogTitle>
           <AlertDialogDescription>
             {`Visitors see the new ${area === "header" ? "header" : "footer"} on every page that shows it as soon as it is published.`}
           </AlertDialogDescription>
         </AlertDialogHeader>
-        <AlertDialogFooter className="gap-2">
-          <AlertDialogCancel className="mt-0" disabled={busy}>
+        <AlertDialogFooter className="nx-pb-hf-question__footer">
+          <AlertDialogCancel
+            className="nx-pb-hf-question__cancel"
+            disabled={busy}
+          >
             Cancel
           </AlertDialogCancel>
           <Button type="button" disabled={busy} onClick={onPublish}>
@@ -280,16 +290,6 @@ function regionPublishView(bar: RegionBar): PublishButtonView {
   });
 }
 
-/**
- * An inert state keeps its place in the Tab order (`aria-disabled`, not
- * `disabled`), so its tooltip can be read by keyboard, and doesn't brighten
- * on hover. The same look as a document's Save and Publish.
- */
-const INERT = "aria-disabled:cursor-default aria-disabled:hover:opacity-100";
-
-/** A quiet state, drawn without its fill: nothing waits to be done. */
-const QUIET = "text-muted-foreground hover:bg-transparent";
-
 /** A button's tooltip, opened by pointer and by keyboard focus alike. */
 function WithTooltip({
   tooltip,
@@ -321,16 +321,26 @@ function WithTooltip({
 function SaveMark({ view }: { view: SaveButtonView }): JSX.Element | null {
   switch (view.kind) {
     case "saving":
-      return <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />;
+      return (
+        <Loader2
+          className="nx-pb-setting__icon nx-pb-setting__icon--small nx-pb-setting__icon--working"
+          aria-hidden="true"
+        />
+      );
     case "retry":
       return (
         <TriangleAlert
-          className="size-3.5 text-danger-text"
+          className="nx-pb-setting__icon nx-pb-setting__icon--small nx-pb-region-save__retry"
           aria-hidden="true"
         />
       );
     case "saved":
-      return <Check className="size-3.5" aria-hidden="true" />;
+      return (
+        <Check
+          className="nx-pb-setting__icon nx-pb-setting__icon--small"
+          aria-hidden="true"
+        />
+      );
     default:
       return null;
   }
@@ -358,7 +368,7 @@ export function RegionSaveAndPublish({ bar }: { bar: RegionBar }): JSX.Element {
   const publishQuiet = publish.kind === "published";
   return (
     <div
-      className="flex items-center gap-1.5"
+      className="nx-pb-region-save"
       role="group"
       aria-label={bar.area === "header" ? "Site header" : "Site footer"}
       data-region-save={bar.area}
@@ -373,9 +383,9 @@ export function RegionSaveAndPublish({ bar }: { bar: RegionBar }): JSX.Element {
             data-state-kind={save.kind}
             aria-disabled={saveActs ? undefined : true}
             aria-busy={save.kind === "saving" ? true : undefined}
-            className={["gap-1.5", INERT, saveQuiet ? QUIET : ""]
-              .filter(Boolean)
-              .join(" ")}
+            // Inert states keep their Tab place (`aria-disabled`) and don't
+            // brighten on hover; a quiet one, with nothing to do, has no fill.
+            className={`nx-pb-region-save__button${saveQuiet ? " nx-pb-region-save__button--quiet" : ""}`}
             onClick={event => {
               if (!saveActs) {
                 event.preventDefault();
@@ -399,9 +409,9 @@ export function RegionSaveAndPublish({ bar }: { bar: RegionBar }): JSX.Element {
             data-state-kind={publish.kind}
             aria-disabled={publishActs ? undefined : true}
             aria-busy={publish.kind === "publishing" ? true : undefined}
-            className={["gap-1.5", INERT, publishQuiet ? QUIET : ""]
-              .filter(Boolean)
-              .join(" ")}
+            // Inert states keep their Tab place (`aria-disabled`) and don't
+            // brighten on hover; a quiet one, with nothing to do, has no fill.
+            className={`nx-pb-region-save__button${publishQuiet ? " nx-pb-region-save__button--quiet" : ""}`}
             onClick={event => {
               if (!publishActs) {
                 event.preventDefault();
@@ -411,7 +421,10 @@ export function RegionSaveAndPublish({ bar }: { bar: RegionBar }): JSX.Element {
             }}
           >
             {publish.kind === "publishing" ? (
-              <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+              <Loader2
+                className="nx-pb-setting__icon nx-pb-setting__icon--small nx-pb-setting__icon--working"
+                aria-hidden="true"
+              />
             ) : null}
             {publish.kind === "publishing"
               ? PUBLISHING

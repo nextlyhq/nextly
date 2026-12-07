@@ -40,6 +40,7 @@ import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 
 import { parseJsonc } from "./jsonc.mjs";
+import { markTestProject } from "./usage-data-test-project.mjs";
 
 /** This checkout's project templates, which the scaffolded projects are made from. */
 const TEMPLATES = join(import.meta.dirname, "..", "templates");
@@ -697,6 +698,9 @@ function couldNotCheck(error) {
 }
 
 function main() {
+  // The packed create-nextly-app scaffolds from here: the team's own run,
+  // so its usage data goes to the test project.
+  markTestProject();
   const { tarballDir, versions, work } = parseArgs(process.argv.slice(2));
   const packages = readdirSync(tarballDir)
     .filter(file => file.endsWith(".tgz"))

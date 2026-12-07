@@ -236,6 +236,117 @@ describe("Clean up unused…", () => {
     ).toHaveProperty("disabled", true);
   });
 
+  describe("on a site some of whose pages no count can cover", () => {
+    /** Counts that stay floors with nothing left counting, and the check. */
+    function forGood(
+      uncounted?: VariablesAccess["uncounted"]
+    ): VariablesAccess {
+      const base = access(false);
+      return {
+        ...base,
+        usage: async (ids, signal) => ({
+          ...(await base.usage(ids, signal)),
+          counting: false,
+        }),
+        ...(uncounted === undefined ? {} : { uncounted }),
+      };
+    }
+    const UNSAFE =
+      "Some pages can't be counted, so unused colors can't be listed safely.";
+
+    it("lists the colours none of those pages use, read from them in one ask", async () => {
+      const uncounted = vi.fn<NonNullable<VariablesAccess["uncounted"]>>(
+        async () => ({ checked: true, used: ["color.extra"] })
+      );
+      render(
+        <Panel onCleanUp={async () => done([])} usage={forGood(uncounted)} />
+      );
+      const dialog = await openCleanUp();
+      expect(
+        within(dialog)
+          .getAllByRole("checkbox")
+          .map(box => box.getAttribute("aria-label"))
+      ).toEqual(["Spare"]);
+      expect(within(dialog).queryByText("Counting usage…")).toBeNull();
+      // The site's own colours no counted page uses, asked about together.
+      expect(uncounted).toHaveBeenCalledTimes(1);
+      expect([...(uncounted.mock.calls[0]?.[0] ?? [])].sort()).toEqual([
+        "color.extra",
+        "color.spare",
+      ]);
+    });
+
+    it("says it can't list them safely when those pages can't all be read, Remove held", async () => {
+      render(
+        <Panel
+          onCleanUp={async () => done([])}
+          usage={forGood(async () => ({ checked: false }))}
+        />
+      );
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Clean up unused…" })
+      );
+      const dialog = await screen.findByRole("dialog");
+      expect(await within(dialog).findByText(UNSAFE)).toBeDefined();
+      expect(within(dialog).queryByText("Counting usage…")).toBeNull();
+      expect(within(dialog).queryAllByRole("checkbox")).toHaveLength(0);
+      expect(
+        within(dialog).getByRole("button", { name: "Remove 0 colors" })
+      ).toHaveProperty("disabled", true);
+    });
+
+    it("asks one part at a time, and stops at the first that can't be read", async () => {
+      // More of the site's own colours than one read asks about.
+      const many: SiteTokenSet = {
+        tokens: [
+          ...SITE.tokens,
+          ...Array.from({ length: 60 }, (_, at) =>
+            colour(`extra-${String(at)}`, `Extra ${String(at)}`)
+          ),
+        ],
+      };
+      const uncounted = vi.fn<NonNullable<VariablesAccess["uncounted"]>>(
+        async () => ({ checked: false })
+      );
+      render(
+        <TokensPanel
+          tokens={many}
+          currentTokens={() => many}
+          onChange={() => {}}
+          supplied={BUILT_IN}
+          groups={["colours"]}
+          search=""
+          usage={forGood(uncounted)}
+          usedOnPage={new Set(["color.on-page"])}
+          readOnly={false}
+          onCleanUp={async () => done([])}
+        />
+      );
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Clean up unused…" })
+      );
+      const dialog = await screen.findByRole("dialog");
+      expect(await within(dialog).findByText(UNSAFE)).toBeDefined();
+      // The first part answered unread, so no second is asked: the wait is
+      // one bounded read, not one per part.
+      expect(uncounted).toHaveBeenCalledTimes(1);
+      expect(uncounted.mock.calls[0]?.[0]).toHaveLength(50);
+      expect(
+        within(dialog).getByRole("button", { name: "Remove 0 colors" })
+      ).toHaveProperty("disabled", true);
+    });
+
+    it("never waits on a count once nothing is counting, even with no way to read those pages", async () => {
+      render(<Panel onCleanUp={async () => done([])} usage={forGood()} />);
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Clean up unused…" })
+      );
+      const dialog = await screen.findByRole("dialog");
+      expect(await within(dialog).findByText(UNSAFE)).toBeDefined();
+      expect(within(dialog).queryByText("Counting usage…")).toBeNull();
+    });
+  });
+
   it("says when there is nothing to clean up", async () => {
     const usage: VariablesAccess = {
       ...access(),

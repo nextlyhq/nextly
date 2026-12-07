@@ -128,6 +128,8 @@ export default defineConfig({
 | `admin` | `AdminConfig` | `undefined` | Admin panel branding and plugin sidebar overrides. |
 | `ai` | `"off"` | `undefined` | `@experimental` `"off"` turns AI off for the site: nothing runs it, nothing in the admin turns it back on, and AI's settings are kept. `NEXTLY_AI=off` in the environment turns it off whatever this says. |
 
+With AI turned off, by `ai: "off"` or by `NEXTLY_AI=off`, a site whose `plugins` include one that provides AI doesn't start, and the error names the plugin and the setting.
+
 The next sections walk through each option.
 
 ---

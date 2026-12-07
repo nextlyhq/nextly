@@ -23,11 +23,13 @@ import { createProgram } from "../program";
 
 import { commandAt, commandPaths } from "./helpers/answer-only-invocations";
 
-// A run reaches the program's telemetry hook; nothing here is reported.
+// A run reaches the program's telemetry hook; nothing here is reported. The run's defaults read
+// agent detection from the same module; every run here is a person's.
 vi.mock("@nextlyhq/telemetry", () => ({
   init: async () => {},
   capture: () => {},
   shutdown: async () => {},
+  detectAgent: () => ({ run_by: "person" }),
 }));
 
 afterEach(() => {

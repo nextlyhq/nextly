@@ -41,6 +41,7 @@ import { rowLockServer } from "../audit/audit-log-writer";
 import type { OperationalNoticeKind } from "../notices/notice-kinds";
 import {
   NoticesService,
+  noticeDedupeKey,
   type NoticesDb,
   type NoticesWriter,
 } from "../notices/notices-service";
@@ -69,6 +70,7 @@ import {
   SYSTEM_RELEASE_EVENT_ACTOR,
   type ReleaseEventActor,
   type ReleaseEventInput,
+  type ReleaseStopReason,
   type LockingReadTx,
   type ReleaseEventTx,
   type ReleaseRunHistory,
@@ -244,6 +246,41 @@ const USER_ID_CHUNK = 500;
 const PUBLISHER_CHUNK = 100;
 
 /**
+ * The publishers' job's people, in the order of their alerts' unique key
+ * (the notice's dedupe key, a hex digest), as the unique index stores them.
+ *
+ * Two runs of the job at once write the same alerts. On MySQL a run whose
+ * insert meets the other's uncommitted row waits for a shared lock that also
+ * covers the gap before that row; were the other run's next insert to fall
+ * in that gap, it would wait on the first in turn, and MySQL would end one of
+ * them as a deadlock. Written in key order, every later insert lands after
+ * the row being waited on, never in the gap before it, so the waiting run
+ * only waits. The order of the writes changes nothing else, on any dialect.
+ */
+function inUniqueKeyOrder<TData>(
+  kind: OperationalNoticeKind<TData>,
+  input: Pick<ReleasePublisherAlertsInput, "releaseId" | "occurrence">,
+  userIds: readonly string[]
+): string[] {
+  // The key `NoticesService.record` writes: the person, the kind and its
+  // subject type, the release and the occurrence.
+  const keyed = userIds.map(userId => ({
+    userId,
+    key: noticeDedupeKey({
+      userId,
+      kind: kind.key,
+      subjectType: kind.subjectType,
+      subjectId: input.releaseId,
+      occurrence: input.occurrence,
+    }),
+  }));
+  // Lowercase hex, so code-unit order is the index's order under MySQL's
+  // case-insensitive collations and under a binary one alike.
+  keyed.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  return keyed.map(entry => entry.userId);
+}
+
+/**
  * Of these people, the ones whose account still exists, read on `tx` or the
  * pool: one statement per {@link USER_ID_CHUNK} ids rather than one per person.
  */
@@ -280,6 +317,11 @@ export interface BlockRequest {
    * schedule does.
    */
   revision?: number;
+  /**
+   * Why the caller is stopping this release, for its `release.stopped`
+   * webhook event only: the stop itself is the same whatever the reason.
+   */
+  reason?: ReleaseStopReason;
 }
 
 /** The document a member points at. */
@@ -1636,6 +1678,8 @@ export class ReleasesRepository {
           payload: { scheduledAt: isoOf(entry.scheduledAt) },
           fromState: "scheduled",
           toState: "blocked",
+          // The caller's reason, carried to the stop's webhook event.
+          stopReason: entry.reason,
         });
         // Stopped, the release is no longer overdue: an overdue alert it had
         // is fixed with the stop, which leaves the new stopped alert open.
@@ -1941,15 +1985,21 @@ export class ReleasesRepository {
         occurrence: input.occurrence,
       }))
     );
-    const untold = publishers.filter(
-      userId => !(told.get(input.releaseId)?.has(userId) ?? false)
+    const untold = inUniqueKeyOrder(
+      kind,
+      input,
+      publishers.filter(
+        userId => !(told.get(input.releaseId)?.has(userId) ?? false)
+      )
     );
     if (untold.length === 0) return 0;
     // The alerts first, a chunk of people per transaction, each committed
     // and none holding the release's lock: however many publishers a site
     // has, nothing that schedules, cancels or runs the release waits on this
     // fan-out, and a job stopped part-way leaves its chunks told, which its
-    // retry then passes over.
+    // retry then passes over. Written in the alerts' key order
+    // ({@link inUniqueKeyOrder}), so two runs at once wait on each other
+    // rather than deadlock on MySQL.
     let newlyTold = 0;
     for (let at = 0; at < untold.length; at += PUBLISHER_CHUNK) {
       const chunk = untold.slice(at, at + PUBLISHER_CHUNK);

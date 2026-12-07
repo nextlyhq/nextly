@@ -43,6 +43,7 @@ import {
   SingleForm,
   type SingleSchema,
 } from "@admin/components/features/singles";
+import { useLanguageAddressRedirect } from "@admin/components/features/translations/page/useLanguageAddressRedirect";
 import {
   CONTENT_MEASURE_LENGTH,
   CONTENT_PAGE_MEASURE,
@@ -51,6 +52,7 @@ import { MeasuredPageFrame } from "@admin/components/layout/MeasuredPageFrame";
 import { PageContainer } from "@admin/components/layout/page-container";
 import { PageErrorFallback } from "@admin/components/shared/error-fallbacks";
 import { EditorOutline } from "@admin/components/shared/loading-frame/outlines";
+import { useMonoFaceReady } from "@admin/components/shared/loading-frame/use-mono-face-ready";
 import { QueryErrorBoundary } from "@admin/components/shared/query-error-boundary";
 import { toast } from "@admin/components/ui";
 import { Link } from "@admin/components/ui/link";
@@ -152,6 +154,10 @@ export default function SingleEditPage({
       ids: slug === undefined ? null : { kind: "single", slug, entryId: null },
     },
   ]);
+  // The monospace face the editor's address and ID are set in, asked for as
+  // the page opens, so it loads beside the page's reads and the editor is
+  // drawn in it rather than in a stand-in it then swaps out.
+  const monoFaceReady = useMonoFaceReady();
 
   // i18n: active content language for this editor. `undefined` = the app's default locale (the
   // backend resolves it). Switching triggers a refetch (useSingleDocument is keyed by locale) and
@@ -169,6 +175,14 @@ export default function SingleEditPage({
     isLoading: isLoadingSchema,
     error: schemaError,
   } = useSingleSchema(slug);
+
+  // Every language but the default is written on its translation page.
+  useLanguageAddressRedirect({
+    document: slug ? { kind: "single", slug } : undefined,
+    localized: schema?.localized === true,
+    view: params?.view,
+    copyingFrom: seedFromLocale,
+  });
 
   const { translateFrom, enterTranslationMode, exitTranslationMode } =
     useTranslationMode({
@@ -423,7 +437,7 @@ export default function SingleEditPage({
               shownCopy={shownCopy}
               smartPublish={publishing.smartPublish}
               revealOutline={<SingleEditPageSkeleton />}
-              revealWaiting={partsStartup.pending}
+              revealWaiting={partsStartup.pending || !monoFaceReady}
               /* Under the editor's header, for the reason the entry editor
              gives. */
               documentBanner={

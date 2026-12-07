@@ -125,14 +125,11 @@ export function SetSettingsPanel({
   return (
     <section
       aria-labelledby={headingId}
-      className="flex min-w-0 flex-col gap-4"
+      className="nx-pb-setting__panel"
       data-set-settings=""
     >
-      <div className="flex min-w-0 items-center justify-between gap-2">
-        <h2
-          id={headingId}
-          className="text-[color:var(--nx-builder-text)] m-0 text-sm font-semibold"
-        >
+      <div className="nx-pb-set-settings__head">
+        <h2 id={headingId} className="nx-pb-setting__heading">
           Header & footer
         </h2>
         <SetMenu
@@ -145,7 +142,7 @@ export function SetSettingsPanel({
           }}
         />
       </div>
-      <div className="grid gap-1.5">
+      <div className="nx-pb-setting__field">
         <Label htmlFor={nameId}>Name</Label>
         <Input
           id={nameId}
@@ -161,7 +158,7 @@ export function SetSettingsPanel({
           aria-invalid={title.fieldState.invalid ? true : undefined}
         />
         {title.fieldState.error?.message === undefined ? null : (
-          <p className="m-0 text-xs text-destructive">
+          <p className="nx-pb-setting__error">
             {title.fieldState.error.message}
           </p>
         )}
@@ -184,9 +181,7 @@ export function SetSettingsPanel({
         listCut={listCut}
         onEdit={onEditArea}
       />
-      <p className="text-[color:var(--nx-builder-text-muted)] m-0 text-xs">
-        {usedOnWords(standing.pages)}
-      </p>
+      <p className="nx-pb-setting__line">{usedOnWords(standing.pages)}</p>
       <DefaultLine set={set} title={shownTitle} standing={standing} />
     </section>
   );
@@ -216,7 +211,7 @@ function AreaField({
   const id = useId();
   const create = useCreateInPicker(area, onChoose, onEdit);
   return (
-    <div className="grid gap-1.5">
+    <div className="nx-pb-setting__field">
       <Label htmlFor={id}>{area === "header" ? "Header" : "Footer"}</Label>
       <SetAreaPicker
         area={area}
@@ -432,9 +427,12 @@ function SetMenu({
           <button
             type="button"
             aria-label={`More for ${title === "" ? "this header & footer" : title}`}
-            className="shrink-0 rounded p-0.5 text-muted-foreground hover:text-[color:var(--nx-builder-text)]"
+            className="nx-pb-set-settings__menu"
           >
-            <MoreHorizontal aria-hidden="true" className="size-4" />
+            <MoreHorizontal
+              aria-hidden="true"
+              className="nx-pb-setting__icon"
+            />
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent

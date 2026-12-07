@@ -96,6 +96,7 @@ const FieldGroupsPage = lazyRoute(
 );
 const DashboardPage = lazyRoute(() => import("./dashboard/index"));
 const AccountPage = lazyRoute(() => import("./dashboard/account/index"));
+const InboxPage = lazyRoute(() => import("./dashboard/inbox/index"));
 // Media's first page is asked for beside its code, rather than after it
 // arrives and the screen mounts.
 const MediaLibraryPage = lazyRoute(
@@ -188,6 +189,12 @@ const SingleVersionsPage = lazyRoute(
 const SinglesPage = lazyRoute(() => import("./dashboard/singles/index"));
 const TranslationsPage = lazyRoute(
   () => import("./dashboard/translations/index")
+);
+const TranslationEntryPage = lazyRoute(
+  () => import("./dashboard/translations/document")
+);
+const TranslationSinglePage = lazyRoute(
+  () => import("./dashboard/translations/single")
 );
 const CreateUserPage = lazyRoute(() => import("./dashboard/users/create"));
 const EditUserPage = lazyRoute(() => import("./dashboard/users/edit"));
@@ -351,6 +358,15 @@ export const routeConfig: Record<string, RouteConfig> = {
     type: "private",
     section: NO_RAIL_SECTION,
   },
+  // Every admin user's own Inbox, so no permission gates it: the server
+  // answers only with the person's own items, of kinds they may see. No rail
+  // section: it is reached from the Inbox button, which is no rail entry.
+  [ROUTES.INBOX]: {
+    component: InboxPage,
+    screenName: "Inbox",
+    type: "private",
+    section: NO_RAIL_SECTION,
+  },
 
   // Users routes
   [ROUTES.USERS]: {
@@ -417,6 +433,20 @@ export const routeConfig: Record<string, RouteConfig> = {
     // Its own rail section rather than Collections': the page exists to cross
     // collection boundaries, so highlighting one collection's rail while
     // showing every collection's work would point at the wrong thing.
+    section: overridableBy("translations"),
+  },
+  // One document in one language. Gated by reading the document, in
+  // `lib/routing`, as its editor is.
+  [ROUTES.TRANSLATION_ENTRY]: {
+    component: TranslationEntryPage,
+    screenName: collectionScreen,
+    type: "private",
+    section: overridableBy("translations"),
+  },
+  [ROUTES.TRANSLATION_SINGLE]: {
+    component: TranslationSinglePage,
+    screenName: singleScreen,
+    type: "private",
     section: overridableBy("translations"),
   },
 

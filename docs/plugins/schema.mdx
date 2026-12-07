@@ -571,6 +571,13 @@ You read and write a column you added to an entity or core table through
 It reaches only your own contributed columns and the row's id; the table's
 other columns, other plugins' contributions, inserts and deletes are refused.
 
+On the two logs, `audit_log` and `activity_log`, you can add a column and read
+it, but `set` is refused: log rows can't be edited after they're written, so a
+plugin's value belongs on the row when it's written. A way to give your column
+its value as the row is written isn't available yet, so for now keep anything
+you record about a log row in your own table, keyed by the row's id (see
+[Keeping the log append-only](/docs/audit-log/append-only)).
+
 A hidden column is storage for your plugin's own bookkeeping, not a field. To
 give a collection a field that editors and API callers see, with validation and
 access control, use `contributes.extend`.

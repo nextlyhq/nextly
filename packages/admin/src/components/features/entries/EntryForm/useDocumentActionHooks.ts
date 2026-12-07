@@ -115,7 +115,10 @@ export function useDocumentActions(): DocumentActions | null {
  * on, and where Add to release sat before the arrow, so a view drawing the
  * menu by group still finds it.
  */
-function publishedAction(action: EditorDocumentAction): DocumentAction {
+function publishedAction(given: EditorDocumentAction): DocumentAction {
+  // What only the header draws (a held Publish's list of holds, a busy
+  // press) stays in the admin: a document view reads the reason alone.
+  const { hold: _hold, busy: _busy, ...action } = given;
   return action.placement === "publish-menu"
     ? { ...action, placement: "menu", group: "document" }
     : { ...action, placement: action.placement };

@@ -121,6 +121,7 @@ import {
   createRolesNamespace,
   createUserFieldsNamespace,
   createUsersNamespace,
+  createWebhooksNamespace,
   type AINamespace,
   type AccessNamespace,
   type ApiKeysNamespace,
@@ -132,6 +133,7 @@ import {
   type VersionsNamespace,
   type WorkflowsNamespace,
   type ReleasesNamespace,
+  type WebhooksNamespace,
   type FieldGroupsNamespace,
   type EmailDeliveriesNamespace,
   type EmailNamespace,
@@ -272,6 +274,7 @@ import type {
   UploadMediaArgs,
 } from "./types/index";
 import type { JobSlug, QueueJobArgs } from "./types/jobs";
+import type { ListWebhooksArgs } from "./types/webhooks";
 
 /**
  * Nextly Direct API class.
@@ -325,11 +328,13 @@ export class Nextly implements NextlyContext {
   public readonly apiKeys: ApiKeysNamespace;
   public readonly jobs: JobsNamespace;
   public readonly releases: ReleasesNamespace;
+  /** @experimental The webhook endpoints, read as REST reads them. */
+  public readonly webhooks: WebhooksNamespace;
   /** A person's own notices. */
   public readonly notices: NoticesNamespace;
   /** @experimental AI: run, stream, embed, status, and the usage hook. */
   public readonly ai: AINamespace;
-  /** @experimental A translated field and its source. */
+  /** @experimental A translated document's texts, their sources and their suggestions. */
   public readonly translations: TranslationsNamespace;
   /** A document's history: list, read, compare, name, restore. */
   public readonly versions: VersionsNamespace;
@@ -379,6 +384,7 @@ export class Nextly implements NextlyContext {
     this.apiKeys = withLanguagesPinned(createApiKeysNamespace(this));
     this.jobs = withLanguagesPinned(createJobsNamespace());
     this.releases = withLanguagesPinned(createReleasesNamespace(this));
+    this.webhooks = withLanguagesPinned(createWebhooksNamespace(this));
     this.notices = withLanguagesPinned(createNoticesNamespace());
     // `onUsage` kept as it is: the pinning wraps a method's answer in a
     // promise, and this one answers with the function that stops listening.
@@ -1227,6 +1233,8 @@ export const nextly = {
       (await requireNextlyOnceStarted()).notices.find(args),
     count: async (args: Parameters<NoticesNamespace["count"]>[0]) =>
       (await requireNextlyOnceStarted()).notices.count(args),
+    kinds: async (args: Parameters<NoticesNamespace["kinds"]>[0]) =>
+      (await requireNextlyOnceStarted()).notices.kinds(args),
     markRead: async (args: Parameters<NoticesNamespace["markRead"]>[0]) =>
       (await requireNextlyOnceStarted()).notices.markRead(args),
     markUnread: async (args: Parameters<NoticesNamespace["markUnread"]>[0]) =>
@@ -1246,6 +1254,12 @@ export const nextly = {
       (await requireNextlyOnceStarted()).translations.sourceChange(args),
     keepCurrent: async args =>
       (await requireNextlyOnceStarted()).translations.keepCurrent(args),
+    units: async args =>
+      (await requireNextlyOnceStarted()).translations.units(args),
+    acceptSuggestion: async args =>
+      (await requireNextlyOnceStarted()).translations.acceptSuggestion(args),
+    dismissSuggestion: async args =>
+      (await requireNextlyOnceStarted()).translations.dismissSuggestion(args),
   } satisfies TranslationsNamespace,
 
   contentEvents: {
@@ -1471,6 +1485,15 @@ export const nextly = {
     undoUpdate: async (args: UndoEmailTemplateUpdateArgs) =>
       (await requireNextlyOnceStarted()).emailTemplates.undoUpdate(args),
   },
+
+  /** @experimental */
+  webhooks: {
+    // Optional, as the namespace declares it: `satisfies` alone would infer
+    // a required parameter that merely accepts undefined.
+    list: async (args?: ListWebhooksArgs) =>
+      (await requireNextlyOnceStarted()).webhooks.list(args),
+    get: async args => (await requireNextlyOnceStarted()).webhooks.get(args),
+  } satisfies WebhooksNamespace,
 
   /** @experimental */
   emailDeliveries: {

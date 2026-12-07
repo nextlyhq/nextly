@@ -45,6 +45,7 @@ import {
 import { RemovedFromCodeNotice } from "@admin/components/features/entries/RemovedFromCodeNotice";
 import { useScheduleDocumentAction } from "@admin/components/features/releases/ScheduleDocumentAction";
 import { ScheduledReleaseBanner } from "@admin/components/features/releases/ScheduledReleaseBanner";
+import { useLanguageAddressRedirect } from "@admin/components/features/translations/page/useLanguageAddressRedirect";
 import { autosaveEnabledFor } from "@admin/components/features/versions/autosave-interval";
 import {
   CONTENT_PAGE_MEASURE,
@@ -56,6 +57,7 @@ import { useCollectionFoldedPanel } from "@admin/components/layout/PanelFold";
 import { Breadcrumbs } from "@admin/components/shared";
 import { PageErrorFallback } from "@admin/components/shared/error-fallbacks";
 import { EditorOutline } from "@admin/components/shared/loading-frame/outlines";
+import { useMonoFaceReady } from "@admin/components/shared/loading-frame/use-mono-face-ready";
 import { PluginSlot } from "@admin/components/shared/plugin-slot";
 import { QueryErrorBoundary } from "@admin/components/shared/query-error-boundary";
 import { Link } from "@admin/components/ui/link";
@@ -70,8 +72,8 @@ import {
   useWithStoredReferences,
 } from "@admin/hooks/queries/useStoredReferences";
 import { useStartRecoveryPointRead } from "@admin/hooks/useAutosaveRecovery";
-import { useCan } from "@admin/hooks/useCan";
 import { useAsksTranslationStatus } from "@admin/hooks/useCanRequest";
+import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
 import { autosaveScopeFor } from "@admin/hooks/useDocumentAutosave";
 import { useDocumentTitle } from "@admin/hooks/useDocumentTitle";
 import { useEditorLocale } from "@admin/hooks/useEditorLocale";
@@ -209,6 +211,10 @@ export default function EditEntryPage({
       ids: known ? { kind: "collection", slug, entryId: id } : null,
     },
   ]);
+  // The monospace face the editor's address and ID are set in, asked for as
+  // the page opens, so it loads beside the page's reads and the editor is
+  // drawn in it rather than in a stand-in it then swaps out.
+  const monoFaceReady = useMonoFaceReady();
 
   // The panel folded, where the collection's plugin says its document
   // screens start so, as the frame's outline of this address was drawn.
@@ -236,6 +242,17 @@ export default function EditEntryPage({
     isLoading: isLoadingCollection,
     error: collectionError,
   } = useCollectionSchema(slug);
+
+  // Every language but the default is written on its translation page.
+  useLanguageAddressRedirect({
+    document: slug && id ? { kind: "collection", slug, id } : undefined,
+    localized:
+      collection !== undefined &&
+      "localized" in collection &&
+      collection.localized === true,
+    view: params?.view,
+    copyingFrom: seedFromLocale,
+  });
 
   // Fetch entry data with relationship expansion
   // depth: 2 ensures relationship fields include display labels (title, name, etc.)
@@ -438,8 +455,10 @@ export default function EditEntryPage({
   // answer is on its way the view and the edit slots hold their writes as the
   // editor does, since the answer on screen grants nothing in the new one.
   const customViewAnswer = useUpdateAnswer(slug ?? "");
-  // The releases list is gated, as the banner says: asked only with the grant.
-  const canReadReleases = useCan("read-content-releases");
+  // The releases list is gated, as the banner says: asked only by someone
+  // who may read releases, by the admin's one releases capability.
+  const canReadReleases =
+    useCurrentUserPermissions().capabilities.canViewReleases;
   // A collection removed from code refuses every write to its entries, so the
   // custom view and the edit slots are handed their writes held, as a
   // reader's are, whoever opens it.
@@ -857,7 +876,7 @@ export default function EditEntryPage({
               shownCopy={shownCopy}
               smartPublish={publishing.smartPublish}
               revealOutline={<EditEntryPageSkeleton />}
-              revealWaiting={partsStartup.pending}
+              revealWaiting={partsStartup.pending || !monoFaceReady}
               /* A standing fact about the whole document, so a band across the
              editor's column directly under its header, read before the fields.
              Inside the editor rather than above it: the editor's row pulls up

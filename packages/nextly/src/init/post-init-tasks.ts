@@ -25,6 +25,7 @@ import { warnAboutUnusableProviders } from "../domains/email/boot-check";
 import { warnAboutLateQueuedEmail } from "../domains/email/queued-email-warning";
 import { getEmailProviderRegistry } from "../domains/email/services/email-provider-registry";
 import { ownershipFromConfig } from "../domains/email/template-ownership";
+import { recordSiteFirstStarted } from "../domains/health/scheduled-work-times";
 import { provisionUserFieldStorage } from "../domains/users/services/provision-user-field-storage";
 
 import { isProductionStart } from "./production-start";
@@ -112,9 +113,89 @@ async function repairSqliteTimestampsOnce(building: boolean): Promise<void> {
 }
 
 /**
+ * Record when the site first started, as a step of every start: written by
+ * the first start and kept, so the scheduled-work health read can give a new
+ * site an hour to set up its jobs trigger, and written by an existing site on
+ * its first start after the upgrade.
+ *
+ * Both cold boots call it: `getNextly`'s start from these tasks, and the route
+ * handlers' boot that registers the services itself and runs none of them. A
+ * production start may make it, as one of the start's own writes (one
+ * `nextly_meta` row, `init/production-start`), not the bookkeeping that is
+ * `nextly migrate`'s. Not in `next build`, which writes nothing: the first
+ * start after it does. Never throws: nothing here may stop the app starting.
+ */
+export async function recordSiteFirstStartAtStart(
+  building: boolean = isNextBuildPhase()
+): Promise<void> {
+  if (building) return;
+  try {
+    await recordSiteFirstStarted(getService("metaService"), new Date());
+  } catch {
+    // Meta may not be registered, or its table may not exist yet: the next
+    // start records it.
+  }
+  // Every start's other fact of its own, taken by both cold boots from here.
+  await recordRetentionWindowsAtStart();
+}
+
+/**
+ * Record the retention windows this start runs with, and write a security
+ * row when they differ from the ones the site last started with
+ * (`recordRetentionWindowChange`). The windows are the ones the retention
+ * pass deletes on, so a shorter one arriving with a deploy is recorded by the
+ * first start that runs with it. A production start makes it as one of the
+ * start's own writes (`init/production-start`). Never throws: a failure is
+ * logged and the next start compares again.
+ */
+async function recordRetentionWindowsAtStart(): Promise<void> {
+  try {
+    const [
+      { activeAuditRetention },
+      { checkTransaction, recordRetentionWindowChange },
+      { buildAuditLogWriter },
+    ] = await Promise.all([
+      import("../domains/audit/retention-config"),
+      import("../domains/audit/retention-window-check"),
+      import("../domains/audit/audit-log-writer"),
+    ]);
+    // The policy a pass prunes with. None when services were registered
+    // without a resolved configuration, which prunes nothing and so has no
+    // window to record.
+    const policy = activeAuditRetention(getService("config").auditRetention);
+    if (!policy) return;
+    await recordRetentionWindowChange(
+      {
+        meta: getService("metaService"),
+        transaction: checkTransaction(getService("adapter")),
+        audit: buildAuditLogWriter(name =>
+          getService(name as Parameters<typeof getService>[0])
+        ),
+      },
+      policy
+    );
+  } catch (error) {
+    // An error, not a warning: this start prunes with windows no record and
+    // no row describes, which is what the security row exists to prevent.
+    // The windows it runs with and the last ones it found are named when the
+    // check gave up on them (`retention-windows-not-recorded`).
+    try {
+      getService("logger").error("Could not record the retention windows", {
+        error: error instanceof Error ? error.message : String(error),
+        ...((error as { logContext?: Record<string, unknown> })?.logContext ??
+          {}),
+      });
+    } catch {
+      // No logger registered: there is nowhere to say it.
+    }
+  }
+}
+
+/**
  * Run idempotent post-initialization tasks after services are registered.
  *
  * - Seeds built-in email templates (welcome, password-reset, email-verification, layout)
+ * - Records when the site first started, once (`recordSiteFirstStarted`)
  *
  * The user fields are not here: the start waits for them
  * (`provisionUserFieldsAtStart`), for the reason given there.
@@ -150,6 +231,9 @@ export async function runPostInitTasks(): Promise<void> {
 
   // SQLite's timestamp repairs, once: see `repairSqliteTimestampsOnce`.
   await repairSqliteTimestampsOnce(building);
+
+  // When the site first started: see `recordSiteFirstStartAtStart`.
+  await recordSiteFirstStartAtStart(building);
 
   // Name each configured translated unique field whose per-language index is not there yet. The
   // boot never creates it, so until a migration or `db:sync` does, the rule is not enforced.

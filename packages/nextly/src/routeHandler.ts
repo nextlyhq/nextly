@@ -87,6 +87,7 @@ import { withLanguageCodeDeprecation } from "./api/language-code-deprecation";
 import { changeLanguages, getLanguages } from "./api/languages";
 import {
   getNoticeCount,
+  getNoticeKinds,
   getNotices,
   markNoticesRead,
   markNoticesUnread,
@@ -113,6 +114,7 @@ import {
   respondMutation,
 } from "./api/response-shapes";
 import { getRolesScreen, setClosedToSuperAdmin } from "./api/roles-screen";
+import { handleScheduledWorkRequest } from "./api/scheduled-work";
 import { getSchemaJournal } from "./api/schema-journal";
 import { getTranslationWorklist } from "./api/translations";
 import {
@@ -461,6 +463,7 @@ const DIRECT_DISPATCH_SERVICES = new Set<string>([
   "translations",
   "schema",
   "contentEvents",
+  "scheduledWork",
   "rolesScreen",
   // The Email hub's Activity reads (`/api/email-deliveries`).
   "email",
@@ -648,6 +651,8 @@ async function handleNoticesRequest(
       return getNotices(req);
     case "getNoticeCount":
       return getNoticeCount(req);
+    case "getNoticeKinds":
+      return getNoticeKinds(req);
     case "markNoticesRead":
       return markNoticesRead(req);
     case "markNoticesUnread":
@@ -744,6 +749,7 @@ const FILTERED_READ_METHODS: ReadonlySet<string> = new Set([
   "countEntries",
   "getEntry",
   "getEntrySourceChange",
+  "getEntryTranslationUnits",
 ]);
 
 /**
@@ -760,6 +766,8 @@ const FILTERED_WRITE_METHODS: ReadonlySet<string> = new Set([
   "takeLiveSharedValues",
   "autosaveEntry",
   "keepEntryTranslation",
+  "acceptEntrySuggestion",
+  "dismissEntrySuggestion",
   "bulkUpdateEntries",
   "bulkDeleteEntries",
   "bulkUpdateByQuery",
@@ -828,6 +836,12 @@ export const COLLECTION_ENTRY_METHODS = new Set([
   // content; keeping its translation is authorized as an update of it.
   "getEntrySourceChange",
   "keepEntryTranslation",
+  // The entry's translatable texts are a read of it; accepting a suggestion
+  // writes one of them, and dismissing one decides about it, so each is
+  // authorized as an update.
+  "getEntryTranslationUnits",
+  "acceptEntrySuggestion",
+  "dismissEntrySuggestion",
 ]);
 
 /**
@@ -879,6 +893,10 @@ export const SINGLE_DOCUMENT_METHODS = new Set([
   // A read, named in the read branch below; keeping a translation is an update.
   "getSingleSourceChange",
   "keepSingleTranslation",
+  // The same for its translatable texts, and for a suggestion for one.
+  "getSingleTranslationUnits",
+  "acceptSingleSuggestion",
+  "dismissSingleSuggestion",
 ]);
 
 /**
@@ -928,9 +946,12 @@ const ROLE_AWARE_READ_METHODS = new Set([
   // A document's events run the same document gate, which reads roles.
   "listEntryEvents",
   "listSingleEvents",
-  // What changed in a field's source is read through the document's own read.
+  // What changed in a field's source is read through the document's own read,
+  // and so are its translatable texts.
   "getEntrySourceChange",
   "getSingleSourceChange",
+  "getEntryTranslationUnits",
+  "getSingleTranslationUnits",
   // Where a field group is used, and the field-group list's use counts, name
   // only the collections and Singles the reader may read, by the read
   // decision that reads roles: without them a role-admitted owner is left out
@@ -1191,6 +1212,7 @@ async function resolveAuthorization(
         method === "getSingleVersionDiff" ||
         method === "getSingleAutosave" ||
         method === "getSingleSourceChange" ||
+        method === "getSingleTranslationUnits" ||
         method === "markSingleVersionSeen"
           ? "read"
           : "update";
@@ -1771,6 +1793,13 @@ async function serveServiceRequest(
   // document's). The handler owns its authorization.
   if (service === "contentEvents") {
     return handleContentEventsRequest(req);
+  }
+
+  // ==================== SCHEDULED WORK ====================
+  // Whether scheduled work is running, answered by who asks. The handler
+  // owns its authorization.
+  if (service === "scheduledWork") {
+    return handleScheduledWorkRequest(req);
   }
 
   // ==================== JOBS DIRECT DISPATCH ====================
@@ -2635,9 +2664,12 @@ const SESSION_PRIVATE_METHODS = new Set([
   // the list nor the refusal is shared between callers.
   "listEntryEvents",
   "listSingleEvents",
-  // Which fields a caller may read decides what they are told of a source.
+  // Which fields a caller may read decides what they are told of a source,
+  // and which texts they are listed.
   "getEntrySourceChange",
   "getSingleSourceChange",
+  "getEntryTranslationUnits",
+  "getSingleTranslationUnits",
   // What a publish of every language would do is told only to a caller who
   // may publish, naming only the fields they may read.
   "previewPublishAllSingleLocales",

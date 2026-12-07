@@ -24,6 +24,7 @@ import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 import {
   aliasedTable,
   and,
+  asc,
   count,
   desc,
   eq,
@@ -55,10 +56,37 @@ export const NOTICE_TABS = ["for-you", "alerts"] as const;
 export type NoticeTab = (typeof NOTICE_TABS)[number];
 
 /** The intent each tab lists. */
-const INTENT_OF: Record<NoticeTab, NoticeIntent> = {
+const INTENT_OF = {
   "for-you": "activity",
   alerts: "operational",
-};
+} as const satisfies Record<NoticeTab, NoticeIntent>;
+
+/**
+ * Every intent is listed in some tab: this stops compiling if an intent is
+ * added without one, so {@link tabOfIntent} cannot leave a kind with no tab.
+ */
+const EVERY_INTENT_HAS_A_TAB: [
+  Exclude<NoticeIntent, (typeof INTENT_OF)[NoticeTab]>,
+] extends [never]
+  ? true
+  : never = true;
+
+/**
+ * The tab an intent's notices are listed in: {@link INTENT_OF} read the
+ * other way, so the tab a kind is offered under and the tab that lists its
+ * notices are one mapping.
+ *
+ * @experimental
+ */
+export function tabOfIntent(intent: NoticeIntent): NoticeTab {
+  const tab = NOTICE_TABS.find(each => INTENT_OF[each] === intent);
+  if (tab === undefined || !EVERY_INTENT_HAS_A_TAB) {
+    throw NextlyError.internal({
+      logContext: { reason: "notice-intent-without-tab", intent },
+    });
+  }
+  return tab;
+}
 
 /** Which of a person's notices a read, a count or a mark covers. */
 export interface NoticeFilter {
@@ -75,6 +103,13 @@ export interface NoticeFilter {
   critical?: boolean;
   /** Only Done ones, in place of the two tabs. */
   done?: boolean;
+  /**
+   * Only the live members of one group, by its stored key, listed apart
+   * rather than as the one row they collapse into (experimental): what the
+   * Inbox page shows under a collapsed row it opens. Read beside a filter narrowed to the
+   * group's one kind, since a group never spans two.
+   */
+  group?: string;
 }
 
 /** One notice as the reads take it from the table. */
@@ -178,7 +213,7 @@ export class NoticeQuery {
       })
       .from(t)
       .where(this.shown())
-      .orderBy(desc(t.updatedAt), desc(t.id))
+      .orderBy(...this.order())
       .limit(limit)
       .offset(offset);
     return rows.map(rowOf);
@@ -315,14 +350,16 @@ export class NoticeQuery {
       .from(t)
       .where(and(this.matches(t), inArray(t.id, [...new Set(among)])));
     const ids = new Set(named.map(row => String(row.id)));
-    // Only a live row stands for its group: one read, Done or fixed stands
-    // alone, and marking it marks it alone.
+    // Only the row a list shows for its group, its newest live member,
+    // stands for the group: one read, Done or fixed stands alone, and so
+    // does another member named on its own (opened from the group's items),
+    // and marking either marks it alone.
     const heads = await this.drizzle()
       .select({ kind: t.kind, groupKey: t.groupKey })
       .from(t)
       .where(
         and(
-          this.matches(t),
+          this.shown(),
           live(t),
           isNotNull(t.groupKey),
           inArray(t.id, [...ids])
@@ -364,10 +401,43 @@ export class NoticeQuery {
     return [...ids];
   }
 
+  /**
+   * The order a page reads in: newest written first, the time-ordered id
+   * breaking ties. The Alerts view puts its open alerts ahead of fixed ones,
+   * each part newest first, so what still needs fixing never sinks below
+   * what is already over; the sort is within one person's alerts.
+   */
+  private order(): SQL[] {
+    const t = this.table;
+    const newest = [desc(t.updatedAt), desc(t.id)];
+    // A group's members read open first, then newest, the order a group of
+    // alerts is represented by (`shown()`), so its first is the row the list
+    // shows for it; a group of For-you items has no fixed members.
+    if (
+      this.filter.done === true ||
+      (this.filter.tab !== "alerts" && this.filter.group === undefined)
+    ) {
+      return newest;
+    }
+    // False before true on every dialect: an open alert has no fix time.
+    return [asc(isNotNull(t.resolvedAt)), ...newest];
+  }
+
   /** The rows shown: those the filter covers, each live group once. */
   private shown(): SQL | undefined {
     const t = this.table;
+    // A group's members listed apart: the live ones a collapsed row stands
+    // for, none standing for the others.
+    if (this.filter.group !== undefined) return and(this.matches(t), live(t));
     const n = this.newer;
+    // A live member the group is represented by in place of `t`: an open
+    // one over a fixed one, so a group holding a problem still open is never
+    // shown as fixed; otherwise the newer. For-you items are never fixed, so
+    // theirs is simply the newest.
+    const sameState = or(
+      and(isNull(n.resolvedAt), isNull(t.resolvedAt)),
+      and(isNotNull(n.resolvedAt), isNotNull(t.resolvedAt))
+    );
     const newerMember = this.drizzle()
       .select({ id: n.id })
       .from(n)
@@ -378,8 +448,14 @@ export class NoticeQuery {
           eq(n.kind, t.kind),
           eq(n.groupKey, t.groupKey),
           or(
-            gt(n.updatedAt, t.updatedAt),
-            and(eq(n.updatedAt, t.updatedAt), gt(n.id, t.id))
+            and(isNull(n.resolvedAt), isNotNull(t.resolvedAt)),
+            and(
+              sameState,
+              or(
+                gt(n.updatedAt, t.updatedAt),
+                and(eq(n.updatedAt, t.updatedAt), gt(n.id, t.id))
+              )
+            )
           )
         )
       );
@@ -412,6 +488,9 @@ export class NoticeQuery {
     if (this.filter.unread === true) conditions.push(isNull(t.readAt));
     if (this.filter.open === true) conditions.push(openAlert(t));
     if (this.filter.critical === true) conditions.push(eq(t.critical, true));
+    if (this.filter.group !== undefined) {
+      conditions.push(eq(t.groupKey, this.filter.group));
+    }
     return and(...conditions);
   }
 

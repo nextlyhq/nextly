@@ -58,6 +58,7 @@ import { spentChallengesTables } from "./spent-challenges";
 import { STORAGE_FORMAT } from "./storage-format";
 import { translationProvenanceTables } from "./translation-provenance";
 import { translationSourcesTables } from "./translation-sources";
+import { translationSuggestionsTables } from "./translation-suggestions";
 import { userTables } from "./users";
 import { versionPinsTables } from "./version-pins";
 import { versionViewsTables } from "./version-views";
@@ -259,6 +260,10 @@ export function getCoreSchema(
     // before it exists, so core-reconcile creating it is sufficient, as for
     // `nextly_versions`.
     ...Object.values(translationSourcesTables(dialect)),
+    // The translation suggested for each text. Nothing keeps one in it before
+    // it exists, so core-reconcile creating it is sufficient, as for
+    // `nextly_versions`.
+    ...Object.values(translationSuggestionsTables(dialect)),
     // A plugin schedule's windows. Nothing writes them before they exist, so
     // core-reconcile creating them is sufficient.
     ...Object.values(scheduleWindowsTables(dialect)),

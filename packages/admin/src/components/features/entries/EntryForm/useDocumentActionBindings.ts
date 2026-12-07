@@ -25,6 +25,7 @@ import {
 } from "react";
 
 import { useDocumentHistory } from "@admin/components/features/versions/document-history-context";
+import { REVIEW_REREADING } from "@admin/hooks/queries/useReviewState";
 import type { RestoreOutcome } from "@admin/hooks/useAutosaveRecovery";
 import { useCan } from "@admin/hooks/useCan";
 import { useLocalization } from "@admin/hooks/useLocalization";
@@ -1203,6 +1204,15 @@ function runAction(
       message: reason,
     });
   }
+  // A step or Publish waiting on the review state's re-read runs nothing,
+  // from a shortcut or a plugin's view as from its own control.
+  if (action.busy === true) {
+    return Promise.resolve({
+      ok: false,
+      reason: "busy",
+      message: REVIEW_REREADING,
+    });
+  }
   // The built-in performer when this id is still the built-in action; a
   // contribution that took the id runs its own control, which says nothing
   // back beyond having run.
@@ -1377,11 +1387,9 @@ function builtInPerformers(host: {
       "publish",
       onPublish === undefined
         ? undefined
-        : storing(
-            "publish",
-            goingLive => stored(() => onPublish(goingLive)),
-            { defersGoingLive: host.publishDefersGoingLive }
-          ),
+        : storing("publish", goingLive => stored(() => onPublish(goingLive)), {
+            defersGoingLive: host.publishDefersGoingLive,
+          }),
     ],
     ["duplicate", doneAfter(host.onDuplicate)],
     ["copy-id", doneAfter(host.onCopyId)],

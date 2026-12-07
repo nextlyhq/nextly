@@ -140,11 +140,39 @@ languages reads English.
 The experimental `words` option gives your own, for any language code, word by word; yours
 come first, then the plugin's. The words are `submit`, `choose`, `required` (said to a
 screen reader after a required field's label), `requiredNote` (after the `*` above a form),
-`sent`, `invalid`, `closed`, `error`, `refused` (beside a refused field with no reason of
-its own), `other`, `otherPlaceholder`, `otherEmpty` and `atLeastOne`. A word the plugin has
+`sent`, `invalid` (also over the list of refused answers a page shows after a refused
+send), `closed`, `error`, `refused` (beside a refused field with no reason of its own), `other`, `otherPlaceholder`, `otherEmpty` and `atLeastOne`. A word the plugin has
 no place for, or one that isn't text, stops the app at start-up with the option named.
 Words a form's author wrote (a placeholder, an Other choice's words, the button, the
 confirmation message) always come first, in each language the form is written in.
+
+#### Changing the words in the admin
+
+Authors change the same words without code, in **Forms → Visitor words**. The screen lists
+every word under where visitors meet it, each box showing its default as its placeholder:
+the developer's word from the `words` option where there is one (marked "Set in code"),
+otherwise the plugin's. Type in a box to change the word, or leave it empty (**Use default**)
+to keep the default. Where the site has more than one language, the header's **Words in**
+select switches language; each language is saved on its own, and switching with unsaved
+changes asks first, as does leaving the screen. A save reaches every page that shows a form on its next view, with no
+redeploy.
+
+For each word, a visitor reads the first of: the word saved on the screen for the page's
+language, then the `words` option's, then the plugin's, then English, each looked up by the
+exact language code and then its base language. A word saved for one language is never shown
+in another.
+
+A word for a number of picks must keep its placeholders: "Choose `{min}` to `{max}`." can't
+be saved without `{max}`, and the screen says so beside the box. A placeholder the word has
+no number for, such as `{count}`, is refused too, and a word is at most 200 characters.
+
+The screen and its route need the **Change the words visitors see on forms** permission
+(`edit-form-words`), which the built-in Admin role holds; grant it to other roles on the Roles
+screen. The words are kept in the plugin's hidden `form-visitor-words` Single, which only the
+screen writes. Existing installations receive it through their migrations: run
+`nextly migrate:create` and then `nextly migrate` (or `nextly db:sync` in development). Until
+then, forms show the `words` option's and the plugin's words, and the server log says the
+migration is waiting.
 
 ### Collection Overrides
 
@@ -1005,8 +1033,10 @@ same validation, storage, emails, honeypot, rate limit, bot check and one-respon
   whose condition does not hold, as it does for every submission.
 - A form with a **bot check** loads one small script of this plugin's own on pages that
   draw it, which renders the Turnstile or reCAPTCHA widget, and holds a send until its
-  token is made. Without JavaScript no token is
-  sent, and the submission is kept as spam, as at the JSON address.
+  token is made. A token is used by one send: once a send goes, the script clears it and
+  asks for a new one, so a send refused and answered on the page goes again with a fresh
+  token. Without JavaScript no token is sent, and the submission is kept as spam, as at the
+  JSON address.
 - A form with a **file** field is sent with its files in one plain post, with or without
   JavaScript. Each file goes through the same checks as this plugin's upload route
   (`POST /api/forms/:slug/upload`): uploads switched on, the visitor's upload limit, the
@@ -1026,8 +1056,11 @@ same validation, storage, emails, honeypot, rate limit, bot check and one-respon
 - The words the form shows that its author didn't write follow the page's language (see
   [Words visitors see in their language](#words-visitors-see-in-their-language)).
 - A send refused for an answer the browser can't check itself (a required set of
-  checkboxes with none ticked, or Other picked and its box left empty) comes back with the
-  reason beside that field, with no JavaScript.
+  checkboxes with none ticked, or Other picked and its box left empty) comes back with every
+  refused field's reason beside it, a list of them above the form, and the visitor's
+  answers kept, with or without JavaScript (see [A refused send](/docs/page-builder/forms#a-refused-send)).
+  A form with a file field comes back to its first refused field alone, its answers not
+  kept.
 
 The JSON address, `POST /api/forms/:slug/submit`, is unchanged. The two plugins reach each
 other only through the page builder's `forms` service and the plugin SDK's form provider

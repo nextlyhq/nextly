@@ -60,7 +60,7 @@ export function HomepageSetting(): JSX.Element | null {
     return (
       <section
         aria-label={HOMEPAGE_SETTING_LABEL}
-        className="space-y-1 text-sm"
+        className="nx-pb-site-homepage__line"
       >
         <p>Couldn&rsquo;t load the homepage.</p>
         <Button type="button" size="sm" variant="outline" onClick={home.retry}>
@@ -77,12 +77,16 @@ export function HomepageSetting(): JSX.Element | null {
       ? choices
       : [{ id: current.id, title: current.title }, ...choices];
   return (
-    <section aria-labelledby={`${id}-label`} className="space-y-1.5">
-      <Label id={`${id}-label`} htmlFor={id} className="text-sm font-semibold">
+    <section aria-labelledby={`${id}-label`} className="nx-pb-site-homepage">
+      <Label
+        id={`${id}-label`}
+        htmlFor={id}
+        className="nx-pb-site-homepage__label"
+      >
         {HOMEPAGE_SETTING_LABEL}
       </Label>
       {home.mode === "code" ? (
-        <p id={id} className="text-sm text-muted-foreground">
+        <p id={id} className="nx-pb-setting__note">
           {HOME_IN_CODE_LABEL}
         </p>
       ) : (
@@ -101,7 +105,7 @@ export function HomepageSetting(): JSX.Element | null {
         >
           <SelectTrigger
             id={id}
-            className="h-9"
+            className="nx-pb-site-homepage__trigger"
             aria-describedby={`${id}-help`}
           >
             <SelectValue placeholder="Choose a page" />
@@ -115,7 +119,7 @@ export function HomepageSetting(): JSX.Element | null {
           </SelectContent>
         </Select>
       )}
-      <p id={`${id}-help`} className="text-sm text-muted-foreground">
+      <p id={`${id}-help`} className="nx-pb-setting__note">
         {HOMEPAGE_SETTING_HELP}
       </p>
     </section>
