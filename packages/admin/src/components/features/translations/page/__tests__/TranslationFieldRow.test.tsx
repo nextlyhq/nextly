@@ -348,6 +348,35 @@ describe("what is drawn under an out-of-date field", () => {
     expect(control()).toHaveFocus();
   });
 
+  it("takes the keyboard to a checkbox, not the input it keeps for its form", async () => {
+    const published: TranslationField = {
+      field: {
+        name: "published",
+        type: "checkbox",
+        label: "Published",
+      } as unknown as TranslationField["field"],
+      name: "published",
+      label: "Published",
+    };
+    // In a form, as on the page, where the checkbox keeps a hidden input.
+    renderWithProviders(
+      <form>
+        <Harness
+          row={{
+            ...ROW,
+            translated: published,
+            source: { language: ENGLISH, value: true, eligible: ["en"] },
+            outOfDate: true,
+            review,
+          }}
+          values={{ published: false }}
+        />
+      </form>
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Review" }));
+    expect(screen.getByRole("checkbox", { name: "Published" })).toHaveFocus();
+  });
+
   it("is told of a field that may only be looked at", () => {
     renderRow({ outOfDate: true, readOnly: true, review });
     expect(screen.getByRole("button", { name: "Look" })).toBeInTheDocument();

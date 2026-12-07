@@ -106,8 +106,26 @@ export interface FieldRowState {
 }
 
 /** What a person can write in, of the controls a field draws. */
-const CONTROL =
-  'input:not([type="hidden"]), textarea, select, [contenteditable="true"], [role="combobox"]';
+const CONTROL = [
+  'input:not([type="hidden"])',
+  "textarea",
+  "select",
+  '[contenteditable="true"]',
+  '[role="combobox"]',
+  '[role="checkbox"]',
+  '[role="radio"]',
+  '[role="switch"]',
+].join(", ");
+
+/**
+ * The first of a field's controls a person can see: not one hidden from them,
+ * as the input a checkbox or radio keeps for its form is.
+ */
+function firstControl(root: HTMLElement | null): HTMLElement | undefined {
+  return Array.from(root?.querySelectorAll<HTMLElement>(CONTROL) ?? []).find(
+    control => control.closest('[aria-hidden="true"]') === null
+  );
+}
 
 /** What the form's own label of the field says. */
 function formLabel({ field }: TranslationField): string {
@@ -270,8 +288,7 @@ function TargetHalf({
       {outOfDate
         ? review?.({
             readOnly: locked,
-            focusField: () =>
-              controls.current?.querySelector<HTMLElement>(CONTROL)?.focus(),
+            focusField: () => firstControl(controls.current)?.focus(),
           })
         : null}
       {source === undefined ? (
