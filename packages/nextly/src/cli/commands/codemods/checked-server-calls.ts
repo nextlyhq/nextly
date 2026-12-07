@@ -667,21 +667,18 @@ function optionValues(object: SyntaxNode): Map<string, unknown> {
 }
 
 /**
- * Whether a value cannot be undefined when the call runs: anything but a
- * name, a member read, or a choice between values, any of which may be
- * undefined, and so may have followed the old default.
+ * Whether a value cannot be undefined when the call runs: only an object
+ * written in place or one built with `new`. Anything else (a name, a member
+ * read, a call, an `await`, `void`, `null`, a choice or a sequence) may be
+ * undefined or empty, and then the call follows the default, so it is
+ * reported.
  */
 function surelyDefined(value: unknown): boolean {
   const plain = unwrapped(value);
-  if (!isNode(plain)) return false;
-  return ![
-    "Identifier",
-    "MemberExpression",
-    "OptionalMemberExpression",
-    "OptionalCallExpression",
-    "ConditionalExpression",
-    "LogicalExpression",
-  ].includes(plain.type);
+  return (
+    isNode(plain) &&
+    (plain.type === "ObjectExpression" || plain.type === "NewExpression")
+  );
 }
 
 /** Whether a value is the literal `kind` (`BooleanLiteral`, `StringLiteral`). */

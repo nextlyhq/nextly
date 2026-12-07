@@ -94,6 +94,7 @@ describe("a Direct API call that may rely on the trusted default", () => {
       `nextly.find({ collection: "posts", overrideAccess: false, user });`,
       `nextly.find({ collection: "posts", overrideAccess: true });`,
       `nextly.find({ collection: "posts", principal: { kind: "person", id } });`,
+      `nextly.find({ collection: "posts", principal: new Worker(id) });`,
     ]) {
       expect(found(NEXTLY + source), source).toEqual([]);
     }
@@ -104,6 +105,15 @@ describe("a Direct API call that may rely on the trusted default", () => {
       `nextly.find({ collection: "posts", overrideAccess: maybe });`,
       `nextly.find({ collection: "posts", overrideAccess: undefined });`,
       `nextly.find({ collection: "posts", principal: maybe });`,
+      // A call, an await, `void`, `null` or a sequence may each be undefined
+      // (or empty) when the call runs, so only an object written in place, or
+      // one built with `new`, counts as stated.
+      `nextly.find({ collection: "posts", principal: optionalPrincipal() });`,
+      `nextly.find({ collection: "posts", principal: await loadPrincipal() });`,
+      `nextly.find({ collection: "posts", principal: void 0 });`,
+      `nextly.find({ collection: "posts", principal: null });`,
+      `nextly.find({ collection: "posts", principal: (log(), maybe) });`,
+      `nextly.find({ collection: "posts", principal: (maybe = next()) });`,
       `nextly.find({ collection: "posts", ["overrideAccess"]: true });`,
       `nextly.find({ collection: "posts", [key]: value });`,
       `nextly.find({ ...base, collection: "posts" });`,
