@@ -252,7 +252,7 @@ async function storeOneLate(t: TestNextly): Promise<string> {
       now: at,
     })
   );
-  if (stored.jobId === undefined) throw new Error("no job was queued");
+  if (stored.state !== "waiting") throw new Error("no job was queued");
   await t.adapter.updateCount(
     "nextly_jobs",
     { createdAt: at },

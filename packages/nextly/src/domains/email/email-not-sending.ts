@@ -404,7 +404,10 @@ async function providerFailuresSince(
     inArray(queue.state, ["waiting", "failed"]),
     newestSent === null ? undefined : gt(queue.updatedAt, newestSent)
   );
-  let cursor: { updatedAt: unknown; id: unknown } | undefined;
+  // Where the last page ended: its last row's write time (ms, as the queue
+  // keeps it on every dialect) and id, which breaks ties between rows
+  // written in the same ms.
+  let cursor: { updatedAt: number; id: string } | undefined;
   for (;;) {
     const rows = await db
       .select({
@@ -461,7 +464,10 @@ async function providerFailuresSince(
     if (failedAt.length > 0) return failedAt;
     const last = rows.at(-1);
     if (rows.length < FAILURES_JUDGED || last === undefined) return [];
-    cursor = { updatedAt: last.updatedAt, id: last.id };
+    const lastAt = instant(last.updatedAt);
+    // A row whose write time cannot be read gives no place to go on from.
+    if (lastAt === null || typeof last.id !== "string") return [];
+    cursor = { updatedAt: lastAt, id: last.id };
   }
 }
 
