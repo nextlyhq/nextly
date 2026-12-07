@@ -25,10 +25,8 @@ const reader = vi.hoisted(() => ({
   held: [] as string[],
   aiReason: undefined as string | undefined,
 }));
-vi.mock("@admin/hooks/useCurrentUserPermissions", () => ({
-  useCurrentUserPermissions: () => ({
-    hasPermission: (slug: string) => reader.held.includes(slug),
-  }),
+vi.mock("@admin/hooks/useHasPermission", () => ({
+  useHasPermission: () => (slug: string) => reader.held.includes(slug),
 }));
 vi.mock("@admin/hooks/queries/useAIStatus", () => ({
   useAIStatus: () => ({

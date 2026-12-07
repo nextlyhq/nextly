@@ -46,10 +46,8 @@ const { state, roles, fields, logout, navigateTo, mutate, meta } = vi.hoisted(
 
 // The grants the signed-in reader holds, set per case: none by default.
 const access = vi.hoisted(() => ({ held: [] as string[] }));
-vi.mock("@admin/hooks/useCurrentUserPermissions", () => ({
-  useCurrentUserPermissions: () => ({
-    hasPermission: (slug: string) => access.held.includes(slug),
-  }),
+vi.mock("@admin/hooks/useHasPermission", () => ({
+  useHasPermission: () => (slug: string) => access.held.includes(slug),
 }));
 
 vi.mock("@admin/context/providers/BrandingProvider", async importOriginal => ({

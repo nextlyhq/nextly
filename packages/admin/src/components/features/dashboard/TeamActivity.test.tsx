@@ -23,20 +23,9 @@ const reader = vi.hoisted(() => ({
   held: [] as string[],
   aiReason: undefined as string | undefined,
 }));
-// Only the grant check is the case's; the rest of the reader's access is the real hook's.
-vi.mock("@admin/hooks/useCurrentUserPermissions", async importOriginal => {
-  const actual =
-    await importOriginal<
-      typeof import("@admin/hooks/useCurrentUserPermissions")
-    >();
-  return {
-    ...actual,
-    useCurrentUserPermissions: () => ({
-      ...actual.useCurrentUserPermissions(),
-      hasPermission: (slug: string) => reader.held.includes(slug),
-    }),
-  };
-});
+vi.mock("@admin/hooks/useHasPermission", () => ({
+  useHasPermission: () => (slug: string) => reader.held.includes(slug),
+}));
 vi.mock("@admin/hooks/queries/useAIStatus", () => ({
   useAIStatus: () => ({
     data:

@@ -5,14 +5,13 @@
  *
  * What each one filters is worked out here, and its address is made by the
  * page's own `activityLogHref`, so a shortcut and the page never read one
- * address two ways. Each is offered only to a reader who may open the page,
- * asked the way the page's own route asks.
+ * address two ways. Each is offered only to a reader who may open the page.
  *
  * @module components/features/activity-log/activity-log-shortcuts
  */
 
 import { useAIStatus } from "@admin/hooks/queries/useAIStatus";
-import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
+import { useHasPermission } from "@admin/hooks/useHasPermission";
 
 import {
   activityLogHref,
@@ -66,11 +65,16 @@ export function documentFilters(document: HistoryDocument): ShortcutFilters {
  * How to address the page with filters chosen, for a reader who may open it,
  * and undefined for anyone else, so no shortcut is drawn. A list with a
  * shortcut on every row asks once and builds each row's address from it.
+ *
+ * Asked of the signed-in reader's permissions answer, the one the page's own
+ * route reads, through the light hook rather than the router-bound one: a
+ * shortcut sits inside other screens, the History panel among them, and needs
+ * the grant alone. Super admins hold it, as they hold every grant.
  */
 export function useActivityLogHrefs():
   | ((filters: ShortcutFilters) => string)
   | undefined {
-  const { hasPermission } = useCurrentUserPermissions();
+  const hasPermission = useHasPermission();
   return hasPermission(ACTIVITY_LOG_PERMISSION) ? activityLogHref : undefined;
 }
 
