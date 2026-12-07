@@ -51,6 +51,11 @@ interface ComponentTexts {
 /** What a reader of a document's top-level component text is given. */
 interface ComponentReaderArgs {
   adapter: DrizzleAdapter;
+  /**
+   * The write's transaction, which a read inside it reads through, so it sees the rows the write
+   * put down before it commits; the pool where none is given.
+   */
+  executor?: Parameters<DrizzleAdapter["select"]>[2];
   /** The document's row id, whose instances are read. */
   entryId: string;
   /** The document's own table, which each instance names. */
@@ -70,7 +75,7 @@ interface ComponentReaderArgs {
 
 /**
  * Reads a language's own text of the document's top-level components, by the path each record
- * keeps, through `db` the way the write sees it. One read per language, asked once. Each
+ * keeps, through `executor` the way the write sees it. One read per language, asked once. Each
  * component's companion is taken only where `readiness` says it is there, as a write asks the
  * readiness it resolved before its transaction opened.
  */
@@ -162,7 +167,10 @@ async function componentTextsOf(
  * language's text of one is filed by, so a reorder never moves a text.
  */
 async function instanceIdsOf(
-  args: Pick<ComponentReaderArgs, "adapter" | "entryId" | "parentTable">,
+  args: Pick<
+    ComponentReaderArgs,
+    "adapter" | "executor" | "entryId" | "parentTable"
+  >,
   table: ComponentTable,
   field: string
 ): Promise<(string | number)[]> {
@@ -189,7 +197,8 @@ async function instanceIdsOf(
           },
         ],
       },
-    }
+    },
+    args.executor
   );
   return instances
     .map(row => row.id)
@@ -260,7 +269,8 @@ async function readComponentTexts(
               { column: "_locale", op: "=", value: locale },
             ],
           },
-        }
+        },
+        args.executor
       );
       for (const row of rows) {
         const id = row._parent;

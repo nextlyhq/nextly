@@ -17577,6 +17577,8 @@ export class CollectionMutationService extends BaseService {
       Object.keys(componentFields.values).length > 0
         ? componentSourceReaderOf({
             adapter: this.adapter,
+            // Read on the write's transaction, which holds the rows it wrote.
+            executor: db,
             entryId,
             parentTable,
             fields: componentFields.fields,

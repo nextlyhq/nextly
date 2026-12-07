@@ -246,6 +246,7 @@ async function singleWriteSources(
     componentFields.shapes.size > 0
       ? componentSourceReaderOf({
           adapter: deps.adapter,
+          executor: tx.getDrizzle(),
           entryId: write.entryId,
           parentTable: write.parentTable,
           fields: componentFields.fields,
