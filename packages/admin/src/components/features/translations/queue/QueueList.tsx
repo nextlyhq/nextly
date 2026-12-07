@@ -261,7 +261,10 @@ export function QueueList({
                           reached by keyboard, this button is read without its
                           group, and titles are not unique across collections.
                           The name starts with the words the button shows, so
-                          a person who says what they see reaches it. */}
+                          a person who says what they see reaches it. The two
+                          words are separated by a space of their own: set
+                          apart by layout alone, they read as one word that is
+                          in no name. */}
                       <button
                         type="button"
                         aria-pressed={active}
@@ -273,7 +276,7 @@ export function QueueList({
                           active && "bg-muted"
                         )}
                       >
-                        <span className="truncate">{item.fieldLabel}</span>
+                        <span className="truncate">{item.fieldLabel}</span>{" "}
                         <Badge
                           variant={
                             item.state === "missing" ? "secondary" : "outline"

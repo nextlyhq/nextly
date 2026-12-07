@@ -334,16 +334,15 @@ describe("the queue's list", () => {
     const button = screen.getByRole("button", {
       name: "Title, Missing, About, in Pages",
     });
-    // The name starts with the words the button shows, read as a person reads
-    // them: punctuation and spacing aside.
+    // The name starts with the words the button shows, read as a reader meets
+    // them in the markup: nothing put between them that the page does not
+    // hold, and punctuation aside.
     const words = (text: string | null) =>
       (text ?? "")
         .replace(/[^\p{L}\p{N}]+/gu, " ")
         .trim()
         .toLowerCase();
-    const shown = words(
-      Array.from(button.children, child => child.textContent).join(" ")
-    );
+    const shown = words(button.textContent);
     expect(shown).toBe("title missing");
     expect(words(button.getAttribute("aria-label")).startsWith(shown)).toBe(
       true
