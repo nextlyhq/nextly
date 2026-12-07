@@ -64,9 +64,70 @@ let server: ChildProcess | undefined;
 let serverLog = "";
 
 afterAll(async () => {
-  server?.kill("SIGTERM");
+  await stopServer();
   if (work) await rm(work, { recursive: true, force: true, maxRetries: 5 });
 });
+
+/**
+ * Stops the server and every process it started, then waits for it to exit.
+ * `npm start` runs Next.js as a child, which outlives a signal sent to npm
+ * alone, so the server runs in a process group of its own and the whole
+ * group is signalled, before the project it serves is removed.
+ */
+async function stopServer(): Promise<void> {
+  const running = server;
+  if (!running?.pid || running.exitCode !== null) return;
+  const exited = new Promise(resolve => running.once("exit", resolve));
+  try {
+    process.kill(-running.pid, "SIGTERM");
+  } catch {
+    // The group is already gone.
+  }
+  const stopped = await Promise.race([
+    exited.then(() => true),
+    new Promise(resolve => setTimeout(() => resolve(false), 10_000)),
+  ]);
+  if (!stopped) {
+    try {
+      process.kill(-running.pid, "SIGKILL");
+    } catch {
+      // The group is already gone.
+    }
+    await exited;
+  }
+  server = undefined;
+}
+
+/** Whether anything answers on the test's port. */
+async function portAnswers(): Promise<boolean> {
+  try {
+    await fetch(`${BASE}/api/health`);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether the project's installed `nextly` is the packed one, byte for byte
+ * in its main entry: a published copy carries the same name and version, so
+ * nothing in its manifest tells the two apart.
+ */
+async function installedIsPacked(
+  project: string,
+  tarball: string
+): Promise<boolean> {
+  const { stdout: packed } = await execa(
+    "tar",
+    ["-xzOf", tarball, "package/dist/index.mjs"],
+    // Byte for byte: execa would otherwise drop the file's last newline.
+    { encoding: "buffer", stripFinalNewline: false }
+  );
+  const installed = readFileSync(
+    path.join(project, "node_modules/nextly/dist/index.mjs")
+  );
+  return Buffer.compare(Buffer.from(packed), installed) === 0;
+}
 
 /**
  * The repository's `templates/` folder at the release's tag, into `into`, as
@@ -74,13 +135,21 @@ afterAll(async () => {
  */
 async function releaseTemplates(into: string): Promise<string> {
   const archive = path.join(into, "release.tar.gz");
-  const response = await fetch(
-    `https://codeload.github.com/nextlyhq/nextly/tar.gz/v${LAST_RELEASE_WITH_THE_BLOG}`
-  );
-  if (!response.ok) {
-    throw new Error(`the release archive answered ${response.status}`);
+  const url = `https://codeload.github.com/nextlyhq/nextly/tar.gz/v${LAST_RELEASE_WITH_THE_BLOG}`;
+  // The archive is large, and GitHub sometimes closes the connection part
+  // way through: a few tries, each from the start.
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      const response = await fetch(url);
+      if (!response.ok) {
+        throw new Error(`the release archive answered ${response.status}`);
+      }
+      writeFileSync(archive, Buffer.from(await response.arrayBuffer()));
+      break;
+    } catch (error) {
+      if (attempt === 3) throw error;
+    }
   }
-  writeFileSync(archive, Buffer.from(await response.arrayBuffer()));
   // The archive's one top folder is named for the tag without its `v`.
   const top = `nextly-${LAST_RELEASE_WITH_THE_BLOG}`;
   await execa("tar", ["-xzf", archive, "-C", into, `${top}/templates`]);
@@ -297,23 +366,28 @@ describe.skipIf(!asked)(
         // Upgraded to this checkout's packages.
         const packs = path.join(work, "packs");
         await execa("mkdir", ["-p", packs]);
-        const moved = upgradeManifest(project, await packWorkspace(packs));
+        const packed = await packWorkspace(packs);
+        const nextlyTarball = packed.get("nextly");
+        if (nextlyTarball === undefined)
+          throw new Error("nextly was not packed");
+        // The control for the check below: the release's own copy is not
+        // the packed one, so the check can tell them apart.
+        expect(await installedIsPacked(project, nextlyTarball)).toBe(false);
+        const moved = upgradeManifest(project, packed);
         expect(moved).toContain("nextly");
+        // A fresh install: the packed packages carry the release's version
+        // numbers, so npm would keep the copies the lockfile already holds.
+        await rm(path.join(project, "node_modules"), {
+          recursive: true,
+          force: true,
+        });
+        await rm(path.join(project, "package-lock.json"), { force: true });
         await execa("npm", ["install", "--no-audit", "--no-fund"], {
           cwd: project,
           env: QUIET,
         });
         // The install took the packed copy, not the release's.
-        const installed = JSON.parse(
-          readFileSync(
-            path.join(project, "node_modules/nextly/package.json"),
-            "utf8"
-          )
-        ) as { version: string };
-        const ours = JSON.parse(
-          readFileSync(path.join(ROOT, "packages/nextly/package.json"), "utf8")
-        ) as { version: string };
-        expect(installed.version).toBe(ours.version);
+        expect(await installedIsPacked(project, nextlyTarball)).toBe(true);
 
         // The upgrade's migration, as the upgrade guide has a site write it:
         // the plugins the Blog registers can bring tables of their own.
@@ -344,6 +418,11 @@ describe.skipIf(!asked)(
         // Its own build script: migrations, the plugin installs, next build.
         await execa("npm", ["run", "build"], { cwd: project, env: QUIET });
 
+        // A server left on the port would answer in this one's place.
+        expect(
+          await portAnswers(),
+          `something already answers on ${PORT}`
+        ).toBe(false);
         server = spawn("npm", ["start"], {
           cwd: project,
           env: {
@@ -353,6 +432,8 @@ describe.skipIf(!asked)(
             NEXTLY_SETUP_TOKEN: SETUP_TOKEN,
           },
           stdio: ["ignore", "pipe", "pipe"],
+          // A process group of its own, so stopServer reaches Next.js too.
+          detached: true,
         });
         server.stdout?.on("data", chunk => (serverLog += String(chunk)));
         server.stderr?.on("data", chunk => (serverLog += String(chunk)));
