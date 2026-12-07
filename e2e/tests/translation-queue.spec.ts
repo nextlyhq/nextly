@@ -187,33 +187,42 @@ test.describe("the translation queue", () => {
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
-    const authors = [];
-    for (const [index, bio] of [
+    const authors: { id: string; title: string }[] = [];
+    for (const bio of [
       "First author of the run.",
       "Second author of the run.",
       "Third author of the run.",
-    ].entries()) {
-      const author = await createAuthor(page, { bio });
-      authors.push({ ...author, bio });
+    ]) {
+      // A second apart: the queue lists the most recently updated first, and
+      // an update time kept to the second cannot order two made within one.
+      if (authors.length > 0) await page.waitForTimeout(1100);
+      authors.push(await createAuthor(page, { bio }));
     }
+    // The run in the queue's order: the newest author first.
+    const run = [...authors].reverse();
 
     await openQueue(page);
-    // The three fresh biographies are the run; select the first by hand.
-    await selectField(page, authors[0].title, "Biography");
-    await expect(targetBox(page, "Biography")).toBeVisible();
+    // The three fresh biographies are the run; select its first by hand.
+    await selectField(page, run[0].title, "Biography");
 
     const words = ["Primera", "Segunda", "Tercera"];
-    for (const [index, author] of authors.entries()) {
-      if (index > 0) {
-        // The save moved the run here by itself; the field on screen is this
-        // author's, announced.
-        await expect(
-          targetBox(page, "Biography"),
-          `the run moved to ${author.title}`
-        ).toBeFocused();
-      }
-      await targetBox(page, "Biography").fill(`${words[index]} biografía`);
+    for (const [index, author] of run.entries()) {
+      // The item on screen is this author's Biography in Spanish, and the
+      // list marks it as the selected one: by hand at the first step, and
+      // after that because the save before moved the run here by itself.
+      const item = page.getByRole("form", {
+        name: `${author.title}, Spanish translation`,
+      });
+      await expect(item, `the run is at ${author.title}`).toBeVisible();
+      await expect(
+        fieldButton(page, author.title, "Biography")
+      ).toHaveAttribute("aria-pressed", "true");
+      const box = item.getByRole("textbox", { name: "Biography" });
+      if (index > 0) await expect(box).toBeFocused();
+      await box.fill(`${words[index]} biografía`);
       await page.getByRole("button", { name: "Save and next" }).click();
+      // The save took once its field has left the list.
+      await expect(fieldButton(page, author.title, "Biography")).toHaveCount(0);
       // The save lands in the language alone, live at once (no drafts here).
       const stored = await storedIn(page, author.id, "es");
       expect(stored.bio).toBe(`${words[index]} biografía`);
