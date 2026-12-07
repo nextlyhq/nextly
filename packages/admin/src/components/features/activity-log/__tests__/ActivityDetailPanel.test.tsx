@@ -340,6 +340,35 @@ describe("what happened", () => {
     }
   });
 
+  it("opens a Single's History where its rule offers it, and else the Single", () => {
+    const single = () =>
+      personSave({
+        kind: { id: "single", label: "Singles" },
+        target: {
+          kind: "single",
+          slug: "opening-hours",
+          label: "Opening hours",
+        },
+      });
+    let { dialog } = open(single());
+    expect(
+      within(dialog)
+        .getByRole("link", { name: "Open its History" })
+        .getAttribute("href")
+    ).toBe("/admin/singles/opening-hours?history=1");
+    cleanup();
+    history.schema = { ...VERSIONED, versions: null };
+    ({ dialog } = open(single()));
+    expect(
+      within(dialog).queryByRole("link", { name: "Open its History" })
+    ).toBeNull();
+    expect(
+      within(dialog)
+        .getByRole("link", { name: "Open the Single" })
+        .getAttribute("href")
+    ).toBe("/admin/singles/opening-hours");
+  });
+
   it("opens a translated change in its own language", () => {
     const { dialog } = open(personSave({ locale: "fr" }));
     expect(
