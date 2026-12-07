@@ -103,9 +103,9 @@ It errs toward listing: a call is listed wherever it may be such a call, by its 
 method, including calls through a name your code gives the instance or a service, a hook's
 `req.nextly`, `deps.nextly`, a method chosen at run time, options it cannot read, and a `.services`
 call on any object. A listed call that is not Nextly's costs a look. It does not list a call whose
-options already say who it is made as (a literal `overrideAccess`, `as` or `principal`), nor one
-on a namespace the default does not judge (`access`, `jobs`, `notices`, `files`, `principals`,
-`forms`). It also lists `new Nextly(...)` whose options don't say `overrideAccess`, and
+options already say who it is made as (a literal `overrideAccess` or `as`, or a `principal` written
+as an object or built with `new`), nor one on a namespace the default does not judge (`access`,
+`jobs`, `notices`, `files`, `principals`, `forms`). It also lists `new Nextly(...)` whose options don't say `overrideAccess`, and
 `requireNextly(...)` defaults that now throw.
 
 It can miss a call through a method taken off the instance (`const { find } = nextly`) or a
