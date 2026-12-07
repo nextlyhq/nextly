@@ -281,7 +281,10 @@ export async function dispatchDurableEvents(
   // it: told once per plugin when the pass ends, not once per delivery.
   const latestSuccess = new Map<string, Date>();
   const closeFixedAlerts = () =>
-    abandonedDeliveryAlerts().delivered(latestSuccess);
+    // Bounded by the pass's own time: past it, the rest closes later.
+    abandonedDeliveryAlerts().delivered(latestSuccess, {
+      deadline: options.deadline,
+    });
   for (const delivery of due) {
     if (spent()) {
       await closeFixedAlerts();
@@ -300,6 +303,7 @@ export async function dispatchDurableEvents(
       random: options.random,
       dueWhere,
       // Read after its write landed, so a give-up recorded meanwhile sees it.
+      deadline: options.deadline,
       settled: (subscriber, settledAt) =>
         latestSuccess.set(pluginOfSubscriber(subscriber), settledAt),
     });
@@ -340,6 +344,8 @@ interface RunDelivery {
    * that dispatcher records the outcome.
    */
   settled?: (subscriber: string, at: Date) => void;
+  /** The pass's deadline, epoch milliseconds: what the alert may spend. */
+  deadline?: number;
 }
 
 /** Claim one delivery, run it, and record what happened. */
@@ -448,11 +454,15 @@ async function runDelivery(
     // the one that landed (a lease run out leaves the outcome to another).
     // The alert never throws, so the pass goes on whatever it meets.
     if (written > 0) {
-      await abandonedDeliveryAlerts().failed({
-        id: delivery.id,
-        subscriber: delivery.subscriber,
-        failedAt: run.now(),
-      });
+      await abandonedDeliveryAlerts().failed(
+        {
+          id: delivery.id,
+          subscriber: delivery.subscriber,
+          failedAt: run.now(),
+        },
+        // A passing failure is not tried again past the pass's own time.
+        { deadline: run.deadline }
+      );
     }
     return "failed";
   }

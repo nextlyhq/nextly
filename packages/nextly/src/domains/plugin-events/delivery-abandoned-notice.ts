@@ -182,6 +182,13 @@ export function pluginsRemoved(subjects: readonly string[]): Set<string> {
 /** Ids per statement: SQLite's lowest per-statement parameter limit is 999. */
 const ID_CHUNK = 500;
 
+/**
+ * Open rows the read-time reconciliation looks at per run of subjects at
+ * most: every super admin holds a row of each item, and an Inbox read is no
+ * place for a plugin's whole backlog.
+ */
+const RECONCILE_ROWS_MAX = 1000;
+
 /** These values a statement's worth at a time. */
 function chunks<T>(values: readonly T[]): T[][] {
   const runs: T[][] = [];
@@ -211,11 +218,15 @@ async function pluginsNoLongerFailing(
   // Each open item's delivery, by subject. Every super admin holds a row of
   // one item, so a delivery is counted once.
   const deliveriesOf = new Map<string, Set<string>>();
+  // Subjects whose open rows run past the bound: not known to be settled,
+  // so left open, the safe side.
+  const undetermined = new Set<string>();
   for (const run of chunks(subjects)) {
     const rows = await db.select<{ subjectId: unknown; occurrence: unknown }>(
       NOTICES_TABLE,
       {
         columns: ["subjectId", "occurrence"],
+        limit: RECONCILE_ROWS_MAX + 1,
         where: {
           and: [
             { column: "subjectType", op: "=", value: "plugin" },
@@ -230,6 +241,10 @@ async function pluginsNoLongerFailing(
         },
       }
     );
+    if (rows.length > RECONCILE_ROWS_MAX) {
+      for (const subject of run) undetermined.add(subject);
+      continue;
+    }
     for (const row of rows) {
       const subject = String(row.subjectId);
       const ids = deliveriesOf.get(subject) ?? new Set<string>();
@@ -258,6 +273,7 @@ async function pluginsNoLongerFailing(
   }
   return new Set(
     subjects.filter(subject => {
+      if (undetermined.has(subject)) return false;
       const ids = deliveriesOf.get(subject);
       // A subject with no open item has nothing left to close.
       return ids !== undefined && ![...ids].some(id => stillFailed.has(id));
@@ -365,6 +381,11 @@ function logger(): Pick<Logger, "warn"> {
     : consoleLogger;
 }
 
+/** Whether `deadline` (epoch milliseconds), when there is one, has passed. */
+function deadlineSpent(deadline: number | undefined): () => boolean {
+  return () => deadline !== undefined && Date.now() >= deadline;
+}
+
 /** Tries at recording one give-up's alert, and the waits between them. */
 const RECORD_WAITS_MS = [100, 400];
 
@@ -373,16 +394,21 @@ const RECORD_WAITS_MS = [100, 400];
  * {@link RECORD_WAITS_MS} when it throws: a give-up is never selected again
  * once committed, so a passing failure would otherwise leave it with no
  * alert. Recording is idempotent, so a try that landed before it threw adds
- * nothing the next time. Throws the last failure.
+ * nothing the next time. Not tried again once `spent` says the caller's time
+ * is up. Throws the last failure.
  */
-async function withRetries(record: () => Promise<void>): Promise<void> {
+async function withRetries(
+  record: () => Promise<void>,
+  spent: () => boolean
+): Promise<void> {
   for (let attempt = 0; ; attempt += 1) {
     try {
       await record();
       return;
     } catch (error) {
       const wait = RECORD_WAITS_MS[attempt];
-      if (wait === undefined) throw error;
+      // Not tried again once the caller's time is spent.
+      if (wait === undefined || spent()) throw error;
       await new Promise(done => setTimeout(done, wait));
     }
   }
@@ -489,10 +515,14 @@ async function closePage(
 async function closeItems(
   found: { service: NoticesService; db: Pick<VersionsDbApi, "select"> },
   plugin: string,
-  keep: (occurrence: string) => boolean
+  keep: (occurrence: string) => boolean,
+  spent: () => boolean = () => false
 ): Promise<void> {
   let after: string | undefined;
   for (let page = 0; page < PAGES_PER_CALL; page += 1) {
+    // Between pages, never before the first: the caller's time is spent, so
+    // the rest waits for the plugin's next success or abandon.
+    if (page > 0 && spent()) return;
     after = await closePage(found, plugin, keep, after);
     if (after === undefined) return;
   }
@@ -504,16 +534,28 @@ async function closeItems(
  * logged and the work goes on.
  */
 export interface AbandonedDeliveryAlerts {
-  /** The dispatcher gave up on a delivery: its alert is recorded. */
-  failed(delivery: AbandonedDelivery): Promise<void>;
+  /**
+   * The dispatcher gave up on a delivery: its alert is recorded, tried
+   * again on a passing failure only while `deadline` (epoch milliseconds)
+   * has not passed.
+   */
+  failed(
+    delivery: AbandonedDelivery,
+    options?: { deadline?: number }
+  ): Promise<void>;
   /**
    * Deliveries to these plugins succeeded, each by the time given: each
    * plugin's items given up on by then are fixed. Told once per plugin at
    * the end of a dispatch pass, with its latest success, so a success later
    * in the same pass than a give-up fixes it, and each plugin's open items
-   * are read once rather than once per delivery.
+   * are read once rather than once per delivery. Once `deadline` (epoch
+   * milliseconds) has passed, it stops after the page under way: the rest
+   * closes at the plugin's next success or abandon, or on a read.
    */
-  delivered(latestSuccess: ReadonlyMap<string, Date>): Promise<void>;
+  delivered(
+    latestSuccess: ReadonlyMap<string, Date>,
+    options?: { deadline?: number }
+  ): Promise<void>;
   /**
    * An operator abandoned these deliveries: their items are dealt with. Told
    * once per page of the command, so each plugin's open items are read once.
@@ -531,7 +573,9 @@ export interface AbandonedDeliveryAlerts {
  * events abandon` opens the database alone): the alerts are then read and
  * closed there, so an operator's abandon closes its alert wherever it runs.
  *
- * Two dispatchers at once can leave an alert open after a later success: one
+ * Two dispatchers at once, with clocks in sync, can leave an alert open after
+ * a later success (and clock skew between instances can close a newer
+ * give-up): one
  * gives up while the other's success is told at the end of its own pass,
  * having read the open items before the give-up recorded its alert. The alert
  * then closes at the plugin's next success, an abandon, once none of its
@@ -555,7 +599,8 @@ export function abandonedDeliveryAlerts(
     return (await service.ready()) ? { service, db } : undefined;
   };
   return {
-    async failed(delivery) {
+    async failed(delivery, options = {}) {
+      const spent = deadlineSpent(options.deadline);
       const plugin = pluginOfSubscriber(delivery.subscriber);
       try {
         // Inside the guard: a container that cannot build the service is a
@@ -575,7 +620,7 @@ export function abandonedDeliveryAlerts(
               actor: null,
             });
           }
-        });
+        }, spent);
       } catch (error) {
         logger().warn(
           "An abandoned plugin event's alert could not be recorded",
@@ -583,8 +628,11 @@ export function abandonedDeliveryAlerts(
         );
       }
     },
-    async delivered(latestSuccess) {
+    async delivered(latestSuccess, options = {}) {
       if (latestSuccess.size === 0) return;
+      const spent = deadlineSpent(options.deadline);
+      // One page at least, then only while time is left, across plugins.
+      let started = false;
       let found: Awaited<ReturnType<typeof ready>>;
       try {
         found = await ready();
@@ -596,6 +644,8 @@ export function abandonedDeliveryAlerts(
       }
       if (found === undefined) return;
       for (const [plugin, deliveredAt] of latestSuccess) {
+        if (started && spent()) return;
+        started = true;
         try {
           // Only the items given up on by this success: another delivery can
           // be given up on, and record its alert, after this one landed.
@@ -605,7 +655,8 @@ export function abandonedDeliveryAlerts(
             plugin,
             // A give-up in the very millisecond of the success is not counted
             // fixed: which came first cannot be told, so it stays open.
-            occurrence => failedAtOf(occurrence) < until
+            occurrence => failedAtOf(occurrence) < until,
+            spent
           );
         } catch (error) {
           logger().warn(

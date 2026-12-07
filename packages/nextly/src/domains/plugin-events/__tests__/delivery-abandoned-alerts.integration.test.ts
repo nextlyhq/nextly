@@ -393,6 +393,33 @@ describe.each(getConfiguredTestDialects())(
       expect(await openFor(t, SEO)).toEqual([admin]);
     });
 
+    it("closes every give-up a success fixed, past one page of open rows", async () => {
+      const { t, events, dispatch } = await boot(dialect);
+      const { admin } = await people(t);
+      const { person: other } = await secondSuperAdmin(t);
+      const failing = createDurableSubscribers();
+      failing.register(SEO, PAID, "sitemap", () => {
+        throw new Error("the sitemap is unreachable");
+      });
+      // 101 give-ups for two super admins: 202 open rows, past one page.
+      for (let n = 0; n < 101; n += 1) {
+        await events.record(PAID, { order: `o-${n}` });
+      }
+      await dispatch(failing);
+      await dispatch(failing);
+      const open = (await stored(t)).filter(row => row.open);
+      expect(open).toHaveLength(202);
+      expect(await openFor(t, SEO)).toEqual([admin, other].sort());
+
+      clock = new Date(T0.getTime() + 60_000);
+      const later = createDurableSubscribers();
+      later.register(SEO, PAID, "indexer", () => undefined);
+      await events.record(PAID, { order: "o-later" });
+      expect(await dispatch(later)).toMatchObject({ delivered: 1 });
+
+      expect((await stored(t)).filter(row => row.open)).toEqual([]);
+    }, 120_000);
+
     it("closes the alert of a delivery an operator abandons", async () => {
       const { t, adapter, events, dispatch } = await boot(dialect);
       const { admin } = await people(t);
@@ -464,6 +491,11 @@ describe.each(getConfiguredTestDialects())(
       await events.record(PAID, { order: "o-1" });
       await dispatch(subscribers);
       expect(await openFor(t, SEO)).toEqual([admin, other].sort());
+      // The control: shown to them while they are a super admin.
+      const shown = await noticesOf().find({ userId: other });
+      expect(shown.rows.map(row => row.title)).toEqual([
+        "An event to the SEO plugin was abandoned",
+      ]);
 
       await new ServiceContainer(t.adapter).userRoles.unassignRoleFromUser(
         other,
@@ -471,8 +503,13 @@ describe.each(getConfiguredTestDialects())(
       );
       expect(await isSuperAdmin(other)).toBe(false);
 
-      const page = await noticesOf().find({ userId: other });
-      expect(JSON.stringify(page.rows)).not.toMatch(/SEO plugin/);
+      // Their row stays, withheld: no title of the plugin, no link.
+      const withheld = await noticesOf().find({ userId: other });
+      expect(withheld.rows).toHaveLength(1);
+      expect(withheld.rows[0]?.title).toBe(
+        "This notice can no longer be shown."
+      );
+      expect(withheld.rows[0]?.subject.link).toBeNull();
     });
 
     it("closes an abandoned delivery's alert on the next read when the abandon's own closing was cut short", async () => {

@@ -271,6 +271,19 @@ describe("when a plugin counts as removed", () => {
     ).toEqual(new Set(["@acme/seo"]));
   });
 
+  it("leaves open a plugin whose open rows run past the read's bound", async () => {
+    configure([{ name: "@acme/seo" }]);
+    // Every delivery long dealt with, but more rows than one read looks at.
+    fakes({
+      openOccurrences: Array.from({ length: 1001 }, (_, n) =>
+        abandonedOccurrence({ id: `e${n}`, failedAt: FAILED_AT })
+      ),
+    });
+    expect(
+      await PLUGIN_EVENT_ABANDONED_NOTICE.resolve?.(["@acme/seo"])
+    ).toEqual(new Set());
+  });
+
   it("asks for the open items' own deliveries by id, never the site's backlog", async () => {
     configure([{ name: "@acme/seo" }]);
     // An unrelated plugin's thousand deliveries still given up on.
@@ -490,6 +503,22 @@ describe("what the dispatcher's give-up records", () => {
     }
   });
 
+  it("does not try recording again once the pass's time is spent", async () => {
+    const warn = vi.fn();
+    container.register("logger", () => ({ warn }));
+    people.superAdmins = new Set(["admin"]);
+    const { recorded } = fakes({ recordFailures: 1 });
+    await abandonedDeliveryAlerts().failed(
+      { id: "d1", subscriber: "@acme/seo:sitemap", failedAt: FAILED_AT },
+      { deadline: Date.now() - 1 }
+    );
+    expect(recorded).toEqual([]);
+    expect(warn).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ deliveryId: "d1" })
+    );
+  });
+
   it("warns with the delivery when every try at recording fails", async () => {
     vi.useFakeTimers();
     try {
@@ -561,6 +590,21 @@ describe("what a later success and an operator's abandon close", () => {
       new Map([["@acme/seo", FAILED_AT]])
     );
     expect(resolved).toEqual([]);
+  });
+
+  it("stops after the first page once the pass's time is spent", async () => {
+    const backlog = Array.from({ length: 1050 }, (_, n) =>
+      abandonedOccurrence({
+        id: `e${String(n).padStart(4, "0")}`,
+        failedAt: FAILED_AT,
+      })
+    );
+    const { resolved } = fakes({ openOccurrences: backlog });
+    await abandonedDeliveryAlerts().delivered(
+      new Map([["@acme/seo", new Date(FAILED_AT.getTime() + 1000)]]),
+      { deadline: Date.now() - 1 }
+    );
+    expect(resolved).toHaveLength(200);
   });
 
   it("closes a thousand items a call, and the rest at the next success", async () => {
