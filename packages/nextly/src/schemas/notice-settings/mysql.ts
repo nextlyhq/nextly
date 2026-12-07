@@ -31,8 +31,9 @@ export const nextlyNoticeSettingsMysql = mysqlTable(
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     kind: varchar("kind", { length: 64 }).notNull(),
-    inApp: boolean("in_app").notNull(),
-    email: boolean("email").notNull(),
+    // Null where the person follows the kind's default for that switch.
+    inApp: boolean("in_app"),
+    email: boolean("email"),
     updatedAt: datetime("updated_at", { fsp: 3 })
       .$defaultFn(() => new Date())
       .notNull(),

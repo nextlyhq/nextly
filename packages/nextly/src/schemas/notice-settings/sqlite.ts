@@ -27,8 +27,9 @@ export const nextlyNoticeSettingsSqlite = sqliteTable(
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     kind: text("kind").notNull(),
-    inApp: integer("in_app", { mode: "boolean" }).notNull(),
-    email: integer("email", { mode: "boolean" }).notNull(),
+    // Null where the person follows the kind's default for that switch.
+    inApp: integer("in_app", { mode: "boolean" }),
+    email: integer("email", { mode: "boolean" }),
     updatedAt: integer("updated_at", { mode: "timestamp" })
       .$defaultFn(() => new Date())
       .notNull(),

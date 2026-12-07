@@ -952,8 +952,8 @@ export function generateSqliteCoreTableStatements(): string[] {
       "id" TEXT PRIMARY KEY NOT NULL,
       "user_id" TEXT NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
       "kind" TEXT NOT NULL,
-      "in_app" INTEGER NOT NULL,
-      "email" INTEGER NOT NULL,
+      "in_app" INTEGER,
+      "email" INTEGER,
       "updated_at" INTEGER NOT NULL
     )`,
     `CREATE UNIQUE INDEX IF NOT EXISTS "nextly_notice_settings_user_kind_uidx"

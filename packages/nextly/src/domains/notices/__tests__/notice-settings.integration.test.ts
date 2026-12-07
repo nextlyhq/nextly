@@ -78,6 +78,18 @@ const silent = defineNoticeKind({
   channels: { inApp: true, email: "never" },
 });
 
+/** A critical alert emailed only where a person turns its email on. */
+const quiet = defineNoticeKind({
+  key: "test.quiet",
+  intent: "operational",
+  critical: true,
+  label: "Quiet",
+  subjectType: "thing",
+  data: z.object({ title: z.string() }),
+  render: data => ({ title: `${data.title} is quiet` }),
+  channels: { inApp: true, email: false, emailTiming: "immediate" },
+});
+
 /** What only those who may read posts receive. */
 const postsReady = defineNoticeKind({
   key: "test.posts-ready",
@@ -89,7 +101,7 @@ const postsReady = defineNoticeKind({
   audience: { action: "read", resource: "posts" },
 });
 
-const KINDS = [assigned, stopped, silent, postsReady];
+const KINDS = [assigned, stopped, silent, quiet, postsReady];
 
 beforeEach(() => {
   for (const kind of KINDS) registerNoticeKind(kind);
@@ -184,6 +196,19 @@ async function rowsOf(
   );
 }
 
+/** Each stored row's two switches as stored: null where the default is followed. */
+async function storedSwitches(): Promise<
+  Array<[boolean | null, boolean | null]>
+> {
+  const rows = await current!.adapter.select<{
+    inApp: unknown;
+    email: unknown;
+  }>(NOTICE_SETTINGS_TABLE, { columns: ["inApp", "email"] });
+  const read = (value: unknown): boolean | null =>
+    value === null || value === undefined ? null : Boolean(Number(value));
+  return rows.map(row => [read(row.inApp), read(row.email)]);
+}
+
 /** How many choices are stored, for anyone. */
 async function storedCount(): Promise<number> {
   return current!.adapter.count(NOTICE_SETTINGS_TABLE);
@@ -264,6 +289,47 @@ describe.each(getConfiguredTestDialects())(
       expect(await storedCount()).toBe(0);
     });
 
+    it("stores only the switches changed, and removes the row once both follow their defaults again", async () => {
+      const { notices, people } = await boot(dialect);
+      const alice = people.alice!;
+      await notices.updateSetting(alice, "test.assigned", { email: false });
+      // In the app was not changed: it follows its default.
+      expect(await storedSwitches()).toEqual([[null, false]]);
+      await notices.updateSetting(alice, "test.assigned", { inApp: false });
+      expect(await storedSwitches()).toEqual([[false, false]]);
+      // Back at its default, In the app follows it again.
+      await notices.updateSetting(alice, "test.assigned", { inApp: true });
+      expect(await storedSwitches()).toEqual([[null, false]]);
+      await notices.updateSetting(alice, "test.assigned", { email: true });
+      expect(await storedCount()).toBe(0);
+    });
+
+    it("follows a default that changes later on the switch the person never changed", async () => {
+      const { notices, people } = await boot(dialect);
+      const alice = people.alice!;
+      await notices.updateSetting(alice, "test.assigned", { email: false });
+      // A later release turns the kind's In the app off by default.
+      clearNoticeKindsForTests();
+      for (const kind of KINDS) {
+        registerNoticeKind(
+          kind === assigned
+            ? defineNoticeKind({
+                ...assigned,
+                channels: {
+                  inApp: false,
+                  email: true,
+                  emailTiming: "ifUnread",
+                },
+              })
+            : kind
+        );
+      }
+      expect((await rowsOf(notices, alice))["test.assigned"]).toEqual([
+        false,
+        false,
+      ]);
+    });
+
     it("keeps both of two quick changes to one kind's two switches", async () => {
       const { people } = await boot(dialect);
       const alice = people.alice!;
@@ -295,20 +361,35 @@ describe.each(getConfiguredTestDialects())(
         racing.updateSetting(alice, "test.stopped", { inApp: false }),
         racing.updateSetting(alice, "test.stopped", { email: false }),
       ]);
-      // In the app is the switch the rules keep.
-      const stored = await current!.adapter.select<{
-        inApp: unknown;
-        email: unknown;
-      }>(NOTICE_SETTINGS_TABLE, { columns: ["inApp", "email"] });
-      expect(
-        stored.map(row => [Boolean(row.inApp), Boolean(row.email)])
-      ).toEqual([[true, false]]);
+      // In the app is the switch the rules keep: back to following its
+      // default, which is on.
+      expect(await storedSwitches()).toEqual([[null, false]]);
       // Email back on leaves In the app as the person saw it: on.
       await notices.updateSetting(alice, "test.stopped", { email: true });
       expect((await rowsOf(secondSession(), alice))["test.stopped"]).toEqual([
         true,
         true,
       ]);
+    });
+
+    it("keeps a critical kind on one way where a switch left at an off default is the other", async () => {
+      const { notices, people } = await boot(dialect);
+      const alice = people.alice!;
+      // Email on, against its default; then, at once, In the app off and
+      // Email back to its default, off. Each passes alone; together both
+      // stand off, one of them only by its default.
+      await notices.updateSetting(alice, "test.quiet", { email: true });
+      const racing = racingSession(2);
+      await Promise.all([
+        racing.updateSetting(alice, "test.quiet", { inApp: false }),
+        racing.updateSetting(alice, "test.quiet", { email: false }),
+      ]);
+      expect((await rowsOf(secondSession(), alice))["test.quiet"]).toEqual([
+        true,
+        false,
+      ]);
+      // Both now follow the defaults, so no row is kept.
+      expect(await storedCount()).toBe(0);
     });
 
     it("keeps a switch a change leaves undefined as it stands", async () => {

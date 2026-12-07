@@ -4,10 +4,11 @@
  *
  * A row exists only where the person changed a kind's default: `in_app`, its
  * items shown in their Inbox and counts, and `email`, its email sent to them.
- * A row says both, so it reads whole without the kind; one equal to the
- * kind's defaults is removed rather than kept. One row per person and kind,
- * by the unique index. A row for a kind no longer registered is left alone
- * and ignored.
+ * Each switch is stored only where the person changed it, and is null where
+ * they follow the kind's default, so a default that changes later still
+ * reaches them; a row with both null is removed rather than kept. One row per
+ * person and kind, by the unique index. A row for a kind no longer registered
+ * is left alone and ignored.
  *
  * @module schemas/notice-settings/postgres
  */
@@ -34,8 +35,9 @@ export const nextlyNoticeSettingsPg = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     kind: text("kind").notNull(),
-    inApp: boolean("in_app").notNull(),
-    email: boolean("email").notNull(),
+    // Null where the person follows the kind's default for that switch.
+    inApp: boolean("in_app"),
+    email: boolean("email"),
     updatedAt: timestamp("updated_at", { withTimezone: true })
       .$defaultFn(() => new Date())
       .notNull(),

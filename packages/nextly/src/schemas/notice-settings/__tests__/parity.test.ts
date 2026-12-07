@@ -47,6 +47,24 @@ describe("the notice settings table is identical across dialects", () => {
   });
 });
 
+describe("the notice settings switches follow the kind's default where empty", () => {
+  it.each([
+    ["postgresql", pg.nextlyNoticeSettingsPg],
+    ["mysql", my.nextlyNoticeSettingsMysql],
+    ["sqlite", sl.nextlyNoticeSettingsSqlite],
+  ] as const)(
+    "leaves in_app and email nullable on %s, and the rest required",
+    (_, table) => {
+      const required = Object.entries(table)
+        .filter((entry): entry is [string, Column] => is(entry[1], Column))
+        .filter(([, column]) => column.notNull)
+        .map(([property]) => property)
+        .sort();
+      expect(required).toEqual(["id", "kind", "updatedAt", "userId"]);
+    }
+  );
+});
+
 describe("the notice settings table is registered as a core table", () => {
   it("is named in CORE_TABLE_NAMES", () => {
     expect(CORE_TABLE_NAMES).toContain(NOTICE_SETTINGS_TABLE);

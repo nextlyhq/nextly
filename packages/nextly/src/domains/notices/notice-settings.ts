@@ -3,9 +3,11 @@
  * their Inbox ("In the app") and whether its email is sent to them ("Email").
  *
  * A kind declares its defaults (`channels`); a person's own choice is stored
- * only where it differs from them, one row per person and kind, so a kind
- * whose defaults change moves everyone who never changed it. A choice equal
- * to the defaults again is removed, not kept. A stored choice for a kind no
+ * only where it differs from them, one row per person and kind, and within
+ * it only the switch they changed: the other is null and follows the kind's
+ * default, so a default that changes later moves everyone who did not choose
+ * that switch themselves. A switch set back to its default is null again, and
+ * a row with both null is removed, not kept. A stored choice for a kind no
  * longer registered, or one the person may no longer receive, is never read:
  * the kinds asked about are always the person's own receivable ones.
  *
@@ -21,7 +23,7 @@
 import { NextlyError } from "../../errors";
 import { NOTICE_SETTINGS_TABLE } from "../../schemas/notice-settings/table-name";
 import { uuidV7 } from "../../utils/uuid-v7";
-import type { VersionsWhere } from "../versions/db-api";
+import type { VersionsWhere, VersionsWhereCondition } from "../versions/db-api";
 
 import {
   isCriticalKind,
@@ -35,6 +37,12 @@ import { tabOfIntent, type NoticeTab } from "./notice-query";
 export interface NoticeChoice {
   inApp: boolean;
   email: boolean;
+}
+
+/** What is stored of a person's choice: null where they follow the default. */
+interface StoredChoice {
+  inApp: boolean | null;
+  email: boolean | null;
 }
 
 /**
@@ -115,10 +123,14 @@ function channelDefaults(kind: NoticeKind<unknown>): {
  */
 function effective(
   kind: NoticeKind<unknown>,
-  stored: NoticeChoice | undefined
+  stored: StoredChoice | undefined
 ): NoticeChoice {
   const { defaults } = channelDefaults(kind);
-  const choice = stored ?? defaults;
+  // Each switch the person set, and the kind's default for the other.
+  const choice: NoticeChoice = {
+    inApp: stored?.inApp ?? defaults.inApp,
+    email: stored?.email ?? defaults.email,
+  };
   const email = kind.channels?.email === "never" ? false : choice.email;
   // Never both off for a critical kind: in the app is the one kept.
   const inApp = isCriticalKind(kind) && !email ? true : choice.inApp;
@@ -144,7 +156,7 @@ function lockedOf(
 /** A setting row as the section shows it. */
 async function settingOf(
   kind: NoticeKind<unknown>,
-  stored: NoticeChoice | undefined
+  stored: StoredChoice | undefined
 ): Promise<NoticeSetting> {
   const { defaults, emailTiming } = channelDefaults(kind);
   const choice = effective(kind, stored);
@@ -196,7 +208,7 @@ export class NoticeSettings {
   constructor(private readonly db: NoticeSettingsDb) {}
 
   /** This person's stored choices, by kind; none before `nextly migrate`. */
-  async stored(userId: string): Promise<Map<string, NoticeChoice>> {
+  async stored(userId: string): Promise<Map<string, StoredChoice>> {
     if (!(await this.tablePresent())) return new Map();
     const rows = await this.db.select<StoredRow>(NOTICE_SETTINGS_TABLE, {
       columns: ["kind", "inApp", "email"],
@@ -205,7 +217,7 @@ export class NoticeSettings {
     return new Map(
       rows.map(row => [
         String(row.kind),
-        { inApp: truthy(row.inApp), email: truthy(row.email) },
+        { inApp: storedSwitch(row.inApp), email: storedSwitch(row.email) },
       ])
     );
   }
@@ -242,7 +254,8 @@ export class NoticeSettings {
   /**
    * Save one kind's change for this person, refusing what the rules forbid:
    * Email on for a kind never emailed, and both off for a critical kind.
-   * A choice equal to the kind's defaults is removed rather than stored.
+   * A switch set to its default is stored as null and follows it; a row
+   * following both defaults is removed rather than stored.
    *
    * @returns the kind's row as it now stands
    */
@@ -269,51 +282,57 @@ export class NoticeSettings {
       ...named,
     };
     refuseForbidden(kind, next);
-    // A stored row has only the named switches written over it, so two
-    // quick changes to one kind's two switches both hold, whichever lands
-    // last; a new row takes the other switch as it stood.
+    // Only the named switches are written, so two quick changes to one
+    // kind's two switches both hold, whichever lands last. A switch set to
+    // the kind's default is stored as null, following the default from then
+    // on; a new row leaves the switch not named null too.
+    const { defaults } = channelDefaults(kind);
+    const written: Partial<StoredChoice> = {};
+    for (const key of Object.keys(named) as (keyof NoticeChoice)[]) {
+      written[key] = named[key] === defaults[key] ? null : named[key];
+    }
     await this.db.upsert(
       NOTICE_SETTINGS_TABLE,
       {
         id: uuidV7(),
         userId,
         kind: kind.key,
-        inApp: next.inApp,
-        email: next.email,
+        inApp: null,
+        email: null,
+        ...written,
         updatedAt: new Date(),
       },
       {
         conflictColumns: ["userId", "kind"],
-        updateColumns: [...Object.keys(named), "updatedAt"],
+        updateColumns: [...Object.keys(written), "updatedAt"],
       }
     );
     // Each change was checked against the row as it was read, so two quick
     // changes to a critical kind (In the app off, Email off) can each pass
-    // and together store both off. One conditional statement puts In the
-    // app back on, the switch the rules keep, so the stored row never holds
-    // what the person could not have chosen.
+    // and together leave both off. One conditional statement puts In the
+    // app back on, the switch the rules keep, judged on the switches as they
+    // stand, a null one by its default.
     if (isCriticalKind(kind)) {
       await this.db.updateCount(
         NOTICE_SETTINGS_TABLE,
-        { inApp: true },
+        { inApp: defaults.inApp ? null : true },
         {
           and: [
             ownRow(userId, kind.key),
-            { column: "inApp", op: "=", value: false },
-            { column: "email", op: "=", value: false },
+            switchOff("inApp", defaults.inApp),
+            switchOff("email", defaults.email),
           ],
         }
       );
     }
-    // A row now equal to the defaults is removed, by one conditional
+    // A row now following both defaults is removed, by one conditional
     // statement, so a change to the other switch landing meanwhile is
     // never taken with it.
-    const { defaults } = channelDefaults(kind);
     await this.db.delete(NOTICE_SETTINGS_TABLE, {
       and: [
         ownRow(userId, kind.key),
-        { column: "inApp", op: "=", value: defaults.inApp },
-        { column: "email", op: "=", value: defaults.email },
+        { column: "inApp", op: "IS NULL" },
+        { column: "email", op: "IS NULL" },
       ],
     });
     // What now stands, read back, since another change may have landed.
@@ -378,4 +397,21 @@ function refuseForbidden(kind: NoticeKind<unknown>, next: NoticeChoice): void {
 /** A stored boolean, whichever way its driver answers it. */
 function truthy(value: unknown): boolean {
   return value === true || value === 1 || value === "1" || value === "true";
+}
+
+/** A stored switch: null where the person follows the kind's default. */
+function storedSwitch(value: unknown): boolean | null {
+  return value === null || value === undefined ? null : truthy(value);
+}
+
+/**
+ * Where a stored switch stands off: stored off, or null with a default that
+ * is off.
+ */
+function switchOff(
+  column: keyof NoticeChoice,
+  defaultOn: boolean
+): VersionsWhere {
+  const off: VersionsWhereCondition = { column, op: "=", value: false };
+  return defaultOn ? { and: [off] } : { or: [off, { column, op: "IS NULL" }] };
 }
