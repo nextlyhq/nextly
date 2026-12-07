@@ -15,6 +15,7 @@ import type { WhereClause } from "@nextlyhq/adapter-drizzle/types";
 
 import { NextlyError } from "../../errors/nextly-error";
 import { PLUGIN_EVENT_DELIVERIES_TABLE } from "../../schemas/plugin-events";
+import type { NoticesDb } from "../notices/notices-service";
 
 import { abandonedDeliveryAlerts } from "./delivery-abandoned-notice";
 import {
@@ -134,7 +135,9 @@ function pageConditions(
  * through without being read at once.
  */
 export async function abandonDurableDeliveries(
-  adapter: DispatchAdapter,
+  // A notices database too: an operator's abandon closes its alert, also
+  // from a command that opened the database without the app's services.
+  adapter: DispatchAdapter & NoticesDb,
   selector: AbandonSelector,
   options: { dryRun?: boolean; now?: () => Date; pageSize?: number } = {}
 ): Promise<AbandonedDelivery[]> {
@@ -167,7 +170,7 @@ export async function abandonDurableDeliveries(
         result.push(delivery);
         // An operator has dealt with it: its alert, if core had given up on
         // it, is closed. Never throws.
-        await abandonedDeliveryAlerts().abandoned(delivery);
+        await abandonedDeliveryAlerts(adapter).abandoned(delivery);
       }
     }
     if (page.length < pageSize) return result;

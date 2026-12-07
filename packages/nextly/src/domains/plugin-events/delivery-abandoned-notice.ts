@@ -41,7 +41,7 @@ import {
   type NoticeText,
   type OperationalNoticeKind,
 } from "../notices/notice-kinds";
-import type { NoticesService } from "../notices/notices-service";
+import { NoticesService, type NoticesDb } from "../notices/notices-service";
 import type { VersionsDbApi } from "../versions/db-api";
 
 /** What the alert keeps of the plugin a delivery was given up on. */
@@ -170,14 +170,14 @@ export const PLUGIN_EVENT_ABANDONED_NOTICE: OperationalNoticeKind<AbandonedDeliv
   });
 
 /** The notices service, when the install has one. */
-function notices(): NoticesService | undefined {
+function installedNotices(): NoticesService | undefined {
   return container.has("noticesService")
     ? container.get<NoticesService>("noticesService")
     : undefined;
 }
 
 /** The adapter's reads, when the install has one. */
-function reader(): Pick<VersionsDbApi, "select"> | undefined {
+function installedReader(): Pick<VersionsDbApi, "select"> | undefined {
   return container.has("adapter")
     ? container.get<Pick<VersionsDbApi, "select">>("adapter")
     : undefined;
@@ -302,8 +302,21 @@ export interface AbandonedDeliveryAlerts {
   abandoned(delivery: { id: string; subscriber: string }): Promise<void>;
 }
 
-/** The alerts as the installed notices service records them. */
-export function abandonedDeliveryAlerts(): AbandonedDeliveryAlerts {
+/**
+ * The alerts as the installed notices service records them. `own` is the
+ * caller's database, for a command run without the app's services (`nextly
+ * events abandon` opens the database alone): the alerts are then read and
+ * closed there, so an operator's abandon closes its alert wherever it runs.
+ */
+export function abandonedDeliveryAlerts(
+  own?: NoticesDb
+): AbandonedDeliveryAlerts {
+  // The app's own service and adapter when it has them, the caller's
+  // database otherwise.
+  const notices = (): NoticesService | undefined =>
+    installedNotices() ?? (own ? new NoticesService({ db: own }) : undefined);
+  const reader = (): Pick<VersionsDbApi, "select"> | undefined =>
+    installedReader() ?? own;
   return {
     async failed(delivery) {
       const plugin = pluginOfSubscriber(delivery.subscriber);

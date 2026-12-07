@@ -23,7 +23,7 @@ process.env.NEXTLY_SECRET =
   "test-secret-must-be-at-least-32-characters-long!!";
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { container } from "../../../di/container";
 import { seedPermissionsAndRolePresets } from "../../../init/seed-permissions";
@@ -311,6 +311,35 @@ describe.each(getConfiguredTestDialects())(
         deliveryId: seoItem!.deliveryId,
       });
       expect(abandoned).toHaveLength(1);
+
+      expect(await openFor(t, SEO)).toEqual([]);
+      expect(await openFor(t, FORMS)).toEqual([admin]);
+    });
+
+    it("closes the alert of a delivery abandoned from a command run without the app's services", async () => {
+      const { t, adapter, events, dispatch } = await boot(dialect);
+      const { admin } = await people(t);
+      await events.record(PAID, { order: "o-1" });
+      expect(await dispatch(failing())).toMatchObject({ failed: 2 });
+      const seoItem = (await stored(t)).find(row => row.plugin === SEO);
+
+      // As `nextly events abandon` runs: the database opened alone, with no
+      // notices service and no adapter in the container.
+      const has = container.has.bind(container);
+      const spy = vi
+        .spyOn(container, "has")
+        .mockImplementation(
+          name => name !== "noticesService" && name !== "adapter" && has(name)
+        );
+      try {
+        expect(
+          await abandonDurableDeliveries(adapter, {
+            deliveryId: seoItem!.deliveryId,
+          })
+        ).toHaveLength(1);
+      } finally {
+        spy.mockRestore();
+      }
 
       expect(await openFor(t, SEO)).toEqual([]);
       expect(await openFor(t, FORMS)).toEqual([admin]);
