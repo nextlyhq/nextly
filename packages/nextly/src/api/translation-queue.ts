@@ -409,11 +409,11 @@ export const getTranslationQueue = withErrorHandler(async (req: Request) => {
       // text stands in is left out of the missing work, and the draft is
       // judged by its own answer rather than by the live value still shown.
       const companion =
-        drizzle !== undefined && record !== undefined
+        adapter !== undefined && drizzle !== undefined && record !== undefined
           ? companionFor(record, adapter.dialect)
           : null;
       const drafted =
-        companion !== null && drizzle !== undefined
+        adapter !== undefined && companion !== null && drizzle !== undefined
           ? await fieldProvenanceOf(
               drizzle,
               adapter.dialect,
@@ -789,7 +789,7 @@ async function singleWork(args: {
             )
           : null;
       const drafted =
-        companion !== null && drizzle !== undefined
+        adapter !== undefined && companion !== null && drizzle !== undefined
           ? await fieldProvenanceOf(
               drizzle,
               adapter.dialect,
