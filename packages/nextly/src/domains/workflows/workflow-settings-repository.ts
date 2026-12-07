@@ -66,6 +66,9 @@ interface WorkflowSettingsRow {
   revision: number | string;
 }
 
+/** Slugs per statement, well under SQLite's 999-parameter limit, as other reads here use. */
+const WORKFLOW_CHUNK_SIZE = 500;
+
 const byWorkflow = (workflow: string): WhereClause => ({
   and: [{ column: "workflow", op: "=", value: workflow }],
 });
@@ -89,13 +92,18 @@ export async function readWorkflowsSettings(
   workflows: readonly string[]
 ): Promise<Map<string, StoredWorkflowSettings>> {
   const found = new Map<string, StoredWorkflowSettings>();
-  if (workflows.length === 0) return found;
-  const rows = await db.select<WorkflowSettingsRow & { workflow: string }>(
-    WORKFLOW_SETTINGS_TABLE,
-    {
-      where: { and: [{ column: "workflow", op: "IN", value: [...workflows] }] },
-    }
-  );
+  const rows: Array<WorkflowSettingsRow & { workflow: string }> = [];
+  // In statement-sized runs: each slug binds one parameter, and SQLite
+  // refuses a statement past 999 of them.
+  for (let at = 0; at < workflows.length; at += WORKFLOW_CHUNK_SIZE) {
+    const run = workflows.slice(at, at + WORKFLOW_CHUNK_SIZE);
+    rows.push(
+      ...(await db.select<WorkflowSettingsRow & { workflow: string }>(
+        WORKFLOW_SETTINGS_TABLE,
+        { where: { and: [{ column: "workflow", op: "IN", value: run }] } }
+      ))
+    );
+  }
   for (const row of rows) {
     const workflow = String(row.workflow);
     found.set(workflow, {
