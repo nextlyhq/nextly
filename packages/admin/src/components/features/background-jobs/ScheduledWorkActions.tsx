@@ -30,7 +30,8 @@ import { runOutcomeWords } from "./scheduled-work-words";
 
 /**
  * Focus the page's own heading, where focus goes once its control is gone.
- * A job row's Cancel hands focus here too, since its menu goes with it.
+ * A job row's Retry or Cancel hands focus here too, where its menu goes with
+ * its outcome and no other row's menu is left.
  */
 export function focusPageHeading(): void {
   const heading = document.querySelector<HTMLElement>("main h1, h1");
