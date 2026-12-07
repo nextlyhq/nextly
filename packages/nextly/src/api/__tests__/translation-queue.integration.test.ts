@@ -305,9 +305,10 @@ describe("the translation queue, per field", () => {
     expect(seen.filter(d => d.kind === "single")).toEqual([
       expect.objectContaining({ collection: "banner", kind: "single" }),
     ]);
-    // Page totals describe work still owed, so the first page counts
-    // everything the run will serve.
-    expect(pages[0].meta.total).toBe(seen.length);
+    // The note and the Single are counted by their own counts. The pages
+    // carry a field read rule, so the first page counts the two of them it
+    // read, not a count that also sees the field the caller may not read.
+    expect(pages[0].meta.total).toBe(4);
   });
 
   it("reaches past five hundred documents, where the worklist's paging stopped", async () => {
@@ -386,8 +387,13 @@ describe("the translation queue, per field", () => {
 
   it("answers in the canonical list envelope, its paging flags agreeing with the cursor", async () => {
     const t = await boot();
-    for (const title of ["A", "B", "C"]) {
-      await createPage(t, { title });
+    // Notes, whose fields carry no read rule, so their own count is the total.
+    for (const body of ["A", "B", "C"]) {
+      await t.nextly.create({
+        collection: "notes",
+        locale: "en",
+        data: { body },
+      });
     }
 
     const pages = await wholeQueue("locale=de&state=missing&limit=2");
@@ -570,6 +576,25 @@ describe("the translation queue, per field", () => {
       { name: "title", label: "title", state: "missing" },
       { name: "summary", label: "summary", state: "missing" },
     ]);
+  });
+
+  it("counts no document whose only work is in a field the caller may not read", async () => {
+    const t = await boot();
+    const { entry } = writerOf(t);
+    const shown = await createPage(t, { title: "Shown" });
+    // Its title written in German and its summary blank in English: its only
+    // untranslated field is the one no reader may read.
+    const hiddenOnly = await createPage(t, {
+      title: "Only hidden",
+      internal: "Hidden too",
+    });
+    await entry(hiddenOnly, "de", { title: "Nur versteckt" });
+
+    const { items, meta } = await queue("locale=de&state=missing");
+    expect(items.map(d => d.id)).toEqual([shown]);
+    // Counted, the hidden-only document would tell its caller that the field
+    // it may not read holds English text with no German beside it.
+    expect(meta.total).toBe(1);
   });
 
   it("lists no field whose read rule withholds the language worked on, though it is the collection's only one", async () => {

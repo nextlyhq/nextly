@@ -66,6 +66,10 @@ import { NextlyError } from "../errors/nextly-error";
 import { getCachedNextly } from "../init";
 import type { CollectionsHandler } from "../services/collections-handler";
 import type { ReadCaller } from "../services/dashboard/readable-resources";
+import {
+  anyFieldGroupHasAccessRule,
+  hasFieldAccessRule,
+} from "../shared/lib/field-level-registry";
 
 import { readCaller, PRIVATE_NO_STORE_HEADERS } from "./authenticated-read";
 import { respondList, type PaginationMeta } from "./response-shapes";
@@ -206,6 +210,24 @@ function labelOfField(
       ? (field as { label?: unknown }).label
       : undefined;
   return typeof label === "string" && label.trim() !== "" ? label : name;
+}
+
+/**
+ * Whether a collection's own count of its queue work may be shown to its caller.
+ *
+ * The count is the queue condition's answer, and the condition compares every
+ * translatable column whatever the caller may read. A field read rule can hide a
+ * field from the caller — in a language, on a row, or outright — and the count
+ * would still find a document whose only work is in that field, so the total
+ * would tell its caller what the field holds. Only where no field of the
+ * collection, and no field of any field group, carries a read rule does every
+ * document the count finds hold work the caller is shown.
+ */
+function countShowsOnlyReadableWork(slug: string): boolean {
+  return (
+    !hasFieldAccessRule("collection", slug, "read") &&
+    !anyFieldGroupHasAccessRule("read")
+  );
 }
 
 /**
@@ -458,10 +480,7 @@ export const getTranslationQueue = withErrorHandler(async (req: Request) => {
           labelOf: name => labelOfField(record?.fields, name),
         });
         // A document whose only work is in fields the caller may not read has
-        // no work here. Its count may still include it — the count is the SQL
-        // predicate's answer, and the predicate sees the columns, not the
-        // caller's rights — so a page may come back shorter than its total
-        // says. Said once in the PR, not on every row.
+        // no work here, and is not counted either (see `remaining` below).
         if (fields.length === 0) continue;
         documents.push({
           kind: "collection",
@@ -482,10 +501,17 @@ export const getTranslationQueue = withErrorHandler(async (req: Request) => {
         failed: false,
         documents,
         readCount: docs.length,
+        // The collection's own count, where every document it finds holds
+        // work the caller is shown. Otherwise the documents this page found,
+        // which the caller is shown: the count would also find documents
+        // whose only work is in a field the caller may not read. The rest of
+        // such a collection's work is counted as each later page finds it.
         remaining:
-          typeof result.data.totalDocs === "number"
-            ? result.data.totalDocs
-            : null,
+          typeof result.data.totalDocs !== "number"
+            ? null
+            : countShowsOnlyReadableWork(coll.slug)
+              ? result.data.totalDocs
+              : documents.length,
         ...(lastRow === undefined
           ? {}
           : {
@@ -617,7 +643,10 @@ export const getTranslationQueue = withErrorHandler(async (req: Request) => {
 
   // Each source's own count of what remains for it, summed — including this
   // page's rows, which are still work until they are served. A count that did
-  // not run contributed a `notConsulted` name instead of a zero.
+  // not run contributed a `notConsulted` name instead of a zero. A collection
+  // with a field read rule contributes only what this page found in it, so
+  // where one has work past this page the sum is a floor, never more than the
+  // work the caller will be shown.
   const total = [
     ...perCollection.map(r => r.remaining ?? 0),
     ...singles.remaining,
