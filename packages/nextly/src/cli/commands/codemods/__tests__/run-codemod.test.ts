@@ -24,7 +24,11 @@ import { join } from "node:path";
 import type { Command } from "commander";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { DIRECT_EDIT, SERVICE_EDIT } from "../checked-server-calls";
+import {
+  DIRECT_EDIT,
+  REPORT_BOUNDS,
+  SERVICE_EDIT,
+} from "../checked-server-calls";
 import { runCodemodAction } from "../run-codemod";
 
 const SHARED_READ =
@@ -102,6 +106,7 @@ interface JsonReport {
     calls: { line: number; call: string; edit: string }[];
   }[];
   unreadable: { path: string }[];
+  bounds: string;
 }
 
 describe("nextly codemods run", () => {
@@ -131,6 +136,8 @@ describe("nextly codemods run", () => {
       "Found 3 calls in 3 files that may rely on trusted access"
     );
     expect(printed).toContain("No file was changed");
+    // It ends by saying which forms it finds, and what happens to the rest.
+    expect(printed.trimEnd().endsWith(REPORT_BOUNDS)).toBe(true);
     expect(printed).toContain(`src/a.ts:2:24  nextly.find: ${DIRECT_EDIT}`);
     expect(printed).toContain(
       `src/b.ts:1:33  ctx.services.collections.listEntries: ${SERVICE_EDIT}`
@@ -177,8 +184,12 @@ describe("nextly codemods run", () => {
     );
     expect(printed).toContain("Could not read 1 file; check them by hand:");
     expect(printed).toContain("src/broken.ts");
+    // A clean report is bounded too: it is no promise that nothing relied on
+    // the old default.
+    expect(printed.trimEnd().endsWith(REPORT_BOUNDS)).toBe(true);
     const report = JSON.parse(await run({ json: true })) as JsonReport;
     expect(report.found).toBe(0);
+    expect(report.bounds).toBe(REPORT_BOUNDS);
     expect(report.unreadable.map(file => file.path)).toEqual(["src/broken.ts"]);
   });
 

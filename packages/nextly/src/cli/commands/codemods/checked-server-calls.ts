@@ -240,6 +240,15 @@ export const SERVICE_EDIT =
   'add `as: "system"` to its options if this call must keep bypassing access rules; otherwise it now runs as a visitor (or as the `user` it names)';
 
 /** What to do about an instance of one's own. */
+/**
+ * What the report promises, said at its end: the call forms it finds, and
+ * what happens to a call written any other way. It follows no further forms,
+ * on purpose; the run-time refusal names the fix for the rest.
+ */
+export const REPORT_BOUNDS =
+  "The report finds calls made on the shared instance, a name given it, one of its namespaces or a plugin's services (`nextly`, `getNextly()`, `requireNextly()`, `req.nextly`, `deps.nextly`, `ctx.services`), and `new Nextly(...)` and `requireNextly(...)` defaults. " +
+  "Any other call that relied on the old trusted default is refused when it runs, with an error that names the fix.";
+
 export const CONSTRUCTION_EDIT =
   "add `overrideAccess: true` to its options if this instance must keep bypassing access rules; otherwise its calls now run as a visitor (or as the `user` it names)";
 

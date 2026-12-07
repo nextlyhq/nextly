@@ -22,11 +22,24 @@ import { projectPath } from "../../dry-run";
 import { exitWithError } from "../../errors";
 import type { CodemodName } from "../codemods.command";
 
-import { findCheckedServerCalls, type CallSite } from "./checked-server-calls";
+import {
+  REPORT_BOUNDS,
+  findCheckedServerCalls,
+  type CallSite,
+} from "./checked-server-calls";
 
-/** The codemods this command runs, by the names it accepts. */
-const CODEMODS: Record<CodemodName, typeof findCheckedServerCalls> = {
-  "checked-server-calls": findCheckedServerCalls,
+/**
+ * The codemods this command runs, by the names it accepts: what each finds
+ * calls with, and what its report promises, said at its end.
+ */
+const CODEMODS: Record<
+  CodemodName,
+  { find: typeof findCheckedServerCalls; bounds: string }
+> = {
+  "checked-server-calls": {
+    find: findCheckedServerCalls,
+    bounds: REPORT_BOUNDS,
+  },
 };
 
 /** The source files a codemod reads. */
@@ -143,8 +156,13 @@ async function runOver(
   return { reports, unreadable };
 }
 
-/** The report, told as lines for a person, with its count. */
-function tell(logger: Logger, ran: Ran, filesRead: number): void {
+/** The report, told as lines for a person, with its count and, last, what it promises. */
+function tell(
+  logger: Logger,
+  ran: Ran,
+  filesRead: number,
+  bounds: string
+): void {
   const { reports, unreadable } = ran;
   const found = reports.reduce(
     (total, report) => total + report.calls.length,
@@ -169,6 +187,8 @@ function tell(logger: Logger, ran: Ran, filesRead: number): void {
     );
     for (const file of unreadable) logger.item(`${file.path}: ${file.error}`);
   }
+  logger.newline();
+  logger.info(bounds);
 }
 
 export async function runCodemodAction(
@@ -183,7 +203,8 @@ export async function runCodemodAction(
   try {
     const root = resolve(globalOpts.cwd ?? process.cwd());
     const files = await filesUnder(root, paths);
-    const ran = await runOver(files, root, CODEMODS[name]);
+    const codemod = CODEMODS[name];
+    const ran = await runOver(files, root, codemod.find);
     if (options.json === true) {
       process.stdout.write(
         `${JSON.stringify(
@@ -196,6 +217,7 @@ export async function runCodemodAction(
             ),
             files: ran.reports,
             unreadable: ran.unreadable,
+            bounds: codemod.bounds,
           },
           null,
           2
@@ -203,7 +225,7 @@ export async function runCodemodAction(
       );
       return;
     }
-    tell(logger, ran, files.length);
+    tell(logger, ran, files.length, codemod.bounds);
   } catch (error) {
     exitWithError(logger, error);
   }

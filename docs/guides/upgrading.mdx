@@ -108,9 +108,29 @@ as an object or built with `new`), nor one on a namespace the default does not j
 `jobs`, `notices`, `files`, `principals`, `forms`). It also lists `new Nextly(...)` whose options don't say `overrideAccess`, and
 `requireNextly(...)` defaults that now throw.
 
-It can miss a call through a method taken off the instance (`const { find } = nextly`) or a
-shared-name method on another object whose options name no collection or Single (`api.find(query)`):
-search for those by hand. It never reads the database, and skips `node_modules`, `.next`, `dist` and
+What it finds is bounded on purpose. It lists a call written as a method on the shared instance, a
+name your code gives it, one of its namespaces or a plugin's services (`nextly`, `getNextly()`,
+`requireNextly()`, `req.nextly`, `deps.nextly`, `ctx.services`), and the `new Nextly(...)` and
+`requireNextly(...)` forms above. It does not follow every other way a call can be written, such as a
+method taken off the instance (`const { find } = nextly`), a namespace read through a computed key
+(`nextly["media"]`) or a shared-name method on another object whose options name no collection or
+Single (`api.find(query)`).
+
+Such a call is not left silent. When it runs and is refused because it relied on the old default,
+the error it throws says so and names the fix:
+
+```text
+Authentication required. This call names no `user` and asks for no access, so it now runs as a site
+visitor, and it was refused. Server code that must bypass access rules passes `overrideAccess: true`;
+code that acts for a person passes `user`. See
+https://nextlyhq.com/docs/guides/upgrading#server-calls-are-checked-by-default
+```
+
+A plugin service call's error names `{ as: "system" }` instead. The error's message and its log
+message carry this; what a visitor is answered with over REST stays the generic refusal. After
+upgrading, run the paths your server code takes, and search for the forms above by hand.
+
+It never reads the database, and skips `node_modules`, `.next`, `dist` and
 a package's own `build`, `out` and `coverage`. Give it files or folders after its name to limit it
 to those. It exits 0 whatever it finds, and non-zero only when it could not run; `--json` prints the
 same list for a script. The command is experimental: its name may change in a later release.
