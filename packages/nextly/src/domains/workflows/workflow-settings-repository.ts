@@ -75,15 +75,35 @@ export async function readWorkflowSettings(
   db: ReviewStatesDb,
   workflow: string
 ): Promise<StoredWorkflowSettings | null> {
-  const [row] = await db.select<WorkflowSettingsRow>(WORKFLOW_SETTINGS_TABLE, {
-    where: byWorkflow(workflow),
-    limit: 1,
-  });
-  if (!row) return null;
-  return {
-    settings: parseStored(workflow, row.settings),
-    revision: Number(row.revision),
-  };
+  return (await readWorkflowsSettings(db, [workflow])).get(workflow) ?? null;
+}
+
+/**
+ * Several workflows' stored settings in one query, by workflow; a workflow
+ * admins have changed nothing for has no entry. For a read that asks about
+ * every registered workflow at once, so it costs one round trip, not one per
+ * workflow.
+ */
+export async function readWorkflowsSettings(
+  db: ReviewStatesDb,
+  workflows: readonly string[]
+): Promise<Map<string, StoredWorkflowSettings>> {
+  const found = new Map<string, StoredWorkflowSettings>();
+  if (workflows.length === 0) return found;
+  const rows = await db.select<WorkflowSettingsRow & { workflow: string }>(
+    WORKFLOW_SETTINGS_TABLE,
+    {
+      where: { and: [{ column: "workflow", op: "IN", value: [...workflows] }] },
+    }
+  );
+  for (const row of rows) {
+    const workflow = String(row.workflow);
+    found.set(workflow, {
+      settings: parseStored(workflow, row.settings),
+      revision: Number(row.revision),
+    });
+  }
+  return found;
 }
 
 /**

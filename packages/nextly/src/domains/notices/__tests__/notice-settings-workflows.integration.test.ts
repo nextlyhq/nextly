@@ -13,9 +13,10 @@ process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
   "test-secret-must-be-at-least-32-characters-long!!";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { container } from "../../../di/container";
+import { WORKFLOW_SETTINGS_TABLE } from "../../../schemas/workflow-settings";
 import { definePlugin } from "../../../plugins/plugin-context";
 import {
   getConfiguredTestDialects,
@@ -181,6 +182,25 @@ describe.each(getConfiguredTestDialects())(
         "workflows.approved": "off",
         "workflows.changes-requested": "on",
       });
+    });
+
+    it("reads every workflow's switches in one query, however many workflows there are", async () => {
+      await boot(dialect);
+      const alice = await person(app(), "alice", [["read", "posts"]]);
+      expect(registeredWorkflows().length).toBeGreaterThan(1);
+      const adapter = container.get<{
+        select: (...args: unknown[]) => unknown;
+      }>("adapter");
+      const select = vi.spyOn(adapter, "select");
+      try {
+        await siteSwitches(alice.userId);
+        const reads = select.mock.calls.filter(
+          ([table]) => table === WORKFLOW_SETTINGS_TABLE
+        );
+        expect(reads).toHaveLength(1);
+      } finally {
+        select.mockRestore();
+      }
     });
 
     it("sends the email only when the person's Email is on as well as the site's", async () => {

@@ -61,7 +61,7 @@ import { registeredWorkflows } from "./registry";
 import type { ReviewDocument } from "./review-state-repository";
 import { MAX_STEP_COMMENT_LENGTH } from "./step-comment";
 import type { WorkflowEmailSettings } from "./workflow-settings-api";
-import { readWorkflowSettings } from "./workflow-settings-repository";
+import { readWorkflowsSettings } from "./workflow-settings-repository";
 
 /** What every workflow notice keeps of its document and the move, so it reads after a deletion. */
 const workflowNoticeData = z.object({
@@ -495,7 +495,7 @@ function everyTriggerSiteEmail(): Promise<
   return triggersRead;
 }
 
-/** Each trigger's switch across every registered workflow, from one read of each. */
+/** Each trigger's switch across every registered workflow, from one read of them all. */
 async function readTriggerSiteEmails(): Promise<
   Record<keyof WorkflowEmailSettings, NoticeSiteEmail>
 > {
@@ -508,9 +508,13 @@ async function readTriggerSiteEmails(): Promise<
   const workflows = registeredWorkflows();
   if (workflows.length > 0 && container.has("adapter")) {
     const adapter = container.get<DrizzleAdapter>("adapter");
+    // Every workflow's row in one query, not one per workflow.
+    const stored = await readWorkflowsSettings(
+      adapter,
+      workflows.map(({ workflow }) => workflow.slug)
+    );
     for (const { workflow } of workflows) {
-      const emails = (await readWorkflowSettings(adapter, workflow.slug))
-        ?.settings.emails;
+      const emails = stored.get(workflow.slug)?.settings.emails;
       for (const trigger of triggers) {
         if (emails?.[trigger] === false) off[trigger] += 1;
       }
