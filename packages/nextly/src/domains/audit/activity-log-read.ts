@@ -537,9 +537,13 @@ function keyOf(entry: ActivityLogRow): string {
   return `${entry.source} ${String(entry.row.id)}`;
 }
 
-/** Who a cursor is made for: the person, and the way they signed in. */
+/**
+ * Who a cursor is made for: the person, the way they signed in, and for an
+ * API key the key itself, since two keys of one person may read differently.
+ */
 function viewerBinding(auth: AuthContext): string {
-  return `${auth.authMethod ?? "session"}:${auth.userId ?? ""}`;
+  const who = `${auth.authMethod ?? "session"}:${auth.userId ?? ""}`;
+  return auth.authMethod === "api-key" ? `${who}:${auth.apiKeyId ?? ""}` : who;
 }
 
 /** The query `params` ask for, as this site and its plugins take it. */

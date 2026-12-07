@@ -50,6 +50,7 @@ import type { AuthContext } from "../../../auth/middleware";
 import { noteStoredClosedMark } from "../../../auth/access/closed-to-super-admin";
 import { getRBACService } from "../../../auth/entity-read-access";
 import { POOL_WAIT_TIMEOUT_CODE } from "../../../database/pool-wait-code";
+import { NextlyError } from "../../../errors/nextly-error";
 import { getNextlyLogger } from "../../../observability/logger";
 import { writeStoredClosedMark } from "../../meta/closed-to-super-admin-marks";
 import {
@@ -1930,6 +1931,59 @@ describe.each(getConfiguredTestDialects())(
           })
         )
       ).toEqual({ kind: "none", reason: "refused" });
+    });
+
+    it("opens a page's cursor only for the API key it was made for, not another key of the same person", async () => {
+      const f = await boot(dialect);
+      const slugs = ["read-activity-log", `read-${POSTS}`];
+      const keyAuth = (apiKeyId: string): AuthContext => ({
+        userId: f.custom,
+        authMethod: "api-key",
+        apiKeyId,
+        permissions: slugs,
+        grants: slugs.map(slug => ({
+          slug,
+          action: "read",
+          resource: slug.slice("read-".length),
+        })),
+        roles: [],
+        keyHoldsSuperAdmin: false,
+      });
+      const readAs = (auth: AuthContext, params: Record<string, string>) =>
+        listActivityLog(
+          f.t.adapter,
+          {
+            auth,
+            caller: {
+              user: { id: f.custom, roles: [] },
+              authenticatedScope: apiKeyScopeFrom(auth),
+            },
+          },
+          parseActivityLogQuery(new URLSearchParams(params), {
+            aiOff: false,
+            pluginFilters: [],
+          })
+        );
+      const first = await readAs(keyAuth("key-a"), { limit: "1" });
+      expect(first.nextBefore).toBeDefined();
+      const before = String(first.nextBefore);
+      // The control: the key that was handed the cursor opens it.
+      await expect(
+        readAs(keyAuth("key-a"), { limit: "1", before })
+      ).resolves.toMatchObject({ items: expect.any(Array) });
+      // Another key of the same person, with the same grants, does not: the
+      // validation error a cursor that will not open gets.
+      const refused = await readAs(keyAuth("key-b"), {
+        limit: "1",
+        before,
+      }).then(
+        () => undefined,
+        (error: unknown) => error as NextlyError
+      );
+      expect(refused?.statusCode).toBe(400);
+      expect(JSON.stringify(refused?.toResponseJSON("test"))).toContain(
+        "CURSOR_EXPIRED"
+      );
     });
 
     it("refuses one row by id exactly when the list leaves it out", async () => {
