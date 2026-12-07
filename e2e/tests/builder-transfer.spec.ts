@@ -163,7 +163,7 @@ test.describe("moving items between sites as files", () => {
     const row = page.locator("tr", {
       has: page.getByRole("link", { name: seeded.title }),
     });
-    await row.getByRole("button", { name: "Row actions" }).click();
+    await row.getByRole("button", { name: /^Actions for / }).click();
     const downloading = page.waitForEvent("download");
     await page.getByRole("menuitem", { name: "Export" }).click();
     const download = await downloading;

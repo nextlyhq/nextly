@@ -13,9 +13,10 @@ import type React from "react";
 import { useCallback, useMemo, useState, useEffect } from "react";
 
 import { AlertTriangle, Edit, Trash2 } from "@admin/components/icons";
-import type {
-  NextlyColumn,
-  RowAction,
+import {
+  type NextlyColumn,
+  type RowAction,
+  rowActionsName,
 } from "@admin/components/ui/table/data-table";
 import {
   ListView,
@@ -345,6 +346,7 @@ export const ApiKeyTable: React.FC<ApiKeyTableProps> = ({
       }
       primaryColumn="name"
       rowActions={rowActions}
+      rowActionsLabel={key => rowActionsName(key.name)}
       registryKey="api-keys"
       ariaLabel="API keys table"
       emptyMessage="No API keys yet. Create your first key to authenticate programmatic access."

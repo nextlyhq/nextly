@@ -55,7 +55,10 @@ import {
   TabsList,
   TabsTrigger,
 } from "@admin/components/ui";
-import type { NextlyColumn } from "@admin/components/ui/table/data-table";
+import {
+  type NextlyColumn,
+  rowActionsName,
+} from "@admin/components/ui/table/data-table";
 import { ListView, type ListEmpty } from "@admin/components/ui/table/list-view";
 import { PAGINATION } from "@admin/constants/pagination";
 import { buildRoute, ROUTES } from "@admin/constants/routes";
@@ -912,6 +915,7 @@ export function ReleaseList({
       }
       primaryColumn="title"
       rowActions={release => rowActionsFor(release, openDialog)}
+      rowActionsLabel={release => rowActionsName(release.title)}
       registryKey={RELEASES_LIST}
       ariaLabel={`${RELEASE_TAB_LABEL[q.tab]} releases`}
       loading={list.isPending || firstCount}
