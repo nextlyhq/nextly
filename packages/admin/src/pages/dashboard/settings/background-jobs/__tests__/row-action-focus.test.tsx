@@ -24,7 +24,8 @@ import { BackgroundJobsContent } from "../index";
 const { fetcher, toast, server } = vi.hoisted(() => ({
   fetcher: vi.fn(),
   toast: { loading: vi.fn(), success: vi.fn(), error: vi.fn() },
-  server: { jobs: [] as JobListItem[] },
+  // `answerLost`: the server acts, but its answer never reaches the screen.
+  server: { jobs: [] as JobListItem[], answerLost: false },
 }));
 
 vi.mock("@admin/lib/api/fetcher", () => ({
@@ -75,6 +76,7 @@ function answer(path: string): unknown {
           ? { ...job, state: "pending", status: "waiting", attemptCount: 0 }
           : { ...job, state: "cancelled", status: "cancelled" }
     );
+    if (server.answerLost) throw new TypeError("Failed to fetch");
     return {
       message: "Done.",
       item: server.jobs.find(job => job.id === id),
@@ -89,6 +91,7 @@ function answer(path: string): unknown {
 /** The screen under the Failed filter, below its page's heading. */
 async function showFailed(jobs: JobListItem[]) {
   server.jobs = jobs;
+  server.answerLost = false;
   window.history.replaceState(
     null,
     "",
@@ -110,8 +113,12 @@ function menuFor(slug: string) {
   ).getByRole("button", { name: new RegExp(`^Actions for ${slug}, failed`) });
 }
 
-/** Choose `item` from `slug`'s menu, and wait for the outcome to be told. */
+/**
+ * Choose `item` from `slug`'s menu, and wait for the outcome to be told: as
+ * done, or, where the answer is lost, as not done.
+ */
 async function actOn(slug: string, item: "Retry" | "Cancel…") {
+  const told = server.answerLost ? toast.error : toast.success;
   const user = userEvent.setup();
   await user.click(menuFor(slug));
   const menu = await screen.findByRole("menu");
@@ -122,7 +129,7 @@ async function actOn(slug: string, item: "Retry" | "Cancel…") {
       within(dialog).getByRole("button", { name: "Cancel job" })
     );
   }
-  await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(told).toHaveBeenCalledTimes(1));
   await waitFor(() =>
     expect(
       screen.queryByRole("button", { name: new RegExp(`^Actions for ${slug}`) })
@@ -182,4 +189,20 @@ describe("focus once a job's action takes its row off the Failed list", () => {
       expect(screen.getByRole("heading", { level: 1 })).toHaveFocus()
     );
   });
+
+  // The request reached the server, so the refetch after it finds the job
+  // no longer failed and takes its row away, though the screen was told
+  // nothing of the outcome.
+  it.each(["Cancel…", "Retry"] as const)(
+    "moves to the next row's menu when %s reaches the server but its answer is lost",
+    async item => {
+      await showFailed([
+        failed("j1", "email:send"),
+        failed("j2", "webhooks:deliver"),
+      ]);
+      server.answerLost = true;
+      await actOn("email:send", item);
+      await waitFor(() => expect(menuFor("webhooks:deliver")).toHaveFocus());
+    }
+  );
 });

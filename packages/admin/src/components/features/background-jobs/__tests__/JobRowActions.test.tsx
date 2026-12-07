@@ -238,6 +238,8 @@ describe("a job row's Retry and Cancel", () => {
     await user.click(within(dialog).getByRole("button", { name: "Keep it" }));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect(fetcher).not.toHaveBeenCalled();
+    // Back on the menu that opened the question.
+    expect(menuFor(/^Actions for email:send, waiting/)).toHaveFocus();
   });
 
   it("cancels once confirmed, and tells the outcome", async () => {

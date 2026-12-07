@@ -25,7 +25,6 @@
 
 import { useCallback, useEffect, useRef, useState, type JSX } from "react";
 
-import { useReturnFocusOnClose } from "@admin/components/features/releases/dialog-opener";
 import { MoreHorizontal, RotateCcw, XCircle } from "@admin/components/icons";
 import {
   AlertDialog,
@@ -152,11 +151,7 @@ export function JobRowActions({
   // Held as well as read from the mutation: two presses in one frame both
   // see "not pending" before either has drawn the screen again.
   const sending = useRef(false);
-  // Set once a Cancel has been done: its menu goes, so the dialog hands
-  // focus on as that menu's going does, rather than back to the menu.
-  const cancelled = useRef(false);
   const { menuRef, handOn, handOnIfRowGone } = useMenuHandOn();
-  const returnFocus = useReturnFocusOnClose(asking);
   const title = useRef<HTMLHeadingElement>(null);
 
   const offered = jobActionsOffered(job);
@@ -164,9 +159,9 @@ export function JobRowActions({
   // that finds the job moved on) does not tear the question away mid-read.
   if (offered.length === 0 && !asking) return null;
 
-  /** Send one action and tell its outcome; answers whether it was done. */
-  const send = async (action: JobAction): Promise<boolean> => {
-    if (sending.current) return false;
+  /** Send one action and tell its outcome, done or refused. */
+  const send = async (action: JobAction): Promise<void> => {
+    if (sending.current) return;
     sending.current = true;
     try {
       // Awaited here rather than told through the mutation's callbacks, which
@@ -174,23 +169,22 @@ export function JobRowActions({
       const { item } = await mutation.mutateAsync({ id: job.id, action });
       const words = jobActionOutcome(action, item);
       toast.success(words.title, { description: words.description });
-      return true;
     } catch (error) {
       const words = jobActionRefusal(action, error);
       toast.error(words.title, { description: words.description });
-      return false;
     } finally {
       sending.current = false;
     }
   };
 
   const confirmCancel = async () => {
-    const done = await send("cancel");
-    cancelled.current = done;
+    await send("cancel");
     setAsking(false);
     // A row the current filter no longer shows has gone with its dialog,
-    // which then never hands focus anywhere.
-    if (done) handOnIfRowGone();
+    // which then never hands focus anywhere. Whatever the answer: a Cancel
+    // whose answer was lost may still have been done, and the jobs read
+    // asked again after it then takes the row away all the same.
+    handOnIfRowGone();
   };
 
   const line = cancelLine(job, now);
@@ -222,10 +216,7 @@ export function JobRowActions({
             {offered.includes("cancel") && (
               <DropdownMenuItem
                 variant="destructive"
-                onSelect={() => {
-                  cancelled.current = false;
-                  setAsking(true);
-                }}
+                onSelect={() => setAsking(true)}
               >
                 <XCircle className="h-4 w-4" aria-hidden />
                 Cancel…
@@ -247,14 +238,13 @@ export function JobRowActions({
             event.preventDefault();
             title.current?.focus();
           }}
+          // Back to the menu that opened it, which Keep it and a refused
+          // Cancel leave in place. A done Cancel takes the menu away, maybe
+          // with its row, and so may one whose answer was lost: focus then
+          // goes on to the nearest menu left, or waits on this one until the
+          // refetched rows take it away.
           onCloseAutoFocus={event => {
-            if (!cancelled.current) {
-              returnFocus(event);
-              return;
-            }
             event.preventDefault();
-            // A menu the refetched rows have not yet taken away holds focus
-            // until they do, and hands it on as it goes.
             handOn();
           }}
         >
