@@ -8,6 +8,15 @@
 import { defineWorkflow } from "./define-workflow";
 import type { Workflow } from "./types";
 
+/**
+ * The slug of core's built-in "Review" workflow: the preset with its defaults. A collection or
+ * Single made in the Schema Builder names it to use review on a site that defines no workflow in
+ * code; a workflow the site defines under this slug is used in its place.
+ *
+ * @experimental
+ */
+export const BUILT_IN_REVIEW_SLUG = "review";
+
 /** What the preset can be named; everything else is the preset's own. */
 export interface ReviewWorkflowOptions {
   /** By default `review`. */
@@ -32,7 +41,7 @@ export function reviewWorkflow(
   "submit" | "approve" | "requestChanges"
 > {
   return defineWorkflow({
-    slug: options.slug ?? "review",
+    slug: options.slug ?? BUILT_IN_REVIEW_SLUG,
     label: options.label ?? "Review",
     stages: [
       { name: "drafting", label: "Drafting" },

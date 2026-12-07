@@ -48,8 +48,12 @@ export interface WorkflowAttachments {
   singles: string[];
 }
 
-/** One problem, at its place in the configuration. */
-interface AttachmentProblem {
+/**
+ * One problem, at its place in the configuration.
+ *
+ * @experimental
+ */
+export interface AttachmentProblem {
   path: string;
   code: string;
   message: string;
@@ -215,6 +219,29 @@ function collect(
 }
 
 /**
+ * The problems with each attachment among `config`'s collections and Singles, each at its place
+ * (`collections.posts.workflow`), without refusing anything: a value that is not a sound
+ * workflow, or permissions it would seed that cannot be stored as its own. The rules every
+ * attachment is judged by, whether code or the Schema Builder names its workflow; the caller
+ * decides what a problem does.
+ *
+ * @experimental
+ */
+export function workflowAttachmentProblems(config: {
+  collections?: readonly WorkflowTarget[];
+  singles?: readonly WorkflowTarget[];
+}): AttachmentProblem[] {
+  const collections = config.collections ?? [];
+  const singles = config.singles ?? [];
+  // Every permission slug the entities are seeded with, which a workflow's own must not share.
+  const owners = seededPermissionOwners([...collections, ...singles]);
+  return [
+    ...targetProblems(collections, "collections", owners),
+    ...targetProblems(singles, "singles", owners),
+  ];
+}
+
+/**
  * The configuration's workflows and their attachments, refusing a value that
  * is not a sound workflow and two definitions sharing a slug. Each error
  * names its place (`collections.posts.workflow`).
@@ -225,15 +252,12 @@ export function workflowAttachmentsOf(config: {
   collections?: readonly WorkflowTarget[];
   singles?: readonly WorkflowTarget[];
 }): WorkflowAttachments[] {
-  const collections = config.collections ?? [];
-  const singles = config.singles ?? [];
-  // Every permission slug the entities are seeded with, which a workflow's own must not share.
-  const owners = seededPermissionOwners([...collections, ...singles]);
-  const problems = [
-    ...targetProblems(collections, "collections", owners),
-    ...targetProblems(singles, "singles", owners),
-  ];
-  const attached = collect(collections, singles, problems);
+  const problems = workflowAttachmentProblems(config);
+  const attached = collect(
+    config.collections ?? [],
+    config.singles ?? [],
+    problems
+  );
   if (problems.length > 0) {
     throw NextlyError.validation({ errors: problems });
   }
