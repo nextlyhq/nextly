@@ -3160,6 +3160,51 @@ function parseReservedWebhookPath(
 }
 
 /**
+ * GET /api/activity-log → one page of the Activity log.
+ * GET /api/activity-log/filters → the filters its reader may use.
+ * GET /api/activity-log/:record/:id → one row, `record` being `activity` or
+ * `security`.
+ *
+ * `filters` is matched before a row's address, which takes two segments, so
+ * the two never meet. Any other shape, or any other method, is no route here.
+ */
+function parseActivityLogRoutes(
+  resource: string | undefined,
+  id: string | undefined,
+  subresource: string | undefined,
+  subId: string | undefined,
+  httpMethod: string,
+  routeParams: Record<string, string>
+): ParsedRoute | null {
+  if (resource !== "activity-log" || httpMethod !== "GET") return null;
+  if (id === undefined) {
+    return {
+      service: "activityLogRead",
+      operation: "list",
+      method: "listActivityLog",
+      routeParams,
+    };
+  }
+  if (id === "filters" && subresource === undefined) {
+    return {
+      service: "activityLogRead",
+      operation: "single",
+      method: "getActivityLogFilters",
+      routeParams,
+    };
+  }
+  if (subresource !== undefined && subId === undefined) {
+    return {
+      service: "activityLogRead",
+      operation: "single",
+      method: "getActivityLogRow",
+      routeParams: { ...routeParams, record: id, id: subresource },
+    };
+  }
+  return null;
+}
+
+/**
  * GET /api/jobs → list the most recently touched jobs.
  * GET or POST /api/jobs/run → run one background job pass.
  * POST /api/jobs/{id}/retry → queue a failed job again.
@@ -3971,6 +4016,19 @@ export function parseRestRoute(
       routeParams,
     };
   }
+
+  // The Activity log (`/activity-log`, `/activity-log/filters`,
+  // `/activity-log/:record/:id`). Read-only; its handler owns its
+  // authorization.
+  const activityLogRoute = parseActivityLogRoutes(
+    resource,
+    id,
+    subresource,
+    subId,
+    httpMethod,
+    routeParams
+  );
+  if (activityLogRoute) return activityLogRoute;
 
   // Whether scheduled work is running, answered by who asks
   // (`/scheduled-work`, optionally naming one document). Its handler owns its
