@@ -1963,24 +1963,41 @@ export class CollectionQueryService extends BaseService {
     const { filter } = args;
     if (!this.localization) return undefined;
     // A language whose only text is in a top-level component has content, as the overview
-    // reports it (`readComponentLanguages`, resolved from the same tables), so the content states
-    // read those components too. Resolved only where the answer can turn on them: not for
-    // `stale`, which reads the entity's rows alone, nor for `translated` / `missing` in the
-    // default language, which are fixed.
-    const contentState = filter.state !== "stale";
+    // reports it (`readComponentLanguages`, resolved from the same tables), so every state reads
+    // those components too, and `stale` their stamps beside the entity's own. Resolved only where
+    // the answer can turn on them: not for `translated` / `missing` / `stale` in the default
+    // language, which are fixed.
     const fixed =
-      (filter.state === "translated" || filter.state === "missing") &&
+      (filter.state === "translated" ||
+        filter.state === "missing" ||
+        filter.state === "stale") &&
       filter.locale === this.localization.defaultLocale;
-    const collection =
-      contentState && !fixed
-        ? await this.collectionService.getCollection(args.collectionName)
-        : undefined;
-    const components =
+    const collection = fixed
+      ? undefined
+      : await this.collectionService.getCollection(args.collectionName);
+    const placed =
       collection === undefined
         ? undefined
         : await placedComponentTranslations(
             this.adapter,
             collectionFieldsFor(collection)
+          );
+    // Which of their translation tables PHYSICALLY carry `_updated_at`, as the overview asks
+    // before reading their stamps (`readComponentLanguages`): one that predates the column has
+    // none to weigh, and naming it would fail the query. Asked only for `stale`, as the entity's
+    // own column is below.
+    const components =
+      placed === undefined || filter.state !== "stale"
+        ? placed
+        : await Promise.all(
+            placed.map(async component => ({
+              ...component,
+              stamped: await resolveCompanionColumn(
+                this.adapter,
+                component.companionTable,
+                COMPANION_UPDATED_AT_COLUMN
+              ),
+            }))
           );
     return buildTranslationStatusCondition({
       ...(collection !== undefined && components !== undefined

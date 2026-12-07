@@ -11,6 +11,7 @@ process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
   "test-secret-must-be-at-least-32-characters-long!!";
 
+import { sql, type SQL } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -27,6 +28,7 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../../../plugins/test-nextly";
+import { TRANSLATION_PROVENANCE_TABLE } from "../../../schemas/translation-provenance";
 import type { CollectionsHandler } from "../../../services/collections-handler";
 import type { SingleEntryService } from "../../../services/singles/single-entry-service";
 import type { LocaleTranslationMeta } from "../companion-join";
@@ -182,7 +184,7 @@ const idOf = (document: Document): string | undefined =>
 
 /** The ids of the collection's entries the list's language filter keeps for `state` in Spanish. */
 async function listedInSpanish(
-  state: "translated" | "missing"
+  state: "translated" | "missing" | "stale"
 ): Promise<string[]> {
   const answer = await handler().listEntries({
     collectionName: "clo_pages",
@@ -214,6 +216,137 @@ describe.each(getConfiguredTestDialects())(
 
       expect(await listedInSpanish("translated")).toEqual([idOf(inComponent)]);
       expect(await listedInSpanish("missing")).toEqual([idOf(untouched)]);
+    });
+  }
+);
+
+/** A second later: the next write's stamp is later even where a dialect keeps whole seconds. */
+const aSecondLater = () => new Promise(resolve => setTimeout(resolve, 1100));
+
+/** Runs a statement that returns no rows, as each driver takes one. */
+async function run(dialect: TestDialect, statement: SQL): Promise<void> {
+  const db = t!.adapter.getDrizzle<{
+    run(query: SQL): unknown;
+    execute(query: SQL): Promise<unknown>;
+  }>();
+  if (dialect === "sqlite") await db.run(statement);
+  else await db.execute(statement);
+}
+
+/**
+ * The entry's language as written before origins were recorded: its provenance records gone, so
+ * its stamps alone judge it.
+ */
+async function forgetOrigins(
+  dialect: TestDialect,
+  document: Document,
+  locale: string
+): Promise<void> {
+  await run(
+    dialect,
+    sql`DELETE FROM ${sql.identifier(TRANSLATION_PROVENANCE_TABLE)} WHERE ${sql.identifier("scope_slug")} = ${"clo_pages"} AND ${sql.identifier("entry_id")} = ${idOf(document)} AND ${sql.identifier("locale")} = ${locale}`
+  );
+}
+
+/** The entry's own translation row in `locale` removed: the language's own stamp is then NULL. */
+async function dropOwnRow(
+  dialect: TestDialect,
+  document: Document,
+  locale: string
+): Promise<void> {
+  await run(
+    dialect,
+    sql`DELETE FROM ${sql.identifier("dc_clo_pages_locales")} WHERE ${sql.identifier("_parent")} = ${idOf(document)} AND ${sql.identifier("_locale")} = ${locale}`
+  );
+}
+
+describe.each(getConfiguredTestDialects())(
+  "the stale filter of a collection translated in a top-level component (%s)",
+  dialect => {
+    // Broken by the stale arm reading the entry's own translation rows alone, as it did: the
+    // entry whose Spanish is only its component's text was never listed as stale, while its
+    // overview read it as stale.
+    it("lists an entry whose only Spanish text is its component's as stale once the English component text moves, as its overview reads it", async () => {
+      await boot(dialect);
+      const inComponent = await made("collection");
+      await save(inComponent, "es", { seo: { metaTitle: "Meta es" } });
+      // CONTROL: an entry with no Spanish anywhere, which nothing can be stale in.
+      const untouched = await made("collection");
+      expect((await overviewOf(inComponent)).es.stale).toBeUndefined();
+      expect(await listedInSpanish("stale")).toEqual([]);
+
+      await aSecondLater();
+      await save(inComponent, "en", { seo: { metaTitle: "Meta, changed" } });
+      expect((await overviewOf(inComponent)).es.stale).toBe(true);
+      expect((await overviewOf(untouched)).es.stale).toBeUndefined();
+      expect(await listedInSpanish("stale")).toEqual([idOf(inComponent)]);
+    });
+
+    // The target's own stamp NULL: Spanish has no row of its own, only its component's text, and
+    // the English row moves after it. Broken by the stale arm asking for the Spanish row itself.
+    it("lists an entry stale whose Spanish has no row of its own once the English row moves after its component text", async () => {
+      await boot(dialect);
+      const document = await made("collection");
+      await save(document, "es", { seo: { metaTitle: "Meta es" } });
+      await forgetOrigins(dialect, document, "es");
+      await dropOwnRow(dialect, document, "es");
+
+      await aSecondLater();
+      await save(document, "en", { title: "A page, changed" });
+      const overview = await overviewOf(document);
+      expect(overview.es.translated).toBe(true);
+      expect(overview.es.stale).toBe(true);
+      expect(await listedInSpanish("stale")).toEqual([idOf(document)]);
+    });
+
+    // The source's own stamp NULL: English has no row of its own, and its component text moves
+    // after the Spanish row; Spanish has no component text, so its component stamp is NULL too.
+    // Broken by the stale arm reading the entry's own rows alone, which see no English row.
+    it("lists an entry stale whose English has no row of its own once the English component text moves after the Spanish row", async () => {
+      await boot(dialect);
+      const document = await made("collection");
+      await save(document, "es", { title: "Una página" });
+      await forgetOrigins(dialect, document, "es");
+
+      await aSecondLater();
+      await save(document, "en", { seo: { metaTitle: "Meta, changed" } });
+      await dropOwnRow(dialect, document, "en");
+      expect((await overviewOf(document)).es.stale).toBe(true);
+      expect(await listedInSpanish("stale")).toEqual([idOf(document)]);
+    });
+
+    // An entry with no component text is judged by its own rows alone, exactly as before.
+    it("judges an entry with no component text by its own rows alone", async () => {
+      await boot(dialect);
+      const created = (await t!.nextly.create({
+        collection: "clo_pages",
+        locale: "en",
+        data: { title: "A page" },
+      } as never)) as unknown as { item: { id: string } };
+      const document: Document = { kind: "collection", id: created.item.id };
+      await save(document, "es", { title: "Una página" });
+      await forgetOrigins(dialect, document, "es");
+      expect((await overviewOf(document)).es.stale).toBeUndefined();
+      expect(await listedInSpanish("stale")).toEqual([]);
+
+      await aSecondLater();
+      await save(document, "en", { title: "A page, changed" });
+      expect((await overviewOf(document)).es.stale).toBe(true);
+      expect(await listedInSpanish("stale")).toEqual([idOf(document)]);
+    });
+
+    // The direction: Spanish component text written after every English text is up to date.
+    it("does not list an entry whose Spanish component text is newer than its English text", async () => {
+      await boot(dialect);
+      const document = await made("collection");
+      await aSecondLater();
+      await save(document, "es", { seo: { metaTitle: "Meta es" } });
+      await forgetOrigins(dialect, document, "es");
+      await dropOwnRow(dialect, document, "es");
+      const overview = await overviewOf(document);
+      expect(overview.es.translated).toBe(true);
+      expect(overview.es.stale).toBeUndefined();
+      expect(await listedInSpanish("stale")).toEqual([]);
     });
   }
 );

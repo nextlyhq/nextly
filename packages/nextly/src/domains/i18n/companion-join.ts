@@ -1050,7 +1050,9 @@ export function buildTranslationStatusCondition(args: {
    * The components placed at the entity's top level (`placedComponentTranslations`): a language
    * whose only text is in one of them has content, as the overview (`buildLocaleMeta`'s
    * `componentContent`) reports it, so `translated`, `missing`, `draft` and `published` read it
-   * too. Absent or empty, the entity's own rows alone, as before. `stale` does not read them.
+   * too, and `stale` weighs the stamps of those whose translation table carries one (`stamped`)
+   * beside the language's own row's, as `componentLanguageStale` does. Absent or empty, the
+   * entity's own rows alone, as before.
    */
   components?: readonly PlacedComponentTranslations[];
 }): SQL | undefined {
@@ -1145,14 +1147,34 @@ export function buildTranslationStatusCondition(args: {
       //
       // The default locale IS the source, so it cannot be stale against itself.
       if (isDefault || args.hasUpdatedAt !== true) return sql`1=0`;
-      return buildStaleCondition({
+      if (parentTableName === undefined || inComponents.length === 0) {
+        return buildStaleCondition({
+          table: t,
+          mainIdColumn,
+          locale,
+          defaultLocale,
+          nonBlankOn,
+          provenance: args.provenance,
+        });
+      }
+      // The overview's composition (`buildLocaleMeta`): content, its own or a component's, and
+      // stale by its own row (`readStaleLocales`, which asks no content of the row) or with its
+      // components' stamps weighed beside the row's (`componentLanguageStale`).
+      return sql`(${hasContent} AND (${buildStaleCondition({
         table: t,
         mainIdColumn,
         locale,
         defaultLocale,
-        nonBlankOn,
         provenance: args.provenance,
-      });
+      })} OR ${componentStaleCondition({
+        table: t,
+        mainIdColumn,
+        parentTableName,
+        components: args.components ?? [],
+        locale,
+        defaultLocale,
+        provenance: args.provenance,
+      })}))`;
     default:
       return undefined;
   }
@@ -1177,27 +1199,168 @@ function componentTextExists(args: {
   locale: string;
 }): SQL {
   const { component, mainIdColumn, parentTableName, locale } = args;
-  const instance = sql.identifier("nx_component_instance");
-  const text = sql.identifier("nx_component_text");
   const nonText = new Set(component.nonTextColumns);
   const nonBlank =
     component.columns.length > 0
       ? sql.join(
           component.columns.map(c =>
-            nonBlankColumnSql(text, c, nonText.has(c))
+            nonBlankColumnSql(COMPONENT_TEXT, c, nonText.has(c))
           ),
           sql` OR `
         )
       : sql`1=0`;
   return sql`EXISTS (
-    SELECT 1 FROM ${sql.identifier(component.mainTable)} ${instance}
+    SELECT 1 ${componentRowsSql({
+      component,
+      mainIdColumn,
+      parentTableName,
+      locale: sql`${locale}`,
+    })}
+    AND (${nonBlank})
+  )`;
+}
+
+/** The aliases {@link componentRowsSql} gives a component's instances and their translation rows. */
+const COMPONENT_INSTANCE = sql.identifier("nx_component_instance");
+const COMPONENT_TEXT = sql.identifier("nx_component_text");
+
+/**
+ * The FROM and WHERE of the document's translation rows in `locale` of one placed top-level
+ * component: its instances (`_parent_id` / `_parent_table` / `_parent_field` naming the document
+ * and the field) as {@link COMPONENT_INSTANCE}, joined to their rows as {@link COMPONENT_TEXT}.
+ * ONE spelling for the content test ({@link componentTextExists}) and the stamp
+ * ({@link componentStampSql}), so the two read the same rows.
+ */
+function componentRowsSql(args: {
+  component: PlacedComponentTranslations;
+  mainIdColumn: unknown;
+  parentTableName: string;
+  locale: SQL;
+}): SQL {
+  const { component, mainIdColumn, parentTableName, locale } = args;
+  const instance = COMPONENT_INSTANCE;
+  const text = COMPONENT_TEXT;
+  return sql`FROM ${sql.identifier(component.mainTable)} ${instance}
     JOIN ${sql.identifier(component.companionTable)} ${text}
     ON ${text}.${sql.identifier("_parent")} = ${instance}.${sql.identifier("id")}
     WHERE ${instance}.${sql.identifier(STORAGE_FORMAT.columns.parentId)} = ${mainIdColumn}
     AND ${instance}.${sql.identifier(STORAGE_FORMAT.columns.parentTable)} = ${parentTableName}
     AND ${instance}.${sql.identifier(STORAGE_FORMAT.columns.parentField)} = ${component.field}
-    AND ${text}.${sql.identifier("_locale")} = ${locale}
-    AND (${nonBlank})
+    AND ${text}.${sql.identifier("_locale")} = ${locale}`;
+}
+
+/**
+ * The latest `_updated_at` of the document's translation rows in `language` of one placed
+ * component, or NULL where it has none: what `readComponentLanguages` reports as `updatedAt`.
+ * Asked only of a component whose translation table carries the column (`stamped`).
+ */
+function componentStampSql(args: {
+  component: PlacedComponentTranslations;
+  mainIdColumn: unknown;
+  parentTableName: string;
+  language: SQL;
+}): SQL {
+  return sql`(SELECT MAX(${COMPONENT_TEXT}.${sql.identifier(COMPANION_UPDATED_AT_COLUMN)}) ${componentRowsSql(
+    {
+      component: args.component,
+      mainIdColumn: args.mainIdColumn,
+      parentTableName: args.parentTableName,
+      locale: args.language,
+    }
+  )})`;
+}
+
+/**
+ * The `_updated_at` of the document's own translation row in `language`, or NULL where it has
+ * none or the row has no stamp: what `readEntityStamps` reads. Its content is not asked, as that
+ * read does not ask it.
+ */
+function entityStampSql(
+  table: CompanionTableRef,
+  mainIdColumn: unknown,
+  language: SQL
+): SQL {
+  const own = sql.identifier("nx_stale_own");
+  return sql`(SELECT MAX(${own}.${sql.identifier(COMPANION_UPDATED_AT_COLUMN)}) FROM ${table} ${own}
+    WHERE ${own}.${sql.identifier("_parent")} = ${mainIdColumn}
+    AND ${own}.${sql.identifier("_locale")} = ${language})`;
+}
+
+/**
+ * The later of two stamps, either of which may be NULL: {@link laterStamp} in SQL.
+ *
+ * 🔴 Spelled out, never `GREATEST` or a scalar `MAX(a, b)`: their NULL rules differ by dialect
+ * (PostgreSQL's `GREATEST` skips a NULL; MySQL's `GREATEST` and SQLite's scalar `MAX` return
+ * NULL), and a NULL here is a language with no stamp on one side, which must leave the other's.
+ */
+function laterStampSql(a: SQL, b: SQL): SQL {
+  return sql`(CASE WHEN ${a} IS NULL THEN ${b} WHEN ${b} IS NULL THEN ${a} WHEN ${a} > ${b} THEN ${a} ELSE ${b} END)`;
+}
+
+/**
+ * {@link componentLanguageStale} in SQL: whether the language is stale once its top-level
+ * components' stamps are weighed beside its own row's. Each language's stamp is the latest of its
+ * own row's and its stamped components' rows' ({@link laterStampSql}); the source's, strictly
+ * after the target's, is stale, and either one missing is unknown, never stale. Where provenance
+ * is recorded, the language's records decide (`languageOutOfDateSql`), the source being the one
+ * they claim (`stampSourceOf`).
+ *
+ * The language's own row is NOT read for its values here, as `componentLanguageStale` reads no
+ * row: the records are judged against a row with none (`nx_stale_no_row`, a join that matches
+ * nothing, so each of its columns is NULL), so a field without a record does not leave the
+ * language to the stamps. Where the row has such a field, the entity's own arm
+ * (`buildStaleCondition`, ORed beside this) judges it, as `readStaleLocales` does beside
+ * `componentLanguageStale` in the overview.
+ *
+ * Inside an EXISTS so the answer is true or false, never UNKNOWN: a missing stamp makes the
+ * comparison UNKNOWN, which a `NOT` around the filter would otherwise keep UNKNOWN too.
+ */
+function componentStaleCondition(args: {
+  table: CompanionTableRef;
+  mainIdColumn: unknown;
+  parentTableName: string;
+  components: readonly PlacedComponentTranslations[];
+  locale: string;
+  defaultLocale: string;
+  provenance?: ProvenanceScope;
+}): SQL {
+  const { table, mainIdColumn, parentTableName, locale } = args;
+  const stamped = args.components.filter(
+    component => component.stamped === true
+  );
+  const stampIn = (language: SQL): SQL =>
+    stamped.reduce(
+      (latest, component) =>
+        laterStampSql(
+          latest,
+          componentStampSql({
+            component,
+            mainIdColumn,
+            parentTableName,
+            language,
+          })
+        ),
+      entityStampSql(table, mainIdColumn, language)
+    );
+  const entryId = sql`${mainIdColumn}`;
+  const target = sql`${locale}`;
+  const source = stampSourceOf({
+    provenance: args.provenance,
+    entryId,
+    locale: target,
+    defaultLocale: args.defaultLocale,
+  });
+  const noRow = sql.identifier("nx_stale_no_row");
+  return sql`EXISTS (
+    SELECT 1 FROM (SELECT 1 AS ${sql.identifier("nx_one")}) ${sql.identifier("nx_stale_anchor")}
+    LEFT JOIN ${table} ${noRow} ON 1=0
+    WHERE ${languageStale({
+      byStamp: sql`${stampIn(source)} > ${stampIn(target)}`,
+      entryId,
+      locale: target,
+      row: sql`${noRow}`,
+      provenance: args.provenance,
+    })}
   )`;
 }
 
@@ -1242,7 +1405,11 @@ function buildStaleCondition(args: {
   mainIdColumn: unknown;
   locale: string;
   defaultLocale: string;
-  nonBlankOn: (ref: CompanionTableRef) => SQL;
+  /**
+   * The content the target row must hold. Absent, none is asked of it, as `readStaleLocales`
+   * asks none: the caller then asks the language's content itself.
+   */
+  nonBlankOn?: (ref: CompanionTableRef) => SQL;
   provenance?: ProvenanceScope;
 }): SQL {
   const { table, mainIdColumn, locale, defaultLocale, nonBlankOn } = args;
@@ -1257,7 +1424,7 @@ function buildStaleCondition(args: {
     SELECT 1 FROM ${table} ${tgt}
     WHERE ${tgt}.${parent} = ${mainIdColumn}
     AND ${tgt}.${localeCol} = ${locale}
-    AND (${nonBlankOn(tgt)})
+    ${nonBlankOn === undefined ? sql`` : sql`AND (${nonBlankOn(tgt)})`}
     AND ${languageStale({
       byStamp: sql`EXISTS (
         SELECT 1 FROM ${table} ${src}
@@ -1523,6 +1690,13 @@ interface PlacedComponentTranslations {
   columns: string[];
   /** Those of `columns` that do not store text (`LocalizedFieldRef.nonText`). */
   nonTextColumns: string[];
+  /**
+   * Whether the translation table physically carries `_updated_at` (`resolveCompanionColumn`),
+   * as `readComponentLanguages` asks before reading its stamps: resolved only where the list's
+   * `stale` filter is asked. Absent reads as not, and the component's rows then weigh nothing in
+   * a language's stamp.
+   */
+  stamped?: boolean;
 }
 
 /**
