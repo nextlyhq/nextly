@@ -209,7 +209,8 @@ export async function whoamiAction(
         database: databaseIn(project),
         projectFolder: project,
         ownersFolder: localOwnersFolder(),
-        open: () => openReadOnly(options),
+        // The configuration found from the project already entered, `--config` read against it.
+        open: () => openReadOnly({ config: options.config, cwd: project }),
         write: line => {
           process.stdout.write(`${line}\n`);
         },

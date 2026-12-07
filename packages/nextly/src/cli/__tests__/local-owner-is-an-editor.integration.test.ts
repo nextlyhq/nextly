@@ -40,6 +40,7 @@ import {
 import {
   moverOf,
   refuseMoveUnlessPermitted,
+  strandedRunOn,
   strandedSeenBy,
 } from "../commands/workflow-stranded";
 import { resolveActingPerson } from "../local-owner/acting-person";
@@ -254,6 +255,33 @@ describe.each(getConfiguredTestDialects())(
       expect(moves).toEqual([
         expect.objectContaining({ actorKind: "person", actorId: "ed" }),
       ]);
+    });
+
+    it("moves the stranded documents after checking an unscoped move, the workflows read twice", async () => {
+      const n = await boot(dialect);
+      const { post, page, locked, admin } = await install(n, false);
+      // The workflows as the command has them: the registry's own iterator, read once by the
+      // check and again by the move.
+      const registry = new Map(
+        registeredWorkflows().map(each => [each.workflow.slug, each])
+      );
+      const run = strandedRunOn(
+        adapterOf(n),
+        registry.values(),
+        { collections: COLLECTIONS },
+        {}
+      );
+
+      await refuseMoveUnlessPermitted(run, admin);
+      const moved = await moveStrandedReviewStates(run.adapter, {
+        workflows: run.workflows,
+        to: "draft",
+        as: admin.email,
+        comment: "the archive stage was retired",
+      });
+      expect(moved.map(each => each.document.entryId).sort()).toEqual(
+        [post, page, locked].sort()
+      );
     });
   }
 );

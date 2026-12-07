@@ -14,7 +14,7 @@
  */
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, sep } from "node:path";
+import { basename, dirname, join, sep } from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -132,7 +132,16 @@ describe("nextly whoami and the setup-only rule on a new SQLite project", () => 
     async () => {
       const parent = dirname(project);
       const chosen = await runNextly(
-        ["--cwd", project, "whoami", "--set", "ada@example.com"],
+        // Both relative, as typed from the parent: `--config` is read against the project.
+        [
+          "--cwd",
+          basename(project),
+          "--config",
+          "nextly.config.ts",
+          "whoami",
+          "--set",
+          "ada@example.com",
+        ],
         parent,
         {
           // Relative, as a project's own `.env` names it: resolved in the project `--cwd` names.

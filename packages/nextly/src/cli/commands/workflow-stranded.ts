@@ -81,7 +81,8 @@ import { commandRun } from "./command-run";
  */
 interface StrandedRun extends StrandedOptions {
   adapter: DrizzleAdapter;
-  workflows: Iterable<RegisteredWorkflow>;
+  /** A list, not a one-pass iterator: the person's check reads it, then the list or the move. */
+  workflows: readonly RegisteredWorkflow[];
   rules: EntityRules;
 }
 
@@ -159,15 +160,39 @@ async function withStrandedRun<T>(
   try {
     const drizzleAdapter = adapter as unknown as DrizzleAdapter;
     await installStrandedRunResolver(drizzleAdapter, registry.values());
-    return await work({
-      adapter: drizzleAdapter,
-      workflows: registry.values(),
-      rules: entityRulesOf(configResult.config),
-      ...scopeOf(options),
-    });
+    return await work(
+      strandedRunOn(
+        drizzleAdapter,
+        registry.values(),
+        configResult.config,
+        options
+      )
+    );
   } finally {
     await adapter.disconnect();
   }
+}
+
+/**
+ * The run both commands work on, from the configuration's workflows, the access rules it declares
+ * and the scope given.
+ *
+ * @experimental
+ */
+export function strandedRunOn(
+  adapter: DrizzleAdapter,
+  workflows: Iterable<RegisteredWorkflow>,
+  config: Parameters<typeof entityRulesOf>[0],
+  options: StrandedOptions
+): StrandedRun {
+  return {
+    adapter,
+    // Kept as a list: the registry hands a one-pass iterator, which the person's check would
+    // otherwise use up before the list or the move reads it.
+    workflows: [...workflows],
+    rules: entityRulesOf(config),
+    ...scopeOf(options),
+  };
 }
 
 /** A registry row as a command reads it to register its entity's tables. */
