@@ -238,9 +238,7 @@ test("at the panel's narrowest, ten long presets wrap and scroll inside the popo
       .getByRole("dialog", { name: "Padding top" })
       .getByRole("radiogroup", { name: "Presets" });
     // "None", the ten, and any spacing the site has built in.
-    expect(await presets.getByRole("radio").count()).toBeGreaterThanOrEqual(
-      11
-    );
+    expect(await presets.getByRole("radio").count()).toBeGreaterThanOrEqual(11);
     const fit = await presets.evaluate(group => {
       const edge = group.getBoundingClientRect();
       const chips = [...group.querySelectorAll<HTMLElement>('[role="radio"]')];
@@ -279,11 +277,16 @@ test("a color popover opened from the panel's last row stays in the window", asy
   await page.setViewportSize(WINDOW);
   await openEditorWith(page, NODES, SECTION);
   const inspector = await styleOf(page, SECTION);
-  const row = inspector.locator('[data-section="background"] .nx-inspector__field').first();
+  const row = inspector
+    .locator('[data-section="background"] .nx-inspector__field')
+    .first();
   await placeNear(row, "bottom");
   const placed = await row.boundingBox();
   expect(placed?.y ?? 0).toBeGreaterThan(WINDOW.height - 120);
-  await row.getByRole("button", { name: /^Color for / }).first().click();
+  await row
+    .getByRole("button", { name: /^Color for / })
+    .first()
+    .click();
   const picker = page.locator(
     '[data-slot="popover-content"].nx-style-inspector__picker'
   );
@@ -311,9 +314,7 @@ test("Add CSS property's results stay above the panel's bottom edge", async ({
   const results = inspector.getByRole("listbox", { name: "CSS properties" });
   await expect(results.getByRole("option").first()).toBeVisible();
   const bottom = await inspector.evaluate(element => {
-    let scroller: HTMLElement | null = element.querySelector(
-      ".nx-css-picker"
-    );
+    let scroller: HTMLElement | null = element.querySelector(".nx-css-picker");
     while (
       scroller !== null &&
       !(
@@ -361,7 +362,9 @@ test("at the panel's narrowest, the Effects ranges and Background's Color are wh
     .first();
   await expect(note).toHaveText(/^Same as the text around it · \d+(\.\d)? px$/);
   expect(
-    await note.evaluate(element => element.scrollWidth <= element.clientWidth + 1)
+    await note.evaluate(
+      element => element.scrollWidth <= element.clientWidth + 1
+    )
   ).toBe(true);
 
   await styleOf(page, BOX);
@@ -369,7 +372,9 @@ test("at the panel's narrowest, the Effects ranges and Background's Color are wh
     ["Opacity", "0 to 100"],
     ["Duration", "0 to 10,000"],
   ] as const) {
-    const field = inspector.getByRole("textbox", { name: new RegExp(`^${name}`) });
+    const field = inspector.getByRole("textbox", {
+      name: new RegExp(`^${name}`),
+    });
     await expect(field).toHaveAttribute("placeholder", range);
     // The placeholder's drawn width fits the room inside the field.
     const room = await field.evaluate(input => {
@@ -393,19 +398,20 @@ test("at the panel's narrowest, the Effects ranges and Background's Color are wh
     .evaluate(row => row.firstElementChild?.getBoundingClientRect().width ?? 0);
   expect(track).toBeGreaterThanOrEqual(32);
   const label = inspector
-    .locator('[data-section="background"] .nx-style-inspector__field-label-text')
+    .locator(
+      '[data-section="background"] .nx-style-inspector__field-label-text'
+    )
     .first();
   await expect(label).toHaveText("Color");
   expect(
-    await label.evaluate(element => element.scrollWidth <= element.clientWidth + 1)
+    await label.evaluate(
+      element => element.scrollWidth <= element.clientWidth + 1
+    )
   ).toBe(true);
-
 });
 
 // Last: it narrows the window, which the editor keeps until it reloads.
-test("a scrolled list picks the row under the pointer", async ({
-  page,
-}) => {
+test("a scrolled list picks the row under the pointer", async ({ page }) => {
   test.setTimeout(180_000);
   // Short enough that the unit menu's list has to scroll.
   await page.setViewportSize({ width: 1280, height: 420 });
@@ -422,7 +428,9 @@ test("a scrolled list picks the row under the pointer", async ({
   await expect(list).toBeVisible();
   const viewport = list.locator("[data-radix-select-viewport]");
   expect(
-    await viewport.evaluate(element => element.scrollHeight > element.clientHeight)
+    await viewport.evaluate(
+      element => element.scrollHeight > element.clientHeight
+    )
   ).toBe(true);
   // A row in the list's view, and where it is drawn before any scrolling.
   const row = list

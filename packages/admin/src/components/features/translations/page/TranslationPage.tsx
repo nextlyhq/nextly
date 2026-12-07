@@ -12,6 +12,7 @@
  * @module components/features/translations/page/TranslationPage
  */
 
+import { PageHeader } from "@nextlyhq/ui";
 import {
   useEffect,
   useMemo,
@@ -24,16 +25,15 @@ import { FormProvider } from "react-hook-form";
 
 import { sourceValueAt } from "@admin/components/features/entries/container-text";
 import { entryTitleValue } from "@admin/components/features/entries/entry-title";
+import { HISTORY_REASON } from "@admin/components/features/entries/EntryForm/document-actions";
 import { DocumentLockBanner } from "@admin/components/features/entries/EntryForm/DocumentLockBanner";
 import { UnsavedChangesGuard } from "@admin/components/features/entries/EntryForm/UnsavedChangesGuard";
 import { VersionConflictDialog } from "@admin/components/features/entries/EntryForm/VersionConflictDialog";
 import { EntryLocaleProvider } from "@admin/components/features/entries/EntryLocaleContext";
-import {
-  OPEN_GATE,
-  type FieldGate,
-} from "@admin/components/features/entries/fields/field-admin-gates";
+import type { FieldGate } from "@admin/components/features/entries/fields/field-admin-gates";
 import { isRemovedFromCode } from "@admin/components/features/entries/removed-from-code-notice";
 import { RemovedFromCodeNotice } from "@admin/components/features/entries/RemovedFromCodeNotice";
+import { storedStampOf } from "@admin/components/features/entries/review/review-words";
 import { sameFormValue } from "@admin/components/features/versions/same-form-value";
 import { CONTENT_PAGE_MEASURE } from "@admin/components/layout/content-measure";
 import { PageContainer } from "@admin/components/layout/page-container";
@@ -66,6 +66,15 @@ import {
   dismissTranslationSuggestion,
   type TranslationUnit,
 } from "@admin/services/translationUnits";
+import type { ReleaseDocumentRef } from "@admin/types/releases";
+
+import {
+  TranslationHistoryBody,
+  TranslationHistoryControls,
+  TranslationHistoryProvider,
+} from "../history/TranslationHistory";
+import { useTranslationHistory } from "../history/useTranslationHistory";
+import { useTranslationReview } from "../workflow/useTranslationReview";
 
 import { languagesGoingLiveToo, languageStanding } from "./language-standing";
 import {
@@ -91,13 +100,14 @@ import {
   type ValuesPerLanguage,
 } from "./translation-fields";
 import type { ProvenanceClaim, TextClaim } from "./translation-save";
-import { TranslationActions } from "./TranslationActions";
+import { scopeOf, TranslationActions } from "./TranslationActions";
 import { TranslationCards } from "./TranslationCards";
 import {
   TranslationFieldRow,
+  useGateAround,
   type TranslationLanguage,
 } from "./TranslationFieldRow";
-import { statusWords, TranslationPanel } from "./TranslationPanel";
+import { PanelRow, statusWords, TranslationPanel } from "./TranslationPanel";
 import { TranslationStrip } from "./TranslationStrip";
 import { unitAt, unitsByAddress } from "./units";
 import { useClaimNotice } from "./useClaimNotice";
@@ -115,6 +125,9 @@ import {
 /** What a reader who may look and not write is told, as the editor tells them. */
 const READ_ONLY_FOR_READER =
   "Your access lets you view this, but not change it. If you need to change it, ask an admin.";
+
+/** Why a step waits while the page stores the language. */
+const SAVING_REASON = "Saving…";
 
 /** The banner's own choices, which the page's notice offers none of. */
 function offersNothing(): void {}
@@ -312,6 +325,24 @@ function titleOf(
 /** The document's id, as its read answers it. */
 function idOf(document: DocumentRow): string {
   return typeof document.id === "string" ? document.id : "";
+}
+
+/** The document, as its review is kept for; a Single is named by its slug. */
+function reviewedDocument(document: TranslatedDocument): ReleaseDocumentRef {
+  return {
+    scopeKind: document.kind,
+    scopeSlug: document.slug,
+    entryId: document.kind === "collection" ? document.id : "",
+  };
+}
+
+/** The stage the language stands in, and who it waits for, in words. */
+function stageWords(
+  stage: string | null,
+  waitingFor: string | null
+): string | undefined {
+  if (stage === null || stage.trim() === "") return undefined;
+  return waitingFor === null ? stage : `${stage}, waiting for ${waitingFor}`;
 }
 
 interface TranslationFormProps
@@ -598,6 +629,62 @@ function useWriteRights({ document, schema }: TranslationFormProps): {
   return { removed, offersEdits, readOnly: removed || !offersEdits };
 }
 
+/** The language's history: what is on screen, and what a restore may put back. */
+function usePageHistory(
+  { document, target, schema, units }: TranslationFormProps,
+  documentId: string,
+  set: TranslationFieldSet,
+  editing: TranslationFormState,
+  writesHeld: boolean
+) {
+  const scope = useMemo(
+    () => scopeOf(document, documentId),
+    [document, documentId]
+  );
+  return useTranslationHistory({
+    scope,
+    target,
+    form: editing.form,
+    restore: editing.restore,
+    fields: editing.fields,
+    rows: set.rows,
+    units,
+    readOnly: writesHeld,
+    historyEnabled: schema.historyEnabled,
+  });
+}
+
+/** Where the language stands in the workflow, and its stage in words. */
+function usePageReview(
+  { document, target, schema, written }: TranslationFormProps,
+  { isDirty, isSaving }: TranslationFormState,
+  readingHistory: boolean
+) {
+  const reviewed = useMemo(
+    () => (schema.hasStatus ? reviewedDocument(document) : undefined),
+    [schema.hasStatus, document]
+  );
+  const saving = isSaving ? SAVING_REASON : undefined;
+  const review = useTranslationReview({
+    document: reviewed,
+    language: target.code,
+    isDirty,
+    storedStamp: storedStampOf(written),
+    held: readingHistory ? HISTORY_REASON : saving,
+    ...(schema.workflowExpected === undefined
+      ? {}
+      : { workflowExpected: schema.workflowExpected }),
+  });
+  const { part, binding } = review;
+  const stage =
+    part &&
+    stageWords(
+      part.stageLabel ?? part.stage,
+      binding?.state.waitingFor ?? null
+    );
+  return { review, stage };
+}
+
 /** Everything the page draws of one document in one language. */
 function useTranslationView(props: TranslationFormProps) {
   const { document, target, source, schema, live, written, translations } =
@@ -633,8 +720,17 @@ function useTranslationView(props: TranslationFormProps) {
     site.getLocale(code) ?? { code, label: code, rtl: false };
   const recorded = translations?.[target.code]?.fields;
   const isOutOfDate = (name: string) => recorded?.[name]?.outOfDate === true;
+  const documentId = documentIdOf(document, live);
+  // Nothing may be put into the page, or moved on it, while this stands.
+  const writesHeld = rights.readOnly || editing.isSaving;
+  const history = usePageHistory(props, documentId, set, editing, writesHeld);
+  const readingHistory = history.host.viewingVersion !== null;
   return {
     ...rights,
+    ...usePageReview(props, editing, readingHistory),
+    writesHeld,
+    history,
+    readingHistory,
     site,
     set,
     title: titleOf(document, schema, live, site.defaultLocale),
@@ -652,7 +748,7 @@ function useTranslationView(props: TranslationFormProps) {
     ),
     pageSource: source ?? site.defaultLocale,
     paired: hasAnySource(set, levels, sources.sourceOf),
-    documentId: documentIdOf(document, live),
+    documentId,
   };
 }
 
@@ -662,7 +758,6 @@ interface PartProps {
   view: ReturnType<typeof useTranslationView>;
 }
 
-/** The way the server names the document at `document`, as its routes take it. */
 /** The value at a full form path, rows by their place between the steps. */
 function valueAt(
   values: Readonly<Record<string, unknown>>,
@@ -816,13 +911,15 @@ function FieldAt({
   ...part
 }: PartProps & { row: TranslationField }): JSX.Element | null {
   const { levels, set, sources, isOutOfDate } = part.view;
+  // What the unnamed groups around it pass down, as the form draws them.
+  const around = useGateAround(row.within);
   const outOfDate = isOutOfDate(row.name);
   const level = levels.get(row.name);
   if (level !== undefined) {
     return (
       <NestedTextLevel
         level={level}
-        inherited={OPEN_GATE}
+        inherited={around}
         // Said of the container only where it is not said of the texts inside.
         outOfDate={
           outOfDate &&
@@ -878,15 +975,9 @@ function FormBody({ props, view }: PartProps): JSX.Element {
   const { target } = props;
   const { form, isSaving, save } = view.editing;
   return (
-    <EntryLocaleProvider
-      // The value's direction is set on its control, so the field around it
-      // keeps the page's own.
-      value={{
-        locale: target.code,
-        rtl: false,
-        collectionLocalized: true,
-        isNonDefaultLocale: true,
-      }}
+    <TranslationHistoryBody
+      history={view.history}
+      actionsDisabled={view.writesHeld}
     >
       <FormProvider {...form}>
         <form
@@ -899,7 +990,7 @@ function FormBody({ props, view }: PartProps): JSX.Element {
           <Fields props={props} view={view} />
         </form>
       </FormProvider>
-    </EntryLocaleProvider>
+    </TranslationHistoryBody>
   );
 }
 
@@ -954,8 +1045,8 @@ function Head({ props, view }: PartProps): JSX.Element {
           { label: title },
         ]}
       />
-      {/* The trail shows it; a heading says it. */}
-      <h1 className="sr-only">{title}</h1>
+      {/* The trail shows it; the shared header says it, unseen. */}
+      <PageHeader title={title} className="sr-only" />
       <TranslationStrip
         sourceLabel={paired ? labelOf(pageSource) : undefined}
         targetLabel={target.label}
@@ -991,8 +1082,56 @@ function Head({ props, view }: PartProps): JSX.Element {
         }
         reload={props.reload}
         editorHref={editorAddress(document)}
+        review={view.review}
+        readingHistory={view.readingHistory}
+        around={actions => (
+          <TranslationHistoryControls
+            history={view.history}
+            actionsDisabled={view.writesHeld}
+          >
+            {actions}
+          </TranslationHistoryControls>
+        )}
       />
     </>
+  );
+}
+
+/**
+ * What the page is drawn within: the language being written, and its history.
+ * Around the header too, where a version's own actions read both.
+ */
+function PageFrame({
+  props,
+  view,
+  children,
+}: PartProps & { children: ReactNode }): JSX.Element {
+  const { target, schema } = props;
+  return (
+    <EntryLocaleProvider
+      // The value's direction is set on its control, so the field around it
+      // keeps the page's own.
+      value={{
+        locale: target.code,
+        rtl: false,
+        collectionLocalized: true,
+        isNonDefaultLocale: true,
+      }}
+    >
+      <TranslationHistoryProvider
+        history={view.history}
+        language={target.code}
+        canRestore={!view.readOnly}
+        writesRefused={view.removed}
+        isSaving={view.editing.isSaving}
+        lifecycle={schema.hasStatus}
+        {...(schema.retention === undefined
+          ? {}
+          : { retention: schema.retention })}
+      >
+        {children}
+      </TranslationHistoryProvider>
+    </EntryLocaleProvider>
   );
 }
 
@@ -1002,40 +1141,46 @@ function TranslationForm(props: TranslationFormProps): JSX.Element {
   const { editing, standing, behind, set } = view;
   useDocumentTitle(view.title);
   return (
-    <UnsavedChangesGuard
-      isDirty={editing.isDirty}
-      busy={editing.isSaving}
-      language={target.label}
-    >
-      <PageContainer width={CONTENT_PAGE_MEASURE}>
-        <Head props={props} view={view} />
-        <Notices props={props} view={view} />
-        <div className="@container/translation">
-          <div className="flex flex-col gap-6 @5xl/translation:flex-row">
-            <div className="min-w-0 flex-1">
-              <FormBody props={props} view={view} />
+    <PageFrame props={props} view={view}>
+      <UnsavedChangesGuard
+        isDirty={editing.isDirty}
+        busy={editing.isSaving}
+        language={target.label}
+      >
+        <PageContainer width={CONTENT_PAGE_MEASURE}>
+          <Head props={props} view={view} />
+          <Notices props={props} view={view} />
+          <div className="@container/translation">
+            <div className="flex flex-col gap-6 @5xl/translation:flex-row">
+              <div className="min-w-0 flex-1">
+                <FormBody props={props} view={view} />
+              </div>
+              <TranslationPanel
+                title={target.label}
+                status={
+                  schema.hasStatus
+                    ? statusWords(standing, translations?.[target.code], behind)
+                    : undefined
+                }
+                editorHref={editorAddress(document)}
+                shared={set.shared}
+                elsewhere={set.elsewhere}
+              >
+                {view.stage === undefined ? null : (
+                  <PanelRow name="Stage">{view.stage}</PanelRow>
+                )}
+              </TranslationPanel>
             </div>
-            <TranslationPanel
-              title={target.label}
-              status={
-                schema.hasStatus
-                  ? statusWords(standing, translations?.[target.code], behind)
-                  : undefined
-              }
-              editorHref={editorAddress(document)}
-              shared={set.shared}
-              elsewhere={set.elsewhere}
-            />
           </div>
-        </div>
-        <VersionConflictDialog
-          conflict={editing.conflict}
-          keepsRecoveryPoints={false}
-          compareHref={null}
-          onLoadCurrent={editing.loadCurrent}
-          onSaveAnyway={editing.saveAnyway}
-        />
-      </PageContainer>
-    </UnsavedChangesGuard>
+          <VersionConflictDialog
+            conflict={editing.conflict}
+            keepsRecoveryPoints={false}
+            compareHref={null}
+            onLoadCurrent={editing.loadCurrent}
+            onSaveAnyway={editing.saveAnyway}
+          />
+        </PageContainer>
+      </UnsavedChangesGuard>
+    </PageFrame>
   );
 }
