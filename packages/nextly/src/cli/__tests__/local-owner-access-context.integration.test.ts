@@ -34,6 +34,7 @@ import {
 import { restoredLanguages } from "../commands/i18n-restore";
 import { ensureI18nArchive } from "../../domains/i18n/migration/ensure-archive";
 import { nextlyI18nArchiveTables } from "../../schemas/nextly-i18n-archive";
+import { UNKNOWN_ARCHIVE_KIND } from "../../schemas/nextly-i18n-archive/ddl";
 import {
   permittedEntities,
   unmetNeeds,
@@ -164,18 +165,25 @@ describe.each(getConfiguredTestDialects())(
       }
     });
 
-    it("reads the languages a restore would write from its archive, the removed ones among them", async () => {
+    it("reads the languages a restore would write from its archive: its own kind's, the removed ones among them", async () => {
       const n = await boot(dialect);
       const adapter = adapterOf(n);
       // No archive yet: nothing to restore.
-      expect(await restoredLanguages(adapter, "posts", {})).toEqual([]);
+      expect(
+        await restoredLanguages(adapter, "posts", "collection", {})
+      ).toEqual([]);
       await ensureI18nArchive(adapter, adapter.getCapabilities().dialect);
       const { nextlyI18nArchive } = nextlyI18nArchiveTables(
         adapter.getCapabilities().dialect
       );
-      const row = (locale: string, field: string, collection = "posts") => ({
+      const row = (
+        locale: string,
+        field: string,
+        collection = "posts",
+        entityKind: string = "collection"
+      ) => ({
         collection,
-        entityKind: "collection",
+        entityKind,
         entryId: "e1",
         locale,
         field,
@@ -192,19 +200,31 @@ describe.each(getConfiguredTestDialects())(
           row("de", "title"),
           row("de", "summary"),
           row("es", "title", "pages"),
+          // A Single of the same slug: its rows are never this collection's to restore.
+          row("it", "title", "posts", "single"),
+          // Of no recorded kind: taken only where the restore names its kind.
+          row("pt", "title", "posts", UNKNOWN_ARCHIVE_KIND),
         ]);
 
-      expect((await restoredLanguages(adapter, "posts", {})).sort()).toEqual([
+      const languages = (
+        kind: "collection" | "single",
+        options: Parameters<typeof restoredLanguages>[3] = {}
+      ) =>
+        restoredLanguages(adapter, "posts", kind, options).then(found =>
+          [...found].sort()
+        );
+      expect(await languages("collection")).toEqual(["de", "fr"]);
+      expect(await languages("collection", { claimUnknown: true })).toEqual([
         "de",
         "fr",
+        "pt",
       ]);
-      expect(
-        await restoredLanguages(adapter, "posts", { field: "summary" })
-      ).toEqual(["de"]);
+      expect(await languages("single")).toEqual(["it"]);
+      expect(await languages("collection", { field: "summary" })).toEqual([
+        "de",
+      ]);
       // A named language is the one written, read from nothing.
-      expect(
-        await restoredLanguages(adapter, "posts", { locale: "fr" })
-      ).toEqual(["fr"]);
+      expect(await languages("collection", { locale: "fr" })).toEqual(["fr"]);
     });
   }
 );

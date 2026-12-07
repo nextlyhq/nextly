@@ -290,15 +290,16 @@ export async function deletions(): Promise<Record<string, number>> {
   return counts;
 }
 
-/** Who each `deleted` event of `gt_posts` names, in a stable order. */
+/** Who each `deleted` event of `gt_posts` names, and the name kept with it, in a stable order. */
 export async function deletionActors(): Promise<
-  Array<{ actorKind: string; actorId: string | null }>
+  Array<{ actorKind: string; actorId: string | null; actorName: string | null }>
 > {
   const rows = await instance!.adapter.select<{
     actorKind: string;
     actorId: string | null;
+    actorName: string | null;
   }>("nextly_content_events", {
-    columns: ["actorKind", "actorId"],
+    columns: ["actorKind", "actorId", "actorName"],
     where: {
       and: [
         { column: "subjectSlug", op: "=", value: "gt_posts" },
@@ -307,7 +308,11 @@ export async function deletionActors(): Promise<
     },
   });
   return rows
-    .map(row => ({ actorKind: row.actorKind, actorId: row.actorId ?? null }))
+    .map(row => ({
+      actorKind: row.actorKind,
+      actorId: row.actorId ?? null,
+      actorName: row.actorName ?? null,
+    }))
     .sort((a, b) =>
       `${a.actorKind}${a.actorId}`.localeCompare(`${b.actorKind}${b.actorId}`)
     );

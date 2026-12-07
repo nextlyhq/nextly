@@ -348,6 +348,16 @@ describe.each(getConfiguredTestDialects())(
       expect(refused.code, refused.out).toBe(2);
       expect(refused.out).toContain("ACTING_PERSON_NOT_PERMITTED");
       expect(refused.out).not.toContain("Restored");
+      // Its dry run names the same refusal, judged on the same languages.
+      const preview = await nextly([
+        "i18n:restore",
+        "--collection",
+        "posts",
+        "--dry-run",
+      ]);
+      expect(preview.out).toContain(
+        "Ed may not run `nextly i18n:restore` here: it needs `update-posts`."
+      );
     });
 
     it("i18n:restore goes on where every language its archive holds is one the editor may write", async () => {

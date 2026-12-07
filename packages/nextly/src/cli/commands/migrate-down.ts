@@ -1349,11 +1349,7 @@ function settlerOf(
 ): () => Promise<void> {
   // Who the records name: the person the command line acts as, where it resolved one.
   const actor = runActor();
-  return () =>
-    settleRetiredDocumentEvents(
-      { ...run, logger, ...(actor === undefined ? {} : { actor }) },
-      "up"
-    );
+  return () => settleRetiredDocumentEvents({ ...run, logger, ...actor }, "up");
 }
 
 /**
@@ -1617,13 +1613,12 @@ export async function downDatabaseDeps(args: {
       // After the DOWN's commit: nothing here may report it failed, so what cannot be recorded now
       // is said and left for the next run, which records it before it applies a file.
       const logger = args.logger ?? QUIET;
-      const actor = runActor();
       await deletionEventsOfRetiredDocuments({
         adapter,
         db,
         dialect,
         logger,
-        ...(actor === undefined ? {} : { actor }),
+        ...runActor(),
       }).catch((error: unknown) => {
         logger.warn(
           `${unit.source} is rolled back; the deletion events of what it dropped were not recorded (${

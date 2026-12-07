@@ -196,13 +196,13 @@ export function runActingPerson(): ActingPerson | undefined {
 }
 
 /**
- * The actor a command's records name: the person the run acts as, where it resolved one;
- * undefined otherwise, for the writer's own default.
+ * What a command's records name: the person the run acts as, as an actor and by the name kept
+ * beside it, where it resolved one; nothing otherwise, for the writer's own default.
  *
  * @experimental
  */
-export function runActor(): RequestActor | undefined {
+export function runActor(): { actor?: RequestActor; actorName?: string } {
   return settled?.kind === "person"
-    ? { type: "user", id: settled.userId }
-    : undefined;
+    ? { actor: { type: "user", id: settled.userId }, actorName: settled.name }
+    : {};
 }

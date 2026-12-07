@@ -2894,14 +2894,13 @@ function metadataArgsOf(
   deps: MigrateCoreDeps,
   judgedLeftovers: readonly string[]
 ): Parameters<typeof reconcileMigrationMetadata>[0] {
-  // Who the run's records name: the person the command line acts as, where it resolved one.
-  const actor = runActor();
   return {
     adapter: deps.adapter as unknown as DrizzleAdapter,
     db: deps.db,
     dialect: deps.dialect,
     migrationsDir: deps.migrationsDir,
-    ...(actor === undefined ? {} : { actor }),
+    // Who the run's records name: the person the command line acts as, where it resolved one.
+    ...runActor(),
     ...(deps.declared === undefined ? {} : { declared: deps.declared }),
     ...(deps.registryRows === undefined
       ? {}

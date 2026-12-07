@@ -23,7 +23,7 @@
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import type { Command } from "commander";
-import { and, eq, getTableName } from "drizzle-orm";
+import { and, eq, getTableName, inArray } from "drizzle-orm";
 
 import {
   readStoredFieldGroupTables,
@@ -46,6 +46,7 @@ import { loadUiSchema } from "../../domains/schema/ui-schema/loader";
 import { NextlyError } from "../../errors/nextly-error";
 import type { RuleContextConfig } from "../../init/code-rule-context";
 import { nextlyI18nArchiveTables } from "../../schemas/nextly-i18n-archive";
+import { UNATTRIBUTED_ARCHIVE_KINDS } from "../../schemas/nextly-i18n-archive/ddl";
 import { createContext, type CommandContext } from "../context";
 import { reportDryRun, type DryRunChange } from "../dry-run";
 import { exitWithError, type CliError } from "../errors";
@@ -176,7 +177,14 @@ export async function runI18nRestore(
       slug,
       restoreArgsFor,
       logger,
-      configResult.config
+      configResult.config,
+      // The languages the real run would judge the person on, read the same way.
+      adapter =>
+        restoredLanguages(adapter, slug, entity.kind, {
+          locale: options.locale,
+          field: options.field,
+          claimUnknown: options.kind !== undefined,
+        })
     );
     return;
   }
@@ -213,7 +221,12 @@ export async function runI18nRestore(
           await restoredLanguages(
             adapter as unknown as DrizzleAdapter,
             slug,
-            options
+            entity.kind,
+            {
+              locale: options.locale,
+              field: options.field,
+              claimUnknown: options.kind !== undefined,
+            }
           ),
           configResult.config
         );
@@ -278,17 +291,21 @@ interface ArchiveLanguagesDb {
 }
 
 /**
- * The languages a restore of `slug` would write: the one `--locale` names, or each language the
- * archive holds for it (and for `--field`, where given), read as one distinct list in the
- * database rather than with the values. Any kind's rows count, so the list is never narrower
- * than the restore's.
+ * The languages a restore of `slug`, an entity of `kind`, would write: the one `--locale` names,
+ * or each language the archive holds for it (and for `--field`, where given), read as one
+ * distinct list in the database rather than with the values. The rows are the restore's own: of
+ * its entity's kind, and of no recorded kind only where it takes those (`claimUnknown`, as
+ * naming `--kind` does). The real run and its dry run both judge the person on this one list.
  *
  * @experimental
  */
 export async function restoredLanguages(
   adapter: DrizzleAdapter,
   slug: string,
-  options: Pick<I18nRestoreCommandOptions, "locale" | "field">
+  kind: ResolvedEntityTable["kind"],
+  options: Pick<I18nRestoreCommandOptions, "locale" | "field"> & {
+    claimUnknown?: boolean;
+  }
 ): Promise<string[]> {
   if (options.locale !== undefined) return [options.locale];
   const { nextlyI18nArchive } = nextlyI18nArchiveTables(adapter.dialect);
@@ -300,6 +317,10 @@ export async function restoredLanguages(
     .where(
       and(
         eq(nextlyI18nArchive.collection, slug),
+        inArray(nextlyI18nArchive.entityKind, [
+          kind,
+          ...(options.claimUnknown === true ? UNATTRIBUTED_ARCHIVE_KINDS : []),
+        ]),
         ...(options.field !== undefined
           ? [eq(nextlyI18nArchive.field, toSnakeCase(options.field))]
           : [])
@@ -401,7 +422,8 @@ async function previewRestore(
     companionTableName: string
   ) => Omit<Parameters<typeof restoreI18nArchive>[0], "adapter">,
   logger: CommandContext["logger"],
-  config: RuleContextConfig
+  config: RuleContextConfig,
+  languagesOf: (adapter: DrizzleAdapter) => Promise<string[]>
 ): Promise<void> {
   const adapter = await openCommandAdapter({ dryRun: true }, logger);
   // Its database is not there, which the open has already said.
@@ -410,18 +432,14 @@ async function previewRestore(
     const restoreArgs = restoreArgsFor(
       await companionOf(adapter, entity, slug)
     );
-    const result = await restoreI18nArchive({
-      adapter: adapter as unknown as DrizzleAdapter,
-      ...restoreArgs,
-      dryRun: true,
-    });
-    // The real run's refusal, where the person acted as may not write a language it would.
+    // The real run's refusal, where the person acted as may not write a language it would: asked
+    // first, as the real run asks it before the restore does anything.
     try {
       await refuseUnlessMayRestore(
         adapter as unknown as DrizzleAdapter,
         entity,
         slug,
-        result.locales,
+        await languagesOf(adapter as unknown as DrizzleAdapter),
         config
       );
     } catch (error) {
@@ -432,6 +450,11 @@ async function previewRestore(
       });
       return;
     }
+    const result = await restoreI18nArchive({
+      adapter: adapter as unknown as DrizzleAdapter,
+      ...restoreArgs,
+      dryRun: true,
+    });
     reportDryRun(logger, {
       changes: restoreDryRunChanges(result, restoreArgs),
     });

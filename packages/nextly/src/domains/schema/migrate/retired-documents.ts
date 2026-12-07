@@ -495,6 +495,8 @@ export interface RetirementRun {
    * the system where none is acted as.
    */
   actor?: RequestActor;
+  /** The person's name, kept beside the events that name them. */
+  actorName?: string;
 }
 
 /** What a run did with the captures it found. */
@@ -698,7 +700,8 @@ async function settleCapture(
           adapter,
           head,
           captured,
-          run.actor ?? { type: "system" }
+          run.actor ?? { type: "system" },
+          run.actorName
         );
       }
       await reachStopPoint(`${name}: recorded deletion events`);
@@ -717,7 +720,8 @@ async function recordDeletions(
   adapter: DrizzleAdapter,
   head: CaptureHead,
   captured: CapturedIds,
-  actor: RequestActor
+  actor: RequestActor,
+  personName: string | undefined
 ): Promise<void> {
   for (const id of captured.ids) {
     await recordWriteEvent(
@@ -727,6 +731,7 @@ async function recordDeletions(
         subject: { kind: head.kind, slug: head.slug, id },
         kind: "deleted",
         actor,
+        ...(personName === undefined ? {} : { personName }),
       }
     );
   }

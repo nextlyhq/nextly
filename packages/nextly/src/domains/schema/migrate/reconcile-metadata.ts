@@ -158,6 +158,8 @@ export interface ReconcileMetadataDeps {
    * the system where none is acted as.
    */
   actor?: RequestActor;
+  /** The person's name, where `actor` is a person, kept beside the records that name them. */
+  actorName?: string;
   /** What the run's declared schema names, which old Builder files are judged against. */
   declared?: DeclaredNames;
   logger: ReconcileLogger;
@@ -709,7 +711,7 @@ export async function settleRetiredDocumentEvents(
 /** What settling the captures of retired entities needs, and where it says what it did. */
 type RetirementDeps = Pick<
   ReconcileMetadataDeps,
-  "adapter" | "dialect" | "db" | "logger" | "actor"
+  "adapter" | "dialect" | "db" | "logger" | "actor" | "actorName"
 >;
 
 /** The run whose captures are settled, reading through the handle it was given. */
@@ -719,6 +721,7 @@ function retirementRunOf(deps: RetirementDeps): RetirementRun {
     db: deps.db ?? deps.adapter.getDrizzle(),
     dialect: deps.dialect,
     ...(deps.actor === undefined ? {} : { actor: deps.actor }),
+    ...(deps.actorName === undefined ? {} : { actorName: deps.actorName }),
   };
 }
 

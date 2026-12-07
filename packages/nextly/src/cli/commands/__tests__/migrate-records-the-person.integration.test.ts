@@ -1,7 +1,7 @@
 /**
  * A migration run by the command line on a database on this machine records the person it acts
- * as: the deletion event of each document a removal in code ends names that person, not the
- * system, on PostgreSQL, MySQL and SQLite. Where no person is acted as (before any administrator
+ * as: the deletion event of each document a removal in code ends names that person, with the
+ * name kept beside it, not the system, on PostgreSQL, MySQL and SQLite. Where no person is acted as (before any administrator
  * exists, or on a database that is not on this machine), it names the system, as before.
  *
  * The person is the one the run's gate settled at its first connection (`settleRunPerson`), as
@@ -47,8 +47,8 @@ describeEachDialect("a removal in code, run as a person", dialect => {
 
     expect(await migrate(gone)).toBeUndefined();
     expect(await deletionActors()).toEqual([
-      { actorKind: "person", actorId: "ada" },
-      { actorKind: "person", actorId: "ada" },
+      { actorKind: "person", actorId: "ada", actorName: "Ada" },
+      { actorKind: "person", actorId: "ada", actorName: "Ada" },
     ]);
   });
 
@@ -58,8 +58,8 @@ describeEachDialect("a removal in code, run as a person", dialect => {
 
     expect(await migrate(gone)).toBeUndefined();
     expect(await deletionActors()).toEqual([
-      { actorKind: "system", actorId: null },
-      { actorKind: "system", actorId: null },
+      { actorKind: "system", actorId: null, actorName: null },
+      { actorKind: "system", actorId: null, actorName: null },
     ]);
   });
 });
