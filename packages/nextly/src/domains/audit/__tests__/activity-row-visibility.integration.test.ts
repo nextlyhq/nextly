@@ -56,12 +56,14 @@ import { writeStoredClosedMark } from "../../meta/closed-to-super-admin-marks";
 import {
   activityRowNarrowing,
   resolveActivityViewer,
+  securityKindReadRule,
   visibleActivityRows,
   type ActivityLogRow,
   type ActivityViewer,
 } from "../activity-log-access";
 import { narrowingCondition } from "../activity-log-predicates";
 import { parseActivityLogQuery } from "../activity-log-query";
+import { SECURITY_KINDS } from "../security-kinds";
 import {
   activityLogFilterChoices,
   listActivityLog,
@@ -1619,6 +1621,55 @@ describe.each(getConfiguredTestDialects())(
       );
       expect(unansweredChoices.targets.collections).not.toContain(POSTS);
       expect(unansweredChoices.incomplete).toBe(true);
+    });
+
+    it("offers the actions about a document only to a reader who may read some content", async () => {
+      // A collection whose rule refuses everyone, granted to both Editors,
+      // and an open one granted to one of them.
+      const locked = "av_locked_only";
+      const open = "av_open_too";
+      current = await createTestNextly({
+        dialect,
+        seedPublic: true,
+        collections: [
+          defineCollection({
+            slug: locked,
+            grants: { presets: ["editor"] },
+            access: { read: () => false },
+            fields: [text({ name: "title" })],
+          }),
+          defineCollection({ slug: open, fields: [text({ name: "title" })] }),
+        ],
+      });
+      const t = current;
+      const lockedOnly = await presetHolder(t, "editor");
+      const reader = await presetHolder(t, "editor");
+      await grantTo(t, lockedOnly, "read", ["activity-log"]);
+      await grantTo(t, reader, "read", ["activity-log", open]);
+      const actionsOf = async (userId: string) =>
+        (
+          await activityLogFilterChoices(t.adapter, {
+            auth: session(userId),
+            caller: readerOf(userId),
+          })
+        ).actions.map(action => action.id);
+      // Read from the declarations, never listed here.
+      const documentKinds = Object.keys(SECURITY_KINDS).filter(
+        kind => securityKindReadRule(kind) === "document"
+      );
+      expect(documentKinds.length).toBeGreaterThan(0);
+
+      // The control: a reader of the open collection is offered them.
+      expect(await actionsOf(reader)).toEqual(
+        expect.arrayContaining(documentKinds)
+      );
+      // A reader whose only collection refuses them every row is not: the
+      // database's narrowing keeps that collection for its rule, but the
+      // access decision admits nothing of it.
+      const offered = await actionsOf(lockedOnly);
+      for (const kind of documentKinds) {
+        expect(offered, kind).not.toContain(kind);
+      }
     });
 
     it("records an unruled collection as unanswered, not refused, when the reader's grants cannot be read", async () => {

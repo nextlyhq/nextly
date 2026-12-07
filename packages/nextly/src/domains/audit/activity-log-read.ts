@@ -50,6 +50,7 @@ import {
   activityRowNarrowing,
   readableActivityContent,
   resolveActivityViewer,
+  securityKindReadRule,
   visibleActivityRows,
   type ActivityLogRow,
   type ActivityRowNarrowing,
@@ -1261,18 +1262,25 @@ async function agentChoices(
   };
 }
 
-/** The security kinds and plugin kinds `narrowing` lets a reader see. */
+/**
+ * The security kinds and plugin kinds a reader is offered: those `narrowing`
+ * lets them see, and of the kinds about a document, only while they may read
+ * some collection or Single. The narrowing keeps a collection whose rule
+ * could admit a row, a superset for the read; a choice is offered only on
+ * the access decision, as the content targets are.
+ */
 function securityKindChoices(
-  narrowing: ActivityRowNarrowing
+  narrowing: ActivityRowNarrowing,
+  readsContent: boolean
 ): ActivityLogChoice[] {
   const kinds: ActivityLogChoice[] = [];
   for (const [kind, declared] of Object.entries(SECURITY_KINDS)) {
-    if (
+    const offered =
       narrowing.kind === "everything" ||
-      (narrowing.kind === "some" && narrowing.securityKinds.includes(kind))
-    ) {
-      kinds.push({ id: kind, label: declared.label });
-    }
+      (narrowing.kind === "some" &&
+        narrowing.securityKinds.includes(kind) &&
+        (readsContent || securityKindReadRule(kind) !== "document"));
+    if (offered) kinds.push({ id: kind, label: declared.label });
   }
   if (
     narrowing.kind === "everything" ||
@@ -1403,7 +1411,10 @@ export async function activityLogFilterChoices(
       ...ACTIVITY_ACTIONS.filter(
         action => !(aiOff && action === "refused")
       ).map(id => ({ id, label: ACTION_LABELS[id] })),
-      ...securityKindChoices(narrowing),
+      ...securityKindChoices(
+        narrowing,
+        content.collections.length + content.singles.length > 0
+      ),
     ],
     ...(agentChoicesOf?.choices ?? {}),
     who: { people, keys },
