@@ -808,6 +808,37 @@ describe.each(getConfiguredTestDialects())(
       expect(JSON.stringify(read.items[0])).not.toContain(CLOSED_TITLE);
     });
 
+    it("finds a closed collection's rows by their entry only for a reader shown the entry", async () => {
+      const f = await boot(dialect);
+      const closedEntry = f.rows.find(entry => f.labelOf(entry) === "closed");
+      const entryId = String(closedEntry?.row.entryId);
+      const byEntry = (id: string) =>
+        parseActivityLogQuery(
+          new URLSearchParams({ target: `entry:${CLOSED}:${id}` }),
+          { aiOff: false, pluginFilters: [] }
+        );
+      const readAs = (userId: string, id: string) =>
+        listActivityLog(
+          f.t.adapter,
+          { auth: session(userId), caller: readerOf(userId) },
+          byEntry(id)
+        );
+      // A reader of the closed collection finds its row by the entry.
+      const reader = await readAs(f.custom, entryId);
+      expect(reader.items.map(item => item.id)).toContain(
+        `activity:${String(closedEntry?.row.id)}`
+      );
+      // The owner is shown that row without the entry, so it is not found by
+      // the entry: the answer is the one an entry no row names gets.
+      const owner = await readAs(f.owner, entryId);
+      const none = await readAs(f.owner, "av-no-such-entry");
+      expect(owner.items).toEqual([]);
+      expect({ hasNext: owner.hasNext, incomplete: owner.incomplete }).toEqual({
+        hasNext: none.hasNext,
+        incomplete: none.incomplete,
+      });
+    });
+
     it("shows an owner rows about a removed collection or a deleted entry without the document", async () => {
       // A collection plainly removed, one closed and then removed, and a
       // deleted entry's download: nothing can judge them any more.

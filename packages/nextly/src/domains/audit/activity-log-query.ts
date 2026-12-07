@@ -681,6 +681,27 @@ export function meetsRefinements(
   );
 }
 
+/**
+ * Whether a row as the reader is shown it still carries the entry `query`
+ * asks for, when it asks for one. The database and `meetsRefinements` match
+ * the stored row, but a row redacted for its reader has lost its entry, and
+ * finding it by that entry would tell the reader which entry it was about.
+ * Read after the rows are judged, on what they show.
+ */
+export function keepsTarget(
+  entry: ActivityLogRow,
+  query: ActivityLogQuery
+): boolean {
+  const target = query.target;
+  if (target?.kind !== "entry") return true;
+  if (entry.source === "activity") {
+    return (
+      entry.row.collection === target.slug && entry.row.entryId === target.id
+    );
+  }
+  return targetInFacts(target, activityMetadataOf(entry.row.metadata));
+}
+
 /** The actions an update is told apart by: the event its marks name. */
 const UPDATE_EVENTS: readonly string[] = ["saved", "published", "unpublished"];
 

@@ -67,6 +67,7 @@ import { allOf, type ActivityTrail } from "./activity-log-predicates";
 import {
   ACTIVITY_ACTIONS,
   filtersDigestInput,
+  keepsTarget,
   meetsRefinements,
   parseActivityLogQuery,
   trailCondition,
@@ -484,6 +485,8 @@ class Walk {
       for (const entry of judged.rows) {
         const position = byId.get(keyOf(entry));
         if (position === undefined) continue;
+        // A row redacted of the entry asked for is not found by it.
+        if (!keepsTarget(entry, this.query)) continue;
         visible.push(entry);
         positions.set(entry, position);
       }
