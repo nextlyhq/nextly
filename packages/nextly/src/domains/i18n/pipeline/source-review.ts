@@ -91,12 +91,21 @@ interface ReviewFingerprints {
   sourceFingerprint?: string;
 }
 
+/** What is told of the translation shown, beside what changed in its source. */
+interface TranslationShown extends ReviewFingerprints {
+  /**
+   * Where the translation shown came from, as its record says: the held draft's where that is what
+   * is shown; null where it has no record.
+   */
+  origin: FieldRecord["origin"] | null;
+}
+
 /**
  * What changed in a translated field's source since its translation was made: the source then
  * (`before`) and now (`after`), each in the field's stored form. `available` tells a source that was
  * empty, whose `before` is empty, from one whose text is not there to show.
  */
-export type SourceChange = ReviewFingerprints &
+export type SourceChange = TranslationShown &
   (
     | {
         available: true;
@@ -471,8 +480,10 @@ export async function sourceChange(
     record,
     await translationSourcesPresent(adapter, store.logger)
   );
-  const shown: ReviewFingerprints =
-    fingerprint === undefined ? {} : { valueFingerprint: fingerprint };
+  const shown: TranslationShown = {
+    origin: record?.origin ?? null,
+    ...(fingerprint === undefined ? {} : { valueFingerprint: fingerprint }),
+  };
   const { sourceLocale } = source;
   if (sourceLocale === undefined) {
     return { ...shown, available: false, reason: "original" };

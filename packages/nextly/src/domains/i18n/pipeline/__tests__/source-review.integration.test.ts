@@ -477,6 +477,7 @@ describe.each(getConfiguredTestDialects())(
         after: "Hello",
         valueFingerprint: valueFingerprint("Hola"),
         sourceFingerprint: valueFingerprint("Hello"),
+        origin: "person",
       });
 
       const banner = { kind: "single", slug: "banner" } as const;
@@ -664,6 +665,56 @@ describe.each(getConfiguredTestDialects())(
       expect(await sourceChange(note, ANN, inSpanish())).toMatchObject({
         before: "Hello",
         valueFingerprint: valueFingerprint("Borrador"),
+      });
+    });
+
+    // Broken by naming no origin, and by naming the live record's to a caller shown the held draft.
+    it("names the origin of the value shown: the held draft's to an editor, the live one's to a reader", async () => {
+      await boot(dialect);
+      const note = await entry("notes", { title: "Hi" });
+      await save(note, "en", { status: "published" });
+      await save(note, "es", {
+        title: "Hola",
+        status: "published",
+        _provenance: { title: { origin: "machine", engine: "deepl" } },
+      });
+      // Held, and written by a person.
+      await save(note, "es", { title: "Borrador" });
+      expect((await recordsOf()).map(row => row.origin)).toEqual([
+        "machine",
+        "person",
+      ]);
+
+      expect(await sourceChange(note, ANN, inSpanish())).toMatchObject({
+        valueFingerprint: valueFingerprint("Borrador"),
+        origin: "person",
+      });
+      expect(await sourceChange(note, BEN, inSpanish())).toMatchObject({
+        valueFingerprint: valueFingerprint("Hola"),
+        origin: "machine",
+      });
+    });
+
+    // Broken by naming the live record's origin of a held draft that cleared the value.
+    it("names no origin where the value shown has no record", async () => {
+      await boot(dialect);
+      const note = await clearedInDraft();
+      expect(await sourceChange(note, ANN, inSpanish())).toMatchObject({
+        available: false,
+        origin: null,
+      });
+      // The control: the live value has its record.
+      expect(await sourceChange(note, BEN, inSpanish())).toMatchObject({
+        origin: "person",
+      });
+
+      await t!.adapter.delete("nextly_translation_provenance", {
+        and: [{ column: "locale", op: "=", value: "es" }],
+      });
+      expect(await sourceChange(note, BEN, inSpanish())).toMatchObject({
+        available: false,
+        reason: "unknown-origin",
+        origin: null,
       });
     });
 
@@ -1319,6 +1370,7 @@ describe.each(getConfiguredTestDialects())(
         after: "ONE",
         valueFingerprint: valueFingerprint("uno"),
         sourceFingerprint: valueFingerprint("ONE"),
+        origin: "person",
       });
     });
 
@@ -1366,6 +1418,7 @@ describe.each(getConfiguredTestDialects())(
         after: "Hello",
         valueFingerprint: valueFingerprint("Hola"),
         sourceFingerprint: valueFingerprint("Hello"),
+        origin: "person",
       });
       expect((await agesOf(page))[META_TITLE]).toBe(true);
 
