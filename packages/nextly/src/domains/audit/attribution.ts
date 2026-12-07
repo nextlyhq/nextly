@@ -221,12 +221,107 @@ export function storedName(value: unknown): string | undefined {
  * being at most 63 characters, so a long one is kept.
  */
 function holdsCredential(name: string): boolean {
+  return holdsKnownCredential(name) || LONG_UNBROKEN_RUN.test(name);
+}
+
+/**
+ * Whether `text` holds a credential of a known shape anywhere in it: one the
+ * running-text scanner finds, a whole value with a credential's shape, a
+ * Nextly API key, or an authorization value. The part of
+ * {@link holdsCredential} that judges by shape alone, without the long-run
+ * rule a name is held to, so a row's short facts (a request path, a
+ * collection's slug) are judged by the same shapes without a long path being
+ * taken for a token.
+ *
+ * An authorization value is judged by what follows its scheme, not by the
+ * scheme word: the shared shapes take any `Basic …` or `Bearer …` for a
+ * credential, which would drop ordinary text such as an API key named "Basic
+ * reporting". So the scheme words are taken out before the shared shapes
+ * read the text, and an authorization value counts only when it carries a
+ * token: a Bearer token of {@link BEARER_TOKEN_MIN} or more characters, or
+ * Basic credentials that decode to `user:password`.
+ */
+export function holdsKnownCredential(text: string): boolean {
+  const withoutSchemes = text.replace(AUTH_SCHEME_WORD, "");
   return (
-    looksLikeSecret(name) ||
-    redactCredentialsInText(name) !== name ||
-    NEXTLY_KEY.test(name) ||
-    LONG_UNBROKEN_RUN.test(name)
+    holdsBearerToken(text) ||
+    holdsBasicCredentials(text) ||
+    looksLikeSecret(withoutSchemes) ||
+    redactCredentialsInText(withoutSchemes) !== withoutSchemes ||
+    NEXTLY_KEY.test(text)
   );
+}
+
+/**
+ * An authorization scheme's word with the space after it, taken out whole so
+ * the value that followed is read as the start of the text, as the shared
+ * whole-value shapes read a value: "Bearer ghp_…" is read as "ghp_…".
+ */
+const AUTH_SCHEME_WORD = /\b(?:bearer|basic)\s+/gi;
+
+/** The shortest value after `Bearer` read as a token. */
+const BEARER_TOKEN_MIN = 16;
+
+/**
+ * `Bearer` and a token: an unbroken run of the token characters RFC 6750
+ * allows, however it is made up. An opaque token may be letters alone, so no
+ * digit is asked for; the length alone tells a token from a word such as
+ * "bearer bot".
+ */
+const BEARER_TOKEN = new RegExp(
+  `\\bbearer\\s+[A-Za-z0-9._~+/=-]{${BEARER_TOKEN_MIN},}`,
+  "i"
+);
+
+/** `Basic` and a base64 value, each one found in the text. */
+const BASIC_VALUE = /\bbasic\s+([A-Za-z0-9+/]{4,}={0,2})(?![A-Za-z0-9+/=])/gi;
+
+/** Whether `text` holds `Bearer` followed by a token. */
+function holdsBearerToken(text: string): boolean {
+  return BEARER_TOKEN.test(text);
+}
+
+/**
+ * Basic credentials as RFC 7617 defines them once decoded: a user id with no
+ * colon, which may be empty, a colon, and a password, neither holding a
+ * control character. Any script counts, so `admin:pässword` is one.
+ */
+const BASIC_CREDENTIALS = /^[^\p{Cc}:]*:[^\p{Cc}]*$/u;
+
+/** Decodes bytes as UTF-8, refusing any that are not valid UTF-8. */
+const STRICT_UTF8 = new TextDecoder("utf-8", { fatal: true });
+
+/** The text base64 decodes to, or `undefined` when it is not UTF-8 text. */
+function decodedText(base64: string): string | undefined {
+  try {
+    return STRICT_UTF8.decode(Buffer.from(base64, "base64"));
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Whether `text` holds `Basic` followed by base64, padded or not, that
+ * decodes to `user:password`, which is what Basic credentials are. A word
+ * that merely uses base64's letters ("Basic reporting") has a length base64
+ * never has, or decodes to bytes that are not text or hold no colon, and is
+ * kept.
+ */
+function holdsBasicCredentials(text: string): boolean {
+  for (const match of text.matchAll(BASIC_VALUE)) {
+    const digits = match[1].replace(/=+$/, "");
+    // One digit past a whole group of four encodes no byte: not base64.
+    if (digits.length % 4 === 1) continue;
+    const decoded = decodedText(digits);
+    if (
+      decoded !== undefined &&
+      decoded.length > 1 &&
+      BASIC_CREDENTIALS.test(decoded)
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /** A Nextly API key's documented prefix, followed by its id. */

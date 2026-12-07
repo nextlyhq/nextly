@@ -3950,6 +3950,18 @@ export function parseRestRoute(
     };
   }
 
+  // Whether scheduled work is running, answered by who asks
+  // (`/scheduled-work`, optionally naming one document). Its handler owns its
+  // authorization.
+  if (resource === "scheduled-work" && !id && httpMethod === "GET") {
+    return {
+      service: "scheduledWork",
+      operation: "single",
+      method: "readScheduledWork",
+      routeParams,
+    };
+  }
+
   // Handle Collections endpoints
   if (resource === "collections") {
     // Nested version history is matched first: it sits deeper than the entry

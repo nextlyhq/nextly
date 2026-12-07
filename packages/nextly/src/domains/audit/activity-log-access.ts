@@ -65,10 +65,12 @@ import { existingDocumentIds } from "../../services/lib/readable-documents";
 import {
   historyOfRemovedDocuments,
   statedKindOf,
+  statesAnotherKind,
   subjectOf,
   withoutDocument,
 } from "./activity-subject";
 import { CORE_DOTTED_AUDIT_KINDS } from "./core-dotted-kinds";
+import type { SecurityKind } from "./security-kinds";
 import { SETTINGS_ACTIVITY_NAMESPACES } from "./settings-activity-namespaces";
 
 /**
@@ -354,6 +356,52 @@ const DOCUMENT_AUDIT_KINDS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * The security rows an owner alone reads, named rather than left to the
+ * fall-through: a request refused by the cross-site check names nobody and no
+ * document, so no one's own read rule can judge it. Typed against the kinds,
+ * so a renamed kind fails to compile here. A retention window changing is
+ * configuration taking effect rather than anything a person did, and it names
+ * no person, list or document whose read rule could judge it, so the record of
+ * the change is the owners'.
+ */
+const OWNER_AUDIT_KINDS: ReadonlySet<string> = new Set<SecurityKind>([
+  "csrf-failed",
+  "audit-retention-changed",
+]);
+
+/** The rule a security kind is named under, with what that rule needs. */
+type SecurityKindRule =
+  | { readonly rule: "lists"; readonly lists: readonly SystemList[] }
+  | { readonly rule: "document" }
+  | { readonly rule: "owner" };
+
+/**
+ * Which rule reads a security kind: a list's read, a document's read rule, an
+ * owner's alone, or `undefined` for a kind no rule here names. The one
+ * classification: the reader's dispatch ({@link auditNeed}) and the summary a
+ * test reads ({@link securityKindReadRule}) both take it from here.
+ */
+function securityKindRule(kind: string): SecurityKindRule | undefined {
+  const lists = AUDIT_KINDS_BY_LISTS.get(kind);
+  if (lists) return { rule: "lists", lists };
+  if (DOCUMENT_AUDIT_KINDS.has(kind)) return { rule: "document" };
+  if (OWNER_AUDIT_KINDS.has(kind)) return { rule: "owner" };
+  return undefined;
+}
+
+/**
+ * The name of the rule that reads a security kind, or `undefined` for one
+ * that falls through to owners only. Derived from {@link securityKindRule},
+ * which the reader dispatches on, and exported so a test holds every declared
+ * security kind to a rule of its own: a kind added without one fails it.
+ */
+export function securityKindReadRule(
+  kind: string
+): SecurityKindRule["rule"] | undefined {
+  return securityKindRule(kind)?.rule;
+}
+
+/**
  * Whether a row's recorded language can be judged: none recorded, a site
  * without languages, or one the site still configures. A language the site no
  * longer has is not read as its default, as the document checks do not.
@@ -453,10 +501,22 @@ function auditNeed(
   documents: DocumentVisibilityScope
 ): RowNeed {
   const kind = textOf(row.kind) ?? "";
-  const lists = AUDIT_KINDS_BY_LISTS.get(kind);
-  if (lists) return { kind: "lists", lists };
-  if (DOCUMENT_AUDIT_KINDS.has(kind)) {
-    return documentRowNeed(kind, row, documents);
+  // A kind named under a rule is read by that rule; the switch is exhaustive,
+  // so a rule added to the classification without a dispatch fails to build.
+  const named = securityKindRule(kind);
+  if (named !== undefined) {
+    switch (named.rule) {
+      case "lists":
+        return { kind: "lists", lists: named.lists };
+      case "document":
+        return documentRowNeed(kind, row, documents);
+      case "owner":
+        return { kind: "owner" };
+      default: {
+        const unhandled: never = named;
+        return unhandled;
+      }
+    }
   }
   // A plugin's kind (`<plugin>.<name>`): plugins declare no permission for
   // their kinds, so the site settings read decides.
@@ -490,13 +550,12 @@ function installLevelNeed(
   const registered = documents.kinds.get(slug);
   if (registered === undefined) return { kind: "unjudgeable" };
   // A row naming no document is judged by its slug's rule only while the
-  // slug is still the kind the row was written for: a collection's row (a
-  // row from before rows stated their kind is a collection's) under a slug a
-  // Single now holds, or the reverse, is judged by nothing. So is one in a
-  // language the site no longer has.
-  const stated = statedKindOf(row) ?? "collection";
+  // slug is still the kind the row was written for (`statesAnotherKind`, the
+  // rule the dashboard's feed reads rows by too); otherwise nothing judges
+  // it. So is one in a language the site no longer has.
   const locale = textOf(row.locale) ?? null;
-  return stated === registered && languageKnown(locale, documents)
+  return !statesAnotherKind(row, documents.kinds) &&
+    languageKnown(locale, documents)
     ? { kind: "entity", slug, locale, expected: registered }
     : { kind: "unjudgeable" };
 }
@@ -642,9 +701,9 @@ function verdictKey(slug: string, locale: string | null): string {
  */
 async function entityVerdicts(
   asked: readonly { slug: string; locale: string | null }[],
-  viewer: ResolvedViewer
+  caller: ReadCaller
 ): Promise<EntityVerdicts> {
-  const access = readAccessCaller(viewer.caller);
+  const access = readAccessCaller(caller);
   const byLocale = new Map<string | null, string[]>();
   for (const { slug, locale } of asked) {
     const slugs = byLocale.get(locale);
@@ -769,7 +828,7 @@ async function contentVerdicts<T extends ActivityLogRow>(
     readableSlugs,
     failed,
     unanswered,
-  } = await entityVerdicts(asked, viewer);
+  } = await entityVerdicts(asked, viewer.caller);
   const noted = new Map(unanswered);
   const probeFailed = (slug: string, error: unknown) => {
     if (!noted.has(slug)) noted.set(slug, failureCode(error));
@@ -789,14 +848,16 @@ async function contentVerdicts<T extends ActivityLogRow>(
       !documentsFailed.has(groupKeyOf(row.ref))
   );
   // A refused activity row whose document is gone is kept, redacted, by the
-  // card's own rule; a refused security row whose document is gone is one
-  // nothing can judge, so an owner's, without the document.
-  const redacted = await historyOfRemovedDocuments(
+  // rule the dashboard's Team activity card keeps it by; a refused security
+  // row whose document is gone is one nothing can judge, so an owner's,
+  // without the document.
+  const redacted = await keptHistoryOfRemovedDocuments(
     refused.flatMap(row =>
       row.entry.source === "activity" ? [row.entry.row] : []
     ),
+    viewer.caller,
     viewer.documents,
-    probeFailed
+    { verdicts: { readable: entities, failed }, onProbeFailure: probeFailed }
   );
   const goneToOwner = viewer.owner
     ? await goneDocuments(
@@ -822,6 +883,54 @@ async function contentVerdicts<T extends ActivityLogRow>(
     closedToOwner: await closedToOwner(refusedCollections, viewer),
     unanswered: noted,
   };
+}
+
+/**
+ * Of activity rows whose document `caller` may not read, the ones kept,
+ * redacted, because the document is gone: the history of a deleted entry,
+ * which says an event happened, by whom and when, without the document.
+ *
+ * Kept only for a reader of the entry's collection IN THE LANGUAGE THE ROW
+ * RECORDS, as its read rule answers in that language, and only while the
+ * site still has that language: a row the log would judge by nothing
+ * (`activityNeed`) keeps nothing. Otherwise a deletion made in a language a
+ * reader may not read would still tell them it happened.
+ *
+ * The one rule for it: the log's rows and the dashboard's Team activity
+ * card both keep a deleted entry's history through this. `verdicts`, where
+ * given, are the reader's read verdicts the caller already asked for these
+ * rows (keyed by {@link verdictKey}), so they are not asked twice.
+ */
+export async function keptHistoryOfRemovedDocuments(
+  refused: readonly Record<string, unknown>[],
+  caller: ReadCaller,
+  documents: DocumentVisibilityScope,
+  options: {
+    verdicts?: Pick<EntityVerdicts, "readable" | "failed">;
+    /** Told the collection of each existence probe that could not answer. */
+    onProbeFailure?: (slug: string, error: unknown) => void;
+  } = {}
+): Promise<Map<Record<string, unknown>, Record<string, unknown>>> {
+  const judged = refused.flatMap(row => {
+    const need = activityNeed(row, documents);
+    return need.kind === "document" ? [{ row, ref: need.ref }] : [];
+  });
+  if (judged.length === 0) return new Map();
+  const verdicts =
+    options.verdicts ??
+    (await entityVerdicts(
+      judged.map(({ ref }) => ({ slug: ref.slug, locale: ref.locale ?? null })),
+      caller
+    ));
+  const kept = judged.filter(
+    ({ ref }) =>
+      verdicts.readable.has(groupKeyOf(ref)) && !verdicts.failed.has(ref.slug)
+  );
+  return historyOfRemovedDocuments(
+    kept.map(({ row }) => row),
+    documents,
+    options.onProbeFailure
+  );
 }
 
 /**

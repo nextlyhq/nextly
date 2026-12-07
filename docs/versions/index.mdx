@@ -332,7 +332,9 @@ has no entry route, so its events, and a release's, are read by subject:
 or empty, while more remains.
 
 A document's events are kept while it exists, whatever its versions' limit. Once it is
-deleted, its events stay readable for the activity log's window, then are removed.
+deleted, its events stay readable for the activity log's window, then are removed. While the
+content registry cannot answer, a deleted document's events are refused to every caller held to
+access rules.
 
 ## Retention
 

@@ -9,6 +9,11 @@
  * the check that follows sees it (on MySQL's repeatable read, a plain read
  * first would fix that transaction's snapshot from before the change). So the
  * order of the calls is the property, per transaction.
+ *
+ * The alerts are written in the order of their unique key, as the index
+ * stores them: on MySQL, two runs at once writing them in any other order
+ * can end one run as a deadlock, when its insert lands in the gap the other
+ * run is waiting to lock.
  */
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -33,6 +38,8 @@ type Transactions = string[][];
  */
 function recording() {
   const transactions: Transactions = [];
+  /** Each alert as written, in the order written, across transactions. */
+  const written: Array<{ userId: string; dedupeKey: string }> = [];
   const db = {
     dialect: "mysql",
     tableExists: async () => true,
@@ -60,6 +67,12 @@ function recording() {
         },
         upsert: async (table: string, row: Record<string, unknown>) => {
           calls.push(`upsert ${table}`);
+          if (table === NOTICES_TABLE) {
+            written.push({
+              userId: String(row.userId),
+              dedupeKey: String(row.dedupeKey),
+            });
+          }
           return { id: row.id };
         },
         insert: async (table: string) => {
@@ -71,7 +84,7 @@ function recording() {
       return work(tx);
     },
   };
-  return { db: db as unknown as ReleasesDbApi, transactions };
+  return { db: db as unknown as ReleasesDbApi, transactions, written };
 }
 
 /** A repository whose publishers are these people. */
@@ -116,5 +129,24 @@ describe("the publishers' job", () => {
     );
     // Three chunks of alerts, then the short transaction that judges them.
     expect(upserts).toEqual([100, 100, 50, 0]);
+  });
+
+  it("writes the alerts in the order of their unique key, whatever order the publishers come in", async () => {
+    registerNoticeKind(RELEASE_STOPPED_NOTICE);
+    const { db, written } = recording();
+    const publishers = Array.from({ length: 250 }, (_, i) => `p${i}`);
+
+    expect(await repositoryOf(db, publishers).tellPublishers(STOP)).toBe(250);
+
+    // Everyone once, and the keys as the notices service wrote them, read
+    // off the rows rather than worked out here again.
+    expect(written.map(alert => alert.userId).sort()).toEqual(
+      [...publishers].sort()
+    );
+    const keys = written.map(alert => alert.dedupeKey);
+    expect(keys).toEqual([...keys].sort());
+    // The publishers' own order is not the keys' order, so a run that kept
+    // it would fail the line above.
+    expect(written.map(alert => alert.userId)).not.toEqual(publishers);
   });
 });

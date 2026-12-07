@@ -79,6 +79,20 @@ describe("the completeness check", () => {
     ).toEqual([]);
   });
 
+  it("passes a content read, and a content write that can print a secret (control)", async () => {
+    expect(
+      await operationListProblems([
+        {
+          source: { kind: "core" },
+          operations: [
+            readOperation({ content: "read" }),
+            writeOperation({ content: "write", printsSecret: true }),
+          ],
+        },
+      ])
+    ).toEqual([]);
+  });
+
   it.each(Object.entries(REQUIRED_FACTS))(
     "refuses a declaration without its %s, for that reason alone",
     async (fact, refusal) => {
@@ -105,6 +119,16 @@ describe("the completeness check", () => {
       "no examples",
       { examples: [] as unknown as OperationDefinition["examples"] },
       "it has no example",
+    ],
+    [
+      "a content write at the read level",
+      { content: "write" },
+      "it writes content but is declared at the read level",
+    ],
+    [
+      "a content read above the read level",
+      { level: "change", dryRun: true, content: "read" },
+      'it only reads content but is declared at the "change" level',
     ],
     [
       "a permission with no name",
@@ -147,6 +171,12 @@ describe("a declaration plain JavaScript got wrong", () => {
     ["input", noValidate, "its input schema is not a Standard Schema"],
     ["output", noValidate, "its output schema is not a Standard Schema"],
     ["chatExposed", "yes", 'its chat mark is "yes", not true or false'],
+    [
+      "printsSecret",
+      false,
+      "its secret mark is false; it may only be true, or left out",
+    ],
+    ["content", "edit", 'its content mark "edit" is neither read nor write'],
     [
       "source",
       { kind: "plugni", name: "posts" },
