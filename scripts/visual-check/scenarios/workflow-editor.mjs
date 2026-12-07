@@ -25,6 +25,10 @@
  * - `?state=list-shapes`: the notes list, searched to five notes of the view's own, one in each
  *   kind of stage (Drafting, In review, Approved, sent back for changes, a removed stage), so the
  *   Review column draws every shape;
+ * - `/admin/content/waiting?state=waiting-shapes`: "Waiting for my review", with a note in review,
+ *   one approved and one sent back for changes waiting for the signed-in account, so the page
+ *   draws each kind's shape; the Review column is scrolled into view where the table is wider
+ *   than the window;
  * - `/admin/collections/history-notes?state=no-workflow`: an editor no workflow holds.
  *
  * A removed stage is staged in the visual check's own database (`e2e/support/removed-stage.mjs`),
@@ -187,6 +191,36 @@ export default async (page, { route }) => {
       id,
       page.getByRole("button", { name: /^publish$/i }).first()
     );
+    return;
+  }
+  if (state === "waiting-shapes") {
+    const stamp = `v${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    const note = kind =>
+      created(page, "reviewed-notes", {
+        title: `Spring launch, ${kind} ${stamp}`,
+        summary: "What changes for readers when the spring range goes live.",
+      });
+    const review = await note("in review");
+    const approved = await note("approved");
+    const sentBack = await note("sent back");
+    for (const id of [review, approved, sentBack]) {
+      await stepped(page, id, "submit");
+    }
+    await stepped(page, approved, "approve");
+    await stepped(page, sentBack, "requestChanges", "Shorten the intro.");
+    await page.goto("/admin/content/waiting", { waitUntil: "load" });
+    const table = page.getByRole("table", { name: "Waiting for my review" });
+    await table
+      .getByRole("row")
+      .filter({ hasText: stamp })
+      .first()
+      .waitFor({ timeout: 30_000 });
+    // The Review column is the third: brought into view where the table scrolls sideways.
+    await table
+      .getByRole("columnheader", { name: "Review" })
+      .evaluate(cell =>
+        cell.scrollIntoView({ inline: "center", block: "nearest" })
+      );
     return;
   }
   if (state === "list-shapes") {
