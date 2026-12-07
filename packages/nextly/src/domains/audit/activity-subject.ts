@@ -259,7 +259,19 @@ export function withoutDocument(
           subjectKind: row.subjectKind,
           collection: row.collection,
         }) ?? null);
-  return { ...row, entryId: null, entryTitle: null, metadata: null, keptEvent };
+  // Whether the row named a document before it went, so a reader can tell a
+  // deleted entry's row from one about its whole collection, still without
+  // saying which entry.
+  const namedDocument =
+    row.namedDocument === true || stringOr(row.entryId) !== undefined;
+  return {
+    ...row,
+    entryId: null,
+    entryTitle: null,
+    metadata: null,
+    keptEvent,
+    namedDocument,
+  };
 }
 
 /**

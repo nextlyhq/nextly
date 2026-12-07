@@ -1003,6 +1003,15 @@ function principalWordsOf(actor: RowActor, words: string): string {
   return approval === -1 ? rest : rest.slice(0, approval);
 }
 
+/**
+ * Whether a row's document is gone: it named one, the redaction of a row
+ * whose document no longer exists took it out, and it is not a closed
+ * collection's row shown to an owner, whose entry still exists.
+ */
+function documentGone(row: Record<string, unknown>): boolean {
+  return row.namedDocument === true && row.closedToOwners !== true;
+}
+
 /** What an activity row is about. */
 function activityTargetOf(row: Record<string, unknown>): ActivityLogTarget {
   const slug = String(row.collection);
@@ -1013,9 +1022,13 @@ function activityTargetOf(row: Record<string, unknown>): ActivityLogTarget {
   ) {
     return { kind: "settings", slug };
   }
+  const gone = documentGone(row);
   if (subject === "single") {
-    return { kind: "single", slug, label: textOf(row.entryTitle) };
+    return gone
+      ? { kind: "single", slug, exists: false }
+      : { kind: "single", slug, label: textOf(row.entryTitle) };
   }
+  if (gone) return { kind: "entry", slug, exists: false };
   const id = textOf(row.entryId);
   // A row whose entry the rules took out (deleted since, or closed to the
   // reader) names its collection alone.
@@ -1049,10 +1062,16 @@ function securityTargetOf(
       exists: names.keys.has(key),
     };
   }
+  const gone = documentGone(entry.row);
   const single = textOf(metadata?.single);
-  if (single !== null) return { kind: "single", slug: single };
+  if (single !== null) {
+    return gone
+      ? { kind: "single", slug: single, exists: false }
+      : { kind: "single", slug: single };
+  }
   const collection = textOf(metadata?.collection);
   if (collection === null) return null;
+  if (gone) return { kind: "entry", slug: collection, exists: false };
   const id = textOf(metadata?.entryId) ?? textOf(metadata?.id);
   return id === null
     ? { kind: "collection", slug: collection }

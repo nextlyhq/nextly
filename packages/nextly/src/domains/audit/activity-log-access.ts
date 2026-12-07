@@ -1028,7 +1028,13 @@ function auditWithoutDocument(
   if (metadata === null) return { ...row, metadata: null };
   const kept: Record<string, unknown> = { ...metadata };
   for (const key of DOCUMENT_KEYS) delete kept[key];
-  return { ...row, metadata: storedAs(row.metadata, kept) };
+  // Whether its facts named a document, so a reader can tell a deleted
+  // entry's row from one about its whole collection, still without the entry.
+  const namedDocument =
+    row.namedDocument === true ||
+    typeof metadata.entryId === "string" ||
+    typeof metadata.id === "string";
+  return { ...row, metadata: storedAs(row.metadata, kept), namedDocument };
 }
 
 /**
