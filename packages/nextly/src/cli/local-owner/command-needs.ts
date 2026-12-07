@@ -14,6 +14,7 @@
  * @module cli/local-owner/command-needs
  * @experimental
  */
+import type { RunTarget } from "./setup-only";
 
 /** A permission a command needs. */
 export type CommandNeed =
@@ -29,10 +30,9 @@ export type CommandNeed =
 /** The options a command's needs may depend on, as Commander parsed them. */
 type CommandOptions = Readonly<Record<string, unknown>>;
 
-/** The slugs of the configuration's Singles and field groups, for telling a slug's kind. */
-export interface ConfiguredSlugs {
-  singles: ReadonlySet<string>;
-  fieldGroups: ReadonlySet<string>;
+/** What the running command has said about its work before connecting. */
+export interface RunFacts {
+  target?: RunTarget;
 }
 
 const system = (action: string, resource: string): CommandNeed => ({
@@ -41,41 +41,30 @@ const system = (action: string, resource: string): CommandNeed => ({
   resource,
 });
 
+/** The permission a change to the site's structure needs. */
+const STRUCTURE = system("update", "settings");
+
 /**
- * `i18n:restore`'s need: an update of the entity it restores into, of the kind `--kind` names or
- * the configuration gives the slug. A field group's archive restores into every entity using it,
- * a change to the site's structure, so it needs `update-settings`.
+ * `i18n:restore`'s need: an update of the entity it chose to restore into, which it declares
+ * before connecting, Builder-made entities included. A field group's archive restores into every
+ * entity using it, a change to the site's structure, so it needs `update-settings`. A restore
+ * that named no entity is held to that too, never let through on a guess from the slug.
  */
-function restoreNeeds(
-  options: CommandOptions,
-  configured: ConfiguredSlugs
-): CommandNeed[] {
-  const slug = options.collection;
-  if (typeof slug !== "string" || slug === "") return [];
-  const kind =
-    typeof options.kind === "string"
-      ? options.kind
-      : configured.singles.has(slug)
-        ? "single"
-        : configured.fieldGroups.has(slug)
-          ? "field-group"
-          : "collection";
-  if (kind === "field-group") return [system("update", "settings")];
+function restoreNeeds(_options: CommandOptions, run: RunFacts): CommandNeed[] {
+  const target = run.target;
+  if (target === undefined || target.kind === "fieldGroup") return [STRUCTURE];
   return [
     {
       kind: "entity",
       action: "update",
-      entity: { kind: kind === "single" ? "single" : "collection", slug },
+      entity: { kind: target.kind, slug: target.slug },
     },
   ];
 }
 
 /** Each command that acts as a person, by its words, and what it needs. */
 export const COMMAND_NEEDS: Readonly<
-  Record<
-    string,
-    (options: CommandOptions, configured: ConfiguredSlugs) => CommandNeed[]
-  >
+  Record<string, (options: CommandOptions, run: RunFacts) => CommandNeed[]>
 > = {
   // Plugins' durable event deliveries are background work: reported and abandoned by whoever
   // manages it in the admin.

@@ -49,6 +49,7 @@ import {
   restoreCollectionRequired,
   restoreEntityRefusal,
 } from "../errors/areas/sync";
+import { declareRunTarget } from "../local-owner/setup-only";
 import { openCommandAdapter, withAdapter } from "../utils/adapter";
 import { requireDatabaseEnv } from "../utils/command-prerequisites";
 import { loadConfig } from "../utils/config-loader";
@@ -135,6 +136,9 @@ export async function runI18nRestore(
     );
   }
   const { entity } = chosen;
+  // The entity chosen, Builder-made ones included, is what the person acted as must be allowed
+  // to change: the gate reads it at the first connection, below.
+  declareRunTarget({ kind: entity.kind, slug });
 
   logger.keyValue("Entity", `${slug} (${entity.kind})`);
   if (options.locale) logger.keyValue("Locale", options.locale);

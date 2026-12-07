@@ -9,10 +9,18 @@
  * reaches subcommands (`media orphans` must be among them), and setup commands quietly made to
  * act as a person, or data commands quietly let run as no one (both pinned below).
  */
+import { resolve } from "node:path";
+
 import { describe, expect, it } from "vitest";
 
 import { COMMAND_NEEDS } from "../local-owner/command-needs";
-import { COMMAND_KINDS, commandWords, kindOf } from "../local-owner/setup-only";
+import {
+  beginLocalOwnerRun,
+  COMMAND_KINDS,
+  commandWords,
+  kindOf,
+  runNeedingPerson,
+} from "../local-owner/setup-only";
 import { createProgram } from "../program";
 
 import { commandAt, commandPaths } from "./helpers/answer-only-invocations";
@@ -76,21 +84,27 @@ describe("the local owner rule's classification", () => {
     expect(Object.keys(COMMAND_NEEDS).sort()).toEqual(
       paths.filter(name => kindOf(name) === "person").sort()
     );
-    const none = { singles: new Set<string>(), fieldGroups: new Set<string>() };
     // A command that deletes or rewrites data needs a permission of its own; the workflow
     // commands judge each collection and Single themselves.
     for (const [name, needs] of Object.entries(COMMAND_NEEDS)) {
       if (name.startsWith("workflow:")) continue;
-      expect(needs({ collection: "posts" }, none), name).not.toEqual([]);
+      expect(needs({ collection: "posts" }, {}), name).not.toEqual([]);
     }
-    // A restore is an update of the entity it restores into, of the kind it names.
+  });
+
+  it("holds a restore to the entity the command chose, whatever the slug's spelling suggests", () => {
+    const restore = COMMAND_NEEDS["i18n:restore"];
+    // The command's own choice, a Builder field group named like a collection, decides.
     expect(
-      COMMAND_NEEDS["i18n:restore"]?.(
+      restore?.(
+        { collection: "hero" },
+        { target: { kind: "fieldGroup", slug: "hero" } }
+      )
+    ).toEqual([{ kind: "system", action: "update", resource: "settings" }]);
+    expect(
+      restore?.(
         { collection: "home" },
-        {
-          singles: new Set(["home"]),
-          fieldGroups: new Set(),
-        }
+        { target: { kind: "single", slug: "home" } }
       )
     ).toEqual([
       {
@@ -99,5 +113,18 @@ describe("the local owner rule's classification", () => {
         entity: { kind: "single", slug: "home" },
       },
     ]);
+    // A restore that connects before naming its entity is held to the structure permission,
+    // never let through on a guess.
+    expect(restore?.({ collection: "posts" }, {})).toEqual([
+      { kind: "system", action: "update", resource: "settings" },
+    ]);
+  });
+
+  it("records the project folder a run works in as an absolute path, before a command moves", () => {
+    const command = commandAt(program, ["media", "orphans"]);
+    beginLocalOwnerRun(command, { cwd: "app" });
+    expect(runNeedingPerson()?.cwd).toBe(resolve(process.cwd(), "app"));
+    beginLocalOwnerRun(command, {});
+    expect(runNeedingPerson()?.cwd).toBe(process.cwd());
   });
 });

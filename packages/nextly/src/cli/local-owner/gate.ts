@@ -62,12 +62,11 @@ async function refusalFor(
     command: run.command,
   });
   if (person.kind === "refused") return person.error;
-  // The configuration the command loaded before connecting declares the rules, and tells a
-  // slug's kind.
+  // What the command needs, from its options and the entity it chose before connecting; the
+  // configuration it loaded then declares the rules.
   const config = getCachedConfig()?.config;
   const needs = (COMMAND_NEEDS[run.command] ?? (() => []))(run.options, {
-    singles: new Set((config?.singles ?? []).map(each => each.slug)),
-    fieldGroups: new Set((config?.fieldGroups ?? []).map(each => each.slug)),
+    target: run.target,
   });
   const unmet = await unmetNeeds(
     adapter,

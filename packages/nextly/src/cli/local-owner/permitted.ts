@@ -147,9 +147,14 @@ export async function permittedEntities(
   entities: readonly EntityRef[],
   rules: EntityRules
 ): Promise<Set<string>> {
+  // Asked once per entity, however many of its parts are handed in: a refusal is remembered as
+  // an allowance is.
+  const asked = new Set<string>();
   const permitted = new Set<string>();
   for (const entity of entities) {
-    if (permitted.has(entity.slug)) continue;
+    const key = `${entity.kind}:${entity.slug}`;
+    if (asked.has(key)) continue;
+    asked.add(key);
     if (await mayAct(adapter, person, action, entity, rules)) {
       permitted.add(entity.slug);
     }

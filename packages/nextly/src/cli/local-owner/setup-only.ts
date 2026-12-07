@@ -15,6 +15,8 @@
  * @module cli/local-owner/setup-only
  * @experimental
  */
+import { resolve } from "node:path";
+
 import type { Command } from "commander";
 
 import type { ActingPerson } from "./person";
@@ -110,8 +112,13 @@ interface LocalOwnerRun {
   kind: CommandKind;
   /** The command's own options, as Commander parsed them: what it needs may depend on them. */
   options: Readonly<Record<string, unknown>>;
-  /** The project folder the run works in: `--cwd`, else the folder it was started in. */
+  /**
+   * The project folder the run works in, absolute: `--cwd`, else the folder it was started in.
+   * Resolved as the run begins, since a command may enter the folder before it connects.
+   */
   cwd: string;
+  /** The entity the command chose to work on, once it has (`declareRunTarget`). */
+  target?: RunTarget;
   verbose: boolean;
   noColor: boolean;
 }
@@ -129,11 +136,25 @@ export function beginLocalOwnerRun(
     command: words,
     kind: kindOf(words),
     options: command.opts(),
-    cwd: globals.cwd ?? process.cwd(),
+    cwd: resolve(globals.cwd ?? process.cwd()),
     verbose: globals.verbose === true,
     noColor: globals.color === false,
   };
   settled = undefined;
+}
+
+/** An entity a command works on, as it chose it: the archive's spelling of its kind. */
+export interface RunTarget {
+  kind: "collection" | "single" | "fieldGroup";
+  slug: string;
+}
+
+/**
+ * Records the entity the running command chose to work on, before it connects, so the gate
+ * holds the person to that entity's permission rather than one guessed from the slug.
+ */
+export function declareRunTarget(target: RunTarget): void {
+  if (run !== undefined) run = { ...run, target };
 }
 
 /** The run's command, when it needs a person; undefined for setup work or outside a run. */
