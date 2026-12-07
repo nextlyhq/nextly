@@ -58,6 +58,36 @@ describe("the notices settings read", () => {
 describe("the notices settings change", () => {
   afterEach(() => container.clear());
 
+  /** An update as an untyped caller could send it. */
+  type UpdateArgs = Parameters<
+    ReturnType<typeof createNoticesNamespace>["settings"]["update"]
+  >[0];
+
+  it.each([
+    ["a switch that is not a boolean", { email: "false", inApp: true }],
+    ["a field that is not a switch", { emial: false, inApp: true }],
+  ])(
+    "refuses a change with %s beside a valid one, and saves nothing",
+    async (_what, change) => {
+      const saved: unknown[] = [];
+      container.registerSingleton("noticesService", () => ({
+        updateSetting: async (...args: unknown[]) => {
+          saved.push(args);
+          return {};
+        },
+      }));
+      const args = {
+        userId: "alice",
+        kind: "test.assigned",
+        ...change,
+      } as unknown as UpdateArgs;
+      await expect(
+        createNoticesNamespace().settings.update(args)
+      ).rejects.toMatchObject({ code: "INVALID_INPUT" });
+      expect(saved).toEqual([]);
+    }
+  );
+
   it("refuses a change naming no switch, as REST does, and saves nothing", async () => {
     const saved: unknown[] = [];
     container.registerSingleton("noticesService", () => ({

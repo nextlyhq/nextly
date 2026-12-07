@@ -36,6 +36,10 @@ import { container } from "../di";
 import { wholeListMeta } from "../dispatcher/helpers/service-envelope";
 import { NOTICE_NAME_MAX } from "../domains/notices/notice-kinds";
 import {
+  namesASwitch,
+  NOTICE_SETTING_SWITCHES,
+} from "../domains/notices/notice-settings";
+import {
   NOTICE_TABS,
   type NoticesService,
   type NoticeTab,
@@ -316,13 +320,9 @@ export const markNoticesUndone = withErrorHandler(async (req: Request) => {
 
 /** A change to one kind's switches: the kind, and either or both switches. */
 const settingChangeBody = z
-  .object({
-    kind: kindName,
-    inApp: z.boolean().optional(),
-    email: z.boolean().optional(),
-  })
+  .object({ kind: kindName, ...NOTICE_SETTING_SWITCHES })
   .strict()
-  .refine(body => body.inApp !== undefined || body.email !== undefined);
+  .refine(namesASwitch);
 
 /**
  * The signed-in person's notification settings: one row per kind they may

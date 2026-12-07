@@ -12,14 +12,18 @@
  *
  * @module direct-api/namespaces/notices
  */
+import { z } from "zod";
+
 import { container } from "../../di/container";
 import {
   toPaginationMeta,
   wholeListMeta,
 } from "../../dispatcher/helpers/service-envelope";
-import type {
-  NoticeSetting,
-  NoticeSettingChange,
+import {
+  namesASwitch,
+  NOTICE_SETTING_SWITCHES,
+  type NoticeSetting,
+  type NoticeSettingChange,
 } from "../../domains/notices/notice-settings";
 import type {
   InboxCounts,
@@ -151,6 +155,12 @@ function service(): NoticesService {
   return container.get<NoticesService>("noticesService");
 }
 
+/** A Direct API change past its person and kind: one or both switches. */
+const SETTING_CHANGE = z
+  .object(NOTICE_SETTING_SWITCHES)
+  .strict()
+  .refine(namesASwitch);
+
 export function createNoticesNamespace(): NoticesNamespace {
   return {
     find: async args => {
@@ -173,21 +183,20 @@ export function createNoticesNamespace(): NoticesNamespace {
         return { items, meta: wholeListMeta(items.length) };
       },
       update: async ({ userId, kind, ...change }) => {
-        // A change naming neither switch as a boolean saves nothing, so it
-        // is refused, as REST refuses the same body, not answered as saved.
-        if (
-          typeof change.inApp !== "boolean" &&
-          typeof change.email !== "boolean"
-        ) {
+        // Checked whole, as REST checks the same body: a change naming no
+        // switch, or carrying anything but the two switches as booleans, is
+        // refused rather than saved in part.
+        const parsed = SETTING_CHANGE.safeParse(change);
+        if (!parsed.success) {
           throw NextlyError.invalidInput({
             message:
-              "A notification setting change needs inApp or email, true or false.",
+              "A notification setting change is `{ userId, kind, inApp?, email? }`, naming at least one switch as true or false.",
             logContext: { kind },
           });
         }
         return {
           message: "Notification setting saved.",
-          item: await service().updateSetting(userId, kind, change),
+          item: await service().updateSetting(userId, kind, parsed.data),
         };
       },
       reset: async args => ({

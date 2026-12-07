@@ -21,6 +21,8 @@
  *
  * @module domains/notices/notice-settings
  */
+import { z } from "zod";
+
 import { NextlyError } from "../../errors";
 import { NOTICE_SETTINGS_TABLE } from "../../schemas/notice-settings/table-name";
 import { uuidV7 } from "../../utils/uuid-v7";
@@ -83,6 +85,20 @@ export interface NoticeSetting {
  * @experimental
  */
 export type NoticeSettingChange = Partial<NoticeChoice>;
+
+/**
+ * A change's two switches as a caller outside the process's types sends
+ * them, REST and the Direct API alike: each optional, and a boolean.
+ */
+export const NOTICE_SETTING_SWITCHES = {
+  inApp: z.boolean().optional(),
+  email: z.boolean().optional(),
+};
+
+/** Whether a change names a switch, without which it saves nothing. */
+export function namesASwitch(change: NoticeSettingChange): boolean {
+  return change.inApp !== undefined || change.email !== undefined;
+}
 
 /** What the settings read and write through. */
 export interface NoticeSettingsDb {
