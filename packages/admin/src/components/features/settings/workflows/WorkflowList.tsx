@@ -7,6 +7,10 @@
  * it everywhere (its saved label and colour, else the code's label), with how many documents are
  * recorded in each. A card opens the workflow's own page. Above them, each Schema Builder
  * collection or Single whose workflow could not be used at this start.
+ *
+ * Collections and Singles are named as the Content menu names them, from its one cached read,
+ * which the admin's sidebar holds on every page, so naming them costs no request of its own; one
+ * the menu doesn't list (internal, or not yet read) is named by its address.
  */
 
 import { Badge } from "@nextlyhq/ui";
@@ -16,6 +20,10 @@ import type React from "react";
 import { WorkflowFallbackNotice } from "@admin/components/features/schema-builder/builder-settings-modal/WorkflowFallbackNotice";
 import { Link } from "@admin/components/ui/link";
 import { ROUTES, buildRoute } from "@admin/constants/routes";
+import {
+  useContentMenuCollections,
+  useContentMenuSingles,
+} from "@admin/hooks/queries/useContentMenu";
 import { useWorkflowFallbacks } from "@admin/hooks/queries/useWorkflows";
 import { cn } from "@admin/lib/utils";
 import type { WorkflowSummary } from "@admin/types/workflows";
@@ -44,6 +52,25 @@ export function WorkflowSourceBadge({
   );
 }
 
+/** How a collection or Single is named here, by its kind and address. */
+type EntityNamer = (kind: "collection" | "single", slug: string) => string;
+
+/**
+ * Names each collection and Single as the Content menu does: a collection by its plural label,
+ * else its label; a Single by its label; else, where the menu doesn't list it, its address.
+ */
+function useEntityNames(): EntityNamer {
+  const collections = useContentMenuCollections().data;
+  const singles = useContentMenuSingles().data;
+  return (kind, slug) => {
+    if (kind === "collection") {
+      const found = collections?.find(each => each.name === slug);
+      return found?.labels?.plural || found?.label || slug;
+    }
+    return singles?.find(each => each.slug === slug)?.label || slug;
+  };
+}
+
 /** Each collection and Single using a workflow, with where its choice of it is made. */
 function workflowUsers(
   workflow: WorkflowSummary
@@ -65,8 +92,10 @@ function workflowUsers(
 /** Who uses it, each marked by where it is chosen, or that nothing does yet. */
 function UsedBy({
   workflow,
+  nameOf,
 }: {
   workflow: WorkflowSummary;
+  nameOf: EntityNamer;
 }): React.JSX.Element {
   const users = workflowUsers(workflow);
   if (users.length === 0) {
@@ -81,7 +110,7 @@ function UsedBy({
             key={`${user.kind}:${user.slug}`}
             className="inline-flex flex-wrap items-baseline gap-x-1.5"
           >
-            <span>{user.slug}</span>
+            <span>{nameOf(user.kind, user.slug)}</span>
             <span
               className={cn(
                 "text-xs",
@@ -101,7 +130,11 @@ function UsedBy({
  * The Schema Builder collections and Singles that fell back to no workflow at this start, each
  * with a link to it in the Builder. Nothing while there are none, or while they are read.
  */
-function WorkflowFallbackAlerts(): React.JSX.Element | null {
+function WorkflowFallbackAlerts({
+  nameOf,
+}: {
+  nameOf: EntityNamer;
+}): React.JSX.Element | null {
   const { data } = useWorkflowFallbacks();
   const fallbacks = data?.items ?? [];
   if (fallbacks.length === 0) return null;
@@ -112,7 +145,7 @@ function WorkflowFallbackAlerts(): React.JSX.Element | null {
           key={`${fallback.kind}:${fallback.slug}`}
           where="settings"
           fallback={fallback}
-          name={fallback.slug}
+          name={nameOf(fallback.kind, fallback.slug)}
         />
       ))}
     </div>
@@ -122,9 +155,10 @@ function WorkflowFallbackAlerts(): React.JSX.Element | null {
 export function WorkflowList({
   workflows,
 }: WorkflowListProps): React.JSX.Element {
+  const nameOf = useEntityNames();
   return (
     <div className="space-y-4">
-      <WorkflowFallbackAlerts />
+      <WorkflowFallbackAlerts nameOf={nameOf} />
       <ul className="space-y-3" aria-label="Workflows">
         {workflows.map(workflow => (
           <li key={workflow.slug}>
@@ -139,7 +173,7 @@ export function WorkflowList({
                   <h2 className="text-base font-semibold">{workflow.label}</h2>
                   <WorkflowSourceBadge builtIn={workflow.builtIn} />
                 </div>
-                <UsedBy workflow={workflow} />
+                <UsedBy workflow={workflow} nameOf={nameOf} />
                 <ul className="flex flex-wrap gap-x-3 gap-y-1.5">
                   {workflow.stages.map(stage => (
                     <li

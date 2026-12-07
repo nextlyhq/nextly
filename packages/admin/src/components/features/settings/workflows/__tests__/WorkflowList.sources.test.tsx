@@ -39,6 +39,30 @@ vi.mock("@admin/services/workflowApi", () => ({
   }),
 }));
 
+/** The reader's Content menu, the one read the sidebar holds: Events isn't listed. */
+const fetchContentMenu = vi.fn(async () => ({
+  collections: [
+    {
+      id: "c1",
+      name: "menu-items",
+      label: "Menu item",
+      labels: { singular: "Menu item", plural: "Menu items" },
+    },
+    { id: "c2", name: "posts", label: "Blog posts" },
+    {
+      id: "c3",
+      name: "specials",
+      label: "Special",
+      labels: { singular: "Special", plural: "Specials" },
+    },
+  ],
+  singles: [{ id: "s1", slug: "opening-hours", label: "Opening hours" }],
+  groups: [],
+}));
+vi.mock("@admin/services/collectionApi", () => ({
+  fetchContentMenu: () => fetchContentMenu(),
+}));
+
 /** The built-in Review, used by two Builder entities. */
 const REVIEW: WorkflowSummary = {
   ...EDITORIAL,
@@ -87,21 +111,25 @@ describe("where each workflow and each use comes from", () => {
     expect(within(card("Menu sign-off")).queryByText("Built in")).toBeNull();
   });
 
-  it("marks each use Set in the Schema Builder or Defined in code", () => {
+  it("names each use as the Content menu does, by its address where the menu doesn't list it, and marks where it is chosen", async () => {
+    fetchContentMenu.mockClear();
     render(<WorkflowList workflows={[REVIEW, MENU]} />);
+    await within(card("Review")).findByText("Menu items");
     const uses = (label: string) =>
       within(card(label))
         .getAllByRole("listitem")
         .filter(item => item.textContent?.match(/Schema Builder|in code$/))
         .map(item => item.textContent);
     expect(uses("Review")).toEqual([
-      "menu-itemsSet in the Schema Builder",
-      "opening-hoursSet in the Schema Builder",
+      "Menu itemsSet in the Schema Builder",
+      "Opening hoursSet in the Schema Builder",
     ]);
     expect(uses("Menu sign-off")).toEqual([
-      "postsDefined in code",
+      "Blog postsDefined in code",
       "eventsSet in the Schema Builder",
     ]);
+    // One read names every use of every workflow.
+    expect(fetchContentMenu).toHaveBeenCalledTimes(1);
   });
 
   it("says a workflow nothing uses yet is not used yet", () => {
@@ -113,10 +141,10 @@ describe("where each workflow and each use comes from", () => {
   it("warns of a Builder collection whose workflow fell back, linking to it in the Builder", async () => {
     render(<WorkflowList workflows={[REVIEW]} />);
     expect(
-      await screen.findByText("specials has no review workflow")
+      await screen.findByText("Specials has no review workflow")
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("link", { name: "Open specials in the Schema Builder" })
+      screen.getByRole("link", { name: "Open Specials in the Schema Builder" })
     ).toHaveAttribute("href", "/admin/builder/collections/specials");
   });
 });

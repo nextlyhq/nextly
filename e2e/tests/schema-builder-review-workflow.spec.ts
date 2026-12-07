@@ -20,7 +20,7 @@ import {
   removeRuntimeCollection,
 } from "./support/runtime-collection";
 import { test } from "./support/test";
-import { leading, publishControl, REVIEWED_NOTES } from "./support/workflow";
+import { leading, publishControl } from "./support/workflow";
 
 // It creates a collection (the schema and the dashboard's cards) and attaches the review
 // workflow, whose Settings page every workflow spec reads.
@@ -29,12 +29,20 @@ test.describe.configure({
 });
 
 /** Creates the collection in the dialog with the review workflow, and waits for its editor. */
-async function createWithReview(page: Page, slug: string): Promise<void> {
+async function createWithReview(
+  page: Page,
+  slug: string,
+  plural: string
+): Promise<void> {
   await gotoAdmin(page, "/builder/collections/new");
   const dialog = page.getByRole("dialog", { name: "New collection" });
   await dialog
     .getByRole("textbox", { name: "Name", exact: true })
     .fill("Reviewed special");
+  // Named by the test, so Settings › Workflows can be read for this collection alone.
+  await dialog
+    .getByRole("textbox", { name: "Plural name", exact: true })
+    .fill(plural);
   await dialog.getByLabel("API address").fill(slug);
   await dialog.getByRole("button", { name: /^More options/ }).click();
 
@@ -76,10 +84,12 @@ test("a collection created with Review asks for review on a new entry, and Setti
   page,
 }) => {
   test.setTimeout(180_000);
-  const slug = `review_builder_${Date.now()}`;
+  const stamp = Date.now();
+  const slug = `review_builder_${stamp}`;
+  const plural = `Reviewed specials ${stamp}`;
   const api = page.context().request;
   try {
-    await createWithReview(page, slug);
+    await createWithReview(page, slug, plural);
 
     // Stored as chosen: the registry row names the workflow.
     const stored = await api.get(`/admin/api/collections/${slug}`);
@@ -105,13 +115,14 @@ test("a collection created with Review asks for review on a new entry, and Setti
       timeout: 30_000,
     });
 
-    // Settings › Workflows: the collection under Review, where it comes from beside the code's.
+    // Settings › Workflows: the collection under Review by its name, where it comes from beside
+    // the collection the playground's code attaches.
     await gotoAdmin(page, "/settings/workflows");
     const card = page
       .getByRole("list", { name: "Workflows" })
       .getByRole("link", { name: /^Review Defined in code/ });
-    await expect(card).toContainText(`${slug}Set in the Schema Builder`);
-    await expect(card).toContainText(`${REVIEWED_NOTES}Defined in code`);
+    await expect(card).toContainText(`${plural}Set in the Schema Builder`);
+    await expect(card).toContainText("Reviewed notesDefined in code");
   } finally {
     await removeRuntimeCollection(api, slug);
     await removeMigrationsOf(slug);
