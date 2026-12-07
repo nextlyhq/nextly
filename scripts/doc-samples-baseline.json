@@ -341,7 +341,7 @@
       "compiled": 3
     },
     "docs/webhooks/index.mdx": {
-      "samples": 2,
+      "samples": 3,
       "compiled": 0
     },
     "docs/webhooks/retention.mdx": {
@@ -351,6 +351,10 @@
     "docs/widgets/index.mdx": {
       "samples": 10,
       "compiled": 8
+    },
+    "docs/workflows/index.mdx": {
+      "samples": 4,
+      "compiled": 2
     },
     "packages/adapter-drizzle/README.md": {
       "samples": 1,

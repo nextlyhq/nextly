@@ -33,7 +33,7 @@ import {
   registerNoticeKind,
 } from "../notice-kinds";
 import {
-  deleteNoticesOlderThan,
+  deleteExpiredNotices,
   NoticesService,
   type NoticesDb,
   type NoticesWriter,
@@ -765,12 +765,17 @@ describe.each(getConfiguredTestDialects())("Inbox alerts (%s)", dialect => {
     await notices.resolve({ kind: broken, subjectId: "fixed" });
     const old = await record(assigned, "old");
     const repeated = await record(assigned, "repeated");
-    // All first written long ago; one re-reported since.
+    // All first written long ago, the fixed one fixed long ago too; one
+    // re-reported since.
     const longAgo = new Date("2020-01-01T00:00:00.000Z");
     for (const id of [open.id, fixed.id, old.id, repeated.id]) {
       await current!.adapter.updateCount(
         NOTICES_TABLE,
-        { createdAt: longAgo, updatedAt: longAgo },
+        {
+          createdAt: longAgo,
+          updatedAt: longAgo,
+          ...(id === fixed.id ? { resolvedAt: longAgo } : {}),
+        },
         { and: [{ column: "id", op: "=", value: id! }] }
       );
     }
@@ -782,7 +787,7 @@ describe.each(getConfiguredTestDialects())("Inbox alerts (%s)", dialect => {
       data: { title: "repeated again" },
     });
 
-    expect(await notices.pruneOlderThan(new Date("2024-01-01"), 100)).toBe(2);
+    expect(await notices.pruneExpired(new Date("2024-01-01"), 100)).toBe(2);
     const left = await current!.adapter.select<{ id: string }>(NOTICES_TABLE, {
       columns: ["id"],
       where: { and: [{ column: "userId", op: "=", value: alice }] },
@@ -806,11 +811,16 @@ describe.each(getConfiguredTestDialects())("Inbox alerts (%s)", dialect => {
     const alert = await record(broken, "Store");
     await notices.resolve({ kind: broken, subjectId: "store" });
     const item = await record(assigned, "Item");
+    // Both written long ago, and the alert fixed long ago too.
     const longAgo = new Date("2020-01-01T00:00:00.000Z");
     for (const id of [alert.id, item.id]) {
       await current!.adapter.updateCount(
         NOTICES_TABLE,
-        { createdAt: longAgo, updatedAt: longAgo },
+        {
+          createdAt: longAgo,
+          updatedAt: longAgo,
+          ...(id === alert.id ? { resolvedAt: longAgo } : {}),
+        },
         { and: [{ column: "id", op: "=", value: id! }] }
       );
     }
@@ -818,7 +828,7 @@ describe.each(getConfiguredTestDialects())("Inbox alerts (%s)", dialect => {
     // Both are prunable when read; the alert is reported again, and so open,
     // before the delete runs.
     const adapter = current!.adapter;
-    const removed = await deleteNoticesOlderThan(
+    const removed = await deleteExpiredNotices(
       {
         select: (table, options) => adapter.select(table, options),
         delete: async (table, where) => {
