@@ -11,8 +11,7 @@
  * or `DO_NOT_TRACK` locks the switch on the server.
  *
  * The read is the stored choice, the variable locking it, and when and how it
- * last changed: never the site ID, the install ID or who changed it (the
- * activity log names them, to whoever may read it).
+ * last changed: never the site ID, the install ID or who changed it.
  *
  * @module api/usage-data
  * @experimental
@@ -34,7 +33,6 @@ import {
   SYSTEM_READ_POLICY,
   SYSTEM_WRITE_POLICY,
 } from "../domains/auth/system-write-policy";
-import { recordUsageSwitchChange } from "../domains/usage-data/activity";
 import {
   changeUsageSwitch,
   readUsageSwitch,
@@ -110,8 +108,9 @@ export const updateUsageData = withErrorHandler(async (req: Request) => {
   const { changed, state } = await changeUsageSwitch(
     {
       meta: getService("metaService"),
+      // One transaction for the switch, so whatever records the change can
+      // write on it and commit or roll back with it (`recordChange`).
       transaction: checkTransaction(getService("adapter")),
-      recordChange: recordUsageSwitchChange,
     },
     {
       enabled: parsed.data.enabled,

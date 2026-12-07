@@ -12,9 +12,6 @@
  *   variable; `0` locks nothing.
  * - The read is the state, the lock and when and how it changed: never the
  *   site ID, the install ID or who changed it.
- * - Each change writes one activity row, in its own transaction, naming the
- *   person and the changed field and no value; a change to what it already
- *   is writes none.
  *
  * Every refusal is also checked against the stored switch, so a refusal that
  * came after the write would fail here rather than pass on its status.
@@ -63,16 +60,6 @@ interface Answer {
   status: number;
   text: string;
   body: Record<string, unknown>;
-}
-
-interface ActivityRow {
-  actorType: string | null;
-  userId: string;
-  collection: string;
-  action: string;
-  entryId: string | null;
-  entryTitle: string | null;
-  metadata: unknown;
 }
 
 /** One request through the REST catch-all. */
@@ -197,16 +184,6 @@ for (const dialect of getConfiguredTestDialects()) {
       return entry.present ? entry.value : undefined;
     }
 
-    async function usageRows(): Promise<ActivityRow[]> {
-      const rows = await t.adapter.select<ActivityRow>("activity_log");
-      return rows.filter(row => row.entryId === "usage-data");
-    }
-
-    const metadataOf = (row: ActivityRow): Record<string, unknown> =>
-      (typeof row.metadata === "string"
-        ? JSON.parse(row.metadata)
-        : row.metadata) as Record<string, unknown>;
-
     beforeAll(async () => {
       t = await createTestNextly({ dialect });
       const services = new ServiceContainer(t.adapter);
@@ -295,38 +272,6 @@ for (const dialect of getConfiguredTestDialects()) {
       expect(read.text).not.toContain(siteId);
     });
 
-    it("writes one activity row per change, naming the person and the field and no value, and none for a change to what it already is", async () => {
-      const before = await usageRows();
-      expect(
-        (await rest("PATCH", updater.headers, { enabled: false })).status
-      ).toBe(200);
-      const afterOff = await usageRows();
-      expect(afterOff).toHaveLength(before.length + 1);
-      const row = afterOff[afterOff.length - 1];
-      expect(row).toMatchObject({
-        actorType: "user",
-        userId: updater.id,
-        collection: "settings",
-        action: "update",
-        entryId: "usage-data",
-        entryTitle: "Usage data",
-      });
-      const facts = metadataOf(row);
-      expect(facts.changedFields).toEqual(["enabled"]);
-      expect(JSON.stringify(facts)).not.toMatch(/"(on|off)"|false|true/);
-
-      // Already off: changes and records nothing.
-      const again = await rest("PATCH", updater.headers, { enabled: false });
-      expect(again.status).toBe(200);
-      expect(again.body.message).toBe("Usage data is already off.");
-      expect(await usageRows()).toHaveLength(afterOff.length);
-
-      expect(
-        (await rest("PATCH", updater.headers, { enabled: true })).status
-      ).toBe(200);
-      expect(await usageRows()).toHaveLength(afterOff.length + 1);
-    });
-
     it("refuses a change from a person who may only read settings, and nothing moves", async () => {
       const answer = await rest("PATCH", reader.headers, { enabled: false });
       expect(answer.status).toBe(403);
@@ -375,7 +320,6 @@ for (const dialect of getConfiguredTestDialects()) {
     );
 
     it("refuses a change from another site's page before anything moves", async () => {
-      const rowsBefore = (await usageRows()).length;
       const answer = await rest(
         "PATCH",
         updater.headers,
@@ -385,21 +329,18 @@ for (const dialect of getConfiguredTestDialects()) {
       expect(answer.status).toBe(403);
       expect(errorOf(answer).code).toBe("CSRF_FAILED");
       expect(await storedSwitch()).toBeUndefined();
-      expect(await usageRows()).toHaveLength(rowsBefore);
     });
 
     it.each(["NEXTLY_TELEMETRY_DISABLED", "DO_NOT_TRACK"])(
       "is locked by %s in both directions, and the read names it",
       async variable => {
         vi.stubEnv(variable, "1");
-        const rowsBefore = (await usageRows()).length;
         for (const enabled of [true, false]) {
           const answer = await rest("PATCH", updater.headers, { enabled });
           expect(answer.status).toBe(409);
           expect(errorOf(answer).message).toContain(variable);
         }
         expect(await storedSwitch()).toBeUndefined();
-        expect(await usageRows()).toHaveLength(rowsBefore);
         expect((await rest("GET", reader.headers)).body).toMatchObject({
           lockedBy: variable,
         });
