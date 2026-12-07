@@ -95,7 +95,8 @@ export async function mayReadDeletedDocument(
     slug,
     caller,
     getRBACService(),
-    owner.kind
+    owner.kind,
+    content
   );
   if (closure.refused) return false;
   const rule = getRBACService()?.getRegisteredAccess(slug)?.read;

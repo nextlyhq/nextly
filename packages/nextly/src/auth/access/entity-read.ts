@@ -16,7 +16,10 @@
  * @module auth/access/entity-read
  */
 import type { RBACAccessControlService } from "../../domains/auth/services/rbac-access-control-service";
-import { registeredContentSnapshot } from "../../services/lib/registered-content-slugs";
+import {
+  registeredContentSnapshot,
+  type ContentRegistrySnapshot,
+} from "../../services/lib/registered-content-slugs";
 import { scopeRowsAgree, slugGrants } from "../authenticated-scope";
 import { codeAccessAllows, type ReadAccessCaller } from "../code-access";
 
@@ -134,10 +137,11 @@ async function userReads(
  */
 async function namesASingle(
   slug: string,
-  rbac: RBACAccessControlService | undefined
+  rbac: RBACAccessControlService | undefined,
+  snapshot?: ContentRegistrySnapshot
 ): Promise<boolean> {
   if (rbac?.getRegisteredTarget(slug)?.kind === "collection") return false;
-  const content = await registeredContentSnapshot();
+  const content = snapshot ?? (await registeredContentSnapshot());
   return content.kinds.get(slug) === "single";
 }
 
@@ -153,6 +157,9 @@ async function namesASingle(
  * judged as the Single it is. The registry is asked only where a mark would
  * refuse, so a read no mark touches pays nothing for it.
  *
+ * `snapshot` is the content registry as the caller already read it, so one
+ * decision never reads it twice across a change.
+ *
  * `reading` is the kind of content the read is of, where the caller knows it
  * (a deleted document states the kind it belonged to). A read of a
  * collection's content keeps the mark whatever the slug names now; only a
@@ -162,7 +169,8 @@ export async function closureVerdict(
   slug: string,
   caller: ReadAccessCaller,
   rbac: RBACAccessControlService | undefined,
-  reading?: "collection" | "single"
+  reading?: "collection" | "single",
+  snapshot?: ContentRegistrySnapshot
 ): Promise<{ target: AccessTarget; refused: boolean }> {
   const target = targetOf(slug, rbac);
   const marked = await superAdminRefusedOn(slug, {
@@ -173,7 +181,7 @@ export async function closureVerdict(
   });
   if (!marked) return { target, refused: false };
   if (reading === "collection") return { target, refused: true };
-  return (await namesASingle(slug, rbac))
+  return (await namesASingle(slug, rbac, snapshot))
     ? { target: { ...target, kind: "single" }, refused: false }
     : { target, refused: true };
 }

@@ -31,8 +31,13 @@ import {
   userWhoMay,
 } from "../../__tests__/fixtures/permission-holders";
 import { defineCollection, defineSingle, text } from "../../config";
-import { rest } from "../../domains/audit/__tests__/security-rows-fixture";
+import {
+  rest,
+  sessionCookie,
+} from "../../domains/audit/__tests__/security-rows-fixture";
+import { ensureCoreContentEventKinds } from "../../domains/content-events/core-kinds";
 import { mayReadDeletedDocument } from "../../domains/content-events/deleted-document-access";
+import { recordContentEvent } from "../../domains/content-events/record";
 import { writeStoredClosedMark } from "../../domains/meta/closed-to-super-admin-marks";
 import {
   createTestNextly,
@@ -40,8 +45,14 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../../plugins/test-nextly";
+import { createDynamicHandlers } from "../../routeHandler";
 import { noteStoredClosedMark } from "../access/closed-to-super-admin";
-import { canReadEntity, readAccessCaller } from "../entity-read-access";
+import { closureVerdict } from "../access/entity-read";
+import {
+  canReadEntity,
+  getRBACService,
+  readAccessCaller,
+} from "../entity-read-access";
 
 /** The content registry made unable to answer, on demand. */
 const registry = vi.hoisted(() => ({ unanswered: false }));
@@ -188,10 +199,60 @@ describe.each(getConfiguredTestDialects())(
 
       // The control: the owner reads the Single's history under the mark.
       expect(await mayReadDeletedDocument(single, access)).toBe(true);
+      // The closure verdict alone, for a read of a collection's content under
+      // the slug: the mark stands whatever the slug names now. For a read of
+      // the Single's, it is lifted.
+      const rbac = getRBACService();
+      expect(
+        (await closureVerdict(HOME, access, rbac, "collection")).refused
+      ).toBe(true);
+      expect((await closureVerdict(HOME, access, rbac, "single")).refused).toBe(
+        false
+      );
       // The removed collection's history stays closed to the owner and to the
       // Single's reader alike.
       expect(await mayReadDeletedDocument(removed, access)).toBe(false);
       expect(await mayReadDeletedDocument(removed, readerAccess)).toBe(false);
+    });
+
+    it("answers the read by subject for the removed collection's deleted document as not found, and reads the Single's", async () => {
+      const { t, owner } = await boot(dialect);
+      const reader = await userWhoMay(t, "scm-subject-reader", "read", [HOME]);
+      // A document of the removed collection, and an earlier document of the
+      // Single, each created and deleted: two ended histories under one slug.
+      ensureCoreContentEventKinds();
+      await t.adapter.transaction(async tx => {
+        for (const subject of [
+          { kind: "collection" as const, slug: HOME, id: "scm-removed-doc" },
+          { kind: "single" as const, slug: HOME, id: "scm-earlier-doc" },
+        ]) {
+          for (const kind of ["created", "deleted"]) {
+            await recordContentEvent(tx, {
+              subject,
+              kind,
+              actor: { kind: "system" },
+            });
+          }
+        }
+      });
+      await markBoth(t);
+
+      const read = async (userId: string, subject: string, id: string) =>
+        createDynamicHandlers().GET(
+          new Request(
+            `http://localhost/api/content-events?${new URLSearchParams({ subject, slug: HOME, id }).toString()}`,
+            { headers: { cookie: await sessionCookie(userId) } }
+          ),
+          { params: Promise.resolve({ params: ["content-events"] }) }
+        );
+      for (const userId of [owner, reader]) {
+        // The control: the Single's own deleted document is read.
+        const earlier = await read(userId, "single", "scm-earlier-doc");
+        expect(earlier.status, await earlier.clone().text()).toBe(200);
+        // The removed collection's is not found, never a fault.
+        const removed = await read(userId, "collection", "scm-removed-doc");
+        expect(removed.status, await removed.clone().text()).toBe(404);
+      }
     });
 
     it("keeps the removed collection's rows off the Team activity card, for owners and the Single's readers alike", async () => {
