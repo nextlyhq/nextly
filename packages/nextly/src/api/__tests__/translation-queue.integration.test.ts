@@ -103,6 +103,10 @@ interface QueueBody {
   meta: {
     total: number;
     limit: number;
+    page?: number;
+    totalPages?: number;
+    hasNext?: boolean;
+    hasPrev?: boolean;
     nextCursor?: string;
     notConsulted?: string[];
     unanswerable?: string[];
@@ -338,6 +342,31 @@ describe("the translation queue, per field", () => {
     // A limit of two fills the first read with the two hidden-only rows.
     const pages = await wholeQueue("locale=de&state=missing&limit=2");
     expect(pages.flatMap(p => p.items).map(d => d.id)).toEqual([visible]);
+  });
+
+  it("answers in the canonical list envelope, its paging flags agreeing with the cursor", async () => {
+    const t = await boot();
+    for (const title of ["A", "B", "C"]) {
+      await createPage(t, { title });
+    }
+
+    const pages = await wholeQueue("locale=de&state=missing&limit=2");
+    expect(pages).toHaveLength(2);
+    // The first page of three documents at two a page: two pages of work left,
+    // and a next one to ask for.
+    expect(pages[0].meta).toMatchObject({
+      total: 3,
+      page: 1,
+      limit: 2,
+      totalPages: 2,
+      hasNext: true,
+      hasPrev: false,
+    });
+    // The last page was asked from a cursor and gives none.
+    expect(pages[1].meta).toMatchObject({ hasNext: false, hasPrev: true });
+    for (const page of pages) {
+      expect(page.meta.hasNext).toBe(page.meta.nextCursor !== undefined);
+    }
   });
 
   it("lists an out-of-date field, and a translation with no recorded origin as may be out of date", async () => {

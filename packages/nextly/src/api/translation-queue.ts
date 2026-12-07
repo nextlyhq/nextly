@@ -51,6 +51,7 @@ import {
   planWorklistFanOut,
   worklistId,
   worklistTitle,
+  worklistTotalPages,
   worklistUpdatedAt,
 } from "../domains/i18n/services/translation-worklist-service";
 import {
@@ -66,7 +67,7 @@ import type { CollectionsHandler } from "../services/collections-handler";
 import type { ReadCaller } from "../services/dashboard/readable-resources";
 
 import { readCaller, PRIVATE_NO_STORE_HEADERS } from "./authenticated-read";
-import { respondData } from "./response-shapes";
+import { respondList, type PaginationMeta } from "./response-shapes";
 import {
   assertConfiguredLocale,
   authenticatedLocaleRead,
@@ -255,10 +256,11 @@ function companionFor(
 /**
  * The queue's page travels as {@link TranslationQueueResponse} from
  * `translation-queue-states` — the wire shape the admin reads, kept beside the
- * work vocabulary it is phrased in. A source read to its limit is left ACTIVE
- * in the cursor whether or not more followed it, and the next page settles
- * that — so "maybe more" never has to be a third state on the wire, and a
- * confirming empty page is the way a run ends.
+ * work vocabulary it is phrased in — sent as the canonical list envelope, whose
+ * paging fields its meta carries beside the queue's own. A source read to its
+ * limit is left ACTIVE in the cursor whether or not more followed it, and the
+ * next page settles that — so "maybe more" never has to be a third state on
+ * the wire, and a confirming empty page is the way a run ends.
  */
 
 /**
@@ -605,33 +607,38 @@ export const getTranslationQueue = withErrorHandler(async (req: Request) => {
     ...singles.remaining,
   ].reduce((sum, n) => sum + n, 0);
 
-  const body: TranslationQueueResponse = {
-    items,
-    meta: {
-      total,
-      limit,
-      ...(more
-        ? {
-            nextCursor: encodeQueueCursor({
-              v: 1,
-              collections: nextCollections,
-              singlesDone,
-            }),
-          }
-        : {}),
-      ...(notConsulted.length === 0 ? {} : { notConsulted }),
-      ...(unanswerableSources.length === 0
-        ? {}
-        : {
-            unanswerable: unanswerableSources,
-            unanswerableRemedy:
-              process.env.NODE_ENV === "production"
-                ? ("migrate" as const)
-                : ("sync" as const),
+  // The canonical list meta, with the queue's own fields beside it. A cursor
+  // walk has no page numbers: each answer is the first page of the work still
+  // left, so `totalPages` is derived from that `total`, and `hasNext` says
+  // what the presence of `nextCursor` says.
+  const meta: TranslationQueueResponse["meta"] & PaginationMeta = {
+    total,
+    page: 1,
+    limit,
+    totalPages: worklistTotalPages(total, limit),
+    hasNext: more,
+    hasPrev: cursor !== null,
+    ...(more
+      ? {
+          nextCursor: encodeQueueCursor({
+            v: 1,
+            collections: nextCollections,
+            singlesDone,
           }),
-    },
+        }
+      : {}),
+    ...(notConsulted.length === 0 ? {} : { notConsulted }),
+    ...(unanswerableSources.length === 0
+      ? {}
+      : {
+          unanswerable: unanswerableSources,
+          unanswerableRemedy:
+            process.env.NODE_ENV === "production"
+              ? ("migrate" as const)
+              : ("sync" as const),
+        }),
   };
-  return respondData(body, { headers: PRIVATE_NO_STORE_HEADERS });
+  return respondList(items, meta, { headers: PRIVATE_NO_STORE_HEADERS });
 });
 
 /** Where the request's cursor had `slug`, or `undefined` where it had none. */
