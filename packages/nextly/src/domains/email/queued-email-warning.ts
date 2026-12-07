@@ -54,20 +54,24 @@ export interface LateQueuedEmails {
   lateSince: number | null;
 }
 
-/** A job's due time, in ms: the latest of its creation, schedule and retry. */
+/**
+ * A job's due time, in ms, by the rule `findDue` reads it with: the latest of
+ * its creation, its schedule, its retry and the end of a lease a runner holds
+ * on it (one that crashed leaves its lease to run out).
+ */
 function dueAt(job: {
   createdAt: Date;
   runAt: Date | null;
   nextAttemptAt: Date | null;
+  lockedUntil: Date | null;
 }): number {
+  const at = (value: Date | null) =>
+    value === null ? Number.NEGATIVE_INFINITY : new Date(value).getTime();
   return Math.max(
-    new Date(job.createdAt).getTime(),
-    job.runAt === null
-      ? Number.NEGATIVE_INFINITY
-      : new Date(job.runAt).getTime(),
-    job.nextAttemptAt === null
-      ? Number.NEGATIVE_INFINITY
-      : new Date(job.nextAttemptAt).getTime()
+    at(job.createdAt),
+    at(job.runAt),
+    at(job.nextAttemptAt),
+    at(job.lockedUntil)
   );
 }
 

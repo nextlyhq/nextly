@@ -297,7 +297,13 @@ async function readOutage(
   // log and reached nobody: with no provider set up, every send goes there.
   // In development that is the intended setup, and it counts as sent.
   const logReachesNobody = isProductionRuntime();
-  const newestSent = await newestDelivered(deps.adapter, logReachesNobody);
+  // Never earlier than the newest alert fixed: a delivery that ended an
+  // outage may be pruned from the delivery log before the queue forgets the
+  // failures it ended, and they would then read as new.
+  const newestSent = latest(
+    await newestDelivered(deps.adapter, logReachesNobody),
+    await newestFixed(deps.adapter)
+  );
   const sentState = eq(queue.state, "sent");
 
   const failedSince = await providerFailuresSince(deps.adapter, newestSent);
@@ -469,6 +475,60 @@ async function providerFailuresSince(
     if (lastAt === null || typeof last.id !== "string") return [];
     cursor = { updatedAt: lastAt, id: last.id };
   }
+}
+
+/** The later of two instants, either of which may be missing. */
+function latest(a: number | null, b: number | null): number | null {
+  if (a === null) return b;
+  if (b === null) return a;
+  return Math.max(a, b);
+}
+
+/** How many of the newest fixed alerts the floor is read from. */
+const FIXED_READ = 50;
+
+/**
+ * A moment email was going out, from the "Email isn't sending" alerts marked
+ * fixed, in ms, or `null` while none has been: the latest of when they were
+ * fixed and when their outages began.
+ *
+ * An alert is fixed only once its outage is over (an email delivered at or
+ * after it began), never while it goes on, so both are no later than a
+ * delivery. The start is kept to the ms on every dialect; the fixed time is
+ * kept to the second on SQLite, where the start alone keeps the outage's own
+ * failures from reading as new. The rule reads nothing before this as news,
+ * even after the delivery that ended an outage has left the delivery log.
+ */
+async function newestFixed(adapter: DrizzleAdapter): Promise<number | null> {
+  const rows = await adapter.select<{
+    occurrence: string;
+    resolvedAt: unknown;
+  }>(NOTICES_TABLE, {
+    columns: ["occurrence", "resolvedAt"],
+    where: {
+      and: [
+        {
+          column: "subjectType",
+          op: "=",
+          value: EMAIL_NOT_SENDING_NOTICE.subjectType,
+        },
+        { column: "subjectId", op: "=", value: EMAIL_SENDING_SUBJECT },
+        { column: "kind", op: "=", value: EMAIL_NOT_SENDING_NOTICE.key },
+        { column: "resolvedAt", op: "IS NOT NULL" },
+      ],
+    },
+    orderBy: [{ column: "resolvedAt", direction: "desc" }],
+    limit: FIXED_READ,
+  });
+  let floor: number | null = null;
+  for (const row of rows) {
+    const began = Date.parse(row.occurrence);
+    floor = latest(
+      floor,
+      latest(instant(row.resolvedAt), Number.isFinite(began) ? began : null)
+    );
+  }
+  return floor;
 }
 
 /**
@@ -714,9 +774,11 @@ const CHECK_PASSES = 3;
  * run), so each one is safe against the others:
  *
  * - it closes only the alerts it read before the queue, and of those only
- *   the ones its read finds over (an email delivered since they began) or
- *   reported twice. An alert another check records meanwhile is never closed
- *   by this one's older read;
+ *   the ones its read finds over (an email delivered since they began). An
+ *   alert another check records meanwhile is never closed by this one's
+ *   older read, and one still going on is never closed, even reported
+ *   twice, so every fixed alert marks a moment email was going out
+ *   ({@link newestFixed});
  * - after it records, it reads again: a send that went through while it
  *   decided, whose own check ran before this record, ends the outage then,
  *   rather than at the next jobs run. It reads again for as long as its
@@ -744,7 +806,7 @@ async function checkOnce(
       ongoing[0])
     : undefined;
   for (const outage of reported) {
-    if (outage === kept) continue;
+    if (ongoing.includes(outage)) continue;
     await deps.notices.resolve({
       kind: EMAIL_NOT_SENDING_NOTICE,
       subjectId: EMAIL_SENDING_SUBJECT,

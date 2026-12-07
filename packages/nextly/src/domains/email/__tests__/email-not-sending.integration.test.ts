@@ -637,25 +637,13 @@ describe.each(getConfiguredTestDialects())(
       ).not.toBeNull();
     });
 
-    it("finds the provider's failure behind more than 200 later refusals of single emails", async () => {
+    it("finds the provider's failure behind more than 200 earlier refusals of single emails", async () => {
       const t = await boot(dialect);
       const { admin } = await people(t);
 
-      // The provider refused the site's key; no check ran then.
-      const refused = await storeOne(t);
+      // 201 emails, each refused for its own address, read first as the
+      // oldest: a whole page of them and one more.
       const at = Date.now();
-      await t.adapter.updateCount(
-        EMAIL_QUEUE_TABLE,
-        {
-          state: "failed",
-          message: null,
-          failure: JSON.stringify({ retryable: false, status: 401 }),
-          settledAt: at,
-          updatedAt: at,
-        },
-        { and: [{ column: "id", op: "=", value: refused }] }
-      );
-      // Then 201 emails, each refused for its own address.
       const single: string[] = [];
       for (let i = 0; i < 201; i++) single.push(await storeOne(t));
       await t.adapter.updateCount(
@@ -664,10 +652,24 @@ describe.each(getConfiguredTestDialects())(
           state: "failed",
           message: null,
           failure: JSON.stringify({ retryable: false, status: 550 }),
+          settledAt: at,
+          updatedAt: at,
+        },
+        { and: [{ column: "id", op: "IN", value: single }] }
+      );
+      // Then the provider refused the site's key; no check ran then. It is
+      // on the second page.
+      const refused = await storeOne(t);
+      await t.adapter.updateCount(
+        EMAIL_QUEUE_TABLE,
+        {
+          state: "failed",
+          message: null,
+          failure: JSON.stringify({ retryable: false, status: 401 }),
           settledAt: at + MINUTE,
           updatedAt: at + MINUTE,
         },
-        { and: [{ column: "id", op: "IN", value: single }] }
+        { and: [{ column: "id", op: "=", value: refused }] }
       );
 
       await checkAt(new Date(at + MINUTE));
@@ -724,6 +726,61 @@ describe.each(getConfiguredTestDialects())(
       // Still the one outage: the hour-late email waited through the send.
       await checkAt(new Date(now + 20 * MINUTE));
       expect((await openAlertOf(t, admin)).id).toBe(open.id);
+    });
+
+    it("keeps a stuck queue's outage when its email's job was held by a runner that stopped", async () => {
+      const t = await boot(dialect);
+      const { admin } = await people(t);
+      const now = Date.now();
+
+      // Queued an hour ago and taken by a runner that crashed: its lease ran
+      // out ten minutes ago, so it is due from then, late from 5 past.
+      const [row] = await t.adapter.select<{ jobId: string }>(
+        EMAIL_QUEUE_TABLE,
+        {
+          columns: ["jobId"],
+          where: { and: [{ column: "id", op: "=", value: await storeOne(t) }] },
+        }
+      );
+      await t.adapter.updateCount(
+        "nextly_jobs",
+        {
+          createdAt: new Date(now - 60 * MINUTE),
+          lockedBy: "a-runner-that-stopped",
+          lockedUntil: new Date(now - 10 * MINUTE),
+        },
+        { and: [{ column: "id", op: "=", value: row?.jobId }] }
+      );
+      const later = new Date(now + 20 * MINUTE);
+      await checkAt(later);
+      const open = await openAlertOf(t, admin);
+
+      // An email sent directly before the job was late: it ends nothing.
+      await t.nextly.email.send(message);
+      await checkAt(later);
+      expect((await openAlertOf(t, admin)).id).toBe(open.id);
+    });
+
+    it("does not report a fixed outage again once the delivery that ended it leaves the delivery log", async () => {
+      const t = await boot(dialect);
+      const { admin } = await people(t);
+
+      behaviour.refusals = 1;
+      await queueOne(t);
+      await openAlertOf(t, admin);
+      // Fixed by an email sent directly, and the check marks it so.
+      await t.nextly.email.send(message);
+      await checkAt(new Date());
+      expect(await allFixed(t, admin)).toBe(true);
+
+      // The delivery log keeps less than the queue: the delivery is gone,
+      // the refused email is not.
+      await t.adapter.delete("email_deliveries", {
+        and: [{ column: "status", op: "=", value: "sent" }],
+      });
+      await checkAt(new Date());
+      expect(await allFixed(t, admin)).toBe(true);
+      expect(await needsAttention(admin)).toBeNull();
     });
 
     it("keeps the alert once the failed emails are pruned, until the provider's test is delivered", async () => {
