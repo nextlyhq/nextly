@@ -18,19 +18,24 @@
  * beside the editor keeps its own), and it takes its own room at the end of
  * the editor, so the last field scrolls clear of it and nothing is drawn
  * under it. The admin's top bar can't hold it: its backdrop blur makes it the
- * box a fixed descendant is placed in.
+ * box a fixed descendant is placed in. While it is drawn, toasts rise above
+ * it rather than covering it.
  *
  * @module components/features/entries/EntryForm/PhoneActionBar
  */
 
 import {
   createContext,
+  useCallback,
   useContext,
+  useRef,
   useState,
   type JSX,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
+
+import { useToastClearance } from "@admin/hooks/useToastClearance";
 
 /**
  * Where the phone bar is, for the header to draw its main action into: the
@@ -77,12 +82,21 @@ export function PhoneActionBarFrame({
   children: ReactNode;
 }): JSX.Element {
   const [element, setElement] = useState<HTMLElement | null>(null);
+  const barRef = useRef<HTMLElement | null>(null);
+  const placeBar = useCallback((next: HTMLDivElement | null) => {
+    barRef.current = next;
+    setElement(next);
+  }, []);
+  // Toasts rise above the bar while it is drawn, rather than covering the
+  // main action (WCAG 2.4.11): the bar's whole height, its safe area
+  // included, and a 0.5rem gap. Empty, it holds no height and claims nothing.
+  useToastClearance(barRef, shown && element !== null, "0.5rem");
   return (
     <PhoneActionBarContext.Provider value={shown ? element : undefined}>
       {children}
       {shown ? (
         <div
-          ref={setElement}
+          ref={placeBar}
           role="region"
           aria-label="Actions"
           {...{ [PHONE_ACTION_BAR_ATTRIBUTE]: "" }}

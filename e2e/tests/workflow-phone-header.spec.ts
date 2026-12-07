@@ -6,7 +6,8 @@
  * sits in the bar at the editor's foot, not in the top bar: at the screen's
  * bottom edge, each of its controls at least 44 by 44 px and apart from the
  * others, Request changes… a button beside Approve, the form's end scrolling
- * clear of it, and the bar held to WCAG 2.2 AA. The top bar keeps the way back,
+ * clear of it, a toast rising above it rather than covering it, and the bar
+ * held to WCAG 2.2 AA. The top bar keeps the way back,
  * History and ⋯, no two laid over each other. Wider, there is no bar: the main
  * action is in the top bar and the way back keeps its words.
  */
@@ -117,6 +118,24 @@ async function expectMainActionInPhoneBar(page: Page): Promise<void> {
   await expectNoAxeViolations(page, { include: "[data-phone-action-bar]" });
 }
 
+/** The toast on screen ends above the phone bar, which stays clear to press. */
+async function expectToastAboveTheBar(page: Page): Promise<void> {
+  const toast = page.locator("[data-sonner-toast]").first();
+  await expect(toast).toBeVisible();
+  // Settled where it lands: it slides in from below.
+  await expect
+    .poll(
+      async () => {
+        const toastBox = await toast.boundingBox();
+        const barBox = await phoneActionBar(page).boundingBox();
+        if (toastBox === null || barBox === null) return Number.NaN;
+        return Math.round(barBox.y - (toastBox.y + toastBox.height));
+      },
+      { message: "the gap between the toast's foot and the bar's top" }
+    )
+    .toBeGreaterThanOrEqual(0);
+}
+
 test("the editor on a phone keeps its main action in a bar at its foot in each review state", async ({
   page,
   browser,
@@ -135,6 +154,11 @@ test("the editor on a phone keeps its main action in a bar at its foot in each r
     await expect(leading(page)).toHaveText("Submit for review");
     await expectTopBarControlsApart(page);
     await expectMainActionInPhoneBar(page);
+    // The step's toast rises above the bar rather than covering its controls
+    // (WCAG 2.4.11, Focus Not Obscured).
+    await leading(page).click();
+    await expectToastAboveTheBar(page);
+    await leaveNote({ page }, page, drafting);
 
     // Sent back with changes requested: Submit for review leads again.
     const asked = await reviewedNote(page, `phone asked ${stamp}`);

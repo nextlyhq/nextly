@@ -10,9 +10,10 @@
  * @module components/features/entries/EntryForm/__tests__/PhoneActionBar.test
  */
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { render, screen, within } from "@admin/__tests__/utils";
+import { TOAST_OFFSET_BOTTOM_PROPERTY } from "@admin/constants/ui";
 
 import { DocumentActionBar, type ActionBinding } from "../DocumentActionBar";
 import type { EditorDocumentAction } from "../document-actions";
@@ -208,5 +209,86 @@ describe("wider than a phone", () => {
     expect((await screen.findAllByRole("menuitem"))[0]).toHaveTextContent(
       "Request changes…"
     );
+  });
+});
+
+describe("toasts on a phone", () => {
+  // jsdom lays nothing out: the bar is given the height a phone draws it at.
+  const BAR_HEIGHT = 61;
+  const offsetHeight = Object.getOwnPropertyDescriptor(
+    HTMLElement.prototype,
+    "offsetHeight"
+  );
+
+  function barHasHeight(): void {
+    Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.hasAttribute(PHONE_ACTION_BAR_ATTRIBUTE) &&
+          this.childElementCount > 0
+          ? BAR_HEIGHT
+          : 0;
+      },
+    });
+  }
+
+  afterEach(() => {
+    if (offsetHeight !== undefined) {
+      Object.defineProperty(
+        HTMLElement.prototype,
+        "offsetHeight",
+        offsetHeight
+      );
+    }
+    document.documentElement.style.removeProperty(TOAST_OFFSET_BOTTOM_PROPERTY);
+  });
+
+  const offset = () =>
+    document.documentElement.style.getPropertyValue(
+      TOAST_OFFSET_BOTTOM_PROPERTY
+    );
+
+  it("sit above the bar while it is shown, and go back to their corner when it goes", () => {
+    barHasHeight();
+    const { rerender } = render(
+      <PhoneActionBarFrame shown>
+        <DocumentActionBar
+          actions={ACTIONS}
+          bindings={bindings()}
+          panelMode="sheet"
+        />
+      </PhoneActionBarFrame>
+    );
+    // The bar's whole height, safe area included, and a small gap above it.
+    expect(offset()).toBe(`calc(${BAR_HEIGHT}px + 0.5rem)`);
+
+    // Wider than a phone: no bar, so toasts take their own corner again.
+    rerender(
+      <PhoneActionBarFrame shown={false}>
+        <DocumentActionBar
+          actions={ACTIONS}
+          bindings={bindings()}
+          panelMode="floating"
+        />
+      </PhoneActionBarFrame>
+    );
+    expect(offset()).toBe("");
+  });
+
+  it("keep their corner while the bar holds nothing, and once the editor closes", () => {
+    barHasHeight();
+    // Only More's rows: nothing for the bar, which is drawn empty and hidden.
+    const { unmount } = render(
+      <PhoneActionBarFrame shown>
+        <DocumentActionBar
+          actions={[ACTIONS[3]!]}
+          bindings={bindings()}
+          panelMode="sheet"
+        />
+      </PhoneActionBarFrame>
+    );
+    expect(offset()).toBe("");
+    unmount();
+    expect(offset()).toBe("");
   });
 });
