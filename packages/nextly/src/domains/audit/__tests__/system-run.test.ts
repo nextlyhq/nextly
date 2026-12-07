@@ -1,0 +1,161 @@
+/**
+ * The run context on its own, with no database: which run a write is counted
+ * into, that a run is only its own flow's, that an ended run counts nothing,
+ * and the one row a system write outside any run gets per place per start.
+ *
+ * What a run writes, and when, is held by `system-runs.integration.test.ts`.
+ */
+import { afterEach, describe, expect, it } from "vitest";
+
+import {
+  currentSystemRun,
+  failureCode,
+  finishSystemRun,
+  forgetRecordedSystemWrites,
+  openSystemRun,
+  runInSystemRun,
+  systemWriteRowOnce,
+  type SystemRun,
+  type SystemRunTarget,
+} from "../system-run";
+
+/**
+ * A target no statement may reach: a run with no marker that records
+ * nothing never touches its database, and a test that made it would fail
+ * here rather than pass on a write nobody looked at.
+ */
+const UNREACHABLE: SystemRunTarget = {
+  adapter: new Proxy(
+    {},
+    {
+      get() {
+        throw new Error("this run must not reach its database");
+      },
+    }
+  ) as SystemRunTarget["adapter"],
+};
+
+function open(title: string): Promise<SystemRun> {
+  return openSystemRun(
+    { kind: "seed", title, actor: { kind: "system" } },
+    UNREACHABLE,
+    { marker: "none" }
+  );
+}
+
+/** What `run` has counted, by verb and collection, as its own `changed` reads it. */
+function counted(run: SystemRun): boolean {
+  return run.changed;
+}
+
+afterEach(() => {
+  forgetRecordedSystemWrites();
+});
+
+describe("the run a write is counted into", () => {
+  it("is the innermost run of the calling flow", async () => {
+    const outer = await open("outer");
+    const inner = await open("inner");
+    await runInSystemRun(outer, async () => {
+      await runInSystemRun(inner, async () => {
+        currentSystemRun()?.count("created", "posts");
+      });
+      expect(currentSystemRun()).toBe(outer);
+    });
+    expect(counted(inner)).toBe(true);
+    expect(counted(outer)).toBe(false);
+  });
+
+  it("is no run for another flow running at the same time", async () => {
+    const run = await open("seed");
+    let release: () => void = () => undefined;
+    const held = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const inside = runInSystemRun(run, async () => {
+      await held;
+      return currentSystemRun();
+    });
+    // Another request, served while the run waits: not inside it.
+    expect(currentSystemRun()).toBeUndefined();
+    release();
+    expect(await inside).toBe(run);
+  });
+
+  it("is none once the run has ended, for work it left running", async () => {
+    const run = await open("plugin");
+    let later: () => SystemRun | undefined = () => undefined;
+    await runInSystemRun(run, async () => {
+      later = () => currentSystemRun();
+    });
+    await finishSystemRun(run, "finished", { record: "never" });
+    expect(run.ended).toBe(true);
+    // Still in the run's async context, as a timer it set would be.
+    await runInSystemRun(run, async () => {
+      expect(later()).toBeUndefined();
+      expect(currentSystemRun()).toBeUndefined();
+    });
+    run.count("created", "posts");
+    expect(counted(run)).toBe(false);
+  });
+});
+
+describe("a system write outside any run", () => {
+  it("is one row per place per start, counting its first write", () => {
+    const first = systemWriteRowOnce("collection:posts:created", {
+      verb: "created",
+      collection: "posts",
+    });
+    expect(first).toMatchObject({
+      actorType: "system",
+      userId: "system",
+      action: "run",
+      collection: "system-runs",
+      subjectKind: "settings",
+      entryId: "collection:posts:created",
+      metadata: {
+        run: "system-write",
+        outcome: "finished",
+        counts: { created: 1 },
+        collections: { posts: { created: 1 } },
+      },
+    });
+    expect(
+      systemWriteRowOnce("collection:posts:created", {
+        verb: "created",
+        collection: "posts",
+      })
+    ).toBeUndefined();
+    // Another place has its own.
+    expect(
+      systemWriteRowOnce("collection:posts:deleted", {
+        verb: "deleted",
+        collection: "posts",
+      })
+    ).toBeDefined();
+    // A new start records each place again.
+    forgetRecordedSystemWrites();
+    expect(
+      systemWriteRowOnce("collection:posts:created", {
+        verb: "created",
+        collection: "posts",
+      })
+    ).toBeDefined();
+  });
+});
+
+describe("why a run failed", () => {
+  it("is an error's own code, never its message", () => {
+    expect(
+      failureCode(Object.assign(new Error("relation x"), { code: "42P01" }))
+    ).toBe("Error");
+    expect(
+      failureCode(
+        Object.assign(new Error("password=hunter2"), {
+          code: "MIGRATION_TAMPERED",
+        })
+      )
+    ).toBe("MIGRATION_TAMPERED");
+    expect(failureCode("boom")).toBe("unknown");
+  });
+});

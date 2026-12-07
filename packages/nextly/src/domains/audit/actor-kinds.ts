@@ -37,6 +37,22 @@
 
 import type { SecurityKind } from "./security-kinds";
 
+/**
+ * The `actor_type` values the machinery that acts on its own is stored with,
+ * beside the request actors' (`user`, `apiKey`, `system`, `principal`): a
+ * job or schedule, a scheduled release, a plugin and a deployment. What each
+ * keeps in `user_id` is the contract above.
+ */
+const MACHINE_ACTOR_TYPES = [
+  "automation",
+  "release",
+  "plugin",
+  "deployment",
+] as const;
+
+/** One of the machinery's stored actor values. */
+export type MachineActorType = (typeof MACHINE_ACTOR_TYPES)[number];
+
 /** The eight kinds of actor, by id. */
 export const ACTOR_KINDS = [
   "person",

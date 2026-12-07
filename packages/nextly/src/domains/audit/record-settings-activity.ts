@@ -32,7 +32,6 @@ import type {
   ActivityLogAction,
   ActivityLogService,
 } from "../../services/dashboard/activity-log-service";
-import { SYSTEM_CONTEXT } from "../../shared/types";
 
 import { keepDeclaredFacts } from "./activity-types";
 import type { ActorAttribution } from "./attribution";
@@ -41,6 +40,13 @@ import {
   SETTINGS_ACTIVITY_KINDS,
   type SettingsActivityNamespace,
 } from "./settings-activity-namespaces";
+import {
+  currentSystemRun,
+  isSystemActor,
+  releaseSystemWriteCallSite,
+  systemWriteRowOnce,
+  type RunWriteVerb,
+} from "./system-run";
 
 /**
  * The actor a trail row records, or `null` when this actor produces no entry.
@@ -69,27 +75,14 @@ export function recordableActor(actor?: RequestActor | null): {
 } | null {
   if (!actor?.id) return null;
 
-  // A SYSTEM write is refused, and the reason is an ORDERING one rather than
-  // anything about the actor itself.
-  //
-  // The ORDERING hazard this once described has been closed:
-  // `registerServices` now runs pending migrations before `initializePlugins`,
-  // so a plugin's `init()` hook no longer writes content against a database
-  // that has not migrated. Recorded rather than deleted because the refusal
-  // below is still correct on its own terms — a SYSTEM actor has no identity
-  // worth attributing — and because the ordering it depended on is the kind
-  // that gets reverted by someone who does not know it is load-bearing.
-  //
-  // A key is not exposed to it: it arrives on a request, over a transport,
-  // against a database that has finished booting.
-  if (actor.type === "system") return null;
-
-  // `SYSTEM_CONTEXT` carries the reserved user id `system`, so a seed or a
-  // migration with no transport actor to override it arrives as a USER actor.
-  // No account owns that id, and it is a system write wearing a user's shape —
-  // so it is refused for the reason above rather than filed as a person.
-  // Compared against the sentinel itself so the two cannot drift apart.
-  if (actor.id === SYSTEM_CONTEXT.user?.id) return null;
+  // The site's own write is not a person's, and gets no row of its own as
+  // one: inside a system run it is counted into the run's row, and outside
+  // any run it is the one System row its place gets per start
+  // (`domains/audit/system-run`). Both recorders settle it before asking
+  // this. `SYSTEM_CONTEXT` carries the reserved user id `system`, so a seed
+  // or a migration passing it arrives as a USER actor; no account owns that
+  // id, and it is never filed as a person.
+  if (isSystemActor(actor)) return null;
   // Who stands behind the actor travels with them, so every row the actor
   // writes says it: the trail records the person and the agent together.
   return actor.attribution
@@ -167,6 +160,9 @@ function worthRecording(input: SettingsActivityInput): boolean {
 export async function recordSettingsActivity(
   input: SettingsActivityInput
 ): Promise<void> {
+  if (worthRecording(input) && (await settleSystemSettingsWrite(input))) {
+    return;
+  }
   const actor = recordableActor(input.actor);
   if (!actor) {
     if (input.required) {
@@ -178,21 +174,8 @@ export async function recordSettingsActivity(
   }
   if (!worthRecording(input)) return;
 
-  let service: ActivityLogService;
-  try {
-    service = container.get<ActivityLogService>("activityLogService");
-  } catch (error) {
-    // Absent registration is a boot-time fact about how the host assembled its
-    // container, not a write that failed; an entry that must be written
-    // cannot be, so its action is refused.
-    if (input.required) {
-      throw NextlyError.internal({
-        cause: error instanceof Error ? error : undefined,
-        logContext: { reason: "activity-log-unavailable" },
-      });
-    }
-    return;
-  }
+  const service = activityLogServiceFor(input);
+  if (service === undefined) return;
 
   // Deliberately NOT wrapped in a catch here. A rejection has to reach the
   // caller's own handler, which logs it against the resource being recorded —
@@ -216,6 +199,72 @@ export async function recordSettingsActivity(
     entryTitle: input.entityTitle,
     metadata: settingsRowFacts(input),
   });
+}
+
+/**
+ * The activity service the host registered, or `undefined` when it registered
+ * none. Absent registration is a boot-time fact about how the host assembled
+ * its container, not a write that failed; an entry that must be written
+ * cannot be, so its action is refused.
+ */
+function activityLogServiceFor(
+  input: Pick<SettingsActivityInput, "required">
+): ActivityLogService | undefined {
+  try {
+    return container.get<ActivityLogService>("activityLogService");
+  } catch (error) {
+    if (input.required) {
+      throw NextlyError.internal({
+        cause: error instanceof Error ? error : undefined,
+        logContext: { reason: "activity-log-unavailable" },
+      });
+    }
+    return undefined;
+  }
+}
+
+/** The verb a run counts a settings change as. */
+const RUN_VERBS: Readonly<Record<ActivityLogAction, RunWriteVerb>> = {
+  create: "created",
+  update: "updated",
+  delete: "deleted",
+  read: "read",
+  // A run row is never recorded through here; counted as what it most is.
+  run: "updated",
+};
+
+/**
+ * A settings change the trail gives no row of its own: counted into the run
+ * it was made in, or, for the site's own change outside any run, the one
+ * System row its place gets this start. `true` when settled here.
+ *
+ * A change that must be recorded (`required`) is: its run's row records it.
+ */
+async function settleSystemSettingsWrite(
+  input: SettingsActivityInput
+): Promise<boolean> {
+  const verb = RUN_VERBS[input.action];
+  const run = currentSystemRun();
+  if (run !== undefined) {
+    run.count(verb, input.collection);
+    return true;
+  }
+  if (!isSystemActor(input.actor)) return false;
+  const service = activityLogServiceFor(input);
+  if (service === undefined) return true;
+  const callSite = `settings:${input.collection}:${verb}`;
+  const row = systemWriteRowOnce(callSite, {
+    verb,
+    collection: input.collection,
+  });
+  if (row === undefined) return true;
+  try {
+    await service.logActivityOrThrow(row);
+  } catch (error) {
+    releaseSystemWriteCallSite(callSite);
+    throw error;
+  }
+  return true;
 }
 
 /**

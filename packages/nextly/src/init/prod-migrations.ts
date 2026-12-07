@@ -14,6 +14,10 @@
 import { resolve } from "node:path";
 
 import type { NextlyServiceConfig } from "../di/register";
+import {
+  databaseUpgradeRun,
+  type DatabaseUpgradeRun,
+} from "../domains/audit/system-run";
 import type { RecordedEntities } from "../domains/i18n/migration/recorded-before";
 import {
   busyTableBounds,
@@ -104,6 +108,8 @@ interface MigrateCoreLike {
     beforeMetadata?: DeployStepDeps["beforeMetadata"];
     /** See `MigrateCoreDeps.busyTable`. */
     busyTable?: { bounds: BusyTableBounds; notify: (line: string) => void };
+    /** See `MigrateCoreDeps.beforeFirstFile`. */
+    beforeFirstFile?: () => Promise<void>;
   }): Promise<{ applied: number; coreChanged: boolean; ran: boolean }>;
 }
 
@@ -338,8 +344,9 @@ interface BootMigrationRun {
  */
 async function applyBootMigrations(
   args: RunProdMigrationsArgs,
-  run: BootMigrationRun
-): Promise<void> {
+  run: BootMigrationRun,
+  upgrade: Pick<DatabaseUpgradeRun, "beforeFirstFile">
+): Promise<{ files: number; coreChanged: boolean }> {
   const { adapter, logger } = args;
   // The busy-table bounds from the environment, checked first: a value outside its range refuses
   // the start before anything is read or changed.
@@ -417,7 +424,9 @@ async function applyBootMigrations(
     config: args.config,
     logger: { warn: m => logger.warn(m) },
   });
-  const { applied, ran } = await run.core({
+  const { applied, ran, coreChanged } = await run.core({
+    // The upgrade's activity run starts before its first file.
+    beforeFirstFile: () => upgrade.beforeFirstFile(),
     // A Builder save left part-way refuses the start before its first file. A production start
     // settles nothing: it removes no file and rewrites no definition. `nextly migrate`, or a
     // development start, settles the save.
@@ -533,6 +542,7 @@ async function applyBootMigrations(
   // any of it, so the start registers what the migrations left, as a start
   // after `nextly migrate` does.
   allowBootMigrations();
+  return { files: applied, coreChanged };
 }
 
 /**
@@ -741,10 +751,16 @@ export async function runProdMigrationsIfEnabled(
         )),
   };
 
+  // One activity row for the upgrade, as `nextly migrate` records one: when
+  // it changed the database, never for a start that found nothing to do or
+  // stood down before changing anything.
+  const upgrade = databaseUpgradeRun(args.adapter);
   try {
-    await applyBootMigrations(args, run);
+    const applied = await applyBootMigrations(args, run, upgrade);
+    await upgrade.finish(applied);
     return true;
   } catch (err) {
+    await upgrade.finish({ error: err });
     await settleFailedBootMigrations(err, args);
     return false;
   }

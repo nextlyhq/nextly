@@ -32,6 +32,14 @@ import {
   type ActivityKindDeclaration,
 } from "./activity-types";
 import { recordableActor } from "./record-settings-activity";
+import {
+  currentSystemRun,
+  isSystemActor,
+  releaseSystemWriteCallSite,
+  systemWriteRowOnce,
+  type RunWriteVerb,
+  type SystemRun,
+} from "./system-run";
 
 /** What an entry's or a Single's row may say about its save. */
 const CONTENT_ROW_FACTS = [
@@ -251,12 +259,115 @@ export function willRecordMutationActivity(
   collection: string,
   actor?: RequestActor | null
 ): actor is RequestActor & { id: string } {
+  // Inside a system run the write is counted, not given a row of its own, so
+  // there are no changed fields to work out.
+  if (currentSystemRun() !== undefined) return false;
   // Whether an actor belongs in the trail is `recordableActor`'s question,
   // asked rather than restated: this file carried its own copy of the rule and
   // the two had to be widened together, which is the drift that docblock warns
   // about. What is local here is the collection's visibility.
   if (!recordableActor(actor)) return false;
   return !collectionViews().hidden.has(collection);
+}
+
+/** The verb a run counts an entry's or a Single's write as. */
+function runVerbOf(
+  action: ActivityLogAction,
+  publication: PublicationFacts | undefined
+): RunWriteVerb {
+  switch (action) {
+    case "create":
+      return "created";
+    case "delete":
+      return "deleted";
+    case "read":
+      return "read";
+    default:
+      if (publication !== undefined && publishesDocument(publication)) {
+        return "published";
+      }
+      return publication !== undefined &&
+        publication.restores !== true &&
+        publication.statusBefore === "published" &&
+        publication.statusAfter !== "published"
+        ? "unpublished"
+        : "updated";
+  }
+}
+
+/**
+ * Count a write into the run it was made in, once it commits: a write rolled
+ * back (a bulk item that failed, a transaction undone) changed nothing the
+ * run's row may claim. Where no adapter holds the effect, it is counted now.
+ */
+async function countIntoRun(
+  run: SystemRun,
+  verb: RunWriteVerb,
+  collection: string
+): Promise<void> {
+  const adapter = registeredAdapter();
+  if (adapter === undefined) {
+    run.count(verb, collection);
+    return;
+  }
+  await adapter.afterCommit(() => run.count(verb, collection));
+}
+
+/** The adapter the host registered, which holds an effect until its commit. */
+function registeredAdapter():
+  | { afterCommit(effect: () => unknown): Promise<void> }
+  | undefined {
+  try {
+    const adapter: unknown = container.get("adapter");
+    return adapter !== null &&
+      typeof adapter === "object" &&
+      "afterCommit" in adapter &&
+      typeof adapter.afterCommit === "function"
+      ? (adapter as { afterCommit(effect: () => unknown): Promise<void> })
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * What a write the trail gives no row of its own becomes: counted into the
+ * run it was made in, or, for the site's own write outside any run, the one
+ * System row its place gets this start. `true` when the write was settled
+ * here, so the caller writes nothing more.
+ */
+async function settleSystemWrite(
+  db: () => ActivityWriteDb,
+  write: {
+    action: ActivityLogAction;
+    collection: string;
+    subject: "collection" | "single";
+    publication?: PublicationFacts;
+    actor?: RequestActor | null;
+  }
+): Promise<boolean> {
+  const verb = runVerbOf(write.action, write.publication);
+  const run = currentSystemRun();
+  if (run !== undefined) {
+    await countIntoRun(run, verb, write.collection);
+    return true;
+  }
+  if (!isSystemActor(write.actor)) return false;
+  const service = registeredActivityLogService();
+  if (!service) return true;
+  const callSite = `${write.subject}:${write.collection}:${verb}`;
+  const row = systemWriteRowOnce(callSite, {
+    verb,
+    collection: write.collection,
+  });
+  if (row === undefined) return true;
+  try {
+    await service.logActivityInTx(db(), row);
+  } catch (error) {
+    releaseSystemWriteCallSite(callSite);
+    throw error;
+  }
+  return true;
 }
 
 /**
@@ -351,6 +462,21 @@ export async function recordMutationActivity(
   db: () => ActivityWriteDb,
   input: RecordMutationActivityInput
 ): Promise<void> {
+  // A hidden collection's writes are nobody's row, in a run or out of one.
+  if (collectionViews().hidden.has(input.collection)) return;
+  if (
+    await settleSystemWrite(db, {
+      action: input.action,
+      collection: input.collection,
+      subject: "collection",
+      ...(input.publication === undefined
+        ? {}
+        : { publication: input.publication }),
+      actor: input.actor,
+    })
+  ) {
+    return;
+  }
   if (!willRecordMutationActivity(input.collection, input.actor)) return;
 
   const service = registeredActivityLogService();
@@ -439,6 +565,8 @@ export interface RecordSingleActivityInput {
 export function willRecordSingleActivity(
   actor?: RequestActor | null
 ): actor is RequestActor & { id: string } {
+  // Inside a system run the save is counted, with no fields to compare.
+  if (currentSystemRun() !== undefined) return false;
   return (
     recordableActor(actor) !== null &&
     registeredActivityLogService() !== undefined
@@ -462,6 +590,19 @@ export async function recordSingleActivity(
   db: () => ActivityWriteDb,
   input: RecordSingleActivityInput
 ): Promise<void> {
+  if (
+    await settleSystemWrite(db, {
+      action: "update",
+      collection: input.slug,
+      subject: "single",
+      ...(input.publication === undefined
+        ? {}
+        : { publication: input.publication }),
+      actor: input.actor,
+    })
+  ) {
+    return;
+  }
   const actor = recordableActor(input.actor);
   if (!actor) return;
   const service = registeredActivityLogService();

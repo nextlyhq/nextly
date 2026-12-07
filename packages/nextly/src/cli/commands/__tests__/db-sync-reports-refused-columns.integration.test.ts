@@ -251,6 +251,27 @@ describeEachDialect("db:sync and what the database refuses", dialect => {
   const q = (name: string) =>
     dialect === "mysql" ? `\`${name}\`` : `"${name}"`;
 
+  /** Each schema sync the database records, in order: its outcome, and why it failed. */
+  async function syncRows(): Promise<Record<string, unknown>[]> {
+    const rows = await adapter.executeQuery<{
+      actor_type: string;
+      metadata: string;
+    }>(
+      `SELECT ${q("actor_type")}, ${q("metadata")} FROM ${q("activity_log")} WHERE ${q("action")} = 'run' AND ${q("collection")} = 'system-runs' ORDER BY ${q("created_at")}`
+    );
+    return rows.map(row => {
+      expect(row.actor_type).toBe("system");
+      const facts = JSON.parse(row.metadata) as Record<string, unknown>;
+      expect(facts.run).toBe("schema-sync");
+      return {
+        outcome: facts.outcome,
+        ...(facts.failedReason === undefined
+          ? {}
+          : { failedReason: facts.failedReason }),
+      };
+    });
+  }
+
   /** A password inside a container as an earlier release left it: as it was written. */
   async function storePasswordAsWritten(): Promise<void> {
     await adapter.executeQuery(
@@ -294,6 +315,13 @@ describeEachDialect("db:sync and what the database refuses", dialect => {
       expect(await columnsOf(TWO.table)).toContain("two");
       expect(await statusOf(TWO.slug)).toBe("applied");
       expect(run.said.some(m => m.startsWith("Permissions:"))).toBe(true);
+
+      // Each sync is one activity row, the site's own: the first finished,
+      // this one failed, with the refusal's code and never its words.
+      expect(await syncRows()).toEqual([
+        { outcome: "finished" },
+        { outcome: "failed", failedReason: "ENTITIES_NOT_SYNCED" },
+      ]);
     }, 120_000);
 
     it("tries it again in the next run, which records it applied", async () => {

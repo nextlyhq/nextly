@@ -67,6 +67,13 @@ import { getDialectTables } from "../../database/index";
 import { SchemaRegistry } from "../../database/schema-registry";
 import { loadBuilderEntities } from "../../di/load-dynamic-tables";
 import {
+  failureCode,
+  finishSystemRun,
+  openSystemRun,
+  systemRunTargetFor,
+  type SystemRun,
+} from "../../domains/audit/system-run";
+import {
   assertNoMigrationInFlight,
   withMigrationExcluded,
 } from "../../domains/field-groups/migration/sync-guard";
@@ -379,6 +386,8 @@ export async function runDbSync(
   const takesDataSteps = options.autoSync !== false;
   /** The entities the sync could not bring up to date, for the run's closing error. */
   let notSynced: EntityNotSynced[] = [];
+  /** The sync's activity run, once the core tables can hold its marker. */
+  let sync: SystemRun | undefined;
 
   try {
     // Step 3.4: Work of that kind whose backup nobody confirmed is refused
@@ -406,6 +415,10 @@ export async function runDbSync(
     await ensureCoreTables(adapter, options, context, () =>
       newDatabaseNamingOf(configResult.config, context.cwd)
     );
+    // The sync's one activity row, written as it ends, finished or failed.
+    // Opened once the core tables exist, so its marker has somewhere to be
+    // kept; a watched re-sync after it is a development push, and gets none.
+    sync = await openSchemaSync(adapter);
 
     // Step 3.55: Refuse while a field group storage migration is in flight.
     //
@@ -537,6 +550,7 @@ export async function runDbSync(
       watch: options.watch === true,
       logger,
     });
+    await endSchemaSync(sync);
 
     // Step 7: Watch mode. Gated on any entity kind this command syncs, not just
     // collections and singles: `loadConfig({ watch: true })` has already opened
@@ -571,6 +585,9 @@ export async function runDbSync(
       logger.divider();
       logger.success(`Dev sync completed in ${formatDuration(duration)}`);
     }
+  } catch (error) {
+    await endSchemaSync(sync, error);
+    throw error;
   } finally {
     // Cleanup on exit (only for non-watch mode)
     if (!options.watch) {
@@ -578,6 +595,38 @@ export async function runDbSync(
       clearConfigCache();
     }
   }
+}
+
+/**
+ * Open the schema sync's run, as the site's own work, keeping its marker from
+ * the start so a sync that dies part-way is recorded as stopped at the next
+ * start. `undefined` where the adapter cannot hold its row.
+ */
+async function openSchemaSync(
+  adapter: CLIDatabaseAdapter
+): Promise<SystemRun | undefined> {
+  const target = systemRunTargetFor(adapter);
+  if (target === undefined) return undefined;
+  return openSystemRun(
+    { kind: "schema-sync", title: "Schema sync", actor: { kind: "system" } },
+    target
+  );
+}
+
+/**
+ * End the schema sync's run, where one was opened: `finished`, or `failed`
+ * with the code of `error`. A run already ended is left as it is.
+ */
+async function endSchemaSync(
+  sync: SystemRun | undefined,
+  ...failure: [error: unknown] | []
+): Promise<void> {
+  if (sync === undefined) return;
+  await (failure.length === 0
+    ? finishSystemRun(sync, "finished")
+    : finishSystemRun(sync, "failed", {
+        facts: { failedReason: failureCode(failure[0]) },
+      }));
 }
 
 /**

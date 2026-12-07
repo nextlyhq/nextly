@@ -31,6 +31,10 @@ import {
   SETTINGS_ACTIVITY_KINDS,
   SETTINGS_ACTIVITY_NAMESPACES,
 } from "../settings-activity-namespaces";
+import {
+  BACKGROUND_JOB_ACTIVITY_COLLECTION,
+  SYSTEM_RUN_ACTIVITY_COLLECTION,
+} from "../system-run";
 
 /** Every core kind with the declaration it was given, by where it lives. */
 const CORE_KINDS: Array<[string, ActivityKindDeclaration]> = [
@@ -62,7 +66,7 @@ describe("every core kind declares its Type and label", () => {
   it("walks a kind of every kind of row", () => {
     // The instrument's own control: a walk that found nothing would pass
     // every case below.
-    expect(CORE_KINDS.length).toBe(Object.keys(SECURITY_KINDS).length + 5 + 2);
+    expect(CORE_KINDS.length).toBe(Object.keys(SECURITY_KINDS).length + 7 + 2);
   });
 
   it.each(CORE_KINDS)("%s has one of the six Types and a label", (_, d) => {
@@ -113,6 +117,8 @@ describe("the lists read from the declarations", () => {
       WORKFLOW_SETTINGS_ACTIVITY_COLLECTION,
       RELEASE_ACTIVITY_COLLECTION,
       EMAIL_DELIVERY_ACTIVITY_COLLECTION,
+      SYSTEM_RUN_ACTIVITY_COLLECTION,
+      BACKGROUND_JOB_ACTIVITY_COLLECTION,
     ]);
     expect([...SETTINGS_ACTIVITY_NAMESPACES].sort()).toEqual(
       [...writers].sort()

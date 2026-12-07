@@ -1,0 +1,853 @@
+/**
+ * Audit domain — one activity row for a whole system run.
+ *
+ * A database upgrade, a seed, a schema sync, an import, a background job, a
+ * scheduled release and a plugin's start-up writes are each recorded ONCE,
+ * when they end, with who ran them, what ran, how long it took, how it ended
+ * and what it changed, counted. None of the documents such a run changes gets
+ * a row of its own: inside a run the per-document recorders count the write
+ * here instead of writing a row (`record-activity`, `record-settings-activity`).
+ *
+ * The run is carried by an `AsyncLocalStorage`, so only the run's own call
+ * chain is inside it: a person's write served concurrently, in another
+ * request, is neither counted nor kept from its own row. A run started inside
+ * another counts into the innermost one only.
+ *
+ * Nothing is written while a run is going on. A run that could die without
+ * reaching its end (an upgrade, a schema sync, a plugin's start-up) keeps a
+ * marker in `nextly_meta` while it runs, renewed on a lease; the marker is
+ * removed in the same transaction as the run's row. A marker whose lease has
+ * run out belongs to a run whose process died, and the next start records that
+ * run as stopped ({@link recordStoppedRuns}). A job and a release need no
+ * marker: their own rows say they are unfinished, and the next pass finishes
+ * them.
+ *
+ * A system write made outside any run is recorded too, as one System row per
+ * place it was made from per start ({@link systemWriteRowOnce}): never dropped
+ * in silence, and never a row per write.
+ *
+ * @module domains/audit/system-run
+ */
+import { AsyncLocalStorage } from "node:async_hooks";
+import { randomUUID } from "node:crypto";
+
+import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
+import { z } from "zod";
+
+import type { RequestActor } from "../../auth/request-actor";
+import { container } from "../../di/container";
+import { NextlyError } from "../../errors";
+import type {
+  ActivityLogService,
+  ActivityWriteDb,
+  LogActivityInput,
+} from "../../services/dashboard/activity-log-service";
+import { runAdapterTransaction } from "../../shared/lib/run-adapter-transaction";
+import { consoleLogger, SYSTEM_CONTEXT, type Logger } from "../../shared/types";
+import { MetaService } from "../meta/services/meta-service";
+import type { RELEASE_ACTIVITY_COLLECTION } from "../releases/release-activity";
+
+import { keepDeclaredFacts } from "./activity-types";
+import type { DeploymentAttribution } from "./attribution";
+import { SETTINGS_ACTIVITY_KINDS } from "./settings-activity-namespaces";
+
+/** The namespace upgrades, seeds, schema syncs, imports and plugin start-ups are filed under. */
+export const SYSTEM_RUN_ACTIVITY_COLLECTION = "system-runs";
+
+/** The namespace a background job's run is filed under. */
+export const BACKGROUND_JOB_ACTIVITY_COLLECTION = "background-jobs";
+
+/**
+ * A scheduled release's run is filed with the release's own rows, so it is
+ * read with the release list's permission. Typed against the release writer's
+ * constant, which is not imported as a value: that module records through
+ * `record-settings-activity`, which reads this one.
+ */
+const RELEASE_RUN_COLLECTION: typeof RELEASE_ACTIVITY_COLLECTION =
+  "content-releases";
+
+/** What every run row records as its action. */
+const RUN_ACTION = "run";
+
+/** The kinds of run, as a row's `run` fact names them. */
+const SYSTEM_RUN_KINDS = [
+  "database-upgrade",
+  "seed",
+  "schema-sync",
+  "plugin-start",
+  "import",
+  "system-write",
+  "job",
+  "scheduled-run",
+] as const;
+
+/** One kind of run. */
+export type SystemRunKind = (typeof SYSTEM_RUN_KINDS)[number];
+
+/** How a run ended, as its row's `outcome` fact says it. */
+export type SystemRunOutcome = "finished" | "failed" | "stopped" | "cancelled";
+
+/**
+ * Who a run acted as, stored by the actor contract in `actor-kinds`:
+ *
+ * - `system`: the site's own work, `user_id` `system`, with the deployment
+ *   that ran it where one is known.
+ * - `person`: a person who started it themselves (loading sample content).
+ * - `automation`: a job, with the person it runs as in `user_id`.
+ * - `release`: a scheduled release, with the person who scheduled it.
+ * - `plugin`: a plugin's own start-up, with its name in `user_id`.
+ */
+export type SystemRunActor =
+  | { kind: "system"; deployment?: DeploymentAttribution }
+  | { kind: "person"; userId: string }
+  | { kind: "automation"; userId: string }
+  | { kind: "release"; userId: string }
+  | { kind: "plugin"; plugin: string };
+
+/** What a run is, given when it starts. */
+export interface SystemRunSpec {
+  kind: SystemRunKind;
+  /** What ran, as the row's title: "Database upgrade", a job's or a release's name. */
+  title: string;
+  actor: SystemRunActor;
+  /** The row's entry id: the job's, the release's; a fresh id where omitted. */
+  id?: string;
+}
+
+/** The database a run's marker and row are written to. */
+export interface SystemRunTarget {
+  adapter: DrizzleAdapter;
+  logger?: Logger;
+}
+
+/**
+ * Whether the run keeps a marker while it runs, so a death is found at the
+ * next start: `eager` from its start, `first-write` once it first changes
+ * something (a run that changes nothing has nothing to record if it dies),
+ * `none` for a run whose own record says it is unfinished (a job, a release).
+ */
+export type SystemRunMarker = "eager" | "first-write" | "none";
+
+/** What a run's row says beside its counts, from the code that ran it. */
+export interface SystemRunFacts {
+  /** Migration files applied. */
+  files?: number;
+  /** A job's attempts. */
+  attempts?: number;
+  /** Why it failed, as a code: never an error's message. */
+  failedReason?: string;
+}
+
+/** A write a run counts: the action it made, as a row's counts name it. */
+export type RunWriteVerb =
+  | "created"
+  | "updated"
+  | "published"
+  | "unpublished"
+  | "deleted"
+  | "read";
+
+/** The collections a row names its counts by, at most; beyond it, totals alone. */
+const MAX_COUNTED_COLLECTIONS = 20;
+
+/** How long a marker's lease lasts, and how often a live run renews it. */
+const DEFAULT_LEASE_MS = 5 * 60 * 1000;
+
+/** The `nextly_meta` keys run markers are kept under. */
+const MARKER_PREFIX = "activity.run.";
+
+/** What a marker holds: enough to write the run's row without the process that ran it. */
+interface RunMarker {
+  kind: SystemRunKind;
+  id: string;
+  title: string;
+  actor: SystemRunActor;
+  startedAt: string;
+  leaseUntil: string;
+}
+
+/** A run in progress. Opened by {@link openSystemRun}. */
+export interface SystemRun {
+  readonly id: string;
+  readonly kind: SystemRunKind;
+  readonly title: string;
+  readonly actor: SystemRunActor;
+  readonly startedAt: Date;
+  /** Whether it has ended: writes after its end are no longer its own. */
+  readonly ended: boolean;
+  /**
+   * Count a write, by its verb and the collection or namespace it touched:
+   * one, or `n` of them, for work that reports what it did as a total.
+   */
+  count(verb: RunWriteVerb, collection: string, n?: number): void;
+  /** Whether it has counted any write. */
+  readonly changed: boolean;
+}
+
+/**
+ * A run as this module keeps it: its counts, its marker while one is kept,
+ * and the timer renewing the marker's lease.
+ */
+class OpenRun implements SystemRun {
+  readonly id: string;
+  readonly kind: SystemRunKind;
+  readonly title: string;
+  readonly actor: SystemRunActor;
+  readonly startedAt: Date = new Date();
+  ended = false;
+  readonly counts = new Map<RunWriteVerb, Map<string, number>>();
+  /** The marker as last stored, while one is. */
+  marker: RunMarker | undefined;
+  /** A marker being written, awaited before the run's row. */
+  markerWrite: Promise<void> | undefined;
+  heartbeat: ReturnType<typeof setInterval> | undefined;
+
+  constructor(
+    spec: SystemRunSpec,
+    readonly target: SystemRunTarget,
+    readonly markerMode: SystemRunMarker,
+    readonly leaseMs: number
+  ) {
+    this.id = spec.id ?? randomUUID();
+    this.kind = spec.kind;
+    this.title = spec.title;
+    this.actor = spec.actor;
+  }
+
+  get changed(): boolean {
+    return this.counts.size > 0;
+  }
+
+  count(verb: RunWriteVerb, collection: string, n = 1): void {
+    if (this.ended || !(n > 0)) return;
+    const byCollection = this.counts.get(verb) ?? new Map<string, number>();
+    byCollection.set(collection, (byCollection.get(collection) ?? 0) + n);
+    this.counts.set(verb, byCollection);
+    if (this.markerMode === "first-write" && this.markerWrite === undefined) {
+      this.markerWrite = openMarker(this);
+    }
+  }
+}
+
+const currentRun = new AsyncLocalStorage<OpenRun>();
+
+/** The logger a run reports through. */
+function loggerOf(target: SystemRunTarget): Logger {
+  return target.logger ?? consoleLogger;
+}
+
+/**
+ * The activity writer on `target`'s database. Loaded when a run first writes:
+ * the activity service reaches, through what it reads, the recorders that
+ * count into runs here, so a static import would close a cycle.
+ */
+async function activityWriterOf(
+  target: SystemRunTarget
+): Promise<ActivityLogService> {
+  const { ActivityLogService: Service } = await import(
+    "../../services/dashboard/activity-log-service"
+  );
+  return new Service(target.adapter, loggerOf(target));
+}
+
+/** The `nextly_meta` store on `target`'s database, where markers are kept. */
+function metaOf(target: SystemRunTarget): MetaService {
+  return new MetaService(target.adapter, loggerOf(target));
+}
+
+/**
+ * The target of a run inside the app: the container's adapter and logger.
+ * `undefined` before the container holds an adapter.
+ */
+export function appSystemRunTarget(): SystemRunTarget | undefined {
+  try {
+    const adapter = container.get<DrizzleAdapter>("adapter");
+    if (!adapter) return undefined;
+    let logger: Logger | undefined;
+    try {
+      logger = container.get<Logger>("logger");
+    } catch {
+      logger = undefined;
+    }
+    return logger ? { adapter, logger } : { adapter };
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Open a run. Nothing is recorded until {@link finishSystemRun}; a run that
+ * keeps a marker writes it now (`eager`) or at its first write.
+ *
+ * `leaseMs` is how long a marker outlives a run that stops renewing it, and so
+ * how long after a death the next start records it as stopped.
+ */
+export async function openSystemRun(
+  spec: SystemRunSpec,
+  target: SystemRunTarget,
+  options: { marker?: SystemRunMarker; leaseMs?: number } = {}
+): Promise<SystemRun> {
+  const run = new OpenRun(
+    spec,
+    target,
+    options.marker ?? "eager",
+    options.leaseMs ?? DEFAULT_LEASE_MS
+  );
+  if (run.markerMode === "eager") {
+    run.markerWrite = openMarker(run);
+    await run.markerWrite;
+  }
+  return run;
+}
+
+/** Run `work` inside `run`: the writes it makes are counted into it. */
+export function runInSystemRun<T>(
+  run: SystemRun,
+  work: () => Promise<T>
+): Promise<T> {
+  if (!(run instanceof OpenRun)) {
+    throw NextlyError.internal({
+      logContext: { reason: "system run not opened by openSystemRun" },
+    });
+  }
+  return currentRun.run(run, work);
+}
+
+/**
+ * The run the calling flow is inside, if any. A run that has ended is no
+ * longer one: work it left running (a timer a plugin's start-up set) writes
+ * as itself again.
+ */
+export function currentSystemRun(): SystemRun | undefined {
+  const run = currentRun.getStore();
+  return run && !run.ended ? run : undefined;
+}
+
+/**
+ * The marker's key, value and lease, renewed while the run lasts. Written
+ * best-effort: a database with no `nextly_meta` yet (an upgrade of an empty
+ * database) has nowhere to keep one, and the run goes on without it.
+ */
+async function openMarker(run: OpenRun): Promise<void> {
+  const marker: RunMarker = {
+    kind: run.kind,
+    id: run.id,
+    title: run.title,
+    actor: run.actor,
+    startedAt: run.startedAt.toISOString(),
+    leaseUntil: new Date(Date.now() + run.leaseMs).toISOString(),
+  };
+  const meta = metaOf(run.target);
+  try {
+    await meta.insertIfAbsent(MARKER_PREFIX + run.id, marker);
+    run.marker = marker;
+  } catch (error) {
+    loggerOf(run.target).debug(
+      "A system run keeps no marker: nextly_meta is not there yet.",
+      { run: run.kind, error: errorText(error) }
+    );
+    return;
+  }
+  // Renewed at a third of the lease, so two missed renewals still leave it
+  // standing. Unreferenced: a run's lease never holds a process open.
+  run.heartbeat = setInterval(
+    () => void renewMarker(run, meta),
+    Math.max(1, Math.floor(run.leaseMs / 3))
+  );
+  run.heartbeat.unref?.();
+}
+
+/** Move a live run's lease on, from the value it last stored. */
+async function renewMarker(run: OpenRun, meta: MetaService): Promise<void> {
+  const held = run.marker;
+  if (held === undefined || run.ended) return;
+  const next: RunMarker = {
+    ...held,
+    leaseUntil: new Date(Date.now() + run.leaseMs).toISOString(),
+  };
+  try {
+    if (await meta.compareAndSet(MARKER_PREFIX + run.id, held, next)) {
+      run.marker = next;
+    }
+  } catch (error) {
+    loggerOf(run.target).warn("A system run could not renew its marker.", {
+      run: run.kind,
+      error: errorText(error),
+    });
+  }
+}
+
+/** The namespace a kind of run is filed under. */
+function namespaceOf(kind: SystemRunKind): string {
+  if (kind === "job") return BACKGROUND_JOB_ACTIVITY_COLLECTION;
+  if (kind === "scheduled-run") return RELEASE_RUN_COLLECTION;
+  return SYSTEM_RUN_ACTIVITY_COLLECTION;
+}
+
+/** A run's actor in the stored columns, by the contract in `actor-kinds`. */
+function actorColumns(
+  actor: SystemRunActor
+): Pick<LogActivityInput, "actorType" | "userId" | "attribution"> {
+  switch (actor.kind) {
+    case "system":
+      return actor.deployment === undefined
+        ? { actorType: "system", userId: "system" }
+        : {
+            actorType: "system",
+            userId: "system",
+            attribution: { deployment: actor.deployment },
+          };
+    case "person":
+      return { actorType: "user", userId: actor.userId };
+    case "automation":
+      return { actorType: "automation", userId: actor.userId };
+    case "release":
+      return { actorType: "release", userId: actor.userId };
+    case "plugin":
+      return { actorType: "plugin", userId: actor.plugin };
+  }
+}
+
+/**
+ * The counts a row keeps: totals by verb, and, for at most
+ * {@link MAX_COUNTED_COLLECTIONS} collections, each collection's own.
+ */
+function countFacts(
+  counts: ReadonlyMap<RunWriteVerb, ReadonlyMap<string, number>>
+): Record<string, unknown> {
+  if (counts.size === 0) return {};
+  const totals: Record<string, number> = {};
+  const collections: Record<string, Record<string, number>> = {};
+  for (const [verb, byCollection] of counts) {
+    let total = 0;
+    for (const [collection, n] of byCollection) {
+      total += n;
+      collections[collection] = { ...collections[collection], [verb]: n };
+    }
+    totals[verb] = total;
+  }
+  return Object.keys(collections).length <= MAX_COUNTED_COLLECTIONS
+    ? { counts: totals, collections }
+    : { counts: totals };
+}
+
+/** The row a run is recorded with. */
+function runRow(
+  run: {
+    kind: SystemRunKind;
+    id: string;
+    title: string;
+    actor: SystemRunActor;
+    startedAt: Date;
+  },
+  outcome: SystemRunOutcome,
+  facts: Record<string, unknown>
+): LogActivityInput {
+  const collection = namespaceOf(run.kind);
+  const declared =
+    SETTINGS_ACTIVITY_KINDS[collection as keyof typeof SETTINGS_ACTIVITY_KINDS]
+      .facts;
+  return {
+    ...actorColumns(run.actor),
+    action: RUN_ACTION,
+    collection,
+    subjectKind: "settings",
+    entryId: run.id,
+    entryTitle: run.title,
+    metadata:
+      keepDeclaredFacts(
+        {
+          run: run.kind,
+          outcome,
+          startedAt: run.startedAt.toISOString(),
+          ...facts,
+        },
+        declared,
+        { trail: "activity", kind: collection }
+      ) ?? {},
+  };
+}
+
+/**
+ * Whether a run ending this way gets a row: `always`; `if-changed`, only one
+ * that changed something or did not finish (a start-up that wrote nothing is
+ * not worth a row on every boot); `never`, which still clears its marker.
+ */
+export type SystemRunRecord = "always" | "if-changed" | "never";
+
+/**
+ * End a run and write its one row.
+ *
+ * With `tx`, the row is written in the caller's transaction (a job's, which
+ * settles its state in the same one), and a failure reaches the caller.
+ * Without, the marker is removed and the row written in one transaction of
+ * their own, and a failure is logged, never thrown: a run that did its work is
+ * not turned into a failed one by its record.
+ *
+ * Idempotent: a run ends once.
+ */
+export async function finishSystemRun(
+  run: SystemRun,
+  outcome: SystemRunOutcome,
+  options: {
+    facts?: SystemRunFacts;
+    record?: SystemRunRecord;
+    tx?: ActivityWriteDb;
+  } = {}
+): Promise<void> {
+  if (!(run instanceof OpenRun) || run.ended) return;
+  run.ended = true;
+  if (run.heartbeat !== undefined) clearInterval(run.heartbeat);
+  await run.markerWrite;
+
+  const record = options.record ?? "always";
+  const writes =
+    record === "always" ||
+    (record === "if-changed" && (run.changed || outcome !== "finished"));
+  const row = runRow(run, outcome, {
+    durationMs: Date.now() - run.startedAt.getTime(),
+    ...countFacts(run.counts),
+    ...options.facts,
+  });
+  const service = await activityWriterOf(run.target);
+
+  if (options.tx !== undefined) {
+    if (writes) await service.logActivityInTx(options.tx, row);
+    return;
+  }
+
+  const marker = run.marker;
+  if (!writes && marker === undefined) return;
+  const meta = metaOf(run.target);
+  try {
+    await runAdapterTransaction(
+      run.target.adapter.transaction.bind(run.target.adapter),
+      async tx => {
+        const db = tx.getDrizzle();
+        if (marker !== undefined) {
+          // Removed with the row, so a start that finds it later finds a run
+          // that is still going, never one already recorded. Gone already, it
+          // was taken for a dead run's by another start, which recorded it as
+          // stopped; the run did end, and its row says how.
+          await meta.deleteIfEquals(MARKER_PREFIX + run.id, marker, db);
+        }
+        if (writes) await service.logActivityInTx(db as ActivityWriteDb, row);
+      }
+    );
+  } catch (error) {
+    loggerOf(run.target).error("A system run's row could not be written.", {
+      run: run.kind,
+      outcome,
+      error: errorText(error),
+    });
+    // The marker went back with the row's transaction. The run did end, so
+    // it is cleared on its own: left, the next start would record a run
+    // that finished as one that stopped.
+    if (marker !== undefined) {
+      await meta.deleteIfEquals(MARKER_PREFIX + run.id, marker).catch(() => {
+        // Left, it is taken for a stopped run at the next start: logged above.
+      });
+    }
+  }
+}
+
+/**
+ * Run `work` as one run: opened, counted, and finished `finished` or, when it
+ * throws, `failed` with the error's code, the error then rethrown.
+ */
+export async function recordSystemRun<T>(
+  spec: SystemRunSpec,
+  target: SystemRunTarget,
+  work: () => Promise<T>,
+  options: {
+    marker?: SystemRunMarker;
+    record?: SystemRunRecord;
+    leaseMs?: number;
+    /** The run's facts, read from what `work` returned. */
+    factsOf?: (result: T) => SystemRunFacts;
+  } = {}
+): Promise<T> {
+  const run = await openSystemRun(spec, target, options);
+  let result: T;
+  try {
+    result = await runInSystemRun(run, work);
+  } catch (error) {
+    await finishSystemRun(run, "failed", {
+      facts: { failedReason: failureCode(error) },
+      ...(options.record === undefined ? {} : { record: options.record }),
+    });
+    throw error;
+  }
+  await finishSystemRun(run, "finished", {
+    ...(options.factsOf === undefined
+      ? {}
+      : { facts: options.factsOf(result) }),
+    ...(options.record === undefined ? {} : { record: options.record }),
+  });
+  return result;
+}
+
+/**
+ * The target a run is written to through `adapter`, where it is the full
+ * database adapter (one that holds transactions); `undefined` for a narrower
+ * stand-in, whose run then goes unrecorded.
+ */
+export function systemRunTargetFor(
+  adapter: unknown,
+  logger?: Logger
+): SystemRunTarget | undefined {
+  const full =
+    adapter !== null &&
+    typeof adapter === "object" &&
+    "transaction" in adapter &&
+    typeof adapter.transaction === "function" &&
+    "getCapabilities" in adapter &&
+    typeof adapter.getCapabilities === "function" &&
+    "getDrizzle" in adapter &&
+    typeof adapter.getDrizzle === "function";
+  if (!full) return undefined;
+  const target = { adapter: adapter as DrizzleAdapter };
+  return logger === undefined ? target : { ...target, logger };
+}
+
+/** A database upgrade's run, as `nextly migrate` and a start's migrations record it. */
+export interface DatabaseUpgradeRun {
+  /**
+   * For the upgrade to call before its first migration file applies, every
+   * refusal of it passed (`MigrateCoreDeps.beforeFirstFile`): the run starts
+   * here, keeping its marker, so an upgrade that dies part-way through its
+   * files is recorded as stopped at the next start.
+   */
+  beforeFirstFile(): Promise<void>;
+  /**
+   * End it: one row when it applied files or changed Nextly's own tables, or
+   * failed once its files had begun; none for an upgrade with nothing to do,
+   * or one refused before it changed anything, which says why itself. Only the
+   * first call counts.
+   */
+  finish(ended: {
+    /** The files it applied; absent where a failure leaves that unknown. */
+    files?: number;
+    coreChanged?: boolean;
+    error?: unknown;
+  }): Promise<void>;
+}
+
+/**
+ * A database upgrade's run through `adapter`, as the site's own work. Writes
+ * nothing until its first file is about to apply, so a start that finds the
+ * database up to date, or an older build that stands down, writes nothing.
+ * Where `adapter` cannot hold the row, the run goes unrecorded.
+ */
+export function databaseUpgradeRun(
+  adapter: unknown,
+  logger?: Logger
+): DatabaseUpgradeRun {
+  const target = systemRunTargetFor(adapter, logger);
+  const spec: SystemRunSpec = {
+    kind: "database-upgrade",
+    title: "Database upgrade",
+    actor: { kind: "system" },
+  };
+  let begun: Promise<SystemRun> | undefined;
+  let finished = false;
+  return {
+    async beforeFirstFile() {
+      if (target === undefined) return;
+      await (begun ??= openSystemRun(spec, target));
+    },
+    async finish(ended) {
+      if (target === undefined || finished) return;
+      finished = true;
+      const failed = ended.error !== undefined;
+      const changed = (ended.files ?? 0) > 0 || ended.coreChanged === true;
+      let run: SystemRun;
+      if (begun !== undefined) run = await begun;
+      else if (!failed && changed) {
+        // Changed with no app file to mark it (a plugin's modules, Nextly's
+        // own tables): the row alone.
+        run = await openSystemRun(spec, target, { marker: "none" });
+      } else return;
+      await finishSystemRun(run, failed ? "failed" : "finished", {
+        facts: {
+          ...(ended.files === undefined ? {} : { files: ended.files }),
+          ...(failed ? { failedReason: failureCode(ended.error) } : {}),
+        },
+      });
+    },
+  };
+}
+
+/**
+ * Record each run whose marker outlived its lease as stopped: its process
+ * died before it ended. Each marker is claimed by deleting it as it was read,
+ * in the transaction that writes its row, so two starts sweeping at once
+ * record a run once, and a run still renewing its lease is left alone.
+ *
+ * Returns how many runs it recorded. Never throws: a start goes on whatever
+ * this finds.
+ */
+export async function recordStoppedRuns(
+  target: SystemRunTarget,
+  options: { now?: Date } = {}
+): Promise<number> {
+  const now = (options.now ?? new Date()).getTime();
+  const meta = metaOf(target);
+  let markers: { key: string; value: unknown }[];
+  try {
+    markers = await meta.entriesWithPrefix(MARKER_PREFIX);
+  } catch {
+    // No `nextly_meta` yet: no run has kept a marker.
+    return 0;
+  }
+  const service = await activityWriterOf(target);
+  let recorded = 0;
+  for (const { key, value } of markers) {
+    const marker = markerOf(value);
+    if (marker === undefined) continue;
+    if (Date.parse(marker.leaseUntil) > now) continue;
+    try {
+      const claimed = await runAdapterTransaction(
+        target.adapter.transaction.bind(target.adapter),
+        async tx => {
+          const db = tx.getDrizzle();
+          if (!(await meta.deleteIfEquals(key, value, db))) return false;
+          await service.logActivityInTx(
+            db as ActivityWriteDb,
+            runRow(
+              { ...marker, startedAt: new Date(marker.startedAt) },
+              "stopped",
+              {}
+            )
+          );
+          return true;
+        }
+      );
+      if (claimed) recorded += 1;
+    } catch (error) {
+      loggerOf(target).warn("A stopped system run could not be recorded.", {
+        run: marker.kind,
+        error: errorText(error),
+      });
+    }
+  }
+  return recorded;
+}
+
+/** A run's actor as a marker holds it. */
+const STORED_RUN_ACTOR = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("system"),
+    deployment: z
+      .union([
+        z.object({ pipeline: z.string(), commit: z.string().nullable() }),
+        z.object({ machine: z.string() }),
+      ])
+      .optional(),
+  }),
+  z.object({ kind: z.literal("person"), userId: z.string() }),
+  z.object({ kind: z.literal("automation"), userId: z.string() }),
+  z.object({ kind: z.literal("release"), userId: z.string() }),
+  z.object({ kind: z.literal("plugin"), plugin: z.string() }),
+]);
+
+/** An instant as a marker holds it: ISO 8601 text a date parses. */
+const STORED_INSTANT = z
+  .string()
+  .refine(value => !Number.isNaN(Date.parse(value)));
+
+/**
+ * A marker as `nextly_meta` holds it, parsed rather than trusted: the table
+ * is shared, and a value written by another version, or by hand, is not a
+ * run's.
+ */
+const STORED_MARKER = z.object({
+  kind: z.enum(SYSTEM_RUN_KINDS),
+  id: z.string(),
+  title: z.string(),
+  actor: STORED_RUN_ACTOR,
+  startedAt: STORED_INSTANT,
+  leaseUntil: STORED_INSTANT,
+});
+
+/** A stored marker, or `undefined` for a value that is not one. */
+function markerOf(value: unknown): RunMarker | undefined {
+  const parsed = STORED_MARKER.safeParse(value);
+  return parsed.success ? parsed.data : undefined;
+}
+
+/**
+ * Whether an actor is the site's own work rather than anyone's: the system
+ * actor, or `SYSTEM_CONTEXT`'s reserved user id, which a seed or migration
+ * passing that context arrives as.
+ */
+export function isSystemActor(actor?: RequestActor | null): boolean {
+  if (!actor) return false;
+  return actor.type === "system" || actor.id === SYSTEM_CONTEXT.user?.id;
+}
+
+/** The places a system write outside any run has been recorded from, this start. */
+const recordedSystemWrites = new Set<string>();
+
+/**
+ * The row for a system write made outside any run, the first time this start
+ * that `callSite` makes one; `undefined` every time after. One System row per
+ * place per start: a write is never dropped unrecorded, and a loop of them is
+ * not a row each. Its counts are the first write's.
+ *
+ * A caller whose row then fails to be written hands the place back with
+ * {@link releaseSystemWriteCallSite}, so the next write from it is recorded.
+ */
+export function systemWriteRowOnce(
+  callSite: string,
+  write: { verb: RunWriteVerb; collection: string }
+): LogActivityInput | undefined {
+  if (recordedSystemWrites.has(callSite)) return undefined;
+  recordedSystemWrites.add(callSite);
+  const counts = new Map([[write.verb, new Map([[write.collection, 1]])]]);
+  return runRow(
+    {
+      kind: "system-write",
+      id: callSite,
+      title: `System writes: ${write.collection}`,
+      actor: { kind: "system" },
+      startedAt: new Date(),
+    },
+    "finished",
+    countFacts(counts)
+  );
+}
+
+/** Hand a place back after its row could not be written. */
+export function releaseSystemWriteCallSite(callSite: string): void {
+  recordedSystemWrites.delete(callSite);
+}
+
+/**
+ * Forget which places have been recorded, as a new start would.
+ *
+ * @internal For tests standing in for a restart.
+ */
+export function forgetRecordedSystemWrites(): void {
+  recordedSystemWrites.clear();
+}
+
+/**
+ * Why a run failed, as a code a row may keep: an error's own `code` when it
+ * is a plain identifier, otherwise its class name. Never its message, which
+ * can carry a database's or a remote service's text.
+ */
+export function failureCode(error: unknown): string {
+  const code =
+    error !== null && typeof error === "object"
+      ? (error as { code?: unknown }).code
+      : undefined;
+  if (typeof code === "string" && /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/.test(code)) {
+    return code;
+  }
+  return error instanceof Error ? error.name : "unknown";
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
