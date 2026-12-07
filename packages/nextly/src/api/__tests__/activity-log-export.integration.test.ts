@@ -69,10 +69,15 @@ import {
   type Item,
 } from "./activity-log-requests";
 
-/** The read's pages, counted, and made to fail on the one `failOn` names. */
+/**
+ * The read's pages, counted, made to fail on the one `failOn` names, and
+ * with `beforeRead` run as each is asked for: where the large case measures
+ * what the export holds while it reads.
+ */
 const reads = vi.hoisted(() => ({
   count: 0,
   failOn: undefined as number | undefined,
+  beforeRead: undefined as (() => void) | undefined,
 }));
 
 vi.mock("../../domains/audit/activity-log-read", async importOriginal => {
@@ -84,6 +89,7 @@ vi.mock("../../domains/audit/activity-log-read", async importOriginal => {
     ...actual,
     listActivityLog: (...args: Parameters<typeof actual.listActivityLog>) => {
       reads.count += 1;
+      reads.beforeRead?.();
       if (reads.count === reads.failOn) {
         return Promise.reject(new Error("the page could not be read"));
       }
@@ -108,6 +114,7 @@ let current: TestNextly | undefined;
 afterEach(async () => {
   reads.count = 0;
   reads.failOn = undefined;
+  reads.beforeRead = undefined;
   await current?.destroy();
   current = undefined;
 });
@@ -816,14 +823,24 @@ describe.each(getConfiguredTestDialects())(
           gc();
           const baseline = heldBytes();
           let peak = 0;
-          // Sampled on a timer as well as between chunks, so what the export
-          // holds while it reads (between two chunks, inside one pull) is
-          // seen too, not only what is left once a chunk is handed over.
+          // Sampled as each page is read, as well as between chunks, so what
+          // the export holds while it reads (inside one pull, before a chunk
+          // is handed over) is seen too. A timer would not do: a SQLite read
+          // never yields to one.
+          // Every tenth page: often enough to see pages held, and the time
+          // the collector takes is left out of the export's own.
+          let sampling = 0;
+          let pagesRead = 0;
           const sample = () => {
+            const from = performance.now();
             gc();
             peak = Math.max(peak, heldBytes() - baseline);
+            sampling += performance.now() - from;
           };
-          const sampler = setInterval(sample, 25);
+          reads.beforeRead = () => {
+            pagesRead += 1;
+            if (pagesRead % 10 === 0) sample();
+          };
           const started = performance.now();
           const response = await exportAs(f.owner, { format });
           expect(response.status).toBe(200);
@@ -841,8 +858,8 @@ describe.each(getConfiguredTestDialects())(
             lineEnds += decoder.decode(value).split("\n").length - 1;
             if (chunks % 50 === 0) sample();
           }
-          const exportMs = Math.round(performance.now() - started);
-          clearInterval(sampler);
+          const exportMs = Math.round(performance.now() - started - sampling);
+          reads.beforeRead = undefined;
           sample();
           measured[format] = {
             exportMs,
