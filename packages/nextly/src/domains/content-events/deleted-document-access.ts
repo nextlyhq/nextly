@@ -23,7 +23,7 @@
  * @module domains/content-events/deleted-document-access
  */
 
-import { superAdminRefusedOn } from "../../auth/access/closed-to-super-admin-refusal";
+import { closureVerdict } from "../../auth/access/entity-read";
 import {
   canReadEntity,
   getRBACService,
@@ -73,15 +73,10 @@ export async function mayReadDeletedDocument(
   // shown to have passed it, and the history stays closed to all of them.
   if (hooksMayNarrowReads(owner)) return false;
   // A collection closed to super-admin keeps its deleted documents' history
-  // from them too, before the super-admin answer below.
-  if (
-    await superAdminRefusedOn(slug, {
-      userId: caller.userId ?? undefined,
-      ...(caller.authMethod === "api-key"
-        ? { keyHoldsSuperAdmin: caller.keyHoldsSuperAdmin === true }
-        : {}),
-    })
-  ) {
+  // from them too, before the super-admin answer below: asked as the entity
+  // reader asks it, so a Single is never refused by a mark a removed
+  // collection of its slug left stored.
+  if ((await closureVerdict(slug, caller, getRBACService())).refused) {
     return false;
   }
   const rule = getRBACService()?.getRegisteredAccess(slug)?.read;

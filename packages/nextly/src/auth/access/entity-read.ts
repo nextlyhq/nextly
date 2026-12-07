@@ -127,20 +127,48 @@ async function userReads(
 }
 
 /**
- * Whether `slug` names a Single now. Asked only where a closure mark would
- * refuse, so a read that no mark touches pays nothing for it: the access
- * service knows a Single that declares rules, and the content registry every
- * other. A slug a collection also holds is a collection's, as the registry
- * reads it, and a registry that could not answer leaves the mark standing.
+ * Whether `slug` names a Single now, by the content registry, which reads a
+ * slug a collection and a Single both hold as the collection's. A collection
+ * the access service knows answers at once. A registry that could not answer
+ * names no Single, so a mark it would have lifted stands.
  */
 async function namesASingle(
   slug: string,
   rbac: RBACAccessControlService | undefined
 ): Promise<boolean> {
-  const registered = rbac?.getRegisteredTarget(slug);
-  if (registered !== undefined) return registered.kind === "single";
+  if (rbac?.getRegisteredTarget(slug)?.kind === "collection") return false;
   const content = await registeredContentSnapshot();
   return content.kinds.get(slug) === "single";
+}
+
+/**
+ * The target a read of `slug` by `caller` is judged against, and whether a
+ * collection's closure mark refuses it to them: the one answer every way in
+ * that asks the mark takes.
+ *
+ * A mark on `slug` refuses a super-admin, or a key with super-admin
+ * authority, before the shortcuts that pass them, and only on a collection:
+ * closing is a collection's, as the access gate asks it. So a Single is never
+ * refused by a mark a removed collection of its slug left stored, and is
+ * judged as the Single it is. The registry is asked only where a mark would
+ * refuse, so a read no mark touches pays nothing for it.
+ */
+export async function closureVerdict(
+  slug: string,
+  caller: ReadAccessCaller,
+  rbac: RBACAccessControlService | undefined
+): Promise<{ target: AccessTarget; refused: boolean }> {
+  const target = targetOf(slug, rbac);
+  const marked = await superAdminRefusedOn(slug, {
+    userId: caller.userId ?? undefined,
+    ...(caller.authMethod === "api-key"
+      ? { keyHoldsSuperAdmin: caller.keyHoldsSuperAdmin === true }
+      : {}),
+  });
+  if (!marked) return { target, refused: false };
+  return (await namesASingle(slug, rbac))
+    ? { target: { ...target, kind: "single" }, refused: false }
+    : { target, refused: true };
 }
 
 /**
@@ -153,25 +181,9 @@ export async function readsEntity(
   caller: ReadAccessCaller,
   rbac: RBACAccessControlService | undefined
 ): Promise<FilteredRead> {
-  const isKey = caller.authMethod === "api-key";
-  // A collection closed to super-admin is refused to a super-admin, or a key
-  // with super-admin authority, before the shortcuts that pass them. Only a
-  // collection: closing is a collection's, as the access gate asks it, so a
-  // Single is never refused by a mark a removed collection of its slug left
-  // stored, and is judged as the Single it is.
-  let target = targetOf(slug, rbac);
-  if (
-    await superAdminRefusedOn(slug, {
-      userId: caller.userId,
-      ...(isKey
-        ? { keyHoldsSuperAdmin: caller.keyHoldsSuperAdmin === true }
-        : {}),
-    })
-  ) {
-    if (!(await namesASingle(slug, rbac))) return readOf(false);
-    target = { ...target, kind: "single" };
-  }
-  return isKey
+  const { target, refused } = await closureVerdict(slug, caller, rbac);
+  if (refused) return readOf(false);
+  return caller.authMethod === "api-key"
     ? keyReads(slug, caller, rbac, target)
     : userReads(slug, caller, rbac, target);
 }
