@@ -708,16 +708,18 @@ export type DataLossVerdict =
  * them; the run that makes them is judged again.
  *
  * Where the host holds who may consent (`assertMayConsentToDataLoss`), it is
- * asked before a consent given by flag or variable is read, and before a
- * question is asked; a run with neither honours no consent.
+ * asked before a consent given by flag or variable is read, before deletions
+ * already agreed to at the terminal (`approved`: an answer at a prompt that
+ * deletes, such as "drop and add" or "delete rows") are honoured, and before a
+ * question is asked; a run with none of these honours no consent.
  */
 export async function judgeDataLoss(
   args: JudgeDataLossArgs
 ): Promise<DataLossVerdict> {
   if (args.deletions.length === 0) return { kind: "proceed" };
-  if (args.deletesNow !== false && args.consent.given !== null) {
-    assertMayConsentToDataLoss();
-  }
+  const consents =
+    args.consent.given !== null || (args.approved?.length ?? 0) > 0;
+  if (args.deletesNow !== false && consents) assertMayConsentToDataLoss();
   return judgeDeletions(args);
 }
 
@@ -744,34 +746,9 @@ async function judgeDeletions(
     args.deletions,
     args.sourceOf
   );
-  const approved = new Set((args.approved ?? []).map(deletionKey));
-  // Agreeing to drop an entity's main table agrees to what that table owns,
-  // as a consent naming it covers it: the entity's other tables and its rows
-  // in shared tables.
-  const isApproved = (d: Deletion) =>
-    approved.has(deletionKey(d)) ||
-    (d.kind !== "unnamed" &&
-      d.owner !== undefined &&
-      approved.has(deletionKey({ kind: "table", table: d.owner })));
-  const uncovered = deletions.filter(
-    d => !consentCovers(consent, d) && !isApproved(d)
-  );
-  const lines = (list: readonly Deletion[]) => {
-    const out: string[] = [];
-    let heading: string | undefined;
-    for (const d of list) {
-      const source = args.sourceOf?.(d);
-      if (source === undefined) {
-        heading = undefined;
-        out.push(`  - ${describeDeletion(d)}`);
-        continue;
-      }
-      if (source !== heading) out.push(`  ${source}:`);
-      heading = source;
-      out.push(`    - ${describeDeletion(d)}`);
-    }
-    return out;
-  };
+  const uncovered = uncoveredOf(deletions, consent, args.approved);
+  const lines = (list: readonly Deletion[]) =>
+    deletionLines(list, args.sourceOf);
 
   if (uncovered.length === 0) {
     args.print(
@@ -811,6 +788,46 @@ async function judgeDeletions(
       `${lines(uncovered).join("\n")}\n` +
       `Nothing was changed. To consent: ${consentHint(uncovered, consent, flag)}.`,
   };
+}
+
+/**
+ * The deletions of `deletions` neither `consent` covers nor `approved` holds. Agreeing to drop an
+ * entity's main table agrees to what that table owns, as a consent naming it covers it: the
+ * entity's other tables and its rows in shared tables.
+ */
+function uncoveredOf(
+  deletions: readonly Deletion[],
+  consent: DataLossConsent,
+  approvedDeletions: readonly Deletion[] | undefined
+): Deletion[] {
+  const approved = new Set((approvedDeletions ?? []).map(deletionKey));
+  const isApproved = (d: Deletion) =>
+    approved.has(deletionKey(d)) ||
+    (d.kind !== "unnamed" &&
+      d.owner !== undefined &&
+      approved.has(deletionKey({ kind: "table", table: d.owner })));
+  return deletions.filter(d => !consentCovers(consent, d) && !isApproved(d));
+}
+
+/** `list` as a listing prints it: each deletion, under the file it comes from where `sourceOf` names one. */
+function deletionLines(
+  list: readonly Deletion[],
+  sourceOf: ((deletion: Deletion) => string | undefined) | undefined
+): string[] {
+  const out: string[] = [];
+  let heading: string | undefined;
+  for (const d of list) {
+    const source = sourceOf?.(d);
+    if (source === undefined) {
+      heading = undefined;
+      out.push(`  - ${describeDeletion(d)}`);
+      continue;
+    }
+    if (source !== heading) out.push(`  ${source}:`);
+    heading = source;
+    out.push(`    - ${describeDeletion(d)}`);
+  }
+  return out;
 }
 
 /**
