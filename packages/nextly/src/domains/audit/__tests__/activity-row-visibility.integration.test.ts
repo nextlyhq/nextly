@@ -1618,6 +1618,60 @@ describe.each(getConfiguredTestDialects())(
       expect(unansweredChoices.incomplete).toBe(true);
     });
 
+    it("records an unruled collection as unanswered, not refused, when the reader's grants cannot be read", async () => {
+      // Only a collection with no read rule of its own, so nothing else the
+      // reader may read could make the answer incomplete: an unruled
+      // collection is decided by the reader's grants alone.
+      const plain = "av_plain";
+      current = await createTestNextly({
+        dialect,
+        seedPublic: true,
+        collections: [
+          defineCollection({
+            slug: plain,
+            grants: { presets: ["editor"] },
+            fields: [text({ name: "title" })],
+          }),
+        ],
+      });
+      const t = current;
+      const editor = await presetHolder(t, "editor");
+      await grantTo(t, editor, "read", ["activity-log"]);
+      await t.getService("activityLogService").logActivity({
+        actorType: "user",
+        userId: editor,
+        action: "read",
+        collection: plain,
+        subjectKind: "collection",
+        entryTitle: "plain-read",
+      });
+      const reader = { auth: session(editor), caller: readerOf(editor) };
+      const all = parseActivityLogQuery(new URLSearchParams(), {
+        aiOff: false,
+        pluginFilters: [],
+      });
+
+      // The control: answered, the collection is offered and its row shown,
+      // a complete answer.
+      const choices = await activityLogFilterChoices(t.adapter, reader);
+      expect(choices.targets.collections).toEqual([plain]);
+      expect(choices.incomplete).toBe(false);
+      const page = await listActivityLog(t.adapter, reader, all);
+      expect(page.items).toHaveLength(1);
+      expect(page.incomplete).toBe(false);
+
+      // The grants cannot be read: the collection is neither offered nor
+      // shown, and both answers say they may be missing something, where a
+      // refusal would have read as complete.
+      grantLookup.failsFor = editor;
+      const failedChoices = await activityLogFilterChoices(t.adapter, reader);
+      expect(failedChoices.targets.collections).toEqual([]);
+      expect(failedChoices.incomplete).toBe(true);
+      const failedPage = await listActivityLog(t.adapter, reader, all);
+      expect(failedPage.items).toEqual([]);
+      expect(failedPage.incomplete).toBe(true);
+    });
+
     it("says a page is incomplete when the owner check cannot be answered, even with nothing left to read", async () => {
       const f = await boot(dialect);
       // The control: the owner, checked, is shown the cross-site refusal.
