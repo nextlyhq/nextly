@@ -302,3 +302,14 @@ export function publishedPluginAuditKindReading(
 ): ActivityKindReading | undefined {
   return publishedReadings.get(kind);
 }
+
+/**
+ * Every kind the running plugins declared, with its Type and label: what a
+ * reader filtering by Type in the database turns a Type into.
+ */
+export function publishedPluginAuditKindReadings(): ReadonlyMap<
+  string,
+  ActivityKindReading
+> {
+  return publishedReadings;
+}

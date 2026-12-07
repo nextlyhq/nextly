@@ -471,6 +471,24 @@ export type PluginAuditKindType = NonNullable<
 >;
 
 /**
+ * @experimental One filter a plugin adds to the Activity log's agent filter,
+ * as `contributes.audit.filters` lists it: `{ name, label, column, choices? }`.
+ * It matches one of the columns that record who stood behind a row by
+ * equality, and the log's read takes it as `<plugin>.<name>`. Read off
+ * `PluginAuditDeclaration` itself, so it cannot drift from what core accepts.
+ * Additive and experimental with the rest of `contributes.audit`.
+ */
+export type PluginAuditFilterDeclaration = NonNullable<
+  PluginAuditDeclaration["filters"]
+>[number];
+
+/**
+ * @experimental The columns a plugin's Activity log filter may match:
+ * `agentName`, `credentialId`, `door` and `agentSessionId`.
+ */
+export type PluginAuditFilterColumn = PluginAuditFilterDeclaration["column"];
+
+/**
  * Private files in a plugin's own collections.
  * @experimental `CollectionFilesConfig`, the `files` option a plugin's
  *   collection may declare as an app's may (`visibility: "private"`,

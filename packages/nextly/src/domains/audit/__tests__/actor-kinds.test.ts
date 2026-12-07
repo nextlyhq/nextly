@@ -179,6 +179,7 @@ describe("rows that name nobody", () => {
 
   it("a failed sign-in reads Someone (not signed in), under People", () => {
     const actor = rowActor({
+      trail: "security",
       actorType: "anonymous",
       actorId: null,
       kind: "login-failed",
@@ -192,6 +193,7 @@ describe("rows that name nobody", () => {
     // It may well come from a signed-in browser, so "not signed in" would
     // claim what the row cannot know.
     const actor = rowActor({
+      trail: "security",
       actorType: "anonymous",
       actorId: null,
       kind: "csrf-failed",

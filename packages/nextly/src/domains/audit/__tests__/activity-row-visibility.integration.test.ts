@@ -53,11 +53,13 @@ import { POOL_WAIT_TIMEOUT_CODE } from "../../../database/pool-wait-code";
 import { getNextlyLogger } from "../../../observability/logger";
 import { writeStoredClosedMark } from "../../meta/closed-to-super-admin-marks";
 import {
+  activityRowNarrowing,
   resolveActivityViewer,
   visibleActivityRows,
   type ActivityLogRow,
   type ActivityViewer,
 } from "../activity-log-access";
+import { narrowingCondition } from "../activity-log-predicates";
 
 import { presetHolder, readerOf, session } from "./activity-log-viewers";
 
@@ -1814,6 +1816,103 @@ describe.each(getConfiguredTestDialects())(
         expect(Object.keys(entry.row)).not.toContain("ipAddress");
         expect(Object.keys(entry.row)).not.toContain("userAgent");
       }
+    });
+  }
+);
+
+/**
+ * The rows of `rows` the database keeps for `viewer` once narrowed: each
+ * record read through the narrowing's condition, among the fixture's own rows.
+ */
+async function narrowedFor(
+  f: Fixture,
+  viewer: ActivityViewer
+): Promise<ActivityLogRow[]> {
+  const narrowing = await activityRowNarrowing(viewer);
+  const kept = new Set<string>();
+  for (const [trail, table, source] of [
+    ["activity", "activity_log", "activity"],
+    ["security", "audit_log", "audit"],
+  ] as const) {
+    const ids = f.rows
+      .filter(entry => entry.source === source)
+      .map(entry => String(entry.row.id));
+    const where = narrowingCondition(trail, narrowing);
+    if (where === null) continue;
+    const found = await f.t.adapter.select<Record<string, unknown>>(table, {
+      columns: ["id"],
+      where: {
+        and: [
+          { column: "id", op: "IN", value: ids },
+          ...(where ? [where] : []),
+        ],
+      },
+    });
+    for (const row of found) kept.add(`${source} ${String(row.id)}`);
+  }
+  return f.rows.filter(entry =>
+    kept.has(`${entry.source} ${String(entry.row.id)}`)
+  );
+}
+
+describe.each(getConfiguredTestDialects())(
+  "what the database leaves out of a reader's log before the rules judge it (%s)",
+  dialect => {
+    it("keeps every row the rules would show each of the four readers, and leaves some out", async () => {
+      const f = await boot(dialect);
+      for (const userId of [f.owner, f.admin, f.custom, f.editor]) {
+        const viewer = await viewerOf(userId);
+        const shown = (await visibleRowsOf(f.rows, viewer)).map(f.labelOf);
+        const narrowed = await narrowedFor(f, viewer);
+        const kept = new Set(narrowed.map(f.labelOf));
+        // A superset: no row the rules show is left out by the database.
+        for (const label of shown)
+          expect(kept, `${userId}: ${label}`).toContain(label);
+        // The same answer when the rules judge only what the database kept.
+        expect(
+          (await visibleRowsOf(narrowed, viewer)).map(f.labelOf).sort()
+        ).toEqual([...shown].sort());
+        // And it narrows: only an owner is given every row.
+        if (userId === f.owner) {
+          expect(narrowed).toHaveLength(f.rows.length);
+        } else {
+          expect(narrowed.length, userId).toBeLessThan(f.rows.length);
+        }
+      }
+    });
+
+    it("keeps the rows of a collection whose read rule cannot run, so the answer still says it is incomplete", async () => {
+      const f = await boot(dialect);
+      ruleFailure.on = true;
+      const viewer = await viewerOf(f.admin);
+      const narrowed = await narrowedFor(f, viewer);
+      const kept = narrowed.map(f.labelOf);
+      for (const label of [
+        "fragile-entry",
+        "fragile-read",
+        "fragile-single-preview",
+      ]) {
+        expect(kept).toContain(label);
+      }
+      expect((await visibleActivityRows(narrowed, viewer)).incomplete).toBe(
+        true
+      );
+    });
+
+    it("keeps the rows of a collection with no rule of its own whose check could not be answered", async () => {
+      const f = await boot(dialect);
+      // Posts declares no read rule, so only its verdict could leave it out,
+      // and that verdict cannot be answered.
+      areaCheck.failsFor = POSTS;
+      const viewer = await viewerOf(f.admin);
+      const narrowed = await narrowedFor(f, viewer);
+      const kept = narrowed.map(f.labelOf);
+      for (const label of ["post", "posts-read", "post-gone"]) {
+        expect(kept).toContain(label);
+      }
+      expect((await visibleActivityRows(narrowed, viewer)).incomplete).toBe(
+        true
+      );
     });
   }
 );

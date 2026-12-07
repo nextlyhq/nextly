@@ -26,6 +26,7 @@
  */
 
 import { superAdminRefusedOn } from "../../auth/access/closed-to-super-admin-refusal";
+import { declaresRule } from "../../auth/access/decide";
 import {
   registeredReadLanguagesFor,
   withRuleLanguage,
@@ -69,7 +70,7 @@ import {
   withoutDocument,
 } from "./activity-subject";
 import { CORE_DOTTED_AUDIT_KINDS } from "./core-dotted-kinds";
-import type { SecurityKind } from "./security-kinds";
+import { SECURITY_KINDS, type SecurityKind } from "./security-kinds";
 import { SETTINGS_ACTIVITY_NAMESPACES } from "./settings-activity-namespaces";
 
 /**
@@ -1295,4 +1296,121 @@ function withoutOwnerOnlyFields(
   const kept: Record<string, unknown> = { ...row };
   for (const field of OWNER_ONLY_FIELDS) delete kept[field];
   return kept;
+}
+
+/**
+ * What the database may leave out of a reader's log before a row is read:
+ * the rows no rule here could ever show them.
+ *
+ * NOT a gate. Every row read is still judged by {@link visibleActivityRows},
+ * which stays the one decision; this only saves reading rows that decision
+ * would refuse anyway, so a page fills from rows the reader may see. It is
+ * derived from the same reader and the same rules, here beside them, and it
+ * must stay a SUPERSET of what they show: a row it leaves out that the rules
+ * would show is a row the reader never sees, with nothing to say so.
+ *
+ * - `everything`: an owner, whom every rule passes; nothing is left out.
+ * - `nothing`: a reader who sees no row; nothing is read.
+ * - `some`: the security kinds whose rule the reader could meet (a list's
+ *   read they hold, a document's rule, a plugin's kind under the settings
+ *   read), the settings areas they read, and the collections and Singles
+ *   whose rows they could be shown.
+ *
+ * A collection or Single is left out only where its verdict is exact: it
+ * declares no read rule of its own, so whether the reader may read it is
+ * their permission alone, the same for every document, language and
+ * request, and the verdict refuses it in every language the site has. One
+ * that declares a rule is always kept: a rule can admit a document the
+ * collection's own verdict refuses (a filter that only a document's read
+ * applies), and only the rows' own judging can tell. One whose check could
+ * not be answered is kept too: its rows are then left out by the rules,
+ * which say the answer is incomplete, and leaving them out here would hide
+ * that.
+ *
+ * @experimental
+ */
+export type ActivityRowNarrowing =
+  | { readonly kind: "everything" }
+  | { readonly kind: "nothing" }
+  | {
+      readonly kind: "some";
+      /** The security kinds the reader's rules could show. */
+      readonly securityKinds: readonly string[];
+      /** Whether a plugin's kinds (`<plugin>.<name>`) could be shown. */
+      readonly pluginKinds: boolean;
+      /** The settings areas the reader reads. */
+      readonly settingsAreas: readonly string[];
+      /** The collections whose rows the reader could be shown. */
+      readonly collections: readonly string[];
+      /** The Singles whose rows the reader could be shown. */
+      readonly singles: readonly string[];
+    };
+
+const SHOWS_EVERYTHING: ActivityRowNarrowing = { kind: "everything" };
+const SHOWS_NOTHING: ActivityRowNarrowing = { kind: "nothing" };
+
+/**
+ * {@link ActivityRowNarrowing} for `viewer`. Asks each registered collection's
+ * and Single's read once per language the site has, and once in none, through
+ * the same decision the rows are judged by.
+ *
+ * @experimental
+ */
+export async function activityRowNarrowing(
+  viewer: ActivityViewer
+): Promise<ActivityRowNarrowing> {
+  if (viewer.kind === "none") return SHOWS_NOTHING;
+  if (viewer.owner) return SHOWS_EVERYTHING;
+  const languages: (string | null)[] = [
+    null,
+    ...(viewer.documents.locales ?? []),
+  ];
+  const slugs = [...viewer.documents.kinds.keys()];
+  const verdicts = await entityVerdicts(
+    slugs.flatMap(slug => languages.map(locale => ({ slug, locale }))),
+    viewer.caller
+  );
+  const rbac = getRBACService();
+  const ruled = (slug: string): boolean => {
+    // Without the access service no rule can be read, so none is ruled out.
+    if (!rbac) return true;
+    const target = rbac.getRegisteredTarget(slug);
+    return target !== undefined && declaresRule(target, "read");
+  };
+  const reachable = slugs.filter(
+    slug =>
+      ruled(slug) ||
+      verdicts.readableSlugs.has(slug) ||
+      verdicts.failed.has(slug) ||
+      verdicts.unanswered.has(slug)
+  );
+  const kindOf = (slug: string) => viewer.documents.kinds.get(slug);
+  const collections = reachable.filter(slug => kindOf(slug) === "collection");
+  const singles = reachable.filter(slug => kindOf(slug) === "single");
+  const anyContent = reachable.length > 0;
+  const securityKinds = Object.keys(SECURITY_KINDS).filter(kind => {
+    const named = securityKindRule(kind);
+    if (named === undefined) return false;
+    switch (named.rule) {
+      case "lists":
+        return named.lists.every(list => viewer.lists.has(list));
+      case "document":
+        return anyContent;
+      case "owner":
+        return false;
+      default: {
+        const unhandled: never = named;
+        return unhandled;
+      }
+    }
+  });
+  return {
+    kind: "some",
+    securityKinds,
+    // A plugin's kind is read under the site settings read (`auditNeed`).
+    pluginKinds: viewer.areas.has("settings"),
+    settingsAreas: [...viewer.areas],
+    collections,
+    singles,
+  };
 }

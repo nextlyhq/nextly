@@ -105,7 +105,7 @@ export const ACTOR_KIND_SOURCES: Readonly<Record<ActorKind, ActivitySource>> =
   });
 
 /** The columns of a stored row an actor is read from, on either trail. */
-export interface StoredActorColumns {
+interface StoredActorColumnsBase {
   /** `activity_log.actor_type` or `audit_log.actor_kind`; NULL on older rows. */
   actorType: string | null | undefined;
   /**
@@ -114,12 +114,6 @@ export interface StoredActorColumns {
    * System and Deployment `system` or nothing (see the module's contract).
    */
   actorId: string | null | undefined;
-  /**
-   * `audit_log.kind`, for a security row: who a row naming nobody is depends
-   * on it (a failed sign-in is someone who never signed in; any other row
-   * naming nobody recorded no actor). Absent on an activity row.
-   */
-  kind?: string | null;
   /** `audit_log.actor_principal_kind`: a plugin-defined person's kind. */
   actorPrincipalKind?: string | null;
   /** The agent that acted for the actor, by name. */
@@ -133,6 +127,28 @@ export interface StoredActorColumns {
   /** The commit a pipeline deployment built. */
   deploymentCommit?: string | null;
 }
+
+/** An activity row's actor columns: the activity log records no kind. */
+export interface ActivityActorColumns extends StoredActorColumnsBase {
+  trail?: "activity";
+  kind?: never;
+}
+
+/**
+ * A security row's actor columns, its `kind` REQUIRED: who a row naming
+ * nobody is depends on it (a failed sign-in is someone who never signed in;
+ * any other row naming nobody recorded no actor), so a security row read
+ * without its kind would call a failed sign-in "Unknown (not recorded)".
+ * Required by the type, so a reader that forgets it does not compile.
+ */
+export interface SecurityActorColumns extends StoredActorColumnsBase {
+  trail: "security";
+  /** `audit_log.kind`, as stored. */
+  kind: string | null;
+}
+
+/** The columns of a stored row an actor is read from, by the trail it is on. */
+export type StoredActorColumns = ActivityActorColumns | SecurityActorColumns;
 
 /**
  * How a row's actor is read: its kind and Source, and what it is worded
@@ -159,11 +175,20 @@ export interface RowActor {
 /** The kind a stored actor value names, before attribution is read. */
 type BaseActor = { kind: ActorKind; variant: RowActor["variant"] };
 
-const PERSON: BaseActor = { kind: "person", variant: "named" };
+const PERSON = {
+  kind: "person",
+  variant: "named",
+} as const satisfies BaseActor;
 const UNRECORDED: BaseActor = { kind: "system", variant: "unrecorded" };
 
-/** What each stored actor value names, on either trail. */
-const STORED_ACTOR_VALUES: Readonly<Record<string, BaseActor>> = Object.freeze({
+/**
+ * What each stored actor value names, on either trail. Exported so a reader
+ * that filters rows by Source in the database derives its conditions from
+ * this one table rather than from a list of its own.
+ */
+export const STORED_ACTOR_VALUES: Readonly<
+  Record<string, { readonly kind: ActorKind; readonly variant: "named" }>
+> = Object.freeze({
   user: PERSON,
   staff: PERSON,
   principal: PERSON,
@@ -177,16 +202,16 @@ const STORED_ACTOR_VALUES: Readonly<Record<string, BaseActor>> = Object.freeze({
 });
 
 /** The stored value of a row that identified nobody. */
-const ANONYMOUS_VALUE = "anonymous";
+export const ANONYMOUS_ACTOR_VALUE = "anonymous";
 
 /**
  * The security kinds whose rows naming nobody are someone who tried to sign
  * in and did not: "Someone (not signed in)". Typed against the kinds, so a
  * renamed kind fails to compile here.
  */
-const SIGN_IN_FAILURE_KINDS: ReadonlySet<string> = new Set<SecurityKind>([
-  "login-failed",
-]);
+export const SIGN_IN_FAILURE_KINDS: ReadonlySet<string> = new Set<SecurityKind>(
+  ["login-failed"]
+);
 
 /**
  * Who a row naming nobody is. A failed sign-in is a person who never signed
@@ -215,7 +240,7 @@ function present(value: string | null | undefined): string | null {
  */
 function baseActorOf(stored: StoredActorColumns): BaseActor {
   const value = present(stored.actorType);
-  if (value === ANONYMOUS_VALUE) return anonymousActorOf(stored.kind);
+  if (value === ANONYMOUS_ACTOR_VALUE) return anonymousActorOf(stored.kind);
   if (value === null) {
     return present(stored.actorId) !== null ||
       present(stored.actorPrincipalKind) !== null

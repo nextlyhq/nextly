@@ -1,6 +1,10 @@
 import { MUST_CHANGE_PASSWORD_CHALLENGE } from "../auth/pipeline/must-change-password";
 import type { ActivityKindReading } from "../domains/audit/activity-types";
 import {
+  collectPluginAuditFilters,
+  publishPluginAuditFilters,
+} from "../domains/audit/plugin-audit-filters";
+import {
   collectPluginAuditKinds,
   pluginAuditKindReadings,
   publishPluginAuditKindReadings,
@@ -157,6 +161,20 @@ export function assertPluginManifests(plugins: PluginDefinition[]): void {
     reportIgnoredAuditLabels(plugin.name, declared);
   }
   publishPluginAuditKindReadings(kindReadings);
+  // The filters plugins add to the Activity log, checked and published for
+  // the same reason: a filter on a column no filter may match is a
+  // configuration error, named at start rather than on the first read.
+  publishPluginAuditFilters(
+    plugins.flatMap(plugin =>
+      plugin.enabled === false || !plugin.contributes?.audit?.filters
+        ? []
+        : collectPluginAuditFilters(
+            pluginAdminSlug(plugin.name),
+            plugin.contributes.audit.filters,
+            plugin.name
+          )
+    )
+  );
   // Before anything reads it. A `clientConfig` that cannot be delivered is a
   // configuration error like an incompatible version, so it belongs with the
   // other fail-fast checks rather than surfacing when the admin first asks for

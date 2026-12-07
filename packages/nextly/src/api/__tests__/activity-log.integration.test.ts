@@ -1,0 +1,997 @@
+/**
+ * The Activity log's read, through its route, on every configured dialect.
+ *
+ * One fixture holds a row of every kind and every kind of actor, on both of
+ * the log's records, at times the fixture states, ties included: a security
+ * row and an activity row at one instant, and two activity rows at one
+ * instant. What each row is filed under (its Type and its Source) is stated
+ * beside it here by hand, not worked out by the code under test, so a filter
+ * that drifted from the readings fails against the fixture's own words.
+ *
+ * - The list: both records together, newest first, ties broken the same way
+ *   on every page, each row with its actor's words (a failed sign-in's
+ *   included), what happened, its target, its Type and its time.
+ * - Every filter on its own, a list of Types and Sources, three combined, an
+ *   unknown value ignored, and the agent filter refused while AI is off.
+ * - Who sees what through the route: the IP address an owner's alone, a row
+ *   by id refused exactly as the list leaves it out, no permission no log.
+ * - Paging: 1,200 rows walked while rows are being written, each found once;
+ *   a page stopped by its work bound still moves on; a cursor is refused
+ *   under other filters and for another reader.
+ * - Reading records nothing: a person listing, getting and reading the log
+ *   leaves both tables as they were.
+ * - The filter choices: an agent's name seen only on other people's rows is
+ *   never offered to a reader who may not read people.
+ *
+ * @module api/__tests__/activity-log.integration.test
+ */
+process.env.NEXTLY_SECRET =
+  process.env.NEXTLY_SECRET ??
+  "test-secret-must-be-at-least-32-characters-long!!";
+
+import { randomUUID } from "node:crypto";
+
+import { afterEach, describe, expect, it } from "vitest";
+
+import {
+  grantTo,
+  superAdminUser,
+} from "../../__tests__/fixtures/permission-holders";
+import { defineCollection, defineSingle, text } from "../../config";
+import { getDialectTables } from "../../database/index";
+import { forgetAILock, recordAILock } from "../../domains/ai/ai-switch";
+import { presetHolder } from "../../domains/audit/__tests__/activity-log-viewers";
+import {
+  createTestNextly,
+  getConfiguredTestDialects,
+  type TestDialect,
+  type TestNextly,
+} from "../../plugins/test-nextly";
+
+import {
+  at,
+  emptyTheLog,
+  get,
+  insertActivity,
+  insertSecurity,
+  page,
+  walk,
+  type Item,
+} from "./activity-log-requests";
+
+const POSTS = "al_posts";
+const RULES = "al_rules";
+const HOME = "al-home";
+const KEY_ID = "al-key-till-sync";
+const ROLE_ID = "al-role-editor";
+const SESSION_ONE = "0b1c2d3e-4f50-4617-8899-aabbccddee01";
+const SESSION_TWO = "0b1c2d3e-4f50-4617-8899-aabbccddee02";
+const SIGN_IN = {
+  ipAddress: "203.0.113.7",
+  userAgent: "Mozilla/5.0 (X11; Linux x86_64) Firefox/140.0",
+};
+
+let current: TestNextly | undefined;
+
+afterEach(async () => {
+  forgetAILock();
+  await current?.destroy();
+  current = undefined;
+});
+
+interface People {
+  owner: string;
+  admin: string;
+  /** An Editor given "View activity log". */
+  editor: string;
+  /** An Editor without it. */
+  outsider: string;
+}
+
+async function boot(
+  dialect: TestDialect
+): Promise<
+  People & { t: TestNextly; post: string; post2: string; hidden: string }
+> {
+  const opened = { presets: ["admin", "editor"] as ("admin" | "editor")[] };
+  const t = await createTestNextly({
+    dialect,
+    seedPublic: true,
+    collections: [
+      defineCollection({
+        slug: POSTS,
+        grants: opened,
+        fields: [text({ name: "title" })],
+      }),
+      defineCollection({
+        slug: RULES,
+        grants: opened,
+        access: { read: () => ({ title: { equals: "open" } }) },
+        fields: [text({ name: "title" })],
+      }),
+    ],
+    singles: [
+      defineSingle({ slug: HOME, fields: [text({ name: "headline" })] }),
+    ],
+  });
+  current = t;
+  const owner = await superAdminUser(t, "al-owner");
+  const admin = await presetHolder(t, "admin");
+  const editor = await presetHolder(t, "editor");
+  await grantTo(t, editor, "read", ["activity-log"]);
+  const outsider = await presetHolder(t, "editor");
+  const create = async (collection: string, title: string) =>
+    String((await t.nextly.create({ collection, data: { title } })).item.id);
+  const post = await create(POSTS, "Gift cards are back");
+  const post2 = await create(POSTS, "Spring menu");
+  const hidden = await create(RULES, "hidden");
+  const tables = getDialectTables(t.adapter.dialect);
+  const now = new Date();
+  await (
+    t.adapter.getDrizzle() as unknown as {
+      insert(table: unknown): { values(row: unknown): Promise<unknown> };
+    }
+  )
+    .insert(tables.apiKeys)
+    .values({
+      id: KEY_ID,
+      name: "Till sync",
+      keyHash: randomUUID().replaceAll("-", "").padEnd(64, "0"),
+      keyPrefix: "nx_live_al",
+      tokenType: "full-access",
+      userId: owner,
+      isActive: true,
+      createdAt: now,
+      updatedAt: now,
+    });
+  await emptyTheLog(t);
+  return { t, owner, admin, editor, outsider, post, post2, hidden };
+}
+
+/** What a fixture row is filed under, stated by hand. */
+interface Expect {
+  type: string;
+  source: string;
+}
+
+/**
+ * The fixture: every kind and actor, both records, at stated times. Seconds
+ * count up to newer. `A3`/`A2` share an instant (activity ties, by id), and
+ * `S1`/`A1` share one (the security row first).
+ */
+async function writeFixture(
+  t: TestNextly,
+  p: People & { post: string; post2: string }
+): Promise<Map<string, Expect>> {
+  const expected = new Map<string, Expect>();
+  const activity = (
+    label: string,
+    seconds: number,
+    e: Expect,
+    row: Record<string, unknown>
+  ) => {
+    expected.set(label, e);
+    return {
+      id: `a-${label}`,
+      createdAt: at(seconds),
+      entryTitle: label,
+      ...row,
+    };
+  };
+  const security = (
+    label: string,
+    seconds: number,
+    e: Expect,
+    row: Record<string, unknown> & { kind: string }
+  ) => {
+    expected.set(label, e);
+    return { id: `s-${label}`, createdAt: at(seconds), ...row };
+  };
+  await insertActivity(t, [
+    activity(
+      "post-saved",
+      100,
+      { type: "content", source: "people" },
+      {
+        actorType: "user",
+        userId: p.owner,
+        userName: p.owner,
+        collection: POSTS,
+        subjectKind: "collection",
+        entryId: p.post,
+        metadata: { changedFields: ["title"] },
+      }
+    ),
+    // Two activity rows at one instant: the larger id first.
+    activity(
+      "post-created-by-key",
+      90,
+      { type: "content", source: "keys" },
+      {
+        id: "a-90-b",
+        actorType: "apiKey",
+        userId: KEY_ID,
+        action: "create",
+        collection: POSTS,
+        subjectKind: "collection",
+        entryId: p.post2,
+      }
+    ),
+    activity(
+      "post-published-by-agent",
+      90,
+      { type: "content", source: "agents" },
+      {
+        id: "a-90-a",
+        actorType: "user",
+        userId: p.admin,
+        userName: p.admin,
+        agentName: "Claude Code",
+        agentSessionId: SESSION_ONE,
+        door: "command",
+        approvedVia: "phone",
+        collection: POSTS,
+        subjectKind: "collection",
+        entryId: p.post,
+        metadata: { published: true, changedFields: ["status"] },
+      }
+    ),
+    activity(
+      "home-saved",
+      80,
+      { type: "content", source: "people" },
+      {
+        actorType: "user",
+        userId: p.owner,
+        userName: p.owner,
+        collection: HOME,
+        subjectKind: "single",
+        metadata: { changedFields: ["headline"] },
+      }
+    ),
+    activity(
+      "providers-changed",
+      70,
+      { type: "settings", source: "people" },
+      {
+        actorType: "user",
+        userId: p.admin,
+        userName: p.admin,
+        collection: "email-providers",
+        subjectKind: "settings",
+        metadata: { changedFields: ["host"] },
+      }
+    ),
+    activity(
+      "release-renamed",
+      60,
+      { type: "content", source: "people" },
+      {
+        actorType: "user",
+        userId: p.owner,
+        userName: p.owner,
+        collection: "content-releases",
+        subjectKind: "settings",
+      }
+    ),
+    activity(
+      "address-search",
+      50,
+      { type: "data", source: "people" },
+      {
+        actorType: "user",
+        userId: p.owner,
+        userName: p.owner,
+        action: "read",
+        collection: "email-deliveries",
+        subjectKind: "settings",
+      }
+    ),
+    activity(
+      "agent-read",
+      40,
+      { type: "agents", source: "agents" },
+      {
+        actorType: "user",
+        userId: p.editor,
+        userName: p.editor,
+        agentName: "Cursor",
+        agentSessionId: SESSION_TWO,
+        door: "chat-app",
+        action: "read",
+        collection: POSTS,
+        subjectKind: "collection",
+      }
+    ),
+    activity(
+      "automation-ran",
+      35,
+      { type: "settings", source: "automations" },
+      {
+        actorType: "automation",
+        userId: p.admin,
+        entryTitle: "Nightly import",
+        collection: "settings",
+        subjectKind: "settings",
+      }
+    ),
+    activity(
+      "release-published",
+      30,
+      { type: "content", source: "automations" },
+      {
+        actorType: "release",
+        userId: p.owner,
+        entryTitle: "Spring launch",
+        collection: POSTS,
+        subjectKind: "collection",
+        entryId: p.post,
+        metadata: { published: true, changedFields: ["status"] },
+      }
+    ),
+    activity(
+      "plugin-wrote",
+      25,
+      { type: "settings", source: "system" },
+      {
+        actorType: "plugin",
+        userId: "acme-seo",
+        collection: "settings",
+        subjectKind: "settings",
+      }
+    ),
+    activity(
+      "deploy",
+      20,
+      { type: "data", source: "system" },
+      {
+        actorType: "system",
+        userId: "system",
+        deploymentHost: "Vercel build",
+        deploymentCommit: "3f2a1c9aa0",
+        action: "run",
+        collection: "database",
+        subjectKind: "media",
+      }
+    ),
+    activity(
+      "undeclared-area",
+      15,
+      { type: "data", source: "people" },
+      {
+        actorType: "user",
+        userId: p.owner,
+        userName: p.owner,
+        collection: "al-not-declared",
+        subjectKind: "settings",
+      }
+    ),
+  ]);
+  await insertSecurity(t, [
+    security(
+      "sign-in",
+      100,
+      { type: "security", source: "people" },
+      {
+        kind: "login-succeeded",
+        actorKind: "staff",
+        actorUserId: p.editor,
+        targetUserId: p.editor,
+        ...SIGN_IN,
+      }
+    ),
+    security(
+      "failed-sign-in",
+      95,
+      { type: "security", source: "people" },
+      {
+        kind: "login-failed",
+        actorKind: "anonymous",
+        targetUserId: p.editor,
+        metadata: { reason: "invalid-credentials" },
+        ...SIGN_IN,
+      }
+    ),
+    security(
+      "csrf",
+      85,
+      { type: "security", source: "system" },
+      {
+        kind: "csrf-failed",
+        actorKind: "anonymous",
+        metadata: { reason: "missing-token" },
+      }
+    ),
+    security(
+      "role-given",
+      75,
+      { type: "people", source: "people" },
+      {
+        kind: "role-assigned",
+        actorKind: "staff",
+        actorUserId: p.owner,
+        targetUserId: p.editor,
+        metadata: { roleId: ROLE_ID, role: "editor" },
+      }
+    ),
+    security(
+      "key-made",
+      65,
+      { type: "people", source: "people" },
+      {
+        kind: "api-key-created",
+        actorKind: "staff",
+        actorUserId: p.owner,
+        metadata: { apiKeyId: KEY_ID, name: "Till sync" },
+      }
+    ),
+    security(
+      "role-taken-by-key",
+      55,
+      { type: "people", source: "keys" },
+      {
+        kind: "role-revoked",
+        actorKind: "apiKey",
+        actorUserId: p.owner,
+        targetUserId: p.editor,
+        metadata: { roleId: ROLE_ID, role: "editor", apiKeyId: KEY_ID },
+      }
+    ),
+    security(
+      "download",
+      45,
+      { type: "security", source: "people" },
+      {
+        kind: "file.downloaded",
+        actorKind: "staff",
+        actorUserId: p.admin,
+        metadata: { collection: POSTS, id: p.post, delivery: "stream" },
+      }
+    ),
+    security(
+      "plugin-kind",
+      10,
+      { type: "data", source: "people" },
+      {
+        kind: "acme.thing-done",
+        actorKind: "staff",
+        actorUserId: p.owner,
+        metadata: { count: 1 },
+      }
+    ),
+  ]);
+  return expected;
+}
+
+/** The fixture label of an item, from the id the fixture gave its row. */
+function labelOf(item: Item): string {
+  const id = item.id.slice(item.id.indexOf(":") + 1);
+  if (id === "a-90-b") return "post-created-by-key";
+  if (id === "a-90-a") return "post-published-by-agent";
+  return id.slice(2);
+}
+
+const labels = (items: Item[]) => items.map(labelOf);
+const sorted = (values: Iterable<string>) => [...values].sort();
+
+/** The labels of every page `userId` reads with `search`, sorted. */
+async function seen(
+  userId: string,
+  search: Record<string, string> = {}
+): Promise<string[]> {
+  return sorted(labels((await walk(userId, search)).items));
+}
+
+/** The fixture labels whose stated filing passes `keep`. */
+function where(
+  expected: Map<string, Expect>,
+  keep: (e: Expect) => boolean
+): string[] {
+  return sorted([...expected].filter(([, e]) => keep(e)).map(([l]) => l));
+}
+
+describe.each(getConfiguredTestDialects())(
+  "the Activity log's read (%s)",
+  dialect => {
+    it("lists both records together, newest first, ties broken one way, each row worded", async () => {
+      const f = await boot(dialect);
+      const expected = await writeFixture(f.t, f);
+      const read = await page(f.owner, { limit: "100" });
+      expect(labels(read.items)).toEqual([
+        "sign-in",
+        "post-saved",
+        "failed-sign-in",
+        "post-created-by-key",
+        "post-published-by-agent",
+        "csrf",
+        "home-saved",
+        "role-given",
+        "providers-changed",
+        "key-made",
+        "release-renamed",
+        "role-taken-by-key",
+        "address-search",
+        "download",
+        "agent-read",
+        "automation-ran",
+        "release-published",
+        "plugin-wrote",
+        "deploy",
+        "undeclared-area",
+        "plugin-kind",
+      ]);
+      expect(read.meta).toMatchObject({ hasNext: false, incomplete: false });
+      const byLabel = new Map(read.items.map(item => [labelOf(item), item]));
+      // Each row's Type and Source, as the fixture states them.
+      for (const [label, e] of expected) {
+        const item = byLabel.get(label);
+        expect(item?.type.id, label).toBe(e.type);
+        expect(item?.actor.source, label).toBe(e.source);
+        expect(item?.at, label).toMatch(/^2026-11-20T/);
+      }
+      const words = (label: string) => byLabel.get(label)?.actor.words;
+      // A failed sign-in is someone who never signed in, which only its kind
+      // says; any other row naming nobody recorded no actor.
+      expect(words("failed-sign-in")).toBe("Someone (not signed in)");
+      expect(words("csrf")).toBe("Unknown (not recorded)");
+      expect(words("post-saved")).toBe(f.owner);
+      expect(words("post-published-by-agent")).toBe(
+        `Claude Code, for ${f.admin}, approved on phone`
+      );
+      expect(words("post-created-by-key")).toBe("API key Till sync");
+      expect(words("automation-ran")).toBe(`Nightly import, for ${f.admin}`);
+      expect(words("release-published")).toBe("Release Spring launch");
+      expect(words("plugin-wrote")).toBe("Plugin acme-seo");
+      expect(words("deploy")).toBe("Deployment (Vercel build, commit 3f2a1c9)");
+      expect(byLabel.get("post-published-by-agent")).toMatchObject({
+        what: { action: "update", event: "published" },
+        type: { id: "content", label: "Content" },
+        target: { kind: "entry", slug: POSTS, id: f.post, exists: true },
+      });
+      expect(byLabel.get("role-given")).toMatchObject({
+        what: { action: "role-assigned" },
+        kind: { id: "role-assigned", label: "Role given" },
+        target: { kind: "user", id: f.editor, label: f.editor, exists: true },
+      });
+      expect(byLabel.get("key-made")?.target).toMatchObject({
+        kind: "key",
+        id: KEY_ID,
+        label: "Till sync",
+      });
+      expect(byLabel.get("providers-changed")).toMatchObject({
+        target: { kind: "settings", slug: "email-providers" },
+        changedFields: ["host"],
+      });
+      // An agent's read is filed under Agents and AI access; a person's
+      // recorded read keeps its area's Type.
+      expect(byLabel.get("agent-read")?.kind.id).toBe("agent-read");
+      expect(byLabel.get("address-search")?.type.id).toBe("data");
+      // An owner is given the IP address and browser.
+      expect(byLabel.get("sign-in")).toMatchObject(SIGN_IN);
+    });
+
+    it("filters by each Type and each Source as the fixture files them, and by lists of them", async () => {
+      const f = await boot(dialect);
+      const expected = await writeFixture(f.t, f);
+      for (const type of [
+        "content",
+        "settings",
+        "people",
+        "security",
+        "agents",
+        "data",
+      ]) {
+        expect(await seen(f.owner, { type }), type).toEqual(
+          where(expected, e => e.type === type)
+        );
+      }
+      for (const source of [
+        "people",
+        "agents",
+        "keys",
+        "automations",
+        "system",
+      ]) {
+        expect(await seen(f.owner, { source }), source).toEqual(
+          where(expected, e => e.source === source)
+        );
+      }
+      // OR within a filter, AND across: the dashboard card's "View all".
+      expect(
+        await seen(f.owner, {
+          type: "content,settings",
+          source: "people,agents",
+        })
+      ).toEqual(
+        where(
+          expected,
+          e =>
+            ["content", "settings"].includes(e.type) &&
+            ["people", "agents"].includes(e.source)
+        )
+      );
+      // A value this version does not know is ignored.
+      expect(await seen(f.owner, { type: "content,telepathy" })).toEqual(
+        await seen(f.owner, { type: "content" })
+      );
+      expect(await seen(f.owner, { type: "telepathy" })).toEqual(
+        sorted(expected.keys())
+      );
+    });
+
+    it("filters by date, who, target, action and the agent filter, and by three at once", async () => {
+      const f = await boot(dialect);
+      await writeFixture(f.t, f);
+      const o = (search: Record<string, string>) => seen(f.owner, search);
+      expect(
+        await o({ from: at(40).toISOString(), to: at(80).toISOString() })
+      ).toEqual(
+        sorted([
+          "home-saved",
+          "role-given",
+          "providers-changed",
+          "key-made",
+          "release-renamed",
+          "role-taken-by-key",
+          "address-search",
+          "download",
+          "agent-read",
+        ])
+      );
+      // A person's own rows and their agents', never an automation run for them.
+      expect(await o({ who: `user:${f.admin}` })).toEqual(
+        sorted(["post-published-by-agent", "providers-changed", "download"])
+      );
+      expect(await o({ who: `key:${KEY_ID}` })).toEqual(
+        sorted(["post-created-by-key", "role-taken-by-key"])
+      );
+      expect(await o({ target: `entry:${POSTS}:${f.post}` })).toEqual(
+        sorted([
+          "post-saved",
+          "post-published-by-agent",
+          "release-published",
+          "download",
+        ])
+      );
+      expect(await o({ target: `collection:${POSTS}` })).toEqual(
+        sorted([
+          "post-saved",
+          "post-created-by-key",
+          "post-published-by-agent",
+          "agent-read",
+          "release-published",
+          "download",
+        ])
+      );
+      expect(await o({ target: `single:${HOME}` })).toEqual(["home-saved"]);
+      expect(await o({ target: "settings:email-providers" })).toEqual([
+        "providers-changed",
+      ]);
+      expect(await o({ target: `user:${f.editor}` })).toEqual(
+        sorted(["sign-in", "failed-sign-in", "role-given", "role-taken-by-key"])
+      );
+      expect(await o({ target: `role:${ROLE_ID}` })).toEqual(
+        sorted(["role-given", "role-taken-by-key"])
+      );
+      expect(await o({ target: `key:${KEY_ID}` })).toEqual(["key-made"]);
+      expect(await o({ action: "published" })).toEqual(
+        sorted(["post-published-by-agent", "release-published"])
+      );
+      expect(await o({ action: "saved" })).toEqual(
+        sorted(["post-saved", "home-saved"])
+      );
+      expect(await o({ action: "created" })).toEqual(["post-created-by-key"]);
+      expect(await o({ action: "read" })).toEqual(
+        sorted(["address-search", "agent-read"])
+      );
+      expect(await o({ action: "settings" })).toEqual(
+        sorted([
+          "providers-changed",
+          "release-renamed",
+          "automation-ran",
+          "plugin-wrote",
+          "undeclared-area",
+        ])
+      );
+      expect(await o({ action: "login-failed" })).toEqual(["failed-sign-in"]);
+      expect(await o({ agent: "Cursor" })).toEqual(["agent-read"]);
+      expect(await o({ agents: "only" })).toEqual(
+        sorted(["post-published-by-agent", "agent-read"])
+      );
+      expect(await o({ for: f.admin })).toEqual(["post-published-by-agent"]);
+      expect(await o({ door: "chat-app" })).toEqual(["agent-read"]);
+      expect(await o({ session: SESSION_ONE.toUpperCase() })).toEqual([
+        "post-published-by-agent",
+      ]);
+      // Three at once.
+      expect(
+        await o({
+          type: "content",
+          who: `user:${f.owner}`,
+          action: "saved",
+        })
+      ).toEqual(sorted(["post-saved", "home-saved"]));
+      expect(
+        await o({
+          source: "agents",
+          target: `collection:${POSTS}`,
+          from: at(85).toISOString(),
+        })
+      ).toEqual(["post-published-by-agent"]);
+      // A value no row could hold is refused rather than answered.
+      const malformed: Record<string, string>[] = [
+        { from: "yesterday" },
+        { door: "window" },
+        { session: "not an id" },
+        { limit: "0" },
+        { limit: "101" },
+      ];
+      for (const search of malformed) {
+        const response = await get(f.owner, ["activity-log"], search);
+        expect(response.status, JSON.stringify(search)).toBe(400);
+      }
+    });
+
+    it("refuses the agent filter while AI is off, and still lists agents' rows under their Types", async () => {
+      const f = await boot(dialect);
+      await writeFixture(f.t, f);
+      recordAILock({ environment: { NEXTLY_AI: "off" } });
+      const agentFilters: Record<string, string>[] = [
+        { source: "agents" },
+        { source: "people,agents" },
+        { agent: "Cursor" },
+        { agents: "only" },
+        { door: "command" },
+        { session: SESSION_ONE },
+        { for: f.admin },
+      ];
+      for (const search of agentFilters) {
+        const response = await get(f.owner, ["activity-log"], search);
+        expect(response.status, JSON.stringify(search)).toBe(400);
+        expect(await response.text()).toMatch(/AI is turned off/);
+      }
+      expect(await seen(f.owner, { type: "content" })).toContain(
+        "post-published-by-agent"
+      );
+      const choices = (await (
+        await get(f.owner, ["activity-log", "filters"])
+      ).json()) as Record<string, unknown> & {
+        sources: { id: string }[];
+      };
+      expect(choices.sources.map(s => s.id)).not.toContain("agents");
+      expect(choices).not.toHaveProperty("agents");
+      expect(choices).not.toHaveProperty("doors");
+    });
+
+    it("shows each reader their rows through the route: IP addresses to owners, nothing without the permission", async () => {
+      const f = await boot(dialect);
+      await writeFixture(f.t, f);
+      const admin = await page(f.admin, { limit: "100" });
+      const adminLabels = labels(admin.items);
+      // A row naming nobody and no document, and one nothing can judge, are
+      // an owner's.
+      expect(adminLabels).not.toContain("csrf");
+      expect(adminLabels).not.toContain("undeclared-area");
+      expect(adminLabels).toContain("sign-in");
+      const signIn = admin.items.find(i => labelOf(i) === "sign-in");
+      expect(signIn).not.toHaveProperty("ipAddress");
+      expect(signIn).not.toHaveProperty("userAgent");
+      // An Editor given the permission reads content, not people's rows.
+      const editor = await seen(f.editor);
+      expect(editor).toContain("post-saved");
+      expect(editor).not.toContain("sign-in");
+      expect(editor).not.toContain("role-given");
+      // Without it, the log is refused as any missing permission is.
+      const refused = await get(f.outsider, ["activity-log"]);
+      expect(refused.status).toBe(403);
+      expect((await get(f.outsider, ["activity-log", "filters"])).status).toBe(
+        403
+      );
+      expect(
+        (await get(f.outsider, ["activity-log", "security", "s-sign-in"]))
+          .status
+      ).toBe(403);
+    });
+
+    it("answers one row by id exactly when the list shows it", async () => {
+      const f = await boot(dialect);
+      await writeFixture(f.t, f);
+      const ownerRow = await get(f.owner, [
+        "activity-log",
+        "security",
+        "s-sign-in",
+      ]);
+      expect(ownerRow.status).toBe(200);
+      expect(await ownerRow.json()).toMatchObject({
+        id: "security:s-sign-in",
+        ...SIGN_IN,
+      });
+      const adminRow = await get(f.admin, [
+        "activity-log",
+        "security",
+        "s-sign-in",
+      ]);
+      expect(adminRow.status).toBe(200);
+      expect(await adminRow.json()).not.toHaveProperty("ipAddress");
+      for (const [record, id] of [
+        ["security", "s-csrf"],
+        ["activity", "a-undeclared-area"],
+        ["activity", "a-no-such-row"],
+        ["elsewhere", "s-sign-in"],
+      ]) {
+        const response = await get(f.admin, ["activity-log", record, id]);
+        expect(response.status, `${record}/${id}`).toBe(404);
+      }
+    });
+
+    it("records nothing when a person lists, gets and reads the log", async () => {
+      const f = await boot(dialect);
+      await writeFixture(f.t, f);
+      const count = async () =>
+        (await f.t.adapter.select("activity_log", {})).length +
+        (await f.t.adapter.select("audit_log", {})).length;
+      const before = await count();
+      expect(
+        (await get(f.editor, ["collections", POSTS, "entries"])).status
+      ).toBe(200);
+      expect(
+        (await get(f.editor, ["collections", POSTS, "entries", f.post])).status
+      ).toBe(200);
+      await page(f.owner);
+      await get(f.owner, ["activity-log", "filters"]);
+      await get(f.owner, ["activity-log", "security", "s-sign-in"]);
+      expect(await count()).toBe(before);
+    });
+
+    it("never offers a reader who may not read people an agent seen only on other people's rows", async () => {
+      const f = await boot(dialect);
+      await writeFixture(f.t, f);
+      type Choices = { agents?: string[]; targets: { collections: string[] } };
+      const choicesOf = async (userId: string) =>
+        (await (
+          await get(userId, ["activity-log", "filters"])
+        ).json()) as Choices;
+      // The admin reads people, so every agent's name is offered.
+      expect(sorted((await choicesOf(f.admin)).agents ?? [])).toEqual([
+        "Claude Code",
+        "Cursor",
+      ]);
+      // The Editor reads no one but themselves: Cursor acted for them;
+      // Claude Code only ever acted for the admin.
+      const editor = await choicesOf(f.editor);
+      expect(editor.agents).toEqual(["Cursor"]);
+      expect(editor.targets.collections).toContain(POSTS);
+    });
+
+    it("pages through 1,200 rows while rows are written, finding each exactly once", async () => {
+      const f = await boot(dialect);
+      // 600 rows on each record, three to a second, so most pages end
+      // inside a tie, on both records at once.
+      const rows = Array.from({ length: 600 }, (_, i) => Math.floor(i / 3));
+      await insertActivity(
+        f.t,
+        rows.map((second, i) => ({
+          id: `walk-a-${String(i).padStart(4, "0")}`,
+          createdAt: at(second),
+          collection: "email-providers",
+          subjectKind: "settings",
+          actorType: "user",
+          userId: f.owner,
+        }))
+      );
+      await insertSecurity(
+        f.t,
+        rows.map((second, i) => ({
+          id: `walk-s-${String(i).padStart(4, "0")}`,
+          createdAt: at(second),
+          kind: "login-succeeded",
+          actorKind: "staff",
+          actorUserId: f.owner,
+        }))
+      );
+      let written = 0;
+      // Between pages, rows arrive on both records, newer than every row
+      // walked: above the cursor, so neither repeated nor in the way.
+      const write = async () => {
+        written += 1;
+        await insertActivity(f.t, [
+          {
+            id: `new-a-${written}`,
+            createdAt: new Date(),
+            collection: "email-providers",
+            subjectKind: "settings",
+          },
+        ]);
+        await insertSecurity(f.t, [
+          {
+            id: `new-s-${written}`,
+            createdAt: new Date(),
+            kind: "login-succeeded",
+          },
+        ]);
+      };
+      const walked = await walk(f.owner, { limit: "50" }, write);
+      const ids = walked.items.map(item => item.id);
+      expect(new Set(ids).size, "no row twice").toBe(ids.length);
+      expect(ids).toHaveLength(1_200);
+      expect(sorted(ids)).toEqual(
+        sorted([
+          ...rows.map(
+            (_, i) => `activity:walk-a-${String(i).padStart(4, "0")}`
+          ),
+          ...rows.map(
+            (_, i) => `security:walk-s-${String(i).padStart(4, "0")}`
+          ),
+        ])
+      );
+      expect(walked.pages).toBeGreaterThanOrEqual(24);
+      expect(written).toBeGreaterThan(20);
+
+      // A page's cursor opens for its own filters and reader alone.
+      const first = await page(f.owner, { limit: "50" });
+      const before = first.meta.nextBefore ?? "";
+      expect(
+        (await get(f.owner, ["activity-log"], { limit: "50", before })).status
+      ).toBe(200);
+      expect(
+        (
+          await get(f.owner, ["activity-log"], {
+            limit: "50",
+            before,
+            type: "security",
+          })
+        ).status
+      ).toBe(400);
+      expect(
+        (await get(f.admin, ["activity-log"], { limit: "50", before })).status
+      ).toBe(400);
+    });
+
+    it("moves past a long run of rows its reader may not see, a bounded step at a time", async () => {
+      const f = await boot(dialect);
+      // The custom reader reads the ruled collection, whose rule admits only
+      // the entry titled "open": every row here names the hidden one but the
+      // oldest, which names an open one.
+      const reader = await presetHolder(f.t, "editor");
+      await grantTo(f.t, reader, "read", ["activity-log"]);
+      const open = String(
+        (
+          await f.t.nextly.create({
+            collection: RULES,
+            data: { title: "open" },
+          })
+        ).item.id
+      );
+      await emptyTheLog(f.t);
+      await insertActivity(f.t, [
+        {
+          id: "rules-open",
+          createdAt: at(0),
+          actorType: "user",
+          userId: f.owner,
+          collection: RULES,
+          subjectKind: "collection",
+          entryId: open,
+        },
+        ...Array.from({ length: 300 }, (_, i) => ({
+          id: `rules-hidden-${String(i).padStart(3, "0")}`,
+          createdAt: at(1 + i),
+          actorType: "user",
+          userId: f.owner,
+          collection: RULES,
+          subjectKind: "collection",
+          entryId: f.hidden,
+        })),
+      ]);
+      const first = await page(reader, { limit: "10" });
+      // Ten rounds of eleven rows read, none of them shown: short, and more.
+      expect(first.items).toEqual([]);
+      expect(first.meta.hasNext).toBe(true);
+      const walked = await walk(reader, { limit: "10" });
+      expect(walked.items.map(item => item.id)).toEqual([
+        "activity:rules-open",
+      ]);
+      expect(walked.pages).toBeGreaterThan(2);
+    });
+  }
+);
