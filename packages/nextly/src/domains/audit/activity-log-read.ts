@@ -77,6 +77,7 @@ import {
 import {
   ACTIVITY_TYPE_LABELS,
   ACTIVITY_TYPES,
+  declaredFactsOf,
   type ActivityKindReading,
 } from "./activity-types";
 import {
@@ -92,7 +93,9 @@ import {
 } from "./actor-kinds";
 import { ATTRIBUTION_DOORS } from "./attribution";
 import {
+  activityRowFacts,
   activityRowKindReading,
+  auditKindFacts,
   auditKindReading,
   isAgentRead,
 } from "./kind-readings";
@@ -218,6 +221,13 @@ export interface ActivityLogAgent {
 /** The actor of a row, as an item says it. */
 export interface ActivityLogActor {
   kind: ActorKind;
+  /**
+   * @experimental Whether the row names who acted: `named`, or one of the two
+   * rows that name nobody, a failed sign-in by someone not signed in
+   * (`anonymous`) and a row that recorded no actor (`unrecorded`, of kind
+   * `system`). A reader branches on this rather than on the words.
+   */
+  variant: RowActor["variant"];
   source: ActivitySource;
   /** In plain words, never blank: "Sara Malik", "Claude Code, for Sara Malik". */
   words: string;
@@ -907,6 +917,7 @@ function actorOf(
   const named = namedOf(actor, wordsFrom, words, keyInfo?.maker ?? null);
   return {
     kind: actor.kind,
+    variant: actor.variant,
     source: actor.source,
     words,
     ...(named.person ? { person: named.person } : {}),
@@ -1156,12 +1167,22 @@ function activityKindId(row: Record<string, unknown>): string {
     : (textOf(row.subjectKind) ?? "collection");
 }
 
-/** A row's facts: its metadata, without the changed field names. */
+/**
+ * A row's facts: the metadata keys its kind declares, as the row's writer
+ * keeps them (`declaredFactsOf`), without the changed field names, which an
+ * item carries apart. A row written before that projection, or by a writer
+ * that went around it, shows no other key; a kind nothing declares now shows
+ * none.
+ */
 function factsOf(
-  metadata: Record<string, unknown> | null
+  metadata: Record<string, unknown> | null,
+  declared: readonly string[]
 ): Record<string, unknown> | undefined {
   if (metadata === null) return undefined;
-  const { changedFields: _fields, ...facts } = metadata;
+  const { changedFields: _fields, ...facts } = declaredFactsOf(
+    metadata,
+    declared
+  );
   return Object.keys(facts).length > 0 ? facts : undefined;
 }
 
@@ -1178,6 +1199,8 @@ interface RecordParts {
   what: ActivityLogItem["what"];
   target: ActivityLogTarget | null;
   changedFields?: string[];
+  /** The metadata keys the row's kind declares. */
+  facts: readonly string[];
 }
 
 /** An activity row's own parts. */
@@ -1190,15 +1213,17 @@ function activityParts(row: Record<string, unknown>): RecordParts {
     keptEvent: row.keptEvent,
   });
   const changedFields = changedFieldsOf(row.metadata);
+  const rowKind = {
+    subjectKind: textOf(row.subjectKind),
+    collection: String(row.collection),
+    action: textOf(row.action),
+    agentName: textOf(row.agentName),
+    agentSessionId: textOf(row.agentSessionId),
+  };
   return {
     record: "activity",
-    reading: activityRowKindReading({
-      subjectKind: textOf(row.subjectKind),
-      collection: String(row.collection),
-      action: textOf(row.action),
-      agentName: textOf(row.agentName),
-      agentSessionId: textOf(row.agentSessionId),
-    }),
+    reading: activityRowKindReading(rowKind),
+    facts: activityRowFacts(rowKind),
     kindId: activityKindId(row),
     what: {
       action: String(row.action),
@@ -1215,6 +1240,7 @@ function securityParts(entry: ActivityLogRow, names: PageNames): RecordParts {
   return {
     record: "security",
     reading: auditKindReading(kind),
+    facts: auditKindFacts(kind),
     kindId: kind,
     what: { action: kind },
     target: securityTargetOf(entry, names),
@@ -1224,10 +1250,11 @@ function securityParts(entry: ActivityLogRow, names: PageNames): RecordParts {
 /** A row's optional details: its facts, language, closure and owner-only fields. */
 function detailsOf(
   entry: ActivityLogRow,
-  owner: boolean
+  owner: boolean,
+  declared: readonly string[]
 ): Partial<ActivityLogItem> {
   const { row } = entry;
-  const facts = factsOf(activityMetadataOf(row.metadata));
+  const facts = factsOf(activityMetadataOf(row.metadata), declared);
   const locale = textOf(row.locale);
   return {
     ...(facts ? { facts } : {}),
@@ -1281,7 +1308,7 @@ function itemOf(
     actor: actorOf(entry, actor, names, reader.readsKeyMakers),
     target: parts.target,
     ...(parts.changedFields ? { changedFields: parts.changedFields } : {}),
-    ...detailsOf(entry, reader.owner),
+    ...detailsOf(entry, reader.owner, parts.facts),
   };
 }
 
@@ -1345,7 +1372,29 @@ export interface ActivityLogFilterChoices {
    * @experimental
    */
   retention: ActivityLogRetention;
+  /**
+   * The site's IANA time zone, as its general settings set it, or `null`
+   * where none is set, so a reader groups days in their own zone, as every
+   * other answer leaves them.
+   *
+   * @experimental
+   */
+  timezone: string | null;
   incomplete: boolean;
+}
+
+/**
+ * What the site says that the filters answer carries, read by the route
+ * where the site's services are: the retention it was configured with, and
+ * the time zone its general settings name.
+ *
+ * @experimental
+ */
+export interface ActivityLogSite {
+  /** The site's configured retention, before any reload. */
+  auditRetention?: ResolvedAuditRetentionConfig;
+  /** The site's time zone, or `null` where none is set. */
+  timezone?: string | null;
 }
 
 /**
@@ -1631,8 +1680,7 @@ async function agentFilterChoicesOf(
 export async function activityLogFilterChoices(
   adapter: DrizzleAdapter,
   reader: ActivityLogReader,
-  /** The site's configured retention, before any reload. */
-  builtRetention?: ResolvedAuditRetentionConfig
+  site: ActivityLogSite = {}
 ): Promise<ActivityLogFilterChoices> {
   const viewer = await resolveActivityViewer(reader.auth, reader.caller);
   const aiOff = aiTurnedOff();
@@ -1671,7 +1719,8 @@ export async function activityLogFilterChoices(
       roles,
       keys,
     },
-    retention: retentionOf(builtRetention),
+    retention: retentionOf(site.auditRetention),
+    timezone: site.timezone ?? null,
     // A collection or Single whose check could not be answered is not
     // offered, and an agent walk the bound stopped, and the answer says
     // some may be missing.

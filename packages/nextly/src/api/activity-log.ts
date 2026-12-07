@@ -33,6 +33,7 @@ import {
 } from "../domains/audit/activity-log-read";
 import { NextlyError } from "../errors/nextly-error";
 import { getCachedNextly } from "../init";
+import { configuredTimezone } from "../shared/lib/date-formatting";
 
 import { readCaller } from "./authenticated-read";
 import {
@@ -87,11 +88,12 @@ const filtersRoute = async (request: Request): Promise<Response> => {
   const { adapter, reader } = await readerOf(request);
   const config = container.get<NextlyServiceConfig>("config");
   return respondData({
-    ...(await activityLogFilterChoices(
-      adapter,
-      reader,
-      config?.auditRetention
-    )),
+    ...(await activityLogFilterChoices(adapter, reader, {
+      auditRetention: config?.auditRetention,
+      // The one zone every answer is rendered in, so a reader without the
+      // settings permission groups days as the rest of the admin does.
+      timezone: await configuredTimezone(),
+    })),
   });
 };
 
