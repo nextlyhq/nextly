@@ -40,6 +40,3 @@ export const nextlyNoticeSettingsMysql = mysqlTable(
   // The indexes are declared once, in `core-indexes`, for every dialect.
   table => mysqlIndexes(NOTICE_SETTINGS_INDEXES, table)
 );
-
-export type NextlyNoticeSettingMysql =
-  typeof nextlyNoticeSettingsMysql.$inferSelect;

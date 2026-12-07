@@ -85,7 +85,7 @@ export interface NoticeSettingsDb {
 }
 
 /** What a kind declares, filled in: the defaults a person starts from. */
-export function channelDefaults(kind: NoticeKind<unknown>): {
+function channelDefaults(kind: NoticeKind<unknown>): {
   defaults: NoticeChoice;
   emailTiming: NoticeEmailTiming | null;
 } {

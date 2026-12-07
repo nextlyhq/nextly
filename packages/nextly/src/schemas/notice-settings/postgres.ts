@@ -43,5 +43,3 @@ export const nextlyNoticeSettingsPg = pgTable(
   // The indexes are declared once, in `core-indexes`, for every dialect.
   table => pgIndexes(NOTICE_SETTINGS_INDEXES, table)
 );
-
-export type NextlyNoticeSettingPg = typeof nextlyNoticeSettingsPg.$inferSelect;

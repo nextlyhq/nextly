@@ -103,7 +103,7 @@ export type NoticeEmailTiming = "immediate" | "ifUnread" | "hourly" | "daily";
  *
  * @experimental
  */
-export interface NoticeChannels {
+interface NoticeChannels {
   inApp?: boolean;
   /**
    * Whether its email goes by default, or `"never"` for a kind that is never

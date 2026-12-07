@@ -237,6 +237,42 @@ describe.each(getConfiguredTestDialects())(
       expect(await storedCount()).toBe(0);
     });
 
+    it("keeps both of two quick changes to one kind's two switches", async () => {
+      const { notices, people } = await boot(dialect);
+      const alice = people.alice!;
+      // Sent together, as two quick presses are: each reads the row before
+      // either has written it, so a write of both switches loses one.
+      await Promise.all([
+        notices.updateSetting(alice, "test.assigned", { inApp: false }),
+        notices.updateSetting(alice, "test.assigned", { email: false }),
+      ]);
+      expect((await rowsOf(secondSession(), alice))["test.assigned"]).toEqual([
+        false,
+        false,
+      ]);
+      // Both back, in either order, leave no row.
+      await Promise.all([
+        notices.updateSetting(alice, "test.assigned", { email: true }),
+        notices.updateSetting(alice, "test.assigned", { inApp: true }),
+      ]);
+      expect(await storedCount()).toBe(0);
+    });
+
+    it("keeps a switch a change leaves undefined as it stands", async () => {
+      const { notices, people } = await boot(dialect);
+      const alice = people.alice!;
+      await notices.updateSetting(alice, "test.assigned", { inApp: false });
+      const saved = await notices.updateSetting(alice, "test.assigned", {
+        inApp: undefined,
+        email: false,
+      });
+      expect([saved.inApp, saved.email]).toEqual([false, false]);
+      expect((await rowsOf(secondSession(), alice))["test.assigned"]).toEqual([
+        false,
+        false,
+      ]);
+    });
+
     it("never lets a critical kind have both off, locking the one left, and never emails a kind that can't be", async () => {
       const { notices, people } = await boot(dialect);
       const alice = people.alice!;

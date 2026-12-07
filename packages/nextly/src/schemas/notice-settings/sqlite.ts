@@ -36,6 +36,3 @@ export const nextlyNoticeSettingsSqlite = sqliteTable(
   // The indexes are declared once, in `core-indexes`, for every dialect.
   table => sqliteIndexes(NOTICE_SETTINGS_INDEXES, table)
 );
-
-export type NextlyNoticeSettingSqlite =
-  typeof nextlyNoticeSettingsSqlite.$inferSelect;
