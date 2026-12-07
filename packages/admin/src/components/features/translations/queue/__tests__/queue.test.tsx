@@ -1161,4 +1161,77 @@ describe("the queue's item", () => {
       })
     ).toBeTruthy();
   });
+
+  it("follows the cursor past a page with no fields to the next field", async ({
+    onTestFinished,
+  }) => {
+    // Three pages: one field, then a page whose documents the server dropped
+    // after choosing them, then the next field.
+    const queuePage = (
+      documents: { id: string; title: string }[],
+      nextCursor?: string
+    ) => ({
+      items: documents.map(({ id, title }) => ({
+        kind: "collection",
+        collection: "pages",
+        collectionLabel: "Pages",
+        id,
+        title,
+        updatedAt: "2026-12-06T10:00:00.000Z",
+        fields: [{ name: "title", label: "Title", state: "outOfDate" }],
+      })),
+      meta: {
+        total: 2,
+        limit: 50,
+        ...(nextCursor === undefined ? {} : { nextCursor }),
+      },
+    });
+    const { protectedApi } = await import("@admin/lib/api/protectedApi");
+    const realGet = protectedApi.get;
+    const get = vi
+      .spyOn(protectedApi, "get")
+      .mockImplementation(
+        <T,>(path: string): Promise<T> =>
+          !path.startsWith("/translations/fields")
+            ? realGet<T>(path)
+            : Promise.resolve(
+                (path.includes("cursor=second")
+                  ? queuePage([], "third")
+                  : path.includes("cursor=third")
+                    ? queuePage([{ id: "a2", title: "Contact" }])
+                    : queuePage([{ id: "a1", title: "About" }], "second")) as T
+              )
+      );
+    onTestFinished(() => get.mockRestore());
+    const { TranslationQueue } = await import("../TranslationQueue");
+    renderWithProviders(
+      <TranslationQueue
+        localeParam="es"
+        work="outOfDate"
+        documentParam={{ kind: "collection", slug: "pages", id: "a1" }}
+        fieldParam="title"
+      />
+    );
+    const group = await screen.findByRole("group", { name: "Title" });
+    const input = within(group).getByRole("textbox", { name: "Title" });
+    await userEvent.clear(input);
+    await userEvent.type(input, "Acerca");
+    await userEvent.click(
+      screen.getByRole("button", { name: "Save and next" })
+    );
+    // The empty page did not end the run: it went on to the third page's
+    // field.
+    await waitFor(
+      () =>
+        expect(navigation.setSearchParams).toHaveBeenCalledWith({
+          document: "collection:pages:a2",
+          field: "title",
+        }),
+      { timeout: 5000 }
+    );
+    expect(navigation.setSearchParams).not.toHaveBeenCalledWith({
+      document: null,
+      field: null,
+    });
+  });
 });

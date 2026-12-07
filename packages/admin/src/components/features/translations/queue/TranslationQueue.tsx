@@ -156,6 +156,13 @@ function ChoiceRow({
   );
 }
 
+/**
+ * The most pages one Save and next asks for while looking for the next field.
+ * Past it the selection clears and the list offers Load more, rather than the
+ * run reading on unseen.
+ */
+const PAGES_PER_ADVANCE = 10;
+
 /** No key removed yet: one set for every render, so the list's memo holds. */
 const NONE_REMOVED: ReadonlySet<string> = new Set();
 
@@ -357,19 +364,31 @@ export function TranslationQueue({
     const next = nextItemAfter(items, served, key);
     if (next === undefined && query.hasNextPage) {
       // The loaded items are done and the server holds more: the next page
-      // is asked for, and the run goes on at its first field. The queue is
-      // refreshed once that page is in, so the refresh cannot cancel it.
+      // is asked for, and the run goes on at its first field. A page may
+      // arrive with no field and still name a next one — the server drops
+      // documents it may not show after choosing them — so the pages are
+      // followed until one brings a field, the cursor ends, or a read fails,
+      // and never more than a bounded number in one go. The queue is
+      // refreshed once they are in, so the refresh cannot cancel them.
       const loaded = query.data?.pages.length ?? 0;
-      void query.fetchNextPage().then(result => {
+      const onward = async (): Promise<QueueItemKey | undefined> => {
+        for (let read = 0; read < PAGES_PER_ADVANCE; read += 1) {
+          const result = await query.fetchNextPage();
+          const arrived = flattenQueueItems(
+            (result.data?.pages.slice(loaded) ?? []).flatMap(
+              page => page.items as QueueDocumentFields[]
+            )
+          ).find(item => {
+            const arrivedKey = itemKeyOf(item);
+            return arrivedKey !== key && !removedKeys.has(arrivedKey);
+          });
+          if (arrived !== undefined) return arrived;
+          if (result.isError || !result.hasNextPage) return undefined;
+        }
+        return undefined;
+      };
+      void onward().then(arrived => {
         invalidateAfterSave(served);
-        const arrived = flattenQueueItems(
-          (result.data?.pages.slice(loaded) ?? []).flatMap(
-            page => page.items as QueueDocumentFields[]
-          )
-        ).find(item => {
-          const arrivedKey = itemKeyOf(item);
-          return arrivedKey !== key && !removedKeys.has(arrivedKey);
-        });
         if (arrived === undefined) clearSelection();
         else moveTo(arrived);
       });
