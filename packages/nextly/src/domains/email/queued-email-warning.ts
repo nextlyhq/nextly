@@ -44,9 +44,12 @@ export interface LateQueuedEmails {
    */
   late: number;
   /**
-   * When the first of those became late, in ms: its due time (its schedule,
-   * its retry, or its creation, whichever is latest) plus
-   * `LATE_QUEUED_EMAIL_MS`. `null` while none is late.
+   * When the first of those read became late, in ms: its due time (its
+   * schedule, its retry, or its creation, whichever is latest) plus
+   * `LATE_QUEUED_EMAIL_MS`. `null` while none is late. Read from the
+   * oldest-created late emails, up to the count's ceiling, so past it an
+   * earlier one may be missed: whether an email was late by a given moment
+   * is asked of {@link queuedEmailLateBy}, which has no ceiling.
    */
   lateSince: number | null;
 }
@@ -90,6 +93,26 @@ export async function readLateQueuedEmails(
     late: due.length,
     lateSince: lateAt.length === 0 ? null : Math.min(...lateAt),
   };
+}
+
+/**
+ * Whether a queued email still waiting now was already late at `at` (ms):
+ * more than `LATE_QUEUED_EMAIL_MS` past due by then, by the job queue's own
+ * rule read as of that moment. One run since then is no longer due as of it,
+ * so this says the queue stayed stuck from `at` on.
+ */
+export async function queuedEmailLateBy(
+  adapter: DrizzleAdapter,
+  at: number
+): Promise<boolean> {
+  const since = new Date(at - LATE_QUEUED_EMAIL_MS);
+  const due = await new JobsRepository(adapter).findDue({
+    now: since,
+    createdBy: since,
+    limit: 1,
+    slug: QUEUED_EMAIL_JOB,
+  });
+  return due.length > 0;
 }
 
 /**

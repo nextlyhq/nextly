@@ -637,6 +637,95 @@ describe.each(getConfiguredTestDialects())(
       ).not.toBeNull();
     });
 
+    it("finds the provider's failure behind more than 200 later refusals of single emails", async () => {
+      const t = await boot(dialect);
+      const { admin } = await people(t);
+
+      // The provider refused the site's key; no check ran then.
+      const refused = await storeOne(t);
+      const at = Date.now();
+      await t.adapter.updateCount(
+        EMAIL_QUEUE_TABLE,
+        {
+          state: "failed",
+          message: null,
+          failure: JSON.stringify({ retryable: false, status: 401 }),
+          settledAt: at,
+          updatedAt: at,
+        },
+        { and: [{ column: "id", op: "=", value: refused }] }
+      );
+      // Then 201 emails, each refused for its own address.
+      const single: string[] = [];
+      for (let i = 0; i < 201; i++) single.push(await storeOne(t));
+      await t.adapter.updateCount(
+        EMAIL_QUEUE_TABLE,
+        {
+          state: "failed",
+          message: null,
+          failure: JSON.stringify({ retryable: false, status: 550 }),
+          settledAt: at + MINUTE,
+          updatedAt: at + MINUTE,
+        },
+        { and: [{ column: "id", op: "IN", value: single }] }
+      );
+
+      await checkAt(new Date(at + MINUTE));
+      expect(await openAlertOf(t, admin)).toBeDefined();
+    });
+
+    it("keeps a stuck queue's outage when its first late email is past the first page of late jobs", async () => {
+      const t = await boot(dialect);
+      const { admin } = await people(t);
+      const now = Date.now();
+
+      // One email has waited an hour: the queue is stuck.
+      const first = await t.adapter.select<{ jobId: string }>(
+        EMAIL_QUEUE_TABLE,
+        {
+          columns: ["jobId"],
+          where: { and: [{ column: "id", op: "=", value: await storeOne(t) }] },
+        }
+      );
+      await t.adapter.updateCount(
+        "nextly_jobs",
+        { createdAt: new Date(now - 60 * MINUTE) },
+        { and: [{ column: "id", op: "=", value: first[0]?.jobId }] }
+      );
+      await checkAt(new Date(now));
+      const open = await openAlertOf(t, admin);
+
+      // 101 older emails whose retries fall due only now, so the first page
+      // of late jobs holds them and not the one late for an hour; and an
+      // email sent directly meanwhile.
+      const older: string[] = [];
+      for (let i = 0; i < 101; i++) {
+        const [row] = await t.adapter.select<{ jobId: string }>(
+          EMAIL_QUEUE_TABLE,
+          {
+            columns: ["jobId"],
+            where: {
+              and: [{ column: "id", op: "=", value: await storeOne(t) }],
+            },
+          }
+        );
+        older.push(row.jobId);
+      }
+      await t.adapter.updateCount(
+        "nextly_jobs",
+        {
+          createdAt: new Date(now - 120 * MINUTE),
+          nextAttemptAt: new Date(now),
+        },
+        { and: [{ column: "id", op: "IN", value: older }] }
+      );
+      await t.nextly.email.send(message);
+
+      // Still the one outage: the hour-late email waited through the send.
+      await checkAt(new Date(now + 20 * MINUTE));
+      expect((await openAlertOf(t, admin)).id).toBe(open.id);
+    });
+
     it("keeps the alert once the failed emails are pruned, until the provider's test is delivered", async () => {
       const t = await boot(dialect, false);
       const providerId = await addProvider(t);

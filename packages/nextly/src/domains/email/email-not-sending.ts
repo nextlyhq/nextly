@@ -96,7 +96,10 @@ import type { NoticesService } from "../notices/notices-service";
 import { warnQuietly } from "../retention/safe-log";
 
 import { deliveriesTableFor } from "./deliveries-table";
-import { readLateQueuedEmails } from "./queued-email-warning";
+import {
+  queuedEmailLateBy,
+  readLateQueuedEmails,
+} from "./queued-email-warning";
 import { LOG_PROVIDER_TYPE } from "./services/providers/log-provider";
 
 /** What the alert is about: the site's email as a whole. */
@@ -154,7 +157,7 @@ interface SendingDb {
   };
 }
 
-/** The newest failed attempts judged for whether the provider failed. */
+/** How many failed attempts are judged at a time, for whether the provider failed. */
 const FAILURES_JUDGED = 200;
 
 /**
@@ -253,18 +256,17 @@ interface OutageReading {
  *
  * A delivery says the provider works, not that the jobs run: emails already
  * stuck behind a stopped trigger stay unsent whatever else goes out, so a
- * delivery made once the queue was stuck (`lateSince` at or before it) ends
- * nothing. An email that became late only after the delivery is a new
- * problem, reported as an outage of its own. One whose start cannot be read
- * has ended once anything was delivered.
+ * delivery made once the queue was stuck (`stuckByDelivery`: an email still
+ * waiting was late by then) ends nothing. An email that became late only
+ * after the delivery is a new problem, reported as an outage of its own. One
+ * whose start cannot be read has ended once anything was delivered.
  */
 function outageEnded(
   outage: ReportedOutage,
   newestDelivered: number | null,
-  lateSince: number | null
+  stuckByDelivery: boolean
 ): boolean {
-  if (newestDelivered === null) return false;
-  if (lateSince !== null && lateSince <= newestDelivered) return false;
+  if (newestDelivered === null || stuckByDelivery) return false;
   return outage.startedAt === null || newestDelivered >= outage.startedAt;
 }
 
@@ -298,52 +300,7 @@ async function readOutage(
   const newestSent = await newestDelivered(deps.adapter, logReachesNobody);
   const sentState = eq(queue.state, "sent");
 
-  // An attempt that failed leaves its failure on the row: retrying (waiting
-  // with a failure) or failed for good. Only a failure of the provider
-  // counts, judged here on the newest rows, as the stored failure is JSON no
-  // dialect filters alike.
-  const failureRows = await db
-    .select({
-      state: queue.state,
-      failure: queue.failure,
-      jobId: queue.jobId,
-      updatedAt: queue.updatedAt,
-      settledAt: queue.settledAt,
-    })
-    .from(queue)
-    .where(
-      and(isNotNull(queue.failure), inArray(queue.state, ["waiting", "failed"]))
-    )
-    .orderBy(desc(queue.updatedAt))
-    .limit(FAILURES_JUDGED);
-  const attempted = await jobsAttempted(
-    deps.adapter,
-    failureRows.flatMap(row =>
-      row.state === "waiting" && typeof row.jobId === "string"
-        ? [row.jobId]
-        : []
-    )
-  );
-  // When each provider failure was the attempt's. A failed email settled at
-  // its last attempt. A waiting one was last written by its attempt, unless a
-  // person retried it since: Retry keeps the last failure and moves the email
-  // to a new job, so its failure counts again only once that job has tried.
-  // An email being tried again (`sending`) is not read: its failure is no
-  // later than the attempt now running, which is all its row says, so it
-  // could not tell an old failure from a new one. The outage it showed is
-  // kept by its alert until an email is delivered.
-  const failedAt = failureRows.flatMap(row => {
-    if (!failureIsTheProviders(row.failure)) return [];
-    const at =
-      row.state === "failed"
-        ? instant(row.settledAt)
-        : typeof row.jobId === "string" && attempted.has(row.jobId)
-          ? instant(row.updatedAt)
-          : null;
-    return at === null ? [] : [at];
-  });
-  const after = newestSent ?? Number.NEGATIVE_INFINITY;
-  const failedSince = failedAt.filter(at => at > after);
+  const failedSince = await providerFailuresSince(deps.adapter, newestSent);
   const keepsFailing = failedSince.length > 0;
 
   // Settled after the newest email that reached someone (every one, while
@@ -367,8 +324,14 @@ async function readOutage(
   // A late email's job exists only while it waits: the queue's own rule.
   const { late, lateSince } = await readLateQueuedEmails(deps.adapter, now);
   const stuck = late > 0;
+  // Asked only when it can matter: an email late now, and a delivery that
+  // might have ended an outage.
+  const stuckByDelivery =
+    stuck && newestSent !== null && reported.length > 0
+      ? await queuedEmailLateBy(deps.adapter, newestSent)
+      : false;
   const ongoing = reported.filter(
-    outage => !outageEnded(outage, newestSent, lateSince)
+    outage => !outageEnded(outage, newestSent, stuckByDelivery)
   );
 
   // Not sent since the outage began: still to go, failed, or, in production,
@@ -412,6 +375,94 @@ async function readOutage(
   const wentWrong = [...failedSince, ...(loggedAt === null ? [] : [loggedAt])];
   if (wentWrong.length > 0) return reading(Math.min(...wentWrong));
   return reading(lateSince ?? now.getTime());
+}
+
+/**
+ * When the provider failed queued emails after `newestSent` (every failure,
+ * while nothing was ever sent), for the first page that holds any: empty
+ * while it has not.
+ *
+ * An attempt that failed leaves its failure on the row: retrying (waiting
+ * with a failure) or failed for good. Only a failure of the provider counts,
+ * judged here in code a page at a time, as the stored failure is JSON no
+ * dialect filters alike. The rows are read oldest first from the newest
+ * send, and paged until a provider failure turns up, so no number of later
+ * refusals of single emails hides one: the earliest is the outage's start.
+ */
+async function providerFailuresSince(
+  adapter: DrizzleAdapter,
+  newestSent: number | null
+): Promise<number[]> {
+  const queue = loadedDialect(adapter.getCapabilities().dialect).tables
+    .emailQueue;
+  const db = adapter.getDrizzle<SendingDb>();
+  const after = newestSent ?? Number.NEGATIVE_INFINITY;
+  // A row's last write is no earlier than its failure, so the rows written
+  // after the newest send hold every failure since.
+  const failing = and(
+    isNotNull(queue.failure),
+    inArray(queue.state, ["waiting", "failed"]),
+    newestSent === null ? undefined : gt(queue.updatedAt, newestSent)
+  );
+  let cursor: { updatedAt: unknown; id: unknown } | undefined;
+  for (;;) {
+    const rows = await db
+      .select({
+        id: queue.id,
+        state: queue.state,
+        failure: queue.failure,
+        jobId: queue.jobId,
+        updatedAt: queue.updatedAt,
+        settledAt: queue.settledAt,
+      })
+      .from(queue)
+      .where(
+        cursor === undefined
+          ? failing
+          : and(
+              failing,
+              or(
+                gt(queue.updatedAt, cursor.updatedAt),
+                and(
+                  eq(queue.updatedAt, cursor.updatedAt),
+                  gt(queue.id, cursor.id)
+                )
+              )
+            )
+      )
+      .orderBy(asc(queue.updatedAt), asc(queue.id))
+      .limit(FAILURES_JUDGED);
+    const attempted = await jobsAttempted(
+      adapter,
+      rows.flatMap(row =>
+        row.state === "waiting" && typeof row.jobId === "string"
+          ? [row.jobId]
+          : []
+      )
+    );
+    // When each provider failure was the attempt's. A failed email settled
+    // at its last attempt. A waiting one was last written by its attempt,
+    // unless a person retried it since: Retry keeps the last failure and
+    // moves the email to a new job, so its failure counts again only once
+    // that job has tried. An email being tried again (`sending`) is not read:
+    // its failure is no later than the attempt now running, which is all its
+    // row says, so it could not tell an old failure from a new one. The
+    // outage it showed is kept by its alert until an email is delivered.
+    const failedAt = rows.flatMap(row => {
+      if (!failureIsTheProviders(row.failure)) return [];
+      const at =
+        row.state === "failed"
+          ? instant(row.settledAt)
+          : typeof row.jobId === "string" && attempted.has(row.jobId)
+            ? instant(row.updatedAt)
+            : null;
+      return at !== null && at > after ? [at] : [];
+    });
+    if (failedAt.length > 0) return failedAt;
+    const last = rows.at(-1);
+    if (rows.length < FAILURES_JUDGED || last === undefined) return [];
+    cursor = { updatedAt: last.updatedAt, id: last.id };
+  }
 }
 
 /**
@@ -586,8 +637,14 @@ async function openOutages(adapter: DrizzleAdapter): Promise<ReportedOutage[]> {
       columns: ["occurrence", "data"],
       where: {
         and: [
-          { column: "kind", op: "=", value: EMAIL_NOT_SENDING_NOTICE.key },
+          // The subject's type and id lead the notices' subject index.
+          {
+            column: "subjectType",
+            op: "=",
+            value: EMAIL_NOT_SENDING_NOTICE.subjectType,
+          },
           { column: "subjectId", op: "=", value: EMAIL_SENDING_SUBJECT },
+          { column: "kind", op: "=", value: EMAIL_NOT_SENDING_NOTICE.key },
           { column: "resolvedAt", op: "IS NULL" },
         ],
       },
