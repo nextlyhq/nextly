@@ -616,6 +616,24 @@ async function boot(dialect: TestDialect): Promise<Fixture> {
       ...(label === "sign-in" ? SIGN_IN : {}),
     });
   }
+  // Exports of the log, one by each of three readers: a kind its actor reads
+  // their own rows of, whatever lists they hold.
+  const exports: [label: string, actor: string][] = [
+    ["export-by-owner", owner],
+    ["export-by-custom", custom],
+    ["export-by-editor", editor],
+  ];
+  for (const [label, actor] of exports) {
+    await db.insert(tables.auditLog).values({
+      id: `av-${label}`,
+      kind: "activity-log-exported",
+      actorKind: "staff",
+      actorUserId: actor,
+      metadata: encode({ format: "csv", filters: { types: [] } }),
+      createdAt: new Date(),
+      ...SIGN_IN,
+    });
+  }
 
   const labels = new Map<string, string>();
   const rows: ActivityLogRow[] = [];
@@ -629,7 +647,7 @@ async function boot(dialect: TestDialect): Promise<Fixture> {
     labels.set(id, id.slice("av-".length));
     rows.push({ source: "audit", row });
   }
-  expect(rows).toHaveLength(activity.length + audit.length);
+  expect(rows).toHaveLength(activity.length + audit.length + exports.length);
 
   return {
     t,
@@ -685,6 +703,8 @@ const CONTENT = [
 const CLOSED_ROWS = ["closed", "download-closed", "preview-closed"];
 /** The API key changes. */
 const API_KEY_ROWS = ["api-key-created", "api-key-updated", "api-key-revoked"];
+/** The exports of the log, by the owner, the custom reader and the Editor. */
+const EXPORT_ROWS = ["export-by-owner", "export-by-custom", "export-by-editor"];
 /** Rows nothing can judge any more, shown to an owner without the document. */
 const UNJUDGEABLE = [
   "collection-row-under-single",
@@ -724,6 +744,7 @@ describe.each(getConfiguredTestDialects())(
         "closure",
         "plugin",
         ...API_KEY_ROWS,
+        ...EXPORT_ROWS,
         // Nothing here can judge these, so they are an owner's alone.
         ...UNJUDGEABLE,
         "csrf",
@@ -740,6 +761,8 @@ describe.each(getConfiguredTestDialects())(
         "closure",
         "plugin",
         ...API_KEY_ROWS,
+        // A reader of people reads every export.
+        ...EXPORT_ROWS,
       ].sort();
       const custom = [
         "post",
@@ -749,8 +772,11 @@ describe.each(getConfiguredTestDialects())(
         "download-post",
         "rule-open",
         ...CLOSED_ROWS,
+        // Its own export alone: it may not read people.
+        "export-by-custom",
       ].sort();
-      const editor = [...CONTENT].sort();
+      // Its own export alone, the same.
+      const editor = [...CONTENT, "export-by-editor"].sort();
 
       expect(await seenBy(f, f.owner)).toEqual(owner);
       expect(await seenBy(f, f.admin)).toEqual(admin);
@@ -2152,7 +2178,10 @@ describe.each(getConfiguredTestDialects())(
         "activity-log",
         "api-keys",
       ]);
-      expect(await seenBy(f, users)).toEqual(["sign-in", "user-deleted"]);
+      // Every export names a person, so a reader of people reads them all.
+      expect(await seenBy(f, users)).toEqual(
+        ["sign-in", "user-deleted", ...EXPORT_ROWS].sort()
+      );
       expect(await seenBy(f, roles)).toEqual(["closure"]);
       expect(await seenBy(f, keys)).toEqual([...API_KEY_ROWS].sort());
     });

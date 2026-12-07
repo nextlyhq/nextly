@@ -118,19 +118,39 @@ function targetOf(item: ActivityLogItem): string | null {
   const target = item.target;
   if (target === null) return null;
   if (item.closedToOwners) return `Closed to owners (${target.slug ?? ""})`;
-  if (target.exists === false) {
-    if (target.kind === "user") return target.label ?? "Deleted user";
-    if (target.kind === "key") return target.label ?? "Deleted API key";
-    return `Deleted entry in ${target.slug ?? ""}`;
-  }
+  if (target.exists === false) return goneTargetOf(target);
   return target.label ?? target.slug ?? target.id ?? null;
+}
+
+/** A target that no longer exists, in words. */
+function goneTargetOf(target: NonNullable<ActivityLogItem["target"]>): string {
+  if (target.kind === "user") return target.label ?? "Deleted user";
+  if (target.kind === "key") return target.label ?? "Deleted API key";
+  return `Deleted entry in ${target.slug ?? ""}`;
+}
+
+/** Who stood behind an agent's row, as its cells say it. */
+function agentCellsOf(
+  agent: ActivityLogItem["actor"]["agent"]
+): Pick<
+  Record<ActivityExportColumn, string | null>,
+  "Agent" | "Door" | "Session" | "Approval"
+> {
+  if (agent === undefined) {
+    return { Agent: null, Door: null, Session: null, Approval: null };
+  }
+  return {
+    Agent: agent.name,
+    Door: wordOr(ATTRIBUTION_DOOR_LABELS, agent.door),
+    Session: agent.session,
+    Approval: approvalWording(agent.approvedVia, agent.decision),
+  };
 }
 
 /** A row's cells, by column. */
 function cellsOf(
   item: ActivityLogItem
 ): Record<ActivityExportColumn, string | null> {
-  const agent = item.actor.agent;
   return {
     When: item.at,
     Type: item.type.label,
@@ -139,10 +159,7 @@ function cellsOf(
     Who: item.actor.words,
     "Actor kind": ACTOR_KIND_LABELS[item.actor.kind],
     Source: ACTIVITY_SOURCE_LABELS[item.actor.source],
-    Agent: agent?.name ?? null,
-    Door: wordOr(ATTRIBUTION_DOOR_LABELS, agent?.door),
-    Session: agent?.session ?? null,
-    Approval: agent ? approvalWording(agent.approvedVia, agent.decision) : null,
+    ...agentCellsOf(item.actor.agent),
     Deployment: deploymentOf(item),
     Target: targetOf(item),
     "Target kind": item.target?.kind ?? null,

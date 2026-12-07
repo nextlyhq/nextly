@@ -117,7 +117,7 @@ const targetFilterSchema = z.union([
 ]);
 
 /** The filters an export was made under, as the read parsed them. */
-export const activityExportFiltersSchema = z
+const activityExportFiltersSchema = z
   .object({
     types: z.array(z.enum(ACTIVITY_TYPES)),
     sources: z.array(z.enum(ACTIVITY_SOURCES)),
@@ -156,9 +156,6 @@ export const activityExportFileSchema = z
 /** One row of a JSON export. */
 export type ActivityExportRow = z.infer<typeof activityExportRowSchema>;
 
-/** A whole JSON export. */
-export type ActivityExportFile = z.infer<typeof activityExportFileSchema>;
-
 /**
  * The CSV's columns, in the order a row's details show them. The last two
  * are an owner's alone: an export by anyone else has neither, header
@@ -192,7 +189,7 @@ export const ACTIVITY_EXPORT_COLUMNS = [
 export type ActivityExportColumn = (typeof ACTIVITY_EXPORT_COLUMNS)[number];
 
 /** The columns an owner's export alone has. */
-export const OWNER_ONLY_EXPORT_COLUMNS: readonly ActivityExportColumn[] = [
+const OWNER_ONLY_EXPORT_COLUMNS: readonly ActivityExportColumn[] = [
   "IP address",
   "Browser",
 ];
