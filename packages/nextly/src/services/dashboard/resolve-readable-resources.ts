@@ -11,16 +11,11 @@
  */
 
 import {
-  callerHoldsPermission,
-  callerIsSuperAdmin,
   readAccessCaller,
   readableEntities,
-  type ReadAccessCaller,
 } from "../../auth/entity-read-access";
-import {
-  SETTINGS_ACTIVITY_NAMESPACES,
-  settingsNamespaceReadWith,
-} from "../../domains/audit/settings-activity-namespaces";
+import { SETTINGS_ACTIVITY_NAMESPACES } from "../../domains/audit/settings-activity-namespaces";
+import { readableSettingsAreas } from "../../domains/audit/settings-area-readers";
 import { registeredContentSlugs } from "../lib/registered-content-slugs";
 
 import {
@@ -62,22 +57,6 @@ async function registeredEntitySlugs(): Promise<string[]> {
   return [...SETTINGS_ACTIVITY_NAMESPACES, ...(await registeredContentSlugs())];
 }
 
-/** The settings namespaces `access` may read, each by the rule it states. */
-async function readableNamespaces(
-  access: ReadAccessCaller
-): Promise<Set<string>> {
-  const readable = new Set<string>();
-  for (const namespace of SETTINGS_ACTIVITY_NAMESPACES) {
-    const readWith = settingsNamespaceReadWith(namespace);
-    const may =
-      readWith === null
-        ? await callerIsSuperAdmin(access)
-        : await callerHoldsPermission(readWith, access);
-    if (may) readable.add(namespace);
-  }
-  return readable;
-}
-
 /**
  * Resolve what this caller may read, by ASKING the access layer.
  *
@@ -116,6 +95,6 @@ export async function resolveReadableResources(
   );
   return someResources([
     ...(await readableEntities(content, access)),
-    ...(await readableNamespaces(access)),
+    ...(await readableSettingsAreas(access)),
   ]);
 }
