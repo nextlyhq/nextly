@@ -27,7 +27,7 @@
 
 import { superAdminRefusedOn } from "../../auth/access/closed-to-super-admin-refusal";
 import { declaresRule } from "../../auth/access/decide";
-import { withLookupsThatFail } from "../../auth/access/resolve-actor";
+import { withLookupsThatFail } from "../../auth/access/lookup-failures";
 import {
   registeredReadLanguagesFor,
   withRuleLanguage,
@@ -168,23 +168,35 @@ export async function resolveActivityViewer(
   if (!samePerson(auth, caller)) return REFUSED;
   try {
     const access = readAccessCaller(caller);
+    // The lists and areas are asked with lookups that fail rather than
+    // refuse, so a check that could not be answered is not read as a list or
+    // area the reader may not open.
     const [owner, lists, areas, documents] = await Promise.all([
       ownerOf(access),
-      readableLists(auth),
-      readableAreas(access),
+      settledOf(withLookupsThatFail(() => readableLists(auth))),
+      settledOf(withLookupsThatFail(() => readableAreas(access))),
       resolveDocumentVisibilityScope(),
     ]);
     // A registry that could not be listed is a floor, not the registry: a
     // live collection would read as gone, and its rows as nothing anyone can
     // judge. So no row is judged against it.
     if (documents.degraded) return UNRESOLVED;
+    // An owner is shown every list's and area's rows whatever these answer.
+    // Anyone else whose lists or areas could not be worked out is shown no
+    // rows, and told the answer is incomplete.
+    if (!owner.holds && (lists === undefined || areas === undefined)) {
+      getNextlyLogger().warn({
+        msg: "The Activity log could not work out which lists and settings this reader may read, so it shows them no rows.",
+      });
+      return UNRESOLVED;
+    }
     return {
       kind: "resolved",
       owner: owner.holds,
       ownerUnknown: owner.unknown,
       caller,
-      lists,
-      areas,
+      lists: lists ?? new Set(),
+      areas: areas ?? new Set(),
       documents,
     };
   } catch (error) {
@@ -193,6 +205,15 @@ export async function resolveActivityViewer(
       error: error instanceof Error ? error.message : String(error),
     });
     return UNRESOLVED;
+  }
+}
+
+/** `work`'s answer, or `undefined` where it failed. */
+async function settledOf<T>(work: Promise<T>): Promise<T | undefined> {
+  try {
+    return await work;
+  } catch {
+    return undefined;
   }
 }
 
@@ -237,8 +258,9 @@ function samePerson(auth: AuthContext, caller: ReadCaller): boolean {
 /**
  * The settings areas whose activity a reader may read, each asked of the one
  * entity read decision. Unlike a list of what is readable, a check that fails
- * is not read as a refusal of that area alone: it fails the whole reader, so a
- * reader whose access was only partly worked out is shown no rows.
+ * is not read as a refusal of that area alone: run with lookups that fail, it
+ * fails the whole reader, so a reader whose access was only partly worked out
+ * is shown no rows and told so.
  */
 async function readableAreas(
   access: ReturnType<typeof readAccessCaller>
@@ -756,17 +778,20 @@ async function entityVerdicts(
  * rows are kept by the narrowing, withheld by the rules, and the answer says
  * it is incomplete. The dashboard's card keeps the entity reader's answer.
  *
- * An owner keeps it too: an owner's answer rests on the roles that make them
- * one, which the entity reader keeps when only their grants cannot be read,
- * so a failed grant lookup must not withhold from an owner what their roles
- * already answer.
+ * An owner's answer rests on the roles that make them one, so only their
+ * roles must answer: roles that cannot be read leave the check unanswered,
+ * while grants that cannot be read are left out, as the entity reader leaves
+ * them, since they must not withhold from an owner what the roles already
+ * answer.
  */
 function logEntityVerdicts(
   asked: readonly { slug: string; locale: string | null }[],
   viewer: ResolvedViewer
 ): Promise<EntityVerdicts> {
-  if (viewer.owner) return entityVerdicts(asked, viewer.caller);
-  return withLookupsThatFail(() => entityVerdicts(asked, viewer.caller));
+  return withLookupsThatFail(
+    () => entityVerdicts(asked, viewer.caller),
+    viewer.owner ? "roles" : "every"
+  );
 }
 
 /** One slug's verdict in one language, added to `verdicts`. */
