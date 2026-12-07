@@ -45,8 +45,9 @@ export function serverDatabaseLabel(
  * (`connectionSecrets`) says is, wherever it stands, so the two can't
  * disagree on where a login ends: a password holding "/", "@" or "?", or a
  * login whose "@" was deleted, reads as secret there. While the string is
- * typed, the part after "://" is masked too until a "/" or "@" ends it,
- * since a login being typed reads as a host until then.
+ * typed, all of the part after "://" is masked until a "/" follows its last
+ * "@": until the host is complete, what reads as a host may be a login, or
+ * the rest of a password holding "@".
  */
 export function maskConnectionString(text: string, typing = false): string {
   const scheme = text.indexOf("://");
@@ -78,7 +79,10 @@ export function maskConnectionString(text: string, typing = false): string {
       secret =>
         secret !== text && secret.length > 0 && text.startsWith(secret, start)
     );
-  if (loginSoFar || (typing && !/[/@?]/.test(rest))) hide(start, text.length);
+  // While typing, an "@" may still be part of a password: until a "/" follows
+  // the last "@", ending the host, all of the part after "://" is masked.
+  const hostEnded = rest.slice(rest.lastIndexOf("@") + 1).includes("/");
+  if (loginSoFar || (typing && !hostEnded)) hide(start, text.length);
   return shown.join("");
 }
 

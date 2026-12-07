@@ -333,6 +333,20 @@ describe("the connection string", () => {
     );
   });
 
+  it("masks a login whose password holds an @ in every frame while it is typed", () => {
+    const typed = "postgres://alice:sec@ret@localhost/app";
+    const login = typed.lastIndexOf("@");
+    for (let length = "postgres://a".length; length <= typed.length; length++) {
+      const shown = maskConnectionString(typed.slice(0, length), true);
+      const masked = shown.slice("postgres://".length, Math.min(length, login));
+      expect(masked, typed.slice(0, length)).toMatch(/^[•:@]*$/);
+      expect(masked, typed.slice(0, length)).not.toMatch(/[a-z]/);
+    }
+    expect(maskConnectionString(typed, true).endsWith("@localhost/app")).toBe(
+      true
+    );
+  });
+
   it("is never asked for SQLite", () => {
     expect(ids({ db: "sqlite" })).not.toContain("conn");
   });
