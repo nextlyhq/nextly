@@ -500,6 +500,12 @@ export interface LoadedBuilderEntities {
   collections: LoadedBuilderEntity[];
   singles: LoadedBuilderEntity[];
   components: LoadedBuilderEntity[];
+  /**
+   * The collection and Single registries a read could not read for a reason other than their not
+   * being there: their entities above are unknown, not absent. Absent where every read landed. Work
+   * that removes what the Builder's entities no longer name must not run on such a read.
+   */
+  unreadRegistries?: string[];
 }
 
 /**
@@ -579,8 +585,22 @@ async function readRegistryRows(
 export async function loadBuilderEntities(
   adapter: DrizzleAdapter,
   /** The registries a production start read once, when it is one (`di/start-reads`). */
-  registry?: StartRegistry
+  registry?: StartRegistry,
+  options: {
+    /**
+     * Throw where a collection or Single registry cannot be read for any reason but its not being
+     * there, rather than answer none: for work that removes what the entities no longer name.
+     */
+    strict?: boolean;
+  } = {}
 ): Promise<LoadedBuilderEntities> {
+  const unread: string[] = [];
+  /** Note `table` as unread, unless it is confirmed not there; throw for a strict read. */
+  const unreadRegistry = async (table: string, error: unknown) => {
+    if (await registryTableMissing(adapter, table)) return;
+    unread.push(table);
+    if (options.strict === true) throw error;
+  };
   const read = async (
     table: "dynamic_collections" | "dynamic_singles" | FieldGroupRegistryName,
     hasStatusColumn: boolean
@@ -590,34 +610,11 @@ export async function loadBuilderEntities(
       : "slug, table_name, fields";
     try {
       const rows = await readRegistryRows(adapter, table, columns, registry);
-      const out: LoadedBuilderEntity[] = [];
-      for (const row of rows) {
-        try {
-          const fields =
-            typeof row.fields === "string"
-              ? JSON.parse(row.fields)
-              : row.fields;
-          if (!Array.isArray(fields)) continue;
-          out.push({
-            slug: row.slug,
-            tableName: row.table_name,
-            fields,
-            // Same dialect-boolean coercion as loadDynamicTables.
-            status: row.status === 1 || row.status === true,
-            localized: row.localized === 1 || row.localized === true,
-            ...(typeof row.source === "string" ? { source: row.source } : {}),
-            ...(typeof row.config_path === "string"
-              ? { configPath: row.config_path }
-              : {}),
-            ...workflowSettingsOf(row, hasStatusColumn),
-          });
-        } catch {
-          // Skip a row whose fields JSON is malformed.
-        }
-      }
-      return out;
-    } catch {
-      // Table may not exist yet (fresh database).
+      return rows.flatMap(row => builderEntityOfRow(row, hasStatusColumn));
+    } catch (error) {
+      // A table not there yet (a fresh database) has no entities. Any other failure leaves a
+      // collection or Single registry's unknown: said, and thrown for a strict read.
+      if (hasStatusColumn) await unreadRegistry(table, error);
       return [];
     }
   };
@@ -635,11 +632,29 @@ export async function loadBuilderEntities(
     }
   };
 
+  const collections = await read("dynamic_collections", true);
+  const singles = await read("dynamic_singles", true);
   return {
-    collections: await read("dynamic_collections", true),
-    singles: await read("dynamic_singles", true),
+    collections,
+    singles,
     components: await readComponents(),
+    ...(unread.length > 0 ? { unreadRegistries: unread } : {}),
   };
+}
+
+/**
+ * Whether a registry table is confirmed not to be there: asked of the catalog, and false where
+ * the catalog cannot be read either, since that confirms nothing.
+ */
+async function registryTableMissing(
+  adapter: DrizzleAdapter,
+  table: string
+): Promise<boolean> {
+  try {
+    return !(await adapter.tableExists(table));
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -689,7 +704,8 @@ export function builderWorkflowTargetsOf(
  * The workflows judgement for `config` with the Schema Builder's collections and Singles as
  * `adapter`'s registry holds them: what a command that runs after `nextly migrate` wrote the rows
  * (the permissions it seeds, the review state it follows) and a reload judge, as a start does. A
- * registry that cannot be read is judged as holding no Builder entity.
+ * registry that is not there holds no Builder entity; one that cannot be read throws, since what
+ * follows this judgement removes the review state of every entity it leaves out.
  */
 export async function judgeWorkflowsWithBuilderRows(
   adapter: DrizzleAdapter,
@@ -697,11 +713,9 @@ export async function judgeWorkflowsWithBuilderRows(
   configPath: string | null,
   source: Parameters<typeof judgeWorkflowAttachments>[2] = {}
 ): Promise<WorkflowJudgement> {
-  const rows = await loadBuilderEntities(adapter).catch(() => ({
-    collections: [],
-    singles: [],
-    components: [],
-  }));
+  // A strict read: these judgements are followed by work that removes the review state of every
+  // entity they leave out, so an unreadable registry must stop it, never read as no entities.
+  const rows = await loadBuilderEntities(adapter, undefined, { strict: true });
   return judgeWorkflowAttachments(config, configPath, source, {
     collections: builderWorkflowTargetsOf(
       rows.collections,
@@ -726,4 +740,37 @@ function workflowSettingsOf(
       ? { workflow: row.workflow }
       : {}),
   };
+}
+
+/**
+ * One registry row as the boot reconciler reads it, or none where its fields JSON is not a list or
+ * cannot be read: the row is skipped, as `loadDynamicTables` skips it.
+ */
+function builderEntityOfRow(
+  row: DynamicTableRow,
+  hasStatusColumn: boolean
+): LoadedBuilderEntity[] {
+  let fields: unknown;
+  try {
+    fields =
+      typeof row.fields === "string" ? JSON.parse(row.fields) : row.fields;
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(fields)) return [];
+  return [
+    {
+      slug: row.slug,
+      tableName: row.table_name,
+      fields,
+      // Same dialect-boolean coercion as loadDynamicTables.
+      status: row.status === 1 || row.status === true,
+      localized: row.localized === 1 || row.localized === true,
+      ...(typeof row.source === "string" ? { source: row.source } : {}),
+      ...(typeof row.config_path === "string"
+        ? { configPath: row.config_path }
+        : {}),
+      ...workflowSettingsOf(row, hasStatusColumn),
+    },
+  ];
 }

@@ -438,7 +438,8 @@ function settingsValues(
     versions: resolveBuilderVersions(
       entity.versions,
       entity.versionsMaxPerDoc,
-      entity.workflow
+      entity.workflow,
+      entity.drafts
     ),
     revalidate: resolveBuilderRevalidate(entity.revalidate),
     webhooks: resolveBuilderWebhooks(entity.webhooks),

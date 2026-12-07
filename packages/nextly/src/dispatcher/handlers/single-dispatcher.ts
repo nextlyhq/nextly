@@ -326,15 +326,7 @@ function requestedSettings(
   // Recomputed too when only the workflow changes: a named workflow keeps drafts within the
   // history the switch turns on, as the definition's replay derives it.
   if (b.versions !== undefined || b.workflow !== undefined) {
-    const kept = stored.versions as
-      | { maxPerDoc?: number | false }
-      | null
-      | undefined;
-    settings.versions = resolveBuilderVersions(
-      b.versions ?? (kept !== null && kept !== undefined),
-      b.versions !== undefined ? b.versionsMaxPerDoc : kept?.maxPerDoc,
-      b.workflow !== undefined ? b.workflow : stored.workflow
-    );
+    settings.versions = requestedVersions(b, stored);
   }
   // Cache-revalidation toggle, normalized to the resolved config the write
   // path reads; on writes null (standard tags), off writes the disable config.
@@ -351,6 +343,30 @@ function requestedSettings(
     settings.workflow = b.workflow;
   }
   return settings;
+}
+
+/**
+ * The history a Single's save stores: the switch and cap it sends, else the stored ones, with the
+ * drafts its workflow needs, or that a workflow turned on before, kept until history is off.
+ */
+function requestedVersions(
+  b: {
+    versions?: boolean;
+    versionsMaxPerDoc?: number | false;
+    workflow?: string | null;
+  },
+  stored: { versions?: unknown; workflow?: string | null }
+): ReturnType<typeof resolveBuilderVersions> {
+  const kept = stored.versions as
+    | { maxPerDoc?: number | false; drafts?: { enabled?: boolean } }
+    | null
+    | undefined;
+  return resolveBuilderVersions(
+    b.versions ?? (kept !== null && kept !== undefined),
+    b.versions !== undefined ? b.versionsMaxPerDoc : kept?.maxPerDoc,
+    b.workflow !== undefined ? b.workflow : stored.workflow,
+    kept?.drafts?.enabled === true
+  );
 }
 
 /**
@@ -2394,10 +2410,10 @@ async function judgeSingleWorkflow(
   fields: readonly unknown[] | undefined,
   workflow: unknown
 ): Promise<void> {
-  const { assertBuilderWorkflowNamed } = await import(
-    "../../domains/workflows/registry"
+  const { assertBuilderWorkflowSavable } = await import(
+    "../../domains/dynamic-collections/services/builder-workflow-refresh"
   );
-  await assertBuilderWorkflowNamed(
+  await assertBuilderWorkflowSavable(
     {
       slug,
       status: settings.status === true,

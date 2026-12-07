@@ -72,6 +72,13 @@ describe("resolveBuilderVersions with a named review workflow", () => {
     expect(resolveBuilderVersions(undefined, undefined, "review")).toBeNull();
   });
 
+  it("keeps drafts a workflow turned on after the workflow is removed, until the switch is off", () => {
+    expect(
+      resolveBuilderVersions(true, undefined, null, true)?.drafts.enabled
+    ).toBe(true);
+    expect(resolveBuilderVersions(false, undefined, null, true)).toBeNull();
+  });
+
   it("keeps history only where the entity names none", () => {
     expect(resolveBuilderVersions(true, undefined, null)?.drafts.enabled).toBe(
       false

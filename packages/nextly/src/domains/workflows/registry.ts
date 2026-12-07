@@ -103,6 +103,11 @@ export interface WorkflowJudgement {
   fallbacks: readonly WorkflowFallback[];
   /** What a Builder collection or Single may name under this configuration. */
   candidates: readonly WorkflowCandidate[];
+  /**
+   * The Builder registries that could not be read for this judgement, where any could not: their
+   * entities are unknown, so nothing may be removed for their not being named.
+   */
+  builderRowsUnread?: readonly string[];
 }
 
 /** What each draft-split refusal means for an attachment. */
@@ -741,7 +746,8 @@ export function builderWorkflowTargetsOfDefinition(
           versions: resolveBuilderVersions(
             entry.versions,
             entry.versionsMaxPerDoc,
-            entry.workflow
+            entry.workflow,
+            entry.drafts
           ),
           localized: entry.localized === true,
           fields: entry.fields as unknown as FieldConfig[],
@@ -756,7 +762,7 @@ export function builderWorkflowTargetsOfDefinition(
 
 /**
  * Refuse a save of a Builder collection or Single whose named workflow cannot be used, by the
- * rules a start judges it by (`builderWorkflowRefusal`), at `workflow`: what the save would store,
+ * judgement a start makes (`judgeWorkflowAttachments`), at `workflow`: what the save would store,
  * judged before it stores it. A workflow that is not a slug is refused as malformed, since the
  * dispatcher forwards the body unvalidated. Naming none (absent or null) passes.
  */
@@ -768,7 +774,20 @@ export async function assertBuilderWorkflowNamed(
     fields: readonly unknown[];
     workflow: unknown;
   },
-  kind: "collection" | "single"
+  kind: "collection" | "single",
+  /**
+   * Everything a start judges the entity with: the configuration and every Schema Builder
+   * collection and Single as stored. The entity is judged as the save would leave it, in place of
+   * its stored self.
+   */
+  context: {
+    config: Parameters<typeof judgeWorkflowAttachments>[0];
+    builder: {
+      collections?: readonly BuilderWorkflowTarget[];
+      singles?: readonly BuilderWorkflowTarget[];
+    };
+    source?: WorkflowComponentSource;
+  }
 ): Promise<void> {
   if (entity.workflow === undefined || entity.workflow === null) return;
   if (typeof entity.workflow !== "string" || entity.workflow === "") {
@@ -787,8 +806,22 @@ export async function assertBuilderWorkflowNamed(
     fields: entity.fields as readonly FieldConfig[],
     workflow: entity.workflow,
   });
-  const why = await builderWorkflowRefusal(target, kind);
-  if (why === null) return;
+  // The whole judgement, as a start makes it, so a save refuses exactly what a start would fall
+  // back from: the candidates, the drafts, and the attachment rules over every entity.
+  const list = kind === "collection" ? "collections" : "singles";
+  const others = (context.builder[list] ?? []).filter(
+    each => each.slug !== target.slug
+  );
+  const { fallbacks } = await judgeWorkflowAttachments(
+    context.config,
+    null,
+    context.source ?? {},
+    { ...context.builder, [list]: [...others, target] }
+  );
+  const why = fallbacks.find(
+    fallback => fallback.kind === kind && fallback.slug === target.slug
+  )?.why;
+  if (why === undefined) return;
   throw NextlyError.validation({
     errors: [
       {
@@ -798,23 +831,6 @@ export async function assertBuilderWorkflowNamed(
       },
     ],
   });
-}
-
-/**
- * Why a Builder collection or Single may not name the workflow it is being saved with, by the
- * rules start-up judges it by, or `null` where it may (or names none). A save refuses what a
- * start would only fall back from.
- */
-async function builderWorkflowRefusal(
-  target: BuilderWorkflowTarget,
-  kind: "collection" | "single"
-): Promise<string | null> {
-  if (target.workflow === undefined) return null;
-  const candidates = new Map(
-    workflowCandidates().map(candidate => [candidate.workflow.slug, candidate])
-  );
-  const { fallback } = await resolveBuilderTarget(target, kind, candidates, {});
-  return fallback?.why ?? null;
 }
 
 /**

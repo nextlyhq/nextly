@@ -191,8 +191,7 @@ import type { WebhookDeliveryQueryService } from "../domains/webhooks/services/w
 import type { WebhookEndpointService } from "../domains/webhooks/services/webhook-endpoint-service";
 import { publishStoredWebhookRecordingPolicies } from "../domains/webhooks/stored-recording-policy";
 import type { DeferrableEntityKind } from "../domains/widgets/deferred-entities";
-import { withdrawApprovalsUnderEarlierDefinitions } from "../domains/workflows/approval-follows-content";
-import { followWorkflowDefinitions } from "../domains/workflows/definition-sweep";
+import { followRegisteredWorkflows } from "../domains/workflows/follow-registered";
 import {
   judgeWorkflowAttachments,
   publishWorkflowJudgement,
@@ -1575,19 +1574,17 @@ async function registerServicesOnce(
       // have. Any other production start reads nothing of the schema, so there `nextly migrate`,
       // the deploy step, does this instead (`followWorkflowsAfterMigrate`).
       if (!isProductionRuntime() || migratedAtBoot) {
-        // Review state recorded under an earlier configuration follows the workflows this boot
-        // registered first: a detached collection's is removed, and renamed or mapped stages are
-        // followed. Before the approvals are judged below, so a part a rename kept is judged under
-        // the definition it now carries.
-        await followWorkflowDefinitions(adapter, workflows.values());
-
-        // Approvals given under an earlier definition of a workflow are withdrawn now the
-        // workflows this boot registered are published, unless the definition keeps them. After
-        // the migrations, so the review states table is there to read where it exists at all.
-        await withdrawApprovalsUnderEarlierDefinitions(
-          adapter,
-          workflows.values()
-        );
+        // Review state follows the workflows this boot registered, then approvals given under an
+        // earlier definition are withdrawn (`followRegisteredWorkflows`). Not where a Builder
+        // registry could not be read: the entities it holds are unknown, and following would remove
+        // their review state as though their workflows had been taken away.
+        if ((judgement.builderRowsUnread ?? []).length > 0) {
+          resolvedLogger.warn?.(
+            `Review state was not brought into line with the workflows at this start: ${(judgement.builderRowsUnread ?? []).join(", ")} could not be read. The next start, or \`nextly migrate\`, does it.`
+          );
+        } else {
+          await followRegisteredWorkflows(adapter, workflows.values());
+        }
       }
 
       // The stored language list is read before any plugin starts and before registration publishes:
@@ -2404,6 +2401,8 @@ async function reconcileBuilderTargets<T>(
       builder: {
         collections: BuilderWorkflowTarget[];
         singles: BuilderWorkflowTarget[];
+        /** The Builder registries this start could not read (`unreadRegistries`). */
+        unread: readonly string[];
       }
     ) => Promise<T>;
     /**
@@ -2558,6 +2557,7 @@ async function reconcileBuilderTargets<T>(
       transformedConfig.singles ?? [],
       reconciledFields(entities.singles)
     ),
+    unread: builderEntities.unreadRegistries ?? [],
   });
 
   // The changed entities this start installed: each `kind:slug` whose
@@ -4679,6 +4679,7 @@ async function judgeWorkflows(
   builder: {
     collections: BuilderWorkflowTarget[];
     singles: BuilderWorkflowTarget[];
+    unread: readonly string[];
   },
   logger: Logger
 ): Promise<WorkflowJudgement> {
@@ -4705,8 +4706,9 @@ async function judgeWorkflows(
         ...builderComponents,
       ],
     },
-    builder
+    { collections: builder.collections, singles: builder.singles }
   );
+  if (builder.unread.length > 0) judgement.builderRowsUnread = builder.unread;
   // A Builder entity whose workflow cannot be used starts without one: said in the start-up log,
   // and kept for the admin to read once the judgement is published.
   const definitionFile =

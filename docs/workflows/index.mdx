@@ -182,6 +182,7 @@ definition file (`db.uiSchemaFile`, `./ui-schema.json` by default), beside `stat
   "slug": "news",
   "status": true,
   "workflow": "review",
+  "drafts": true,
   "fields": [],
   "versions": true
 }
@@ -193,9 +194,10 @@ and the deploy's `nextly migrate` applies it. Changing the workflow on a live si
 as every schema change does.
 
 **What it needs.** A workflow keeps drafts beside the live version, so the collection needs
-Status (Draft / Published) and version history on. Naming a workflow keeps drafts within that
-history. A save naming a workflow the site does not define, or on a collection without them, is
-refused and says why.
+Status (Draft / Published) and version history on. Naming a workflow turns on drafts within that
+history, and the definition file records it (`"drafts": true`). A save naming a workflow the site
+does not define, or on a collection without them, is refused and says why, as is turning version
+history off while a workflow is chosen.
 
 **Nothing is chosen for you.** Every collection starts with no workflow, and nothing attaches
 one by itself: not on creation, and not on an upgrade.
@@ -204,7 +206,9 @@ one by itself: not on creation, and not on an upgrade.
 published entries live, and every unpublished part starts at the new workflow's first stage, as a
 part in [a stage the workflow no longer has](#when-a-stage-is-removed) does. Removing the workflow
 removes the collection's review state, all of it or none, and records that in each document's
-history, so held drafts are free to publish.
+history, so held drafts are free to publish. The drafts the workflow turned on stay on, so an edit
+held as a draft is still there and publishing it promotes it; turning version history off is what
+stops keeping drafts.
 
 Once attached, a Schema Builder collection is like any other: its step permissions are seeded,
 the publish gate holds every way of publishing, and it shows in Settings › Workflows, in "Waiting

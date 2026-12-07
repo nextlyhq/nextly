@@ -19,14 +19,24 @@
  *   fallback is logged and kept for the admin;
  * - an upgrade from a release whose registry has no workflow column attaches nothing.
  */
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { defineCollection, text } from "../../../config";
-import { clearServices } from "../../../di/register";
+import { defineCollection, defineConfig, text } from "../../../config";
+import { createAdapter } from "../../../database/factory";
+import { judgeWorkflowsWithBuilderRows } from "../../../di/load-dynamic-tables";
+import { getNextly, shutdownNextly } from "../../../init";
+import { seedBuilderCollection } from "../../../plugins/__tests__/seed-builder-entity";
+import { resetDispatcherForTests } from "../../../route-handler/auth-handler";
+import { _resetEnvCache } from "../../../shared/lib/env";
+import { refreshAfterBuilderSave } from "../../dynamic-collections/services/builder-workflow-refresh";
+import { resolveBuilderVersions } from "../../versions/builder-versions";
+import { reviewWorkflow } from "../preset";
+import { clearServices, shutdownServices } from "../../../di/register";
 import { reconcileCore } from "../../schema/migrate/core-reconcile";
 import { dispatchCollections } from "../../../dispatcher/handlers/collection-dispatcher";
 import { dispatchSingles } from "../../../dispatcher/handlers/single-dispatcher";
@@ -83,6 +93,34 @@ const legal = defineWorkflow({
   ],
 });
 
+/** A code workflow sharing a stage name (`approved`) with the built-in Review. */
+const twin = defineWorkflow({
+  slug: "twin",
+  label: "Twin",
+  stages: [
+    { name: "drafting", label: "Drafting" },
+    { name: "approved", label: "Approved", allowsPublish: true },
+  ],
+  steps: [
+    {
+      name: "approve",
+      label: "Approve",
+      kind: "approve",
+      from: "drafting",
+      to: "approved",
+      permission: "approve",
+    },
+  ],
+});
+
+const twins = defineCollection({
+  slug: "bw_twins",
+  status: true,
+  versions: { drafts: true },
+  workflow: twin,
+  fields: [text({ name: "title" })],
+});
+
 const memos = defineCollection({
   slug: MEMOS,
   status: true,
@@ -126,7 +164,7 @@ async function boot(
   current = await createTestNextly({
     dialect,
     logger: logger as never,
-    collections: options.withLegal === false ? [] : [memos],
+    collections: options.withLegal === false ? [] : [memos, twins],
     ...(options.adapter ? { adapter: options.adapter } : {}),
   });
   expect(current.adapter.dialect).toBe(dialect);
@@ -219,6 +257,25 @@ async function storedStatus(slug: string, id: string): Promise<unknown> {
     status: "all",
   } as never)) as Doc | null;
   return doc?.status;
+}
+
+/** Whether a registry row's history keeps drafts: its JSON as a string on SQLite, an object elsewhere. */
+function draftsKept(row: Doc | undefined): boolean {
+  const raw = row?.versions;
+  const versions = (typeof raw === "string" ? JSON.parse(raw) : raw) as {
+    drafts?: { enabled?: boolean };
+  } | null;
+  return versions?.drafts?.enabled === true;
+}
+
+/** The title a visitor reads: the live row's. */
+async function liveTitle(slug: string, id: string): Promise<unknown> {
+  const doc = (await app().nextly.findByID({
+    collection: slug as never,
+    id,
+    overrideAccess: true,
+  } as never)) as Doc | null;
+  return doc?.title;
 }
 
 /** Whether a call was refused: a thrown error, or an answer that says it failed. */
@@ -395,6 +452,27 @@ describe.each(getConfiguredTestDialects())(
       expect(attached?.collections).toEqual([MEMOS]);
       expect(attached?.setInBuilder?.singles).toEqual([HOME]);
       expect(await permissionsOf(HOME)).toContain(`clear-${HOME}`);
+    });
+
+    it("refuses switching history off while it names a workflow, and stores nothing", async () => {
+      await boot(dialect);
+      await builderCollection(NEWS, {
+        status: true,
+        versions: true,
+        workflow: "review",
+      });
+
+      await expect(
+        builderUpdate(NEWS, { versions: false })
+      ).rejects.toMatchObject({
+        publicData: { errors: [expect.objectContaining({ path: "workflow" })] },
+      });
+      const row = await rowOf("dynamic_collections", NEWS);
+      expect(row?.workflow).toBe("review");
+      expect(draftsKept(row)).toBe(true);
+      expect(workflowAttachedTo("collection", NEWS)?.workflow.slug).toBe(
+        "review"
+      );
     });
 
     it("refuses a save naming a workflow the site does not define, and writes nothing", async () => {
@@ -587,6 +665,130 @@ describe.skipIf(!getConfiguredTestDialects().includes("sqlite"))(
       // Publishing works as it did before the upgrade.
       await DOORS[0]!.publish(NEWS, draft);
       expect(await storedStatus(NEWS, draft)).toBe("published");
+    });
+
+    it("a change to another workflow and back never revives an earlier approval", async () => {
+      const { draft } = await newsInReview();
+      const rita = await person(app(), "ann", [["approve", NEWS]]);
+      await take(NEWS, draft, "approve", rita);
+      expect(
+        (await stateOf(app(), partOf(NEWS, draft, null)))?.approval
+      ).not.toBeNull();
+
+      // To Twin, which has a stage of the same name, and back to Review before any restart.
+      await builderUpdate(NEWS, { workflow: "twin" });
+      await builderUpdate(NEWS, { workflow: "review" });
+
+      expect(
+        (await stateOf(app(), partOf(NEWS, draft, null)))?.approval ?? null
+      ).toBeNull();
+      expect(await refusedBy(() => DOORS[0]!.publish(NEWS, draft))).toBe(true);
+      expect(await storedStatus(NEWS, draft)).not.toBe("published");
+    });
+
+    it("removing it leaves drafts on: an edit held as a draft stays, and publishing promotes it", async () => {
+      const { live } = await newsInReview();
+      // An edit to the live entry, held as a working draft beside it.
+      await handlerOf().updateEntry(
+        { collectionName: NEWS, entryId: live, overrideAccess: true },
+        { title: "Edited", _overwrite: true }
+      );
+      expect(await liveTitle(NEWS, live)).toBe("First");
+
+      await builderUpdate(NEWS, { workflow: null });
+
+      const entry = definition().collections.find(each => each.slug === NEWS);
+      expect(entry).not.toHaveProperty("workflow");
+      expect(entry).toMatchObject({ drafts: true });
+      expect(draftsKept(await rowOf("dynamic_collections", NEWS))).toBe(true);
+      await DOORS[0]!.publish(NEWS, live);
+      expect(await liveTitle(NEWS, live)).toBe("Edited");
+    });
+
+    it("removes no review state when a registry read fails", async () => {
+      await boot("sqlite");
+      await builderCollection(NEWS, {
+        status: true,
+        versions: true,
+        workflow: "review",
+      });
+      const draft = await draftOf(NEWS);
+      await take(NEWS, draft, "submit", { kind: "system" });
+      const adapter = app().adapter as unknown as DrizzleAdapter;
+      const read = adapter.executeQuery.bind(adapter);
+      const failing = vi
+        .spyOn(adapter, "executeQuery")
+        .mockImplementation(((sql: string, ...rest: unknown[]) =>
+          /from\s+dynamic_collections/i.test(sql)
+            ? Promise.reject(new Error("connection reset"))
+            : read(sql, ...(rest as []))) as never);
+
+      await expect(
+        judgeWorkflowsWithBuilderRows(adapter, {}, null)
+      ).rejects.toThrow("connection reset");
+      // The save's refresh judges again: it must not follow a judgement made without the rows.
+      await refreshAfterBuilderSave(
+        { workflow: "review" },
+        { kind: "collection", slug: NEWS }
+      );
+      failing.mockRestore();
+
+      expect((await stateOf(app(), partOf(NEWS, draft, null)))?.stage).toBe(
+        "inReview"
+      );
+    });
+
+    it("gives a start through getNextly the workflows the configuration lists", async () => {
+      const dir = mkdtempSync(join(tmpdir(), "nextly-bw-listed-"));
+      const url = `file:${join(dir, "listed.db")}`;
+      try {
+        // A site the Builder made: News names `legal`, which only the configuration lists, and
+        // Notes names `review`, which the configuration's own Review takes the place of.
+        const setup = (await createAdapter({
+          type: "sqlite",
+          url,
+        } as Parameters<typeof createAdapter>[0])) as DrizzleAdapter;
+        await createTestNextly({ adapter: setup as never });
+        for (const [slug, workflow] of [
+          [NEWS, "legal"],
+          ["bw_notes", "review"],
+        ] as const) {
+          await seedBuilderCollection(setup, {
+            slug,
+            fields: [{ name: "headline", type: "text" }],
+            status: true,
+            versions: resolveBuilderVersions(true, undefined, workflow),
+          });
+          await setup.executeQuery(
+            `UPDATE dynamic_collections SET workflow = '${workflow}' WHERE slug = '${slug}'`
+          );
+        }
+        await shutdownServices();
+        await setup.disconnect();
+
+        vi.stubEnv("DB_DIALECT", "sqlite");
+        vi.stubEnv("DATABASE_URL", url);
+        _resetEnvCache();
+        const ownReview = reviewWorkflow({ label: "Editorial review" });
+        await getNextly({
+          config: defineConfig({ workflows: [legal, ownReview] }),
+        });
+
+        expect(workflowAttachedTo("collection", NEWS)?.workflow.slug).toBe(
+          "legal"
+        );
+        expect(workflowFallbackOf("collection", NEWS)).toBeNull();
+        const notes = workflowAttachedTo("collection", "bw_notes");
+        expect(notes?.workflow.label).toBe("Editorial review");
+        expect(notes?.builtIn).toBeUndefined();
+      } finally {
+        await shutdownNextly();
+        await shutdownServices();
+        resetDispatcherForTests();
+        vi.unstubAllEnvs();
+        _resetEnvCache();
+        rmSync(dir, { recursive: true, force: true });
+      }
     });
   }
 );

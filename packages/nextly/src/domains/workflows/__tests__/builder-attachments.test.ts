@@ -526,6 +526,9 @@ describe("the Builder's entities as its definition file records them", () => {
 });
 
 describe("a Builder save that names a workflow", () => {
+  /** A site whose code defines no workflow and has no other Builder entity. */
+  const EMPTY_SITE = { config: {}, builder: {}, source: NO_REGISTRY };
+
   const saved = (workflow: unknown, extra: Record<string, unknown> = {}) => ({
     slug: "news",
     status: true,
@@ -538,20 +541,20 @@ describe("a Builder save that names a workflow", () => {
 
   it("passes a workflow it may name, and naming none", async () => {
     await expect(
-      assertBuilderWorkflowNamed(saved("review"), "collection")
+      assertBuilderWorkflowNamed(saved("review"), "collection", EMPTY_SITE)
     ).resolves.toBeUndefined();
     await expect(
-      assertBuilderWorkflowNamed(saved(null), "collection")
+      assertBuilderWorkflowNamed(saved(null), "collection", EMPTY_SITE)
     ).resolves.toBeUndefined();
     await expect(
-      assertBuilderWorkflowNamed(saved(undefined), "collection")
+      assertBuilderWorkflowNamed(saved(undefined), "collection", EMPTY_SITE)
     ).resolves.toBeUndefined();
   });
 
   it("refuses a workflow the site does not define, as the start would fall back from it", async () => {
     expect(
       await refusalOf(() =>
-        assertBuilderWorkflowNamed(saved("gone"), "collection")
+        assertBuilderWorkflowNamed(saved("gone"), "collection", EMPTY_SITE)
       )
     ).toEqual([
       "workflow: `gone` cannot be chosen for `news`: the site defines no workflow named `gone`: define it in code, or name another.",
@@ -563,7 +566,8 @@ describe("a Builder save that names a workflow", () => {
       await refusalOf(() =>
         assertBuilderWorkflowNamed(
           saved("review", { slug: "home", status: false }),
-          "single"
+          "single",
+          EMPTY_SITE
         )
       )
     ).toEqual([
@@ -573,9 +577,44 @@ describe("a Builder save that names a workflow", () => {
 
   it("refuses a workflow that is not a slug", async () => {
     expect(
-      await refusalOf(() => assertBuilderWorkflowNamed(saved(7), "collection"))
+      await refusalOf(() =>
+        assertBuilderWorkflowNamed(saved(7), "collection", EMPTY_SITE)
+      )
     ).toEqual([
       "workflow: Name a workflow by its slug, or send null for none.",
     ]);
+  });
+
+  it("refuses a workflow the whole judgement refuses: a permission another entity's would share", async () => {
+    // `publish-without-review-posts` is Review's own permission on `posts`, and also `publish` on
+    // a collection named `without-review-posts`: a start would fall back, so the save refuses.
+    expect(
+      await refusalOf(() =>
+        assertBuilderWorkflowNamed(
+          saved("review", { slug: "posts" }),
+          "collection",
+          {
+            config: { collections: [codeTarget("without-review-posts")] },
+            builder: {},
+            source: NO_REGISTRY,
+          }
+        )
+      )
+    ).toEqual([
+      "workflow: `review` cannot be chosen for `posts`: `publish-without-review-posts` would also be the `publish` permission of `without-review-posts`; rename the step's action or one of the two entities before attaching a workflow to `posts`.",
+    ]);
+  });
+
+  it("judges the entity as the save leaves it, in place of its stored self", async () => {
+    // Stored with drafts off; the save turns them on: judged as saved, it passes.
+    await expect(
+      assertBuilderWorkflowNamed(saved("review"), "collection", {
+        config: {},
+        builder: {
+          collections: [builderTarget("news", undefined, { status: false })],
+        },
+        source: NO_REGISTRY,
+      })
+    ).resolves.toBeUndefined();
   });
 });

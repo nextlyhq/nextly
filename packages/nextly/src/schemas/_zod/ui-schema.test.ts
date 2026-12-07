@@ -447,3 +447,38 @@ describe("the review workflow a Builder entity names", () => {
     expect(parsed.success).toBe(false);
   });
 });
+
+describe("the drafts a Builder entity keeps", () => {
+  it("is kept on a collection, beside the workflow that turned it on or after it is removed", () => {
+    const parsed = parseUiSchema({
+      version: 1,
+      collections: [
+        {
+          slug: "news",
+          status: true,
+          versions: true,
+          drafts: true,
+          fields: [{ name: "title", type: "text" }],
+        },
+      ],
+    });
+    expect(parsed.success, JSON.stringify(parsed.error?.issues)).toBe(true);
+    expect(parsed.data?.collections[0]?.drafts).toBe(true);
+  });
+
+  it("is refused on a component", () => {
+    const parsed = parseUiSchema({
+      version: 1,
+      components: [
+        {
+          slug: "seo",
+          drafts: true,
+          fields: [{ name: "title", type: "text" }],
+        },
+      ],
+    });
+    expect(parsed.error?.issues.map(issue => issue.message)).toEqual([
+      "'drafts' is not supported on components",
+    ]);
+  });
+});

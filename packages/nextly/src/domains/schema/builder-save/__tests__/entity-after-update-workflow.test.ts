@@ -7,13 +7,14 @@ import { describe, expect, it } from "vitest";
 import type { UiSchemaEntity } from "../../../../schemas/_zod/ui-schema";
 import { entityAfterUpdate } from "../update-save";
 
-const named = {
+const named0 = {
   slug: "news",
   status: true,
   versions: true,
   workflow: "review",
   fields: [],
 } as unknown as UiSchemaEntity;
+const named = named0;
 
 describe("entityAfterUpdate and the review workflow", () => {
   it("names the workflow the update chose", () => {
@@ -33,5 +34,21 @@ describe("entityAfterUpdate and the review workflow", () => {
   it("keeps the workflow when the update does not name one", () => {
     const after = entityAfterUpdate(named, { label: "Newsroom" }, []);
     expect(after.workflow).toBe("review");
+  });
+
+  it("turns drafts on with a workflow, leaves them on when it is removed, and off with history", () => {
+    const named = entityAfterUpdate(
+      { ...named0, workflow: undefined },
+      { workflow: "review" },
+      []
+    );
+    expect(named).toMatchObject({ workflow: "review", drafts: true });
+
+    const removed = entityAfterUpdate(named, { workflow: null }, []);
+    expect(removed).not.toHaveProperty("workflow");
+    expect(removed.drafts).toBe(true);
+
+    const historyOff = entityAfterUpdate(removed, { versions: false }, []);
+    expect(historyOff).not.toHaveProperty("drafts");
   });
 });

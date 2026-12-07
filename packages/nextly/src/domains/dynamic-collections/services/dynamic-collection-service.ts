@@ -652,8 +652,8 @@ export class DynamicCollectionService extends BaseService {
     // site does not define, or a collection that would not keep drafts, is refused here rather
     // than saved and then fallen back from.
     await (
-      await import("../../workflows/registry")
-    ).assertBuilderWorkflowNamed(
+      await import("./builder-workflow-refresh")
+    ).assertBuilderWorkflowSavable(
       {
         slug: normalizedName,
         status: data.status === true,
@@ -909,6 +909,8 @@ export class DynamicCollectionService extends BaseService {
       revalidate: data.revalidate,
       webhooks: data.webhooks,
       workflow: data.workflow,
+      // Naming a workflow turns drafts on, and the file says so, so they stay on if it is removed.
+      drafts: typeof data.workflow === "string" ? true : undefined,
       fields,
     };
   }
@@ -1487,7 +1489,7 @@ export class DynamicCollectionService extends BaseService {
     // derives it (`resolveBuilderVersions`).
     if (updates.versions !== undefined || updates.workflow !== undefined) {
       const stored = collection.versions as
-        | { maxPerDoc?: number | false }
+        | { maxPerDoc?: number | false; drafts?: { enabled?: boolean } }
         | null
         | undefined;
       metadataUpdates.versions = resolveBuilderVersions(
@@ -1497,7 +1499,10 @@ export class DynamicCollectionService extends BaseService {
           : stored?.maxPerDoc,
         updates.workflow !== undefined
           ? updates.workflow
-          : (collection as { workflow?: string | null }).workflow
+          : (collection as { workflow?: string | null }).workflow,
+        // Drafts a workflow turned on stay on, whatever the workflow does now, until the switch
+        // turns history off.
+        stored?.drafts?.enabled === true
       );
     }
     // Cache-revalidation toggle. The column holds the resolved config the write
@@ -1526,12 +1531,18 @@ export class DynamicCollectionService extends BaseService {
       updates.fields !== undefined
     ) {
       await (
-        await import("../../workflows/registry")
-      ).assertBuilderWorkflowNamed(
+        await import("./builder-workflow-refresh")
+      ).assertBuilderWorkflowSavable(
         {
           slug: collectionName,
           status: updates.status ?? collection.status === true,
-          versions: metadataUpdates.versions ?? collection.versions,
+          // The history this save stores, an explicit null (switched off) included; the stored
+          // one only where the save does not set it.
+          versions: ("versions" in metadataUpdates
+            ? metadataUpdates.versions
+            : collection.versions) as {
+            drafts?: { enabled?: boolean };
+          } | null,
           localized: updates.localized ?? collection.localized === true,
           fields: updates.fields ?? collection.fields ?? [],
           workflow:

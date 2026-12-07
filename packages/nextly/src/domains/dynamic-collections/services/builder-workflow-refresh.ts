@@ -11,7 +11,10 @@
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
 import type { PermissionSeedService } from "../../auth/services/permission-seed-service";
-import type { ConfiguredComponent } from "../../workflows/registry";
+import type {
+  assertBuilderWorkflowNamed,
+  ConfiguredComponent,
+} from "../../workflows/registry";
 
 /**
  * Whether a Builder save bears on a workflow: it names one (or removes one), or the entity has
@@ -56,12 +59,12 @@ async function refreshBuilderWorkflows(
     { container },
     { judgeWorkflowsWithBuilderRows },
     registry,
-    { followWorkflowDefinitions },
+    { followRegisteredWorkflows },
   ] = await Promise.all([
     import("../../../di/container"),
     import("../../../di/load-dynamic-tables"),
     import("../../workflows/registry"),
-    import("../../workflows/definition-sweep"),
+    import("../../workflows/follow-registered"),
   ]);
   if (!container.has("config")) return;
   const config = container.get<
@@ -90,7 +93,7 @@ async function refreshBuilderWorkflows(
   }
   registry.publishWorkflowJudgement(judgement);
   await seedEntityPermissions(container, entity);
-  await followWorkflowDefinitions(adapter, judgement.registered.values());
+  await followRegisteredWorkflows(adapter, judgement.registered.values());
 }
 
 /**
@@ -134,4 +137,53 @@ async function seedEntityPermissions(
   await (entity.kind === "collection"
     ? seeder.seedCollectionPermissions(entity.slug)
     : seeder.seedSinglePermissions(entity.slug));
+}
+
+/**
+ * Refuse a Builder save whose named workflow a start would fall back from, by the one judge
+ * (`assertBuilderWorkflowNamed`), with everything a start judges it with: the configuration in
+ * force and every Builder collection and Single as the registry holds them, read strictly. A save
+ * naming no workflow is not judged.
+ */
+export async function assertBuilderWorkflowSavable(
+  entity: Parameters<typeof assertBuilderWorkflowNamed>[0],
+  kind: "collection" | "single"
+): Promise<void> {
+  if (entity.workflow === undefined || entity.workflow === null) return;
+  const [
+    { container },
+    registry,
+    { loadBuilderEntities, builderWorkflowTargetsOf },
+  ] = await Promise.all([
+    import("../../../di/container"),
+    import("../../workflows/registry"),
+    import("../../../di/load-dynamic-tables"),
+  ]);
+  const config = container.has("config")
+    ? container.get<
+        Parameters<typeof registry.judgeWorkflowAttachments>[0] & {
+          fieldGroups?: readonly ConfiguredComponent[];
+        }
+      >("config")
+    : {};
+  const rows = container.has("adapter")
+    ? await loadBuilderEntities(
+        container.get<DrizzleAdapter>("adapter"),
+        undefined,
+        {
+          strict: true,
+        }
+      )
+    : { collections: [], singles: [] };
+  await registry.assertBuilderWorkflowNamed(entity, kind, {
+    config,
+    builder: {
+      collections: builderWorkflowTargetsOf(
+        rows.collections,
+        config.collections ?? []
+      ),
+      singles: builderWorkflowTargetsOf(rows.singles, config.singles ?? []),
+    },
+    source: { components: config.fieldGroups ?? [] },
+  });
 }

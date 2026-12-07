@@ -699,6 +699,13 @@ function entity(kind?: "collection" | "single" | "component") {
        * workflows registry.
        */
       workflow: z.string().min(1).max(100).optional(),
+      /**
+       * Whether drafts are kept beside the live version, within the history `versions` turns on.
+       * Naming a workflow turns them on, and they stay on when the workflow is removed, so edits
+       * held as a draft stay reachable; turning `versions` off is what turns them off. Absent
+       * means no drafts unless a workflow is named.
+       */
+      drafts: z.boolean().optional(),
       fields: z.array(uiSchemaFieldSchema),
     })
     .superRefine((e, ctx) => {
@@ -774,6 +781,17 @@ function entity(kind?: "collection" | "single" | "component") {
           code: z.ZodIssueCode.custom,
           message: "'webhooks' is not supported on components",
           path: ["webhooks"],
+        });
+      }
+      // Components keep no drafts of their own: the entity that embeds one does.
+      if (
+        kind === STORAGE_FORMAT.manifest.entityKind &&
+        e.drafts !== undefined
+      ) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "'drafts' is not supported on components",
+          path: ["drafts"],
         });
       }
       // Components have no entries of their own to review: the collection or

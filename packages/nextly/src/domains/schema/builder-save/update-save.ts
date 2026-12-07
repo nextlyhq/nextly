@@ -70,6 +70,10 @@ export function entityAfterUpdate(
   // A workflow removed (null) leaves the key out, as the definition records no workflow.
   if (update.workflow !== undefined)
     named.workflow = update.workflow ?? undefined;
+  // Naming a workflow turns drafts on; removing it leaves them on. Only switching history off
+  // turns them off.
+  if (typeof update.workflow === "string") named.drafts = true;
+  if (update.versions === false) named.drafts = undefined;
   const labels =
     update.labels ??
     (update.label === undefined
@@ -83,6 +87,7 @@ export function entityAfterUpdate(
     fields: [...fields],
   };
   if (entity.workflow === undefined) delete entity.workflow;
+  if (entity.drafts === undefined) delete entity.drafts;
   return entity;
 }
 

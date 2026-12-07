@@ -20,8 +20,7 @@ import {
   publishDeclaredEntities,
   restoreDeclaredEntities,
 } from "../../domains/dynamic-collections/services/removed-from-code-writes";
-import { withdrawApprovalsUnderEarlierDefinitions } from "../../domains/workflows/approval-follows-content";
-import { followWorkflowDefinitions } from "../../domains/workflows/definition-sweep";
+import { followRegisteredWorkflows } from "../../domains/workflows/follow-registered";
 import { workflowFallbackWarning } from "../../domains/workflows/registry";
 import { readReviewStateScopes } from "../../domains/workflows/review-state-repository";
 import { REVIEW_STATES_TABLE } from "../../schemas/review-states";
@@ -107,7 +106,6 @@ async function followWorkflowsOn(
       ],
       singles: [...workflows.flatMap(each => each.singles), ...stored.singles],
     });
-    await followWorkflowDefinitions(adapter, workflows);
-    await withdrawApprovalsUnderEarlierDefinitions(adapter, workflows);
+    await followRegisteredWorkflows(adapter, workflows);
   });
 }
