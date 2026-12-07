@@ -12,7 +12,7 @@ On a database on this machine, the command line acts as a real person rather tha
 ## Fix
 
 - Open the admin's setup page, `/admin/setup`, and create the first administrator, or run `nextly users:create-admin --email <email> --name <name>`.
-- Run the command again. The first administrator becomes the person the command line acts as, with no further step.
+- Run the command again. Where no one was chosen for this project and database, the first administrator becomes the person the command line acts as, with no further step. Where a choice is still kept from an earlier database at the same address, choose again with `nextly whoami --set <email>`.
 
 ## Example
 

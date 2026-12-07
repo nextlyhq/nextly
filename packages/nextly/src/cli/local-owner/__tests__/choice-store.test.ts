@@ -10,6 +10,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -18,11 +19,17 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import {
+  clearActivePostgresSchema,
+  setActivePostgresSchema,
+} from "../../../domains/schema/services/postgres-schema";
 
 import { CliError } from "../../errors";
 import { settingsFolder } from "../../local-settings";
 import {
+  databaseIn,
   LOCAL_OWNERS_FOLDER,
   localOwnersFolder,
   ownerKey,
@@ -82,6 +89,43 @@ describe("the key", () => {
       await ownerKey(two, SQLITE),
     ]);
     expect(keys.size).toBe(3);
+  });
+});
+
+describe("the key across schemas and links", () => {
+  afterEach(() => {
+    clearActivePostgresSchema();
+    vi.unstubAllEnvs();
+  });
+
+  it("tells two PostgreSQL schemas of one database apart, and keeps the default schema's key as it was", async () => {
+    const project = join(home, "project");
+    mkdirSync(project);
+    const plain = await ownerKey(project, POSTGRES);
+    expect(plain).toBe(
+      `${realpathSync(project)} · localhost:5432/shop · PostgreSQL`
+    );
+    setActivePostgresSchema("cms_a");
+    const a = await ownerKey(project, POSTGRES);
+    setActivePostgresSchema("cms_b");
+    const b = await ownerKey(project, POSTGRES);
+    expect(new Set([plain, a, b]).size).toBe(3);
+    // SQLite has no schema: the setting is a PostgreSQL one.
+    expect(await ownerKey(project, SQLITE)).toBe(
+      `${realpathSync(project)} · /srv/app/data/nextly.db · SQLite`
+    );
+  });
+
+  it("finds a relative SQLite file through a link to the project as through the project", async () => {
+    const project = join(home, "project");
+    mkdirSync(project);
+    const link = join(home, "link");
+    symlinkSync(project, link);
+    vi.stubEnv("DATABASE_URL", "file:./data/site.db");
+    vi.stubEnv("DB_DIALECT", "");
+    expect(await ownerKey(link, databaseIn(link))).toBe(
+      await ownerKey(project, databaseIn(project))
+    );
   });
 });
 

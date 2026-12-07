@@ -33,14 +33,26 @@ const ALLOWED: ReadonlyMap<string, string> = new Map([
   ],
 ]);
 
-/** The shapes of a trusted server call or a server of its own. */
+/**
+ * The shapes of a trusted server call or a server of its own, matched over a file's whole text, so
+ * one written across lines (`overrideAccess:` on one line, `true` on the next) is found too.
+ */
 const TRUSTED = [
-  /overrideAccess:\s*true/,
-  /\bnew Nextly\(/,
-  /\bgetNextly\(/,
-  /\brequireNextly\(/,
-  /\bcreateNextly\(/,
+  /overrideAccess\s*:\s*true\b/g,
+  /\bnew\s+Nextly\s*\(/g,
+  /\bgetNextly\s*\(/g,
+  /\brequireNextly\s*\(/g,
+  /\bcreateNextly\s*\(/g,
 ];
+
+/** The line of each trusted shape in `text`, one-based. */
+function trustedLines(text: string): number[] {
+  return TRUSTED.flatMap(shape =>
+    [...text.matchAll(shape)].map(
+      match => text.slice(0, match.index).split("\n").length
+    )
+  );
+}
 
 /** Every non-test source file under `dir`. */
 function sources(dir: string): string[] {
@@ -72,6 +84,17 @@ describe("the calls a command makes", () => {
     });
   });
 
+  it("finds a trusted call however it is written, and nothing in a checked one", () => {
+    expect(
+      trustedLines(
+        "const options = {\n  user,\n  overrideAccess:\n    true,\n};"
+      )
+    ).toEqual([3]);
+    expect(trustedLines("await new Nextly(\n  {}\n);")).toEqual([1]);
+    expect(trustedLines("call({ user, overrideAccess: false });")).toEqual([]);
+    expect(trustedLines("const overrideAccessTrue = 1;")).toEqual([]);
+  });
+
   it("include no trusted call or server of a command's own, outside the files allowed", () => {
     const files = sources(COMMANDS);
     // The scan reaches the commands, subfolders included.
@@ -81,20 +104,15 @@ describe("the calls a command makes", () => {
     const found = files.flatMap(file => {
       const name = relative(COMMANDS, file);
       if (ALLOWED.has(name)) return [];
-      return readFileSync(file, "utf8")
-        .split("\n")
-        .flatMap((line, i) =>
-          TRUSTED.some(shape => shape.test(line)) ? [`${name}:${i + 1}`] : []
-        );
+      return trustedLines(readFileSync(file, "utf8")).map(
+        line => `${name}:${line}`
+      );
     });
     expect(found).toEqual([]);
     // Each allowed file still holds a shape, so the list never outlives its reason.
     for (const name of ALLOWED.keys()) {
       const text = readFileSync(join(COMMANDS, name), "utf8");
-      expect(
-        TRUSTED.some(shape => shape.test(text)),
-        name
-      ).toBe(true);
+      expect(trustedLines(text).length, name).toBeGreaterThan(0);
     }
   });
 });

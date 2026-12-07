@@ -129,7 +129,7 @@ describe.each(getConfiguredTestDialects())(
         "ed",
         await role(n, "posts-editor", [["update", "posts"]])
       );
-      const restoreInto = (languages?: string) =>
+      const restoreInto = (languages?: string | readonly string[]) =>
         unmetNeeds(
           adapterOf(n),
           { userId: "ed" },
@@ -153,6 +153,9 @@ describe.each(getConfiguredTestDialects())(
         expect(await restoreInto("de")).toEqual(["update-posts"]);
         // Every language, where the command does not name one.
         expect(await restoreInto()).toEqual(["update-posts"]);
+        // The exact languages a restore read from its archive, a removed one among them.
+        expect(await restoreInto(["en"])).toEqual([]);
+        expect(await restoreInto(["en", "de"])).toEqual(["update-posts"]);
       } finally {
         container.restore(booted);
       }

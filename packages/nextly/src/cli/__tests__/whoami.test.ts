@@ -95,9 +95,11 @@ describe("nextly whoami and the setup-only rule on a new SQLite project", () => 
       const whoami = await nextly(["whoami"]);
       expect(whoami.status, whoami.stderr).toBe(0);
       const database = `${project}/data/nextly.db · SQLite`;
-      expect(whoami.stderr.split("\n")[0]).toBe(
-        `● local · ${database} (development; DATABASE_URL from the process environment)`
-      );
+      expect(
+        whoami.stderr.split("\n").filter(line => line.startsWith("●"))
+      ).toEqual([
+        `● local · ${database} (development; DATABASE_URL from the process environment)`,
+      ]);
       expect(whoami.stdout).toBe(
         `local · ${database} · as Ada Admin (Super Admin)\n`
       );
@@ -154,6 +156,12 @@ describe("nextly whoami and the setup-only rule on a new SQLite project", () => 
         }
       );
       expect(chosen.status, chosen.stderr).toBe(0);
+      // The run's line names the database it read: the project's, not the parent's.
+      expect(
+        chosen.stderr.split("\n").filter(line => line.startsWith("●"))
+      ).toEqual([
+        `● local · ${project}/data/nextly.db · SQLite (development; DATABASE_URL from the process environment)`,
+      ]);
       const keys = filesUnder(home)
         .filter(file => file.includes(`${sep}local-owners${sep}`))
         .map(

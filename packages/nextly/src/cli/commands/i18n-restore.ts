@@ -42,14 +42,20 @@ import {
 } from "../../domains/i18n/migration/restore-archive";
 import { loadUiSchema } from "../../domains/schema/ui-schema/loader";
 import { NextlyError } from "../../errors/nextly-error";
+import type { RuleContextConfig } from "../../init/code-rule-context";
 import { createContext, type CommandContext } from "../context";
 import { reportDryRun, type DryRunChange } from "../dry-run";
-import { exitWithError } from "../errors";
+import { exitWithError, type CliError } from "../errors";
+import {
+  actingPersonNotPermitted,
+  localOwnerExitStatus,
+} from "../errors/areas/local-owner";
 import {
   restoreCollectionRequired,
   restoreEntityRefusal,
 } from "../errors/areas/sync";
-import { declareRunTarget } from "../local-owner/setup-only";
+import { unmetNeeds } from "../local-owner/permitted";
+import { declareRunTarget, runActingPerson } from "../local-owner/setup-only";
 import { openCommandAdapter, withAdapter } from "../utils/adapter";
 import { requireDatabaseEnv } from "../utils/command-prerequisites";
 import { loadConfig } from "../utils/config-loader";
@@ -162,7 +168,13 @@ export async function runI18nRestore(
 
   // A dry run deletes nothing, so it needs no consent, and opens read-only.
   if (options.dryRun === true) {
-    await previewRestore(entity, slug, restoreArgsFor, logger);
+    await previewRestore(
+      entity,
+      slug,
+      restoreArgsFor,
+      logger,
+      configResult.config
+    );
     return;
   }
 
@@ -188,6 +200,22 @@ export async function runI18nRestore(
       const restoreArgs = restoreArgsFor(
         await companionOf(adapter, entity, slug)
       );
+      // The languages the restore would write, read as its dry run reads them, judged before it
+      // writes any: archived languages the site no longer configures included.
+      if (actingAs() !== undefined) {
+        const planned = await restoreI18nArchive({
+          adapter: adapter as unknown as DrizzleAdapter,
+          ...restoreArgs,
+          dryRun: true,
+        });
+        await refuseUnlessMayRestore(
+          adapter as unknown as DrizzleAdapter,
+          entity,
+          slug,
+          planned.locales,
+          configResult.config
+        );
+      }
       const result = await restoreI18nArchive({
         adapter: adapter as unknown as DrizzleAdapter,
         ...restoreArgs,
@@ -230,6 +258,45 @@ export async function runI18nRestore(
     },
     { logger }
   );
+}
+
+/** The person the run acts as, on a database on this machine; undefined elsewhere. */
+function actingAs() {
+  const person = runActingPerson();
+  return person?.kind === "person" ? person : undefined;
+}
+
+/**
+ * Refuses a restore the person acted as may not make: an update of the entity in every language
+ * it would write, `locales` as the archive stores them. A field group's restore was held to
+ * `update-settings` at the gate.
+ */
+async function refuseUnlessMayRestore(
+  adapter: DrizzleAdapter,
+  entity: ResolvedEntityTable,
+  slug: string,
+  locales: readonly string[],
+  config: RuleContextConfig
+): Promise<void> {
+  const person = actingAs();
+  if (person === undefined || entity.kind === "fieldGroup") return;
+  if (locales.length === 0) return;
+  const unmet = await unmetNeeds(
+    adapter,
+    person,
+    [
+      {
+        kind: "entity",
+        action: "update",
+        entity: { kind: entity.kind, slug },
+        languages: locales,
+      },
+    ],
+    config
+  );
+  if (unmet.length > 0) {
+    throw actingPersonNotPermitted(person.name, "i18n:restore", unmet);
+  }
 }
 
 /**
@@ -291,7 +358,8 @@ async function previewRestore(
   restoreArgsFor: (
     companionTableName: string
   ) => Omit<Parameters<typeof restoreI18nArchive>[0], "adapter">,
-  logger: CommandContext["logger"]
+  logger: CommandContext["logger"],
+  config: RuleContextConfig
 ): Promise<void> {
   const adapter = await openCommandAdapter({ dryRun: true }, logger);
   // Its database is not there, which the open has already said.
@@ -305,6 +373,23 @@ async function previewRestore(
       ...restoreArgs,
       dryRun: true,
     });
+    // The real run's refusal, where the person acted as may not write a language it would.
+    try {
+      await refuseUnlessMayRestore(
+        adapter as unknown as DrizzleAdapter,
+        entity,
+        slug,
+        result.locales,
+        config
+      );
+    } catch (error) {
+      if (localOwnerExitStatus(error) !== 2) throw error;
+      reportDryRun(logger, {
+        changes: [],
+        refusals: [(error as CliError).what],
+      });
+      return;
+    }
     reportDryRun(logger, {
       changes: restoreDryRunChanges(result, restoreArgs),
     });
@@ -354,6 +439,6 @@ export async function i18nRestoreAction(
       context
     );
   } catch (error) {
-    exitWithError(context.logger, error);
+    exitWithError(context.logger, error, localOwnerExitStatus(error));
   }
 }

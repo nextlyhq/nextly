@@ -11,7 +11,8 @@
  * landed.
  *
  * The key is the project folder's real path with the database's credential-free target (the
- * words the run's line names it with): two checkouts sharing one database choose apart, a link to
+ * words the run's line names it with) and, for PostgreSQL, the schema the configuration names
+ * where it is not the default: two checkouts sharing one database choose apart, a link to
  * the folder is the same project, and no secret of the database URL is ever written. Each file
  * repeats its key, so a file is only ever read as the choice it was written for.
  *
@@ -22,11 +23,16 @@
  * @experimental
  */
 import { createHash } from "node:crypto";
+import { realpathSync } from "node:fs";
 import { realpath } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
 import { z } from "zod";
 
+import {
+  activePostgresSchema,
+  DEFAULT_POSTGRES_SCHEMA,
+} from "../../domains/schema/services/postgres-schema";
 import type { DatabaseTarget } from "../database-target";
 import { databaseTarget, databaseText } from "../database-target";
 import { localOwnerSettingsUnreadable } from "../errors/areas/local-owner";
@@ -69,11 +75,19 @@ function choiceFile(folder: string, key: string): string {
  * started in, the line's own answer.
  */
 export function databaseIn(folder: string): DatabaseTarget {
+  let real = folder;
+  try {
+    // The folder's real path, as the key's project part is, so a link to the project finds the
+    // same SQLite file under the same name.
+    real = realpathSync.native(folder);
+  } catch {
+    // A folder that cannot be resolved (removed under the run) is read as given.
+  }
   return databaseTarget({
     url: process.env.DATABASE_URL,
     dialect: process.env.DB_DIALECT,
     env: process.env,
-    folder,
+    folder: real,
   });
 }
 
@@ -88,7 +102,16 @@ export async function ownerKey(
 ): Promise<string> {
   const absolute = resolve(projectFolder);
   const real = await realpath(absolute).catch(() => absolute);
-  return `${real} · ${databaseText(database)}`;
+  // Two installations in one PostgreSQL database, in different schemas, have different people:
+  // the schema the loaded configuration names is part of the key. The default schema adds
+  // nothing, so a key made before it was read stays the same.
+  const schema =
+    database.dialect === "PostgreSQL" ? activePostgresSchema() : undefined;
+  const inSchema =
+    schema === undefined || schema === DEFAULT_POSTGRES_SCHEMA
+      ? ""
+      : ` · schema ${schema}`;
+  return `${real} · ${databaseText(database)}${inSchema}`;
 }
 
 /** The version a parsed file states, if it states one. */

@@ -329,8 +329,11 @@ export async function workflowStrandedAction(
       ["Collection", "Document", "Part", "Why", "Workflow"],
       stranded.map(strandedRow)
     );
+    // `--as` is needed only where no person is acted as: a database not on this machine.
     context.logger.info(
-      "Move them with `nextly workflow:move-stranded --to <stage> --comment <why>`."
+      actingPersonOf(runActingPerson()) === undefined
+        ? "Move them with `nextly workflow:move-stranded --to <stage> --as <email> --comment <why>`."
+        : "Move them with `nextly workflow:move-stranded --to <stage> --comment <why>`."
     );
   } catch (error) {
     exitWithError(context.logger, error, localOwnerExitStatus(error));

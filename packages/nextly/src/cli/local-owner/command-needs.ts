@@ -25,8 +25,11 @@ export type CommandNeed =
       kind: "entity";
       action: "read" | "update";
       entity: { kind: "collection" | "single"; slug: string };
-      /** The one language the command writes, where it names one; every language otherwise. */
-      languages?: string;
+      /**
+       * The languages the command writes: one it names, kept under that name; the exact names it
+       * will write, where it has read them; every language where it says none.
+       */
+      languages?: string | readonly string[];
     };
 
 /** The options a command's needs may depend on, as Commander parsed them. */

@@ -28,6 +28,7 @@ import { readFurtherEnvironment } from "../environment";
 import { exitWithError, printCliError } from "../errors";
 import {
   firstAdminMissing,
+  localOwnerExitStatus,
   localOwnerNotFound,
 } from "../errors/areas/local-owner";
 import { resolveActingPerson } from "../local-owner/acting-person";
@@ -107,11 +108,17 @@ async function choose(
   if (person === undefined || !person.isActive) {
     return refuse(logger, localOwnerNotFound(email));
   }
-  await writeOwnerChoice(
-    io.ownersFolder,
-    await ownerKey(io.projectFolder, io.database),
-    { userId: person.id, email: person.email }
-  );
+  try {
+    await writeOwnerChoice(
+      io.ownersFolder,
+      await ownerKey(io.projectFolder, io.database),
+      { userId: person.id, email: person.email }
+    );
+  } catch (error) {
+    // A record this version cannot read is refused, as every reader of it refuses it: exit 2.
+    if (localOwnerExitStatus(error) === 2) return refuse(logger, error);
+    throw error;
+  }
   logger.success(
     `The command line acts as ${person.email} on this project and database from now on.`
   );
@@ -219,6 +226,6 @@ export async function whoamiAction(
     );
     if (code === 2) process.exitCode = 2;
   } catch (error) {
-    exitWithError(context.logger, error);
+    exitWithError(context.logger, error, localOwnerExitStatus(error));
   }
 }

@@ -13,7 +13,7 @@
  * Driven through the functions `nextly whoami` and the gate run (`runWhoami`,
  * `resolveActingPerson`), over the harness's own connection.
  */
-import { readdirSync, readFileSync, rmSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
@@ -215,6 +215,23 @@ describe.each(getConfiguredTestDialects())(
         }),
         overrideAccess: false,
       });
+    });
+
+    it("refuses whoami --set with exit 2 where the record kept for this place cannot be read", async () => {
+      const n = await boot(dialect);
+      await account(n, "ada", "Ada", minute(1));
+      await makeSuperAdmin(n, "ada");
+      const here = place();
+      expect((await whoami(n, here, "ada@example.test")).code).toBe(0);
+      const [name] = readdirSync(here.ownersFolder);
+      writeFileSync(join(here.ownersFolder, name ?? ""), "{ not json");
+
+      // A refusal of the record, as the plain command and every gated one end with it.
+      expect(await whoami(n, here, "ada@example.test")).toEqual({
+        code: 2,
+        lines: [],
+      });
+      expect((await whoami(n, here)).code).toBe(2);
     });
   }
 );

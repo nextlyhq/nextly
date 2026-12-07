@@ -102,7 +102,7 @@ async function mayAct(
   action: "read" | "update",
   entity: EntityRef,
   rules: EntityRules,
-  languages?: string
+  languages?: string | readonly string[]
 ): Promise<boolean> {
   const db = adapter.getDrizzle();
   const { dialect } = adapter.getCapabilities();
@@ -110,7 +110,14 @@ async function mayAct(
   const language =
     languages === undefined
       ? everyLanguage()
-      : registeredWriteAsNamedLanguagesFor(languages);
+      : typeof languages === "string"
+        ? registeredWriteAsNamedLanguagesFor(languages)
+        : // The exact languages the command will write, as they are stored: a rule is told
+          // each of them, a language the site no longer configures included.
+          {
+            ...(languages.length === 1 ? { locale: languages[0] } : {}),
+            locales: [...languages],
+          };
   const verdict = await withRuleLanguage(language, () =>
     entity.kind === "collection"
       ? collectionGateVerdict({

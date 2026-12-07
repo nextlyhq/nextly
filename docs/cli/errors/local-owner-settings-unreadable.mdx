@@ -7,7 +7,7 @@ description: "The file in the person's Nextly settings folder that records who t
 
 The file in the person's Nextly settings folder that records who the command line acts as could not be read.
 
-Who the command line acts as on each project and database is kept in the `local-owners` folder, one file per project and database, in your own Nextly settings folder (on macOS `~/Library/Preferences/nextly-nodejs`, on Linux `~/.config/nextly-nodejs`, on Windows `%APPDATA%\nextly-nodejs\Config`), never in the project. The file for this project and database exists but is not valid JSON, is not in the shape Nextly writes, holds the choice for another project or database, or was written by a newer version of Nextly. Commands that need a person stop with exit code 2 rather than guess who to act as.
+Who the command line acts as on each project and database is kept in the `local-owners` folder, one file per project and database, in your own Nextly settings folder (on macOS `~/Library/Preferences/nextly-nodejs`, on Linux `$XDG_CONFIG_HOME/nextly-nodejs`, by default `~/.config/nextly-nodejs`, on Windows `%APPDATA%\nextly-nodejs\Config`), never in the project. The file for this project and database exists but is not valid JSON, is not in the shape Nextly writes, holds the choice for another project or database, or was written by a newer version of Nextly. Commands that need a person stop with exit code 2 rather than guess who to act as.
 
 ## Fix
 

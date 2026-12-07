@@ -6,7 +6,7 @@
  */
 import type { Command } from "commander";
 
-import { DATABASE_LINE, declareFirstLine } from "../first-line";
+import { declareFirstLine, startLine } from "../first-line";
 import { lazyAction } from "../lazy-action";
 
 /**
@@ -27,6 +27,8 @@ export function registerWhoamiCommand(program: Command): void {
         "Act as this person on this project and database from now on, kept in your own settings folder"
       )
       .action(lazyAction(async () => (await import("./whoami")).whoamiAction)),
-    DATABASE_LINE
+    // A line of its own first, and the database's once it has entered the project `--cwd` names,
+    // so that line names the database it reads.
+    startLine("Finding who the command line acts as...", "may connect")
   );
 }
