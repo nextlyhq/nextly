@@ -23,6 +23,13 @@
  * prints both, with the time each index takes to build on the seed: the cost
  * an upgrade of an existing install pays once.
  *
+ * With `NEXTLY_ACTIVITY_READ_PERF_PLUGIN_ROWS=1`, four in six security rows
+ * are plugins' kinds rather than two, as on a site whose plugins record much
+ * of what happens: the security record's target filters read every plugin
+ * row as a candidate, so their cost is the one this measures. With
+ * `NEXTLY_ACTIVITY_READ_PERF_FILTERS=target`, only the target filters are
+ * timed.
+ *
  * @module domains/audit/__tests__/activity-read.perf.integration.test
  */
 process.env.NEXTLY_SECRET =
@@ -369,6 +376,13 @@ describe.each(PLAN_DIALECTS)("the Activity log read's plans (%s)", dialect => {
 });
 
 const PERF = process.env.NEXTLY_ACTIVITY_READ_PERF === "1";
+/** Whether most security rows are plugins' kinds. */
+const PLUGIN_HEAVY = process.env.NEXTLY_ACTIVITY_READ_PERF_PLUGIN_ROWS === "1";
+/** The filters timed: every one, or the target filters alone. */
+const TIMED_FILTERS =
+  process.env.NEXTLY_ACTIVITY_READ_PERF_FILTERS === "target"
+    ? FILTERS.filter(filter => "target" in filter)
+    : FILTERS;
 const ACTIVITY_ROWS = 1_000_000;
 const SECURITY_ROWS = 200_000;
 const BUDGET_MS = 500;
@@ -441,9 +455,15 @@ function seedSql(
         FROM ${numbers.source}`
       : `INSERT INTO audit_log (id, kind, actor_kind, actor_user_id, target_user_id, created_at)
         ${numbers.head}SELECT ${cat("'s-'", text("i"))},
-          CASE i % 6 WHEN 0 THEN 'login-succeeded' WHEN 1 THEN 'login-failed'
+          ${
+            PLUGIN_HEAVY
+              ? `CASE i % 6 WHEN 0 THEN 'login-succeeded' WHEN 1 THEN 'login-failed'
+            WHEN 2 THEN 'shop.order-placed' WHEN 3 THEN 'acme.thing-done'
+            WHEN 4 THEN 'forms.entry-submitted' ELSE 'seo.page-audited' END,`
+              : `CASE i % 6 WHEN 0 THEN 'login-succeeded' WHEN 1 THEN 'login-failed'
             WHEN 2 THEN 'role-assigned' WHEN 3 THEN 'api-key-created'
-            WHEN 4 THEN 'file.downloaded' ELSE 'password-changed' END,
+            WHEN 4 THEN 'file.downloaded' ELSE 'password-changed' END,`
+          }
           CASE WHEN i % 6 = 1 THEN 'anonymous' ELSE 'staff' END,
           CASE WHEN i % 6 = 1 THEN NULL WHEN i % 2 = 0 THEN '${PERSON}' ELSE '${OTHER}' END,
           CASE WHEN i % 4 = 0 THEN '${OTHER}' ELSE '${PERSON}' END,
@@ -483,7 +503,7 @@ describe.runIf(PERF)("the Activity log read's speed on a large log", () => {
       const timings: Record<string, number> = {};
       const plans: string[] = [];
       const plansAtScale: Record<string, string[]> = {};
-      for (const filter of FILTERS) {
+      for (const filter of TIMED_FILTERS) {
         await page(owner, filter);
         const runs: number[] = [];
         for (let run = 0; run < 5; run++) {
@@ -568,6 +588,7 @@ describe.runIf(PERF)("the Activity log read's speed on a large log", () => {
           JSON.stringify(
             {
               dialect,
+              pluginHeavy: PLUGIN_HEAVY,
               seedSeconds,
               firstPageMedianMs: timings,
               fullScansAtScale: plans,
