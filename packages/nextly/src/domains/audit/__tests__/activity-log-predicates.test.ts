@@ -148,7 +148,9 @@ describe("a Source in the database agrees with rowActor", () => {
     actorKind: ACTOR_VALUES,
     actorUserId: [null, "u1"],
     actorPrincipalKind: [null, "acme:member"],
-    kind: ["login-failed", "csrf-failed", "role-assigned"],
+    // Every declared kind, so a kind added later is read here the day it is
+    // declared, and a plugin's and an undeclared one besides.
+    kind: [...Object.keys(SECURITY_KINDS), PLUGIN_KIND, "acme.undeclared"],
     agentName: [null, "Claude Code"],
     deploymentHost: [null, "Vercel build"],
   });
