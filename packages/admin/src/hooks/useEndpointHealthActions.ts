@@ -81,6 +81,9 @@ export interface EndpointHealthActions {
 
 /** "Enabled. Resend the 14 missed events?", the offer's own words. */
 export function offerQuestion(missedEvents: number): string {
+  if (missedEvents === 0) {
+    return "Enabled. No events were missed while it was disabled.";
+  }
   return missedEvents === 1
     ? "Enabled. Resend the 1 missed event?"
     : `Enabled. Resend the ${missedEvents} missed events?`;
@@ -236,11 +239,16 @@ function useOfferAnswer(
     setAnswering("decline");
     declineMutation.mutate(webhook.id, {
       onSuccess: () => {
+        setFocus("notice");
+        // With nothing missed, closing the notice is the whole answer.
+        if (offer.missedEvents === 0) {
+          say("Closed. Nothing was missed.");
+          return;
+        }
         const description =
           "The endpoint stays enabled. This offer isn’t made again.";
         toast.success("Missed events won’t be resent", { description });
         say(`Missed events won’t be resent. ${description}`);
-        setFocus("notice");
       },
       onError: err => sayFailure(say, "Could not decline the resend", err),
       onSettled: () => setAnswering(null),

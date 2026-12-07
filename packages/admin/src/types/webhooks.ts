@@ -88,6 +88,8 @@ export interface WebhookFailingMark {
   since: string;
   /** The earliest time the site can disable it: a day after `since`, or now. */
   switchOffAt: string;
+  /** How many of its deliveries in a row have failed for good so far. */
+  count: number;
 }
 
 /**
@@ -107,6 +109,13 @@ export interface WebhookSwitchedOff {
    * disables it again, so `enabled` says whether the offer can be answered.
    */
   until: string | null;
+  /**
+   * How many deliveries in a row had failed when it was disabled, while it is
+   * still disabled; `null` once it was enabled, which clears the run.
+   */
+  failures: number | null;
+  /** When that run of failures began, while it is still disabled. */
+  failingSince: string | null;
 }
 
 /** What resending an endpoint's missed events queued. */

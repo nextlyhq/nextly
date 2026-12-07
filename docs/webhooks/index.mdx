@@ -397,7 +397,8 @@ answers `Date` objects:
 // REST: GET /admin/api/webhooks/:id
 type WebhookStatesJson = {
   // Set while the endpoint is on and its run has lasted 12 hours or more.
-  failing: { since: string; switchOffAt: string } | null;
+  // `count` is how many deliveries in a row have failed for good so far.
+  failing: { since: string; switchOffAt: string; count: number } | null;
   // Set while Nextly has it disabled, and after Enable until the offer is answered.
   // `until` is when it was enabled again (the window's end), or null while it is still
   // disabled; it stays set if a person disables it again before answering, so read
@@ -407,17 +408,22 @@ type WebhookStatesJson = {
     reason: string;
     missedEvents: number;
     until: string | null;
+    // The run that ended it, while it is still disabled; null once enabled.
+    failures: number | null;
+    failingSince: string | null;
   } | null;
 };
 
 // Direct API: nextly.webhooks.get({ id })
 type WebhookStates = {
-  failing: { since: Date; switchOffAt: Date } | null;
+  failing: { since: Date; switchOffAt: Date; count: number } | null;
   switchedOff: {
     at: Date;
     reason: string;
     missedEvents: number;
     until: Date | null;
+    failures: number | null;
+    failingSince: Date | null;
   } | null;
 };
 ```
@@ -436,17 +442,17 @@ type WebhookStates = {
 "Disabled" and "Enable" are the words for both kinds of disabled. An endpoint's page shows a
 notice while it needs you:
 
-- **Failing** says the date it will be disabled, since when every delivery has failed and the
-  newest one's error, with **Send test** and a link to its deliveries. One delivery that
+- **Failing** says the date it will be disabled, since when every delivery has failed, how
+  many in a row, and the newest one's error, with **Send test** and a link to its deliveries. One delivery that
   arrives clears it; a test send doesn't count either way.
-- **Disabled after failing** says when Nextly disabled it, the last error and how many events
-  it has missed, with **Enable**, **Send test** and the deliveries. Nothing is resent unless
+- **Disabled after failing** says when Nextly disabled it, since when and how many deliveries
+  in a row had failed, the last error and how many events it has missed, with **Enable**, **Send test** and the deliveries. Nothing is resent unless
   you choose to.
 - After **Enable**, on its page or from the list's row menu, which opens its page, the notice
   asks "Enabled. Resend the {N} missed events?", with the window they come from, **Resend
   missed events ({N})** and **Don't resend**. It stays on the page until you answer, and is
   not offered again after either answer. After a resend, the events show in the endpoint's
-  delivery history.
+  delivery history. If nothing was missed, the notice says so, and **Done** closes it.
 
 ## Delivery history
 

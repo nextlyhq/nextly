@@ -15,6 +15,7 @@ import {
   switchesOff,
   type FailureRun,
 } from "../delivery-policy";
+import { storedFailingMark, storedSwitchOffRun } from "../failure-run";
 
 const HOUR = 60 * 60 * 1000;
 const START = new Date("2026-11-25T21:10:00.000Z");
@@ -105,5 +106,48 @@ describe("the failing mark", () => {
       switchOffAt: at(30),
     });
     expect(switchesOff(run, at(30))).toBe(false);
+  });
+});
+
+describe("the run, as an endpoint read gives it", () => {
+  it("counts a failing endpoint's failures in a row beside its mark", () => {
+    const row = { enabled: true, failureCount: 7, failingSince: at(0) };
+    expect(storedFailingMark(row, at(13))).toEqual({
+      since: at(0),
+      switchOffAt: at(24),
+      count: 7,
+    });
+    // Before hour 12 there is no mark, count or not.
+    expect(storedFailingMark(row, at(11))).toBeNull();
+  });
+
+  it("keeps the run that ended in the switch-off while it is still off", () => {
+    const off = {
+      failureCount: 9,
+      failingSince: at(0),
+      switchedOffAt: at(25),
+      switchedOffUntil: null,
+    };
+    expect(storedSwitchOffRun(off)).toEqual({ count: 9, since: at(0) });
+  });
+
+  it("gives no run once it was turned back on, or for one never switched off", () => {
+    // A run read after it was turned back on would be a later one.
+    expect(
+      storedSwitchOffRun({
+        failureCount: 2,
+        failingSince: at(30),
+        switchedOffAt: at(25),
+        switchedOffUntil: at(28),
+      })
+    ).toBeNull();
+    expect(
+      storedSwitchOffRun({
+        failureCount: 3,
+        failingSince: at(0),
+        switchedOffAt: null,
+        switchedOffUntil: null,
+      })
+    ).toBeNull();
   });
 });

@@ -34,4 +34,6 @@ Settings › Webhooks now shows an endpoint that keeps failing: "Failing" in amb
 it will be disabled, and "Disabled after failing" in red with when and how many events it
 missed, apart from one a person disabled ("Disabled", grey). Its page explains the state and
 offers Enable and Send test; after Enable it offers, until answered, to resend the missed
-events or not.
+events or not. The endpoint read (REST and `nextly.webhooks`) gains, experimentally, how many
+deliveries in a row have failed (`failing.count`), and on a disabled endpoint the run that
+ended it (`switchedOff.failures` and `switchedOff.failingSince`).

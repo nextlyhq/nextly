@@ -33,12 +33,14 @@ type EndpointHealthInput = Pick<
 export type EndpointHealth =
   | { kind: "enabled" }
   | { kind: "disabled" }
-  | { kind: "failing"; since: string; switchOffAt: string }
+  | { kind: "failing"; since: string; switchOffAt: string; count: number }
   | {
       kind: "disabled-after-failing";
       at: string;
       reason: string;
       missedEvents: number;
+      /** The run that ended in it, when the read still carries it. */
+      run: { count: number; since: string } | null;
     };
 
 /**
@@ -55,6 +57,10 @@ export function endpointHealth(webhook: EndpointHealthInput): EndpointHealth {
         at: off.at,
         reason: off.reason,
         missedEvents: off.missedEvents,
+        run:
+          off.failures !== null && off.failingSince !== null
+            ? { count: off.failures, since: off.failingSince }
+            : null,
       };
     }
     return { kind: "disabled" };
@@ -64,6 +70,7 @@ export function endpointHealth(webhook: EndpointHealthInput): EndpointHealth {
       kind: "failing",
       since: webhook.failing.since,
       switchOffAt: webhook.failing.switchOffAt,
+      count: webhook.failing.count,
     };
   }
   return { kind: "enabled" };

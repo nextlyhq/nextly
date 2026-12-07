@@ -55,7 +55,11 @@ import {
   openFailuresOfDelivery,
 } from "../delivery-failed-notice";
 import { toEndpoint, type WebhookEndpointRegistry } from "../endpoint-registry";
-import { endQueuedDeliveries, storedFailingMark } from "../failure-run";
+import {
+  endQueuedDeliveries,
+  storedFailingMark,
+  storedSwitchOffRun,
+} from "../failure-run";
 import {
   missedEvents,
   resendMissedEvents,
@@ -134,6 +138,8 @@ export interface WebhookEndpointSummary {
 export interface WebhookFailingMark {
   since: Date;
   switchOffAt: Date;
+  /** How many of its deliveries in a row have failed for good so far. */
+  count: number;
 }
 
 /** @experimental An endpoint the site switched off after a day of failing. */
@@ -150,6 +156,17 @@ export interface WebhookSwitchedOff {
    * to know whether the offer can be answered now.
    */
   until: Date | null;
+  /**
+   * How many deliveries in a row had failed for good when it was switched
+   * off, while it is still off; `null` once it was turned back on, which
+   * clears the run.
+   */
+  failures: number | null;
+  /**
+   * When that run of failures began (its first failure), while it is still
+   * off; `null` once it was turned back on.
+   */
+  failingSince: Date | null;
 }
 
 /** What creating an endpoint returns: the endpoint, plus its secret once. */
@@ -437,6 +454,13 @@ export class WebhookEndpointService extends BaseService {
     const summary = this.toSummary(row, now);
     const window = missedWindowOf(row);
     if (window !== null) {
+      // The run that ended in the switch-off, kept while it is still off.
+      const run = storedSwitchOffRun({
+        failureCount: row.failureCount,
+        failingSince: row.failingSince,
+        switchedOffAt: row.switchedOffAt,
+        switchedOffUntil: row.switchedOffUntil,
+      });
       summary.switchedOff = {
         at: window.from,
         reason:
@@ -445,6 +469,8 @@ export class WebhookEndpointService extends BaseService {
             : "",
         missedEvents: missedEvents ?? 0,
         until: window.until,
+        failures: run?.count ?? null,
+        failingSince: run?.since ?? null,
       };
     }
     return summary;

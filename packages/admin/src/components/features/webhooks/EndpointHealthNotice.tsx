@@ -146,6 +146,32 @@ function NoticeBody({
   }
 
   const offer = resendOffer(webhook);
+  if (offer !== null && offer.missedEvents === 0) {
+    // Nothing was missed, so there is nothing to resend; the one button ends
+    // the offer, as declining does, so the server stops holding its window.
+    return (
+      <Notice
+        titleRef={titleRef}
+        variant="info"
+        icon={<CheckCircle2 className="h-4 w-4" />}
+        title={offerQuestion(0)}
+      >
+        <NoticeActions>
+          <PendingButton
+            ref={resendRef}
+            size="sm"
+            variant="outline"
+            pending={actions.answering === "decline"}
+            blocked={actions.answering !== null}
+            pendingLabel="Closing…"
+            onClick={actions.decline}
+          >
+            Done
+          </PendingButton>
+        </NoticeActions>
+      </Notice>
+    );
+  }
   if (offer !== null) {
     const pending = actions.answering;
     return (
@@ -200,8 +226,10 @@ function NoticeBody({
         title="Disabled after failing"
       >
         <p>
-          Nextly disabled this endpoint on {formatDateTime(health.at)}, after
-          every delivery to it had failed for more than a day.
+          Nextly disabled this endpoint on {formatDateTime(health.at)}.{" "}
+          {health.run === null
+            ? "Every delivery to it had failed for more than a day."
+            : `Every delivery since ${formatDateTime(health.run.since)} had failed, ${health.run.count} in a row, for more than a day.`}
         </p>
         <Details
           rows={[
@@ -244,9 +272,10 @@ function NoticeBody({
         title={`Failing: will be disabled on ${switchOffAt}`}
       >
         <p>
-          Every delivery since {formatDateTime(health.since)} has failed. If
-          none succeeds by {switchOffAt}, Nextly disables this endpoint and
-          emails its creator and the people who manage webhooks.
+          Every delivery since {formatDateTime(health.since)} has failed,{" "}
+          {health.count} in a row. If none succeeds by {switchOffAt}, Nextly
+          disables this endpoint and emails its creator and the people who
+          manage webhooks.
         </p>
         <Details
           rows={[

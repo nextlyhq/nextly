@@ -471,8 +471,11 @@ describe.each(getConfiguredTestDialects())(
         // The delivery it ended is a missed event, resent on request.
         missedEvents: 1,
         until: null,
+        // The run that ended it: six in a row, since its first failure.
+        failures: 6,
       });
       near(read?.switchedOff?.at, at);
+      near(read?.switchedOff?.failingSince, start);
       // The list reads it the same way.
       const [listed] = await endpointsOf(t).listEndpoints();
       expect(listed?.switchedOff?.reason).toBe("500 Internal Server Error");
@@ -490,6 +493,7 @@ describe.each(getConfiguredTestDialects())(
       expect(read?.enabled).toBe(true);
       near(read?.failing?.since, start);
       near(read?.failing?.switchOffAt, new Date(start.getTime() + 24 * HOUR));
+      expect(read?.failing?.count).toBe(5);
       expect(read?.switchedOff).toBeNull();
       // The same mark, read for every endpoint at once.
       expect(await readFailingMarks(t.adapter)).toEqual([
@@ -845,7 +849,12 @@ describe.each(getConfiguredTestDialects())(
       const enabled = await endpointsOf(t).setEnabled(hook, true);
       expect(enabled.enabled).toBe(true);
       expect(enabled.failing).toBeNull();
-      expect(enabled.switchedOff).toMatchObject({ missedEvents: 3 });
+      // Turning it back on clears the run, so the record no longer names it.
+      expect(enabled.switchedOff).toMatchObject({
+        missedEvents: 3,
+        failures: null,
+        failingSince: null,
+      });
       expect(enabled.switchedOff?.until).toBeInstanceOf(Date);
       expect(await stored(t, hook)).toMatchObject({ failureCount: null });
 

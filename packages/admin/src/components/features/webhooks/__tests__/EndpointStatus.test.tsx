@@ -74,6 +74,8 @@ describe("the Webhooks list's status", () => {
         reason: "503 Service Unavailable",
         missedEvents: 14,
         until: null,
+        failures: 9,
+        failingSince: "2026-11-25T21:10:00.000Z",
       },
     });
     expect(within(cell).getByText("Disabled after failing")).toBeTruthy();
@@ -101,6 +103,8 @@ describe("the Webhooks list's status", () => {
         reason: "503 Service Unavailable",
         missedEvents: 14,
         until: "2026-11-28T11:40:00.000Z",
+        failures: null,
+        failingSince: null,
       },
     });
     expect(badgeSlot(cell)).toBe("badge.default");
@@ -113,6 +117,7 @@ describe("the Webhooks list's status", () => {
       failing: {
         since: "2026-11-27T18:30:00.000Z",
         switchOffAt: SWITCH_OFF_AT,
+        count: 7,
       },
     });
     expect(within(cell).getByText("Failing")).toBeTruthy();
@@ -132,6 +137,8 @@ describe("the Webhooks list's status", () => {
         reason: "503 Service Unavailable",
         missedEvents: 14,
         until: "2026-11-28T11:40:00.000Z",
+        failures: null,
+        failingSince: null,
       },
     });
     expect(badgeSlot(cell)).toBe("badge.success");

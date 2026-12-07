@@ -113,13 +113,14 @@ function leaveAsTheFailureRunWould(
             .run("https://127.0.0.1/nextly-e2e", now - 13 * HOUR_S, id)
         : db
             .prepare(
-              `UPDATE nextly_webhooks SET url = ?, enabled = 0, failure_count = NULL,
-                 failing_since = NULL, switched_off_at = ?,
+              `UPDATE nextly_webhooks SET url = ?, enabled = 0, failure_count = 9,
+                 failing_since = ?, switched_off_at = ?,
                  switched_off_reason = ?, switched_off_until = NULL
                WHERE id = ?`
             )
             .run(
               "https://127.0.0.1/nextly-e2e",
+              now - 26 * HOUR_S,
               now - HOUR_S,
               "503 Service Unavailable",
               id
@@ -254,6 +255,7 @@ test("the list and the page show a failing endpoint as Failing, with the date it
     name: /^Failing: will be disabled on /,
   });
   await expect(notice).toBeVisible({ timeout: 30_000 });
+  await expect(notice).toContainText("5 in a row.");
   await expect(notice.getByRole("button", { name: "Send test" })).toBeVisible();
 });
 
@@ -277,6 +279,7 @@ test("an endpoint the site disabled is enabled from its page, its missed events 
   // The page's first visit in a run waits for the dev server to compile it.
   await expect(disabled).toBeVisible({ timeout: 30_000 });
   await expect(disabled).toContainText("503 Service Unavailable");
+  await expect(disabled).toContainText("9 in a row, for more than a day.");
   await expect(disabled).toContainText(
     "Missed events aren’t resent unless you choose to."
   );

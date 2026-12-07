@@ -48,6 +48,7 @@ vi.mock("@admin/services/webhookApi", () => ({ webhookApi: api }));
 
 const SWITCHED_OFF_AT = "2026-11-26T21:47:00.000Z";
 const ENABLED_AT = "2026-11-28T11:40:00.000Z";
+const FAILING_SINCE = "2026-11-25T21:10:00.000Z";
 
 const BASE: WebhookEndpointSummary = {
   id: "wh_1",
@@ -67,6 +68,8 @@ const BASE: WebhookEndpointSummary = {
     reason: "503 Service Unavailable",
     missedEvents: 14,
     until: null,
+    failures: 9,
+    failingSince: FAILING_SINCE,
   },
 };
 
@@ -113,7 +116,12 @@ beforeEach(() => {
         enabled: input.enabled ?? before.enabled,
         switchedOff:
           input.enabled && before.switchedOff
-            ? { ...before.switchedOff, until: ENABLED_AT }
+            ? {
+                ...before.switchedOff,
+                until: ENABLED_AT,
+                failures: null,
+                failingSince: null,
+              }
             : before.switchedOff,
       };
       return structuredClone(current());
@@ -138,6 +146,10 @@ describe("an endpoint the site disabled", () => {
       name: "Disabled after failing",
     });
     expect(notice.textContent).toContain(formatDateTime(SWITCHED_OFF_AT));
+    // The run that ended it: since when, and how many in a row.
+    expect(notice.textContent).toContain(
+      `Every delivery since ${formatDateTime(FAILING_SINCE)} had failed, 9 in a row, for more than a day.`
+    );
     expect(notice.textContent).toContain("503 Service Unavailable");
     expect(notice.textContent).toContain("14 since it was disabled");
     expect(notice.textContent).toContain(
@@ -185,7 +197,12 @@ describe("the resend offer", () => {
     server.endpoint = {
       ...BASE,
       enabled: true,
-      switchedOff: { ...BASE.switchedOff!, until: ENABLED_AT },
+      switchedOff: {
+        ...BASE.switchedOff!,
+        until: ENABLED_AT,
+        failures: null,
+        failingSince: null,
+      },
     };
   });
 
@@ -261,6 +278,33 @@ describe("the resend offer", () => {
   });
 });
 
+describe("an offer with nothing missed", () => {
+  it("says nothing was missed, and its one button ends the offer without a resend", async () => {
+    const user = userEvent.setup();
+    server.endpoint = {
+      ...BASE,
+      switchedOff: { ...BASE.switchedOff!, missedEvents: 0 },
+    };
+    render(<Page />);
+    await user.click(await screen.findByRole("button", { name: "Enable" }));
+    const notice = await screen.findByRole("status", {
+      name: "Enabled. No events were missed while it was disabled.",
+    });
+    const done = within(notice).getByRole("button", { name: "Done" });
+    expect(within(notice).queryByRole("button", { name: /Resend/ })).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(done));
+    expect(spoken()).toBe(
+      "Enabled. No events were missed while it was disabled."
+    );
+
+    await user.click(done);
+    await waitFor(() => expect(notice).not.toBeInTheDocument());
+    expect(api.declineMissedEvents).toHaveBeenCalledTimes(1);
+    expect(api.resendMissedEvents).not.toHaveBeenCalled();
+    expect(spoken()).toBe("Closed. Nothing was missed.");
+  });
+});
+
 describe("a failing endpoint", () => {
   it("says the date it will be disabled, since when, and offers Send test", async () => {
     server.endpoint = {
@@ -270,6 +314,7 @@ describe("a failing endpoint", () => {
       failing: {
         since: "2026-11-27T18:30:00.000Z",
         switchOffAt: "2026-11-28T18:30:00.000Z",
+        count: 7,
       },
     };
     render(<Page />);
@@ -277,7 +322,7 @@ describe("a failing endpoint", () => {
       name: `Failing: will be disabled on ${formatDateTime("2026-11-28T18:30:00.000Z")}`,
     });
     expect(notice.textContent).toContain(
-      formatDateTime("2026-11-27T18:30:00.000Z")
+      `Every delivery since ${formatDateTime("2026-11-27T18:30:00.000Z")} has failed, 7 in a row.`
     );
     expect(
       within(notice).getByRole("button", { name: "Send test" })
