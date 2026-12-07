@@ -62,7 +62,6 @@
 import { authorizationGroups } from "../../auth/entity-read-access";
 import { container } from "../../di/container";
 import type { WorkflowFilter } from "../../domains/collections/query/workflow-filter";
-import { emailSendingReaders } from "../../domains/email/email-sending-attention";
 import {
   callerMayReadReleases,
   overdueReleaseCount,
@@ -578,6 +577,11 @@ export async function readAttentionDigest(
 ): Promise<AttentionDigestItem[]> {
   // One instant for every item, so each plugin item counts against the same "now".
   const now = opts?.now ?? new Date();
+  // Loaded when a digest is read, not with this module: the email rule and
+  // what it reads would otherwise load with every widget that imports this.
+  const { emailSendingReaders } = await import(
+    "../../domains/email/email-sending-attention"
+  );
   const readers = [
     ...releaseReaders(caller),
     ...workflowReaders(caller),

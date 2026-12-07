@@ -61,7 +61,6 @@ import { openSetting, sealSetting } from "../plugins/settings-crypto";
 
 import { deliveriesTableFor } from "./deliveries-table";
 import { recipientDigest, storableError } from "./delivery-record";
-import { checkEmailSendingQuietly } from "./email-not-sending";
 import { type EmailFailure, httpFailure } from "./failure";
 import { pruneQueuedEmails } from "./prune";
 import {
@@ -1168,7 +1167,7 @@ export async function attemptQueuedEmail(
   if (!failure) {
     await settleRow(deps.adapter, row, facts, { state: "sent", ...told });
     // A send that goes through may be the one that ends an outage.
-    await checkEmailSendingQuietly(context.now);
+    await checkSendingAfterAttempt(context.now);
     return;
   }
   if (!failure.retryable || context.attempt >= QUEUED_EMAIL_MAX_ATTEMPTS) {
@@ -1184,7 +1183,7 @@ export async function attemptQueuedEmail(
         : { state: "failed", failure, ...told }
     );
     // A failure may be the start of an outage, or one going on.
-    await checkEmailSendingQuietly(context.now);
+    await checkSendingAfterAttempt(context.now);
     return;
   }
   if (!(await awaitRetry(deps.adapter, row, facts, { failure, ...told }))) {
@@ -1192,7 +1191,7 @@ export async function attemptQueuedEmail(
   }
   // Checked before the retry is handed back: the job queue records it as
   // this attempt's error, and nothing runs after.
-  await checkEmailSendingQuietly(context.now);
+  await checkSendingAfterAttempt(context.now);
   // To the job queue, which records this as the attempt's error and backs off.
   throw new NextlyError({
     code: "EXTERNAL_SERVICE_ERROR",
@@ -1246,6 +1245,22 @@ export function createQueuedEmailJob(
  * then, the email is settled failed without telling it, logged: an email
  * no attempt follows must not be left waiting for one.
  */
+/**
+ * The "Email isn't sending" check an attempt ends with, loaded when an attempt
+ * first makes it: the rule and what it reads stay out of every module that
+ * imports the queue. Never throws, as the check itself never does; one that
+ * cannot be loaded is made by the next attempt.
+ */
+async function checkSendingAfterAttempt(now: Date): Promise<void> {
+  try {
+    const { checkEmailSendingQuietly } = await import("./email-not-sending");
+    await checkEmailSendingQuietly(now);
+  } catch {
+    // Not loadable here: the next attempt, the jobs runner or an Inbox read
+    // checks it.
+  }
+}
+
 async function failExhausted(
   adapter: DrizzleAdapter,
   id: string,
