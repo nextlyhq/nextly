@@ -70,6 +70,9 @@ const LOCKED = "al_locked";
 const ADMIN_ONLY = "al_admin_only";
 /** Its read rule can be made unable to run. */
 const FRAGILE = "al_fragile";
+/** A Single the Editors read, and one whose read rule refuses everyone. */
+const OPEN_SINGLE = "al-open-home";
+const LOCKED_SINGLE = "al-locked-home";
 
 /** Whether the fragile collection's read rule cannot run, as a pool wait does. */
 const ruleFailure = vi.hoisted(() => ({ on: false }));
@@ -149,13 +152,25 @@ async function boot(
     ],
     singles: [
       defineSingle({ slug: HOME, fields: [text({ name: "headline" })] }),
+      defineSingle({ slug: OPEN_SINGLE, fields: [text({ name: "headline" })] }),
+      defineSingle({
+        slug: LOCKED_SINGLE,
+        access: { read: () => false },
+        fields: [text({ name: "headline" })],
+      }),
     ],
   });
   current = t;
   const owner = await superAdminUser(t, "al-owner");
   const admin = await presetHolder(t, "admin");
   const editor = await presetHolder(t, "editor");
-  await grantTo(t, editor, "read", ["activity-log"]);
+  // The log, and both Singles alike, so only the locked one's rule tells
+  // them apart.
+  await grantTo(t, editor, "read", [
+    "activity-log",
+    OPEN_SINGLE,
+    LOCKED_SINGLE,
+  ]);
   const outsider = await presetHolder(t, "editor");
   const create = async (collection: string, title: string) =>
     String((await t.nextly.create({ collection, data: { title } })).item.id);
@@ -974,6 +989,9 @@ describe.each(getConfiguredTestDialects())(
       );
       expect(editor.targets.collections).not.toContain(LOCKED);
       expect(editor.targets.collections).not.toContain(ADMIN_ONLY);
+      // Singles alike: the one they may read, not the one its rule refuses.
+      expect(editor.targets.singles).toContain(OPEN_SINGLE);
+      expect(editor.targets.singles).not.toContain(LOCKED_SINGLE);
       expect(editor.incomplete).toBe(false);
       // The Admin holds the grant the Editor lacks.
       expect((await choicesOf(f.admin)).targets.collections).toContain(

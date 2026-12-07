@@ -271,7 +271,7 @@ function isUsableLabel(label: unknown): label is string {
  * declaration has been checked by {@link collectPluginAuditKinds}. A kind
  * declared the older way is absent, and is read as undeclared.
  */
-export function pluginAuditKindReadings(
+function pluginAuditKindReadings(
   declared: readonly PluginAuditKind[]
 ): Map<string, ActivityKindReading> {
   const readings = new Map<string, ActivityKindReading>();

@@ -214,9 +214,10 @@ Reading the log records nothing.
 
 `nextly migrate` adds eight indexes to `activity_log` and `audit_log` for these filters. On
 PostgreSQL, writes to each table wait while its indexes build; MySQL builds them while writes
-continue; on SQLite, writes wait. Measured on 1,000,000 activity records and 200,000 security
-records: about 2 seconds in all on PostgreSQL, 5.6 seconds on MySQL and 1.5 seconds on SQLite.
-On a larger log, run the upgrade at a quiet time.
+continue; on SQLite, writes wait. The build takes about 1.5 to 2 seconds per million records on
+PostgreSQL 17, about 4.5 to 5.5 seconds per million on MySQL 8 and about 1.3 seconds per million
+on SQLite, measured over several runs on 1,000,000 activity records and 200,000 security records.
+The time depends on the hardware. On a larger log, run the upgrade at a quiet time.
 
 ## Retention
 
