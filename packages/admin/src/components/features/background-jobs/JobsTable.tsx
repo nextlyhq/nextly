@@ -221,7 +221,13 @@ export const JobsTable: React.FC<JobsTableProps> = ({
         hideLabelOnMobile: true,
         align: "right",
         width: COLUMN_WIDTH.actions,
-        cell: ({ row }) => <JobRowActions job={row} now={now} />,
+        // At the row's end in the table, and at the card's right edge on a
+        // phone, where the card draws the cell without its label.
+        cell: ({ row }) => (
+          <span className="flex justify-end">
+            <JobRowActions job={row} now={now} />
+          </span>
+        ),
       },
     ],
     [now]
