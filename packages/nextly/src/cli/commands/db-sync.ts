@@ -65,11 +65,11 @@ import type { Command } from "commander";
 
 import { getDialectTables } from "../../database/index";
 import { SchemaRegistry } from "../../database/schema-registry";
-import { loadBuilderEntities } from "../../di/load-dynamic-tables";
 import {
   failureCode,
   finishSystemRun,
   openSystemRun,
+  runInSystemRun,
   systemRunTargetFor,
   type SystemRun,
 } from "../../domains/audit/system-run";
@@ -89,9 +89,6 @@ import {
   resolveDataLossConsent,
 } from "../../domains/schema/migrate/data-loss-consent";
 import { introspectLiveSnapshot } from "../../domains/schema/pipeline/diff/introspect-live";
-import { configTheCodeOwns } from "../../domains/schema/pipeline/registered-collections";
-import { assertConfiguredSiblingFields } from "../../domains/schema/sibling-fields";
-import { assertConfiguredAddresses } from "../../shared/address-rule";
 import { assertPluginFieldDeclarations } from "../../shared/lib/assert-plugin-field-declarations";
 import { reportDryRun } from "../dry-run";
 import { exitWithError } from "../errors";
@@ -134,6 +131,7 @@ import {
   collectEntitiesNotSynced,
   type EntityNotSynced,
 } from "./entities-not-synced";
+import { judgeConfiguredEntities } from "./judge-configured-entities";
 import { planWithStoredData, storedDataOfRun } from "./stored-data-of-run";
 import { syncSchemaInOrder } from "./sync-schema";
 import { upgradeSiteOf } from "./upgrade-steps/localisation-site";
@@ -465,78 +463,69 @@ export async function runDbSync(
         // claim on an interrupt costs nothing a rerun does not fix.
         releaseOnInterrupt: true,
       },
+      // Inside the sync's run, where it has one, so a write any step makes is
+      // counted into the sync's one row rather than recorded beside it.
       async () =>
-        await runWithFieldTypes(configResult.fieldTypes, async () => {
-          // The configuration's new addresses, judged by the one address rule as a start judges
-          // them, before this sync reads or writes any schema.
-          // Its sibling fields too: a pair the registry row does not hold is new and refused.
-          // A collection a demote handed to the Schema Builder is judged by its record, not by the
-          // code entry still in the configuration, which this sync ignores (`configTheCodeOwns`).
-          const liveAdapter = adapter as unknown as DrizzleAdapter;
-          const registered = await loadBuilderEntities(liveAdapter);
-          const owned = configTheCodeOwns(
-            configResult.config,
-            registered.collections
-          );
-          await assertConfiguredAddresses(owned, registered, table =>
-            liveAdapter.tableExists(table)
-          );
-          await assertConfiguredSiblingFields(owned, registered, table =>
-            liveAdapter.tableExists(table)
-          );
-          // A Builder save left part-way refuses the sync before it reads or writes any schema,
-          // asked under the schema lock so a save that started while the sync waited is seen: the
-          // sync's push would change the tables the save's record is judged against. Another
-          // host's save made outside development changed no table, and is named only.
-          const { refuseWhileSaveInProgress } = await import(
-            "../../domains/schema/builder-save/save-in-progress"
-          );
-          await refuseWhileSaveInProgress(liveAdapter, {
-            notice: line => logger.warn(line),
-          });
-
-          // Step 3.6: Register the runtime schema of every component in the database. The registry
-          // built above holds STATIC system tables only, so `comp_` tables are unaddressable by
-          // the ORM until this runs — and the orphan cleanup below has to delete rows from them.
-          // Reads from `dynamic_components` rather than the config so components already removed
-          // from code are still reachable.
-          await registerComponentSchemas({
-            adapter: adapter as unknown as DrizzleAdapter,
-            registry: schemaRegistry,
-            dialect: (adapter as unknown as DrizzleAdapter).getCapabilities()
-              .dialect,
-            logger,
-          });
-
-          assertPluginFieldDeclarations(configResult.config);
-
-          // Every orphan `--remove-orphaned` would delete, judged with the
-          // data-loss consent before anything below changes the database: a
-          // no, or a consent leaving one out, ends the run with none deleted.
-          await judgeOrphanRemoval(configResult, adapter, options, context);
-
-          // The registry read, the companion passes, the pushes and the move of fields a translated
-          // entity makes shared, in one order (`syncSchemaInOrder`). An entity whose column or table
-          // the database refused is recorded failed and the rest goes on; the run ends naming it.
-          ({ notSynced } = await collectEntitiesNotSynced(() =>
-            syncSchemaInOrder(configResult, adapter, options, context)
-          ));
-
-          if (collectionCount === 0) {
-            logger.warn("No collections defined in config");
-            logger.info(
-              "Add collections to your nextly.config.ts to get started."
+        await withinSchemaSync(sync, () =>
+          runWithFieldTypes(configResult.fieldTypes, async () => {
+            // The configuration's new addresses and sibling fields, judged before this sync reads or
+            // writes any schema (`judgeConfiguredEntities`).
+            const liveAdapter = adapter as unknown as DrizzleAdapter;
+            await judgeConfiguredEntities(configResult.config, liveAdapter);
+            // A Builder save left part-way refuses the sync before it reads or writes any schema,
+            // asked under the schema lock so a save that started while the sync waited is seen: the
+            // sync's push would change the tables the save's record is judged against. Another
+            // host's save made outside development changed no table, and is named only.
+            const { refuseWhileSaveInProgress } = await import(
+              "../../domains/schema/builder-save/save-in-progress"
             );
-          }
+            await refuseWhileSaveInProgress(liveAdapter, {
+              notice: line => logger.warn(line),
+            });
 
-          // Step 5.6: Sync user_ext table (always — handles both code and UI fields)
-          await syncUserFields(configResult, adapter, options, context);
+            // Step 3.6: Register the runtime schema of every component in the database. The registry
+            // built above holds STATIC system tables only, so `comp_` tables are unaddressable by
+            // the ORM until this runs — and the orphan cleanup below has to delete rows from them.
+            // Reads from `dynamic_components` rather than the config so components already removed
+            // from code are still reachable.
+            await registerComponentSchemas({
+              adapter: adapter as unknown as DrizzleAdapter,
+              registry: schemaRegistry,
+              dialect: (adapter as unknown as DrizzleAdapter).getCapabilities()
+                .dialect,
+              logger,
+            });
 
-          // Step 5.7: Seed permissions for collections and singles (always, idempotent).
-          // demo content seeding moved to a Payload-style admin-triggered POST
-          // route in the project itself (src/app/admin/api/seed/route.ts).
-          await performPermissionSeeding(adapter, options, context);
-        })
+            assertPluginFieldDeclarations(configResult.config);
+
+            // Every orphan `--remove-orphaned` would delete, judged with the
+            // data-loss consent before anything below changes the database: a
+            // no, or a consent leaving one out, ends the run with none deleted.
+            await judgeOrphanRemoval(configResult, adapter, options, context);
+
+            // The registry read, the companion passes, the pushes and the move of fields a translated
+            // entity makes shared, in one order (`syncSchemaInOrder`). An entity whose column or table
+            // the database refused is recorded failed and the rest goes on; the run ends naming it.
+            ({ notSynced } = await collectEntitiesNotSynced(() =>
+              syncSchemaInOrder(configResult, adapter, options, context)
+            ));
+
+            if (collectionCount === 0) {
+              logger.warn("No collections defined in config");
+              logger.info(
+                "Add collections to your nextly.config.ts to get started."
+              );
+            }
+
+            // Step 5.6: Sync user_ext table (always — handles both code and UI fields)
+            await syncUserFields(configResult, adapter, options, context);
+
+            // Step 5.7: Seed permissions for collections and singles (always, idempotent).
+            // demo content seeding moved to a Payload-style admin-triggered POST
+            // route in the project itself (src/app/admin/api/seed/route.ts).
+            await performPermissionSeeding(adapter, options, context);
+          })
+        )
     );
 
     // Step 6, and the entities the sync could not bring up to date (`finishAfterSync`).
@@ -613,6 +602,14 @@ async function openSchemaSync(
     { kind: "schema-sync", title: "Schema sync", actor: { kind: "system" } },
     target
   );
+}
+
+/** Run `work` inside the schema sync's run, where one was opened; as it is otherwise. */
+function withinSchemaSync<T>(
+  sync: SystemRun | undefined,
+  work: () => Promise<T>
+): Promise<T> {
+  return sync === undefined ? work() : runInSystemRun(sync, work);
 }
 
 /**

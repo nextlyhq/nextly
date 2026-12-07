@@ -45,6 +45,7 @@ import {
   inRegistrationOrder,
   openFrame,
   outermost,
+  partOpenBeside,
   settleNested,
   undone,
   type Committed,
@@ -729,8 +730,9 @@ export abstract class DrizzleAdapter {
    * made in, or one around it, has rolled back to its savepoint since, or
    * the transaction's context has rolled back to a savepoint it set before,
    * so a rollback of a part it was not in, or to a savepoint set after it,
-   * leaves it standing; where it cannot tell (a part that has closed, a
-   * rollback to a savepoint it has no record of), it answers undone.
+   * leaves it standing; where it cannot tell (a part that has closed, a part
+   * beside it open on the connection, a rollback to a savepoint it has no
+   * record of), it answers undone.
    * `runsOn` answers whether an executor a
    * caller was handed runs on this transaction's connection. Neither the
    * frame nor the transaction's executors are handed out.
@@ -756,10 +758,16 @@ export abstract class DrizzleAdapter {
     const here = this.scope.getStore();
     // A part that has closed no longer holds what its context writes: that
     // lands in whichever part is open on the connection, which may be an
-    // unrelated one. Where it lands cannot be told, so such a write reads as
-    // undone from the start rather than as kept.
+    // unrelated one. Likewise a write made while a part this flow is not in is
+    // open on the connection: savepoints on one connection form one stack, so
+    // the write is inside that part, and goes back with it. Where it lands
+    // cannot be told, so such a write reads as undone from the start rather
+    // than as kept. A part opened after it holds none of it.
     const unknownPart =
-      here === undefined || !here.active || here.writesAfterClosing > 0;
+      here === undefined ||
+      !here.active ||
+      here.writesAfterClosing > 0 ||
+      partOpenBeside(here);
     // And a write made here is undone when the transaction's context rolls
     // back to a savepoint it set before now: one set later holds none of it.
     const root = this.openTransactionInFlow();

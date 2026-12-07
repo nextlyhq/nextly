@@ -990,8 +990,9 @@ function systemWriteRow(
  * write from the place in the same attempt writes no second row, while an
  * attempt that rolls back, or is discarded for a retry, leaves the place free
  * for the next write, as does a savepoint rolled back over the row inside an
- * attempt that goes on. Outside a transaction the row stands once written, and
- * the place is taken then; an `insert` that throws takes nothing.
+ * attempt that goes on. Outside a transaction the row is written on its own,
+ * so it stands once written, and the place is taken then; an `insert` that
+ * throws takes nothing.
  *
  * Writes from one place that run at once in one attempt (a `Promise.all` of
  * two) each find the place free and each write a row: the check comes before
@@ -1006,13 +1007,12 @@ export async function recordSystemWriteOnce(
   if (recordedSystemWrites.has(callSite)) return;
   const attempt = transactionAttemptInFlow();
   if (attempt === undefined) {
+    // Written on its own, so it stands once written (on SQLite, once any
+    // other flow's transaction on the one connection has ended, rather than
+    // inside it), and only then is the place taken: an insert that throws
+    // takes nothing.
+    await writtenOnItsOwn(() => insert(systemWriteRow(callSite, write)));
     recordedSystemWrites.add(callSite);
-    try {
-      await insert(systemWriteRow(callSite, write));
-    } catch (error) {
-      recordedSystemWrites.delete(callSite);
-      throw error;
-    }
     return;
   }
   const held =
@@ -1034,6 +1034,29 @@ export async function recordSystemWriteOnce(
     // for leaves the place free, so a later write records it again.
     if (!rowUndone()) recordedSystemWrites.add(callSite);
   });
+}
+
+/**
+ * Run a system write's row on its own (`onItsOwn`), through the app's
+ * adapter; as it is where the container holds none that can.
+ */
+function writtenOnItsOwn<T>(work: () => Promise<T>): Promise<T> {
+  const target = appSystemRunTarget();
+  return target !== undefined && takesSessions(target.adapter)
+    ? onItsOwn(target, work)
+    : work();
+}
+
+/** Whether `adapter` can say its dialect and take a session, as `onItsOwn` asks. */
+function takesSessions(adapter: unknown): boolean {
+  return (
+    typeof adapter === "object" &&
+    adapter !== null &&
+    "getCapabilities" in adapter &&
+    typeof adapter.getCapabilities === "function" &&
+    "withSession" in adapter &&
+    typeof adapter.withSession === "function"
+  );
 }
 
 /**

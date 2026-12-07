@@ -675,6 +675,85 @@ describe.each(getConfiguredTestDialects())("system runs (%s)", dialect => {
     });
   }, 120_000);
 
+  it("writes a change that must be recorded as its own row inside a run, not as a count", async () => {
+    const t = await boot(dialect);
+    await recordSystemRun(
+      { kind: "import", title: "Posts import", actor: { kind: "system" } },
+      targetOf(t),
+      async () => {
+        await recordSettingsActivity({ ...SETTINGS_CHANGE, required: true });
+      },
+      { marker: "none" }
+    );
+    const all = await rows(t);
+    expect(
+      all
+        .filter(row => row.action === "update")
+        .map(row => ({ userId: row.userId, collection: row.collection }))
+    ).toEqual([{ userId: PERSON.id, collection: "email-providers" }]);
+    // The run's own row does not count it as well.
+    const [run] = runRows(all);
+    expect(factsOf(run)).not.toHaveProperty("counts.updated");
+  }, 120_000);
+
+  it("refuses a change that must be recorded inside a run when its row cannot be written", async () => {
+    const t = await boot(dialect);
+    vi.spyOn(
+      ActivityLogService.prototype,
+      "logActivityOrThrow"
+    ).mockRejectedValueOnce(new Error("activity_log unavailable"));
+    const run = await openSystemRun(
+      { kind: "import", title: "Posts import", actor: { kind: "system" } },
+      targetOf(t),
+      { marker: "none" }
+    );
+    await expect(
+      runInSystemRun(run, () =>
+        recordSettingsActivity({ ...SETTINGS_CHANGE, required: true })
+      )
+    ).rejects.toThrow("activity_log unavailable");
+    await finishSystemRun(run, "finished");
+  }, 120_000);
+
+  // One connection, so a write made outside any transaction is sent into
+  // whichever transaction another flow holds open on it.
+  it.runIf(dialect === "sqlite")(
+    "records a settings place made outside any transaction once another flow's transaction on the connection has ended, not inside it",
+    async () => {
+      const t = await boot(dialect);
+      const bySite = { ...SETTINGS_CHANGE, actor: { type: "system" as const } };
+      let opened!: () => void;
+      const open = new Promise<void>(resolve => {
+        opened = resolve;
+      });
+      let end!: () => void;
+      const ending = new Promise<void>(resolve => {
+        end = resolve;
+      });
+      const other = t.adapter
+        .transaction(async () => {
+          opened();
+          await ending;
+          throw new Error("the other flow's transaction refuses");
+        })
+        .catch(() => undefined);
+      await open;
+      // From outside that flow, while its transaction is open.
+      const change = recordSettingsActivity(bySite);
+      await new Promise(resolve => setTimeout(resolve, 300));
+      end();
+      await other;
+      await change;
+      await recordSettingsActivity(bySite);
+
+      // The first change's row stood, so it is the place's one row.
+      expect(runRows(await rows(t)).map(row => row.entryId)).toEqual([
+        "settings:email-providers:updated",
+      ]);
+    },
+    120_000
+  );
+
   it("records a settings place once when the transaction around its change rolls back", async () => {
     const t = await boot(dialect);
     const bySite = { ...SETTINGS_CHANGE, actor: { type: "system" as const } };

@@ -56,6 +56,30 @@ vi.mock("../stored-data-of-run", async importOriginal => {
   };
 });
 
+/**
+ * A write the permission seeding makes, counted into the run it runs in, as a
+ * recorder counts one; off unless a test turns it on.
+ */
+const stepWrite = vi.hoisted(() => ({ on: false }));
+vi.mock("../dev-build", async importOriginal => {
+  const actual = await importOriginal<typeof import("../dev-build")>();
+  const { countRunWrite, currentSystemRun } = await import(
+    "../../../domains/audit/system-run"
+  );
+  return {
+    ...actual,
+    performPermissionSeeding: async (
+      ...args: Parameters<typeof actual.performPermissionSeeding>
+    ) => {
+      await actual.performPermissionSeeding(...args);
+      const run = currentSystemRun();
+      if (stepWrite.on && run !== undefined) {
+        await countRunWrite(run, "updated", "permissions");
+      }
+    },
+  };
+});
+
 import { createScratchDatabase } from "../../../__tests__/helpers/fresh-database";
 import {
   defineCollection,
@@ -418,6 +442,24 @@ describeEachDialect("db:sync and what the database refuses", dialect => {
     expect(clean.error).toBeUndefined();
     expect(await storedPassword()).not.toContain("written-plain");
   }, 180_000);
+
+  it("counts a write one of its steps makes into the sync's one row, and records none beside it", async () => {
+    stepWrite.on = true;
+    try {
+      await dbSync(configuration(false));
+    } finally {
+      stepWrite.on = false;
+    }
+    const rows = await adapter.executeQuery<{ metadata: string }>(
+      `SELECT ${q("metadata")} FROM ${q("activity_log")} WHERE ${q("action")} = 'run'`
+    );
+    expect(
+      rows.map(row => {
+        const facts = JSON.parse(row.metadata) as Record<string, unknown>;
+        return { run: facts.run, counts: facts.counts };
+      })
+    ).toEqual([{ run: "schema-sync", counts: { updated: 1 } }]);
+  }, 120_000);
 
   describe("the watch", () => {
     it("reports a refusal of its first sync, and goes on watching", async () => {

@@ -642,6 +642,64 @@ describe("whether a write made where it was asked was undone (madeHereUndone)", 
     expect(undone).toBe(false);
   });
 
+  it.each([
+    ["rolls back", true],
+    ["releases", false],
+  ])(
+    "is undone when made while a part it is not in is open on the connection, whether that part then %s",
+    async (_ending, partThrows) => {
+      const adapter = new FrameAdapter();
+      let undone: boolean | undefined;
+      await adapter.transaction(async () => {
+        let open!: () => void;
+        const opened = new Promise<void>(resolve => {
+          open = resolve;
+        });
+        let end!: () => void;
+        const gate = new Promise<void>(resolve => {
+          end = resolve;
+        });
+        // A part another branch of the work holds open, not awaited here.
+        const beside = adapter
+          .transaction(async () => {
+            open();
+            await gate;
+            if (partThrows) throw new Error("the part refuses");
+          })
+          .catch(() => undefined);
+        await opened;
+        // Made from the transaction's own level, it lands inside that part.
+        const inFlow = asked(adapter);
+        end();
+        await beside;
+        undone = inFlow.madeHereUndone();
+      });
+      expect(undone).toBe(true);
+    }
+  );
+
+  it("stands when a part beside it opens only after it, and rolls back", async () => {
+    const adapter = new FrameAdapter();
+    let undone: boolean | undefined;
+    await adapter.transaction(async () => {
+      const inFlow = asked(adapter);
+      let open!: () => void;
+      const opened = new Promise<void>(resolve => {
+        open = resolve;
+      });
+      const beside = adapter
+        .transaction(async () => {
+          open();
+          throw new Error("the part refuses");
+        })
+        .catch(() => undefined);
+      await opened;
+      await beside;
+      undone = inFlow.madeHereUndone();
+    });
+    expect(undone).toBe(false);
+  });
+
   it("is undone by the context's rollback to a savepoint set before it", async () => {
     const adapter = new FrameAdapter();
     const tx = adapter.savepoints();

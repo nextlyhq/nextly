@@ -160,7 +160,14 @@ function worthRecording(input: SettingsActivityInput): boolean {
 export async function recordSettingsActivity(
   input: SettingsActivityInput
 ): Promise<void> {
-  if (worthRecording(input) && (await settleSystemSettingsWrite(input))) {
+  // A change that must be recorded (`required`) always gets its own row,
+  // written or refused here: a run's row cannot carry who made it or what it
+  // found, and a run's row that fails to write fails nobody.
+  if (
+    !input.required &&
+    worthRecording(input) &&
+    (await settleSystemSettingsWrite(input))
+  ) {
     return;
   }
   const actor = recordableActor(input.actor);
@@ -234,9 +241,8 @@ const RUN_VERBS: Readonly<Record<RecordedActivityAction, RunWriteVerb>> = {
 /**
  * A settings change the trail gives no row of its own: counted into the run
  * it was made in, or, for the site's own change outside any run, the one
- * System row its place gets this start. `true` when settled here.
- *
- * A change that must be recorded (`required`) is: its run's row records it.
+ * System row its place gets this start. `true` when settled here. Never asked
+ * of a change that must be recorded (`required`), which gets its own row.
  */
 async function settleSystemSettingsWrite(
   input: SettingsActivityInput

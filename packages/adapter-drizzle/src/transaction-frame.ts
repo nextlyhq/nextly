@@ -333,6 +333,19 @@ export function undone(frame: TransactionFrame, writesBefore: number): boolean {
   return false;
 }
 
+/**
+ * Whether a part `frame` does not run inside is open on its connection now:
+ * one beside it, which a statement sent from `frame`'s context lands in all the
+ * same, savepoints on one connection forming one stack.
+ */
+export function partOpenBeside(frame: TransactionFrame): boolean {
+  const around = new Set<TransactionFrame>();
+  for (let at: TransactionFrame | undefined = frame; at; at = at.parent) {
+    around.add(at);
+  }
+  return frame.open.some(open => !around.has(open));
+}
+
 /** Chain `run` onto a frame's queue, keeping the queue itself unrejected. */
 export function enqueueIn<T>(
   frame: TransactionFrame,

@@ -166,8 +166,10 @@ export interface TransactionInFlow {
    * (`rollbackToSavepoint`). A rollback of a part the write was not in, or
    * to a savepoint set after it, leaves it standing, unlike {@link undone}.
    * Where that cannot be told, it answers true: asked from a part that has
-   * closed (its context's writes land in whatever part is open then), or
-   * after a rollback to a savepoint the transaction has no record of. A
+   * closed (its context's writes land in whatever part is open then), asked
+   * while a part it does not run in is open on the connection (its writes land
+   * inside that part), or after a rollback to a savepoint the transaction has
+   * no record of. A
    * caller relying on it errs toward a write undone, never toward one kept.
    * Take this `transactionInFlow()` once the write is made: a savepoint set
    * before that call counts as holding the write. Retry attempts are told apart by `transaction`
