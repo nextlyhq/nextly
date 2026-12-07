@@ -691,10 +691,11 @@ async function boot(dialect: TestDialect): Promise<Fixture> {
       ...(label === "sign-in" ? SIGN_IN : {}),
     });
   }
-  // Exports of the log, one by each of three readers: a kind its actor reads
-  // their own rows of, whatever lists they hold.
+  // Exports of the log, one by each of four readers: a kind an owner and its
+  // own actor read, whatever lists anyone else holds.
   const exports: [label: string, actor: string][] = [
     ["export-by-owner", owner],
+    ["export-by-admin", admin],
     ["export-by-custom", custom],
     ["export-by-editor", editor],
   ];
@@ -779,7 +780,12 @@ const CLOSED_ROWS = ["closed", "download-closed", "preview-closed"];
 /** The API key changes. */
 const API_KEY_ROWS = ["api-key-created", "api-key-updated", "api-key-revoked"];
 /** The exports of the log, by the owner, the custom reader and the Editor. */
-const EXPORT_ROWS = ["export-by-owner", "export-by-custom", "export-by-editor"];
+const EXPORT_ROWS = [
+  "export-by-owner",
+  "export-by-admin",
+  "export-by-custom",
+  "export-by-editor",
+];
 /** Rows nothing can judge any more, shown to an owner without the document. */
 const UNJUDGEABLE = [
   "collection-row-under-single",
@@ -836,8 +842,10 @@ describe.each(getConfiguredTestDialects())(
         "closure",
         "plugin",
         ...API_KEY_ROWS,
-        // A reader of people reads every export.
-        ...EXPORT_ROWS,
+        // Its own export alone, though it reads people: an export's filters
+        // may name what an admin may not read, so only an owner and the
+        // exporter read one.
+        "export-by-admin",
       ].sort();
       const custom = [
         "post",
@@ -2396,10 +2404,8 @@ describe.each(getConfiguredTestDialects())(
         "activity-log",
         "api-keys",
       ]);
-      // Every export names a person, so a reader of people reads them all.
-      expect(await seenBy(f, users)).toEqual(
-        ["sign-in", "user-deleted", ...EXPORT_ROWS].sort()
-      );
+      // No export: a reader of people who made none reads none of them.
+      expect(await seenBy(f, users)).toEqual(["sign-in", "user-deleted"]);
       expect(await seenBy(f, roles)).toEqual(["closure"]);
       expect(await seenBy(f, keys)).toEqual([...API_KEY_ROWS].sort());
     });

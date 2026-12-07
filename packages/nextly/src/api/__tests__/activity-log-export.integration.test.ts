@@ -16,10 +16,12 @@
  * - The record: one `activity-log-exported` row per export, there before the
  *   first byte is read, whether the export finishes, fails part-way or is
  *   stopped; none for an export refused. The exporter sees their own export,
- *   and a reader of people every export; another reader does not.
- * - Who may export: a person signed in to the admin with "View activity log";
- *   an API key is refused, and so are a format, `before` and `limit` the
- *   export does not take.
+ *   and an owner every export; any other reader, a reader of people
+ *   included, does not.
+ * - Who may export: a person signed in to the admin with "View activity log",
+ *   by a POST from the app's own origin. A GET, a HEAD and a cross-site POST
+ *   are refused, and so are an API key, a body that isn't an export's, a
+ *   format, `before` and `limit` the export does not take.
  *
  * The 100,000-row case runs on SQLite and PostgreSQL every time, and on MySQL
  * on request (`NEXTLY_ACTIVITY_READ_PERF=1`), as the read's own timing does.
@@ -346,22 +348,55 @@ async function writeFixture(f: Fixture): Promise<void> {
   ]);
 }
 
-/** An export through the route as `userId`, with `search` as its query. */
-async function exportAs(
+/** The app's own origin, as the admin's requests carry it. */
+const ORIGIN = "http://localhost";
+
+/**
+ * A request to the export's address as `userId`, by `method`, with `body` as
+ * its JSON and the admin's own origin unless `headers` say otherwise.
+ */
+async function exportRequest(
   userId: string,
-  search: Record<string, string>,
+  method: "GET" | "HEAD" | "POST",
+  body: unknown,
   headers: Record<string, string> = {}
 ): Promise<Response> {
   const handlers = createDynamicHandlers({
     config: sanitizeConfig({ collections: [] }),
   });
   const path = ["activity-log", "export"];
-  const query = new URLSearchParams(search).toString();
-  return handlers.GET(
-    new Request(`http://localhost/api/${path.join("/")}?${query}`, {
-      headers: { cookie: await sessionCookie(userId), ...headers },
-    }),
-    { params: Promise.resolve({ params: path }) }
+  const request = new Request(`${ORIGIN}/api/${path.join("/")}`, {
+    method,
+    headers: {
+      cookie: await sessionCookie(userId),
+      origin: ORIGIN,
+      ...(body === undefined ? {} : { "content-type": "application/json" }),
+      ...headers,
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  const ctx = { params: Promise.resolve({ params: path }) };
+  // HEAD is answered by the GET handler, as Next answers it.
+  return method === "POST"
+    ? handlers.POST(request, ctx)
+    : handlers.GET(request, ctx);
+}
+
+/**
+ * An export as `userId`, as the admin asks one: `format`, and the list's
+ * filters by their query names, in a same-origin POST.
+ */
+async function exportAs(
+  userId: string,
+  search: Record<string, string>,
+  headers: Record<string, string> = {}
+): Promise<Response> {
+  const { format, ...filters } = search;
+  return exportRequest(
+    userId,
+    "POST",
+    { ...(format === undefined ? {} : { format }), filters },
+    headers
   );
 }
 
@@ -729,9 +764,14 @@ describe.each(getConfiguredTestDialects())(
         config: sanitizeConfig({ collections: [] }),
       });
       const path = ["activity-log", "export"];
-      const byKey = await handlers.GET(
-        new Request(`http://localhost/api/${path.join("/")}?format=csv`, {
-          headers: { authorization: ["Bearer", key].join(" ") },
+      const byKey = await handlers.POST(
+        new Request(`http://localhost/api/${path.join("/")}`, {
+          method: "POST",
+          headers: {
+            authorization: ["Bearer", key].join(" "),
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ format: "csv" }),
         }),
         { params: Promise.resolve({ params: path }) }
       );
@@ -764,19 +804,69 @@ describe.each(getConfiguredTestDialects())(
         { format: "json", limit: "5" },
         { format: "csv", from: "yesterday" },
       ];
-      for (const search of refusedSearches) {
-        const refused = await exportAs(f.owner, search);
-        expect(refused.status, JSON.stringify(search)).toBe(400);
+      const refusedBodies: unknown[] = [
+        ...refusedSearches.map(({ format, ...filters }) => ({
+          ...(format === undefined ? {} : { format }),
+          filters,
+        })),
+        // A body that isn't the export's: a stray key, a filter of no kind.
+        { format: "csv", filters: {}, everything: true },
+        { format: "csv", filters: { type: 3 } },
+        "csv",
+      ];
+      for (const body of refusedBodies) {
+        const refused = await exportRequest(f.owner, "POST", body);
+        expect(refused.status, JSON.stringify(body)).toBe(400);
         expect(
           (await refused.json()) as { error: { code: string } },
-          JSON.stringify(search)
+          JSON.stringify(body)
         ).toMatchObject({ error: { code: "VALIDATION_ERROR" } });
       }
       expect(await exportRows(f.t)).toEqual([]);
       expect(await logSize(f.t)).toBe(sizeBefore);
     });
 
-    it("shows an export to the person who made it and to readers of people, and to no other reader", async () => {
+    it("exports only for a POST from the app's own origin: a GET, a HEAD and a cross-site POST record nothing", async () => {
+      const f = await boot(dialect);
+      await writeFixture(f);
+      const sizeBefore = await logSize(f.t);
+      // A link or a navigation: refused by its method, with what is allowed.
+      for (const method of ["GET", "HEAD"] as const) {
+        const refused = await exportRequest(f.owner, method, undefined);
+        expect(refused.status, method).toBe(405);
+        expect(refused.headers.get("allow"), method).toBe("POST");
+      }
+      // A page on another site posting with the person's cookie, or a
+      // request that says where it came from nowhere.
+      const crossSite: Record<string, string>[] = [
+        { origin: "https://elsewhere.example" },
+        { origin: "null" },
+        { origin: "", referer: "https://elsewhere.example/page" },
+      ];
+      for (const headers of crossSite) {
+        const refused = await exportRequest(
+          f.owner,
+          "POST",
+          { format: "csv" },
+          headers
+        );
+        expect(refused.status, JSON.stringify(headers)).toBe(403);
+        expect(
+          (await refused.json()) as { error: { code: string } },
+          JSON.stringify(headers)
+        ).toMatchObject({ error: { code: "CSRF_FAILED" } });
+      }
+      expect(await exportRows(f.t)).toEqual([]);
+      expect(await logSize(f.t)).toBe(sizeBefore);
+      // The control: the same POST from the app's own origin exports, and is
+      // recorded once.
+      const same = await exportRequest(f.owner, "POST", { format: "csv" });
+      expect(same.status).toBe(200);
+      await fileOf(same);
+      expect(await exportRows(f.t)).toHaveLength(1);
+    });
+
+    it("shows an export to the person who made it and to owners, and to no other reader", async () => {
       const f = await boot(dialect);
       await writeFixture(f);
       await fileOf(await exportAs(f.editor, { format: "csv" }));
@@ -793,8 +883,9 @@ describe.each(getConfiguredTestDialects())(
       expect(own.items[0]).not.toHaveProperty("ipAddress");
       // Another Editor with the same permission does not see it.
       expect(exported((await walk(f.editor2, {})).items)).toEqual([]);
-      // A reader of people sees it, and an owner with its address.
-      expect(exported((await walk(f.admin, {})).items)).toHaveLength(1);
+      // Nor does a reader of people: its filters may name what they may not
+      // read. An owner sees it, with its address.
+      expect(exported((await walk(f.admin, {})).items)).toEqual([]);
       const ownerSees = exported((await walk(f.owner, {})).items);
       expect(ownerSees).toHaveLength(1);
       expect(ownerSees[0]).toHaveProperty("userAgent");

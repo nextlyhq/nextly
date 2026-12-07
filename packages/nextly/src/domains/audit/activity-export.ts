@@ -132,29 +132,16 @@ export function activityExportStream(
   const writer =
     options.format === "csv" ? csvWriter(options.owner) : jsonWriter(options);
   const encoder = new TextEncoder();
-  let held: ActivityLogPage | undefined = pages.first;
-  let before: string | undefined;
+  // Where the walk stands: the first page in hand, or the cursor the last
+  // page gave. Only a page that said more follows, with its cursor, leads to
+  // another pull, so there is no state without a way to the next page.
+  let next: { held: ActivityLogPage } | { before: string } = {
+    held: pages.first,
+  };
   let started = false;
   let rows = 0;
   let incomplete = false;
   let stopped = false;
-
-  /** The next page: the one held, or the read's page after the cursor. */
-  const nextPage = async (): Promise<ActivityLogPage> => {
-    if (held !== undefined) {
-      const page = held;
-      held = undefined;
-      return page;
-    }
-    // Only a page that said more follows, with its cursor, is followed by
-    // another pull: a pull with neither is no walk to continue.
-    if (before === undefined) {
-      throw NextlyError.internal({
-        logContext: { reason: "activity-export-read-past-the-end" },
-      });
-    }
-    return pages.next(before);
-  };
 
   return new ReadableStream<Uint8Array>(
     {
@@ -165,7 +152,8 @@ export function activityExportStream(
             text = writer.head();
             started = true;
           }
-          const page = await nextPage();
+          const page =
+            "held" in next ? next.held : await pages.next(next.before);
           if (stopped) return;
           for (const item of page.items) {
             text += writer.row(exportedItem(item, options), rows === 0);
@@ -180,7 +168,7 @@ export function activityExportStream(
                 logContext: { reason: "activity-export-page-without-cursor" },
               });
             }
-            before = page.nextBefore;
+            next = { before: page.nextBefore };
             controller.enqueue(encoder.encode(text));
             return;
           }

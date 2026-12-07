@@ -21,7 +21,14 @@ import {
   RadioGroup,
   RadioGroupItem,
 } from "@nextlyhq/ui";
-import { useId, useRef, useState, type JSX, type RefObject } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type JSX,
+  type RefObject,
+} from "react";
 
 import {
   AlertTriangle,
@@ -64,18 +71,36 @@ function viewSummary(view: ActivityLogView): string {
     : "No filters: everything you can see";
 }
 
-/** The line under the format choice while an export runs or after it stops. */
-function PhaseLine({ phase }: { phase: ExportPhase }): JSX.Element {
+/** What a CSV can't say, which the JSON file can. */
+const CSV_NOTE =
+  "CSV can’t show if rows were left out or the file was cut short. Use JSON for a file you can verify.";
+
+/**
+ * The line under the format choice while an export runs or after it stops.
+ * Focusable, so focus has somewhere to go when both buttons are unavailable.
+ */
+function PhaseLine({
+  phase,
+  lineRef,
+}: {
+  phase: ExportPhase;
+  lineRef: RefObject<HTMLParagraphElement | null>;
+}): JSX.Element {
   // Always in the page, so a screen reader hears each change of a region it
   // knows; drawn only while it says something, so it adds no gap when empty.
   const text =
     phase.kind === "exporting"
       ? `${rowsWords(phase.rows)} so far`
       : phase.kind === "stopped"
-        ? "Export stopped. Nothing was saved."
+        ? "Export stopped. No file was saved; the export is still recorded in the log."
         : "";
   return (
-    <p role="status" className="text-sm text-muted-foreground empty:sr-only">
+    <p
+      ref={lineRef}
+      role="status"
+      tabIndex={-1}
+      className="text-sm text-muted-foreground empty:sr-only focus:outline-none"
+    >
       {text}
     </p>
   );
@@ -121,17 +146,28 @@ function ExportDialog({
   const [format, setFormat] = useState<ExportFormat>("csv");
   const { isSuperAdmin } = useCurrentUserPermissions();
   const title = useRef<HTMLHeadingElement>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
+  const line = useRef<HTMLParagraphElement>(null);
   const legend = useId();
   const exported = useActivityLogExport({
     readParams: view.readParams,
-    onSaved: () => {
-      onOpenChange(false);
-      view.refresh();
-    },
+    onSaved: () => onOpenChange(false),
     onClose: () => onOpenChange(false),
+    onRecorded: view.refresh,
   });
   const { phase } = exported;
   const busy = phase.kind === "exporting";
+  // Both buttons are unavailable once it has stopped: focus goes to the line
+  // that says so, rather than staying on a button that can't be used.
+  useEffect(() => {
+    if (phase.kind === "stopped") line.current?.focus();
+  }, [phase.kind]);
+  // The button that starts an export is unavailable while it runs, so focus
+  // moves to Cancel, which stops it.
+  const begin = () => {
+    cancel.current?.focus();
+    exported.start(format);
+  };
   const close = (next: boolean) => {
     if (next) return onOpenChange(true);
     // Closing while it runs stops it, and the dialog says so before it goes.
@@ -202,6 +238,9 @@ function ExportDialog({
               </label>
             ))}
           </RadioGroup>
+          {format === "csv" ? (
+            <p className="text-[12.5px] text-muted-foreground">{CSV_NOTE}</p>
+          ) : null}
         </fieldset>
         <ul className="grid list-disc gap-0.5 pl-[18px] text-[13px] text-muted-foreground">
           <li>
@@ -212,14 +251,12 @@ function ExportDialog({
           <li>The export itself is recorded in the Activity log.</li>
         </ul>
         {phase.kind === "failed" ? (
-          <Failed
-            message={phase.message}
-            onRetry={() => exported.start(format)}
-          />
+          <Failed message={phase.message} onRetry={begin} />
         ) : null}
-        <PhaseLine phase={phase} />
+        <PhaseLine phase={phase} lineRef={line} />
         <DialogFooter className="gap-2">
           <Button
+            ref={cancel}
             type="button"
             variant="outline"
             onClick={() => close(false)}
@@ -230,7 +267,7 @@ function ExportDialog({
           <Button
             type="button"
             disabled={busy || phase.kind === "stopped"}
-            onClick={() => exported.start(format)}
+            onClick={begin}
           >
             {busy ? (
               <Loader2 className="size-4 animate-spin" aria-hidden />

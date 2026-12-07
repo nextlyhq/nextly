@@ -306,15 +306,13 @@ type RowNeed =
    * or a deleted entry): an owner's alone, without the document.
    */
   | { readonly kind: "unjudgeable" }
+  /** Every one of these system lists. */
+  | { readonly kind: "lists"; readonly lists: readonly SystemList[] }
   /**
-   * Every one of these system lists, or, where `actorUserId` is set, being
-   * that person: a kind whose actor reads their own rows.
+   * Being the person who acted, `actorUserId` (none when the row names no
+   * one): a row its actor alone reads, besides an owner.
    */
-  | {
-      readonly kind: "lists";
-      readonly lists: readonly SystemList[];
-      readonly actorUserId?: string;
-    }
+  | { readonly kind: "own"; readonly actorUserId: string | undefined }
   /** The read of this settings area. */
   | { readonly kind: "area"; readonly area: string }
   /**
@@ -353,16 +351,16 @@ const AUDIT_KINDS_BY_LISTS: ReadonlyMap<string, readonly SystemList[]> =
     ["api-key-created", ["apiKeys"]],
     ["api-key-updated", ["apiKeys"]],
     ["api-key-revoked", ["apiKeys"]],
-    // An export of the log names the person who made it.
-    ["activity-log-exported", ["users"]],
   ]);
 
 /**
- * The security kinds whose actor reads their own rows, whatever lists they
- * hold: an export of the log is shown to the person who made it, so the
- * record of it the export promises is one they can find. Each is also read
- * on its lists, by everyone who holds them. Typed against the kinds, so a
- * renamed kind fails to compile here.
+ * The security kinds an owner and the row's own actor read, and no one else:
+ * an export of the log is shown to the person who made it, so the record of
+ * it the export promises is one they can find. Its facts hold the filters it
+ * was made under (a collection's slug, an entry's or a key's id, an agent's
+ * name), which another reader may have no right to see, so no list's read
+ * opens it to them. Typed against the kinds, so a renamed kind fails to
+ * compile here.
  */
 const OWN_ROW_AUDIT_KINDS: ReadonlySet<string> = new Set<SecurityKind>([
   "activity-log-exported",
@@ -402,7 +400,8 @@ const OWNER_AUDIT_KINDS: ReadonlySet<string> = new Set<SecurityKind>([
 type SecurityKindRule =
   | { readonly rule: "lists"; readonly lists: readonly SystemList[] }
   | { readonly rule: "document" }
-  | { readonly rule: "owner" };
+  | { readonly rule: "owner" }
+  | { readonly rule: "own" };
 
 /**
  * Which rule reads a security kind: a list's read, a document's read rule, an
@@ -415,6 +414,7 @@ function securityKindRule(kind: string): SecurityKindRule | undefined {
   if (lists) return { rule: "lists", lists };
   if (DOCUMENT_AUDIT_KINDS.has(kind)) return { rule: "document" };
   if (OWNER_AUDIT_KINDS.has(kind)) return { rule: "owner" };
+  if (OWN_ROW_AUDIT_KINDS.has(kind)) return { rule: "own" };
   return undefined;
 }
 
@@ -548,20 +548,14 @@ function auditNeed(
   const named = securityKindRule(kind);
   if (named !== undefined) {
     switch (named.rule) {
-      case "lists": {
-        const actor = OWN_ROW_AUDIT_KINDS.has(kind)
-          ? textOf(row.actorUserId)
-          : undefined;
-        return {
-          kind: "lists",
-          lists: named.lists,
-          ...(actor === undefined ? {} : { actorUserId: actor }),
-        };
-      }
+      case "lists":
+        return { kind: "lists", lists: named.lists };
       case "document":
         return documentRowNeed(kind, row, documents);
       case "owner":
         return { kind: "owner" };
+      case "own":
+        return { kind: "own", actorUserId: textOf(row.actorUserId) };
       default: {
         const unhandled: never = named;
         return unhandled;
@@ -658,10 +652,11 @@ function meetsWithoutContent(need: RowNeed, viewer: ResolvedViewer): boolean {
   if (viewer.owner) return true;
   switch (need.kind) {
     case "lists":
+      return need.lists.every(list => viewer.lists.has(list));
+    case "own":
       return (
-        need.lists.every(list => viewer.lists.has(list)) ||
-        (need.actorUserId !== undefined &&
-          need.actorUserId === viewerUserId(viewer))
+        need.actorUserId !== undefined &&
+        need.actorUserId === viewerUserId(viewer)
       );
     case "area":
       return viewer.areas.has(need.area);
@@ -1437,8 +1432,7 @@ export type ActivityRowNarrowing =
       readonly securityKinds: readonly string[];
       /**
        * The security kinds of which the reader could be shown only their own
-       * rows, those `actorUserId` names, and who they are. None where every
-       * such kind is among `securityKinds` already.
+       * rows, those `actorUserId` names, and who they are.
        */
       readonly ownRows: {
         readonly kinds: readonly string[];
@@ -1497,6 +1491,9 @@ export async function activityRowNarrowing(
       case "document":
         return anyContent;
       case "owner":
+      case "own":
+        // An owner's alone, or with the reader's own rows, which the
+        // narrowing keeps apart (`ownRows`).
         return false;
       default: {
         const unhandled: never = named;
@@ -1508,9 +1505,7 @@ export async function activityRowNarrowing(
     kind: "some",
     securityKinds,
     ownRows: {
-      kinds: [...OWN_ROW_AUDIT_KINDS].filter(
-        kind => !securityKinds.includes(kind)
-      ),
+      kinds: [...OWN_ROW_AUDIT_KINDS],
       actorUserId: viewerUserId(viewer),
     },
     // A plugin's kind is read under the site settings read (`auditNeed`).

@@ -201,9 +201,20 @@ describe("the Export dialog", () => {
     const live = liveExport("application/json; charset=utf-8");
     await user.click(screen.getByRole("radio", { name: "JSON" }));
     await user.click(screen.getByRole("button", { name: "Export JSON" }));
-    const [url] = fetches.authFetch.mock.calls[0] as [string];
-    expect(url).toContain("/activity-log/export?type=security&format=json");
+    const [url, init] = fetches.authFetch.mock.calls[0] as [
+      string,
+      RequestInit,
+    ];
+    expect(url).toMatch(/\/activity-log\/export$/);
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(String(init.body))).toEqual({
+      format: "json",
+      filters: { type: "security" },
+    });
     expect(screen.getByRole("button", { name: "Exporting…" })).toBeDisabled();
+    // The button that started it can't be used while it runs: focus is on
+    // Cancel, which stops it.
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
 
     await act(async () => {
       live.write(
@@ -251,6 +262,15 @@ describe("the Export dialog", () => {
     });
   });
 
+  it("says a CSV can't show missing rows or a cut, and JSON can", async () => {
+    const { user, dialog } = await openDialog();
+    const note =
+      "CSV can’t show if rows were left out or the file was cut short. Use JSON for a file you can verify.";
+    expect(dialog).toHaveTextContent(note);
+    await user.click(screen.getByRole("radio", { name: "JSON" }));
+    expect(dialog).not.toHaveTextContent(note);
+  });
+
   it("stops the request on Cancel, saves nothing, says so, then closes", async () => {
     const view = viewOf();
     const { user } = await openDialog(view);
@@ -263,19 +283,23 @@ describe("the Export dialog", () => {
     expect(live.signal()?.aborted).toBe(true);
     await waitFor(() =>
       expect(screen.getByRole("status")).toHaveTextContent(
-        "Export stopped. Nothing was saved."
+        "Export stopped. No file was saved; the export is still recorded in the log."
       )
     );
+    // Both buttons are unavailable now: focus is on the line that says so.
+    expect(screen.getByRole("status")).toHaveFocus();
     expect(saved.urls).toEqual([]);
     expect(toasts.success).not.toHaveBeenCalled();
-    expect(view.refresh).not.toHaveBeenCalled();
+    // Its record was written when it began: the list is read again.
+    await waitFor(() => expect(view.refresh).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull(), {
       timeout: 3000,
     });
   });
 
   it("says a cut-off export saved nothing, and tries again", async () => {
-    const { user } = await openDialog();
+    const view = viewOf();
+    const { user } = await openDialog(view);
     const live = liveExport();
     await user.click(screen.getByRole("button", { name: "Export CSV" }));
     await act(async () => {
@@ -284,10 +308,12 @@ describe("the Export dialog", () => {
     });
     expect(
       await screen.findByText(
-        "The export stopped before it finished, so nothing was saved. Try again, or narrow the dates."
+        "The export stopped before it finished, so no file was saved; the export is still recorded in the log. Try again, or narrow the dates."
       )
     ).toBeInTheDocument();
     expect(saved.urls).toEqual([]);
+    // Its record was written when it began: the list is read again.
+    expect(view.refresh).toHaveBeenCalledTimes(1);
     const again = liveExport();
     await user.click(screen.getByRole("button", { name: "Try again" }));
     await act(async () => {

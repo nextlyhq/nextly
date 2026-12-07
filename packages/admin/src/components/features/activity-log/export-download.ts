@@ -28,14 +28,23 @@ export interface ExportedFile {
   incomplete: boolean;
 }
 
-/** The export's address for the view's read parameters and a format. */
-export function exportUrl(
+/** The export's address. */
+const EXPORT_URL: string = `${BASE_URL}/activity-log/export`;
+
+/**
+ * What an export asks for, as its POST's body: the format, and the view's
+ * read parameters by name, a repeated one as a list.
+ */
+export function exportBody(
   params: URLSearchParams,
   format: ExportFormat
-): string {
-  const query = new URLSearchParams(params);
-  query.set("format", format);
-  return `${BASE_URL}/activity-log/export?${query.toString()}`;
+): { format: ExportFormat; filters: Record<string, string | string[]> } {
+  const filters: Record<string, string | string[]> = {};
+  for (const name of new Set(params.keys())) {
+    const values = params.getAll(name);
+    filters[name] = values.length === 1 ? values[0] : values;
+  }
+  return { format, filters };
 }
 
 /**
@@ -84,30 +93,36 @@ export function csvRowCounter(): RowCounter {
 /** How much of the file's end is kept, to read its trailer. */
 const TAIL_LENGTH = 256;
 
+/** The trailer that closes a whole file, read as its own last object. */
+const TRAILER = /\n\],"incomplete":(true|false),"complete":true\}\s*$/;
+
 /**
- * A `nextly-activity/1` file's rows: one to a line, each after a line break,
- * so the line breaks are the rows until the trailer's two. A line break
- * inside a value is always escaped in JSON, so every one is a separator. The
- * trailer says whether the file is whole (`complete`) and whether rows were
- * left out (`incomplete`).
+ * A `nextly-activity/1` file's rows: one to a line, each starting a line
+ * with `{`. A line break inside a value is always escaped in JSON, so only
+ * a row starts a line that way; the trailer's lines start with `]`. The
+ * trailer alone says whether the file is whole (`complete`) and whether rows
+ * were left out (`incomplete`): read as the file's last object, never found
+ * anywhere in its end, where a row's own facts could hold the same words.
  */
 export function jsonRowCounter(): RowCounter {
-  let breaks = 0;
+  let rows = 0;
+  let previous = "";
   let tail = "";
   return {
     add(text) {
-      for (const char of text) if (char === "\n") breaks += 1;
+      for (const char of text) {
+        if (previous === "\n" && char === "{") rows += 1;
+        previous = char;
+      }
       tail = (tail + text).slice(-TAIL_LENGTH);
     },
-    rows: () => breaks,
+    rows: () => rows,
     finish() {
-      if (!/"complete":true\}\s*$/.test(tail)) {
+      const trailer = TRAILER.exec(tail);
+      if (trailer === null) {
         throw new Error("The export ended before it finished.");
       }
-      return {
-        rows: Math.max(0, breaks - 2),
-        incomplete: tail.includes('"incomplete":true'),
-      };
+      return { rows, incomplete: trailer[1] === "true" };
     },
   };
 }
@@ -124,9 +139,13 @@ export async function runActivityLogExport(options: {
   onProgress: (rows: number) => void;
 }): Promise<ExportedFile> {
   const { format, signal, onProgress } = options;
-  const res = await authFetch(exportUrl(options.params, format), {
-    method: "GET",
+  // A POST: it records the export, so the server takes it only from the
+  // admin's own origin.
+  const res = await authFetch(EXPORT_URL, {
+    method: "POST",
     credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(exportBody(options.params, format)),
     signal,
   });
   if (!res.ok || !res.body) {

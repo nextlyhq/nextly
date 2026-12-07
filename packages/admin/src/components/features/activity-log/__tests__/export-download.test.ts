@@ -9,8 +9,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   csvRowCounter,
+  exportBody,
   exportFileName,
-  exportUrl,
   jsonRowCounter,
   runActivityLogExport,
 } from "../export-download";
@@ -64,9 +64,22 @@ describe("the row counters", () => {
     "counts a JSON file's rows, its head and trailer apart, in pieces of %i",
     size => {
       const counter = fed(jsonRowCounter(), JSON_FILE, size);
+      // Its trailer's lines are no rows, while it arrives or after.
+      expect(counter.rows()).toBe(3);
       expect(counter.finish()).toEqual({ rows: 3, incomplete: false });
     }
   );
+
+  it("reads whether rows were left out from the trailer alone, never a row's own facts", () => {
+    const counter = jsonRowCounter();
+    counter.add(
+      JSON_FILE.replace(
+        '{"id":"security:3"}',
+        '{"id":"security:3","facts":{"incomplete":true,"complete":true}}'
+      )
+    );
+    expect(counter.finish()).toEqual({ rows: 3, incomplete: false });
+  });
 
   it("says a JSON file left rows out when its trailer does", () => {
     const counter = jsonRowCounter();
@@ -83,13 +96,13 @@ describe("the row counters", () => {
 
 describe("the address and the file name", () => {
   it("asks the export for the view's own parameters and the format", () => {
-    const url = new URL(
-      exportUrl(new URLSearchParams({ type: "security", from: "x" }), "json")
-    );
-    expect(url.pathname).toBe("/admin/api/activity-log/export");
-    expect(url.searchParams.get("type")).toBe("security");
-    expect(url.searchParams.get("from")).toBe("x");
-    expect(url.searchParams.get("format")).toBe("json");
+    const params = new URLSearchParams({ type: "security", from: "x" });
+    params.append("source", "people");
+    params.append("source", "keys");
+    expect(exportBody(params, "json")).toEqual({
+      format: "json",
+      filters: { type: "security", from: "x", source: ["people", "keys"] },
+    });
   });
 
   it("saves under the name the server gave, else a plain one", () => {
@@ -148,7 +161,14 @@ describe("runActivityLogExport", () => {
       string,
       RequestInit,
     ];
-    expect(url).toContain("/activity-log/export?type=security&format=csv");
+    // A POST, which the server takes only from the admin's own origin, with
+    // the view in its body and nothing in the address.
+    expect(url).toMatch(/\/admin\/api\/activity-log\/export$/);
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(String(init.body))).toEqual({
+      format: "csv",
+      filters: { type: "security" },
+    });
     expect(init.credentials).toBe("include");
   });
 

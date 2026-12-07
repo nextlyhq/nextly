@@ -3162,7 +3162,9 @@ function parseReservedWebhookPath(
 /**
  * GET /api/activity-log → one page of the Activity log.
  * GET /api/activity-log/filters → the filters its reader may use.
- * GET /api/activity-log/export → the filtered log as a CSV or JSON file.
+ * POST /api/activity-log/export → the filtered log as a CSV or JSON file. Its
+ * address is matched under every method, so the handler refuses any other
+ * with 405 rather than the address reading as missing.
  * GET /api/activity-log/:record/:id → one row, `record` being `activity` or
  * `security`.
  *
@@ -3177,7 +3179,16 @@ function parseActivityLogRoutes(
   httpMethod: string,
   routeParams: Record<string, string>
 ): ParsedRoute | null {
-  if (resource !== "activity-log" || httpMethod !== "GET") return null;
+  if (resource !== "activity-log") return null;
+  if (id === "export" && subresource === undefined) {
+    return {
+      service: "activityLogRead",
+      operation: "single",
+      method: "exportActivityLog",
+      routeParams,
+    };
+  }
+  if (httpMethod !== "GET") return null;
   if (id === undefined) {
     return {
       service: "activityLogRead",
@@ -3191,14 +3202,6 @@ function parseActivityLogRoutes(
       service: "activityLogRead",
       operation: "single",
       method: "getActivityLogFilters",
-      routeParams,
-    };
-  }
-  if (id === "export" && subresource === undefined) {
-    return {
-      service: "activityLogRead",
-      operation: "single",
-      method: "exportActivityLog",
       routeParams,
     };
   }

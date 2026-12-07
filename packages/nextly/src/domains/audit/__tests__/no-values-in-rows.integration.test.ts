@@ -375,9 +375,15 @@ const SECURITY_DRIVERS: Record<SecurityKind, Driver> = {
   // facts are the format and the filters, both the reader's own choices.
   "activity-log-exported": async i => {
     const path = ["activity-log", "export"];
-    const response = await createDynamicHandlers().GET(
-      new Request(`${ORIGIN}/api/${path.join("/")}?format=csv&type=security`, {
-        headers: { cookie: await sessionCookie(i.admin) },
+    const response = await createDynamicHandlers().POST(
+      new Request(`${ORIGIN}/api/${path.join("/")}`, {
+        method: "POST",
+        headers: {
+          cookie: await sessionCookie(i.admin),
+          origin: ORIGIN,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ format: "csv", filters: { type: "security" } }),
       }),
       { params: Promise.resolve({ params: path }) }
     );

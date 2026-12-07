@@ -36,7 +36,7 @@ export function rowsWords(rows: number): string {
 
 /** What a failed export says. */
 const CUT_SHORT =
-  "The export stopped before it finished, so nothing was saved. Try again, or narrow the dates.";
+  "The export stopped before it finished, so no file was saved; the export is still recorded in the log. Try again, or narrow the dates.";
 
 /** What an export that failed says: the API's refusal, or that it was cut short. */
 function failureWords(error: unknown): string {
@@ -71,17 +71,21 @@ export interface ActivityLogExport {
 
 /**
  * Runs exports of the view `readParams` measures when one starts. `onSaved`
- * runs once a file is saved (the page reads its list again, so the export's
- * own row shows); `onClose` once a stopped export has said so.
+ * runs once a file is saved; `onClose` once a stopped export has said so.
+ * `onRecorded` runs once an export ends any way, saved, stopped or failed:
+ * the export's record is written before its first byte, so the page reads its
+ * list again to show it.
  */
 export function useActivityLogExport({
   readParams,
   onSaved,
   onClose,
+  onRecorded,
 }: {
   readParams: () => URLSearchParams;
   onSaved: () => void;
   onClose: () => void;
+  onRecorded: () => void;
 }): ActivityLogExport {
   const [phase, setPhase] = useState<ExportPhase>({ kind: "choosing" });
   const running = useRef<AbortController | null>(null);
@@ -133,9 +137,10 @@ export function useActivityLogExport({
         })
         .finally(() => {
           running.current = null;
+          onRecorded();
         });
     },
-    [readParams, onSaved, onClose]
+    [readParams, onSaved, onClose, onRecorded]
   );
 
   return {

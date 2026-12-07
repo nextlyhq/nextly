@@ -242,13 +242,26 @@ describe("activityExportStream's failures", () => {
     expect(text).not.toContain('"complete"');
   });
 
-  it("refuses a page that says more follows but gives no cursor", async () => {
+  it("refuses a page that says more follows but gives no cursor, sending nothing", async () => {
+    let asked = 0;
     const pages: ActivityExportPages = {
       first: { items: [item(0)], hasNext: true, incomplete: false },
-      next: () => Promise.reject(new Error("never asked")),
+      // A walk that went on would find a last page and close the file as
+      // whole: only the refusal of the cursorless page stops it.
+      next: () => {
+        asked += 1;
+        return Promise.resolve({
+          items: [item(1)],
+          hasNext: false,
+          incomplete: false,
+        });
+      },
     };
-    await expect(
-      textOf(activityExportStream(pages, OPTIONS))
-    ).rejects.toThrow();
+    const reader = activityExportStream(pages, OPTIONS).getReader();
+    // The first read fails: not a byte of the file is sent.
+    await expect(reader.read()).rejects.toMatchObject({
+      code: "INTERNAL_ERROR",
+    });
+    expect(asked).toBe(0);
   });
 });

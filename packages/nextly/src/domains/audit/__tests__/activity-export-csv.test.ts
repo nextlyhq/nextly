@@ -58,8 +58,29 @@ describe("csvCell", () => {
     ["tab", "\t=1"],
     ["carriage return", "\r=1"],
     ["line feed", "\n=1"],
+    ["|", "|cmd"],
+    ["%", "%0A=1"],
   ])("guards a cell starting with %s", (_name, value) => {
     expect(csvCell(value)).toBe(`"'${value.replaceAll('"', '""')}"`);
+  });
+
+  it.each([
+    ["spaces", "  =1+2"],
+    ["a no-break space", "\u00A0=1+2"],
+    ["a control character", "\u0001=1+2"],
+    ["a delete character", "\u007F@SUM(A1)"],
+    ["spaces before |", " |cmd"],
+    ["spaces before %", " %0A=1"],
+  ])(
+    "guards a cell whose first character after %s could start a formula",
+    (_name, value) => {
+      expect(csvCell(value)).toBe(`"'${value}"`);
+    }
+  );
+
+  it("leaves a cell alone whose first character after spaces is plain", () => {
+    expect(csvCell("  Ada")).toBe(`"  Ada"`);
+    expect(csvCell("\u0001Ada")).toBe(`"\u0001Ada"`);
   });
 
   it("guards OWASP's example and doubles its quotes", () => {

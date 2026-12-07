@@ -12,7 +12,7 @@ and which fields changed.
 |---|---|
 | Built in | No plugin required, and not gated behind a paid tier |
 | Admin | Recent changes appear on the dashboard's Team activity card |
-| Permission | **View activity log** (`read-activity-log`), for the log's read (`GET /api/activity-log`, below) the Activity log page in Settings and its export. Owners and admins have it by default, and you can give it to any role. The Team activity card needs no permission |
+| Permission | **View activity log** (`read-activity-log`), for the log's read (`GET /api/activity-log`, below), the Activity log page in Settings and its export. Owners and admins have it by default, and you can give it to any role. The Team activity card needs no permission |
 
 ## Who reads what
 
@@ -41,7 +41,7 @@ reader may see. A record is shown only to someone who may read what it is about:
 | A person's role being given or taken away | Read users **and** read roles |
 | An API key being created, changed or revoked | Read API keys |
 | A collection being closed to, or opened again for, super-admin | Read roles |
-| An export of the log | Read users; and the person who exported, for their own exports |
+| An export of the log | Owners, and the person who exported, for their own exports only |
 | A plugin's own record | Read settings |
 | Anything else | Owners only |
 

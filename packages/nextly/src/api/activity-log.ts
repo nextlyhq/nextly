@@ -3,7 +3,7 @@
  *
  *   GET /api/activity-log                   one page of the log, newest first
  *   GET /api/activity-log/filters           the filters the reader may use
- *   GET /api/activity-log/export            the filtered log as a CSV or JSON file
+ *   POST /api/activity-log/export           the filtered log as a CSV or JSON file
  *   GET /api/activity-log/:record/:id       one row (`record`: activity or security)
  *
  * Every one asks "View activity log" first, through the reader the log's own
@@ -24,7 +24,9 @@
  * @experimental
  */
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
+import { z } from "zod";
 
+import { crossSiteSessionWrite } from "../auth/csrf/cross-site-session-write";
 import { getService } from "../di";
 import { container } from "../di/container";
 import type { NextlyServiceConfig } from "../di/register";
@@ -49,6 +51,7 @@ import {
   type ActivityLogReader,
 } from "../domains/audit/activity-log-read";
 import { buildAuditLogWriter } from "../domains/audit/audit-log-writer";
+import { genericPublicMessage } from "../errors/error-codes";
 import { NextlyError } from "../errors/nextly-error";
 import { getCachedNextly } from "../init";
 import { configuredTimezone } from "../shared/lib/date-formatting";
@@ -57,6 +60,9 @@ import { getTrustedClientIp } from "../utils/get-trusted-client-ip";
 import { readProxyTrustSettings } from "../utils/proxy-trust";
 
 import { readCaller } from "./authenticated-read";
+import { buildErrorResponse } from "./error-response";
+import { readJsonBody } from "./read-json-body";
+import { readOrGenerateRequestId } from "./request-id";
 import {
   privateToSession,
   respondData,
@@ -121,22 +127,68 @@ const filtersRoute = async (request: Request): Promise<Response> => {
 /** The paging parameters an export refuses: it always walks from the top. */
 const EXPORT_REFUSES = ["before", "limit"] as const;
 
-/** The export's format, from `params`: `csv` or `json`, and nothing else. */
-function exportFormatOf(params: URLSearchParams): ActivityExportFormat {
-  const format = params.get("format");
-  const known = ACTIVITY_EXPORT_FORMATS.find(f => f === format);
-  if (known === undefined) {
+/**
+ * An export's body: the format, and the list's own filters by their query
+ * names, each one value or a list of them, as the address would repeat it.
+ */
+const exportBodySchema = z
+  .object({
+    format: z.enum(ACTIVITY_EXPORT_FORMATS, { message: "Choose csv or json." }),
+    filters: z
+      .record(z.string(), z.union([z.string(), z.array(z.string())]))
+      .default({}),
+  })
+  .strict();
+
+/**
+ * The format and the read's parameters an export's body asks for; refuses a
+ * body that isn't one, and paging, which an export doesn't take.
+ */
+async function exportAskOf(
+  request: Request
+): Promise<{ format: ActivityExportFormat; params: URLSearchParams }> {
+  const parsed = exportBodySchema.safeParse(await readJsonBody(request));
+  if (!parsed.success) {
     throw NextlyError.validation({
-      errors: [
-        {
-          path: "format",
-          code: "INVALID",
-          message: "Choose csv or json.",
-        },
-      ],
+      errors: parsed.error.issues.map(issue => ({
+        path: issue.path.join("."),
+        code: "INVALID",
+        message: issue.message,
+      })),
     });
   }
-  return known;
+  const { format, filters } = parsed.data;
+  const paging = EXPORT_REFUSES.filter(name => name in filters);
+  if (paging.length > 0) {
+    throw NextlyError.validation({
+      errors: paging.map(name => ({
+        path: `filters.${name}`,
+        code: "INVALID",
+        message:
+          "An export always starts at the newest row and reads them all.",
+      })),
+    });
+  }
+  const params = new URLSearchParams();
+  for (const [name, value] of Object.entries(filters)) {
+    for (const each of Array.isArray(value) ? value : [value]) {
+      params.append(name, each);
+    }
+  }
+  return { format, params };
+}
+
+/** The refusal of any method but POST, with the `Allow` header HTTP asks for. */
+function exportMethodRefused(request: Request): Response {
+  const response = buildErrorResponse(
+    new NextlyError({
+      code: "METHOD_NOT_ALLOWED",
+      publicMessage: genericPublicMessage("METHOD_NOT_ALLOWED"),
+    }),
+    { requestId: readOrGenerateRequestId(request) }
+  );
+  response.headers.set("Allow", "POST");
+  return response;
 }
 
 /** The day `at` falls on in `timezone` (UTC for none), as `YYYY-MM-DD`. */
@@ -170,49 +222,49 @@ function exportHeaders(
 }
 
 /**
- * GET /api/activity-log/export?format=csv|json&<the list's filters>
+ * POST /api/activity-log/export, `{ format: "csv" | "json", filters }`
  *
  * The rows the list would give the reader for the same filters, every page of
- * them, as one file. In order, so every refusal is an ordinary error answer
- * and never a broken download:
+ * them, as one file. A POST, because it writes the export's record: a link
+ * or a page on another site can't make one, as the cross-site check every
+ * session-authenticated write takes refuses it. In order, so every refusal is
+ * an ordinary error answer and never a broken download:
  *
- * 1. The format and the filters are parsed by the list's own parser; paging
- *    (`before`, `limit`) is refused, since an export starts at the top.
- * 2. The caller must be a person signed in to the admin: an API key's export
+ * 1. Any other method is refused (a HEAD included), before anything is read.
+ * 2. The caller is authenticated, and a session's request must come from the
+ *    app's own origin.
+ * 3. The caller must be a person signed in to the admin: an API key's export
  *    is not this route's to make.
- * 3. "View activity log" is asked, through the reader the list resolves, and
+ * 4. The format and the filters are parsed, the filters by the list's own
+ *    parser; paging (`before`, `limit`) is refused, since an export starts at
+ *    the top.
+ * 5. "View activity log" is asked, through the reader the list resolves, and
  *    the first page is read.
- * 4. The export is recorded, before the first byte is sent, so an export
+ * 6. The export is recorded, before the first byte is sent, so an export
  *    stopped or cut short still leaves its trace.
- * 5. The file is streamed, a page at a time, as its reader takes it.
+ * 7. The file is streamed, a page at a time, as its reader takes it.
  */
 const exportRoute = async (request: Request): Promise<Response> => {
-  const params = new URL(request.url).searchParams;
-  const format = exportFormatOf(params);
-  const paging = EXPORT_REFUSES.filter(name => params.has(name));
-  if (paging.length > 0) {
-    throw NextlyError.validation({
-      errors: paging.map(name => ({
-        path: name,
-        code: "INVALID",
-        message:
-          "An export always starts at the newest row and reads them all.",
-      })),
-    });
-  }
-  const filters = new URLSearchParams(params);
-  filters.delete("format");
-  const query = {
-    ...activityLogQueryOf(filters),
-    limit: ACTIVITY_LOG_MAX_LIMIT,
-  };
+  if (request.method !== "POST") return exportMethodRefused(request);
   const { adapter, reader } = await readerOf(request);
+  const crossSite = crossSiteSessionWrite(
+    request,
+    request.method,
+    reader.auth,
+    "activity-export-cross-site"
+  );
+  if (crossSite !== null) throw crossSite;
   if (reader.auth.authMethod !== "session" || !reader.auth.userId) {
     throw NextlyError.personOnly({
       doing: "export the activity log",
       logContext: { reason: "activity-export-not-a-session" },
     });
   }
+  const { format, params } = await exportAskOf(request);
+  const query = {
+    ...activityLogQueryOf(params),
+    limit: ACTIVITY_LOG_MAX_LIMIT,
+  };
   // The permission is asked here, and the reader's authority with it: whether
   // the file has the owners' columns is the same answer the list's rows are
   // judged by.
