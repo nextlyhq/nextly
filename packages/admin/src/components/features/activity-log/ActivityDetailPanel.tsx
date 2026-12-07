@@ -14,6 +14,7 @@ import { useRef, type JSX, type ReactNode } from "react";
 
 import { History, Lock, X } from "@admin/components/icons";
 import { Link } from "@admin/components/ui/link";
+import { humanizeFieldName } from "@admin/lib/field-label";
 
 import { browserWords, factLines } from "./activity-facts";
 import { doorChoiceLabel } from "./activity-log-address";
@@ -384,7 +385,8 @@ function whatLines(row: RowView, context: DetailContext): DetailLine[] {
 }
 
 /**
- * The fields a change touched, by name: never what they held. Its props are
+ * The fields a change touched, by name, made readable as every admin
+ * surface names a field by its key: never what they held. Its props are
  * an object so the before and after of an approved short list of settings can
  * join the names without changing its callers.
  */
@@ -406,7 +408,7 @@ export function ChangedFields({
             key={field}
             className="inline-flex min-h-6 items-center rounded-[5px] border border-border bg-card px-2 text-[12.5px]"
           >
-            {field}
+            {humanizeFieldName(field)}
           </li>
         ))}
       </ul>

@@ -222,7 +222,7 @@ describe("what happened", () => {
       within(fields)
         .getAllByRole("listitem")
         .map(li => li.textContent)
-    ).toEqual(["Title", "Body"]);
+    ).toEqual(["Title", "Hero Image"]);
     expect(fields.textContent).toContain(
       "Only the fields’ names are kept here, never what they held. The before and after are in the entry’s History."
     );

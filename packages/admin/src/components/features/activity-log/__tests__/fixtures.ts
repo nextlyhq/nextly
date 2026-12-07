@@ -37,7 +37,7 @@ export function item(
 
 /** A person saved an entry. */
 export const personSave = (o: Partial<ActivityLogItem> = {}) =>
-  item({ changedFields: ["Title", "Body"], ...o });
+  item({ changedFields: ["title", "heroImage"], ...o });
 
 /** An agent, from the command line, published an entry, approved on phone. */
 export const agentPublish = (o: Partial<ActivityLogItem> = {}) =>
