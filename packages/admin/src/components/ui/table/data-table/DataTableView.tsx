@@ -59,6 +59,7 @@ import { ChevronRight } from "@admin/components/icons";
 import { useRememberedListPager } from "@admin/components/shared/loading-frame/list-rows";
 import { Pagination } from "@admin/components/shared/pagination";
 import type { PaginationProps } from "@admin/components/shared/pagination/types";
+import { Link } from "@admin/components/ui/link";
 import { navigateTo } from "@admin/lib/navigation";
 import { cn } from "@admin/lib/utils";
 
@@ -675,32 +676,55 @@ function RowActionsMenu<Row extends object>({
             a.destructive === true &&
             index > 0 &&
             actions[index - 1]?.destructive !== true;
+          // Where an action leads, for one that leads somewhere; an address
+          // it can't give for this row leaves the action disabled here.
+          const href = a.href?.(row);
+          const disabled =
+            reason !== undefined ||
+            (a.isDisabled?.(row) ?? false) ||
+            (a.href !== undefined && href === undefined);
+          const content = (
+            <>
+              {a.icon}
+              {reason === undefined ? (
+                a.label
+              ) : (
+                // The reason under the action, in the menu's muted text, so
+                // the author reads why it can't run rather than meeting a
+                // dimmed item with nothing to say.
+                <span className="flex flex-col gap-0.5">
+                  <span>{a.label}</span>
+                  <span className="text-xs text-muted-foreground">
+                    {reason}
+                  </span>
+                </span>
+              )}
+            </>
+          );
           return (
             <Fragment key={a.id}>
               {apart ? <DropdownMenuSeparator /> : null}
-              <DropdownMenuItem
-                disabled={
-                  reason !== undefined || (a.isDisabled?.(row) ?? false)
-                }
-                onSelect={() => a.onSelect(row)}
-                variant={a.destructive ? "destructive" : undefined}
-                className={cn(reason !== undefined && "items-start")}
-              >
-                {a.icon}
-                {reason === undefined ? (
-                  a.label
-                ) : (
-                  // The reason under the action, in the menu's muted text, so
-                  // the author reads why it can't run rather than meeting a
-                  // dimmed item with nothing to say.
-                  <span className="flex flex-col gap-0.5">
-                    <span>{a.label}</span>
-                    <span className="text-xs text-muted-foreground">
-                      {reason}
-                    </span>
-                  </span>
-                )}
-              </DropdownMenuItem>
+              {href !== undefined && !disabled ? (
+                // A link that is still the menu's item: the menu keeps its
+                // role and its focus order, Enter follows it, a plain click
+                // routes and closes the menu, and a modified or middle click
+                // is the browser's own, opening a new tab.
+                <DropdownMenuItem
+                  asChild
+                  variant={a.destructive ? "destructive" : undefined}
+                >
+                  <Link href={href}>{content}</Link>
+                </DropdownMenuItem>
+              ) : (
+                <DropdownMenuItem
+                  disabled={disabled}
+                  onSelect={() => a.onSelect?.(row)}
+                  variant={a.destructive ? "destructive" : undefined}
+                  className={cn(reason !== undefined && "items-start")}
+                >
+                  {content}
+                </DropdownMenuItem>
+              )}
             </Fragment>
           );
         })}

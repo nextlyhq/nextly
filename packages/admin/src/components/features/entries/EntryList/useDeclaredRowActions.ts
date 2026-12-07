@@ -6,7 +6,7 @@
  */
 import { useCallback, useMemo } from "react";
 
-import type { RowAction } from "@admin/components/ui/table/data-table";
+import type { RowRunAction } from "@admin/components/ui/table/data-table";
 import { useBranding } from "@admin/context/providers/BrandingProvider";
 
 import {
@@ -42,7 +42,7 @@ function pendingKey(action: DeclaredAction, row: { id?: unknown }): string {
 export function useDeclaredRowActions<Row extends { id?: unknown }>(
   collection: string
 ): {
-  rowActions: RowAction<Row>[];
+  rowActions: RowRunAction<Row>[];
   opened: OpenedAction | null;
   close: () => void;
 } {
@@ -68,7 +68,7 @@ export function useDeclaredRowActions<Row extends { id?: unknown }>(
   const rowActions = useMemo(
     () =>
       declaredRowActionsFor(contributions, collection).map(
-        (action): RowAction<Row> => ({
+        (action): RowRunAction<Row> => ({
           id: `declared:${action.id}`,
           label: action.label,
           // A row the list returned without an id has nothing to name it by.
