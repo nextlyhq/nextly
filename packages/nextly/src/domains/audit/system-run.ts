@@ -540,40 +540,28 @@ export async function finishSystemRun(
   await run.markerWrite;
   await run.renewal;
 
-  const record = options.record ?? "always";
-  const writes =
-    record === "always" ||
-    (record === "if-changed" && (run.changed || outcome !== "finished"));
+  const writes = rowWritten(options.record ?? "always", run, outcome);
   const marker = run.marker;
   if (!writes && marker === undefined) return;
-
-  try {
-    const row = runRow(run, outcome, {
+  const row = (): LogActivityInput =>
+    runRow(run, outcome, {
       durationMs: Date.now() - run.startedAt.getTime(),
       ...countFacts(run.counts),
       ...options.facts,
     });
-    const service = await activityWriterOf(run.target);
-    if (options.tx !== undefined) {
-      if (writes) await service.logActivityInTx(options.tx, row);
-      return;
+
+  // In the caller's transaction a failure is the caller's to handle.
+  if (options.tx !== undefined) {
+    if (writes) {
+      await (
+        await activityWriterOf(run.target)
+      ).logActivityInTx(options.tx, row());
     }
-    const meta = metaOf(run.target);
-    await runAdapterTransaction(
-      run.target.adapter.transaction.bind(run.target.adapter),
-      async tx => {
-        const db = tx.getDrizzle();
-        // The run's own key, removed with the row whatever it holds now, so
-        // a start that finds it later finds a run still going, never one
-        // already recorded. The key is this run's alone, so nothing another
-        // writer stored is lost.
-        if (marker !== undefined) await meta.delete(MARKER_PREFIX + run.id, db);
-        if (writes) await service.logActivityInTx(db as ActivityWriteDb, row);
-      }
-    );
+    return;
+  }
+  try {
+    await endInOwnTransaction(run, writes ? row() : undefined);
   } catch (error) {
-    // In the caller's transaction a failure is the caller's to handle.
-    if (options.tx !== undefined) throw error;
     loggerOf(run.target).error("A system run's row could not be written.", {
       run: run.kind,
       outcome,
@@ -582,15 +570,56 @@ export async function finishSystemRun(
     // The marker went back with the row's transaction. The run did end, so
     // it is cleared on its own: left, the next start would record a run
     // that finished as one that stopped.
-    if (marker !== undefined) {
-      const meta = metaOf(run.target);
-      await onItsOwn(run.target, () =>
-        meta.delete(MARKER_PREFIX + run.id)
-      ).catch(() => {
-        // Left, it is taken for a stopped run at the next start: logged above.
-      });
-    }
+    if (marker !== undefined) await clearMarker(run);
   }
+}
+
+/** Whether a run ending this way gets a row, by its {@link SystemRunRecord}. */
+function rowWritten(
+  record: SystemRunRecord,
+  run: OpenRun,
+  outcome: SystemRunOutcome
+): boolean {
+  if (record === "if-changed") return run.changed || outcome !== "finished";
+  return record === "always";
+}
+
+/**
+ * Remove a run's marker and write its row (where it gets one) in one
+ * transaction of their own. The run's own key is removed whatever it holds
+ * now, so a start that finds it later finds a run still going, never one
+ * already recorded; the key is this run's alone, so nothing another writer
+ * stored is lost.
+ */
+async function endInOwnTransaction(
+  run: OpenRun,
+  row: LogActivityInput | undefined
+): Promise<void> {
+  const service =
+    row === undefined ? undefined : await activityWriterOf(run.target);
+  const meta = metaOf(run.target);
+  const marker = run.marker;
+  await runAdapterTransaction(
+    run.target.adapter.transaction.bind(run.target.adapter),
+    async tx => {
+      const db = tx.getDrizzle();
+      if (marker !== undefined) await meta.delete(MARKER_PREFIX + run.id, db);
+      if (service !== undefined && row !== undefined) {
+        await service.logActivityInTx(db as ActivityWriteDb, row);
+      }
+    }
+  );
+}
+
+/** Remove a run's marker on its own, best-effort. */
+async function clearMarker(run: OpenRun): Promise<void> {
+  const meta = metaOf(run.target);
+  await onItsOwn(run.target, () => meta.delete(MARKER_PREFIX + run.id)).catch(
+    () => {
+      // Left, it is taken for a stopped run at the next start: the row's
+      // failure is logged already.
+    }
+  );
 }
 
 /**
