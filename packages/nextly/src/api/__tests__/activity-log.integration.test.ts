@@ -44,7 +44,6 @@ import { POOL_WAIT_TIMEOUT_CODE } from "../../database/pool-wait-code";
 import { forgetAILock, recordAILock } from "../../domains/ai/ai-switch";
 import { presetHolder } from "../../domains/audit/__tests__/activity-log-viewers";
 import {
-  DEFAULT_AGENT_READ_MAX_AGE_MS,
   DEFAULT_AUTH_MAX_AGE_MS,
   resolveAuditRetentionConfig,
   setAuditRetention,
@@ -206,6 +205,27 @@ async function boot(
     });
   await emptyTheLog(t);
   return { t, owner, admin, editor, outsider, post, post2, hidden };
+}
+
+/** The display names the people of a case are given, apart from their ids. */
+const NAMES = {
+  owner: "Olivia Owner",
+  admin: "Adam Admin",
+  editor: "Edith Editor",
+} as const;
+
+/**
+ * Gives the fixture's people display names that differ from their ids, so an
+ * answer that gives an id where a name belongs, or the reverse, is told apart.
+ */
+async function nameThePeople(t: TestNextly, people: People): Promise<void> {
+  for (const who of ["owner", "admin", "editor"] as const) {
+    await t.adapter.update(
+      "users",
+      { name: NAMES[who] },
+      { and: [{ column: "id", op: "=", value: people[who] }] }
+    );
+  }
 }
 
 /** What a fixture row is filed under, stated by hand. */
@@ -1339,6 +1359,7 @@ describe.each(getConfiguredTestDialects())(
 
     it("names the person and the key a row is by, only where its words already name them", async () => {
       const f = await boot(dialect);
+      await nameThePeople(f.t, f);
       const keysReader = await userWhoMay(f.t, "al-keys-reader", "read", [
         "activity-log",
         POSTS,
@@ -1355,7 +1376,7 @@ describe.each(getConfiguredTestDialects())(
           createdAt: at(9),
           actorType: "user",
           userId: f.editor,
-          userName: f.editor,
+          userName: NAMES.editor,
           ...onPost,
         },
         {
@@ -1363,7 +1384,7 @@ describe.each(getConfiguredTestDialects())(
           createdAt: at(8),
           actorType: "user",
           userId: f.admin,
-          userName: f.admin,
+          userName: NAMES.admin,
           agentName: "Claude Code",
           door: "command",
           ...onPost,
@@ -1438,17 +1459,17 @@ describe.each(getConfiguredTestDialects())(
           person?: { id: string | null; name: string };
         };
       expect(actorOf("by-editor")).toMatchObject({
-        person: { id: f.editor, name: actorOf("by-editor").words },
+        person: { id: f.editor, name: NAMES.editor },
       });
       expect(actorOf("by-editor")).not.toHaveProperty("key");
       // An agent's person is the one it acted for.
       expect(actorOf("agent-for-admin")).toMatchObject({
-        person: { id: f.admin, name: f.admin },
+        person: { id: f.admin, name: NAMES.admin },
       });
       // Through a key, the key's maker, as the words name them.
       expect(actorOf("agent-through-key")).toMatchObject({
-        person: { id: f.owner, name: f.owner },
-        key: { id: KEY_ID, name: "Till sync", madeBy: f.owner },
+        person: { id: f.owner, name: NAMES.owner },
+        key: { id: KEY_ID, name: "Till sync", madeBy: NAMES.owner },
       });
       // A key's own row names no person.
       expect(actorOf("by-key")).not.toHaveProperty("person");
@@ -1478,6 +1499,7 @@ describe.each(getConfiguredTestDialects())(
 
     it("says who made a key on its own row only to a reader who may read API key changes", async () => {
       const f = await boot(dialect);
+      await nameThePeople(f.t, f);
       const keysReader = await userWhoMay(f.t, "al-keys-reader", "read", [
         "activity-log",
         POSTS,
@@ -1527,9 +1549,9 @@ describe.each(getConfiguredTestDialects())(
       expect(lister.actor.key).toEqual({
         id: KEY_ID,
         name: "Till sync",
-        madeBy: f.owner,
+        madeBy: NAMES.owner,
       });
-      expect(owner.actor.key?.madeBy).toBe(f.owner);
+      expect(owner.actor.key?.madeBy).toBe(NAMES.owner);
       expect(editor.actor.key).toEqual({
         id: KEY_ID,
         name: "Till sync",
@@ -1619,10 +1641,12 @@ describe.each(getConfiguredTestDialects())(
       const DAY = 24 * 60 * 60 * 1000;
       // This test app configures no retention, so nothing is pruned: kept
       // forever, the agents' reads' built-in window aside.
+      // Agents' reads are content activity, kept as long as it is: no pass
+      // prunes them apart, so no window of their own is claimed.
       expect(await retentionOf()).toEqual({
         activityMaxAgeMs: false,
         securityMaxAgeMs: false,
-        agentReadsMaxAgeMs: DEFAULT_AGENT_READ_MAX_AGE_MS,
+        agentReadsMaxAgeMs: false,
       });
       // The windows the site was configured with, defaults included.
       const config = f.t.getService("config");
@@ -1632,7 +1656,7 @@ describe.each(getConfiguredTestDialects())(
       expect(await retentionOf()).toEqual({
         activityMaxAgeMs: 30 * DAY,
         securityMaxAgeMs: DEFAULT_AUTH_MAX_AGE_MS,
-        agentReadsMaxAgeMs: DEFAULT_AGENT_READ_MAX_AGE_MS,
+        agentReadsMaxAgeMs: 30 * DAY,
       });
       // A configuration saved since boot is the one the passes prune with.
       setAuditRetention(
@@ -1644,7 +1668,7 @@ describe.each(getConfiguredTestDialects())(
       expect(await retentionOf()).toEqual({
         activityMaxAgeMs: 365 * DAY,
         securityMaxAgeMs: false,
-        agentReadsMaxAgeMs: DEFAULT_AGENT_READ_MAX_AGE_MS,
+        agentReadsMaxAgeMs: 365 * DAY,
       });
     });
 
@@ -1753,6 +1777,108 @@ describe.each(getConfiguredTestDialects())(
         .getService("generalSettingsService")
         .updateSettings({ timezone: "Asia/Karachi" });
       expect(await timezoneOf()).toBe("Asia/Karachi");
+    });
+
+    it("narrows the Editor to a colleague's rows they could already see, and no others", async () => {
+      const f = await boot(dialect);
+      // The Admin acted on a collection the Editor reads, and on one whose
+      // rule refuses the Editor; the owner acted on the first.
+      await insertActivity(f.t, [
+        {
+          id: "a-admin-post",
+          createdAt: at(9),
+          actorType: "user",
+          userId: f.admin,
+          collection: POSTS,
+          subjectKind: "collection",
+        },
+        {
+          id: "a-admin-locked",
+          createdAt: at(8),
+          actorType: "user",
+          userId: f.admin,
+          collection: LOCKED,
+          subjectKind: "collection",
+        },
+        {
+          id: "a-owner-post",
+          createdAt: at(7),
+          actorType: "user",
+          userId: f.owner,
+          collection: POSTS,
+          subjectKind: "collection",
+        },
+      ]);
+      const seenAll = await seen(f.editor);
+      // The control: the Editor sees the colleagues' rows on posts, and not
+      // the Admin's on the locked collection.
+      expect(seenAll).toEqual(
+        expect.arrayContaining(["admin-post", "owner-post"])
+      );
+      expect(seenAll).not.toContain("admin-locked");
+      // By the Admin's id, as an item gives it: only the Admin's rows the
+      // Editor could already see.
+      const byAdmin = await seen(f.editor, { who: `user:${f.admin}` });
+      expect(byAdmin).toEqual(["admin-post"]);
+      for (const label of byAdmin) expect(seenAll).toContain(label);
+    });
+
+    it("shows an entry's row, a Single's row and an agent's read only the facts their kinds declare", async () => {
+      const f = await boot(dialect);
+      // Raw rows, each with a key its kind does not declare beside ones it
+      // does, as a row written around the projection would hold them.
+      const planted = { planted: "a value nobody reviewed" };
+      // A Single's row names its document, as its writer records it.
+      const single = await f.t.nextly.updateSingle({
+        slug: OPEN_SINGLE,
+        data: { headline: "Open on Sunday", _overwrite: true },
+      });
+      await insertActivity(f.t, [
+        {
+          id: "entry-saved",
+          createdAt: at(9),
+          actorType: "user",
+          userId: f.owner,
+          collection: POSTS,
+          subjectKind: "collection",
+          entryId: f.post,
+          metadata: { published: true, changedFields: ["title"], ...planted },
+        },
+        {
+          id: "single-saved",
+          createdAt: at(8),
+          actorType: "user",
+          userId: f.owner,
+          collection: OPEN_SINGLE,
+          subjectKind: "single",
+          entryId: String(single.item.id),
+          metadata: { locales: ["en"], ...planted },
+        },
+        {
+          id: "agent-read",
+          createdAt: at(7),
+          actorType: "user",
+          userId: f.owner,
+          action: "read",
+          agentName: "Cursor",
+          door: "command",
+          collection: POSTS,
+          subjectKind: "collection",
+          entryId: f.post,
+          metadata: { shared: true, ...planted },
+        },
+      ]);
+      const read = await page(f.owner, { limit: "100" });
+      const factsOf = (id: string) =>
+        read.items.find(item => item.id === `activity:${id}`)?.facts;
+      // The control: the agent's read is one, filed under its own kind.
+      expect(
+        read.items.find(item => item.id === "activity:agent-read")?.kind.id
+      ).toBe("agent-read");
+      expect(factsOf("entry-saved")).toEqual({ published: true });
+      expect(factsOf("single-saved")).toEqual({ locales: ["en"] });
+      expect(factsOf("agent-read")).toEqual({ shared: true });
+      expect(JSON.stringify(read.items)).not.toContain("a value nobody");
     });
   }
 );

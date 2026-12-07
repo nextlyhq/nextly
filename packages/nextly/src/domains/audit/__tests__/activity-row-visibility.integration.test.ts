@@ -1879,9 +1879,13 @@ describe.each(getConfiguredTestDialects())(
           .select()
           .from(getDialectTables(t.adapter.dialect).activityLog)
       ).map(row => ({ source: "activity", row }));
-      expect(await visibleActivityRows(rows, viewer)).toMatchObject({
-        incomplete: false,
-      });
+      // The control, on the same rows and the same reader: the row is shown,
+      // in a whole answer.
+      const before = await visibleActivityRows(rows, viewer);
+      expect(before.rows.map(entry => entry.row.entryTitle)).toEqual([
+        "plain-read",
+      ]);
+      expect(before.incomplete).toBe(false);
       grantLookup.failsFor = editor;
       expect(await visibleActivityRows(rows, viewer)).toEqual({
         rows: [],
