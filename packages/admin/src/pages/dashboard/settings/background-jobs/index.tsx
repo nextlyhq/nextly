@@ -40,6 +40,7 @@ import { Link } from "@admin/components/ui/link";
 import { ROUTES } from "@admin/constants/routes";
 import { JOBS_POLL_INTERVAL_MS, useJobs } from "@admin/hooks/queries/useJobs";
 import { useCan } from "@admin/hooks/useCan";
+import { useCurrentUserId } from "@admin/hooks/useCurrentUserId";
 import { useSearchParams } from "@admin/hooks/useSearchParams";
 import { getSearchParam, type SearchParams } from "@admin/lib/search-params";
 import {
@@ -198,6 +199,8 @@ function JobsWindowNote({
 
 export const BackgroundJobsContent: React.FC = () => {
   const canRead = useCan("manage-background-jobs");
+  // Whose actions read "by you" on the rows.
+  const viewerId = useCurrentUserId();
   const fromUrl = jobsFilterFromUrl(useSearchParams());
   // The kind is the URL's alone, so the way back to every kind is a link. The
   // status follows the URL when it changes and is the select's otherwise.
@@ -292,6 +295,7 @@ export const BackgroundJobsContent: React.FC = () => {
         now={now}
         onStatusChange={setStatus}
         onWindowSizeChange={setWindowSize}
+        viewerId={viewerId}
       />
 
       <JobsWindowNote

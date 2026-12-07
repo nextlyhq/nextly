@@ -2,8 +2,9 @@
  * Retry and Cancel on Settings › Background Jobs, in a real browser, by
  * keyboard alone.
  *
- * A failed job is retried from its row's "…" menu: it shows as waiting, with
- * who retried it, and the outcome is said in a polite live region. A waiting
+ * A failed job is retried from its row's "…" menu: it shows as waiting,
+ * "Retried by you", since the person reading did it, and the outcome is said
+ * in a polite live region. A waiting
  * job is cancelled: Cancel asks once, in its status's line, and the row then
  * shows Cancelled and who cancelled it. A job whose run-as person no longer
  * exists is refused, in the words its reason chooses. The Cancelled filter
@@ -181,7 +182,7 @@ test("a failed job is retried from its row's menu, by keyboard, and says who ret
   await expect(saidPolitely(page, "Job queued again")).toBeVisible();
   await expect(row(page, SLUG.retry)).toContainText("Waiting");
   await expect(row(page, SLUG.retry)).toContainText(
-    "Retried by Spec Author · just now"
+    "Retried by you · just now"
   );
 });
 
@@ -249,9 +250,7 @@ for (const theme of ["light", "dark"] as const) {
 
     await expect(saidPolitely(page, "Job cancelled")).toBeVisible();
     await expect(row(page, slug)).toContainText("Cancelled");
-    await expect(row(page, slug)).toContainText(
-      "Cancelled by Spec Author · just now"
-    );
+    await expect(row(page, slug)).toContainText("Cancelled by you · just now");
     // The row has nothing left to offer, and focus is on the page's heading
     // rather than lost with the menu.
     await expect(
@@ -279,7 +278,7 @@ for (const theme of ["light", "dark"] as const) {
 
     const table = page.getByRole("table", { name: "Background jobs" });
     for (const slug of Object.values(SLUG.cancel)) {
-      await expect(row(page, slug)).toContainText("Cancelled by Spec Author");
+      await expect(row(page, slug)).toContainText("Cancelled by you");
     }
     // Every status cell the filtered table shows says Cancelled.
     const statuses = table.getByRole("row").locator("td:first-child");

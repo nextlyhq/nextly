@@ -37,6 +37,9 @@ vi.mock("@admin/hooks/queries/useJobs", async importOriginal => ({
   useJobs: (params: unknown, opts: unknown) => useJobs(params, opts),
   JOBS_POLL_INTERVAL_MS: 15_000,
 }));
+vi.mock("@admin/hooks/useCurrentUserId", () => ({
+  useCurrentUserId: () => "u-viewer",
+}));
 vi.mock("@admin/hooks/useCan", () => ({ useCan: () => true }));
 
 function job(overrides: Partial<JobListItem> = {}): JobListItem {

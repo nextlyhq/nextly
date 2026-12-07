@@ -95,12 +95,20 @@ export function cancelLine(job: JobListItem, now: Date): string | null {
 }
 
 /**
- * Who an action names: a person by the name they had then, an API key by its
- * label. A deleted person is no longer named, and the site's own code is
- * nobody.
+ * Who an action names: "you" when it was the person reading, matched by the
+ * account id the job stored; another person by the name they had then; an
+ * API key by its label. A deleted person is no longer named, and the site's
+ * own code is nobody. `viewerId` is the signed-in person's id, or `null`
+ * while it isn't known, when nobody is "you".
  */
-export function actorName(by: JobPersonAction["by"]): string {
+export function actorName(
+  by: JobPersonAction["by"],
+  viewerId: string | null = null
+): string {
   if (by === null) return "the site’s own code";
+  if (by.type === "user" && by.id !== null && by.id === viewerId) {
+    return "you";
+  }
   if (by.type === "apiKey") {
     return by.name === null ? "an API key" : `API key “${by.name}”`;
   }
@@ -109,8 +117,12 @@ export function actorName(by: JobPersonAction["by"]): string {
 }
 
 /** "by {who} · {when}" for one recorded action. */
-function byWhen(entry: JobPersonAction, now: Date): string {
-  return `by ${actorName(entry.by)} · ${formatJobPastAge(entry.at, now)}`;
+function byWhen(
+  entry: JobPersonAction,
+  now: Date,
+  viewerId: string | null
+): string {
+  return `by ${actorName(entry.by, viewerId)} · ${formatJobPastAge(entry.at, now)}`;
 }
 
 /** The latest Cancel the job records, if any. */
@@ -121,25 +133,31 @@ function latestCancel(job: JobListItem): JobPersonAction | undefined {
 /**
  * The line under a job's name: who last retried or cancelled it and when, a
  * running job's requested cancel, or a sweep's "Runs automatically, every
- * round". `null` for a job nobody acted on.
+ * round". `null` for a job nobody acted on. The signed-in person's own
+ * actions say "by you" (`viewerId`, see {@link actorName}).
  */
-export function jobRowNote(job: JobListItem, now: Date): string | null {
+export function jobRowNote(
+  job: JobListItem,
+  now: Date,
+  viewerId: string | null = null
+): string | null {
   if (cancelRequested(job)) {
     const cancel = latestCancel(job);
     const who =
       cancel === undefined
         ? `· ${formatJobPastAge(job.cancelRequestedAt ?? job.updatedAt, now)}`
-        : byWhen(cancel, now);
+        : byWhen(cancel, now, viewerId);
     return `Cancel requested ${who} · no further attempts`;
   }
   const latest = job.personActions.at(-1);
   if (latest !== undefined) {
-    if (latest.action === "retry") return `Retried ${byWhen(latest, now)}`;
+    if (latest.action === "retry")
+      return `Retried ${byWhen(latest, now, viewerId)}`;
     // A cancel asked of a running attempt that then succeeded is still
     // told, as asked rather than as done.
     return job.status === "cancelled"
-      ? `Cancelled ${byWhen(latest, now)}`
-      : `Cancel requested ${byWhen(latest, now)}`;
+      ? `Cancelled ${byWhen(latest, now, viewerId)}`
+      : `Cancel requested ${byWhen(latest, now, viewerId)}`;
   }
   return job.sweep ? "Runs automatically, every round" : null;
 }

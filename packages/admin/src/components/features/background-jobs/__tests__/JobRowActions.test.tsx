@@ -21,14 +21,19 @@ import type { JobListItem } from "@admin/types/jobs";
 
 import { JobsTable } from "../JobsTable";
 
-const { fetcher, toast } = vi.hoisted(() => ({
+const { fetcher, toast, measured } = vi.hoisted(() => ({
   fetcher: vi.fn(),
   toast: { loading: vi.fn(), success: vi.fn(), error: vi.fn() },
+  // The table's measured width; null, as jsdom measures, unless a test sets it.
+  measured: { width: null as number | null },
 }));
 
 vi.mock("@admin/lib/api/fetcher", () => ({
   fetcher: (path: string, init?: RequestInit, isProtected?: boolean) =>
     fetcher(path, init, isProtected),
+}));
+vi.mock("@admin/components/shared/preview/useMeasuredWidth", () => ({
+  useMeasuredWidth: () => measured.width,
 }));
 vi.mock("@admin/components/ui", async importOriginal => ({
   ...(await importOriginal<object>()),
@@ -56,7 +61,7 @@ function job(overrides: Partial<JobListItem> = {}): JobListItem {
   };
 }
 
-function showTable(rows: JobListItem[]) {
+function showTable(rows: JobListItem[], viewerId: string | null = null) {
   return render(
     <JobsTable
       rows={rows}
@@ -64,9 +69,14 @@ function showTable(rows: JobListItem[]) {
       now={NOW}
       onStatusChange={() => {}}
       onWindowSizeChange={() => {}}
+      viewerId={viewerId}
     />
   );
 }
+
+beforeEach(() => {
+  measured.width = null;
+});
 
 /** The wide table; the cards render beside it in jsdom. */
 const table = () => within(screen.getByRole("table"));
@@ -273,5 +283,73 @@ describe("the Cancelled filter and the record of who acted", () => {
     expect(
       screen.getAllByText("Cancelled by Ada Lovelace · 1 hour ago")
     ).toHaveLength(2);
+  });
+});
+
+describe("who acted, as the person reading sees it", () => {
+  const cancelledBy = (id: string, name: string) =>
+    job({
+      status: "cancelled",
+      personActions: [
+        {
+          action: "cancel",
+          at: "2026-12-07T11:00:00.000Z",
+          by: { type: "user", id, name },
+        },
+      ],
+    });
+
+  it("says you for the signed-in person's own cancel", () => {
+    showTable([cancelledBy("u1", "Ada Lovelace")], "u1");
+    expect(screen.getAllByText("Cancelled by you · 1 hour ago")).toHaveLength(
+      2
+    );
+  });
+
+  it("names anyone else", () => {
+    showTable([cancelledBy("u2", "Omar Haddad")], "u1");
+    expect(
+      screen.getAllByText("Cancelled by Omar Haddad · 1 hour ago")
+    ).toHaveLength(2);
+  });
+});
+
+describe("the table's columns by its width", () => {
+  const retrying = job({
+    status: "retrying",
+    attemptCount: 2,
+    nextAttemptAt: "2026-12-07T12:03:00.000Z",
+  });
+  const headers = () =>
+    table()
+      .getAllByRole("columnheader")
+      .map(cell => cell.textContent);
+
+  it("shows Attempts and Due where the table is wide", () => {
+    measured.width = 1046;
+    showTable([retrying]);
+    expect(headers()).toEqual([
+      "Status",
+      "Job",
+      "Attempts",
+      "Last error",
+      "Due",
+      "Last activity",
+      "Actions",
+    ]);
+    expect(table().queryByText("Due in 3 minutes")).toBeNull();
+  });
+
+  it("drops Attempts and Due where it is narrower, and says Due under the name", () => {
+    measured.width = 662;
+    showTable([retrying]);
+    expect(headers()).toEqual([
+      "Status",
+      "Job",
+      "Last error",
+      "Last activity",
+      "Actions",
+    ]);
+    expect(table().getByText("Due in 3 minutes")).toBeInTheDocument();
   });
 });

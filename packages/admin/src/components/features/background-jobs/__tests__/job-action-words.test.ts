@@ -222,6 +222,31 @@ describe("the line under the job", () => {
     expect(jobRowNote(job(), NOW)).toBeNull();
   });
 
+  it("says you for the signed-in person's own action, matched by stored id", () => {
+    const row = job({
+      status: "waiting",
+      personActions: [acted("retry", "2026-12-07T11:59:50.000Z")],
+    });
+    expect(jobRowNote(row, NOW, "u1")).toBe("Retried by you · just now");
+    // Another person reading the same row sees the name.
+    expect(jobRowNote(row, NOW, "u2")).toBe(
+      "Retried by Ada Lovelace · just now"
+    );
+    expect(jobRowNote(row, NOW, null)).toBe(
+      "Retried by Ada Lovelace · just now"
+    );
+  });
+
+  it("never calls a key, a deleted person or nobody you", () => {
+    expect(
+      actorName({ type: "apiKey", id: "u1", name: "Deploy bot" }, "u1")
+    ).toBe("API key “Deploy bot”");
+    expect(
+      actorName({ type: "user", id: null, name: null, erased: true }, null)
+    ).toBe("a deleted user");
+    expect(actorName(null, "u1")).toBe("the site’s own code");
+  });
+
   it("names whoever acted as the job recorded them", () => {
     expect(actorName(null)).toBe("the site’s own code");
     expect(actorName({ type: "apiKey", id: "k1", name: "Deploy bot" })).toBe(

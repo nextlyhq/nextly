@@ -30,6 +30,9 @@ vi.mock("@admin/hooks/queries/useJobs", async importOriginal => ({
   useJobs: (params: unknown, opts: unknown) => useJobs(params, opts),
   JOBS_POLL_INTERVAL_MS: 15_000,
 }));
+vi.mock("@admin/hooks/useCurrentUserId", () => ({
+  useCurrentUserId: () => "u-viewer",
+}));
 vi.mock("@admin/hooks/useCan", () => ({
   useCan: (slug: string) => canFor(slug),
 }));
@@ -117,6 +120,32 @@ describe("what the background jobs screen admits to", () => {
       )
     ).toBeVisible();
     expect(screen.queryByText(/Read-only/i)).toBeNull();
+  });
+
+  it("tells the signed-in person their own action as theirs", () => {
+    useJobs.mockReturnValue(
+      window_(
+        [
+          job({
+            status: "cancelled",
+            state: "cancelled",
+            personActions: [
+              {
+                action: "cancel",
+                at: "2026-09-02T11:30:00.000Z",
+                by: { type: "user", id: "u-viewer", name: "Ada Lovelace" },
+              },
+            ],
+          }),
+        ],
+        false
+      )
+    );
+    render(<BackgroundJobsContent />);
+    expect(screen.getAllByText(/^Cancelled by you · /).length).toBeGreaterThan(
+      0
+    );
+    expect(screen.queryByText(/Cancelled by Ada Lovelace/)).toBeNull();
   });
 
   it("refuses the whole screen without the permission, and asks for nothing", () => {
