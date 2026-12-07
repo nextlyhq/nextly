@@ -11,6 +11,7 @@ import { runAsPrincipal } from "../auth/principal-scope";
 import type { RequestActor } from "../auth/request-actor";
 import { buildUserContext } from "../auth/user-context";
 import type { FieldConfig } from "../collections/fields/types";
+import { serviceGuidedOnRefusal } from "../direct-api/checked-by-default-guidance";
 import {
   buildMutationMessage,
   createErrorFromSingleResult,
@@ -293,10 +294,14 @@ export async function runAsCalled<T>(
   run: (resolved: Awaited<ReturnType<typeof resolveServiceOpts>>) => Promise<T>
 ): Promise<T> {
   const named = opts ?? {};
-  const resolved = await resolveServiceOpts(named);
-  return runAsPrincipal(named.principal ?? null, () =>
-    runWithCallerScope(resolved.authenticatedScope, () => run(resolved))
-  );
+  // A refusal of a call that relied on the old trusted default says so
+  // (`serviceGuidedOnRefusal`).
+  return serviceGuidedOnRefusal(named, async () => {
+    const resolved = await resolveServiceOpts(named);
+    return runAsPrincipal(named.principal ?? null, () =>
+      runWithCallerScope(resolved.authenticatedScope, () => run(resolved))
+    );
+  });
 }
 
 /** The `as` values a plugin service call may name. */
@@ -1243,8 +1248,14 @@ function translateServiceOpts(
       };
       // Each call with one memo of access lookups, so the caller named by
       // `as: "user"` is looked up once for the call and its rows; a call made
-      // inside a request shares that request's memo.
-      return (...args: unknown[]) => runWithAccessMemo(() => accessCall(args));
+      // inside a request shares that request's memo. A refusal of a call that
+      // relied on the old trusted default says so (`serviceGuidedOnRefusal`).
+      return (...args: unknown[]) =>
+        runWithAccessMemo(() =>
+          serviceGuidedOnRefusal(args[idx] as ServiceOpts | undefined, () =>
+            accessCall(args)
+          )
+        );
     },
   });
 }

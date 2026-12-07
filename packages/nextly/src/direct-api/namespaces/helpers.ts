@@ -46,6 +46,7 @@ import { assertRunnableAsPrincipal } from "../../plugins/principals/run-as";
 import { withCurrentSchema } from "../../route-handler/schema-version";
 import type { TrustBound } from "../../services/collections/trust-grant";
 import type { RequestContext } from "../../shared/types/index";
+import { guidedOnRefusal } from "../checked-by-default-guidance";
 import type {
   DirectAPIConfig,
   FieldGroupDefinition,
@@ -113,9 +114,15 @@ export async function runAsCaller<
   // reads only through the reader it is handed, whose reads leave the frame.
   const refused = refusedInsideNamedQuery("a collection or Single operation");
   if (refused !== undefined) throw refused;
-  return withCurrentSchema(() =>
-    withCurrentLanguages(() =>
-      runWithAccessMemo(() => runAsCallerInMemo(defaultConfig, args, operation))
+  // A refusal of a call that relied on the old trusted default says so
+  // (`guidedOnRefusal`).
+  return guidedOnRefusal(defaultConfig, [args], () =>
+    withCurrentSchema(() =>
+      withCurrentLanguages(() =>
+        runWithAccessMemo(() =>
+          runAsCallerInMemo(defaultConfig, args, operation)
+        )
+      )
     )
   );
 }
@@ -126,23 +133,32 @@ export async function runAsCaller<
  * runs a collection or Single call: for a namespace whose calls reach content
  * without passing through `runAsCaller`, such as a form submission or a field group's change.
  */
-export function withLanguagesPinned<N extends object>(namespace: N): N {
+export function withLanguagesPinned<N extends object>(
+  namespace: N,
+  guidedBy?: DirectAPIConfig
+): N {
   const members: [string, unknown][] = Object.entries(namespace);
   return Object.fromEntries(
     members.map(([name, member]) => [
       name,
       // A namespace inside a namespace (`media.folders`) is pinned the same way.
       isPlainNamespace(member)
-        ? withLanguagesPinned(member)
+        ? withLanguagesPinned(member, guidedBy)
         : typeof member === "function"
-          ? (...args: unknown[]) =>
+          ? (...args: unknown[]) => {
               // Every method of these namespaces returns a promise; wrapped, a value one returned
               // directly still reaches the caller as a resolved promise.
-              withCurrentSchema(() =>
-                withCurrentLanguages(() =>
-                  Promise.resolve(member.apply(namespace, args))
-                )
-              )
+              const run = () =>
+                withCurrentSchema(() =>
+                  withCurrentLanguages(() =>
+                    Promise.resolve(member.apply(namespace, args))
+                  )
+                );
+              // A namespace the access default judges is handed its
+              // instance's defaults, so a refusal of a call that relied on the
+              // old trusted default says so (`guidedOnRefusal`).
+              return guidedBy ? guidedOnRefusal(guidedBy, args, run) : run();
+            }
           : member,
     ])
   ) as N;

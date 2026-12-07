@@ -364,31 +364,65 @@ export class Nextly implements NextlyContext {
       overrideAccess: config.overrideAccess === true,
     };
 
-    this.users = withLanguagesPinned(createUsersNamespace(this));
-    this.media = withLanguagesPinned(createMediaNamespace(this));
+    // A namespace the access default judges is handed the instance's defaults,
+    // so a refusal of a call that relied on the old trusted default says so.
+    // The ones it does not judge (`forms`, `access`, `jobs`, `notices`, `ai`,
+    // `files`) are not, since trust would change nothing there.
+    this.users = withLanguagesPinned(
+      createUsersNamespace(this),
+      this.defaultConfig
+    );
+    this.media = withLanguagesPinned(
+      createMediaNamespace(this),
+      this.defaultConfig
+    );
     // One language list per call, as the collection and Single methods have through
     // `runAsCaller`: a submission writes an entry, and a field group's change seeds its rows.
     // Every namespace runs each call that way, with the stored schema version checked first, as a
     // request does, so no namespace is a door around either.
     this.forms = withLanguagesPinned(createFormsNamespace(this));
-    this.fieldGroups = withLanguagesPinned(createFieldGroupsNamespace(this));
-    this.email = withLanguagesPinned(createEmailNamespace(this));
+    this.fieldGroups = withLanguagesPinned(
+      createFieldGroupsNamespace(this),
+      this.defaultConfig
+    );
+    this.email = withLanguagesPinned(
+      createEmailNamespace(this),
+      this.defaultConfig
+    );
     this.emailProviders = withLanguagesPinned(
-      createEmailProvidersNamespace(this)
+      createEmailProvidersNamespace(this),
+      this.defaultConfig
     );
     this.emailTemplates = withLanguagesPinned(
-      createEmailTemplatesNamespace(this)
+      createEmailTemplatesNamespace(this),
+      this.defaultConfig
     );
     this.emailDeliveries = withLanguagesPinned(
-      createEmailDeliveriesNamespace(this)
+      createEmailDeliveriesNamespace(this),
+      this.defaultConfig
     );
-    this.userFields = withLanguagesPinned(createUserFieldsNamespace(this));
-    this.roles = withLanguagesPinned(createRolesNamespace(this));
-    this.permissions = withLanguagesPinned(createPermissionsNamespace(this));
+    this.userFields = withLanguagesPinned(
+      createUserFieldsNamespace(this),
+      this.defaultConfig
+    );
+    this.roles = withLanguagesPinned(
+      createRolesNamespace(this),
+      this.defaultConfig
+    );
+    this.permissions = withLanguagesPinned(
+      createPermissionsNamespace(this),
+      this.defaultConfig
+    );
     this.access = withLanguagesPinned(createAccessNamespace(this));
-    this.apiKeys = withLanguagesPinned(createApiKeysNamespace(this));
+    this.apiKeys = withLanguagesPinned(
+      createApiKeysNamespace(this),
+      this.defaultConfig
+    );
     this.jobs = withLanguagesPinned(createJobsNamespace());
-    this.releases = withLanguagesPinned(createReleasesNamespace(this));
+    this.releases = withLanguagesPinned(
+      createReleasesNamespace(this),
+      this.defaultConfig
+    );
     this.notices = withLanguagesPinned(createNoticesNamespace());
     // `onUsage` kept as it is: the pinning wraps a method's answer in a
     // promise, and this one answers with the function that stops listening.
@@ -397,12 +431,22 @@ export class Nextly implements NextlyContext {
       ...withLanguagesPinned(ai),
       onUsage: listener => ai.onUsage(listener),
     };
-    this.translations = withLanguagesPinned(createTranslationsNamespace(this));
-    this.versions = withLanguagesPinned(createVersionsNamespace(this));
-    this.contentEvents = withLanguagesPinned(
-      createContentEventsNamespace(this)
+    this.translations = withLanguagesPinned(
+      createTranslationsNamespace(this),
+      this.defaultConfig
     );
-    this.workflows = withLanguagesPinned(createWorkflowsNamespace(this));
+    this.versions = withLanguagesPinned(
+      createVersionsNamespace(this),
+      this.defaultConfig
+    );
+    this.contentEvents = withLanguagesPinned(
+      createContentEventsNamespace(this),
+      this.defaultConfig
+    );
+    this.workflows = withLanguagesPinned(
+      createWorkflowsNamespace(this),
+      this.defaultConfig
+    );
     this.principals = createNextlyPrincipals();
     this.files = withLanguagesPinned(createFilesNamespace());
 
