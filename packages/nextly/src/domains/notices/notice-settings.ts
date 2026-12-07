@@ -62,6 +62,12 @@ export interface NoticeSetting {
   email: boolean;
   /** The kind's own defaults, which "Reset to defaults" returns to. */
   defaults: NoticeChoice;
+  /**
+   * Whether the person set either switch themselves, so "Reset to defaults"
+   * has something to undo: true even where a later default now matches
+   * what they chose, since their choice still stands over it.
+   */
+  overridden: boolean;
   /** When its email goes, or `null` for a kind that is never emailed. */
   emailTiming: NoticeEmailTiming | null;
   /** The switches the person cannot change now, and why is the kind's. */
@@ -167,6 +173,8 @@ async function settingOf(
     critical: isCriticalKind(kind),
     ...choice,
     defaults,
+    overridden:
+      stored !== undefined && (stored.inApp !== null || stored.email !== null),
     emailTiming,
     locked: lockedOf(kind, choice),
     siteEmail: await siteEmailOf(kind),

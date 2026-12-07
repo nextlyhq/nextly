@@ -304,6 +304,39 @@ describe.each(getConfiguredTestDialects())(
       expect(await storedCount()).toBe(0);
     });
 
+    it("says a choice is still the person's own where a later default matches it, until reset", async () => {
+      const { notices, people } = await boot(dialect);
+      const alice = people.alice!;
+      const kindOf = async () =>
+        (await notices.settingsOf(alice)).find(
+          row => row.kind === "test.assigned"
+        )!;
+      expect((await kindOf()).overridden).toBe(false);
+      await notices.updateSetting(alice, "test.assigned", { email: false });
+      // A later release turns the kind's email off by default.
+      clearNoticeKindsForTests();
+      for (const kind of KINDS) {
+        registerNoticeKind(
+          kind === assigned
+            ? defineNoticeKind({
+                ...assigned,
+                channels: {
+                  inApp: true,
+                  email: false,
+                  emailTiming: "ifUnread",
+                },
+              })
+            : kind
+        );
+      }
+      const matched = await kindOf();
+      expect([matched.email, matched.defaults.email]).toEqual([false, false]);
+      // Still theirs, so Reset has it to undo.
+      expect(matched.overridden).toBe(true);
+      expect(await notices.resetSettings(alice)).toBe(1);
+      expect((await kindOf()).overridden).toBe(false);
+    });
+
     it("follows a default that changes later on the switch the person never changed", async () => {
       const { notices, people } = await boot(dialect);
       const alice = people.alice!;
