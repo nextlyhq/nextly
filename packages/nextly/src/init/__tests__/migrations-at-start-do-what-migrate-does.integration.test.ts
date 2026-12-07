@@ -499,7 +499,8 @@ describe.each(getConfiguredTestDialects())(
 
     /**
      * The database upgrades `url` records: each one's outcome and the files
-     * it applied, as the site's own work, in the order they ran.
+     * it applied, as the site's own work. In no order: MySQL keeps whole
+     * seconds, so rows written in one second have none.
      */
     async function upgradeRows(
       url: string
@@ -508,7 +509,7 @@ describe.each(getConfiguredTestDialects())(
       try {
         const rows = await rowsOf(
           adapter,
-          "SELECT actor_type, user_id, metadata, created_at FROM activity_log WHERE action = 'run' AND collection = 'system-runs' ORDER BY created_at"
+          "SELECT actor_type, user_id, metadata FROM activity_log WHERE action = 'run' AND collection = 'system-runs'"
         );
         return rows.map(row => {
           expect(field(row, "actor_type")).toBe("system");

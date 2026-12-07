@@ -251,13 +251,13 @@ describeEachDialect("db:sync and what the database refuses", dialect => {
   const q = (name: string) =>
     dialect === "mysql" ? `\`${name}\`` : `"${name}"`;
 
-  /** Each schema sync the database records, in order: its outcome, and why it failed. */
+  /** Each schema sync the database records: its outcome, and why it failed. */
   async function syncRows(): Promise<Record<string, unknown>[]> {
     const rows = await adapter.executeQuery<{
       actor_type: string;
       metadata: string;
     }>(
-      `SELECT ${q("actor_type")}, ${q("metadata")} FROM ${q("activity_log")} WHERE ${q("action")} = 'run' AND ${q("collection")} = 'system-runs' ORDER BY ${q("created_at")}`
+      `SELECT ${q("actor_type")}, ${q("metadata")} FROM ${q("activity_log")} WHERE ${q("action")} = 'run' AND ${q("collection")} = 'system-runs'`
     );
     return rows.map(row => {
       expect(row.actor_type).toBe("system");
@@ -317,11 +317,17 @@ describeEachDialect("db:sync and what the database refuses", dialect => {
       expect(run.said.some(m => m.startsWith("Permissions:"))).toBe(true);
 
       // Each sync is one activity row, the site's own: the first finished,
-      // this one failed, with the refusal's code and never its words.
-      expect(await syncRows()).toEqual([
-        { outcome: "finished" },
-        { outcome: "failed", failedReason: "ENTITIES_NOT_SYNCED" },
-      ]);
+      // this one failed, with the refusal's code and never its words. Picked
+      // by what each records: MySQL keeps whole seconds, so two rows written
+      // in one second have no order.
+      const rows = await syncRows();
+      expect(rows).toHaveLength(2);
+      expect(rows).toEqual(
+        expect.arrayContaining([
+          { outcome: "finished" },
+          { outcome: "failed", failedReason: "ENTITIES_NOT_SYNCED" },
+        ])
+      );
     }, 120_000);
 
     it("tries it again in the next run, which records it applied", async () => {
