@@ -176,7 +176,7 @@ function SettingRow({ row }: { row: NoticeSetting }): JSX.Element {
 interface ShownSetting {
   inApp: boolean;
   email: boolean;
-  /** The row's change is being saved: its switches wait until it is. */
+  /** The row's change is being saved: its switches ignore presses until it is. */
   saving: boolean;
   save: (change: Omit<NoticeSettingChange, "kind">) => void;
 }
@@ -272,7 +272,7 @@ function SettingSwitch({
   label: string;
   checked: boolean;
   locked: boolean;
-  /** Its row's change is being saved: pressable again once it is. */
+  /** Its row's change is being saved: it takes presses again once it is. */
   saving: boolean;
   onChange: (value: boolean) => void;
 }): JSX.Element {
@@ -280,9 +280,15 @@ function SettingSwitch({
     <div className="flex flex-col gap-1">
       <Switch
         checked={checked}
-        disabled={locked || saving}
+        disabled={locked}
+        // Unavailable rather than disabled while its row saves, so the
+        // switch just pressed keeps keyboard focus, as Reset does.
+        aria-disabled={saving}
+        className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
         aria-label={label}
-        onCheckedChange={onChange}
+        onCheckedChange={value => {
+          if (!saving) onChange(value);
+        }}
       />
       {locked ? (
         <span className="flex items-start gap-1 text-xs text-muted-foreground">

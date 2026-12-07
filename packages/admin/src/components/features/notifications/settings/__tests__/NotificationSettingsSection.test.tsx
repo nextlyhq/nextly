@@ -251,33 +251,35 @@ describe("the Notifications section", () => {
     expect(screen.getByText("can't email this one")).toBeVisible();
   });
 
-  it("takes one save at a time per row: the other switch waits while one saves", async () => {
+  it("takes one save at a time per row: the other switch waits while one saves, and focus stays", async () => {
     let answer: () => void = () => undefined;
     server.hold = new Promise(resolve => {
       answer = resolve;
     });
     renderSection([ASSIGNED, TRANSLATIONS]);
-    await userEvent.click(
-      await screen.findByRole("switch", { name: "Assigned to you: Email" })
-    );
-    await waitFor(() =>
-      expect(
-        screen.getByRole("switch", { name: "Assigned to you: In the app" })
-      ).toBeDisabled()
-    );
+    const email = await screen.findByRole("switch", {
+      name: "Assigned to you: Email",
+    });
+    await userEvent.click(email);
+    const inApp = screen.getByRole("switch", {
+      name: "Assigned to you: In the app",
+    });
+    await waitFor(() => expect(inApp).toHaveAttribute("aria-disabled", "true"));
+    // Unavailable, not disabled: the switch just pressed keeps focus.
+    expect(email).not.toBeDisabled();
+    expect(email).toHaveFocus();
+    // A press while it saves sends nothing.
+    await userEvent.click(inApp);
     // The change shows at once, and another kind's row is not held.
-    expect(
-      screen.getByRole("switch", { name: "Assigned to you: Email" })
-    ).not.toBeChecked();
+    expect(email).not.toBeChecked();
     expect(
       screen.getByRole("switch", { name: "Translations out of date: Email" })
-    ).toBeEnabled();
+    ).not.toHaveAttribute("aria-disabled", "true");
     answer();
     await waitFor(() =>
-      expect(
-        screen.getByRole("switch", { name: "Assigned to you: In the app" })
-      ).toBeEnabled()
+      expect(inApp).toHaveAttribute("aria-disabled", "false")
     );
+    expect(inApp).toBeChecked();
     expect(server.asked.filter(each => each.startsWith("PATCH"))).toEqual([
       'PATCH /notices/settings {"kind":"workflows.assigned","email":false}',
     ]);
