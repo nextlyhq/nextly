@@ -3164,7 +3164,7 @@ function parseReservedWebhookPath(
  * GET /api/activity-log/filters → the filters its reader may use.
  * POST /api/activity-log/export → the filtered log as a CSV or JSON file. Its
  * address is matched under every method, so the handler refuses any other
- * with 405 rather than the address reading as missing.
+ * as a method not allowed rather than the address reading as missing.
  * GET /api/activity-log/:record/:id → one row, `record` being `activity` or
  * `security`.
  *

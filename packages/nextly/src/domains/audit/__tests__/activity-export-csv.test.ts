@@ -258,6 +258,85 @@ describe("csvHeader and csvRecord", () => {
     expect(cells[header.indexOf("Key")]).toBe("");
   });
 
+  it.each([
+    [
+      "an entry by its title",
+      {
+        kind: "entry",
+        slug: "posts",
+        id: "p1",
+        label: "Spring menu",
+        exists: true,
+      },
+      false,
+      "Spring menu",
+    ],
+    [
+      "an untitled entry by its id",
+      { kind: "entry", slug: "posts", id: "p1", exists: true },
+      false,
+      "p1",
+    ],
+    [
+      "a Single by its label",
+      { kind: "single", slug: "home", label: "Home page" },
+      false,
+      "Home page",
+    ],
+    [
+      "an unlabelled Single by its slug",
+      { kind: "single", slug: "home" },
+      false,
+      "home",
+    ],
+    [
+      "a collection by its slug",
+      { kind: "collection", slug: "posts" },
+      false,
+      "posts",
+    ],
+    [
+      "a settings area by its slug",
+      { kind: "settings", slug: "email-providers" },
+      false,
+      "email-providers",
+    ],
+    [
+      "a key that is gone",
+      { kind: "key", id: "k-9", label: null, exists: false },
+      false,
+      "Deleted API key",
+    ],
+    [
+      "a key by its name",
+      { kind: "key", id: "k-1", label: "Till sync", exists: true },
+      false,
+      "Till sync",
+    ],
+    [
+      "an entry closed to owners",
+      { kind: "collection", slug: "hr-cases" },
+      true,
+      "Closed to owners (hr-cases)",
+    ],
+  ] as const)("names %s as the Target", (_name, target, closed, expected) => {
+    const header = cellsOf(csvHeader(false));
+    const cells = cellsOf(
+      csvRecord(
+        { ...ITEM, target, ...(closed ? { closedToOwners: true } : {}) },
+        false
+      )
+    );
+    expect(cells[header.indexOf("Target")]).toBe(expected);
+  });
+
+  it("leaves the Target empty for a row about nothing", () => {
+    const header = cellsOf(csvHeader(false));
+    const cells = cellsOf(csvRecord({ ...ITEM, target: null }, false));
+    expect(cells[header.indexOf("Target")]).toBe("");
+    expect(cells[header.indexOf("Target kind")]).toBe("");
+  });
+
   it("names a deleted entry as one, and no one as For on a person's own row", () => {
     const header = cellsOf(csvHeader(false));
     const cells = cellsOf(

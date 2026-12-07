@@ -140,6 +140,19 @@ const exportBodySchema = z
   })
   .strict();
 
+/** One part of a body the schema refused, as a validation error names it. */
+function refusal(issue: z.ZodError["issues"][number]): {
+  path: string;
+  code: string;
+  message: string;
+} {
+  return {
+    path: issue.path.join("."),
+    code: "INVALID",
+    message: issue.message,
+  };
+}
+
 /**
  * The format and the read's parameters an export's body asks for; refuses a
  * body that isn't one, and paging, which an export doesn't take.
@@ -149,13 +162,7 @@ async function exportAskOf(
 ): Promise<{ format: ActivityExportFormat; params: URLSearchParams }> {
   const parsed = exportBodySchema.safeParse(await readJsonBody(request));
   if (!parsed.success) {
-    throw NextlyError.validation({
-      errors: parsed.error.issues.map(issue => ({
-        path: issue.path.join("."),
-        code: "INVALID",
-        message: issue.message,
-      })),
-    });
+    throw NextlyError.validation({ errors: parsed.error.issues.map(refusal) });
   }
   const { format, filters } = parsed.data;
   const paging = EXPORT_REFUSES.filter(name => name in filters);
@@ -297,7 +304,6 @@ const exportRoute = async (request: Request): Promise<Response> => {
   // pass would read the whole file into memory to rewrite them.
   return markDatesFormatted(
     new Response(body, {
-      status: 200,
       headers: exportHeaders(format, dayIn(exportedAt, timezone)),
     })
   );

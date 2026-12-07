@@ -141,9 +141,25 @@ function deploymentOf(item: ActivityLogItem): string | null {
 function targetOf(item: ActivityLogItem): string | null {
   const target = item.target;
   if (target === null) return null;
-  if (item.closedToOwners) {
-    return `Closed to owners (${"slug" in target ? target.slug : ""})`;
-  }
+  return item.closedToOwners ? closedTargetOf(target) : targetWordsOf(target);
+}
+
+/** A row's target. */
+type Target = NonNullable<ActivityLogItem["target"]>;
+
+/** A target in a collection closed to owners, said as one. */
+function closedTargetOf(target: Target): string {
+  return `Closed to owners (${"slug" in target ? target.slug : ""})`;
+}
+
+/** A person or key that no longer exists, by kind. */
+const GONE_PARTY: Readonly<Record<"user" | "key", string>> = {
+  user: "Deleted user",
+  key: "Deleted API key",
+};
+
+/** A target in words: its label, or what names it where it has none. */
+function targetWordsOf(target: Target): string {
   switch (target.kind) {
     case "entry":
       return target.exists
@@ -151,14 +167,11 @@ function targetOf(item: ActivityLogItem): string | null {
         : `Deleted entry in ${target.slug}`;
     case "single":
       return target.label ?? target.slug;
-    case "collection":
-    case "settings":
-      return target.slug;
+    case "user":
+    case "key":
+      return target.label ?? GONE_PARTY[target.kind];
     default:
-      return (
-        target.label ??
-        (target.kind === "user" ? "Deleted user" : "Deleted API key")
-      );
+      return target.slug;
   }
 }
 

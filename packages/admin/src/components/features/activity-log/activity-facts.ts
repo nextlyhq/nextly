@@ -289,6 +289,39 @@ function exportFilterValue(value: unknown): string | undefined {
   return plainText(value);
 }
 
+/** The named filters, as "Type: security", in the filters' own order. */
+function namedFilterParts(filters: Record<string, unknown>): string[] {
+  return Object.entries(EXPORT_FILTER_WORDS).flatMap(([key, label]) => {
+    const text = exportFilterValue(filters[key]);
+    return text === undefined ? [] : [`${label}: ${text}`];
+  });
+}
+
+/** The date filters, "From …" and "To …", on the site's clock. */
+function dateFilterParts(
+  filters: Record<string, unknown>,
+  formatInstant: (iso: string) => string
+): string[] {
+  return (
+    [
+      ["from", "From"],
+      ["to", "To"],
+    ] as const
+  ).flatMap(([key, label]) => {
+    const at = filters[key];
+    return typeof at === "string" ? [`${label} ${formatInstant(at)}`] : [];
+  });
+}
+
+/** A plugin's filters, by their declared name: "shop.app: Mobile". */
+function pluginFilterParts(filters: Record<string, unknown>): string[] {
+  const plugins = Array.isArray(filters.plugin) ? filters.plugin : [];
+  return plugins.flatMap(plugin => {
+    const { name, value } = (plugin ?? {}) as Record<string, unknown>;
+    return typeof name === "string" ? [`${name}: ${String(value)}`] : [];
+  });
+}
+
 /**
  * The filters an export was made under, as the row records them (the read's
  * parsed query: ids, never names), in words: "Type: security · From …".
@@ -299,23 +332,11 @@ const exportFilters: FactFormat = (value, formatInstant) => {
     return undefined;
   }
   const filters = value as Record<string, unknown>;
-  const parts: string[] = [];
-  for (const [key, label] of Object.entries(EXPORT_FILTER_WORDS)) {
-    const text = exportFilterValue(filters[key]);
-    if (text !== undefined) parts.push(`${label}: ${text}`);
-  }
-  for (const [key, label] of [
-    ["from", "From"],
-    ["to", "To"],
-  ] as const) {
-    const at = filters[key];
-    if (typeof at === "string") parts.push(`${label} ${formatInstant(at)}`);
-  }
-  const plugins = Array.isArray(filters.plugin) ? filters.plugin : [];
-  for (const plugin of plugins) {
-    const { name, value: chosen } = (plugin ?? {}) as Record<string, unknown>;
-    if (typeof name === "string") parts.push(`${name}: ${String(chosen)}`);
-  }
+  const parts = [
+    ...namedFilterParts(filters),
+    ...dateFilterParts(filters, formatInstant),
+    ...pluginFilterParts(filters),
+  ];
   return { value: parts.length > 0 ? parts.join(" · ") : "No filters" };
 };
 
