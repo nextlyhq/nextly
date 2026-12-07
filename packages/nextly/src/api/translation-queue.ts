@@ -709,6 +709,20 @@ async function singleWork(args: {
       hasTranslatableFields(single.fields ?? []) &&
       !done.includes(single.slug)
   );
+  // The coarse read gate, decided as a collection's is, before anything is
+  // asked of a Single: one the caller may not read is not looked up, so a
+  // lookup that fails cannot name it.
+  const { readable } = await readableLocalizedSources(
+    caller,
+    locale,
+    localized.map(single => ({
+      slug: single.slug,
+      label: single.label,
+      hasStatus: single.status === true,
+      tableName: single.tableName ?? single.slug,
+    })),
+    false
+  );
   const failed: string[] = [];
   const unanswerable: string[] = [];
   const drizzle =
@@ -716,7 +730,7 @@ async function singleWork(args: {
       ? adapter.getDrizzle<never>()
       : undefined;
   const found = await inBoundedBatches(
-    localized,
+    localized.filter(single => readable.has(single.slug)),
     AUTHORIZATION_CONCURRENCY,
     async (single): Promise<QueueDocument | "failed" | null> => {
       // A lookup that fails is this Single's answer missing, not the queue's:

@@ -671,6 +671,35 @@ describe("the translation queue, per field", () => {
     expect(meta.notConsulted).toBeUndefined();
   });
 
+  it("names no Single the caller may not read when its document lookup fails", async () => {
+    current = await createTestNextly({
+      collections: [
+        defineCollection({
+          slug: "notes",
+          localized: true,
+          access: { read: () => true },
+          fields: [text({ name: "body", localized: true })],
+        }),
+      ],
+      singles: [
+        defineSingle({
+          slug: "banner",
+          localized: true,
+          fields: [text({ name: "headline", localized: true })],
+        }),
+      ],
+      localization: { locales: ["en", "de"], defaultLocale: "en" },
+    });
+    // The caller may read the notes and not the banner, whose document lookup
+    // fails: a lookup asked of it would name it as not consulted.
+    await userWhoMay(current, "u1", "read", ["notes"]);
+    lookup.fails.add("banner");
+
+    const { items, meta } = await queue("locale=de&state=missing");
+    expect(items.some(d => d.collection === "banner")).toBe(false);
+    expect(meta.notConsulted).toBeUndefined();
+  });
+
   it("refuses a state the queue does not answer, and leaves the worklist's answer as it is", async () => {
     await boot();
     // The queue's own vocabulary is missing | outOfDate | all.
