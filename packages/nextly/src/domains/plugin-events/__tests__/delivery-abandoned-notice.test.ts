@@ -1,0 +1,293 @@
+/**
+ * The abandoned plugin event alert as declared, the words it says, the plugin
+ * it names, where it leads, when the plugin counts as removed, and what the
+ * dispatcher's and abandon command's calls record.
+ *
+ * The recording calls are driven against a fake notices service and adapter
+ * in the container; the dispatcher raising and closing the alert against a
+ * real database is in `delivery-abandoned-alerts.integration.test.ts`.
+ */
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import type { SanitizedNextlyConfig } from "../../../collections/config/define-config";
+import { container } from "../../../di/container";
+import { setHandlerConfig } from "../../../route-handler/handler-config";
+import {
+  clearNoticeKindsForTests,
+  registerNoticeKind,
+} from "../../notices/notice-kinds";
+import {
+  PLUGIN_EVENT_ABANDONED_NOTICE,
+  abandonedDeliveryAlerts,
+  abandonedDeliveryWords,
+  abandonedOccurrence,
+  pluginOfSubscriber,
+  pluginPagePath,
+  pluginsRemoved,
+} from "../delivery-abandoned-notice";
+
+const FAILED_AT = new Date("2026-12-07T10:00:00.000Z");
+
+/** A site configured with these plugins, as the route handler holds it. */
+function configure(
+  plugins: { name: string; label?: string }[],
+  overrides?: Record<string, { appearance?: { label?: string } }>
+): void {
+  setHandlerConfig({
+    plugins: plugins.map(plugin => ({
+      name: plugin.name,
+      ...(plugin.label
+        ? { admin: { appearance: { label: plugin.label } } }
+        : {}),
+    })),
+    ...(overrides ? { admin: { pluginOverrides: overrides } } : {}),
+  } as unknown as SanitizedNextlyConfig);
+}
+
+afterEach(() => {
+  clearNoticeKindsForTests();
+  container.clear();
+  // Back to "no configuration loaded".
+  setHandlerConfig(null as unknown as SanitizedNextlyConfig);
+  vi.restoreAllMocks();
+});
+
+describe("the abandoned plugin event alert as declared", () => {
+  it("is an alert that is not critical, in the app only", () => {
+    expect(PLUGIN_EVENT_ABANDONED_NOTICE.key).toBe(
+      "plugin-events.delivery-abandoned"
+    );
+    expect(PLUGIN_EVENT_ABANDONED_NOTICE.intent).toBe("operational");
+    expect(PLUGIN_EVENT_ABANDONED_NOTICE.critical).toBe(false);
+    expect(PLUGIN_EVENT_ABANDONED_NOTICE.channels).toEqual({
+      inApp: true,
+      email: false,
+    });
+  });
+
+  it("goes to super admins only, through a permission no role is given", () => {
+    expect(PLUGIN_EVENT_ABANDONED_NOTICE.audience).toEqual({
+      action: "manage",
+      resource: "plugin-events",
+    });
+  });
+
+  it("is about a plugin, closes by its own rule, and links each one", () => {
+    expect(PLUGIN_EVENT_ABANDONED_NOTICE.subjectType).toBe("plugin");
+    expect(typeof PLUGIN_EVENT_ABANDONED_NOTICE.resolve).toBe("function");
+    expect(typeof PLUGIN_EVENT_ABANDONED_NOTICE.link).toBe("function");
+  });
+
+  it("groups everything given up on for one plugin into one row", () => {
+    const group = PLUGIN_EVENT_ABANDONED_NOTICE.group;
+    expect(group?.({ plugin: "@acme/seo", label: "SEO" })).toBe(
+      group?.({ plugin: "@acme/seo", label: "Search" })
+    );
+    expect(group?.({ plugin: "@acme/seo", label: "SEO" })).not.toBe(
+      group?.({ plugin: "@acme/forms", label: "SEO" })
+    );
+  });
+
+  it("registers", () => {
+    expect(() =>
+      registerNoticeKind(PLUGIN_EVENT_ABANDONED_NOTICE)
+    ).not.toThrow();
+  });
+});
+
+describe("the alert's words", () => {
+  it("names the plugin by its label and says the event will not be tried again", () => {
+    expect(
+      abandonedDeliveryWords({ plugin: "@acme/seo", label: "SEO" }, 1)
+    ).toEqual({
+      title: "An event to the SEO plugin was abandoned",
+      body: "It failed every retry and will not be tried again.",
+    });
+  });
+
+  it("counts the events given up on for a plugin", () => {
+    expect(
+      abandonedDeliveryWords({ plugin: "@acme/seo", label: "SEO" }, 2)
+    ).toEqual({
+      title: "2 events to the SEO plugin were abandoned",
+    });
+  });
+});
+
+describe("the plugin a subscriber belongs to", () => {
+  it("is everything before the last separator, whatever the plugin's name holds", () => {
+    expect(pluginOfSubscriber("@acme/seo:sitemap")).toBe("@acme/seo");
+    expect(pluginOfSubscriber("odd:name:indexer")).toBe("odd:name");
+  });
+});
+
+describe("where the alert leads", () => {
+  it("is the plugin's page, by the admin's slug for it", () => {
+    expect(pluginPagePath("@acme/seo")).toBe("/admin/plugins/acme-seo");
+  });
+
+  it("links a plugin still configured, and none once it is removed", async () => {
+    configure([{ name: "@acme/seo" }]);
+    const links = await PLUGIN_EVENT_ABANDONED_NOTICE.link?.([
+      "@acme/seo",
+      "@acme/gone",
+    ]);
+    expect(links).toEqual(new Map([["@acme/seo", "/admin/plugins/acme-seo"]]));
+  });
+});
+
+describe("when a plugin counts as removed", () => {
+  it("is when the site's configuration no longer names it", () => {
+    configure([{ name: "@acme/seo" }]);
+    expect(pluginsRemoved(["@acme/seo", "@acme/gone"])).toEqual(
+      new Set(["@acme/gone"])
+    );
+  });
+
+  it("is never, with no configuration loaded to ask", async () => {
+    expect(pluginsRemoved(["@acme/seo"])).toEqual(new Set());
+    expect(
+      await PLUGIN_EVENT_ABANDONED_NOTICE.resolve?.(["@acme/seo"])
+    ).toEqual(new Set());
+  });
+});
+
+/** A notices service and adapter in the container that record what they are asked. */
+function fakes(options: {
+  openOccurrences?: string[];
+  deliveredSubscribers?: string[];
+}) {
+  const recorded: unknown[] = [];
+  const resolved: unknown[] = [];
+  container.register("noticesService", () => ({
+    recordForAudience: vi.fn(async (input: unknown) => {
+      recorded.push(input);
+      return { created: 1 };
+    }),
+    resolve: vi.fn(async (input: unknown) => {
+      resolved.push(input);
+      return 1;
+    }),
+  }));
+  const select = vi.fn(async (table: string) =>
+    table === "nextly_notices"
+      ? (options.openOccurrences ?? []).map(occurrence => ({ occurrence }))
+      : (options.deliveredSubscribers ?? []).map(subscriber => ({
+          subscriber,
+        }))
+  );
+  container.register("adapter", () => ({ select }));
+  return { recorded, resolved, select };
+}
+
+describe("what the dispatcher's give-up records", () => {
+  it("records one alert for the plugin, by its label, from no one", async () => {
+    configure([{ name: "@acme/seo", label: "SEO" }]);
+    const { recorded, resolved } = fakes({});
+    await abandonedDeliveryAlerts().failed({
+      id: "d1",
+      subscriber: "@acme/seo:sitemap",
+      failedAt: FAILED_AT,
+    });
+    expect(recorded).toEqual([
+      expect.objectContaining({
+        kind: PLUGIN_EVENT_ABANDONED_NOTICE,
+        subjectId: "@acme/seo",
+        occurrence: abandonedOccurrence({ id: "d1", failedAt: FAILED_AT }),
+        data: { plugin: "@acme/seo", label: "SEO" },
+        actor: null,
+      }),
+    ]);
+    expect(resolved).toEqual([]);
+  });
+
+  it("names the plugin by a site's own label for it", async () => {
+    configure([{ name: "@acme/seo", label: "SEO" }], {
+      "acme-seo": { appearance: { label: "Search" } },
+    });
+    const { recorded } = fakes({});
+    await abandonedDeliveryAlerts().failed({
+      id: "d1",
+      subscriber: "@acme/seo:sitemap",
+      failedAt: FAILED_AT,
+    });
+    expect(recorded[0]).toMatchObject({
+      data: { plugin: "@acme/seo", label: "Search" },
+    });
+  });
+
+  it("names the plugin by its name with no configuration loaded", async () => {
+    const { recorded } = fakes({});
+    await abandonedDeliveryAlerts().failed({
+      id: "d1",
+      subscriber: "@acme/seo:sitemap",
+      failedAt: FAILED_AT,
+    });
+    expect(recorded[0]).toMatchObject({
+      data: { plugin: "@acme/seo", label: "@acme/seo" },
+    });
+  });
+
+  it("closes it at once when the plugin got a delivery since, and not for another plugin's", async () => {
+    const mine = fakes({ deliveredSubscribers: ["@acme/seo:indexer"] });
+    await abandonedDeliveryAlerts().failed({
+      id: "d1",
+      subscriber: "@acme/seo:sitemap",
+      failedAt: FAILED_AT,
+    });
+    expect(mine.resolved).toHaveLength(1);
+
+    container.clear();
+    const theirs = fakes({ deliveredSubscribers: ["@acme/forms:indexer"] });
+    await abandonedDeliveryAlerts().failed({
+      id: "d2",
+      subscriber: "@acme/seo:sitemap",
+      failedAt: FAILED_AT,
+    });
+    expect(theirs.resolved).toEqual([]);
+  });
+
+  it("never throws at the dispatcher", async () => {
+    container.register("noticesService", () => {
+      throw new Error("no service");
+    });
+    await expect(
+      abandonedDeliveryAlerts().failed({
+        id: "d1",
+        subscriber: "@acme/seo:sitemap",
+        failedAt: FAILED_AT,
+      })
+    ).resolves.toBeUndefined();
+  });
+});
+
+describe("what a later success and an operator's abandon close", () => {
+  const before = abandonedOccurrence({ id: "d1", failedAt: FAILED_AT });
+  const after = abandonedOccurrence({
+    id: "d2",
+    failedAt: new Date(FAILED_AT.getTime() + 60_000),
+  });
+
+  it("a success closes what was given up on by its time, not after", async () => {
+    const { resolved } = fakes({ openOccurrences: [before, after] });
+    await abandonedDeliveryAlerts().delivered(
+      "@acme/seo:indexer",
+      new Date(FAILED_AT.getTime() + 1000)
+    );
+    expect(resolved).toEqual([
+      expect.objectContaining({ subjectId: "@acme/seo", occurrence: before }),
+    ]);
+  });
+
+  it("an operator's abandon closes that delivery's items only", async () => {
+    const d10 = abandonedOccurrence({ id: "d10", failedAt: FAILED_AT });
+    const { resolved } = fakes({ openOccurrences: [before, d10] });
+    await abandonedDeliveryAlerts().abandoned({
+      id: "d1",
+      subscriber: "@acme/seo:sitemap",
+    });
+    expect(resolved).toEqual([
+      expect.objectContaining({ subjectId: "@acme/seo", occurrence: before }),
+    ]);
+  });
+});

@@ -42,6 +42,7 @@ import {
 } from "../../schemas/plugin-events";
 import { nextAttempt } from "../jobs/job-backoff";
 
+import { abandonedDeliveryAlerts } from "./delivery-abandoned-notice";
 import type { DurableSubscribers } from "./subscribers";
 
 /** Tries before a delivery is kept as failed. */
@@ -407,7 +408,7 @@ async function runDelivery(
       attemptCount: attempt,
       lastError: failureOf(error),
     };
-    await adapter.transaction(tx =>
+    const written = await adapter.transaction(tx =>
       tx.updateCount(
         PLUGIN_EVENT_DELIVERIES_TABLE,
         next.outcome === "retry"
@@ -421,12 +422,23 @@ async function runDelivery(
         { and: mine }
       )
     );
-    return next.outcome === "retry" ? "retried" : "failed";
+    if (next.outcome === "retry") return "retried";
+    // Given up on: super admins are told, once this dispatcher's write is
+    // the one that landed (a lease run out leaves the outcome to another).
+    // The alert never throws, so the pass goes on whatever it meets.
+    if (written > 0) {
+      await abandonedDeliveryAlerts().failed({
+        id: delivery.id,
+        subscriber: delivery.subscriber,
+        failedAt: run.now(),
+      });
+    }
+    return "failed";
   }
 
   // Delivered: and when it was the event's last open delivery, the event is
   // finished.
-  await adapter.transaction(tx =>
+  const settled = await adapter.transaction(tx =>
     settleDelivery(tx, run.dialect, delivery.eventId, at, () =>
       tx.updateCount(
         PLUGIN_EVENT_DELIVERIES_TABLE,
@@ -442,6 +454,11 @@ async function runDelivery(
       )
     )
   );
+  // A success fixes what was given up on for this plugin before it: read
+  // after the write, so a give-up recorded meanwhile sees this delivery.
+  if (settled) {
+    await abandonedDeliveryAlerts().delivered(delivery.subscriber, run.now());
+  }
   return "delivered";
 }
 

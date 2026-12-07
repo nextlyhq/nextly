@@ -16,6 +16,7 @@ import type { WhereClause } from "@nextlyhq/adapter-drizzle/types";
 import { NextlyError } from "../../errors/nextly-error";
 import { PLUGIN_EVENT_DELIVERIES_TABLE } from "../../schemas/plugin-events";
 
+import { abandonedDeliveryAlerts } from "./delivery-abandoned-notice";
 import {
   settleDelivery,
   subscriberKeyOf,
@@ -160,8 +161,13 @@ export async function abandonDurableDeliveries(
       }
     );
     for (const delivery of page) {
-      if (options.dryRun || (await abandonOne(adapter, delivery, now()))) {
+      if (options.dryRun) {
         result.push(delivery);
+      } else if (await abandonOne(adapter, delivery, now())) {
+        result.push(delivery);
+        // An operator has dealt with it: its alert, if core had given up on
+        // it, is closed. Never throws.
+        await abandonedDeliveryAlerts().abandoned(delivery);
       }
     }
     if (page.length < pageSize) return result;
