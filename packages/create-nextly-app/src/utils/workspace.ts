@@ -84,6 +84,58 @@ export async function findWorkspaceRoot(
   return undefined;
 }
 
+/**
+ * The nearest directory above `dir` whose `pnpm-workspace.yaml` declares a
+ * workspace (a non-empty `packages` list), whether or not it lists `dir` yet.
+ *
+ * A project made inside one belongs in it: pnpm reads the build allowlist and
+ * the members from that root's file, and a second `pnpm-workspace.yaml` in the
+ * project would be a workspace of its own inside it. An empty `packages` (the
+ * allowlist file a scaffold writes) declares nothing, and a workspace whose
+ * `!` globs exclude the project leaves it standing alone. The walk stops at
+ * the repository's root, as `findWorkspaceRoot` does.
+ */
+export async function enclosingPnpmWorkspace(
+  dir: string
+): Promise<string | undefined> {
+  const project = path.resolve(dir);
+  let current = project;
+  while (!(await fs.pathExists(path.join(current, ".git")))) {
+    const parent = path.dirname(current);
+    if (parent === current) return undefined;
+    current = parent;
+    const file = path.join(current, "pnpm-workspace.yaml");
+    if (!(await fs.pathExists(file))) continue;
+    const globs = stringsAt(
+      readYaml(await fs.readFile(file, "utf-8")),
+      "packages"
+    );
+    if (!globs || globs.length === 0) continue;
+    const relative = path.relative(current, project).split(path.sep).join("/");
+    return excludesMember(globs, relative) ? undefined : current;
+  }
+  return undefined;
+}
+
+/**
+ * What a person whose new project sits inside a pnpm workspace does next: the
+ * project has no workspace file of its own, so it joins theirs, members and
+ * build allowlist both.
+ */
+export function joinWorkspaceMessage(
+  workspace: string,
+  projectDir: string,
+  nativeBuilds: readonly string[]
+): string {
+  const member = path.relative(workspace, projectDir).split(path.sep).join("/");
+  return (
+    `This folder is inside the pnpm workspace at ${workspace}, so it has no pnpm-workspace.yaml of its own. ` +
+    `Add "${member}" to the packages list in that workspace's pnpm-workspace.yaml, ` +
+    `allow ${nativeBuilds.join(", ")} to build there (onlyBuiltDependencies, or allowBuilds on pnpm 11), ` +
+    "then run pnpm install from the workspace's root."
+  );
+}
+
 /** The member globs `dir` declares, and whether pnpm's file declares them. */
 async function workspaceListing(
   dir: string
@@ -137,6 +189,17 @@ function stringsAt(value: unknown, key: string): string[] | undefined {
  * so braces, character classes and extglobs list an app as the package
  * manager reads them; a hand-written subset took those for literals.
  */
+/** Whether one of a workspace's `!` globs leaves `relative` out of it. */
+function excludesMember(globs: readonly string[], relative: string): boolean {
+  return globs.some(
+    glob =>
+      glob.startsWith("!") &&
+      picomatch(glob.slice(1).replace(/^\.\//, "").replace(/\/+$/, ""))(
+        relative
+      )
+  );
+}
+
 function listsMember(globs: readonly string[], relative: string): boolean {
   const matches = (glob: string) =>
     picomatch(glob.replace(/^\.\//, "").replace(/\/+$/, ""))(relative);

@@ -498,6 +498,8 @@ describe("copyTemplate", () => {
       projectType: "blank",
       targetDir: "/test/my-app",
       database: sqliteDatabase,
+      // The file is pnpm's, so only a project pnpm installs gets it.
+      packageManager: "pnpm",
     });
 
     const writeCall = mockWriteFile.mock.calls.find(
@@ -509,6 +511,32 @@ describe("copyTemplate", () => {
     expect(content).toContain("allowBuilds:");
     expect(content).toContain("better-sqlite3: true");
     expect(content).toContain("onlyBuiltDependencies:");
+  });
+
+  it("should write no pnpm-workspace.yaml for a project npm installs", async () => {
+    mockPathExists.mockImplementation((async (p: unknown) => {
+      const s = String(p);
+      if (s.includes("my-app") && !s.includes("templates")) return false;
+      if (s.includes(path.join("templates", "base"))) return true;
+      if (s.includes(path.join("templates", "blank"))) return true;
+      return false;
+    }) as never);
+
+    await copyTemplate({
+      projectName: "my-app",
+      projectType: "blank",
+      targetDir: "/test/my-app",
+      database: sqliteDatabase,
+      packageManager: "npm",
+    });
+
+    expect(
+      mockWriteFile.mock.calls.some(
+        call =>
+          (call[0] as string) ===
+          path.join("/test/my-app", "pnpm-workspace.yaml")
+      )
+    ).toBe(false);
   });
 
   it("should generate package.json without @nextlyhq packages in yalc mode", async () => {
