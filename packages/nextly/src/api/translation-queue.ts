@@ -396,8 +396,20 @@ export const getTranslationQueue = withErrorHandler(async (req: Request) => {
               },
               docs.map(doc => worklistId(doc)),
               "draft"
-            ).catch(() => new Map<string, Record<string, FieldAnswer>>())
+            ).catch(() => null)
           : new Map<string, Record<string, FieldAnswer>>();
+      // Held drafts that could not be read are not "no held drafts": every
+      // drafted field would be offered as missing work. The source is named
+      // as unconsulted instead, as a failed read is.
+      if (drafted === null) {
+        return {
+          slug: coll.slug,
+          failed: true,
+          documents: [],
+          readCount: 0,
+          remaining: null,
+        };
+      }
       const documents: QueueDocument[] = [];
       for (const doc of docs) {
         const id = worklistId(doc);
@@ -739,8 +751,14 @@ async function singleWork(args: {
               },
               [id],
               "draft"
-            ).catch(() => new Map<string, Record<string, FieldAnswer>>())
+            ).catch(() => null)
           : new Map<string, Record<string, FieldAnswer>>();
+      // As for a collection: unread held drafts name the Single as not
+      // consulted rather than offering its drafted fields as missing work.
+      if (drafted === null) {
+        failed.push(single.slug);
+        return "failed";
+      }
       const fields = classifyQueueFields({
         work,
         locale,

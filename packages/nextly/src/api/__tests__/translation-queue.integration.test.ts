@@ -22,6 +22,28 @@ vi.mock("../../auth/middleware", async importActual => {
   };
 });
 
+// The held-draft read fails for the sources named here, as a database error would.
+const draftRead = vi.hoisted(() => ({ fails: new Set<string>() }));
+vi.mock("../../domains/i18n/provenance/field-status", async importActual => {
+  const actual =
+    await importActual<
+      typeof import("../../domains/i18n/provenance/field-status")
+    >();
+  return {
+    ...actual,
+    fieldProvenanceOf: vi.fn(
+      async (
+        ...args: Parameters<typeof actual.fieldProvenanceOf>
+      ): ReturnType<typeof actual.fieldProvenanceOf> => {
+        if (args[4] === "draft" && draftRead.fails.has(args[2].scopeSlug)) {
+          throw new Error("draft read failed");
+        }
+        return actual.fieldProvenanceOf(...args);
+      }
+    ),
+  };
+});
+
 // A Single's document lookup fails for the slugs named here, as a database error would.
 const lookup = vi.hoisted(() => ({ fails: new Set<string>() }));
 vi.mock(
@@ -55,6 +77,7 @@ import type { CollectionsHandler } from "../../services/collections-handler";
 let current: TestNextly | undefined;
 afterEach(async () => {
   lookup.fails.clear();
+  draftRead.fails.clear();
   await current?.destroy();
   current = undefined;
 });
@@ -461,6 +484,20 @@ describe("the translation queue, per field", () => {
     // The title has drafted text waiting: someone has claimed it. The summary
     // is still untouched work.
     expect(mine?.fields.map(f => f.name)).toEqual(["summary"]);
+  });
+
+  it("names a source whose held drafts cannot be read as not consulted, rather than offering its drafted fields", async () => {
+    const t = await boot(true);
+    const { entry } = writerOf(t);
+    const id = await createPage(t, { title: "Drafted", summary: "S" });
+    await entry(id, "de", { title: "Entwurf" });
+    draftRead.fails.add("pages");
+
+    const { items, meta } = await queue("locale=de&state=missing");
+    // The drafted title must not come back as missing work: with its drafts
+    // unknown, the source's answer is unknown, and it is named as such.
+    expect(items.find(d => d.id === id)).toBeUndefined();
+    expect(meta.notConsulted).toEqual(["pages"]);
   });
 
   it("names a source whose answer is broken as not consulted, and answers for the rest", async () => {
