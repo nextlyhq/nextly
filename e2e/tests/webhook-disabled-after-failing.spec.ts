@@ -130,6 +130,20 @@ function leaveAsTheFailureRunWould(
   }
 }
 
+/**
+ * Tell the server the row changed under it. The outbox records events only
+ * while some endpoint wants them, a flag the server refreshes after each
+ * change made through it; the write above is not one, so a change through
+ * the API follows it. Its subscription is written again as it was.
+ */
+async function afterTheWrite(page: Page, id: string): Promise<void> {
+  await ok(
+    await page.request.patch(`${API}/webhooks/${id}`, {
+      data: { eventTypes: ["*"] },
+    })
+  );
+}
+
 /** A post, recorded as an event for every endpoint subscribed to it. */
 async function makePost(page: Page, title: string): Promise<string> {
   const { item } = await ok<{ item: { id: string } }>(
@@ -143,9 +157,16 @@ async function makePost(page: Page, title: string): Promise<string> {
   return item.id;
 }
 
-/** One drain pass: the outbox fans out to the endpoints. */
-async function drain(page: Page): Promise<void> {
-  await ok(await page.request.post(`${API}/webhooks/drain`));
+/**
+ * One drain pass: the outbox fans out to the endpoints. A person starts one
+ * from the admin's own origin, which the route checks.
+ */
+async function drain(page: Page, origin: string): Promise<void> {
+  await ok(
+    await page.request.post(`${API}/webhooks/drain`, {
+      headers: { Origin: origin },
+    })
+  );
 }
 
 /**
@@ -179,17 +200,21 @@ async function resentPosts(
  */
 async function disabledWithMissedPosts(
   page: Page,
+  origin: string,
   name: string
 ): Promise<{ id: string; postIds: string[] }> {
   const id = await makeEndpoint(page, name);
   leaveAsTheFailureRunWould(id, "disabled");
+  await afterTheWrite(page, id);
   const postIds = [
     await makePost(page, `${name} one`),
     await makePost(page, `${name} two`),
   ];
-  await drain(page);
   await expect
-    .poll(async () => (await readEndpoint(page, id)).switchedOff?.missedEvents)
+    .poll(async () => {
+      await drain(page, origin);
+      return (await readEndpoint(page, id)).switchedOff?.missedEvents;
+    })
     .toBe(2);
   const endpoint = await readEndpoint(page, id);
   expect(endpoint.enabled).toBe(false);
@@ -209,6 +234,7 @@ test("the list and the page show a failing endpoint as Failing, with the date it
   const name = `Failing e2e ${stamp}`;
   const id = await makeEndpoint(page, name);
   leaveAsTheFailureRunWould(id, "failing");
+  await afterTheWrite(page, id);
   const endpoint = await readEndpoint(page, id);
   expect(endpoint.failing).not.toBeNull();
   const offByPerson = `Off by a person e2e ${stamp}`;
@@ -227,15 +253,17 @@ test("the list and the page show a failing endpoint as Failing, with the date it
   const notice = page.getByRole("status", {
     name: /^Failing: will be disabled on /,
   });
-  await expect(notice).toBeVisible();
+  await expect(notice).toBeVisible({ timeout: 30_000 });
   await expect(notice.getByRole("button", { name: "Send test" })).toBeVisible();
 });
 
 test("an endpoint the site disabled is enabled from its page, its missed events resent and found in its log", async ({
   page,
+  baseURL,
 }) => {
+  const origin = baseURL ?? "";
   const name = `Disabled e2e ${Date.now().toString(36)}`;
-  const { id, postIds } = await disabledWithMissedPosts(page, name);
+  const { id, postIds } = await disabledWithMissedPosts(page, origin, name);
 
   await gotoAdmin(page, "/settings/webhooks");
   const row = page.getByRole("row").filter({ hasText: name });
@@ -246,6 +274,8 @@ test("an endpoint the site disabled is enabled from its page, its missed events 
 
   await gotoAdmin(page, `/settings/webhooks/edit/${id}`);
   const disabled = page.getByRole("status", { name: "Disabled after failing" });
+  // The page's first visit in a run waits for the dev server to compile it.
+  await expect(disabled).toBeVisible({ timeout: 30_000 });
   await expect(disabled).toContainText("503 Service Unavailable");
   await expect(disabled).toContainText(
     "Missed events aren’t resent unless you choose to."
@@ -286,9 +316,11 @@ test("an endpoint the site disabled is enabled from its page, its missed events 
 
 test("Enable from the list opens the offer on the page, and Don't resend sends nothing", async ({
   page,
+  baseURL,
 }) => {
+  const origin = baseURL ?? "";
   const name = `Declined e2e ${Date.now().toString(36)}`;
-  const { id, postIds } = await disabledWithMissedPosts(page, name);
+  const { id, postIds } = await disabledWithMissedPosts(page, origin, name);
 
   await gotoAdmin(page, "/settings/webhooks");
   const row = page.getByRole("row").filter({ hasText: name });
@@ -308,6 +340,6 @@ test("Enable from the list opens the offer on the page, and Don't resend sends n
   await expect
     .poll(async () => (await readEndpoint(page, id)).switchedOff)
     .toBeNull();
-  await drain(page);
+  await drain(page, origin);
   expect(await resentPosts(page, id, postIds)).toEqual([]);
 });

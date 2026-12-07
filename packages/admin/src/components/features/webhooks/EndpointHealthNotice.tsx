@@ -59,8 +59,19 @@ export const EndpointHealthNotice: React.FC<EndpointHealthNoticeProps> = ({
 }) => {
   const regionRef = useRef<HTMLDivElement>(null);
   const resendRef = useRef<HTMLButtonElement>(null);
-  const resultRef = useRef<HTMLHeadingElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const arrived = useRef(false);
   const { focus, focusDone } = actions;
+
+  // On arriving at a page whose endpoint needs the person, the notice's
+  // heading takes focus, ahead of the form's own first field: the notice is
+  // the reason to be here, and on a phone the field would scroll it out of
+  // view. Once only, and never over a focus an act asked for.
+  useEffect(() => {
+    if (arrived.current) return;
+    arrived.current = true;
+    if (focus === null) titleRef.current?.focus();
+  });
 
   // Moves focus where the last act left the reader: to the offer after
   // Enable, to what the resend queued, or to this region when the notice
@@ -71,7 +82,7 @@ export const EndpointHealthNotice: React.FC<EndpointHealthNoticeProps> = ({
       focus === "offer"
         ? resendRef.current
         : focus === "result"
-          ? resultRef.current
+          ? titleRef.current
           : regionRef.current;
     if (target === null) return;
     target.focus();
@@ -91,7 +102,7 @@ export const EndpointHealthNotice: React.FC<EndpointHealthNoticeProps> = ({
         deliveriesHref={deliveriesHref}
         lastFailure={lastFailure}
         resendRef={resendRef}
-        resultRef={resultRef}
+        titleRef={titleRef}
       />
       <div className="sr-only" role="status" aria-live="polite">
         {actions.announcement}
@@ -102,7 +113,8 @@ export const EndpointHealthNotice: React.FC<EndpointHealthNoticeProps> = ({
 
 interface NoticeBodyProps extends EndpointHealthNoticeProps {
   resendRef: React.RefObject<HTMLButtonElement | null>;
-  resultRef: React.RefObject<HTMLHeadingElement | null>;
+  /** The drawn notice's heading, which can take focus. */
+  titleRef: React.RefObject<HTMLHeadingElement | null>;
 }
 
 /** The one notice the endpoint's state calls for, or nothing. */
@@ -112,15 +124,15 @@ function NoticeBody({
   deliveriesHref,
   lastFailure,
   resendRef,
-  resultRef,
+  titleRef,
 }: NoticeBodyProps): React.JSX.Element | null {
   if (actions.resent !== null) {
     return (
       <Notice
+        titleRef={titleRef}
         variant="success"
         icon={<CheckCircle2 className="h-4 w-4" />}
         title={`${missedEventsLabel(actions.resent)} queued`}
-        titleRef={resultRef}
       >
         <p>
           They go out as new deliveries on the next pass and show in the
@@ -138,6 +150,7 @@ function NoticeBody({
     const pending = actions.answering;
     return (
       <Notice
+        titleRef={titleRef}
         variant="info"
         icon={<CheckCircle2 className="h-4 w-4" />}
         title={offerQuestion(offer.missedEvents)}
@@ -181,6 +194,7 @@ function NoticeBody({
   if (health.kind === "disabled-after-failing") {
     return (
       <Notice
+        titleRef={titleRef}
         variant="warning"
         icon={<Power className="h-4 w-4" />}
         title="Disabled after failing"
@@ -224,6 +238,7 @@ function NoticeBody({
     const switchOffAt = formatDateTime(health.switchOffAt);
     return (
       <Notice
+        titleRef={titleRef}
         variant="warning"
         icon={<AlertTriangle className="h-4 w-4" />}
         title={`Failing: will be disabled on ${switchOffAt}`}
@@ -267,7 +282,7 @@ function Notice({
   variant: NonNullable<AlertProps["variant"]>;
   icon: React.ReactNode;
   title: string;
-  titleRef?: React.RefObject<HTMLHeadingElement | null>;
+  titleRef: React.RefObject<HTMLHeadingElement | null>;
   children: React.ReactNode;
 }): React.JSX.Element {
   const titleId = useId();
@@ -283,7 +298,7 @@ function Notice({
         <AlertTitle
           id={titleId}
           ref={titleRef}
-          tabIndex={titleRef ? -1 : undefined}
+          tabIndex={-1}
           className="outline-none"
         >
           {title}

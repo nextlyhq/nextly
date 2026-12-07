@@ -56,9 +56,11 @@ const WEBHOOK_COLUMNS: NextlyColumn<WebhookEndpointSummary>[] = [
   {
     name: "url",
     header: "Payload URL",
+    // Narrower below 1536px so the Status column, with its line about a
+    // failing or disabled endpoint, stays in view beside it.
     cell: ({ row }) => (
       <span
-        className="block max-w-80 truncate text-sm text-muted-foreground"
+        className="block max-w-48 truncate text-sm text-muted-foreground 2xl:max-w-80"
         title={row.url}
       >
         {row.url}

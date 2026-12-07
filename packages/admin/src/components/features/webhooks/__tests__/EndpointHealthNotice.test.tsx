@@ -148,6 +148,13 @@ describe("an endpoint the site disabled", () => {
       within(notice).getByRole("button", { name: "Send test" })
     ).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^Resend/ })).toBeNull();
+    // Arriving, the notice's heading has focus, so it is read first and, on a
+    // phone, is not scrolled away by a field further down taking focus.
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        within(notice).getByRole("heading", { name: "Disabled after failing" })
+      )
+    );
   });
 
   it("opens the offer once enabled, with the window, says it, and moves focus to Resend", async () => {
