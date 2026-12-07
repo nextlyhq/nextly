@@ -87,8 +87,13 @@ export function ResetPassword({
     return (
       <AuthStatusCard
         title="This link can't be used"
-        description="It was used already, has expired, or is incomplete. Run the same nextly users create command again for a new link."
-      />
+        description="It was used already, has expired, or is incomplete. For a new one, run the command that printed it again:"
+      >
+        {/* The command itself, to copy: a link is printed once, by the terminal. */}
+        <code className="block break-all rounded-sm bg-muted px-2 py-1.5 font-mono text-xs text-foreground">
+          nextly users create --role admin --email &lt;email&gt;
+        </code>
+      </AuthStatusCard>
     );
   }
 
