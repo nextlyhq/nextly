@@ -286,11 +286,9 @@ describe("the translation queue, per field", () => {
     expect(items.find(d => d.id === titled)?.title).toBe("Hallo");
   });
 
-  it("pages across collections and a Single with no repeats or gaps, rows sharing one second", async () => {
+  it("pages across collections and a Single in order, with no repeats or gaps, rows sharing one second", async () => {
     const t = await boot();
     const { entry } = writerOf(t);
-    // Created back to back, so most share one updatedAt second on SQLite and
-    // the id tie-break decides their order — the case an offset page breaks.
     const ids: string[] = [];
     for (const title of ["A", "B", "C", "D", "E"]) {
       ids.push(await createPage(t, { title }));
@@ -312,24 +310,35 @@ describe("the translation queue, per field", () => {
       data: { headline: "Sale", _overwrite: true },
     } as never);
     await entry(ids[4], "de", { title: "E (de)" });
+    // Every page and note stamped at one second, so the id alone orders them,
+    // across both collections, and every page boundary falls inside the tie —
+    // the case an offset page breaks. The banner is stamped a minute earlier,
+    // so it is served last.
+    const adapter = t.adapter as unknown as {
+      executeQuery(statement: string): Promise<unknown>;
+    };
+    await adapter.executeQuery("UPDATE dc_pages SET updated_at = 1767225600");
+    await adapter.executeQuery("UPDATE dc_notes SET updated_at = 1767225600");
+    await adapter.executeQuery(
+      "UPDATE single_banner SET updated_at = 1767225540"
+    );
 
     const pages = await wholeQueue("locale=de&state=missing&limit=2");
     const seen = pages.flatMap(p => p.items);
     const keys = seen.map(d => `${d.collection}:${d.id}`);
-    expect(new Set(keys).size).toBe(keys.length);
-    // Nothing private, and every unfinished document exactly once. The fifth
-    // author's title was translated and it holds no other field with an
-    // English value, so it has left the queue: a save takes its document out.
-    const unfinished = ids.slice(0, 4);
-    expect(keys.filter(k => k.startsWith("pages:")).sort()).toEqual(
-      unfinished.sort().map(id => `pages:${id}`)
-    );
-    expect(seen.filter(d => d.collection === "notes").map(d => d.id)).toEqual([
-      note.item.id,
-    ]);
-    expect(seen.filter(d => d.kind === "single")).toEqual([
-      expect.objectContaining({ collection: "banner", kind: "single" }),
-    ]);
+    // Nothing private, every unfinished document exactly once, in the queue's
+    // order across the sources. The fifth author's title was translated and it
+    // holds no other field with an English value, so it has left the queue: a
+    // save takes its document out.
+    const tied = [
+      ...ids.slice(0, 4).map(id => ({ collection: "pages", id })),
+      { collection: "notes", id: note.item.id },
+    ]
+      .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+      .map(d => `${d.collection}:${d.id}`);
+    const banner = seen.find(d => d.kind === "single");
+    expect(banner).toMatchObject({ collection: "banner", kind: "single" });
+    expect(keys).toEqual([...tied, `banner:${banner?.id}`]);
     // The note and the Single are counted by their own counts. The pages
     // carry a field read rule, so the first page counts the two of them it
     // read, not a count that also sees the field the caller may not read.
