@@ -48,6 +48,7 @@ import type {
 import type { PluginDefinition } from "../../plugins/plugin-context";
 import { assertNoLegacyFieldGroupKey } from "../../shared/legacy-field-group-key";
 import {
+  isSanitizedConfig,
   sanitizeConfig,
   type NextlyConfig,
   type SanitizedNextlyConfig,
@@ -257,6 +258,13 @@ export function defineConfig<
   // widgets' types, and the returned type records those widgets for the generated component
   // map. At run time the config is validated and sanitized as before, its plugins copied into a
   // fresh array, since `P` may be read-only and the config's own field is not.
+  // A config this already made is returned as it is: it was validated and
+  // sanitized then, and resolving it again from blocks the sanitized form no
+  // longer carries would put the default retention back
+  // (`isSanitizedConfig`).
+  if (isSanitizedConfig(config)) {
+    return config;
+  }
   const { plugins, ...rest } = config;
   const written: NextlyConfig = {
     ...rest,
