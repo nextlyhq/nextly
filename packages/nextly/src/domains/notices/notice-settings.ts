@@ -281,30 +281,12 @@ export class NoticeSettings {
         logContext: { reason: "notice-settings-table-missing" },
       });
     }
-    // Only the switches the change names, as booleans: an absent or
-    // undefined one keeps the value it has.
-    const named: Partial<NoticeChoice> = {};
-    if (typeof change.inApp === "boolean") named.inApp = change.inApp;
-    if (typeof change.email === "boolean") named.email = change.email;
+    const named = namedSwitches(change);
     const stored = (await this.stored(userId)).get(kind.key);
     const shown = effective(kind, stored);
-    const next: NoticeChoice = { ...shown, ...named };
-    refuseForbidden(kind, next);
-    // The named switches are written, and the other only where the rules
-    // show it otherwise than it stands stored (a critical kind keeping In
-    // the app on over a stored off), so the person keeps what they saw
-    // rather than a stored value coming back once the rule no longer holds.
-    // A switch the rules leave alone is not written, so two quick changes
-    // to one kind's two switches both hold, whichever lands last. A switch
-    // at the kind's default is stored as null, following the default from
-    // then on; a new row leaves a switch not written null too.
+    refuseForbidden(kind, { ...shown, ...named });
     const { defaults } = channelDefaults(kind);
-    const written: Partial<StoredChoice> = {};
-    for (const key of ["inApp", "email"] as const) {
-      const standing = stored?.[key] ?? defaults[key];
-      if (!(key in named) && shown[key] === standing) continue;
-      written[key] = next[key] === defaults[key] ? null : next[key];
-    }
+    const written = writtenOf(named, stored, shown, defaults);
     await this.db.upsert(
       NOTICE_SETTINGS_TABLE,
       {
@@ -321,6 +303,22 @@ export class NoticeSettings {
         updateColumns: [...Object.keys(written), "updatedAt"],
       }
     );
+    await this.settle(userId, kind, defaults);
+    // What now stands, read back, since another change may have landed.
+    const after = await this.stored(userId);
+    return settingOf(kind, after.get(kind.key));
+  }
+
+  /**
+   * The row after a write, as the rules hold it whatever else landed: a
+   * critical kind back in the app where both now stand off, and a row
+   * following both defaults removed.
+   */
+  private async settle(
+    userId: string,
+    kind: NoticeKind<unknown>,
+    defaults: NoticeChoice
+  ): Promise<void> {
     // Each change was checked against the row as it was read, so two quick
     // changes to a critical kind (In the app off, Email off) can each pass
     // and together leave both off. One conditional statement puts In the
@@ -349,9 +347,6 @@ export class NoticeSettings {
         { column: "email", op: "IS NULL" },
       ],
     });
-    // What now stands, read back, since another change may have landed.
-    const after = await this.stored(userId);
-    return settingOf(kind, after.get(kind.key));
   }
 
   /**
@@ -387,6 +382,42 @@ function ownRow(userId: string, kind: string): VersionsWhere {
       { column: "kind", op: "=", value: kind },
     ],
   };
+}
+
+/**
+ * Only the switches a change names, as booleans: an absent or undefined one
+ * keeps the value it has.
+ */
+function namedSwitches(change: NoticeSettingChange): Partial<NoticeChoice> {
+  const named: Partial<NoticeChoice> = {};
+  if (typeof change.inApp === "boolean") named.inApp = change.inApp;
+  if (typeof change.email === "boolean") named.email = change.email;
+  return named;
+}
+
+/**
+ * What a change stores. The named switches are written, and the other only
+ * where the rules show it otherwise than it stands stored (a critical kind
+ * keeping In the app on over a stored off), so the person keeps what they
+ * saw rather than a stored value coming back once the rule no longer holds.
+ * A switch the rules leave alone is not written, so two quick changes to
+ * one kind's two switches both hold, whichever lands last. A switch at the
+ * kind's default is stored as null, following the default from then on.
+ */
+function writtenOf(
+  named: Partial<NoticeChoice>,
+  stored: StoredChoice | undefined,
+  shown: NoticeChoice,
+  defaults: NoticeChoice
+): Partial<StoredChoice> {
+  const written: Partial<StoredChoice> = {};
+  for (const key of ["inApp", "email"] as const) {
+    const value = named[key] ?? shown[key];
+    const standing = stored?.[key] ?? defaults[key];
+    if (named[key] === undefined && shown[key] === standing) continue;
+    written[key] = value === defaults[key] ? null : value;
+  }
+  return written;
 }
 
 /** Refuse a choice the kind's rules do not allow. */
