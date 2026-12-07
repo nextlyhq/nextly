@@ -394,6 +394,15 @@ export interface AuditWriteOptions {
    * sign-in that fails keeps its row although its request fails.
    */
   tx?: unknown;
+  /**
+   * Let a row that cannot be stored fail the write rather than be logged and
+   * absorbed, for a caller whose own record of the change must not outlive a
+   * missing row: written with `tx`, the failure rolls back the caller's
+   * transaction with it, so the caller can try again later. Also refuses a
+   * write with nowhere to go (no adapter dialect, no `audit_log` table in the
+   * schema bundle), which is otherwise skipped with a warning.
+   */
+  strict?: boolean;
 }
 
 export interface AuditLogWriter {
@@ -1048,7 +1057,17 @@ export function buildAuditLogWriter(
     ): Promise<void> {
       try {
         const target = auditTargetOf(getService("adapter"), event);
-        if (!target) return;
+        if (!target) {
+          if (options.strict) {
+            throw NextlyError.internal({
+              logContext: {
+                reason: "audit-write-has-no-target",
+                eventKind: event.kind,
+              },
+            });
+          }
+          return;
+        }
         const outcome = await writeRow(target, event, options.tx, secrets);
         if (outcome.targetAbsent) reportTargetAbsent(event);
 
@@ -1062,8 +1081,9 @@ export function buildAuditLogWriter(
         // must not fail because housekeeping could not run.
         await offerRetentionPass(getService);
       } catch (err) {
-        // The one failure that escapes: the caller's transaction is gone.
-        if (escapesWriter(err)) throw err;
+        // The one failure that escapes: the caller's transaction is gone. A
+        // strict write lets every failure escape (`AuditWriteOptions.strict`).
+        if (escapesWriter(err) || options.strict) throw err;
         reportWriteFailure(event, err);
       }
     },

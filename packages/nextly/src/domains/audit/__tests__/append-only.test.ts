@@ -42,6 +42,8 @@ import {
 } from "../../entity-rename/slug-columns";
 
 import { grantedUpdateColumns, triggerHeldColumns } from "./append-only-docs";
+import { LOG_TABLES } from "../log-tables";
+
 import { LogWritesScan, type LogReference } from "./log-writes-scan";
 
 /** The package's source tree. */
@@ -152,6 +154,26 @@ const HANDED_ON: Readonly<Record<string, string>> = {
     "The loaded dialect's tables, returned to whoever asks for them.",
   "schemas/audit/index.ts handed-on to an object activity_log":
     "The loaded dialect's tables, returned to whoever asks for them.",
+  "domains/audit/log-tables.ts handed-on to a list activity_log":
+    "The logs' names, which a door that could edit any table asks before it writes, to refuse (`ctx.db.contributed(...).set`).",
+  "domains/audit/log-tables.ts handed-on to a list audit_log":
+    "The logs' names, which a door that could edit any table asks before it writes, to refuse (`ctx.db.contributed(...).set`).",
+  "schemas/_dialect-bundles/postgres.ts handed-on to an export activity_log":
+    "The dialect's table bundle publishing the definition.",
+  "schemas/_dialect-bundles/postgres.ts handed-on to an export audit_log":
+    "The dialect's table bundle publishing the definition.",
+  "schemas/_dialect-bundles/mysql.ts handed-on to an export activity_log":
+    "The dialect's table bundle publishing the definition.",
+  "schemas/_dialect-bundles/mysql.ts handed-on to an export audit_log":
+    "The dialect's table bundle publishing the definition.",
+  "schemas/_dialect-bundles/sqlite.ts handed-on to an export activity_log":
+    "The dialect's table bundle publishing the definition.",
+  "schemas/_dialect-bundles/sqlite.ts handed-on to an export audit_log":
+    "The dialect's table bundle publishing the definition.",
+  "schemas/index.ts handed-on to an export activity_log":
+    "The schema index publishing the PostgreSQL definition.",
+  "schemas/index.ts handed-on to an export audit_log":
+    "The schema index publishing the PostgreSQL definition.",
   "schemas/_dialect-bundles/postgres.relations.ts handed-on to CallExpression activity_log":
     "A relation the query builder reads by.",
   "schemas/_dialect-bundles/mysql.relations.ts handed-on to CallExpression activity_log":
@@ -264,18 +286,30 @@ describe("only retention deletes and only erasure and a rename edit a log row", 
     );
   });
 
+  it("names the logs a door must refuse an edit of, as the schema names them", () => {
+    expect([...LOG_TABLES].sort()).toEqual([...LOG_NAMES].sort());
+  });
+
   it.todo(
     "lists shortening retention or removing rows as deleting the activity log, never always allowed, once the approval list exists"
   );
 });
 
 describe("the docs' MySQL triggers", () => {
-  it.each(LOGS.map(table => [getTableName(table), table] as const))(
+  it.each(LOG_NAMES)(
     "hold every column of %s the PostgreSQL grants do not let change",
-    (name, table) => {
-      // Read from the schema, so a column added to the table and not to the
-      // trigger fails here rather than staying editable on MySQL.
-      const columns = Object.values(getColumns(table)).map(c => c.name);
+    name => {
+      // Read from the MySQL schema, which is the one the trigger runs on, so
+      // a column added to the table and not to the trigger fails here rather
+      // than staying editable on MySQL.
+      const table = Object.values(mysqlBundle).find(
+        (value): value is Table =>
+          is(value, Table) && getTableName(value) === name
+      );
+      expect(table, name).toBeDefined();
+      const columns = Object.values(getColumns(table as Table)).map(
+        c => c.name
+      );
       const editable = grantedUpdateColumns().get(name) ?? new Set<string>();
       expect([...triggerHeldColumns(name)].sort()).toEqual(
         columns.filter(column => !editable.has(column)).sort()
@@ -292,15 +326,25 @@ describe("the scan, on a source planted for it", () => {
     for (const root of roots) rmSync(root, { recursive: true, force: true });
   });
 
-  /** Scan a tree holding one file with `code`, through the same instrument. */
-  function scanPlanted(code: string): LogReference[] {
+  /**
+   * Scan a tree holding `code` (one `clear-log.ts`, or files by name under
+   * `domains/planted/`), through the same instrument.
+   */
+  function scanPlanted(code: string | Record<string, string>): LogReference[] {
+    const files = typeof code === "string" ? { "clear-log.ts": code } : code;
     const root = mkdtempSync(join(tmpdir(), "nextly-append-only-"));
     roots.push(root);
     mkdirSync(join(root, "domains", "planted"), { recursive: true });
-    writeFileSync(join(root, "domains", "planted", "clear-log.ts"), code);
+    for (const [name, text] of Object.entries(files)) {
+      writeFileSync(join(root, "domains", "planted", name), text);
+    }
     const result = scan.scanTree(root);
-    // The control's own population: the planted file was read.
-    expect(result.files).toEqual(["domains/planted/clear-log.ts"]);
+    // The control's own population: every planted file was read.
+    expect(result.files.sort()).toEqual(
+      Object.keys(files)
+        .map(name => `domains/planted/${name}`)
+        .sort()
+    );
     return result.references.filter(
       r => WRITES.has(r.use) || r.use === "handed-on"
     );
@@ -343,6 +387,54 @@ describe("the scan, on a source planted for it", () => {
         "export const clear = db => db.execute(sql`TRUNCATE TABLE audit_log`);"
       ).map(r => r.use)
     ).toEqual(["raw-write"]);
+  });
+
+  it("sees a statement assembled by concatenation as a write", () => {
+    expect(
+      scanPlanted(
+        `export const clear = db => db.execute(sql.raw("DELETE FROM " + "audit_log"));`
+      ).map(placeOf)
+    ).toEqual(["domains/planted/clear-log.ts raw-write audit_log"]);
+  });
+
+  it("sees a bound name built into a string, and refuses to read through it", () => {
+    expect(
+      scanPlanted(
+        `const T = "activity_log";
+         export const clear = db => db.execute(sql.raw("DELETE FROM " + T));
+         export const named = prefix => prefix + T;`
+      ).map(placeOf)
+    ).toEqual([
+      "domains/planted/clear-log.ts raw-write activity_log",
+      "domains/planted/clear-log.ts handed-on to a concatenation activity_log",
+    ]);
+  });
+
+  it("sees a log's name exported for another file to delete from", () => {
+    // The importer names nothing this scan can resolve on its own, so the
+    // export is where the table leaves the file, and it must be named.
+    expect(
+      scanPlanted({
+        "names.ts": `export const LOG_TABLE = "activity_log";`,
+        "clear.ts": `import { LOG_TABLE } from "./names";
+           export const clear = adapter => adapter.delete(LOG_TABLE, { and: [] });`,
+      }).map(placeOf)
+    ).toEqual(["domains/planted/names.ts handed-on to an export activity_log"]);
+  });
+
+  it("sees a log's table exported under another name", () => {
+    expect(
+      scanPlanted({
+        "alias.ts": `import { auditLog } from "../../schemas";
+           export const SECURITY_LOG = auditLog;`,
+        "reexport.ts": `export { auditLog as securityLog } from "../../schemas";`,
+      })
+        .map(placeOf)
+        .sort()
+    ).toEqual([
+      "domains/planted/alias.ts handed-on to an export audit_log",
+      "domains/planted/reexport.ts handed-on to an export audit_log",
+    ]);
   });
 
   it("sees a table-driven entry naming a log", () => {

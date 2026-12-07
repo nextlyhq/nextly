@@ -29,9 +29,23 @@
  * say why: that is how a table-driven writer such as the rename's is seen at
  * all.
  *
- * What it cannot see, stated rather than covered badly: code that reaches a
- * table without naming it, as a loop over every table of a bundle would. The
- * database permissions on the docs page are what stand against that.
+ * What it cannot see, stated rather than covered badly:
+ *
+ * - code that reaches a table without naming it, as a loop over every table
+ *   of a bundle would. Two exist, both run by an operator rather than the
+ *   site: SQLite's one-time timestamp repair, which rewrites how every
+ *   table's times are stored, and `nextly migrate:fresh`, which drops every
+ *   table. A plugin's contributed columns are named at run time too; that
+ *   door refuses a log itself (`ctx.db.contributed(...).set`);
+ * - an insert that updates on conflict (`onConflictDoUpdate`,
+ *   `onDuplicateKeyUpdate`), read as an insert; raw SQL naming a log with its
+ *   schema (`"public"."audit_log"`) or writing it with `REPLACE INTO`; and an
+ *   ORM-style `x.auditLog.deleteMany()`, read as a column;
+ * - files other than `.ts` under the package's source, of which there are
+ *   none today.
+ *
+ * The database permissions on the docs page are what stand against all of
+ * these.
  *
  * @module domains/audit/__tests__/log-writes-scan
  */
@@ -151,7 +165,15 @@ const HANDED_TO: Readonly<Record<string, string>> = {
   Property: "an object",
   ArrayExpression: "a list",
   ReturnStatement: "the caller",
+  ExportDefaultDeclaration: "an export",
 };
+
+/**
+ * The operators that compare a value rather than build a new one from it. A
+ * table's name compared is a question about it; added to a string it is a
+ * statement being assembled, which this scan cannot read through.
+ */
+const COMPARISONS = new Set(["===", "!==", "==", "!=", "in", "instanceof"]);
 
 /** Type-level nodes: a table's name there is a type, never a value. */
 const TYPE_ONLY = new Set([
@@ -334,15 +356,7 @@ export class LogWritesScan {
     const parent = ancestors[ancestors.length - 1];
     const value = stringValue(node);
     if (value !== null) {
-      // A computed member's string is the member, read below.
-      if (parent?.type === "MemberExpression" && parent.property === node) {
-        return false;
-      }
-      // A string key of an object is a key, read below.
-      if (parent?.type === "Property" && parent.key === node) return false;
-      if (parent?.type === "ImportDeclaration") return false;
-      if (parent?.type === "ExportNamedDeclaration") return false;
-      return this.sqlNames.has(value);
+      return isNameInValuePosition(node, parent) && this.sqlNames.has(value);
     }
     if (node.type === "MemberExpression") {
       const name = node.computed
@@ -359,6 +373,17 @@ export class LogWritesScan {
       // names a writer): its value is read as a reference if it is one.
       const name = keyName(node.key);
       return name !== null && this.sqlNames.has(name);
+    }
+    if (node.type === "ExportSpecifier") {
+      // `export { auditLog as securityLog } from "…"`, or a bound name
+      // exported: another module reaches the table under a name this scan,
+      // reading one file at a time, does not follow.
+      const local = keyName(node.local);
+      return (
+        local !== null &&
+        (this.bundleKeys.has(local) ||
+          aliasAt(node.local, aliases) !== undefined)
+      );
     }
     if (node.type === "Identifier") {
       if (!isValuePosition(node, ancestors)) return false;
@@ -396,6 +421,10 @@ export class LogWritesScan {
       return name !== null && this.sqlNames.has(name) ? name : undefined;
     }
     if (bare.type === "Identifier") return aliasAt(bare, aliases)?.table;
+    if (bare.type === "ExportSpecifier") {
+      const local = keyName(bare.local) ?? "";
+      return this.bundleKeys.get(local) ?? aliasAt(bare.local, aliases)?.table;
+    }
     return undefined;
   }
 
@@ -567,6 +596,26 @@ export class LogWritesScan {
     if (node.type === "Property") {
       return { use: "handed-on", to: "an object", text: text(node) };
     }
+    // Exported, by name or bound to an exported name: whoever imports it is
+    // in another file, which this scan does not follow from here.
+    if (
+      node.type === "ExportSpecifier" ||
+      exportedBinding(at, ancestors, depth)
+    ) {
+      return { use: "handed-on", to: "an export", text: text(parent ?? node) };
+    }
+    // Built into a longer string: a statement, if what comes before it ends
+    // in a write, and otherwise a name handed on in a form this scan cannot
+    // read through.
+    if (
+      parent?.type === "BinaryExpression" &&
+      !COMPARISONS.has(parent.operator)
+    ) {
+      const before = textOf(source, parent.left).replace(/["'`+\s]+/g, " ");
+      return parent.right === at && RAW_WRITE_TAIL.test(before.trimEnd())
+        ? { use: "raw-write", text: text(parent) }
+        : { use: "handed-on", to: "a concatenation", text: text(parent) };
+    }
     const quiet = quietUse(at, parent);
     if (quiet && parent) return { use: quiet, text: text(parent) };
     if (parent?.type === "CallExpression" && parent.callee !== at) {
@@ -686,7 +735,7 @@ function quietUse(at: Node, parent: Node | undefined): LogUse | null {
     return "bound";
   }
   const tested =
-    parent.type === "BinaryExpression" ||
+    (parent.type === "BinaryExpression" && COMPARISONS.has(parent.operator)) ||
     parent.type === "SwitchCase" ||
     parent.type === "UnaryExpression" ||
     parent.type === "TaggedTemplateExpression" ||
@@ -694,6 +743,37 @@ function quietUse(at: Node, parent: Node | undefined): LogUse | null {
       parent.type === "ConditionalExpression") &&
       parent.test === at);
   return tested ? "read" : null;
+}
+
+/**
+ * Whether a string here is a value, rather than a member's or an object's key
+ * (read where the member or the property is) or a module specifier.
+ */
+function isNameInValuePosition(node: Node, parent: Node | undefined): boolean {
+  if (parent?.type === "MemberExpression") return parent.property !== node;
+  if (parent?.type === "Property") return parent.key !== node;
+  return (
+    parent?.type !== "ImportDeclaration" &&
+    parent?.type !== "ExportNamedDeclaration"
+  );
+}
+
+/**
+ * Whether `at` is the value an exported `const` is bound to
+ * (`export const LOG = "audit_log"`).
+ */
+function exportedBinding(
+  at: Node,
+  ancestors: readonly Node[],
+  depth: number
+): boolean {
+  const declarator = ancestors[depth];
+  return (
+    declarator?.type === "VariableDeclarator" &&
+    declarator.init === at &&
+    ancestors[depth - 1]?.type === "VariableDeclaration" &&
+    ancestors[depth - 2]?.type === "ExportNamedDeclaration"
+  );
 }
 
 /** The name a call is made by: a method's, or a plain function's. */
@@ -711,41 +791,41 @@ function calledName(callee: Node): string | null {
 /** Whether an identifier here is a value being read, not a name being bound. */
 function isValuePosition(node: Node, ancestors: readonly Node[]): boolean {
   const parent = ancestors[ancestors.length - 1];
-  if (!parent) return false;
-  switch (parent.type) {
-    case "VariableDeclarator":
-      return parent.init === node;
-    case "MemberExpression":
-      return parent.object === node || parent.computed;
-    case "Property": {
-      // In a destructuring the names are bindings; in an object literal the
-      // value is read, and a shorthand's one name is that value.
-      if (ancestors[ancestors.length - 2]?.type === "ObjectPattern") {
-        return false;
-      }
-      return parent.shorthand || parent.value === node;
-    }
-    case "ImportSpecifier":
-    case "ImportDefaultSpecifier":
-    case "ImportNamespaceSpecifier":
-    case "ExportSpecifier":
-    case "FunctionDeclaration":
-    case "FunctionExpression":
-    case "ArrowFunctionExpression":
-    case "AssignmentPattern":
-    case "ObjectPattern":
-    case "ArrayPattern":
-    case "RestElement":
-    case "LabeledStatement":
-    case "BreakStatement":
-    case "ContinueStatement":
-    case "MethodDefinition":
-    case "PropertyDefinition":
-      return false;
-    default:
-      return true;
+  if (!parent || NAMING_PARENTS.has(parent.type)) return false;
+  if (parent.type === "VariableDeclarator") return parent.init === node;
+  if (parent.type === "MemberExpression") {
+    return parent.object === node || parent.computed;
   }
+  if (parent.type === "Property") {
+    // In a destructuring the names are bindings; in an object literal the
+    // value is read, and a shorthand's one name is that value.
+    return (
+      ancestors[ancestors.length - 2]?.type !== "ObjectPattern" &&
+      (parent.shorthand || parent.value === node)
+    );
+  }
+  return true;
 }
+
+/** Where an identifier names something rather than reading a value. */
+const NAMING_PARENTS: ReadonlySet<string> = new Set([
+  "ImportSpecifier",
+  "ImportDefaultSpecifier",
+  "ImportNamespaceSpecifier",
+  "ExportSpecifier",
+  "FunctionDeclaration",
+  "FunctionExpression",
+  "ArrowFunctionExpression",
+  "AssignmentPattern",
+  "ObjectPattern",
+  "ArrayPattern",
+  "RestElement",
+  "LabeledStatement",
+  "BreakStatement",
+  "ContinueStatement",
+  "MethodDefinition",
+  "PropertyDefinition",
+]);
 
 /**
  * The binding an identifier reads: the innermost in-scope alias of its name,

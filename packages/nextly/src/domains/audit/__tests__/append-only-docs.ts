@@ -32,6 +32,8 @@ export const APPEND_ONLY_PAGE = join(
 export type AppendOnlyBlock =
   | "PostgreSQL"
   | "MySQL"
+  | "PostgreSQL, a log kept forever"
+  | "MySQL, a log kept forever"
   | "PostgreSQL, optional"
   | "MySQL, optional";
 
@@ -91,7 +93,9 @@ export function grantedUpdateColumns(
   sql: string = appendOnlySql("PostgreSQL")
 ): Map<string, Set<string>> {
   const granted = new Map<string, Set<string>>();
-  const grant = /GRANT\s+UPDATE\s*\(([^)]*)\)\s*ON\s+(\w+)\s+TO\b/gi;
+  // The table is named with its schema (`public.audit_log`), which is read
+  // past: the columns are the table's wherever it lives.
+  const grant = /GRANT\s+UPDATE\s*\(([^)]*)\)\s*ON\s+(?:\w+\.)?(\w+)\s+TO\b/gi;
   for (const m of sql.matchAll(grant)) {
     const columns = granted.get(m[2]) ?? new Set<string>();
     for (const column of m[1].split(",")) columns.add(column.trim());
@@ -102,7 +106,10 @@ export function grantedUpdateColumns(
 
 /**
  * The columns the MySQL block's BEFORE UPDATE trigger on `table` refuses to
- * let change: each `NEW.c <=> OLD.c` it compares.
+ * let change: each `NEW.c` it compares with `OLD.c`, which must be compared as
+ * bytes (`CAST(NEW.c AS BINARY) <=> CAST(OLD.c AS BINARY)`). A comparison any
+ * other way is refused rather than read: under the default collation it lets
+ * an edit of case or accent through.
  */
 export function triggerHeldColumns(
   table: string,
@@ -117,11 +124,19 @@ export function triggerHeldColumns(
     );
   }
   const held = new Set<string>();
-  for (const m of trigger[0].matchAll(/NEW\.(\w+)\s*<=>\s*OLD\.(\w+)/g)) {
+  const asBytes =
+    /CAST\(NEW\.(\w+) AS BINARY\)\s*<=>\s*CAST\(OLD\.(\w+) AS BINARY\)/g;
+  for (const m of trigger[0].matchAll(asBytes)) {
     if (m[1] !== m[2]) {
       throw new Error(`NEW.${m[1]} is compared with OLD.${m[2]}`);
     }
     held.add(m[1]);
+  }
+  const compared = trigger[0].match(/\bNEW\.\w+/g) ?? [];
+  if (compared.length !== held.size) {
+    throw new Error(
+      `the trigger on ${table} compares ${compared.length} columns, ${held.size} of them as bytes`
+    );
   }
   return held;
 }

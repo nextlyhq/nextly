@@ -152,7 +152,8 @@ export function checkTransaction(
  * them, and write an `audit-retention-changed` row when they differ.
  *
  * One transaction holds the record and the row, so a start that dies between
- * them leaves neither. Several instances starting at once write one row: the
+ * them, or whose row cannot be stored, leaves neither and the next start
+ * tries again. Several instances starting at once write one row: the
  * record moves by compare-and-set from the exact value each read, so only the
  * start that moves it writes the row, and every other finds it moved
  * (`"taken"`). A start with no record makes an empty one first, so even the
@@ -205,7 +206,10 @@ export async function recordRetentionWindowChange(
           agentReadsAfter: after.agentReads,
         },
       },
-      { tx: executor }
+      // Strict: a row that cannot be stored fails the check, and the record
+      // moved above rolls back with it, so the next start compares again and
+      // writes the row then, rather than finding the windows "unchanged".
+      { tx: executor, strict: true }
     );
     return "recorded";
   });

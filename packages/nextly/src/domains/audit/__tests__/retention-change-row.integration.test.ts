@@ -299,6 +299,51 @@ describe.each(getConfiguredTestDialects())(
       expect(await stored()).toEqual(before);
     }, 300_000);
 
+    it("writes the row at a later start when the log could not store it", async () => {
+      await migrated();
+      await boot("getNextly");
+      const before = await stored();
+      const adapter = await adapterFor();
+      const check = () =>
+        recordRetentionWindowChange(
+          {
+            meta: new MetaService(adapter, consoleLogger),
+            transaction: checkTransaction(adapter),
+            audit: buildAuditLogWriter(name =>
+              name === "adapter" ? adapter : undefined
+            ),
+          },
+          resolveAuditRetentionConfig({ activityMaxAgeMs: 14 * DAY })
+        );
+      try {
+        // The security log out of reach, as a database behind the code or a
+        // lock that timed out leaves it: the row's insert fails.
+        await adapter.executeQuery(
+          "ALTER TABLE audit_log RENAME TO rcr_audit_log_away"
+        );
+        let failed = false;
+        try {
+          await check();
+        } catch {
+          failed = true;
+        }
+        await adapter.executeQuery(
+          "ALTER TABLE rcr_audit_log_away RENAME TO audit_log"
+        );
+        // The check failed, and took its record of the windows with it.
+        expect(failed).toBe(true);
+        expect(await stored()).toEqual(before);
+
+        // So the next start finds the windows still changed, and records them.
+        expect(await check()).toBe("recorded");
+      } finally {
+        await adapter.disconnect().catch(() => undefined);
+      }
+      expect(
+        (await stored()).rows.map(row => row.metadata.activityAfter)
+      ).toEqual([14]);
+    }, 300_000);
+
     // Two starts at once need two connections, which SQLite's one writer
     // never has: its transactions take turns.
     it.skipIf(dialect === "sqlite")(

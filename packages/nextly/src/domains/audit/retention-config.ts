@@ -44,10 +44,11 @@ export const DEFAULT_AUTH_MAX_AGE_MS = 180 * DAY_MS;
 /**
  * Agents' read rows: 30 days, built in rather than configured.
  *
- * A read by an agent is recorded so a person can see what was looked at, and
- * agents read far more often than anyone writes, which makes these the
- * largest rows the site keeps. A month answers "what did it look at" for any
- * session someone still remembers. The windows are read here and nowhere
+ * Agents' reads aren't recorded yet; this is the window they are kept for
+ * once they are. They are recorded so a person can see what was looked at,
+ * and agents read far more often than anyone writes, which makes these the
+ * largest rows the site will keep. A month answers "what did it look at" for
+ * any session someone still remembers. The windows are read here and nowhere
  * else, so the pass that prunes these rows takes the number from this
  * constant.
  */

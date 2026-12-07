@@ -185,9 +185,10 @@ growing forever:
 |---|---|---|
 | Activity: changes to content and settings | 90 days | `audit.retention.activityMaxAgeMs` |
 | Sign-ins and security | 180 days | `audit.retention.authMaxAgeMs` |
-| Agents' reads | 30 days | Built in |
+| Agents' reads | 30 days, once they are recorded | Built in |
 
-The windows are set in your configuration and nowhere else: no admin setting, route or command
+Agents' reads aren't recorded or pruned yet: 30 days is the window they will be kept for once
+they are. The windows are set in your configuration and nowhere else: no admin setting, route or command
 changes them, and nothing in the admin deletes records.
 
 ```ts title="nextly.config.ts"

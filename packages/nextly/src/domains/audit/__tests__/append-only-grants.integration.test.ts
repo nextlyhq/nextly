@@ -117,49 +117,70 @@ interface Site {
   site: DrizzleAdapter;
   /** A raw connection as the site's database user. */
   siteSql: Connection;
+  /** A log's name as a raw statement must spell it: with its schema, if any. */
+  table(name: "activity_log" | "audit_log"): string;
+}
+
+/** What a case runs under: the page's blocks, and a PostgreSQL schema. */
+interface SiteSetup {
+  blocks: readonly AppendOnlyBlock[];
+  /** `db.postgres.schema`, which the page's `public` is replaced with. */
+  schema?: string;
+}
+
+/** Run one cleanup step, saying so when it fails rather than stopping the rest. */
+async function settle(what: string, step: () => unknown): Promise<void> {
+  try {
+    await step();
+  } catch (error) {
+    console.warn(`append-only grants test: ${what} failed`, error);
+  }
 }
 
 /**
- * Make a database, migrate it as the owner, apply the page's `blocks` with
- * this run's names, and run `body` as the site's user; then remove the
- * database and the user, whatever happened.
+ * Make a database, migrate it as the owner, apply the page's blocks with this
+ * run's names (and schema), and run `body` as the site's user; then remove the
+ * database and the user, whatever happened, each step on its own so one that
+ * fails leaves the rest to run.
  */
 async function withSiteUser(
   dialect: Server,
-  blocks: readonly AppendOnlyBlock[],
+  setup: SiteSetup,
   body: (site: Site) => Promise<void>
 ): Promise<void> {
   const name = `nextly_ao_${randomBytes(6).toString("hex")}`;
   const password = `Pw-${randomBytes(12).toString("hex")}`;
+  const schema = dialect === "postgresql" ? setup.schema : undefined;
   const scratch = await createScratchDatabase(dialect, "nextly_ao");
   const database = new URL(scratch.url).pathname.slice(1);
-  const admin = await connect(dialect, readDialectUrl(dialect) ?? "");
+  const adapterFor = (url: string) =>
+    createAdapter({
+      type: dialect,
+      url,
+      ...(schema === undefined ? {} : { schema }),
+    } as Parameters<typeof createAdapter>[0]) as Promise<DrizzleAdapter>;
   let owner: TestNextly | undefined;
   let ownerSql: Connection | undefined;
   let site: DrizzleAdapter | undefined;
   let siteSql: Connection | undefined;
   try {
     owner = await createTestNextly({
-      adapter: (await createAdapter({
-        type: dialect,
-        url: scratch.url,
-      } as Parameters<typeof createAdapter>[0])) as never,
+      adapter: (await adapterFor(scratch.url)) as never,
+      ...(schema === undefined ? {} : { postgresSchema: schema }),
     });
     ownerSql = await connect(dialect, scratch.url);
-    for (const block of blocks) {
-      const sql = appendOnlySql(block)
+    for (const block of setup.blocks) {
+      let sql = appendOnlySql(block)
         .replaceAll(/\bsite_user\b/g, name)
         .replaceAll("choose-a-password", password)
         .replaceAll(/\byour_database\b/g, database);
+      if (schema !== undefined) sql = sql.replaceAll(/\bpublic\b/g, schema);
       for (const statement of statementsOf(sql)) await ownerSql.run(statement);
     }
     const siteUrl = new URL(scratch.url);
     siteUrl.username = name;
     siteUrl.password = password;
-    site = (await createAdapter({
-      type: dialect,
-      url: siteUrl.toString(),
-    } as Parameters<typeof createAdapter>[0])) as DrizzleAdapter;
+    site = await adapterFor(siteUrl.toString());
     // The tables by name, as a booted site's adapter has them.
     const registry = new SchemaRegistry(dialect);
     registry.registerStaticSchemas(getDialectTables(dialect));
@@ -171,22 +192,34 @@ async function withSiteUser(
       ownerDb: owner.adapter.getDrizzle() as unknown as Db,
       site,
       siteSql,
+      table: log => (schema === undefined ? log : `"${schema}".${log}`),
     });
   } finally {
-    await siteSql?.close().catch(() => undefined);
-    await site?.disconnect().catch(() => undefined);
-    await ownerSql?.close().catch(() => undefined);
-    await owner?.destroy().catch(() => undefined);
-    await scratch.drop();
+    await settle("closing the site's connection", () => siteSql?.close());
+    await settle("closing the site's adapter", () => site?.disconnect());
+    // The role's privileges in this database, so the role can be dropped even
+    // if the database cannot.
+    if (dialect === "postgresql") {
+      await settle("dropping what the role holds", () =>
+        ownerSql?.run(`DROP OWNED BY ${name}`)
+      );
+    }
+    await settle("closing the owner's connection", () => ownerSql?.close());
+    await settle("stopping the owner's instance", () => owner?.destroy());
+    await settle("dropping the database", () => scratch.drop());
     // A PostgreSQL role is the whole server's, so it outlives the database.
-    await admin
-      .run(
-        dialect === "postgresql"
-          ? `DROP ROLE IF EXISTS ${name}`
-          : `DROP USER IF EXISTS '${name}'@'%'`
-      )
-      .catch(() => undefined);
-    await admin.close();
+    const admin = await connect(dialect, readDialectUrl(dialect) ?? "");
+    try {
+      await settle("dropping the site user", () =>
+        admin.run(
+          dialect === "postgresql"
+            ? `DROP ROLE IF EXISTS ${name}`
+            : `DROP USER IF EXISTS '${name}'@'%'`
+        )
+      );
+    } finally {
+      await settle("closing the admin connection", () => admin.close());
+    }
   }
 }
 
@@ -277,190 +310,211 @@ const SERVERS = getConfiguredTestDialects().filter(
 describe.each(SERVERS)(
   "the documented append-only permissions (%s)",
   dialect => {
-    it("let the site write, erase, rename and prune, and refuse any other edit", async () => {
-      await withSiteUser(
-        dialect,
-        [dialect === "postgresql" ? "PostgreSQL" : "MySQL"],
-        async s => {
-          const { activityLog, auditLog } = getDialectTables(dialect);
-          const userId = await makeUser(
-            s.owner,
-            `ao-${randomUUID()}@example.com`
-          );
+    it.each(schemasFor(dialect))(
+      "let the site write, erase, rename and prune, and refuse any other edit (schema: %s)",
+      async schemaName => {
+        const schema = schemaName === "public" ? undefined : schemaName;
+        await withSiteUser(
+          dialect,
+          {
+            blocks: [dialect === "postgresql" ? "PostgreSQL" : "MySQL"],
+            schema,
+          },
+          async s => {
+            const { activityLog, auditLog } = getDialectTables(dialect);
+            const userId = await makeUser(
+              s.owner,
+              `ao-${randomUUID()}@example.com`
+            );
 
-          // Written by Nextly's own writers, as the site's user.
-          await new ActivityLogService(
-            s.site,
-            consoleLogger
-          ).logActivityOrThrow({
-            actorType: "user",
-            userId,
-            action: "update",
-            collection: "ao_posts",
-            subjectKind: "collection",
-            entryId: "e1",
-          });
-          await buildAuditLogWriter(name =>
-            name === "adapter" ? s.site : undefined
-          ).write({
-            kind: "login-succeeded",
-            actorUserId: userId,
-            ipAddress: "203.0.113.7",
-            userAgent: "Test browser",
-            metadata: { strategy: "password" },
-          });
-          const written = {
-            activity: await s.ownerDb
-              .select()
-              .from(activityLog)
-              .where(eq(activityLog.userId, userId)),
-            audit: await s.ownerDb
-              .select()
-              .from(auditLog)
-              .where(eq(auditLog.actorUserId, userId)),
-          };
-          expect(written.activity).toHaveLength(1);
-          expect(written.activity[0].userName).not.toBeNull();
-          expect(written.audit).toHaveLength(1);
-          expect(written.audit[0].ipAddress).toBe("203.0.113.7");
+            // Written by Nextly's own writers, as the site's user.
+            await new ActivityLogService(
+              s.site,
+              consoleLogger
+            ).logActivityOrThrow({
+              actorType: "user",
+              userId,
+              action: "update",
+              collection: "ao_posts",
+              subjectKind: "collection",
+              entryId: "e1",
+            });
+            await buildAuditLogWriter(name =>
+              name === "adapter" ? s.site : undefined
+            ).write({
+              kind: "login-succeeded",
+              actorUserId: userId,
+              ipAddress: "203.0.113.7",
+              userAgent: "Test browser",
+              metadata: { strategy: "password" },
+            });
+            const written = {
+              activity: await s.ownerDb
+                .select()
+                .from(activityLog)
+                .where(eq(activityLog.userId, userId)),
+              audit: await s.ownerDb
+                .select()
+                .from(auditLog)
+                .where(eq(auditLog.actorUserId, userId)),
+            };
+            expect(written.activity).toHaveLength(1);
+            expect(written.activity[0].userName).not.toBeNull();
+            expect(written.audit).toHaveLength(1);
+            expect(written.audit[0].ipAddress).toBe("203.0.113.7");
 
-          // The rows only the owner's fixtures can make: a plugin's row naming the
-          // user, a plugin-defined person's row, and rows past their window.
-          const pluginRow = auditRow(1, {
-            kind: "ao-plugin.linked",
-            actorUserId: userId,
-            metadata: { provider: "github" },
-          });
-          const personRow = auditRow(1, {
-            kind: "ao-plugin.signed-in",
-            actorPrincipalKind: "ao-plugin:customer",
-            actorPrincipalId: "customer-1",
-            ipAddress: "198.51.100.2",
-            userAgent: "Customer browser",
-            metadata: { provider: "github" },
-          });
-          const oldActivity = activityRow(200);
-          const oldAudit = auditRow(400);
-          await s.ownerDb
-            .insert(auditLog)
-            .values([pluginRow, personRow, oldAudit]);
-          await s.ownerDb.insert(activityLog).values([oldActivity]);
+            // The rows only the owner's fixtures can make: a plugin's row naming the
+            // user, a plugin-defined person's row, and rows past their window.
+            const pluginRow = auditRow(1, {
+              kind: "ao-plugin.linked",
+              actorUserId: userId,
+              metadata: { provider: "github" },
+            });
+            const personRow = auditRow(1, {
+              kind: "ao-plugin.signed-in",
+              actorPrincipalKind: "ao-plugin:customer",
+              actorPrincipalId: "customer-1",
+              ipAddress: "198.51.100.2",
+              userAgent: "Customer browser",
+              metadata: { provider: "github" },
+            });
+            const oldActivity = activityRow(200);
+            const oldAudit = auditRow(400);
+            await s.ownerDb
+              .insert(auditLog)
+              .values([pluginRow, personRow, oldAudit]);
+            await s.ownerDb.insert(activityLog).values([oldActivity]);
 
-          // Erasing a staff user, then a person a plugin defines.
-          const site = s.site.getDrizzle() as never;
-          await eraseActorPersonalData(
-            site,
-            { activityLog, auditLog } as never,
-            userId,
-            new Date()
-          );
-          await erasePrincipalAuditRows(
-            site,
-            auditLog as never,
-            { kind: "ao-plugin:customer", id: "customer-1" },
-            "digest-of-customer-1",
-            new Date()
-          );
-          const [activityAfter] = await rowsById(
-            s.ownerDb,
-            activityLog,
-            activityLog.id,
-            [String(written.activity[0].id)]
-          );
-          expect(activityAfter).toMatchObject({
-            userName: null,
-            userEmail: null,
-          });
-          expect(activityAfter.identityErasedAt).not.toBeNull();
-          const [auditAfter, pluginAfter, personAfter] = await Promise.all(
-            [String(written.audit[0].id), pluginRow.id, personRow.id].map(
-              async id =>
-                (await rowsById(s.ownerDb, auditLog, auditLog.id, [id]))[0]
-            )
-          );
-          expect(auditAfter).toMatchObject({
-            ipAddress: null,
-            userAgent: null,
-          });
-          expect(pluginAfter.metadata).toBeNull();
-          expect(personAfter).toMatchObject({
-            ipAddress: null,
-            userAgent: null,
-            metadata: null,
-            actorPrincipalId: "digest-of-customer-1",
-          });
+            // Erasing a staff user, then a person a plugin defines.
+            const site = s.site.getDrizzle() as never;
+            await eraseActorPersonalData(
+              site,
+              { activityLog, auditLog } as never,
+              userId,
+              new Date()
+            );
+            await erasePrincipalAuditRows(
+              site,
+              auditLog as never,
+              { kind: "ao-plugin:customer", id: "customer-1" },
+              "digest-of-customer-1",
+              new Date()
+            );
+            const [activityAfter] = await rowsById(
+              s.ownerDb,
+              activityLog,
+              activityLog.id,
+              [String(written.activity[0].id)]
+            );
+            expect(activityAfter).toMatchObject({
+              userName: null,
+              userEmail: null,
+            });
+            expect(activityAfter.identityErasedAt).not.toBeNull();
+            const [auditAfter, pluginAfter, personAfter] = await Promise.all(
+              [String(written.audit[0].id), pluginRow.id, personRow.id].map(
+                async id =>
+                  (await rowsById(s.ownerDb, auditLog, auditLog.id, [id]))[0]
+              )
+            );
+            expect(auditAfter).toMatchObject({
+              ipAddress: null,
+              userAgent: null,
+            });
+            expect(pluginAfter.metadata).toBeNull();
+            expect(personAfter).toMatchObject({
+              ipAddress: null,
+              userAgent: null,
+              metadata: null,
+              actorPrincipalId: "digest-of-customer-1",
+            });
 
-          // Renaming the collection moves its activity row.
-          await s.site.transaction(tx =>
-            moveEntitySlug(tx, {
-              dialect,
-              present: new Set([getTableName(activityLog as Table)]),
-              move: { kind: "collection", from: "ao_posts", to: "ao_articles" },
-            })
-          );
-          expect(
-            (
+            // Renaming the collection moves its activity row.
+            await s.site.transaction(tx =>
+              moveEntitySlug(tx, {
+                dialect,
+                present: new Set([getTableName(activityLog as Table)]),
+                move: {
+                  kind: "collection",
+                  from: "ao_posts",
+                  to: "ao_articles",
+                },
+              })
+            );
+            expect(
+              (
+                await rowsById(s.ownerDb, activityLog, activityLog.id, [
+                  String(written.activity[0].id),
+                ])
+              )[0].collection
+            ).toBe("ao_articles");
+
+            // The retention pass deletes what is past each window, and only that.
+            const pruned = await pruneAuditData(
+              { adapter: s.site },
+              resolveAuditRetentionConfig()
+            );
+            expect(pruned.activity).toBeGreaterThanOrEqual(1);
+            expect(pruned.auth).toBeGreaterThanOrEqual(1);
+            expect(
               await rowsById(s.ownerDb, activityLog, activityLog.id, [
-                String(written.activity[0].id),
+                oldActivity.id,
               ])
-            )[0].collection
-          ).toBe("ao_articles");
-
-          // The retention pass deletes what is past each window, and only that.
-          const pruned = await pruneAuditData(
-            { adapter: s.site },
-            resolveAuditRetentionConfig()
-          );
-          expect(pruned.activity).toBeGreaterThanOrEqual(1);
-          expect(pruned.auth).toBeGreaterThanOrEqual(1);
-          expect(
-            await rowsById(s.ownerDb, activityLog, activityLog.id, [
-              oldActivity.id,
-            ])
-          ).toEqual([]);
-          expect(
-            await rowsById(s.ownerDb, auditLog, auditLog.id, [oldAudit.id])
-          ).toEqual([]);
-          expect(
-            await rowsById(s.ownerDb, auditLog, auditLog.id, [
-              String(written.audit[0].id),
-            ])
-          ).toHaveLength(1);
-
-          // Anything else is refused: an edit of a column no editor sets, on
-          // either log, and emptying one.
-          const refused = REFUSED[dialect];
-          expect(
-            await failure(() =>
-              s.siteSql.run("UPDATE activity_log SET action = 'deleted'")
-            )
-          ).toEqual(refused.edit);
-          expect(
-            await failure(() =>
-              s.siteSql.run("UPDATE audit_log SET kind = 'csrf-failed'")
-            )
-          ).toEqual(refused.edit);
-          expect(
-            await failure(() => s.siteSql.run("TRUNCATE TABLE audit_log"))
-          ).toEqual(refused.empty);
-          // The refusals changed nothing.
-          expect(
-            (
+            ).toEqual([]);
+            expect(
+              await rowsById(s.ownerDb, auditLog, auditLog.id, [oldAudit.id])
+            ).toEqual([]);
+            expect(
               await rowsById(s.ownerDb, auditLog, auditLog.id, [
                 String(written.audit[0].id),
               ])
-            )[0].kind
-          ).toBe("login-succeeded");
-        }
-      );
-    }, 300_000);
+            ).toHaveLength(1);
+
+            // Anything else is refused: an edit of a column no editor sets, on
+            // either log, and emptying one.
+            const refused = REFUSED[dialect];
+            const activity = s.table("activity_log");
+            const audit = s.table("audit_log");
+            expect(
+              await failure(() =>
+                s.siteSql.run(`UPDATE ${activity} SET action = 'deleted'`)
+              )
+            ).toEqual(refused.edit);
+            expect(
+              await failure(() =>
+                s.siteSql.run(`UPDATE ${audit} SET kind = 'csrf-failed'`)
+              )
+            ).toEqual(refused.edit);
+            // An edit of case alone, which MySQL's default collation counts as
+            // no change at all.
+            expect(
+              await failure(() =>
+                s.siteSql.run(`UPDATE ${activity} SET action = UPPER(action)`)
+              )
+            ).toEqual(refused.edit);
+            expect(
+              await failure(() => s.siteSql.run(`TRUNCATE TABLE ${audit}`))
+            ).toEqual(refused.empty);
+            // The refusals changed nothing.
+            expect(
+              (
+                await rowsById(s.ownerDb, auditLog, auditLog.id, [
+                  String(written.audit[0].id),
+                ])
+              )[0].kind
+            ).toBe("login-succeeded");
+          }
+        );
+      },
+      300_000
+    );
 
     it("with the optional statements, delete only what is past the window", async () => {
       const blocks: AppendOnlyBlock[] =
         dialect === "postgresql"
           ? ["PostgreSQL", "PostgreSQL, optional"]
           : ["MySQL", "MySQL, optional"];
-      await withSiteUser(dialect, blocks, async s => {
+      await withSiteUser(dialect, { blocks }, async s => {
         const { activityLog, auditLog } = getDialectTables(dialect);
         const recent = activityRow(1);
         const old = activityRow(200);
@@ -472,7 +526,9 @@ describe.each(SERVERS)(
         // A recent row, deleted directly: PostgreSQL's policy leaves it
         // without an error, MySQL's trigger refuses.
         const deleteRecent = () =>
-          s.siteSql.run(`DELETE FROM activity_log WHERE id = '${recent.id}'`);
+          s.siteSql.run(
+            `DELETE FROM ${s.table("activity_log")} WHERE id = '${recent.id}'`
+          );
         if (dialect === "postgresql") {
           expect(await failure(deleteRecent)).toBeUndefined();
         } else {
@@ -527,8 +583,60 @@ describe.each(SERVERS)(
         });
       });
     }, 300_000);
+
+    it("for a log kept forever, refuse every delete from it, and still prune the other", async () => {
+      const blocks: AppendOnlyBlock[] =
+        dialect === "postgresql"
+          ? ["PostgreSQL", "PostgreSQL, a log kept forever"]
+          : ["MySQL", "MySQL, a log kept forever"];
+      await withSiteUser(dialect, { blocks }, async s => {
+        const { activityLog, auditLog } = getDialectTables(dialect);
+        const oldAudit = auditRow(400);
+        const oldActivity = activityRow(200);
+        await s.ownerDb.insert(auditLog).values([oldAudit]);
+        await s.ownerDb.insert(activityLog).values([oldActivity]);
+
+        // However old, a security row is not deleted.
+        expect(
+          await failure(() =>
+            s.siteSql.run(
+              `DELETE FROM ${s.table("audit_log")} WHERE id = '${oldAudit.id}'`
+            )
+          )
+        ).toEqual(
+          dialect === "postgresql"
+            ? REFUSED.postgresql.edit
+            : REFUSED.mysql.edit
+        );
+
+        // The retention pass under that configuration still prunes the
+        // activity log, and leaves the security log alone.
+        const pruned = await pruneAuditData(
+          { adapter: s.site },
+          resolveAuditRetentionConfig({ authMaxAgeMs: false })
+        );
+        expect(pruned).toEqual({ activity: 1, auth: 0 });
+        expect(
+          await rowsById(s.ownerDb, auditLog, auditLog.id, [oldAudit.id])
+        ).toHaveLength(1);
+        expect(
+          await rowsById(s.ownerDb, activityLog, activityLog.id, [
+            oldActivity.id,
+          ])
+        ).toEqual([]);
+      });
+    }, 300_000);
   }
 );
+
+/**
+ * The schemas the full case runs in: the default, and on PostgreSQL a schema
+ * of the site's own, as `db.postgres.schema` sets one, so the page's tables
+ * are read as that schema's and not another's of the same name.
+ */
+function schemasFor(dialect: Server): string[] {
+  return dialect === "postgresql" ? ["public", "ao_cms"] : ["public"];
+}
 
 describe("SQLite", () => {
   it("is said on the page to have no users or permissions to enforce this with", () => {
