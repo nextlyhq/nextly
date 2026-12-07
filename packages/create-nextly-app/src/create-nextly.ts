@@ -533,7 +533,15 @@ export async function createNextly(
       ...options,
       projectType: projectTypeFor(plan.start),
       database: databaseTypeFor(plan.db),
-      databaseUrl: guidedResult.connectionString,
+      // The server string the questions tested, or a SQLite file given by
+      // flag, kept while the database is still SQLite.
+      databaseUrl:
+        guidedResult.connectionString ??
+        (plan.db === "sqlite" &&
+        options.databaseUrl !== undefined &&
+        connectionMismatch("sqlite", options.databaseUrl) === undefined
+          ? options.databaseUrl
+          : undefined),
       skills: plan.agents.length > 0,
       packageManager:
         guidedResult.chosen.packageManager ?? options.packageManager,

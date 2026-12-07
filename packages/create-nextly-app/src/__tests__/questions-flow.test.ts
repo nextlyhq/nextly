@@ -7,7 +7,7 @@
  * and that the answers reach the plan. Each run is a dry run, so nothing
  * is written.
  */
-import { mkdir, readdir } from "node:fs/promises";
+import { mkdir, readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -21,7 +21,12 @@ import {
   type Step,
   withDriver,
 } from "./questions-harness";
-import { makeWorkdir, removeWorkdir } from "./scaffold-harness";
+import {
+  TEMPLATES,
+  installFakeManagers,
+  makeWorkdir,
+  removeWorkdir,
+} from "./scaffold-harness";
 
 vi.mock("@clack/prompts", async () =>
   (await import("./clack-recorder")).clack()
@@ -344,5 +349,36 @@ describe("cancel", () => {
     );
     expect(result.code).toBe(130);
     expect(await readdir(work)).toEqual([]);
+  });
+});
+
+describe("a SQLite connection string given by flag", () => {
+  it("is kept: the project's .env holds it", async () => {
+    await installFakeManagers(dir);
+    const driver = drive([
+      { on: "◆ How do you want to start?", keys: [KEYS.tab] },
+      { on: REVIEW, keys: [KEYS.enter] },
+    ]);
+    const result = await withDriver(
+      run(
+        [
+          "my-app",
+          "--db",
+          "sqlite",
+          "--database-url",
+          "file:./data/custom.db",
+          "--agents",
+          "none",
+          "--local-template",
+          TEMPLATES,
+        ],
+        { cwd: work, tty: true }
+      ),
+      driver
+    );
+    expect(result.code, result.stderr).toBe(0);
+    const env = await readFile(path.join(work, "my-app", ".env"), "utf8");
+    expect(env).toContain("file:./data/custom.db");
+    expect(env).not.toContain("file:./data/nextly.db");
   });
 });

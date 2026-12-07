@@ -311,6 +311,28 @@ describe("the connection string", () => {
     }
   });
 
+  it("masks a login whose password holds a slash before its @ is typed", () => {
+    const typed = "postgres://alice:sec/ret@db/app";
+    // Every frame while it is typed: before its "@", all of it is masked;
+    // after, the login is.
+    const at = typed.indexOf("@");
+    for (let length = "postgres://a".length; length <= typed.length; length++) {
+      const shown = maskConnectionString(typed.slice(0, length), true);
+      const masked = shown.slice("postgres://".length, Math.min(length, at));
+      expect(masked, typed.slice(0, length)).toMatch(/^[•:]+$/);
+    }
+    // Submitted with or without its host.
+    for (const text of ["postgres://alice:sec/ret", typed]) {
+      const shown = maskConnectionString(text);
+      const end = text.includes("@") ? at : text.length;
+      expect(shown.slice("postgres://".length, end), text).toMatch(/^[•:]+$/);
+    }
+    // A host, a port and a database name, with no login, still show.
+    expect(maskConnectionString("postgres://localhost:5432/app", true)).toBe(
+      "postgres://localhost:5432/app"
+    );
+  });
+
   it("is never asked for SQLite", () => {
     expect(ids({ db: "sqlite" })).not.toContain("conn");
   });

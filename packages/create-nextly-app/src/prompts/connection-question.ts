@@ -68,7 +68,17 @@ export function maskConnectionString(text: string, typing = false): string {
       hide(at, at + secret.length);
     }
   }
-  if (typing && !/[/@?]/.test(text.slice(start))) hide(start, text.length);
+  const rest = text.slice(start);
+  // With no "@" yet, a part right after "://" that the reader calls secret
+  // (no plain host[:port], as "alice:sec" is) may be a login still being
+  // written, a "/" in its password included: all of it is masked.
+  const loginSoFar =
+    !rest.includes("@") &&
+    connectionSecrets(text).some(
+      secret =>
+        secret !== text && secret.length > 0 && text.startsWith(secret, start)
+    );
+  if (loginSoFar || (typing && !/[/@?]/.test(rest))) hide(start, text.length);
   return shown.join("");
 }
 
