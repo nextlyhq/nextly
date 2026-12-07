@@ -7,7 +7,8 @@
  * @module components/features/translations/review/useSourceReview
  */
 
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo } from "react";
 
 import { toast } from "@admin/components/ui";
 import { apiErrorMessage } from "@admin/lib/api/parseApiError";
@@ -52,22 +53,37 @@ export function useSourceReview({
   open,
   onKept,
 }: SourceReviewInput): SourceReview {
-  const read = useQuery({
-    queryKey: [
+  const queryClient = useQueryClient();
+  const id = document.kind === "collection" ? document.id : "";
+  const queryKey = useMemo(
+    () => [
       "translation-source-change",
       document.kind,
       document.slug,
-      document.kind === "collection" ? document.id : "",
+      id,
       locale,
       field,
     ],
+    [document.kind, document.slug, id, locale, field]
+  );
+  const read = useQuery({
+    queryKey,
     queryFn: () => fetchSourceChange({ document, locale, field }),
     enabled: open,
     // Read again each time it is opened: a source changes while a page is open.
     staleTime: 0,
     gcTime: 0,
   });
-  const shown = shownIn(read.data);
+  // Closed, what was read is let go: the query stays mounted, so opening again
+  // would show it, and offer to keep against it, until the new read lands.
+  useEffect(() => {
+    if (!open) {
+      void queryClient.resetQueries({ queryKey, exact: true });
+    }
+  }, [open, queryClient, queryKey]);
+  // A failed read again says so, rather than showing what was read before.
+  const change = read.isError ? undefined : read.data;
+  const shown = shownIn(change);
   const keeping = useMutation({
     mutationFn: async (kept: NonNullable<typeof shown>) => {
       await keepTranslation({ document, locale, field }, kept);
@@ -83,8 +99,8 @@ export function useSourceReview({
     },
   });
   return {
-    change: read.data,
-    error: read.data === undefined ? read.error : null,
+    change,
+    error: read.error,
     retry: () => void read.refetch(),
     keep: shown === undefined ? undefined : () => keeping.mutate(shown),
     isKeeping: keeping.isPending,

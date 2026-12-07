@@ -3,9 +3,10 @@
  * are replaced.
  *
  * The plausible broken reviews: one that reads every field's change as the page
- * opens; one that keeps against anything but what it showed; one that keeps a
- * translation the person has since changed; one that shows an empty earlier
- * version where none was kept; and one that leaves the keyboard nowhere.
+ * opens; one that shows what it read before while it reads again; one that
+ * keeps against anything but what it showed; one that keeps a translation the
+ * person has since changed; one that shows an empty earlier version where none
+ * was kept; and one that leaves the keyboard nowhere.
  */
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -135,14 +136,58 @@ describe("an out-of-date field's review", () => {
     );
   });
 
-  it("reads again each time it is opened", async () => {
+  it("reads again each time it is opened, showing nothing read before", async () => {
     await open();
     await userEvent.click(toggle());
     expect(
       screen.queryByRole("group", { name: "Out of date: Biography" })
     ).toBeNull();
+    const MOVED = "c".repeat(64);
+    let answer!: (value: unknown) => void;
+    get.mockReturnValueOnce(new Promise(resolve => (answer = resolve)));
     await userEvent.click(toggle());
+
+    // While it reads again, neither the old source nor keeping against it.
     await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Loading what changed…"
+    );
+    expect(
+      screen.queryByRole("group", { name: "Out of date: Biography" })
+    ).toBeNull();
+    expect(keep()).toBeNull();
+
+    answer({
+      ...CHANGE,
+      after: "The slow red fox",
+      sourceFingerprint: MOVED,
+    });
+    const review = within(
+      await screen.findByRole("group", { name: "Out of date: Biography" })
+    );
+    expect(review.getByText(/red/)).toBeInTheDocument();
+    await userEvent.click(keep()!);
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith(
+        "/collections/authors/entries/a%201/keep-current",
+        expect.objectContaining({ sourceFingerprint: MOVED })
+      )
+    );
+  });
+
+  it("says a failed read on opening again, not what was read before", async () => {
+    await open();
+    await userEvent.click(toggle());
+    get.mockRejectedValueOnce(new Error("The server is away."));
+    await userEvent.click(toggle());
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The server is away."
+    );
+    expect(
+      screen.queryByRole("group", { name: "Out of date: Biography" })
+    ).toBeNull();
+    expect(keep()).toBeNull();
   });
 
   it("says while it loads, and lets a failed load be tried again", async () => {
