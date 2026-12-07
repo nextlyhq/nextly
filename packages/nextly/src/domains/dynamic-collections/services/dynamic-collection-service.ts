@@ -87,10 +87,7 @@ import { relationshipTargetSlug } from "../../schema/services/relationship-key-t
 import { calculateSchemaHash } from "../../schema/services/schema-hash";
 import { assertNoNewSiblingClashes } from "../../schema/sibling-fields";
 import { buildCollectionMetadataUpsert } from "../../schema/ui-schema/metadata-sql";
-import {
-  builderVersionsOnSave,
-  resolveBuilderVersions,
-} from "../../versions/builder-versions";
+import { resolveBuilderVersions } from "../../versions/builder-versions";
 import { resolveBuilderWebhooks } from "../../webhooks/builder-webhooks";
 
 import {
@@ -654,23 +651,21 @@ export class DynamicCollectionService extends BaseService {
     // The workflow it names is judged as a start judges it, before anything is written: a slug the
     // site does not define, or a collection that would not keep drafts, is refused here rather
     // than saved and then fallen back from.
+    // So is what it brings to every other entity: a slug whose seeded permission another's workflow
+    // names is refused here, not saved and then taken from that entity (`judgeBuilderSave`).
     await (
       await import("./builder-workflow-refresh")
-    ).assertBuilderWorkflowSavable(
-      {
-        slug: normalizedName,
-        status: data.status === true,
-        versions: resolveBuilderVersions(
-          data.versions,
-          data.versionsMaxPerDoc,
-          data.workflow
-        ),
-        localized: data.localized === true,
-        fields: userDefinedFields,
-        workflow: data.workflow,
-      },
-      "collection"
-    );
+    ).judgeBuilderSave("collection", normalizedName, null, {
+      status: data.status === true,
+      versions: resolveBuilderVersions(
+        data.versions,
+        data.versionsMaxPerDoc,
+        data.workflow
+      ),
+      localized: data.localized === true,
+      fields: userDefinedFields,
+      workflow: data.workflow,
+    });
 
     const id = this.generateId();
 
@@ -1464,11 +1459,17 @@ export class DynamicCollectionService extends BaseService {
     // it). Mirrors `status` — only written when the caller explicitly sent it.
     if (updates.localized !== undefined)
       metadataUpdates.localized = updates.localized;
-    // Recomputed too when only the workflow changes: a named workflow keeps drafts within the
-    // history the switch turns on, and drafts a workflow turned on stay until the switch turns
-    // history off (`builderVersionsOnSave`, as every schema save computes it).
-    const versionsOnSave = builderVersionsOnSave(updates, {
+    // The history this save stores, and the save judged before anything is written, from the row
+    // read above inside the schema lock (`settleBuilderSave`, as every schema update settles it):
+    // recomputed too when only the workflow changes, and drafts a workflow turned on stay until the
+    // switch turns history off.
+    const versionsOnSave = await (
+      await import("./builder-workflow-refresh")
+    ).settleBuilderSave("collection", collectionName, updates, {
+      status: collection.status === true,
       versions: collection.versions,
+      localized: collection.localized === true,
+      fields: collection.fields ?? [],
       workflow: (collection as { workflow?: string | null }).workflow,
     });
     if (versionsOnSave !== undefined) metadataUpdates.versions = versionsOnSave;
@@ -1489,30 +1490,6 @@ export class DynamicCollectionService extends BaseService {
     if (updates.workflow !== undefined) {
       metadataUpdates.workflow = updates.workflow;
     }
-    // Judged as a start judges it before anything is written, whenever the collection names a
-    // workflow before this save or after it, whatever the save changes (`judgeBuilderSave`).
-    await (
-      await import("./builder-workflow-refresh")
-    ).judgeBuilderSave(
-      "collection",
-      collectionName,
-      {
-        status: collection.status === true,
-        versions: collection.versions,
-        localized: collection.localized === true,
-        fields: collection.fields ?? [],
-        workflow: (collection as { workflow?: string | null }).workflow,
-      },
-      {
-        status: updates.status,
-        // The history this save stores, an explicit null (switched off) included.
-        versions: metadataUpdates.versions,
-        localized: updates.localized,
-        fields: updates.fields,
-        workflow: updates.workflow,
-      }
-    );
-
     let migrationSQL: string | null = null;
     let besideStatements: string | null = null;
     let renamedField: FieldRename | null = null;

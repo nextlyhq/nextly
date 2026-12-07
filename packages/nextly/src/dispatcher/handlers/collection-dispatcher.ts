@@ -1001,6 +1001,7 @@ const COLLECTIONS_METHODS: Record<
       ).refreshAfterBuilderSave(body, {
         kind: "collection",
         slug: p.collectionName,
+        workflow: (collection as { workflow?: unknown } | null)?.workflow,
       });
       return respondMutation(
         result.message ?? "Collection updated.",

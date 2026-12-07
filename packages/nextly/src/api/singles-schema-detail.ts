@@ -316,7 +316,14 @@ export const PATCH = withErrorHandler(
       await import(
         "../domains/dynamic-collections/services/builder-workflow-refresh"
       )
-    ).refreshAfterBuilderSave({}, { kind: "single", slug });
+    ).refreshAfterBuilderSave(
+      {},
+      {
+        kind: "single",
+        slug,
+        workflow: (updated as { workflow?: unknown } | null)?.workflow,
+      }
+    );
 
     // Update endpoint: canonical mutation envelope so the admin gets a
     // server-authored toast message alongside the refreshed Single.

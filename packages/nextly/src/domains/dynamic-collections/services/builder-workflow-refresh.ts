@@ -15,26 +15,20 @@ import {
   builderVersionsOnSave,
   storedBuilderVersions,
 } from "../../versions/builder-versions";
-import type {
-  assertBuilderWorkflowNamed,
-  ConfiguredComponent,
-} from "../../workflows/registry";
+import type { ConfiguredComponent } from "../../workflows/registry";
 
 /**
- * Whether a Builder save bears on a workflow: it names one or removes one, or the entity named one
- * before it (attached from the Schema Builder, or fallen back from). Every published judgement
- * holds each Builder entity that names a workflow one way or the other, so any save of such an
- * entity, whatever it changes, is refreshed.
+ * Whether a Builder save bears on a workflow: it names one or removes one, the entity names one
+ * as saved (`entity.workflow`, its row's, where the caller has it), or it named one before (attached
+ * from the Schema Builder, or fallen back from, as published). Any save of such an entity, whatever
+ * it changes, is refreshed: a row whose workflow no judgement has read yet, such as one a deploy
+ * wrote, takes effect at its next save.
  */
 async function saveTouchesWorkflow(
   body: unknown,
-  entity: { kind: "collection" | "single"; slug: string }
+  entity: { kind: "collection" | "single"; slug: string; workflow?: unknown }
 ): Promise<boolean> {
-  if (
-    body !== null &&
-    typeof body === "object" &&
-    (body as Record<string, unknown>).workflow !== undefined
-  ) {
+  if (sentWorkflow(body) !== undefined || namesWorkflow(entity.workflow)) {
     return true;
   }
   const { workflowAttachedTo, workflowFallbackOf } = await import(
@@ -109,7 +103,12 @@ async function refreshBuilderWorkflows(
  */
 export async function refreshAfterBuilderSave(
   body: unknown,
-  entity: { kind: "collection" | "single"; slug: string }
+  entity: {
+    kind: "collection" | "single";
+    slug: string;
+    /** The workflow the entity's row names as saved, where the caller has the row. */
+    workflow?: unknown;
+  }
 ): Promise<void> {
   if (entity.slug === "" || !(await saveTouchesWorkflow(body, entity))) return;
   const { container } = await import("../../../di/container");
@@ -145,26 +144,93 @@ async function seedEntityPermissions(
     : seeder.seedSinglePermissions(entity.slug));
 }
 
+/** What a schema save judges a workflow by: as stored, or as the save stores it. */
+export interface BuilderSaveSettings {
+  status?: boolean;
+  versions?: unknown;
+  localized?: boolean;
+  fields?: readonly unknown[];
+  workflow?: string | null;
+}
+
+/** What a schema save of a Builder collection or Single sends that its workflow depends on. */
+export interface BuilderSaveRequest {
+  /** The version-history switch. */
+  versions?: boolean;
+  /** The retention sent with the switch, as sent (`builderVersionsOnSave` coerces it). */
+  versionsMaxPerDoc?: unknown;
+  workflow?: string | null;
+  status?: boolean;
+  localized?: boolean;
+  fields?: readonly unknown[];
+}
+
 /**
- * Refuse a Builder save whose named workflow a start would fall back from, by the one judge
- * (`assertBuilderWorkflowNamed`), with everything a start judges it with: the configuration in
- * force and every Builder collection and Single as the registry holds them, read strictly. A save
- * naming no workflow is not judged.
+ * Settle a schema update of a Builder collection or Single, the one place every update settles
+ * its workflow (the Builder's collection and Single updates, and the standalone schema routes):
+ * the history it stores, from what it sends over `stored` (`builderVersionsOnSave`), and the save
+ * judged (`judgeBuilderSave`) before anything is written. `stored` is the row as read under the
+ * schema lock, inside the critical section the write happens in, so a save landing between a
+ * caller's first read and this one is what the settings and the judgement start from. Answers the
+ * history to store, `undefined` where the save leaves it as it is.
  */
-export async function assertBuilderWorkflowSavable(
-  entity: Parameters<typeof assertBuilderWorkflowNamed>[0],
-  kind: "collection" | "single"
+export async function settleBuilderSave(
+  kind: "collection" | "single",
+  slug: string,
+  sent: BuilderSaveRequest,
+  stored: BuilderSaveSettings
+): Promise<ReturnType<typeof builderVersionsOnSave>> {
+  const versions = builderVersionsOnSave(sent, stored);
+  await judgeBuilderSave(kind, slug, stored, {
+    status: sent.status,
+    versions,
+    localized: sent.localized,
+    fields: sent.fields,
+    workflow: sent.workflow,
+  });
+  return versions;
+}
+
+/**
+ * Judge a schema save of a Builder collection or Single before it writes anything, the one judge
+ * every schema save goes through, a create's (`stored` null) as much as an update's. The entity is
+ * judged as it stands after the save, `changes` over `stored` (a key left `undefined` keeps the
+ * stored value; `null` clears it), beside the configuration in force and every other Builder
+ * collection and Single as the registry holds them (`assertBuilderWorkflowNamed`): refused where
+ * the workflow it names cannot be used, or where the save would take an attachment from any other
+ * entity. Every save is judged, whatever it changes, since a new slug can take another entity's
+ * attachment and what a workflow needs is not a list a save can be sorted by; only where the
+ * entity names none and no workflow is in force at all is there nothing to judge. The registry is
+ * read strictly where the entity names a workflow either side; for any other save a registry that
+ * cannot be read leaves it unjudged, as it was before workflows were named.
+ */
+export async function judgeBuilderSave(
+  kind: "collection" | "single",
+  slug: string,
+  stored: BuilderSaveSettings | null,
+  changes: BuilderSaveSettings
 ): Promise<void> {
-  if (entity.workflow === undefined || entity.workflow === null) return;
-  const [
-    { container },
-    registry,
-    { loadBuilderEntities, builderWorkflowTargetsOf },
-  ] = await Promise.all([
-    import("../../../di/container"),
-    import("../../workflows/registry"),
-    import("../../../di/load-dynamic-tables"),
-  ]);
+  const after: BuilderSaveSettings = { ...stored };
+  for (const [key, value] of Object.entries(changes)) {
+    if (value !== undefined) Object.assign(after, { [key]: value });
+  }
+  const names =
+    namesWorkflow(stored?.workflow) || namesWorkflow(after.workflow);
+  const [{ container }, registry, { loadBuilderEntities, workflowSidesOf }] =
+    await Promise.all([
+      import("../../../di/container"),
+      import("../../workflows/registry"),
+      import("../../../di/load-dynamic-tables"),
+    ]);
+  // Where the entity names none and no workflow is in force anywhere (none attached, none fallen
+  // back from), no attachment exists for this save to take, and the registry is not read.
+  if (
+    !names &&
+    registry.registeredWorkflows().length === 0 &&
+    registry.workflowFallbacks().length === 0
+  ) {
+    return;
+  }
   const config = container.has("config")
     ? container.get<
         Parameters<typeof registry.judgeWorkflowAttachments>[0] & {
@@ -176,57 +242,13 @@ export async function assertBuilderWorkflowSavable(
     ? await loadBuilderEntities(
         container.get<DrizzleAdapter>("adapter"),
         undefined,
-        {
-          strict: true,
-        }
+        { strict: names }
       )
-    : { collections: [], singles: [] };
-  await registry.assertBuilderWorkflowNamed(entity, kind, {
-    config,
-    builder: {
-      collections: builderWorkflowTargetsOf(
-        rows.collections,
-        config.collections ?? []
-      ),
-      singles: builderWorkflowTargetsOf(rows.singles, config.singles ?? []),
-    },
-    source: { components: config.fieldGroups ?? [] },
-  });
-}
-
-/** What a schema save judges a workflow by: as stored, or as the save stores it. */
-export interface BuilderSaveSettings {
-  status?: boolean;
-  versions?: unknown;
-  localized?: boolean;
-  fields?: readonly unknown[];
-  workflow?: string | null;
-}
-
-/**
- * Judge a schema save of a Builder collection or Single before it writes anything, the one judge
- * every schema save goes through (the Builder's updates and the standalone schema routes). The
- * entity is judged as it stands after the save, `changes` over `stored` (a key left `undefined`
- * keeps the stored value; `null` clears it), with everything a start judges it with
- * (`assertBuilderWorkflowSavable`). Whenever the entity names a workflow, before the save or after
- * it, every save is judged, whatever it changes: what a workflow needs (Draft/Published, history,
- * the fields, and whether the entity is localized, which the draft split reads) is not a list a
- * save can be sorted by. A save of an entity that names none either side is not judged.
- */
-export async function judgeBuilderSave(
-  kind: "collection" | "single",
-  slug: string,
-  stored: BuilderSaveSettings,
-  changes: BuilderSaveSettings
-): Promise<void> {
-  const after: BuilderSaveSettings = { ...stored };
-  for (const [key, value] of Object.entries(changes)) {
-    if (value !== undefined) Object.assign(after, { [key]: value });
-  }
-  if (!namesWorkflow(stored.workflow) && !namesWorkflow(after.workflow)) {
-    return;
-  }
-  await assertBuilderWorkflowSavable(
+    : { collections: [], singles: [], components: [] };
+  if ((rows.unreadRegistries?.length ?? 0) > 0) return;
+  const sides = workflowSidesOf(config, rows);
+  const list = kind === "collection" ? "collections" : "singles";
+  await registry.assertBuilderWorkflowNamed(
     {
       slug,
       status: after.status === true,
@@ -235,60 +257,59 @@ export async function judgeBuilderSave(
       fields: after.fields ?? [],
       workflow: after.workflow ?? null,
     },
-    kind
+    kind,
+    {
+      config: sides.config,
+      // A create judges the entities as they stand without it.
+      builder:
+        stored === null
+          ? {
+              ...sides.builder,
+              [list]: sides.builder[list].filter(each => each.slug !== slug),
+            }
+          : sides.builder,
+      source: { components: config.fieldGroups ?? [] },
+    }
   );
 }
 
 /**
  * A standalone schema route's save (`nextly/api/collections-schema-detail`,
- * `nextly/api/singles-schema-detail`), settled as the Builder's own update settles it: the history
- * it stores, from the switch and cap its `body` sends over the `stored` setting
- * (`builderVersionsOnSave`), written into `updateData`; then the save judged (`judgeBuilderSave`)
- * before the route writes. The routes take no workflow, so the stored one stays, with the drafts
- * it needs.
+ * `nextly/api/singles-schema-detail`), settled as every update is (`settleBuilderSave`) from the
+ * row the route read under the schema lock, with the history it stores written into `updateData`.
+ * The routes take no workflow, so the stored one stays, with the drafts it needs.
  */
 export async function settleSchemaRouteSave(
   kind: "collection" | "single",
   slug: string,
   body: Record<string, unknown>,
-  stored: {
-    status?: boolean;
-    versions?: unknown;
-    localized?: boolean;
-    fields?: readonly unknown[];
-    workflow?: string | null;
-  },
+  stored: BuilderSaveSettings,
   updateData: Record<string, unknown>
 ): Promise<void> {
-  const versions = builderVersionsOnSave(
+  const versions = await settleBuilderSave(
+    kind,
+    slug,
     {
       versions:
         body.versions === undefined ? undefined : body.versions === true,
       versionsMaxPerDoc: body.versionsMaxPerDoc,
+      status: updateData.status as boolean | undefined,
+      localized: updateData.localized as boolean | undefined,
+      fields: updateData.fields as readonly unknown[] | undefined,
     },
     stored
   );
   if (versions !== undefined) updateData.versions = versions;
-  await judgeBuilderSave(
-    kind,
-    slug,
-    {
-      status: stored.status === true,
-      versions: stored.versions,
-      localized: stored.localized === true,
-      fields: stored.fields ?? [],
-      workflow: stored.workflow,
-    },
-    {
-      status: updateData.status as boolean | undefined,
-      versions: updateData.versions,
-      localized: updateData.localized as boolean | undefined,
-      fields: updateData.fields as readonly unknown[] | undefined,
-    }
-  );
 }
 
 /** Whether a stored or sent workflow setting names one. */
-function namesWorkflow(workflow: string | null | undefined): boolean {
+function namesWorkflow(workflow: unknown): boolean {
   return typeof workflow === "string" && workflow !== "";
+}
+
+/** The workflow a request body sends, a slug or null to remove it; undefined where it sends none. */
+function sentWorkflow(body: unknown): unknown {
+  return body !== null && typeof body === "object"
+    ? (body as Record<string, unknown>).workflow
+    : undefined;
 }

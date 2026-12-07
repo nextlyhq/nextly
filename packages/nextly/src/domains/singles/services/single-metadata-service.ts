@@ -216,6 +216,14 @@ export interface UpdateSingleSchemaInput {
   updateData: Record<string, unknown>;
   /** The new field list, or undefined when the save changes only flags. */
   fields?: FieldDefinition[];
+  /**
+   * The registry columns that are settled from the Single as stored: called with the row re-read
+   * under the schema lock, before anything is planned or written, and answering the columns to
+   * write over `updateData`. A Builder save's version history and workflow judgement
+   * (`settleBuilderSave`) run here, so they start from the row the write replaces, never from one
+   * read before the lock that another save has since changed. It may refuse the save by throwing.
+   */
+  settle?: (current: DynamicSingleRecord) => Promise<Record<string, unknown>>;
   isLocalized: boolean;
   wasLocalized: boolean;
   /**
@@ -1083,8 +1091,11 @@ export class SingleMetadataService {
       wasStatus,
       hasStatus,
     });
+    // The columns settled from the row as this lock holds it (`settle`), before anything changes.
+    const settled = args.settle === undefined ? {} : await args.settle(current);
     const input: UpdateSingleSchemaInput = {
       ...args,
+      updateData: { ...args.updateData, ...settled },
       existing: current,
       wasLocalized: layout.wasStored,
       wasStatus,

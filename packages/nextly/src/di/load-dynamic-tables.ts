@@ -676,28 +676,72 @@ function storedVersions(
 }
 
 /**
- * The Schema Builder's own collections or Singles among `rows`, as the workflows registry judges
- * their workflow: each with its fields (as `fieldsOf` gives them, plugin extensions included, else
- * as stored) and the workflow its row names. A row the configuration declares, or whose source is
- * code or a plugin, is left out: its workflow is the code's to attach.
+ * The two sides the workflows registry judges, from the configuration and the registry's rows:
+ * `config` as code still owns it (`configTheCodeOwns`), so a collection a demote handed to the
+ * Schema Builder (`isHandedToBuilder`) is no longer judged as code's even while its old entry
+ * remains; and the Builder's own collections and Singles, each row made in the Builder (or handed
+ * to it) that the code does not own, with its fields (as `fieldsOf` gives them, plugin extensions
+ * included, else as stored) and the workflow it names. A row whose source is code or a plugin is
+ * the code's, and so is a Builder row whose slug a code entry has since taken.
  */
-export function builderWorkflowTargetsOf(
-  rows: readonly LoadedBuilderEntity[],
-  declared: ReadonlyArray<{ slug: string }>,
-  fieldsOf: (slug: string) => FieldConfig[] | undefined = () => undefined
-): BuilderWorkflowTarget[] {
-  return rows
-    .filter(
-      row =>
-        (row.source === undefined || row.source === "ui") &&
-        !declared.some(entry => entry.slug === row.slug)
-    )
-    .map(row =>
-      builderWorkflowTarget({
-        ...row,
-        fields: fieldsOf(row.slug) ?? row.fields,
-      })
+export function workflowSidesOf<
+  C extends Parameters<typeof configTheCodeOwns>[0] & {
+    singles?: ReadonlyArray<{ slug: string }>;
+  },
+>(
+  config: C,
+  rows: Pick<LoadedBuilderEntities, "collections" | "singles">,
+  fieldsOf: {
+    collections?: (slug: string) => FieldConfig[] | undefined;
+    singles?: (slug: string) => FieldConfig[] | undefined;
+  } = {}
+): {
+  config: C;
+  builder: {
+    collections: BuilderWorkflowTarget[];
+    singles: BuilderWorkflowTarget[];
+  };
+} {
+  const code = configTheCodeOwns(config, rows.collections);
+  const owned = (entries: readonly unknown[] | undefined) =>
+    new Set(
+      (entries ?? []).flatMap(entry =>
+        typeof entry === "object" &&
+        entry !== null &&
+        "slug" in entry &&
+        typeof entry.slug === "string"
+          ? [entry.slug]
+          : []
+      )
     );
+  const targets = (
+    list: readonly LoadedBuilderEntity[],
+    codeOwns: ReadonlySet<string>,
+    fields: ((slug: string) => FieldConfig[] | undefined) | undefined
+  ) =>
+    list
+      .filter(
+        row =>
+          (row.source === undefined || row.source === "ui") &&
+          !codeOwns.has(row.slug)
+      )
+      .map(row =>
+        builderWorkflowTarget({
+          ...row,
+          fields: fields?.(row.slug) ?? row.fields,
+        })
+      );
+  return {
+    config: code,
+    builder: {
+      collections: targets(
+        rows.collections,
+        owned(code.collections),
+        fieldsOf.collections
+      ),
+      singles: targets(rows.singles, owned(code.singles), fieldsOf.singles),
+    },
+  };
 }
 
 /**
@@ -716,13 +760,13 @@ export async function judgeWorkflowsWithBuilderRows(
   // A strict read: these judgements are followed by work that removes the review state of every
   // entity they leave out, so an unreadable registry must stop it, never read as no entities.
   const rows = await loadBuilderEntities(adapter, undefined, { strict: true });
-  return judgeWorkflowAttachments(config, configPath, source, {
-    collections: builderWorkflowTargetsOf(
-      rows.collections,
-      config.collections ?? []
-    ),
-    singles: builderWorkflowTargetsOf(rows.singles, config.singles ?? []),
-  });
+  const sides = workflowSidesOf(config, rows);
+  return judgeWorkflowAttachments(
+    sides.config,
+    configPath,
+    source,
+    sides.builder
+  );
 }
 
 /**

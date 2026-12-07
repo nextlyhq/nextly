@@ -112,10 +112,7 @@ import type {
   UpdateSingleSchemaResult,
 } from "../../domains/singles/services/single-metadata-service";
 import type { SingleRegistryService } from "../../domains/singles/services/single-registry-service";
-import {
-  builderVersionsOnSave,
-  resolveBuilderVersions,
-} from "../../domains/versions/builder-versions";
+import { resolveBuilderVersions } from "../../domains/versions/builder-versions";
 import {
   draftSplitResponseFields,
   schemaDraftSplit,
@@ -127,6 +124,7 @@ import { NextlyError } from "../../errors";
 import { transformRichTextFields } from "../../lib/field-transform";
 import { resolveBuilderRevalidate } from "../../revalidation/builder-revalidate";
 import type { FieldDefinition } from "../../schemas/dynamic-collections";
+import type { DynamicSingleRecord } from "../../schemas/dynamic-singles/types";
 import { readableSlugAllowlist } from "../../services/lib/readable-slug-allowlist";
 import { assertGlobalResourceSlugAvailable } from "../../services/lib/resource-slug-guard";
 import { assertAddressAllowed } from "../../shared/address-rule";
@@ -295,22 +293,14 @@ const SINGLE_SLUG_FIELD: SingleField = {
  * The version history, cache-revalidation and webhook settings a Single's schema save asks for,
  * as the registry columns that hold them.
  */
-function requestedSettings(
-  b: {
-    versions?: boolean;
-    versionsMaxPerDoc?: number | false;
-    revalidate?: boolean;
-    webhooks?: boolean;
-    workflow?: string | null;
-  },
-  // The Single as stored: what a setting the request leaves out stays.
-  stored: { versions?: unknown; workflow?: string | null } = {}
-): Record<string, unknown> {
+function requestedSettings(b: {
+  revalidate?: boolean;
+  webhooks?: boolean;
+  workflow?: string | null;
+}): Record<string, unknown> {
   const settings: Record<string, unknown> = {};
-  // Recomputed too when only the workflow changes: a named workflow keeps drafts within the
-  // history the switch turns on, as the definition's replay derives it (`builderVersionsOnSave`).
-  const versions = builderVersionsOnSave(b, stored);
-  if (versions !== undefined) settings.versions = versions;
+  // The version history is settled under the schema lock, from the row the write replaces
+  // (`settleSingleUnderLock`).
   // Cache-revalidation toggle, normalized to the resolved config the write
   // path reads; on writes null (standard tags), off writes the disable config.
   if (b.revalidate !== undefined) {
@@ -978,7 +968,8 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
         workflow: b.workflow,
         schemaHash,
       };
-      // The workflow it names is judged as a start judges it, before the DDL below runs.
+      // The workflow it names, and what it brings to every other entity, judged as a start judges
+      // them, before the DDL below runs.
       await judgeSingleWorkflow(b.slug, request, b.fields, b.workflow);
       const { record: single, migrationStatus } =
         await withFieldGroupCopiesJudged(getComponentRegistryFromDI(), () =>
@@ -1432,10 +1423,7 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
       // managed on the companion (moving existing rows between the two is the `nextly migrate`
       // path — the dev toggle provisions the companion without touching main-table data).
       if (b.localized !== undefined) updateData.localized = b.localized;
-      Object.assign(updateData, requestedSettings(b, existing));
-      // The workflow the Single names after this save, judged as a start judges it, whenever the
-      // save changes it or what it depends on.
-      await judgeUpdatedSingleWorkflow(slug, b, body, existing, updateData);
+      Object.assign(updateData, requestedSettings(b));
       const wasLocalized = existing.localized === true;
       const isLocalized =
         b.localized !== undefined ? b.localized === true : wasLocalized;
@@ -1484,6 +1472,9 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
               existing,
               updateData,
               fields: schemaFields,
+              // Its history and workflow, settled from the row re-read under the schema lock.
+              settle: current =>
+                settleSingleUnderLock(slug, b, schemaFields, current),
               isLocalized,
               wasLocalized,
               // Whether the request SET the toggle, mirroring `statusRequested`. The service re-reads
@@ -1501,7 +1492,7 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
       );
 
       // The workflow it names, or a change to what the workflow needs, takes effect here.
-      await refreshSingleWorkflow(b, slug);
+      await refreshSingleWorkflow(b, slug, saved.record.workflow);
       return respondMutation(schemaSaveAnswer(slug, saved), saved.record);
     },
   },
@@ -2315,84 +2306,79 @@ export function dispatchSingles(
 }
 
 /**
- * Judge a Single's update before it writes, by the one judge every schema save goes through
- * (`judgeBuilderSave`): whenever the Single names a workflow before or after it, whatever it
- * changes, with the settings the update stores and the stored ones for what it leaves out.
+ * A Single update's version history and workflow judgement, settled from `current`, the row the
+ * Single service re-read under the schema lock (`settleBuilderSave`, as every schema update settles
+ * them): answers the history to write, where the update changes it.
  */
-async function judgeUpdatedSingleWorkflow(
+async function settleSingleUnderLock(
   slug: string,
   b: {
+    versions?: boolean;
+    versionsMaxPerDoc?: number | false;
     workflow?: string | null;
     status?: boolean;
     localized?: boolean;
   },
-  body: unknown,
-  existing: {
-    status?: boolean;
-    versions?: unknown;
-    localized?: boolean;
-    fields?: unknown;
-    workflow?: string | null;
-  },
-  updateData: Record<string, unknown>
-): Promise<void> {
-  const { judgeBuilderSave } = await import(
+  fields: readonly unknown[] | undefined,
+  current: DynamicSingleRecord
+): Promise<Record<string, unknown>> {
+  const { settleBuilderSave } = await import(
     "../../domains/dynamic-collections/services/builder-workflow-refresh"
   );
-  await judgeBuilderSave(
+  const versions = await settleBuilderSave(
     "single",
     slug,
     {
-      status: existing.status === true,
-      versions: existing.versions,
-      localized: existing.localized === true,
-      fields: (existing.fields ?? []) as readonly unknown[],
-      workflow: existing.workflow,
+      versions: b.versions,
+      versionsMaxPerDoc: b.versionsMaxPerDoc,
+      workflow: b.workflow,
+      status: b.status,
+      localized: b.localized,
+      fields,
     },
     {
-      status: b.status,
-      // The history this update stores, an explicit null (switched off) included.
-      versions: updateData.versions,
-      localized: b.localized,
-      fields: (body as { fields?: unknown[] }).fields,
-      workflow: b.workflow,
+      status: current.status === true,
+      versions: current.versions,
+      localized: current.localized === true,
+      fields: current.fields ?? [],
+      workflow: current.workflow,
     }
   );
+  return versions === undefined ? {} : { versions };
 }
 
 /**
- * Refuse a Single's save whose named workflow a start would fall back from, by the registry's
- * own judge (`assertBuilderWorkflowNamed`), with the settings the save stores.
+ * Refuse a Single's create that a start would answer with an attachment it cannot make, its own or
+ * another entity's, by the one judge every schema save goes through (`judgeBuilderSave`), with the
+ * settings the create stores.
  */
 async function judgeSingleWorkflow(
   slug: string,
   settings: { status?: boolean; versions?: unknown; localized?: boolean },
   fields: readonly unknown[] | undefined,
-  workflow: unknown
+  workflow: string | null | undefined
 ): Promise<void> {
-  const { assertBuilderWorkflowSavable } = await import(
+  const { judgeBuilderSave } = await import(
     "../../domains/dynamic-collections/services/builder-workflow-refresh"
   );
-  await assertBuilderWorkflowSavable(
-    {
-      slug,
-      status: settings.status === true,
-      versions: settings.versions ?? null,
-      localized: settings.localized === true,
-      fields: fields ?? [],
-      workflow,
-    },
-    "single"
-  );
+  await judgeBuilderSave("single", slug, null, {
+    status: settings.status === true,
+    versions: settings.versions ?? null,
+    localized: settings.localized === true,
+    fields: fields ?? [],
+    workflow,
+  });
 }
 
 /** After a Single's save, its workflow takes effect in this process (`refreshAfterBuilderSave`). */
 async function refreshSingleWorkflow(
   body: unknown,
-  slug: string
+  slug: string,
+  // The workflow its row names as saved, where the caller has the row.
+  workflow?: unknown
 ): Promise<void> {
   const { refreshAfterBuilderSave } = await import(
     "../../domains/dynamic-collections/services/builder-workflow-refresh"
   );
-  await refreshAfterBuilderSave(body, { kind: "single", slug });
+  await refreshAfterBuilderSave(body, { kind: "single", slug, workflow });
 }
