@@ -18,9 +18,8 @@ import {
   type InfiniteData,
 } from "@tanstack/react-query";
 
-import { protectedApi } from "@admin/lib/api/protectedApi";
-
 import type { TranslationQueueResponse } from "nextly/translation-queue-states";
+import { protectedApi } from "@admin/lib/api/protectedApi";
 
 import type { QueueWork } from "./queue-params";
 
@@ -31,10 +30,34 @@ export interface TranslationQueueParams {
   limit?: number;
 }
 
+/** A page of the queue, numbered by when it was asked for. */
+type QueuePage = TranslationQueueResponse & {
+  /** The count of queue pages asked for, this one included, as it was asked. */
+  asked: number;
+};
+
 export type TranslationQueueQuery = UseInfiniteQueryResult<
-  InfiniteData<TranslationQueueResponse, string | undefined>,
+  InfiniteData<QueuePage, string | undefined>,
   Error
 >;
+
+/** Queue pages asked for so far, in the order the requests were made. */
+let pagesAsked = 0;
+
+/**
+ * How many queue pages have been asked for. A page whose `asked` is above a
+ * count read at some moment was asked for after that moment, so its answer
+ * reflects every save that finished before that moment.
+ */
+export function queuePagesAsked(): number {
+  return pagesAsked;
+}
+
+/** Counts one more page asked for, and returns its number. */
+function askOneMorePage(): number {
+  pagesAsked += 1;
+  return pagesAsked;
+}
 
 export function useTranslationQueue({
   locale,
@@ -42,17 +65,22 @@ export function useTranslationQueue({
   limit = 50,
 }: TranslationQueueParams): TranslationQueueQuery {
   return useInfiniteQuery<
-    TranslationQueueResponse,
+    QueuePage,
     Error,
-    InfiniteData<TranslationQueueResponse, string | undefined>,
+    InfiniteData<QueuePage, string | undefined>,
     readonly unknown[],
     string | undefined
   >({
     queryKey: ["translations", "queue", locale, work, limit],
-    queryFn: ({ pageParam }) =>
-      protectedApi.get<TranslationQueueResponse>(
+    queryFn: async ({ pageParam }) => {
+      // Numbered as the request is made, not as it answers: an answer is only
+      // as new as the question it was asked.
+      const asked = askOneMorePage();
+      const answer = await protectedApi.get<TranslationQueueResponse>(
         `/translations/fields?locale=${encodeURIComponent(locale ?? "")}&state=${work}&limit=${limit}${pageParam === undefined ? "" : `&cursor=${encodeURIComponent(pageParam)}`}`
-      ),
+      );
+      return { ...answer, asked };
+    },
     // Nothing to ask until a language is chosen, and the cursor starts at none.
     enabled: locale !== undefined && locale !== "",
     initialPageParam: undefined,

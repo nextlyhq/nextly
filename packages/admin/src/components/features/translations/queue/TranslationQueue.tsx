@@ -58,7 +58,7 @@ import {
 } from "./queue-params";
 import { QueueItem } from "./QueueItem";
 import { QueueList } from "./QueueList";
-import { useTranslationQueue } from "./useTranslationQueue";
+import { queuePagesAsked, useTranslationQueue } from "./useTranslationQueue";
 
 /**
  * Which of three situations this screen is actually in.
@@ -193,9 +193,10 @@ export function TranslationQueue({
   // own item again. A key names a field and not a language, and a field saved
   // in one language is still work in the others, so each language keeps its
   // own. The work filter is not part of it: a saved field leaves Missing and
-  // Out of date alike.
+  // Out of date alike. Each key holds the count of queue pages asked for when
+  // its save took, which says which answers were asked after it.
   const [removedByLanguage, setRemovedByLanguage] = useState<
-    ReadonlyMap<string, ReadonlySet<string>>
+    ReadonlyMap<string, ReadonlyMap<string, number>>
   >(new Map());
 
   // The language is resolved BEFORE the query, so the source language is
@@ -206,22 +207,42 @@ export function TranslationQueue({
     targets.map(t => t.code)
   );
 
-  const removedKeys =
-    (active === undefined ? undefined : removedByLanguage.get(active)) ??
-    NONE_REMOVED;
-  const setRemovedKeys = (
-    update: (previous: ReadonlySet<string>) => ReadonlySet<string>
-  ) => {
+  const removeKey = (key: string) => {
     if (active === undefined) return;
+    const savedAt = queuePagesAsked();
     setRemovedByLanguage(previous =>
       new Map(previous).set(
         active,
-        update(previous.get(active) ?? NONE_REMOVED)
+        new Map(previous.get(active)).set(key, savedAt)
       )
     );
   };
 
   const query = useTranslationQueue({ locale: active, work });
+
+  // The keys still held off the list. A page asked for after a key's save
+  // that lists it again is the server saying the field is still work — a
+  // translation cleared is missing again — so the key is let go. A page asked
+  // for before the save cannot say so: it is the answer the save changed, and
+  // the item stays off the list until a later answer agrees.
+  const removedKeys = useMemo(() => {
+    const removed =
+      active === undefined ? undefined : removedByLanguage.get(active);
+    if (removed === undefined || removed.size === 0) return NONE_REMOVED;
+    const listedAgain = new Set<string>();
+    for (const page of query.data?.pages ?? []) {
+      const listed = flattenQueueItems(page.items);
+      for (const item of listed) {
+        const key = itemKeyOf(item);
+        const savedAt = removed.get(key);
+        if (savedAt !== undefined && page.asked > savedAt) {
+          listedAgain.add(key);
+        }
+      }
+    }
+    const held = [...removed.keys()].filter(key => !listedAgain.has(key));
+    return held.length === 0 ? NONE_REMOVED : new Set(held);
+  }, [active, removedByLanguage, query.data]);
 
   // The URL named a language this queue cannot answer for: put it back in
   // step, replacing the entry nobody can act on, as the worklist did. Only
@@ -332,7 +353,7 @@ export function TranslationQueue({
   /** The save took: drop the item, refresh what reads it, move on. */
   const advanceAfterSave = (served: QueueItemKey) => {
     const key = itemKeyOf(served);
-    setRemovedKeys(previous => new Set([...previous, key]));
+    removeKey(key);
     const next = nextItemAfter(items, served, key);
     if (next === undefined && query.hasNextPage) {
       // The loaded items are done and the server holds more: the next page

@@ -578,12 +578,19 @@ describe("the queue's item", () => {
       ],
       meta: { total: 1, limit: 50 },
     };
+    // Once it is saved in Spanish, the Spanish answer no longer lists it.
+    const savedInSpanish = (path: string) =>
+      path.includes("locale=es") && api.update.mock.calls.length > 0;
     const get = vi
       .spyOn(protectedApi, "get")
       .mockImplementation(
         <T,>(path: string): Promise<T> =>
           path.startsWith("/translations/fields")
-            ? Promise.resolve(queuePage as T)
+            ? Promise.resolve(
+                (savedInSpanish(path)
+                  ? { items: [], meta: { total: 0, limit: 50 } }
+                  : queuePage) as T
+              )
             : realGet<T>(path)
       );
     onTestFinished(() => get.mockRestore());
@@ -1076,5 +1083,82 @@ describe("the queue's item", () => {
       })
     );
     expect(api.update).toHaveBeenCalledOnce();
+  });
+
+  it("lists a saved field again once an answer asked after the save says it is still work", async ({
+    onTestFinished,
+  }) => {
+    const queuePage = (state: string) => ({
+      items: [
+        {
+          kind: "collection",
+          collection: "pages",
+          collectionLabel: "Pages",
+          id: "a1",
+          title: "About",
+          updatedAt: "2026-12-06T10:00:00.000Z",
+          fields: [{ name: "title", label: "Title", state }],
+        },
+      ],
+      meta: { total: 1, limit: 50 },
+    });
+    // Before the save the field is out of date. The save clears it, so the
+    // answers asked after it list the field as missing, and they are held
+    // until the test lets them through.
+    let saved = false;
+    const held: (() => void)[] = [];
+    api.update.mockImplementation(() => {
+      saved = true;
+      return Promise.resolve({ item: { ...WRITTEN, _rev: "3.es:2" } });
+    });
+    const { protectedApi } = await import("@admin/lib/api/protectedApi");
+    const realGet = protectedApi.get;
+    const get = vi.spyOn(protectedApi, "get").mockImplementation(
+      <T,>(path: string): Promise<T> =>
+        !path.startsWith("/translations/fields")
+          ? realGet<T>(path)
+          : saved
+            ? new Promise<T>(resolve => {
+                held.push(() => resolve(queuePage("missing") as T));
+              })
+            : Promise.resolve(queuePage("outOfDate") as T)
+    );
+    onTestFinished(() => get.mockRestore());
+    const { TranslationQueue } = await import("../TranslationQueue");
+    renderWithProviders(
+      <TranslationQueue
+        localeParam="es"
+        work="all"
+        documentParam={{ kind: "collection", slug: "pages", id: "a1" }}
+        fieldParam="title"
+      />
+    );
+    const group = await screen.findByRole("group", { name: "Title" });
+    await userEvent.clear(
+      within(group).getByRole("textbox", { name: "Title" })
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Save and next" })
+    );
+
+    // The answer from before the save still lists the field, and it stays
+    // off the list while the next answer is on its way.
+    await waitFor(() => expect(held.length).toBeGreaterThan(0));
+    expect(
+      screen.queryByRole("button", {
+        name: "Title, Out of date, About, in Pages",
+      })
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Title, Missing, About, in Pages" })
+    ).toBeNull();
+
+    // The answer asked after the save lists it as missing: it is back.
+    for (const answer of held) answer();
+    expect(
+      await screen.findByRole("button", {
+        name: "Title, Missing, About, in Pages",
+      })
+    ).toBeTruthy();
   });
 });
