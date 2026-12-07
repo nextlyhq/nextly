@@ -95,9 +95,29 @@ function instantInDay(day: DayKey, ms: number, timeZone: string): Date {
   return new Date(wall - offsetAt(new Date(first), timeZone));
 }
 
-/** The first instant of `day` in `timeZone`. */
+/** How far past a day's computed start its first instant can lie: a clock change. */
+const MAX_SHIFT_MS = 3 * 60 * 60 * 1000;
+
+/**
+ * The first instant of `day` in `timeZone`. Where the zone's clocks skip
+ * midnight (Chile and Cuba move from 00:00 straight to 01:00), the day has
+ * no midnight, and its first instant is the moment the clocks jump: found by
+ * asking the zone which day each instant falls on, never by subtracting an
+ * offset from a midnight that never happened.
+ */
 export function startOfDay(day: DayKey, timeZone: string): Date {
-  return instantInDay(day, 0, timeZone);
+  const guess = instantInDay(day, 0, timeZone);
+  if (dayKeyOf(guess, timeZone) === day) return guess;
+  // The guess fell in the day before: the first instant of `day` lies after
+  // it, within a clock change's reach, and is found by halving.
+  let before = guess.getTime();
+  let after = before + MAX_SHIFT_MS;
+  while (after - before > 1) {
+    const middle = Math.floor((before + after) / 2);
+    if (dayKeyOf(new Date(middle), timeZone) < day) before = middle;
+    else after = middle;
+  }
+  return new Date(after);
 }
 
 /** The last millisecond of `day` in `timeZone`. */

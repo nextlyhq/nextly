@@ -23,7 +23,11 @@ import type {
   ActivityLogItem,
 } from "./activity-log-types";
 import type { RowView } from "./activity-row-model";
-import type { SentenceTarget, TargetRef } from "./activity-sentences";
+import {
+  roleWords,
+  type SentenceTarget,
+  type TargetRef,
+} from "./activity-sentences";
 import {
   ActorAvatar,
   TONE_CLASS,
@@ -68,6 +72,8 @@ export interface DetailContext {
   zone: string;
   hrefOf: (ref: TargetRef) => string | undefined;
   collection: (slug: string) => string;
+  /** A role's name by its id, where the reader may list roles. */
+  role?: (id: string) => string | undefined;
   /** An action's label, from the read's choices. */
   actionLabel: (id: string) => string | undefined;
   /** A Source's label, from the read's choices; undefined while it isn't offered. */
@@ -174,22 +180,25 @@ function targetLines(row: RowView, context: DetailContext): DetailLine[] {
 /** The row's declared facts, each in its words and tone. */
 function factDetailLines(
   item: ActivityLogItem,
-  clock: SiteClock
+  context: DetailContext
 ): DetailLine[] {
-  return factLines(item.facts, iso => fullWhen(new Date(iso), clock)).map(
-    fact => ({
-      term: fact.label,
-      value: (
-        <span
-          className={`${fact.tone ? TONE_CLASS[fact.tone] : ""} ${
-            fact.code ? "font-mono text-xs" : ""
-          }`}
-        >
-          {fact.value}
-        </span>
-      ),
-    })
-  );
+  // A role is named as the sentence names it, by name where the reader may
+  // list roles, rather than by the slug the row keeps.
+  const role = roleWords(item.facts, context);
+  return factLines(item.facts, iso =>
+    fullWhen(new Date(iso), context.clock)
+  ).map(fact => ({
+    term: fact.label,
+    value: (
+      <span
+        className={`${fact.tone ? TONE_CLASS[fact.tone] : ""} ${
+          fact.code ? "font-mono text-xs" : ""
+        }`}
+      >
+        {fact.key === "role" && role ? role : fact.value}
+      </span>
+    ),
+  }));
 }
 
 /** The "What happened" lines. */
@@ -198,7 +207,7 @@ function whatLines(row: RowView, context: DetailContext): DetailLine[] {
   return [
     { term: "Action", value: actionOf(item, context) },
     ...targetLines(row, context),
-    ...factDetailLines(item, context.clock),
+    ...factDetailLines(item, context),
     {
       term: "When",
       value: fullWhen(new Date(item.at), context.clock),

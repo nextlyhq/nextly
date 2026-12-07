@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 
 import { beforeAll, describe, expect, it } from "vitest";
 
+import type { ActivityLogTarget } from "../activity-log-types";
 import { sentenceOf, sentenceText, type Sentence } from "../activity-sentences";
 
 import { agentRead, item, signIn } from "./fixtures";
@@ -37,6 +38,54 @@ beforeAll(async () => {
   settingsAreas = Object.keys(settings.SETTINGS_ACTIVITY_KINDS);
 }, 60_000);
 
+/**
+ * The targets each core security kind's rows carry, as the read words them
+ * (`securityTargetOf` in core's activity-log-read): a target user's id, an
+ * API key's id, or the Single, collection or entry its declared facts name;
+ * none for a kind whose facts name nothing.
+ */
+const PERSON = {
+  kind: "user",
+  id: "u-omar",
+  label: "Omar Haddad",
+  exists: true,
+} as const;
+const COLLECTION = { kind: "collection", slug: "posts" } as const;
+const ENTRY = {
+  kind: "entry",
+  slug: "posts",
+  id: "p-1",
+  exists: true,
+} as const;
+const SINGLE = { kind: "single", slug: "home" } as const;
+const KEY = {
+  kind: "key",
+  id: "k-1",
+  label: "Till sync",
+  exists: true,
+} as const;
+const SECURITY_TARGETS: Record<string, readonly (ActivityLogTarget | null)[]> =
+  {
+    "csrf-failed": [null],
+    "login-failed": [PERSON, null],
+    "login-succeeded": [PERSON],
+    "password-changed": [PERSON],
+    "preview-link-minted": [SINGLE, COLLECTION, ENTRY],
+    "preview-link-revoked": [SINGLE, COLLECTION, ENTRY],
+    "preview-links-revoked": [SINGLE, COLLECTION, ENTRY],
+    "role-assigned": [PERSON],
+    "role-revoked": [PERSON],
+    "api-key-created": [KEY],
+    "api-key-updated": [KEY],
+    "api-key-revoked": [KEY],
+    "collection-super-admin-access-changed": [COLLECTION],
+    "file.downloaded": [COLLECTION, ENTRY],
+    "user-deleted": [
+      { kind: "user", id: "u-gone", label: null, exists: false },
+    ],
+    "audit-retention-changed": [null],
+  };
+
 const names = {
   collection: (slug: string) => (slug === "posts" ? "Blog posts" : slug),
 };
@@ -44,18 +93,35 @@ const names = {
 const said = (sentence: Sentence) => sentenceText(sentence);
 
 describe("a phrase for every kind core declares", () => {
-  it("covers each of core's security kinds", () => {
-    const kinds = securityKinds;
-    expect(kinds.length).toBeGreaterThan(10);
-    for (const kind of kinds) {
-      const sentence = sentenceOf(
-        signIn({
-          kind: { id: kind, label: `label of ${kind}` },
-          what: { action: kind },
-        }),
-        names
-      );
-      expect(sentence.kind, kind).toBe("phrase");
+  it("covers each of core's security kinds, with the target each really has", () => {
+    // Every core kind is in the table, so a kind core adds fails here until
+    // it is given its target shape and checked.
+    expect(Object.keys(SECURITY_TARGETS).sort()).toEqual(
+      [...securityKinds].sort()
+    );
+    for (const [kind, targets] of Object.entries(SECURITY_TARGETS)) {
+      for (const target of targets) {
+        const sentence = sentenceOf(
+          signIn({
+            kind: { id: kind, label: `label of ${kind}` },
+            what: { action: kind },
+            target,
+          }),
+          names
+        );
+        expect(sentence.kind, kind).toBe("phrase");
+        const named = sentence.kind === "phrase" ? sentence.target : undefined;
+        if (target?.kind === "collection") {
+          // A security row naming a collection is about the collection
+          // itself, never an entry the read left out.
+          expect(named, kind).toEqual({
+            text: "Blog posts",
+            quoted: false,
+            gone: false,
+            ref: { kind: "collection", slug: "posts" },
+          });
+        }
+      }
     }
   });
 
@@ -106,6 +172,49 @@ describe("a phrase for every kind core declares", () => {
 });
 
 describe("what a sentence names", () => {
+  it("names a person who exists with no name set, and never calls them deleted", () => {
+    const sentence = sentenceOf(
+      signIn({
+        kind: { id: "role-assigned", label: "Role given" },
+        what: { action: "role-assigned" },
+        target: { kind: "user", id: "u-x", label: null, exists: true },
+        facts: { role: "editor" },
+      }),
+      names
+    );
+    expect(sentence.kind === "phrase" && sentence.target).toEqual({
+      text: "a person with no name set",
+      quoted: false,
+      gone: false,
+      ref: { kind: "user", id: "u-x" },
+    });
+  });
+
+  it("names a role by its name where the reader may list roles, else by its slug made readable", () => {
+    const row = signIn({
+      kind: { id: "role-assigned", label: "Role given" },
+      what: { action: "role-assigned" },
+      target: {
+        kind: "user",
+        id: "u-omar",
+        label: "Omar Haddad",
+        exists: true,
+      },
+      facts: { role: "content-editor", roleId: "r-7" },
+    });
+    expect(said(sentenceOf(row, names))).toBe(
+      "gave Omar Haddad the role Content editor"
+    );
+    expect(
+      said(
+        sentenceOf(row, {
+          ...names,
+          role: id => (id === "r-7" ? "Content Editor (EU)" : undefined),
+        })
+      )
+    ).toBe("gave Omar Haddad the role Content Editor (EU)");
+  });
+
   it("gives a role and the person it went to", () => {
     const sentence = sentenceOf(
       signIn({

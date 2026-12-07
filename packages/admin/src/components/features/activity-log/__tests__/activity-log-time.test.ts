@@ -41,6 +41,24 @@ describe("the site's day", () => {
     );
   });
 
+  it("starts a day where its clocks skip midnight at the moment they jump", () => {
+    // Chile and Cuba move their clocks from 00:00 straight to 01:00, so the
+    // day has no midnight; "midnight minus the offset" lands an hour early,
+    // in the day before.
+    expect(startOfDay("2026-09-06", "America/Santiago").toISOString()).toBe(
+      "2026-09-06T04:00:00.000Z"
+    );
+    expect(endOfDay("2026-09-05", "America/Santiago").toISOString()).toBe(
+      "2026-09-06T03:59:59.999Z"
+    );
+    expect(startOfDay("2026-03-08", "America/Havana").toISOString()).toBe(
+      "2026-03-08T05:00:00.000Z"
+    );
+    expect(
+      dayKeyOf(startOfDay("2026-09-06", "America/Santiago"), "America/Santiago")
+    ).toBe("2026-09-06");
+  });
+
   it("heads today, yesterday and older days as the prototype does", () => {
     expect(dayHeading("2026-12-07", "2026-12-07")).toBe("Today, 7 Dec");
     expect(dayHeading("2026-12-06", "2026-12-07")).toBe("Yesterday, 6 Dec");

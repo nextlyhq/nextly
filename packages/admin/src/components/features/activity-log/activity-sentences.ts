@@ -49,6 +49,26 @@ export type Sentence =
 /** What the sentences need to name a collection or a Single. */
 export interface SentenceNames {
   collection: (slug: string) => string;
+  /** A role's name by its id, where the reader may list roles. */
+  role?: (id: string) => string | undefined;
+}
+
+/**
+ * The role a role change names: its name where the reader may list roles,
+ * else its slug made readable ("content-editor" as "Content editor"), the
+ * one name the row keeps.
+ */
+export function roleWords(
+  facts: Record<string, unknown> | undefined,
+  names: SentenceNames
+): string | undefined {
+  const id = textFact(facts, "roleId");
+  const named = id ? names.role?.(id) : undefined;
+  if (named) return named;
+  const slug = textFact(facts, "role");
+  if (!slug) return undefined;
+  const words = slug.replace(/[-_]+/g, " ").trim().toLowerCase();
+  return words ? words[0].toUpperCase() + words.slice(1) : slug;
 }
 
 /** Each content event's verb. */
@@ -154,18 +174,21 @@ function goneTarget(text: string): SentenceTarget {
 }
 
 /**
- * A person or key by name while it exists, or `missing` once it is gone or
- * the read named it with nothing.
+ * A person or key by name while it exists, `unnamed` for one that exists
+ * with no name set, and `deleted` only where the read says it no longer
+ * exists: a missing name is never taken to mean a deletion.
  */
 function namedTarget(
   target: ActivityLogTarget,
-  missing: string,
+  words: { unnamed: string; deleted: string },
   ref: (id: string) => TargetRef
 ): SentenceTarget {
-  if (target.exists === false || !target.label) {
-    return goneTarget(target.label ?? missing);
-  }
-  return live(target.label, false, target.id ? ref(target.id) : undefined);
+  if (target.exists === false) return goneTarget(target.label ?? words.deleted);
+  return live(
+    target.label || words.unnamed,
+    false,
+    target.id ? ref(target.id) : undefined
+  );
 }
 
 /** How each kind of target is named. */
@@ -197,21 +220,31 @@ const TARGET_NAMERS: Readonly<Record<ActivityLogTarget["kind"], TargetNamer>> =
           : undefined
       );
     },
-    // An agent's read names the collection it read. Any other row naming only
-    // a collection is a content row whose entry the read left out: deleted
-    // since, or closed to the reader.
+    // A security row and an agent's read are about the collection itself. A
+    // content row naming only a collection is about an entry the read left
+    // out, closed to the reader: named by its collection, never linked, and
+    // not drawn as gone, which only the read's own deletion mark says.
     collection: (item, target, collection) =>
-      item.kind.id === "agent-read" && target.slug
+      (item.record === "security" || item.kind.id === "agent-read") &&
+      target.slug
         ? live(collection ?? target.slug, false, {
             kind: "collection",
             slug: target.slug,
           })
-        : goneTarget(entryIn(collection)),
+        : { text: entryIn(collection), quoted: false, gone: false },
     settings: item => live(item.kind.label, false, undefined),
     user: (_item, target) =>
-      namedTarget(target, "a deleted user", id => ({ kind: "user", id })),
+      namedTarget(
+        target,
+        { unnamed: "a person with no name set", deleted: "a deleted user" },
+        id => ({ kind: "user", id })
+      ),
     key: (_item, target) =>
-      namedTarget(target, "a deleted API key", id => ({ kind: "key", id })),
+      namedTarget(
+        target,
+        { unnamed: "an API key with no name", deleted: "a deleted API key" },
+        id => ({ kind: "key", id })
+      ),
   };
 
 /**
@@ -247,6 +280,11 @@ function aboutPerson(
   return parts.person ? withPerson(parts.person) : phrase(without);
 }
 
+/** "made a preview link to <target>", or the phrase alone when it names none. */
+function toTarget(verb: string, target: SentenceTarget | undefined): Sentence {
+  return target ? phrase(`${verb} to`, target) : phrase(verb);
+}
+
 /** Each of core's security kinds' phrase. */
 const SECURITY_PHRASES: Readonly<
   Record<string, (parts: SecurityParts) => Sentence>
@@ -265,9 +303,12 @@ const SECURITY_PHRASES: Readonly<
       "changed a password"
     ),
   "csrf-failed": () => phrase("had a request blocked as cross-site"),
-  "preview-link-minted": () => phrase("made a preview link"),
-  "preview-link-revoked": () => phrase("revoked a preview link"),
-  "preview-links-revoked": () => phrase("revoked preview links"),
+  "preview-link-minted": ({ target }) =>
+    toTarget("made a preview link", target),
+  "preview-link-revoked": ({ target }) =>
+    toTarget("revoked a preview link", target),
+  "preview-links-revoked": ({ target }) =>
+    toTarget("revoked preview links", target),
   "role-assigned": ({ role, ...parts }) => {
     const named = role ? ` the role ${role}` : " a role";
     return aboutPerson(
@@ -298,14 +339,15 @@ const SECURITY_PHRASES: Readonly<
 /** A security row's phrase, by its kind; undefined for a kind with none. */
 function securitySentence(
   item: ActivityLogItem,
-  target: SentenceTarget | undefined
+  target: SentenceTarget | undefined,
+  names: SentenceNames
 ): Sentence | undefined {
   const kind = item.kind.id;
   if (!Object.hasOwn(SECURITY_PHRASES, kind)) return undefined;
   return SECURITY_PHRASES[kind]({
     person: item.target?.kind === "user" ? target : undefined,
     target,
-    role: textFact(item.facts, "role"),
+    role: roleWords(item.facts, names),
   });
 }
 
@@ -358,7 +400,7 @@ export function sentenceOf(
   const target = sentenceTarget(item, names);
   const found =
     item.record === "security"
-      ? securitySentence(item, target)
+      ? securitySentence(item, target, names)
       : item.kind.id === "agent-read"
         ? phrase("read entries in", target)
         : item.kind.id === "collection" || item.kind.id === "single"

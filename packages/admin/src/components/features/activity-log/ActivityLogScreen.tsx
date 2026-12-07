@@ -171,6 +171,7 @@ function detailContextOf(parts: {
   zone: string;
   hrefOf: (ref: TargetRef) => string | undefined;
   collection: (slug: string) => string;
+  role: ((id: string) => string | undefined) | undefined;
   choices: ActivityLogFilterChoices | undefined;
   session: string | undefined;
   onWho: (who: string) => void;
@@ -203,8 +204,16 @@ function useActivityLogData(filters: Filters, clock: SiteClock, today: string) {
   const choices = choicesRead.data;
   const collection = useCollectionLabel();
   const rowContext: RowContext = useMemo(
-    () => ({ names: { collection }, clock, today }),
-    [collection, clock, today]
+    () => ({
+      names: {
+        collection,
+        role: (id: string) =>
+          choices?.targets.roles.find(role => role.id === id)?.label,
+      },
+      clock,
+      today,
+    }),
+    [collection, clock, today, choices]
   );
   const rows = useMemo(
     () => list.items.map(item => rowViewOf(item, rowContext)),
@@ -301,6 +310,7 @@ export function ActivityLogScreen({
     zone,
     hrefOf,
     collection,
+    role: rowContext.names.role,
     choices,
     session: filters.session,
     onWho: who => filterFromPanel({ ...NO_FILTERS, who }),

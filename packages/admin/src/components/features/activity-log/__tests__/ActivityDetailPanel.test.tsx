@@ -390,14 +390,19 @@ describe("what happened", () => {
   });
 });
 
-describe("nothing the row doesn't declare is drawn", () => {
-  it("draws no value, content, prompt or secret from anywhere the read could carry one", () => {
-    // Every place a value could reach the panel holds a marker. The one plain
-    // fact a kind declares is drawn, which shows the search can find a marker.
+describe("the panel draws the facts the read sends, and nothing else", () => {
+  it("draws each plain fact the read sends, and no value from outside them or nested in them", () => {
+    // The read sends only the facts a row's kind declares: core projects them
+    // on the way out, and its own integration test plants an undeclared key in
+    // a stored row and proves it never leaves the server. So the panel draws
+    // every plain fact the read sends, and its own rule is the rest: nothing
+    // nested, no id, and nothing from beyond the facts. Every such place holds
+    // a marker; the one sent plain fact is drawn, which shows the search can
+    // find a marker at all.
     const marked = {
       ...personSave(),
       facts: {
-        declaredNote: "‹MARKER_VALUE_DRAWN›",
+        sentNote: "‹MARKER_VALUE_DRAWN›",
         nested: { value: "‹MARKER_VALUE_NESTED›" },
         rows: [{ body: "‹MARKER_VALUE_IN_LIST›" }],
         collections: { posts: { body: "‹MARKER_VALUE_COUNTS›" } },
