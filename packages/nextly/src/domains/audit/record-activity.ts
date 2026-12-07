@@ -20,7 +20,7 @@ import type { NextlyServiceConfig } from "../../di/register";
 import { eventLanguage } from "../../hooks/hook-language";
 import { entryHeading } from "../../lib/entry-heading";
 import type {
-  ActivityLogAction,
+  RecordedActivityAction,
   ActivityLogService,
   ActivitySubjectKind,
   ActivityWriteDb,
@@ -33,12 +33,11 @@ import {
 } from "./activity-types";
 import { recordableActor } from "./record-settings-activity";
 import {
+  countRunWrite,
   currentSystemRun,
   isSystemActor,
-  releaseSystemWriteCallSite,
-  systemWriteRowOnce,
+  recordSystemWriteOnce,
   type RunWriteVerb,
-  type SystemRun,
 } from "./system-run";
 
 /** What an entry's or a Single's row may say about its save. */
@@ -142,7 +141,7 @@ export function publishesDocument(facts: PublicationFacts): boolean {
 export interface RecordMutationActivityInput {
   /** The language this write was made in; see `RecordMutationEventArgs`. */
   locale?: string | null;
-  action: ActivityLogAction;
+  action: RecordedActivityAction;
   /** Collection slug the entry belongs to. */
   collection: string;
   entryId?: string;
@@ -270,9 +269,25 @@ export function willRecordMutationActivity(
   return !collectionViews().hidden.has(collection);
 }
 
+/**
+ * Whether a write took its live document out of live: it was published, and
+ * the write names a status it leaves it in that is not. A write that names no
+ * status after it (a content edit, where an omitted status means the status
+ * stays) left it as it was. A restore is an edit, never an unpublish.
+ */
+function unpublishes(publication: PublicationFacts): boolean {
+  const after = publication.statusAfter;
+  return (
+    publication.restores !== true &&
+    publication.statusBefore === "published" &&
+    typeof after === "string" &&
+    after !== "published"
+  );
+}
+
 /** The verb a run counts an entry's or a Single's write as. */
 function runVerbOf(
-  action: ActivityLogAction,
+  action: RecordedActivityAction,
   publication: PublicationFacts | undefined
 ): RunWriteVerb {
   switch (action) {
@@ -286,47 +301,9 @@ function runVerbOf(
       if (publication !== undefined && publishesDocument(publication)) {
         return "published";
       }
-      return publication !== undefined &&
-        publication.restores !== true &&
-        publication.statusBefore === "published" &&
-        publication.statusAfter !== "published"
+      return publication !== undefined && unpublishes(publication)
         ? "unpublished"
         : "updated";
-  }
-}
-
-/**
- * Count a write into the run it was made in, once it commits: a write rolled
- * back (a bulk item that failed, a transaction undone) changed nothing the
- * run's row may claim. Where no adapter holds the effect, it is counted now.
- */
-async function countIntoRun(
-  run: SystemRun,
-  verb: RunWriteVerb,
-  collection: string
-): Promise<void> {
-  const adapter = registeredAdapter();
-  if (adapter === undefined) {
-    run.count(verb, collection);
-    return;
-  }
-  await adapter.afterCommit(() => run.count(verb, collection));
-}
-
-/** The adapter the host registered, which holds an effect until its commit. */
-function registeredAdapter():
-  | { afterCommit(effect: () => unknown): Promise<void> }
-  | undefined {
-  try {
-    const adapter: unknown = container.get("adapter");
-    return adapter !== null &&
-      typeof adapter === "object" &&
-      "afterCommit" in adapter &&
-      typeof adapter.afterCommit === "function"
-      ? (adapter as { afterCommit(effect: () => unknown): Promise<void> })
-      : undefined;
-  } catch {
-    return undefined;
   }
 }
 
@@ -339,7 +316,7 @@ function registeredAdapter():
 async function settleSystemWrite(
   db: () => ActivityWriteDb,
   write: {
-    action: ActivityLogAction;
+    action: RecordedActivityAction;
     collection: string;
     subject: "collection" | "single";
     publication?: PublicationFacts;
@@ -349,24 +326,17 @@ async function settleSystemWrite(
   const verb = runVerbOf(write.action, write.publication);
   const run = currentSystemRun();
   if (run !== undefined) {
-    await countIntoRun(run, verb, write.collection);
+    await countRunWrite(run, verb, write.collection);
     return true;
   }
   if (!isSystemActor(write.actor)) return false;
   const service = registeredActivityLogService();
   if (!service) return true;
-  const callSite = `${write.subject}:${write.collection}:${verb}`;
-  const row = systemWriteRowOnce(callSite, {
-    verb,
-    collection: write.collection,
-  });
-  if (row === undefined) return true;
-  try {
-    await service.logActivityInTx(db(), row);
-  } catch (error) {
-    releaseSystemWriteCallSite(callSite);
-    throw error;
-  }
+  await recordSystemWriteOnce(
+    `${write.subject}:${write.collection}:${verb}`,
+    { verb, collection: write.collection },
+    row => service.logActivityInTx(db(), row)
+  );
   return true;
 }
 
@@ -384,7 +354,7 @@ async function settleSystemWrite(
  * the same things in the same shape.
  */
 function updateMetadata(input: {
-  action: ActivityLogAction;
+  action: RecordedActivityAction;
   /** Absent when the write could not assemble its documents: no fields are named. */
   data?: Record<string, unknown>;
   previous?: Record<string, unknown> | null;

@@ -123,7 +123,7 @@ async function repairSqliteTimestampsOnce(building: boolean): Promise<void> {
  * its first start after the upgrade.
  *
  * Each start also records, as stopped, every system run (an upgrade, a schema
- * sync, a plugin's start-up) whose process died before it ended: its marker's
+ * sync, a seed, a plugin's start-up) whose process died before it ended: its marker's
  * lease has run out (`recordStoppedRuns`). A run another instance is still
  * running keeps renewing its lease and is left alone.
  *

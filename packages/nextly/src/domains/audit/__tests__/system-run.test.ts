@@ -13,8 +13,8 @@ import {
   finishSystemRun,
   forgetRecordedSystemWrites,
   openSystemRun,
+  recordSystemWriteOnce,
   runInSystemRun,
-  systemWriteRowOnce,
   type SystemRun,
   type SystemRunTarget,
 } from "../system-run";
@@ -101,12 +101,24 @@ describe("the run a write is counted into", () => {
 });
 
 describe("a system write outside any run", () => {
-  it("is one row per place per start, counting its first write", () => {
-    const first = systemWriteRowOnce("collection:posts:created", {
-      verb: "created",
-      collection: "posts",
-    });
-    expect(first).toMatchObject({
+  /** Record `verb` on `posts` from `callSite`, returning the row written, if any. */
+  async function once(
+    callSite: string,
+    verb: "created" | "deleted"
+  ): Promise<unknown> {
+    let written: unknown;
+    await recordSystemWriteOnce(
+      callSite,
+      { verb, collection: "posts" },
+      async row => {
+        written = row;
+      }
+    );
+    return written;
+  }
+
+  it("is one row per place per start, counting its first write", async () => {
+    expect(await once("collection:posts:created", "created")).toMatchObject({
       actorType: "system",
       userId: "system",
       action: "run",
@@ -120,27 +132,25 @@ describe("a system write outside any run", () => {
         collections: { posts: { created: 1 } },
       },
     });
-    expect(
-      systemWriteRowOnce("collection:posts:created", {
-        verb: "created",
-        collection: "posts",
-      })
-    ).toBeUndefined();
+    expect(await once("collection:posts:created", "created")).toBeUndefined();
     // Another place has its own.
-    expect(
-      systemWriteRowOnce("collection:posts:deleted", {
-        verb: "deleted",
-        collection: "posts",
-      })
-    ).toBeDefined();
+    expect(await once("collection:posts:deleted", "deleted")).toBeDefined();
     // A new start records each place again.
     forgetRecordedSystemWrites();
-    expect(
-      systemWriteRowOnce("collection:posts:created", {
-        verb: "created",
-        collection: "posts",
-      })
-    ).toBeDefined();
+    expect(await once("collection:posts:created", "created")).toBeDefined();
+  });
+
+  it("hands the place back when its row cannot be written", async () => {
+    await expect(
+      recordSystemWriteOnce(
+        "collection:posts:created",
+        { verb: "created", collection: "posts" },
+        async () => {
+          throw new Error("activity_log unavailable");
+        }
+      )
+    ).rejects.toThrow("activity_log unavailable");
+    expect(await once("collection:posts:created", "created")).toBeDefined();
   });
 });
 

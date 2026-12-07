@@ -81,6 +81,15 @@ export type { ActivitySubjectKind };
  */
 export type ActivityLogAction = "create" | "update" | "delete" | "read" | "run";
 
+/**
+ * What the per-document and settings recorders record: every action but a
+ * run's, which only a system run's own row writes.
+ */
+export type RecordedActivityAction = Exclude<ActivityLogAction, "run">;
+
+/** The action a system run's one row records (`domains/audit/system-run`). */
+export const RUN_ACTIVITY_ACTION = "run";
+
 /** A single activity log record as returned by queries. */
 export interface ActivityLogEntry {
   id: string;
@@ -420,7 +429,7 @@ function feedConditions(
   // A system run's one row (a job, an upgrade, a plugin's start-up) is the
   // Activity log's, not the dashboard's: the feed and its count show what
   // people changed, and a run row has no entry or settings change to show.
-  conditions.push({ column: "action", op: "!=", value: "run" });
+  conditions.push({ column: "action", op: "!=", value: RUN_ACTIVITY_ACTION });
   const singlesClause = singlesKeptOffClause(singles);
   if (singlesClause !== undefined) conditions.push(singlesClause);
   const collectionsClause = collectionsKeptOffClause(

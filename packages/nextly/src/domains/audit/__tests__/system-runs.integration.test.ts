@@ -15,6 +15,12 @@
  *   killed is recorded as stopped by the next start, once; another
  *   instance's run, still renewing its lease, is left alone.
  * - A run whose row cannot be written still ends, and says so in the log.
+ * - A live run renews its lease, so a start leaves it alone, and a run that
+ *   ends while a renewal is in flight leaves no marker behind. Two starts
+ *   sweeping at once record a dead run once.
+ * - A run counts only the writes that committed, and an unpublish only where
+ *   a write changed the status. A place whose first System row went back with
+ *   its transaction is recorded by its next write.
  *
  * A database upgrade's and a schema sync's rows are held with the commands
  * that write them (`migrations-at-start-do-what-migrate-does`).
@@ -39,10 +45,13 @@ import {
   type TestNextly,
 } from "../../../plugins/test-nextly";
 import { ActivityLogService } from "../../../services/dashboard/activity-log-service";
+import { MetaService } from "../../meta/services/meta-service";
+import { recordSettingsActivity } from "../record-settings-activity";
 import {
   finishSystemRun,
   forgetRecordedSystemWrites,
   openSystemRun,
+  recordStoppedRuns as sweep,
   recordSystemRun,
   runInSystemRun,
   systemRunTargetFor,
@@ -123,6 +132,34 @@ async function writeAsSite(t: TestNextly, title: string): Promise<void> {
   await t
     .getService("collectionsHandler")
     .createEntry({ collectionName: "posts", overrideAccess: true }, { title });
+}
+
+/**
+ * One post as the site writes it inside a transaction the caller holds, as a
+ * plugin's own transaction hands its writes theirs.
+ */
+async function writeAsSiteIn(
+  t: TestNextly,
+  tx: unknown,
+  title: string
+): Promise<void> {
+  const entries = (
+    t.getService("collectionsHandler") as unknown as {
+      getEntryService(): {
+        createEntryInTransaction(
+          tx: unknown,
+          params: Record<string, unknown>,
+          data: Record<string, unknown>
+        ): Promise<{ success: boolean }>;
+      };
+    }
+  ).getEntryService();
+  const created = await entries.createEntryInTransaction(
+    tx,
+    { collectionName: "posts", overrideAccess: true },
+    { title }
+  );
+  expect(created.success).toBe(true);
 }
 
 /** One post as the person writes it. */
@@ -406,11 +443,250 @@ describe.each(getConfiguredTestDialects())("system runs (%s)", dialect => {
         .present
     ).toBe(false);
   }, 120_000);
+
+  it("leaves no marker when a run ends while a renewal of its lease is in flight", async () => {
+    const t = await boot(dialect);
+    // The renewal lands in the database, then holds its answer until let go:
+    // the run ends inside that window.
+    const renew = MetaService.prototype.compareAndSet;
+    let landed: () => void = () => undefined;
+    const renewalLanded = new Promise<void>(resolve => {
+      landed = resolve;
+    });
+    let release: () => void = () => undefined;
+    const held = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    vi.spyOn(MetaService.prototype, "compareAndSet").mockImplementationOnce(
+      async function (this: MetaService, ...args) {
+        const moved = await renew.apply(this, args);
+        landed();
+        await held;
+        return moved;
+      }
+    );
+    const run = await openSystemRun(
+      { kind: "seed", title: "Seed", actor: { kind: "system" } },
+      targetOf(t),
+      { leaseMs: 300 }
+    );
+    await renewalLanded;
+    const ending = finishSystemRun(run, "finished");
+    await new Promise(resolve => setTimeout(resolve, 50));
+    release();
+    await ending;
+
+    expect(await markers(t)).toEqual([]);
+    // No later start takes the finished run for a stopped one.
+    await recordStoppedRuns(t, new Date(Date.now() + 10 * 60_000));
+    const recorded = runRows(await rows(t));
+    expect(recorded.map(row => factsOf(row).outcome)).toEqual(["finished"]);
+  }, 120_000);
+
+  it("renews a live run's lease, so a start leaves it alone and writes nothing for it", async () => {
+    const t = await boot(dialect);
+    const run = await openSystemRun(
+      { kind: "schema-sync", title: "Schema sync", actor: { kind: "system" } },
+      targetOf(t),
+      { leaseMs: 600 }
+    );
+    const [first] = await markers(t);
+    expect(first).toBeDefined();
+    // Long enough for the first lease to run out and for several renewals.
+    await new Promise(resolve => setTimeout(resolve, 2_000));
+
+    // A start now, with the real clock.
+    await recordStoppedRuns(t, new Date());
+    const [renewed] = await markers(t);
+    expect(renewed).toBeDefined();
+    expect(Date.parse(String(renewed?.leaseUntil))).toBeGreaterThan(
+      Date.parse(String(first?.leaseUntil))
+    );
+    expect(Date.parse(String(renewed?.leaseUntil))).toBeGreaterThan(Date.now());
+    expect(runRows(await rows(t))).toEqual([]);
+
+    await finishSystemRun(run, "finished", { record: "never" });
+    expect(await markers(t)).toEqual([]);
+  }, 120_000);
+
+  // SQLite only: its one connection runs a plain statement inside whatever
+  // transaction another flow holds open on it. PostgreSQL and MySQL give a
+  // renewal a pooled connection of its own.
+  it.skipIf(dialect !== "sqlite")(
+    "keeps a lease renewed while another flow's transaction rolls back",
+    async () => {
+      const t = await boot(dialect);
+      const run = await openSystemRun(
+        { kind: "seed", title: "Seed", actor: { kind: "system" } },
+        targetOf(t),
+        { leaseMs: 300 }
+      );
+      // Another flow's transaction, held open across several renewals and
+      // then rolled back.
+      await t.adapter
+        .transaction(async () => {
+          await new Promise(resolve => setTimeout(resolve, 450));
+          throw new Error("another flow's transaction rolls back");
+        })
+        .catch(() => undefined);
+      // Long enough for the lease as stored to have run out, had the
+      // renewals gone back with that transaction.
+      await new Promise(resolve => setTimeout(resolve, 600));
+
+      await recordStoppedRuns(t, new Date());
+      expect(await markers(t)).toHaveLength(1);
+      expect(runRows(await rows(t))).toEqual([]);
+      await finishSystemRun(run, "finished", { record: "never" });
+    },
+    120_000
+  );
+
+  it("records a dead run once when two starts sweep at the same moment", async () => {
+    const t = await boot(dialect);
+    // A marker as a process that died left it: its lease long run out.
+    const past = new Date(Date.now() - 60 * 60_000).toISOString();
+    await t.getService("metaService").insertIfAbsent("activity.run.dead-1", {
+      kind: "database-upgrade",
+      id: "dead-1",
+      title: "Database upgrade",
+      actor: { kind: "system" },
+      startedAt: past,
+      leaseUntil: past,
+    });
+    const target = targetOf(t);
+    const [one, two] = await Promise.all([
+      sweep(target, {}),
+      sweep(target, {}),
+    ]);
+
+    expect(one + two).toBe(1);
+    const stopped = runRows(await rows(t));
+    expect(stopped).toHaveLength(1);
+    expect(stopped[0]).toMatchObject({ entryId: "dead-1" });
+    expect(factsOf(stopped[0])).toMatchObject({ outcome: "stopped" });
+    expect(await markers(t)).toEqual([]);
+  }, 120_000);
+
+  it("counts only the writes a run made that committed, content and settings alike", async () => {
+    const t = await boot(dialect);
+    await recordSystemRun(
+      { kind: "import", title: "Posts import", actor: { kind: "system" } },
+      targetOf(t),
+      async () => {
+        await writeAsSite(t, "kept");
+        await recordSettingsActivity(SETTINGS_CHANGE);
+        // An enclosing transaction that writes, then throws: both go back.
+        await t.adapter
+          .transaction(async tx => {
+            await writeAsSiteIn(t, tx, "undone");
+            await recordSettingsActivity(SETTINGS_CHANGE);
+            throw new Error("the enclosing transaction refuses");
+          })
+          .catch(() => undefined);
+      },
+      { marker: "none" }
+    );
+
+    expect(
+      (await t.nextly.find({ collection: "posts" })).items.map(
+        item => (item as { title?: unknown }).title
+      )
+    ).toEqual(["kept"]);
+    const [row] = runRows(await rows(t));
+    expect(factsOf(row)).toMatchObject({
+      counts: { created: 1, updated: 1 },
+      collections: { posts: { created: 1 }, "email-providers": { updated: 1 } },
+    });
+  }, 120_000);
+
+  it("records the site's write from a place whose first row went back with its transaction", async () => {
+    const t = await boot(dialect);
+    // The place's first write, in a transaction that then throws: its System
+    // row goes back with it.
+    await t.adapter
+      .transaction(async tx => {
+        await writeAsSiteIn(t, tx, "undone");
+        throw new Error("the plugin refuses");
+      })
+      .catch(() => undefined);
+    expect(runRows(await rows(t))).toEqual([]);
+
+    await writeAsSite(t, "kept");
+
+    const recorded = runRows(await rows(t));
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0]).toMatchObject({
+      entryId: "collection:posts:created",
+    });
+  }, 120_000);
+
+  it("counts a content edit to a published entry as an update, and only a status change as an unpublish", async () => {
+    const t = await boot(dialect, {
+      collections: [
+        defineCollection({
+          slug: "posts",
+          status: true,
+          fields: [text({ name: "title" })],
+        }),
+      ],
+    });
+    const handler = t.getService("collectionsHandler");
+    const asPerson = {
+      collectionName: "posts",
+      overrideAccess: true as const,
+      user: { id: PERSON.id, email: PERSON.email },
+      actor: { type: "user" as const, id: PERSON.id },
+    };
+    const created = await handler.createEntry(asPerson, {
+      title: "live",
+      status: "published",
+    });
+    const entryId = (created.data as { id: string }).id;
+
+    await recordSystemRun(
+      { kind: "import", title: "Posts import", actor: { kind: "system" } },
+      targetOf(t),
+      async () => {
+        // The content only: the status is left as it is.
+        await handler.updateEntry(
+          { ...asPerson, entryId },
+          { title: "edited", _overwrite: true }
+        );
+        // And a status change that takes it out of live.
+        await handler.updateEntry(
+          { ...asPerson, entryId },
+          { status: "draft", _overwrite: true }
+        );
+      },
+      { marker: "none" }
+    );
+
+    const [row] = runRows(await rows(t));
+    expect(factsOf(row)).toMatchObject({
+      counts: { updated: 1, unpublished: 1 },
+    });
+  }, 120_000);
 });
+
+/** A settings change a run makes, by the person, as a recorder is handed it. */
+const SETTINGS_CHANGE = {
+  action: "update" as const,
+  collection: "email-providers" as const,
+  entityId: "p1",
+  entityTitle: "Main SMTP",
+  changedFields: ["host"],
+  actor: { type: "user" as const, id: PERSON.id },
+};
+
+/** The leases of every run marker kept, with their values. */
+async function markers(t: TestNextly): Promise<{ leaseUntil?: unknown }[]> {
+  return (
+    await t.getService("metaService").entriesWithPrefix("activity.run.")
+  ).map(entry => entry.value as { leaseUntil?: unknown });
+}
 
 /** A start's sweep of stopped runs, as at `now`. */
 async function recordStoppedRuns(t: TestNextly, now: Date): Promise<void> {
-  const { recordStoppedRuns: sweep } = await import("../system-run");
   await sweep(targetOf(t), { now });
 }
 

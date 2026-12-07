@@ -23,13 +23,15 @@
  * may carry.
  *
  * This is a list of CANDIDATES, never of grants. Every consumer still asks
- * `canReadEntity` per name, and each has a real answer: `read-email-providers`,
+ * whether the reader may read each name, and each has a real answer. Most are
+ * judged as the entity of their name (`canReadEntity`): `read-email-providers`,
  * `read-email-templates`, `read-settings`, `read-content-releases` and
- * `read-email-deliveries` are
- * seeded permissions (a namespace with no `read-<name>` of its own, such as
- * the system runs', names the one it is read with in `readWith`) (`permission-seed-service`) that `routeHandler` already
- * authorizes the corresponding routes with. Appending a name here widens what may be CONSIDERED, never what is
- * allowed.
+ * `read-email-deliveries` are seeded permissions (`permission-seed-service`)
+ * that `routeHandler` already authorizes the corresponding routes with. A
+ * namespace with no `read-<name>` of its own (the system runs', the background
+ * jobs') names the permission it is read with in `readWith`, the one its own
+ * screen asks. Appending a name here widens what may be CONSIDERED, never what
+ * is allowed.
  *
  * A new `recordSettingsActivity` namespace belongs in this list: a namespace
  * not declared here keeps no facts on its rows. It is deliberately

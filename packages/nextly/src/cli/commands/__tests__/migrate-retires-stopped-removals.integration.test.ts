@@ -159,6 +159,14 @@ describeEachDialect("a removal in code, however its run stops", dialect => {
       expect(await stoppedAt(gone, point => point === at)).toMatch(/stopped/);
       expect(await stands(POSTS)).toBe(false);
       expect(await deletions()).toEqual({});
+      // The run failed once its file had applied: its row says failed, with
+      // the failure's code, and leaves no marker for a start to take for a
+      // stopped run. How many files applied before the failure is not known
+      // to the run, so the row does not say.
+      expect(
+        (await upgradeOutcomes()).filter(outcome => outcome === "failed")
+      ).toHaveLength(1);
+      expect(await runMarkers()).toEqual([]);
 
       expect(await migrate(gone)).toBeUndefined();
       expect(await deletions()).toEqual(EACH_ONCE);

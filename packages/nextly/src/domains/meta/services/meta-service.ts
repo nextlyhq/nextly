@@ -288,14 +288,19 @@ export class MetaService extends BaseService {
       });
     }
     const rows: { key: string; value: string | null }[] = await this.drizzle
-      .select()
+      .select({ key: this.table.key, value: this.table.value })
       .from(this.table)
       .where(like(this.table.key, `${prefix}%`));
     return rows.map(row => ({ key: row.key, value: decodedValue(row.value) }));
   }
 
-  async delete(key: string): Promise<void> {
-    await this.drizzle.delete(this.table).where(eq(this.table.key, key));
+  /**
+   * Remove a key, on `executor` where given (a transaction's own Drizzle
+   * handle, so the delete commits or rolls back with it), else on the pooled
+   * one.
+   */
+  async delete(key: string, executor?: unknown): Promise<void> {
+    await this.on(executor).delete(this.table).where(eq(this.table.key, key));
   }
 
   async getAll(): Promise<Record<string, unknown>> {

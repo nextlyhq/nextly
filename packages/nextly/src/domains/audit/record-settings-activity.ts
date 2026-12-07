@@ -29,7 +29,7 @@ import type { RequestActor, RequestActorType } from "../../auth/request-actor";
 import { container } from "../../di/container";
 import { NextlyError } from "../../errors";
 import type {
-  ActivityLogAction,
+  RecordedActivityAction,
   ActivityLogService,
 } from "../../services/dashboard/activity-log-service";
 
@@ -41,10 +41,10 @@ import {
   type SettingsActivityNamespace,
 } from "./settings-activity-namespaces";
 import {
+  countRunWrite,
   currentSystemRun,
   isSystemActor,
-  releaseSystemWriteCallSite,
-  systemWriteRowOnce,
+  recordSystemWriteOnce,
   type RunWriteVerb,
 } from "./system-run";
 
@@ -92,7 +92,7 @@ export function recordableActor(actor?: RequestActor | null): {
 
 /** One recorded settings mutation. */
 export interface SettingsActivityInput {
-  action: ActivityLogAction;
+  action: RecordedActivityAction;
   /**
    * The activity-log `collection` these entries are filed under.
    *
@@ -224,13 +224,11 @@ function activityLogServiceFor(
 }
 
 /** The verb a run counts a settings change as. */
-const RUN_VERBS: Readonly<Record<ActivityLogAction, RunWriteVerb>> = {
+const RUN_VERBS: Readonly<Record<RecordedActivityAction, RunWriteVerb>> = {
   create: "created",
   update: "updated",
   delete: "deleted",
   read: "read",
-  // A run row is never recorded through here; counted as what it most is.
-  run: "updated",
 };
 
 /**
@@ -246,24 +244,19 @@ async function settleSystemSettingsWrite(
   const verb = RUN_VERBS[input.action];
   const run = currentSystemRun();
   if (run !== undefined) {
-    run.count(verb, input.collection);
+    // Once the change commits: a settings change made inside an enclosing
+    // transaction that then rolls back changed nothing the run may claim.
+    await countRunWrite(run, verb, input.collection);
     return true;
   }
   if (!isSystemActor(input.actor)) return false;
   const service = activityLogServiceFor(input);
   if (service === undefined) return true;
-  const callSite = `settings:${input.collection}:${verb}`;
-  const row = systemWriteRowOnce(callSite, {
-    verb,
-    collection: input.collection,
-  });
-  if (row === undefined) return true;
-  try {
-    await service.logActivityOrThrow(row);
-  } catch (error) {
-    releaseSystemWriteCallSite(callSite);
-    throw error;
-  }
+  await recordSystemWriteOnce(
+    `settings:${input.collection}:${verb}`,
+    { verb, collection: input.collection },
+    row => service.logActivityOrThrow(row)
+  );
   return true;
 }
 

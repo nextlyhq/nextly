@@ -14,9 +14,10 @@
  * another counts into the innermost one only.
  *
  * Nothing is written while a run is going on. A run that could die without
- * reaching its end (an upgrade, a schema sync, a plugin's start-up) keeps a
- * marker in `nextly_meta` while it runs, renewed on a lease; the marker is
- * removed in the same transaction as the run's row. A marker whose lease has
+ * reaching its end (an upgrade from its first migration file, a schema sync, a
+ * seed, a plugin's start-up from its first write) keeps a marker in
+ * `nextly_meta` while it runs, renewed on a lease; the marker is removed in the
+ * same transaction as the run's row. A marker whose lease has
  * run out belongs to a run whose process died, and the next start records that
  * run as stopped ({@link recordStoppedRuns}). A job and a release need no
  * marker: their own rows say they are unfinished, and the next pass finishes
@@ -41,8 +42,12 @@ import type {
   ActivityLogService,
   ActivityWriteDb,
   LogActivityInput,
+  RUN_ACTIVITY_ACTION,
 } from "../../services/dashboard/activity-log-service";
-import { runAdapterTransaction } from "../../shared/lib/run-adapter-transaction";
+import {
+  runAdapterTransaction,
+  serializeOnSqlite,
+} from "../../shared/lib/run-adapter-transaction";
 import { consoleLogger, SYSTEM_CONTEXT, type Logger } from "../../shared/types";
 import { MetaService } from "../meta/services/meta-service";
 import type { RELEASE_ACTIVITY_COLLECTION } from "../releases/release-activity";
@@ -66,8 +71,11 @@ export const BACKGROUND_JOB_ACTIVITY_COLLECTION = "background-jobs";
 const RELEASE_RUN_COLLECTION: typeof RELEASE_ACTIVITY_COLLECTION =
   "content-releases";
 
-/** What every run row records as its action. */
-const RUN_ACTION = "run";
+/**
+ * What every run row records as its action: the activity service's own
+ * declaration of it, by type, which the dashboard's feed leaves out by.
+ */
+const RUN_ACTION: typeof RUN_ACTIVITY_ACTION = "run";
 
 /** The kinds of run, as a row's `run` fact names them. */
 const SYSTEM_RUN_KINDS = [
@@ -200,6 +208,8 @@ class OpenRun implements SystemRun {
   marker: RunMarker | undefined;
   /** A marker being written, awaited before the run's row. */
   markerWrite: Promise<void> | undefined;
+  /** A renewal of the marker's lease in flight, awaited before the run's row. */
+  renewal: Promise<void> | undefined;
   heartbeat: ReturnType<typeof setInterval> | undefined;
 
   constructor(
@@ -339,7 +349,9 @@ async function openMarker(run: OpenRun): Promise<void> {
   };
   const meta = metaOf(run.target);
   try {
-    await meta.insertIfAbsent(MARKER_PREFIX + run.id, marker);
+    await onItsOwn(run.target, () =>
+      meta.insertIfAbsent(MARKER_PREFIX + run.id, marker)
+    );
     run.marker = marker;
   } catch (error) {
     loggerOf(run.target).debug(
@@ -351,10 +363,32 @@ async function openMarker(run: OpenRun): Promise<void> {
   // Renewed at a third of the lease, so two missed renewals still leave it
   // standing. Unreferenced: a run's lease never holds a process open.
   run.heartbeat = setInterval(
-    () => void renewMarker(run, meta),
+    () => {
+      // One renewal at a time, kept on the run so its end waits for it.
+      if (run.renewal === undefined) {
+        run.renewal = renewMarker(run, meta).finally(() => {
+          run.renewal = undefined;
+        });
+      }
+    },
     Math.max(1, Math.floor(run.leaseMs / 3))
   );
   run.heartbeat.unref?.();
+}
+
+/**
+ * A marker's write on its own: on PostgreSQL and MySQL a pooled connection of
+ * its own, and on SQLite the adapter's own transaction, which queues behind
+ * another flow's open one on the single connection rather than running inside
+ * it. A marker written inside someone else's transaction would go when that
+ * transaction rolled back, leaving the run without the lease it believes it
+ * holds (`serializeOnSqlite`).
+ */
+function onItsOwn<T>(
+  target: SystemRunTarget,
+  work: () => Promise<T>
+): Promise<T> {
+  return serializeOnSqlite(target.adapter, work);
 }
 
 /** Move a live run's lease on, from the value it last stored. */
@@ -366,9 +400,12 @@ async function renewMarker(run: OpenRun, meta: MetaService): Promise<void> {
     leaseUntil: new Date(Date.now() + run.leaseMs).toISOString(),
   };
   try {
-    if (await meta.compareAndSet(MARKER_PREFIX + run.id, held, next)) {
-      run.marker = next;
-    }
+    const moved = await onItsOwn(run.target, () =>
+      meta.compareAndSet(MARKER_PREFIX + run.id, held, next)
+    );
+    // A run that ended meanwhile deletes its key whatever it holds: what it
+    // last stored no longer matters.
+    if (moved && !run.ended) run.marker = next;
   } catch (error) {
     loggerOf(run.target).warn("A system run could not renew its marker.", {
       run: run.kind,
@@ -498,43 +535,45 @@ export async function finishSystemRun(
   if (!(run instanceof OpenRun) || run.ended) return;
   run.ended = true;
   if (run.heartbeat !== undefined) clearInterval(run.heartbeat);
+  // A marker still being written, or a renewal already sent, lands first, so
+  // the delete below follows it rather than racing it.
   await run.markerWrite;
+  await run.renewal;
 
   const record = options.record ?? "always";
   const writes =
     record === "always" ||
     (record === "if-changed" && (run.changed || outcome !== "finished"));
-  const row = runRow(run, outcome, {
-    durationMs: Date.now() - run.startedAt.getTime(),
-    ...countFacts(run.counts),
-    ...options.facts,
-  });
-  const service = await activityWriterOf(run.target);
-
-  if (options.tx !== undefined) {
-    if (writes) await service.logActivityInTx(options.tx, row);
-    return;
-  }
-
   const marker = run.marker;
   if (!writes && marker === undefined) return;
-  const meta = metaOf(run.target);
+
   try {
+    const row = runRow(run, outcome, {
+      durationMs: Date.now() - run.startedAt.getTime(),
+      ...countFacts(run.counts),
+      ...options.facts,
+    });
+    const service = await activityWriterOf(run.target);
+    if (options.tx !== undefined) {
+      if (writes) await service.logActivityInTx(options.tx, row);
+      return;
+    }
+    const meta = metaOf(run.target);
     await runAdapterTransaction(
       run.target.adapter.transaction.bind(run.target.adapter),
       async tx => {
         const db = tx.getDrizzle();
-        if (marker !== undefined) {
-          // Removed with the row, so a start that finds it later finds a run
-          // that is still going, never one already recorded. Gone already, it
-          // was taken for a dead run's by another start, which recorded it as
-          // stopped; the run did end, and its row says how.
-          await meta.deleteIfEquals(MARKER_PREFIX + run.id, marker, db);
-        }
+        // The run's own key, removed with the row whatever it holds now, so
+        // a start that finds it later finds a run still going, never one
+        // already recorded. The key is this run's alone, so nothing another
+        // writer stored is lost.
+        if (marker !== undefined) await meta.delete(MARKER_PREFIX + run.id, db);
         if (writes) await service.logActivityInTx(db as ActivityWriteDb, row);
       }
     );
   } catch (error) {
+    // In the caller's transaction a failure is the caller's to handle.
+    if (options.tx !== undefined) throw error;
     loggerOf(run.target).error("A system run's row could not be written.", {
       run: run.kind,
       outcome,
@@ -544,7 +583,10 @@ export async function finishSystemRun(
     // it is cleared on its own: left, the next start would record a run
     // that finished as one that stopped.
     if (marker !== undefined) {
-      await meta.deleteIfEquals(MARKER_PREFIX + run.id, marker).catch(() => {
+      const meta = metaOf(run.target);
+      await onItsOwn(run.target, () =>
+        meta.delete(MARKER_PREFIX + run.id)
+      ).catch(() => {
         // Left, it is taken for a stopped run at the next start: logged above.
       });
     }
@@ -620,17 +662,39 @@ export interface DatabaseUpgradeRun {
    */
   beforeFirstFile(): Promise<void>;
   /**
-   * End it: one row when it applied files or changed Nextly's own tables, or
-   * failed once its files had begun; none for an upgrade with nothing to do,
-   * or one refused before it changed anything, which says why itself. Only the
-   * first call counts.
+   * End it, with one row when it changed the database or failed once it
+   * could have:
+   *
+   * - it applied files (the app's, or a plugin's modules) or changed
+   *   Nextly's own tables: `finished`;
+   * - it failed once its files had begun, or after the migration run had
+   *   returned (`afterRun`: a plugin's `onMigrate`, the data steps, the
+   *   work after the files): `failed`, with the error's code.
+   *
+   * None for an upgrade with nothing to do, or one refused before it changed
+   * anything, which says why itself. Only the first call counts, and it never
+   * throws: an upgrade is never turned into a failed one by its record.
    */
   finish(ended: {
-    /** The files it applied; absent where a failure leaves that unknown. */
+    /** The files it applied ({@link appliedFilesOf}); absent where a failure leaves that unknown. */
     files?: number;
     coreChanged?: boolean;
     error?: unknown;
+    /** Whether the failure came after the migration run had returned. */
+    afterRun?: boolean;
   }): Promise<void>;
+}
+
+/**
+ * The migration files an upgrade applied: the app's and the plugins'
+ * modules alike, as `nextly migrate` reports them, so the command's row and
+ * a start's agree.
+ */
+export function appliedFilesOf(result: {
+  applied: number;
+  pluginModulesApplied?: number;
+}): number {
+  return result.applied + (result.pluginModulesApplied ?? 0);
 }
 
 /**
@@ -659,23 +723,46 @@ export function databaseUpgradeRun(
     async finish(ended) {
       if (target === undefined || finished) return;
       finished = true;
-      const failed = ended.error !== undefined;
-      const changed = (ended.files ?? 0) > 0 || ended.coreChanged === true;
-      let run: SystemRun;
-      if (begun !== undefined) run = await begun;
-      else if (!failed && changed) {
-        // Changed with no app file to mark it (a plugin's modules, Nextly's
-        // own tables): the row alone.
-        run = await openSystemRun(spec, target, { marker: "none" });
-      } else return;
-      await finishSystemRun(run, failed ? "failed" : "finished", {
-        facts: {
-          ...(ended.files === undefined ? {} : { files: ended.files }),
-          ...(failed ? { failedReason: failureCode(ended.error) } : {}),
-        },
-      });
+      try {
+        const run = await upgradeRunToEnd(begun, ended, () =>
+          openSystemRun(spec, target, { marker: "none" })
+        );
+        if (run === undefined) return;
+        const failed = ended.error !== undefined;
+        await finishSystemRun(run, failed ? "failed" : "finished", {
+          facts: {
+            ...(ended.files === undefined ? {} : { files: ended.files }),
+            ...(failed ? { failedReason: failureCode(ended.error) } : {}),
+          },
+        });
+      } catch (error) {
+        loggerOf(target).error(
+          "A database upgrade's row could not be written.",
+          {
+            error: errorText(error),
+          }
+        );
+      }
     },
   };
+}
+
+/**
+ * The run an ending upgrade is recorded in: the one its first file began,
+ * or, for an upgrade that changed the database with no app file to begin one
+ * (a plugin's modules, Nextly's own tables) or failed after its migration run
+ * returned, one opened now for the row alone; `undefined` for none.
+ */
+async function upgradeRunToEnd(
+  begun: Promise<SystemRun> | undefined,
+  ended: Parameters<DatabaseUpgradeRun["finish"]>[0],
+  open: () => Promise<SystemRun>
+): Promise<SystemRun | undefined> {
+  if (begun !== undefined) return begun;
+  const failed = ended.error !== undefined;
+  const changed = (ended.files ?? 0) > 0 || ended.coreChanged === true;
+  if (failed ? ended.afterRun === true : changed) return open();
+  return undefined;
 }
 
 /**
@@ -794,11 +881,8 @@ const recordedSystemWrites = new Set<string>();
  * that `callSite` makes one; `undefined` every time after. One System row per
  * place per start: a write is never dropped unrecorded, and a loop of them is
  * not a row each. Its counts are the first write's.
- *
- * A caller whose row then fails to be written hands the place back with
- * {@link releaseSystemWriteCallSite}, so the next write from it is recorded.
  */
-export function systemWriteRowOnce(
+function systemWriteRowOnce(
   callSite: string,
   write: { verb: RunWriteVerb; collection: string }
 ): LogActivityInput | undefined {
@@ -818,9 +902,74 @@ export function systemWriteRowOnce(
   );
 }
 
-/** Hand a place back after its row could not be written. */
-export function releaseSystemWriteCallSite(callSite: string): void {
-  recordedSystemWrites.delete(callSite);
+/**
+ * Record a system write made outside any run, through `insert`: the one System
+ * row `callSite` gets this start, the first time it writes; nothing after.
+ *
+ * The place is handed back when the row does not last: when `insert` throws,
+ * and when the transaction it was written in rolls back afterwards (a plugin's
+ * transaction that writes and then throws), so the next write from the place
+ * is recorded rather than dropped for the rest of the start.
+ */
+export async function recordSystemWriteOnce(
+  callSite: string,
+  write: { verb: RunWriteVerb; collection: string },
+  insert: (row: LogActivityInput) => Promise<void>
+): Promise<void> {
+  const row = systemWriteRowOnce(callSite, write);
+  if (row === undefined) return;
+  const release = () => {
+    recordedSystemWrites.delete(callSite);
+  };
+  try {
+    await insert(row);
+  } catch (error) {
+    release();
+    throw error;
+  }
+  await heldEffects()?.afterRollback(release);
+}
+
+/**
+ * Count a write into `run` once it commits: a write rolled back (a bulk item
+ * that failed, a transaction undone) changed nothing the run's row may claim.
+ * Outside any transaction it is counted now, as it is where no adapter holds
+ * the effect.
+ */
+export async function countRunWrite(
+  run: SystemRun,
+  verb: RunWriteVerb,
+  collection: string
+): Promise<void> {
+  const effects = heldEffects();
+  if (effects === undefined) {
+    run.count(verb, collection);
+    return;
+  }
+  await effects.afterCommit(() => run.count(verb, collection));
+}
+
+/** The part of the adapter that holds an effect until its transaction ends. */
+interface HeldEffects {
+  afterCommit(effect: () => unknown): Promise<void>;
+  afterRollback(effect: () => unknown): Promise<void>;
+}
+
+/** The adapter the host registered, as the holder of effects; `undefined` before one is. */
+function heldEffects(): HeldEffects | undefined {
+  try {
+    const adapter: unknown = container.get("adapter");
+    return adapter !== null &&
+      typeof adapter === "object" &&
+      "afterCommit" in adapter &&
+      typeof adapter.afterCommit === "function" &&
+      "afterRollback" in adapter &&
+      typeof adapter.afterRollback === "function"
+      ? (adapter as HeldEffects)
+      : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**

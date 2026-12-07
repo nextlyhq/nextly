@@ -36,7 +36,10 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
 import { container } from "../../di/container";
-import { databaseUpgradeRun } from "../../domains/audit/system-run";
+import {
+  appliedFilesOf,
+  databaseUpgradeRun,
+} from "../../domains/audit/system-run";
 import {
   storageNamesFor,
   type FieldGroupNaming,
@@ -1169,7 +1172,7 @@ export async function runMigrate(
 
       // Both streams count: a run that executed only plugin modules did
       // migrate, and saying "nothing to migrate" after it is untrue.
-      const ran = applied + pluginModulesApplied;
+      const ran = appliedFilesOf({ applied, pluginModulesApplied });
       appliedThisRun = ran;
       coreChangedThisRun = coreChanged;
       logger.success(
@@ -1288,10 +1291,13 @@ export async function runMigrate(
         });
       }
     } catch (err) {
+      // After the migration run returned: the steps that follow it can change
+      // data, and the upgrade's row says they failed.
       await upgrade.finish({
         files: appliedThisRun,
         coreChanged: coreChangedThisRun,
         error: err,
+        afterRun: true,
       });
       fail(err);
     }
@@ -1357,7 +1363,7 @@ export async function runMigrate(
     await upgrade.finish({
       files: appliedThisRun,
       coreChanged: coreChangedThisRun,
-      ...(lateFailure === null ? {} : { error: lateFailure }),
+      ...(lateFailure === null ? {} : { error: lateFailure, afterRun: true }),
     });
     endIfFailed(refusal, fail);
 
