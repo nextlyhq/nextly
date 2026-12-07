@@ -482,18 +482,32 @@ class Walk {
       const byId = new Map(
         matching.map(row => [keyOf(row.entry), row.position] as const)
       );
-      for (const entry of judged.rows) {
-        const position = byId.get(keyOf(entry));
-        if (position === undefined) continue;
-        // A row redacted of the entry asked for is not found by it.
-        if (!keepsTarget(entry, this.query)) continue;
-        visible.push(entry);
-        positions.set(entry, position);
-      }
+      addShown(judged.rows, byId, this.query, { visible, positions });
       if (visible.length >= want) {
         return { visible, positions, lastTaken, ended: false, incomplete };
       }
     }
+  }
+}
+
+/**
+ * Adds the judged rows the reader is shown to the page, each at the position
+ * it was read at. A row redacted of the entry asked for is not found by it.
+ */
+function addShown(
+  rows: readonly ActivityLogRow[],
+  byId: ReadonlyMap<string, ActivityLogPosition>,
+  query: ActivityLogQuery,
+  page: {
+    visible: ActivityLogRow[];
+    positions: Map<ActivityLogRow, ActivityLogPosition>;
+  }
+): void {
+  for (const entry of rows) {
+    const position = byId.get(keyOf(entry));
+    if (position === undefined || !keepsTarget(entry, query)) continue;
+    page.visible.push(entry);
+    page.positions.set(entry, position);
   }
 }
 
