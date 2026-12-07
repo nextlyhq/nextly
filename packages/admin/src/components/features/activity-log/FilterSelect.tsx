@@ -68,7 +68,10 @@ export function FilterSelect({
             : "border-control-border"
         }`}
       >
-        <SelectValue />
+        {/* One line, cut short, so a long choice never grows the control. */}
+        <span className="min-w-0 truncate">
+          <SelectValue />
+        </span>
       </SelectTrigger>
       <SelectContent>
         {groups.map((group, index) =>

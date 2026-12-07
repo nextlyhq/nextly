@@ -26,7 +26,11 @@ import {
   type DayKey,
   type SiteClock,
 } from "./activity-log-time";
-import type { ActivityLogItem, ActivityLogPerson } from "./activity-log-types";
+import type {
+  ActivityLogActorKind,
+  ActivityLogItem,
+  ActivityLogPerson,
+} from "./activity-log-types";
 import {
   sentenceOf,
   sentenceText,
@@ -109,68 +113,86 @@ function initialsOf(name: string): string {
 }
 
 /** Who acted in `item`, split into its lead and the clauses under it. */
+/** Who leads a row of one kind of actor, and what stood behind them. */
+type ActorViewer = (
+  item: ActivityLogItem,
+  person: ActivityLogPerson | undefined
+) => ActorView;
+
+/** An actor named by the read's words alone, with nothing behind them. */
+function wordsAlone(avatar: AvatarKind): ActorViewer {
+  return item => ({ lead: item.actor.words, clauses: [], avatar });
+}
+
+/** "for Sara Malik", when the row names whom it stood for. */
+function forClause(person: ActivityLogPerson | undefined): string[] {
+  return person ? [`for ${person.name}`] : [];
+}
+
+/** A person's row, or a failed sign-in's, or a row that recorded no actor. */
+const personView: ActorViewer = (item, person) => {
+  const { words } = item.actor;
+  if (words === ANONYMOUS_WORDS) return wordsAlone("anonymous")(item, person);
+  if (words === UNRECORDED_WORDS) return wordsAlone("unrecorded")(item, person);
+  const name = person?.name ?? words;
+  return {
+    lead: name,
+    clauses: [],
+    avatar: "person",
+    initials: initialsOf(name),
+  };
+};
+
+/** An agent's row: led by the agent, split by the one phrase builder. */
+const agentView: ActorViewer = (item, person) => {
+  const agent = item.actor.agent;
+  const parts = actorPhraseParts(person?.name ?? "Deleted user", {
+    agentName: agent?.name ?? "Agent",
+    door: agent?.door ?? null,
+    approvedVia: agent?.approvedVia ?? null,
+    approvalDecision: agent?.decision ?? null,
+    actorIsKey: item.actor.key !== undefined && person === undefined,
+  });
+  return { lead: parts.lead, clauses: parts.clauses, avatar: "agent" };
+};
+
+/** A deployment, led by the word and named by its host and short commit. */
+const deploymentView: ActorViewer = item => {
+  const host = item.actor.deployment?.host;
+  const commit = item.actor.deployment?.commit;
+  const where = host && commit ? `${host}, commit ${commit.slice(0, 7)}` : host;
+  return {
+    lead: "Deployment",
+    clauses: where ? [where] : [],
+    avatar: "deployment",
+  };
+};
+
+/** How each kind of actor leads its row. */
+const ACTOR_VIEWS: Readonly<Record<ActivityLogActorKind, ActorViewer>> = {
+  person: personView,
+  agent: agentView,
+  automation: (item, person) => {
+    const at = item.actor.words.indexOf(", for ");
+    return {
+      lead: at < 0 ? item.actor.words : item.actor.words.slice(0, at),
+      clauses: forClause(person),
+      avatar: "automation",
+    };
+  },
+  release: item => ({
+    ...wordsAlone("release")(item, undefined),
+    clauses: forClause(item.actor.person),
+  }),
+  deployment: deploymentView,
+  "api-key": wordsAlone("api-key"),
+  plugin: wordsAlone("plugin"),
+  system: wordsAlone("system"),
+};
+
+/** Who acted in `item`, split into its lead and the clauses under it. */
 function actorViewOf(item: ActivityLogItem): ActorView {
-  const { actor } = item;
-  const person = personOf(item);
-  switch (actor.kind) {
-    case "person": {
-      if (actor.words === ANONYMOUS_WORDS) {
-        return { lead: actor.words, clauses: [], avatar: "anonymous" };
-      }
-      if (actor.words === UNRECORDED_WORDS) {
-        return { lead: actor.words, clauses: [], avatar: "unrecorded" };
-      }
-      const name = person?.name ?? actor.words;
-      return {
-        lead: name,
-        clauses: [],
-        avatar: "person",
-        initials: initialsOf(name),
-      };
-    }
-    case "agent": {
-      const agent = actor.agent;
-      const parts = actorPhraseParts(person?.name ?? "Deleted user", {
-        agentName: agent?.name ?? "Agent",
-        door: agent?.door ?? null,
-        approvedVia: agent?.approvedVia ?? null,
-        approvalDecision: agent?.decision ?? null,
-        actorIsKey: actor.key !== undefined && person === undefined,
-      });
-      return { lead: parts.lead, clauses: parts.clauses, avatar: "agent" };
-    }
-    case "automation": {
-      const at = actor.words.indexOf(", for ");
-      return {
-        lead: at < 0 ? actor.words : actor.words.slice(0, at),
-        clauses: person ? [`for ${person.name}`] : [],
-        avatar: "automation",
-      };
-    }
-    case "release":
-      return {
-        lead: actor.words,
-        clauses: actor.person ? [`for ${actor.person.name}`] : [],
-        avatar: "release",
-      };
-    case "deployment": {
-      const host = actor.deployment?.host;
-      const commit = actor.deployment?.commit;
-      return {
-        lead: "Deployment",
-        clauses: host
-          ? [commit ? `${host}, commit ${commit.slice(0, 7)}` : host]
-          : [],
-        avatar: "deployment",
-      };
-    }
-    case "api-key":
-      return { lead: actor.words, clauses: [], avatar: "api-key" };
-    case "plugin":
-      return { lead: actor.words, clauses: [], avatar: "plugin" };
-    case "system":
-      return { lead: actor.words, clauses: [], avatar: "system" };
-  }
+  return ACTOR_VIEWS[item.actor.kind](item, personOf(item));
 }
 
 /** One part of a row's quiet line. */

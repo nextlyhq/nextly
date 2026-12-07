@@ -14,7 +14,7 @@
  * @module components/features/activity-log/activity-sentences
  */
 
-import type { ActivityLogItem } from "./activity-log-types";
+import type { ActivityLogItem, ActivityLogTarget } from "./activity-log-types";
 
 /** Where a row's target leads, before the screen turns it into an address. */
 export type TargetRef =
@@ -119,6 +119,86 @@ function textFact(
   return typeof value === "string" && value !== "" ? value : undefined;
 }
 
+/** What names a target: the row, and its collection's label where it has one. */
+type TargetNamer = (
+  item: ActivityLogItem,
+  target: ActivityLogTarget,
+  collection: string | undefined
+) => SentenceTarget;
+
+/** "an entry in Blog posts": an entry named by its collection alone. */
+function entryIn(collection: string | undefined): string {
+  return `an entry in ${collection ?? "a collection"}`;
+}
+
+/** A target that exists, linked to `ref` where it has one. */
+function live(
+  text: string,
+  quoted: boolean,
+  ref: TargetRef | undefined
+): SentenceTarget {
+  return { text, quoted, gone: false, ...(ref ? { ref } : {}) };
+}
+
+/** A target that no longer exists: plain, quiet and never linked. */
+function goneTarget(text: string): SentenceTarget {
+  return { text, quoted: false, gone: true };
+}
+
+/**
+ * A person or key by name while it exists, or `missing` once it is gone or
+ * the read named it with nothing.
+ */
+function namedTarget(
+  target: ActivityLogTarget,
+  missing: string,
+  ref: (id: string) => TargetRef
+): SentenceTarget {
+  if (target.exists === false || !target.label) {
+    return goneTarget(target.label ?? missing);
+  }
+  return live(target.label, false, target.id ? ref(target.id) : undefined);
+}
+
+/** How each kind of target is named. */
+const TARGET_NAMERS: Readonly<Record<ActivityLogTarget["kind"], TargetNamer>> =
+  {
+    entry: (_item, target, collection) => {
+      if (target.exists === false) return goneTarget(entryIn(collection));
+      const ref: TargetRef | undefined =
+        target.slug && target.id
+          ? { kind: "entry", slug: target.slug, id: target.id }
+          : undefined;
+      return target.label
+        ? live(target.label, true, ref)
+        : live(entryIn(collection), false, ref);
+    },
+    single: (_item, target, collection) => {
+      const text = target.label || collection || "a Single";
+      if (target.exists === false) return goneTarget(text);
+      return live(
+        text,
+        false,
+        target.slug ? { kind: "single", slug: target.slug } : undefined
+      );
+    },
+    // An agent's read names the collection it read. Any other row naming only
+    // a collection is a content row whose entry the read left out: deleted
+    // since, or closed to the reader.
+    collection: (item, target, collection) =>
+      item.kind.id === "agent-read" && target.slug
+        ? live(collection ?? target.slug, false, {
+            kind: "collection",
+            slug: target.slug,
+          })
+        : goneTarget(entryIn(collection)),
+    settings: item => live(item.kind.label, false, undefined),
+    user: (_item, target) =>
+      namedTarget(target, "a deleted user", id => ({ kind: "user", id })),
+    key: (_item, target) =>
+      namedTarget(target, "a deleted API key", id => ({ kind: "key", id })),
+  };
+
 /**
  * The thing a row is about, as the sentence names it. A deleted entry, and a
  * content row whose entry the read left out, reads "an entry in <collection>"
@@ -131,136 +211,87 @@ function sentenceTarget(
   const target = item.target;
   if (!target) return undefined;
   const collection = target.slug ? names.collection(target.slug) : undefined;
-  switch (target.kind) {
-    case "entry": {
-      const gone = target.exists === false;
-      const label = gone ? null : (target.label ?? null);
-      if (label === null || label === "") {
-        return {
-          text: `an entry in ${collection ?? "a collection"}`,
-          quoted: false,
-          gone,
-          ...(!gone && target.slug && target.id
-            ? { ref: { kind: "entry", slug: target.slug, id: target.id } }
-            : {}),
-        };
-      }
-      return {
-        text: label,
-        quoted: true,
-        gone,
-        ...(target.slug && target.id
-          ? { ref: { kind: "entry", slug: target.slug, id: target.id } }
-          : {}),
-      };
-    }
-    case "single":
-      return {
-        text: target.label || collection || "a Single",
-        quoted: false,
-        gone: target.exists === false,
-        ...(target.slug && target.exists !== false
-          ? { ref: { kind: "single", slug: target.slug } }
-          : {}),
-      };
-    case "collection":
-      return item.kind.id === "agent-read" && target.slug
-        ? {
-            text: collection ?? target.slug,
-            quoted: false,
-            gone: false,
-            ref: { kind: "collection", slug: target.slug },
-          }
-        : {
-            // A content row naming only its collection: its entry was left
-            // out by the read, deleted since or closed to the reader.
-            text: `an entry in ${collection ?? "a collection"}`,
-            quoted: false,
-            gone: true,
-          };
-    case "settings":
-      return { text: item.kind.label, quoted: false, gone: false };
-    case "user":
-      return target.exists === false || !target.label
-        ? { text: "a deleted user", quoted: false, gone: true }
-        : {
-            text: target.label,
-            quoted: false,
-            gone: false,
-            ...(target.id ? { ref: { kind: "user", id: target.id } } : {}),
-          };
-    case "key":
-      return target.exists === false || !target.label
-        ? {
-            text: target.label ?? "a deleted API key",
-            quoted: false,
-            gone: true,
-          }
-        : {
-            text: target.label,
-            quoted: false,
-            gone: false,
-            ...(target.id ? { ref: { kind: "key", id: target.id } } : {}),
-          };
-  }
+  return TARGET_NAMERS[target.kind](item, target, collection);
 }
+
+/** What a security row's phrase is built from. */
+interface SecurityParts {
+  /** The person the row is about, when it names one. */
+  person: SentenceTarget | undefined;
+  target: SentenceTarget | undefined;
+  /** The role a role change names, when it does. */
+  role: string | undefined;
+}
+
+/** A phrase about a person, or a plainer one when the row names none. */
+function aboutPerson(
+  parts: SecurityParts,
+  withPerson: (person: SentenceTarget) => Sentence,
+  without: string
+): Sentence {
+  return parts.person ? withPerson(parts.person) : phrase(without);
+}
+
+/** Each of core's security kinds' phrase. */
+const SECURITY_PHRASES: Readonly<
+  Record<string, (parts: SecurityParts) => Sentence>
+> = {
+  "login-succeeded": () => phrase("signed in"),
+  "login-failed": parts =>
+    aboutPerson(
+      parts,
+      person => phrase("tried to sign in to", person, "’s account"),
+      "tried to sign in"
+    ),
+  "password-changed": parts =>
+    aboutPerson(
+      parts,
+      person => phrase("changed the password of", person),
+      "changed a password"
+    ),
+  "csrf-failed": () => phrase("had a request blocked as cross-site"),
+  "preview-link-minted": () => phrase("made a preview link"),
+  "preview-link-revoked": () => phrase("revoked a preview link"),
+  "preview-links-revoked": () => phrase("revoked preview links"),
+  "role-assigned": ({ role, ...parts }) => {
+    const named = role ? ` the role ${role}` : " a role";
+    return aboutPerson(
+      { role, ...parts },
+      person => phrase("gave", person, named),
+      `gave${named}`
+    );
+  },
+  "role-revoked": ({ role, ...parts }) => {
+    const named = role ? `the role ${role}` : "a role";
+    return aboutPerson(
+      { role, ...parts },
+      person => phrase(`took ${named} from`, person),
+      `took away ${named}`
+    );
+  },
+  "api-key-created": ({ target }) => phrase("made the API key", target),
+  "api-key-updated": ({ target }) => phrase("changed the API key", target),
+  "api-key-revoked": ({ target }) => phrase("revoked the API key", target),
+  "collection-super-admin-access-changed": ({ target }) =>
+    phrase("changed owners’ access to", target),
+  "file.downloaded": ({ target }) =>
+    phrase("downloaded a private file from", target),
+  "user-deleted": () => phrase("deleted a user"),
+  "audit-retention-changed": () => phrase("noticed a new retention window"),
+};
 
 /** A security row's phrase, by its kind; undefined for a kind with none. */
 function securitySentence(
   item: ActivityLogItem,
   target: SentenceTarget | undefined
 ): Sentence | undefined {
-  const isUser = item.target?.kind === "user";
-  const facts = item.facts;
-  switch (item.kind.id) {
-    case "login-succeeded":
-      return phrase("signed in");
-    case "login-failed":
-      return isUser && target
-        ? phrase("tried to sign in to", target, "’s account")
-        : phrase("tried to sign in");
-    case "password-changed":
-      return isUser && target
-        ? phrase("changed the password of", target)
-        : phrase("changed a password");
-    case "csrf-failed":
-      return phrase("had a request blocked as cross-site");
-    case "preview-link-minted":
-      return phrase("made a preview link");
-    case "preview-link-revoked":
-      return phrase("revoked a preview link");
-    case "preview-links-revoked":
-      return phrase("revoked preview links");
-    case "role-assigned": {
-      const role = textFact(facts, "role");
-      return isUser && target
-        ? phrase("gave", target, role ? ` the role ${role}` : " a role")
-        : phrase(role ? `gave the role ${role}` : "gave a role");
-    }
-    case "role-revoked": {
-      const role = textFact(facts, "role");
-      const what = role ? `took the role ${role} from` : "took a role from";
-      return isUser && target
-        ? phrase(what, target)
-        : phrase(role ? `took away the role ${role}` : "took away a role");
-    }
-    case "api-key-created":
-      return phrase("made the API key", target);
-    case "api-key-updated":
-      return phrase("changed the API key", target);
-    case "api-key-revoked":
-      return phrase("revoked the API key", target);
-    case "collection-super-admin-access-changed":
-      return phrase("changed owners’ access to", target);
-    case "file.downloaded":
-      return phrase("downloaded a private file from", target);
-    case "user-deleted":
-      return phrase("deleted a user");
-    case "audit-retention-changed":
-      return phrase("noticed a new retention window");
-    default:
-      return undefined;
-  }
+  const kind = item.kind.id;
+  if (!Object.hasOwn(SECURITY_PHRASES, kind)) return undefined;
+  return SECURITY_PHRASES[kind]({
+    person: item.target?.kind === "user" ? target : undefined,
+    target,
+    role: textFact(item.facts, "role"),
+  });
 }
 
 /** A settings area's row: a run, a search, or a change to the area. */

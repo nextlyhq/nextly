@@ -570,7 +570,7 @@ export function ActivityLogScreen({
     >
       <div className="grid gap-3.5">
         {/* Close under the intro it qualifies, as the prototype sets it. */}
-        <div className="-mt-4">
+        <div className="-mt-6">
           <RetentionLine retention={choices?.retention} />
         </div>
         <ActivityLogFilters
