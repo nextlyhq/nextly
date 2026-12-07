@@ -6,7 +6,9 @@
  * and a Single's alike.
  * Which rows a hidden slug removes is decided by the row's stated kind, so a
  * Single and a collection sharing a slug never remove each other's, and a
- * row from before the kind was recorded counts as a collection's.
+ * row from before the kind was recorded counts as a collection's. A row
+ * stating the kind a slug no longer is is judged by nothing, as the Activity
+ * log judges it.
  */
 
 // Set before the harness boots (env validation reads it once).
@@ -158,20 +160,20 @@ describeEachDialect("a Single's saves in Recent activity", dialect => {
     expect(feed.map(row => row.subjectKind)).toEqual(["single"]);
   });
 
-  it("removes only the hidden kind's rows from the figure when a slug is shared", async () => {
-    // Under the internal Single's slug only the Single's rows go; under the
-    // hidden collection's, the collection's and the kindless ones go, since a
-    // row stating no kind is a collection's. The internal Single's rows name its
-    // live document, so only its being kept off removes them; the Single row
-    // under the collection's slug names no Single's document, and the feed's
-    // own check drops it as the feed does. Uneven counts per kind, so each wrong
-    // rule gives its own total: right is 1 + 2 = 3; blind to kind for both 0;
-    // Singles not left out 6; kindless read as a Single's 5; kindless dropped
-    // 1; collections not left out 9.
+  it("removes the hidden kind's rows from the figure, and the other kind's rows under its slug are judged by nothing", async () => {
+    // Under the internal Single's slug the Single's rows go, as it is kept
+    // off. The rows under it stating a collection, or no kind (which is a
+    // collection's), are about a collection the slug no longer is: nothing the
+    // slug answers to now may judge them, so they go too, as the Activity log
+    // treats them. Under the hidden collection's slug its own rows go, as it
+    // is kept off, and the Single row names no Single's document, so the
+    // feed's own check drops it. Uneven counts per kind, so each wrong rule
+    // gives its own total: right is 0; the other kind's rows under a slug
+    // shown (1 + 2) 3; Singles not left out 5; collections not left out 6.
     const flagsId = await save(FLAGS, { flag: "on" });
     const startedWith = await recentChanges(handle!, owner);
     const rows: [string, ActivitySubjectKind | null, number, string?][] = [
-      [FLAGS, "single", 3, flagsId],
+      [FLAGS, "single", 5, flagsId],
       [FLAGS, "collection", 1],
       [FLAGS, null, 2],
       [PATTERNS, "single", 1],
@@ -183,7 +185,7 @@ describeEachDialect("a Single's saves in Recent activity", dialect => {
         await log(handle!, owner, slug, kind, entryId);
       }
     }
-    expect((await recentChanges(handle!, owner)) - startedWith).toBe(3);
+    expect((await recentChanges(handle!, owner)) - startedWith).toBe(0);
   });
 
   it("counts in the figure only the rows the feed shows the reader, for a collection and a Single", async () => {
