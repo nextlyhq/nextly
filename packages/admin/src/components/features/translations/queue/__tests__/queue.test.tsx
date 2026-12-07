@@ -4,6 +4,7 @@
  * run is made of. Only the requests and the reader's permissions are replaced,
  * so what is drawn of the answers and what a save sends are the code's own.
  */
+import { QueryClient } from "@tanstack/react-query";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -792,4 +793,66 @@ describe("the queue's item", () => {
       expect(api.update).not.toHaveBeenCalled();
     }
   );
+
+  it("writes another language in a form of its own, not over the words typed in the last", async () => {
+    branding.value = {
+      plugins: [],
+      locales: {
+        defaultLocale: "en",
+        fallback: true,
+        locales: [
+          { code: "en", label: "English", rtl: false, fallbackLocale: [] },
+          { code: "es", label: "Spanish", rtl: false, fallbackLocale: ["en"] },
+          { code: "fr", label: "French", rtl: false, fallbackLocale: ["en"] },
+        ],
+      },
+    };
+    const french = {
+      ...WRITTEN,
+      title: "Qui sommes-nous",
+      _rev: "3.fr:1",
+      _translations: { en: PUBLISHED, fr: PUBLISHED },
+    };
+    api.findByID.mockImplementation(
+      (
+        _slug: string,
+        _id: string,
+        read: { everyLanguage?: boolean; locale?: string }
+      ) =>
+        Promise.resolve(
+          read.everyLanguage ? LIVE : read.locale === "fr" ? french : WRITTEN
+        )
+    );
+    // Reads are kept once nothing shows them, as the admin keeps them, so a
+    // language gone back to is drawn at once from what was read before.
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: Infinity } },
+    });
+    const { QueueItem } = await import("../QueueItem");
+    const itemIn = (code: string, label: string) => (
+      <QueueItem
+        item={ITEM}
+        target={{ code, label, rtl: false }}
+        defaultLocale="en"
+        onSaved={() => {}}
+        onSkipped={() => {}}
+        onDirtyChange={() => {}}
+      />
+    );
+    const view = renderWithProviders(itemIn("es", "Spanish"), { queryClient });
+    await screen.findByDisplayValue("Sobre");
+    // French once and back, so both languages' reads are held.
+    view.rerender(itemIn("fr", "French"));
+    await screen.findByDisplayValue("Qui sommes-nous");
+    view.rerender(itemIn("es", "Spanish"));
+    const input = await screen.findByDisplayValue("Sobre");
+    await userEvent.clear(input);
+    await userEvent.type(input, "Acerca");
+
+    // The Spanish words are not carried into French, where a save would
+    // write them.
+    view.rerender(itemIn("fr", "French"));
+    expect(await screen.findByDisplayValue("Qui sommes-nous")).toBeTruthy();
+    expect(screen.queryByDisplayValue("Acerca")).toBeNull();
+  });
 });

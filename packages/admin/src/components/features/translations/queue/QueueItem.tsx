@@ -184,8 +184,11 @@ export function QueueItem(props: QueueItemProps): JSX.Element {
   const removed = isRemovedFromCode(schema.removed);
   return (
     <LoadedItem
-      // Another field, or another document, is another form.
-      key={`${item.document.kind === "single" ? item.document.slug : `${item.document.slug}:${item.document.id}`}#${item.field}`}
+      // Another field, another document, or another language is another
+      // form: the words typed, the version they began from and where a save
+      // goes all belong to one language, and a form holding unsaved words is
+      // never reset by a new read.
+      key={`${item.document.kind === "single" ? item.document.slug : `${item.document.slug}:${item.document.id}`}#${item.field}@${target.code}`}
       item={item}
       target={target}
       defaultLocale={props.defaultLocale}
