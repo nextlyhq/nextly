@@ -418,6 +418,11 @@ describe("requireNextly asked for a default the shared instance refuses", () => 
       ["{ actor: scope }", "cannot act as one person"],
       ["defaults", "could not"],
       ["{ ...defaults }", "could not"],
+      // A quoted or computed key is not read, so the defaults are reported
+      // as unread rather than passed as clean.
+      ['{ "overrideAccess": true }', "could not"],
+      ["{ ['user']: editor }", "could not"],
+      ["{ [key]: value }", "could not"],
     ]) {
       const source = `import { requireNextly } from "nextly/runtime";\nexport const api = requireNextly(${options});`;
       expect(edits(source), options).toEqual([

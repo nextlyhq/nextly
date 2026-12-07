@@ -893,10 +893,8 @@ function refusedDefaultEdit(object: SyntaxNode): string | undefined {
   if (values.has("overrideAccess") && !isFalse(values.get("overrideAccess"))) {
     return SHARED_DEFAULT_EDITS.trust;
   }
-  const unread = ((object.properties as unknown[]) ?? []).some(
-    property => !isNode(property) || property.type !== "ObjectProperty"
-  );
-  return unread ? SHARED_DEFAULT_EDITS.unread : undefined;
+  // A spread, a method, or a quoted or computed key may set any of them too.
+  return plainOptions(object) ? undefined : SHARED_DEFAULT_EDITS.unread;
 }
 
 /** Whether a value is the literal `false`. */
