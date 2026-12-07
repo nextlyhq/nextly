@@ -16,13 +16,14 @@
 import { expect, type Page, type Route } from "@playwright/test";
 
 import { uniqueTag } from "./support/accounts";
-import { gotoAdmin, type Theme } from "./support/admin";
+import { ADMIN, gotoAdmin, type Theme } from "./support/admin";
 import { expectNoAxeViolations } from "./support/axe";
 import { createEntry, expectOk } from "./support/runtime-collection";
 import { ownSeat, test } from "./support/test";
 
 const AUTHORS = "/admin/api/collections/authors/entries";
-const QUEUE = "/admin/translations";
+/** The queue's path under the admin, as `gotoAdmin` takes it. */
+const QUEUE = "/translations";
 const MAIN = "#nextly-main-content:visible";
 
 /** The filters the queue offers, and the worklist's tabs, which are gone. */
@@ -30,7 +31,10 @@ const FILTERS = ["Missing", "Out of date", "All"] as const;
 const GONE_TABS = ["Needs review", "Published", "Draft", "Translated"] as const;
 
 /** An author of its own, in English, published. */
-async function createAuthor(page: Page, data: Record<string, unknown> = {}): Promise<{
+async function createAuthor(
+  page: Page,
+  data: Record<string, unknown> = {}
+): Promise<{
   id: string;
   title: string;
 }> {
@@ -73,7 +77,11 @@ async function storedIn(
 
 /** The field button of `title`'s document, by the name the list reads it by. */
 function fieldButton(page: Page, title: string, field: string) {
-  return page.getByRole("button", { name: new RegExp(`${field} of ${title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")},`) });
+  return page.getByRole("button", {
+    name: new RegExp(
+      `${field} of ${title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")},`
+    ),
+  });
 }
 
 /** The target control of the open item, where words are written. */
@@ -82,11 +90,13 @@ function targetBox(page: Page, fieldLabel: string) {
 }
 
 /** Opens the queue, and waits until its filters are on screen. */
-async function openQueue(page: Page, query = "?locale=es", theme: Theme = "light"): Promise<void> {
+async function openQueue(
+  page: Page,
+  query = "?locale=es",
+  theme: Theme = "light"
+): Promise<void> {
   await gotoAdmin(page, `${QUEUE}${query}`, theme);
-  await expect(
-    page.getByText("Language", { exact: true })
-  ).toBeVisible();
+  await expect(page.getByText("Language", { exact: true })).toBeVisible();
 }
 
 /**
@@ -120,9 +130,9 @@ test.describe("the translation queue", () => {
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await gotoAdmin(page, "/admin/dashboard");
+    await gotoAdmin(page, "/dashboard");
     await page.getByRole("link", { name: "Translations" }).click();
-    await expect(page).toHaveURL(new RegExp(QUEUE));
+    await expect(page).toHaveURL(url => url.pathname === `${ADMIN}${QUEUE}`);
 
     // The queue's own filters, and not the worklist's five tabs: the page
     // answers per field now, and its questions are the queue's.
@@ -158,27 +168,19 @@ test.describe("the translation queue", () => {
     const list = page.getByRole("list", { name: "Translation work" });
 
     // Missing: the fresh author, and not the one whose work is its age.
-    await expect(
-      fieldButton(page, fresh.title, "Biography")
-    ).toBeVisible();
-    await expect(
-      fieldButton(page, moved.title, "Biography")
-    ).toHaveCount(0);
+    await expect(fieldButton(page, fresh.title, "Biography")).toBeVisible();
+    await expect(fieldButton(page, moved.title, "Biography")).toHaveCount(0);
 
-    await page.getByRole("button", { name: "Out of date", exact: true }).click();
-    await expect(
-      fieldButton(page, moved.title, "Biography")
-    ).toBeVisible();
-    await expect(
-      fieldButton(page, fresh.title, "Biography")
-    ).toHaveCount(0);
+    await page
+      .getByRole("button", { name: "Out of date", exact: true })
+      .click();
+    await expect(fieldButton(page, moved.title, "Biography")).toBeVisible();
+    await expect(fieldButton(page, fresh.title, "Biography")).toHaveCount(0);
 
     // All: both, each named for why it is here.
     await page.getByRole("button", { name: "All", exact: true }).click();
     await expect(list).toContainText("Missing");
-    await expect(
-      fieldButton(page, moved.title, "Biography")
-    ).toBeVisible();
+    await expect(fieldButton(page, moved.title, "Biography")).toBeVisible();
   });
 
   test("a run through three fields in Spanish saves each and moves on", async ({
@@ -298,12 +300,11 @@ test.describe("the queue on a site with one language", () => {
   function oneLanguage(value: unknown): unknown {
     if (Array.isArray(value)) return value.map(oneLanguage);
     if (value && typeof value === "object") {
-      const entries = Object.entries(
-        value as Record<string, unknown>
-      ).map(([key, inner]) =>
-        key === "locales" && Array.isArray(inner)
-          ? [key, inner.slice(0, 1)]
-          : [key, oneLanguage(inner)]
+      const entries = Object.entries(value as Record<string, unknown>).map(
+        ([key, inner]) =>
+          key === "locales" && Array.isArray(inner)
+            ? [key, inner.slice(0, 1)]
+            : [key, oneLanguage(inner)]
       );
       return Object.fromEntries(entries);
     }
@@ -324,7 +325,7 @@ test.describe("the queue on a site with one language", () => {
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await gotoAdmin(page, "/admin/dashboard");
+    await gotoAdmin(page, "/dashboard");
     // With the site's three languages the rail offers the queue.
     await expect(
       page.getByRole("link", { name: "Translations" })
@@ -335,14 +336,12 @@ test.describe("the queue on a site with one language", () => {
     await page.route("**/admin/api/startup?**", serveOneLanguage);
     await page.route("**/admin/api/admin-meta**", serveOneLanguage);
 
-    await gotoAdmin(page, "/admin/dashboard");
-    await expect(
-      page.getByRole("link", { name: "Translations" })
-    ).toHaveCount(0);
+    await gotoAdmin(page, "/dashboard");
+    await expect(page.getByRole("link", { name: "Translations" })).toHaveCount(
+      0
+    );
 
     await gotoAdmin(page, QUEUE);
-    await expect(
-      page.getByText("No languages configured")
-    ).toBeVisible();
+    await expect(page.getByText("No languages configured")).toBeVisible();
   });
 });
