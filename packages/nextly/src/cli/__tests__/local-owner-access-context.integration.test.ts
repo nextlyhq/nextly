@@ -116,7 +116,7 @@ describe.each(getConfiguredTestDialects())(
         ],
         CONFIG
       );
-      expect([...readable]).toEqual(["posts"]);
+      expect([...readable]).toEqual(["collection:posts"]);
     });
 
     it("tells a language rule the languages the command writes", async () => {

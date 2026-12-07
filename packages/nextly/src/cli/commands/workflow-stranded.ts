@@ -59,6 +59,7 @@ import {
   moverNotLocalOwner,
 } from "../errors/areas/local-owner";
 import {
+  entityKey,
   permittedEntities,
   unmetNeeds,
   type EntityRef,
@@ -305,7 +306,9 @@ export async function strandedSeenBy(
     stranded.map(state => ({ kind: state.scopeKind, slug: state.scopeSlug })),
     run.config
   );
-  return stranded.filter(state => readable.has(state.scopeSlug));
+  return stranded.filter(state =>
+    readable.has(entityKey({ kind: state.scopeKind, slug: state.scopeSlug }))
+  );
 }
 
 /** The action of `nextly workflow:stranded`, loaded when it runs. */

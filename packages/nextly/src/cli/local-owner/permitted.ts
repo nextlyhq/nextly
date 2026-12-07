@@ -34,6 +34,7 @@ import {
   registeredWriteAsNamedLanguagesFor,
   withRuleLanguage,
 } from "../../auth/access/rule-language";
+import { RBACAccessControlService } from "../../domains/auth/services/rbac-access-control-service";
 import { readStoredClosedMarks } from "../../domains/meta/closed-to-super-admin-marks";
 import { MetaService } from "../../domains/meta/services/meta-service";
 import {
@@ -56,12 +57,25 @@ interface EntityRules {
   getRegisteredTarget(slug: string): AccessTarget | undefined;
 }
 
-/** The configuration's code rules, by slug, as a start registers them. */
+/**
+ * The configuration's code rules, registered as a start registers them: the access-control
+ * service's own registration, so a collection and a Single of one slug resolve as they do there.
+ */
 function entityRulesOf(config: RuleContextConfig): EntityRules {
-  const targets = new Map<string, AccessTarget>(
-    codeDefinedAccessTargets(config).map(target => [target.slug, target])
-  );
-  return { getRegisteredTarget: slug => targets.get(slug) };
+  const rules = new RBACAccessControlService();
+  for (const target of codeDefinedAccessTargets(config)) {
+    if (target.kind === "collection") {
+      rules.registerCollectionAccess(target.slug, target.access);
+    } else {
+      rules.registerSingleAccess(target.slug, target.access);
+    }
+  }
+  return rules;
+}
+
+/** An entity's key in a permitted set: its kind and slug, since the two kinds may share a slug. */
+export function entityKey(entity: EntityRef): string {
+  return `${entity.kind}:${entity.slug}`;
 }
 
 /** The stored marks' reads report nothing to a command's output. */
@@ -185,7 +199,8 @@ export function unmetNeeds(
 }
 
 /**
- * The entities of `entities` on which `person` may take `action`, by slug, in every language.
+ * The entities of `entities` on which `person` may take `action`, by `entityKey`, in every
+ * language.
  * `config` is the configuration the command loaded.
  */
 export function permittedEntities(
@@ -202,11 +217,11 @@ export function permittedEntities(
     const asked = new Set<string>();
     const permitted = new Set<string>();
     for (const entity of entities) {
-      const key = `${entity.kind}:${entity.slug}`;
+      const key = entityKey(entity);
       if (asked.has(key)) continue;
       asked.add(key);
       if (await mayAct(adapter, person, action, entity, rules)) {
-        permitted.add(entity.slug);
+        permitted.add(key);
       }
     }
     return permitted;
