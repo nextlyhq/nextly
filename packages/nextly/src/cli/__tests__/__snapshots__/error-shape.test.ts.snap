@@ -1011,7 +1011,7 @@ exports[`each code, as a command ends with it > FIELDS_LEAVING_TRANSLATION_NOT_M
 exports[`each code, as a command ends with it > FIRST_ADMIN_MISSING 1`] = `
 "✗ Create the first admin first: this database has no active administrator yet.
   Why:  On a database on this machine the command line acts as a person, and \`nextly media orphans\` needs one. Until an administrator exists, only setup commands run, such as \`nextly migrate\`.
-  Next: Create one on the admin's setup page, /admin/setup, or with \`nextly users:create-admin\`, then run the command again.
+  Next: Create one on the admin's setup page, /admin/setup, or with \`nextly users create --role admin\`, then run the command again.
   Docs: https://nextlyhq.com/docs/cli/errors/first-admin-missing  (FIRST_ADMIN_MISSING)"
 `;
 

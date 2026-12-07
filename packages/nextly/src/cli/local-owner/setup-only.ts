@@ -101,6 +101,11 @@ export const COMMAND_KINDS: Readonly<Record<string, CommandKind>> = {
   "telemetry reset": "setup",
   "telemetry status": "setup",
   upgrade: "setup",
+  // Makes the first administrator, so it runs before one exists; a group that only leads to it is
+  // setup too.
+  users: "setup",
+  "users create": "setup",
+  "users create-admin": "setup",
   "users:clear-plaintext-passwords": "super-admin",
   "users:create-admin": "setup",
   "webhooks:prune": "person",

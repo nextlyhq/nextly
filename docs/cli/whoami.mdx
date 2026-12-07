@@ -51,9 +51,9 @@ If the chosen person is deactivated, deleted, or was invited and never finished 
 
 ## Before the first administrator
 
-Until the database has an active administrator, only setup and project work runs against it, as no one: `nextly migrate` and the other `migrate:*` commands, `db:sync`, `build`, `init`, `add`, the `generate:*` commands, `plugins`, `upgrade`, `prune`, `repair-columns`, `permissions:cleanup`, `setup-token`, `users:create-admin`, `media move-uploads`, `telemetry`, `codemods` and `whoami`.
+Until the database has an active administrator, only setup and project work runs against it, as no one: `nextly migrate` and the other `migrate:*` commands, `db:sync`, `build`, `init`, `add`, the `generate:*` commands, `plugins`, `upgrade`, `prune`, `repair-columns`, `permissions:cleanup`, `setup-token`, `users create`, `users create-admin`, `users:create-admin`, `media move-uploads`, `telemetry`, `codemods` and `whoami`.
 
-The commands that work on the site's data stop with [`FIRST_ADMIN_MISSING`](/docs/cli/errors/first-admin-missing) and exit code 2: `media orphans`, `media remove-sizes`, `media reindex-usage`, `events report`, `events abandon`, `webhooks:prune`, `i18n:restore`, `workflow:stranded` and `workflow:move-stranded`. Create the first administrator on the admin's setup page, `/admin/setup`, or with `nextly users:create-admin`. Where no one was chosen for this project and database, they then become the person the command line acts as, with no further step; a choice kept from an earlier database at the same address still applies, and `nextly whoami --set <email>` replaces it.
+The commands that work on the site's data stop with [`FIRST_ADMIN_MISSING`](/docs/cli/errors/first-admin-missing) and exit code 2: `media orphans`, `media remove-sizes`, `media reindex-usage`, `events report`, `events abandon`, `webhooks:prune`, `i18n:restore`, `workflow:stranded` and `workflow:move-stranded`. Create the first administrator on the admin's setup page, `/admin/setup`, or with [`nextly users create --role admin`](/docs/cli/users-create). Where no one was chosen for this project and database, they then become the person the command line acts as, with no further step; a choice kept from an earlier database at the same address still applies, and `nextly whoami --set <email>` replaces it.
 
 ## Once there is an administrator
 

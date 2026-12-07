@@ -2,7 +2,7 @@
  * The command line on a new SQLite project, run as a shell runs it, from no tables to a person:
  * - before any administrator exists, setup work runs (`nextly migrate`), and a command that works
  *   on the site's data stops with exit 2, naming the admin's setup page and
- *   `nextly users:create-admin`; so does `nextly whoami`;
+ *   `nextly users create --role admin`; so does `nextly whoami`;
  * - once one exists, `nextly whoami` prints `local · <database> · as <name> (<role>)`, the
  *   database named exactly as the run's first line names it;
  * - `nextly whoami --set` keeps the choice in the person's own settings folder and leaves the
@@ -68,7 +68,7 @@ describe("nextly whoami and the setup-only rule on a new SQLite project", () => 
       expect(refused.status, refused.stderr).toBe(2);
       expect(refused.stderr).toContain("FIRST_ADMIN_MISSING");
       expect(refused.stderr).toContain("/admin/setup");
-      expect(refused.stderr).toContain("nextly users:create-admin");
+      expect(refused.stderr).toContain("nextly users create --role admin");
 
       const whoami = await nextly(["whoami"]);
       expect(whoami.status, whoami.stderr).toBe(2);

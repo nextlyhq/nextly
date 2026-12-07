@@ -16,8 +16,8 @@ import { defineCodes } from "../define";
 /** The admin's setup page, as a person types it after the site's address. */
 const ADMIN_SETUP_PAGE = "/admin/setup";
 
-/** The command that makes the first administrator from the command line. */
-const CREATE_ADMIN_COMMAND_LINE = "nextly users:create-admin";
+/** The command that makes the first administrator from the command line, as its docs name it. */
+const CREATE_ADMIN_COMMAND_LINE = "nextly users create --role admin";
 
 /** The command that chooses who the command line acts as. */
 const CHOOSE_OWNER_COMMAND_LINE = "nextly whoami --set <email>";

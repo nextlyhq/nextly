@@ -70,10 +70,19 @@ const OWN: Record<string, string[]> = {
       "plugins uninstall",
       "repair-columns",
       "setup-token",
+      "users create",
+      "users create-admin",
       "users:create-admin",
     ].map(name => [
       name,
       [
+        ...(name === "users create"
+          ? [
+              "2 refused: a database not on this machine, or a role other than admin",
+            ]
+          : name === "users create-admin" || name === "users:create-admin"
+            ? ["2 refused: a database not on this machine"]
+            : []),
         ...(name === "repair-columns"
           ? [
               "2 differences remain (a column that could not be read counts as one)",
@@ -173,7 +182,13 @@ describe("every command's help ends with its exit codes", () => {
         .filter(name =>
           OWN[name]?.every(line => !line.includes("with an administrator"))
         )
-        .concat(["migrate", "repair-columns"])
+        .concat([
+          "migrate",
+          "repair-columns",
+          "users create",
+          "users create-admin",
+          "users:create-admin",
+        ])
         .filter((name, i, all) => all.indexOf(name) === i)
         .sort()
     );
