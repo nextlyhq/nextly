@@ -428,7 +428,7 @@ export default function EditUserPage(): ReactElement {
               content: (
                 <div className="bg-card  border border-border rounded-lg p-6  ">
                   {/* Avatar Section */}
-                  <div className="flex items-center gap-4 mb-8 pb-8  border-b border-border">
+                  <div className="flex flex-wrap items-center gap-4 mb-8 pb-8  border-b border-border">
                     <AvatarUploader
                       value={watchedAvatar ?? ""}
                       onChange={url =>
@@ -457,11 +457,13 @@ export default function EditUserPage(): ReactElement {
                       </p>
                     </div>
                     {activityHref ? (
+                      // Wraps under the name on a phone rather than running
+                      // past the card's edge.
                       <Button
                         asChild
                         variant="outline"
                         size="sm"
-                        className="shrink-0"
+                        className="shrink-0 gap-2"
                       >
                         <Link href={activityHref}>
                           <Activity className="h-4 w-4" aria-hidden="true" />
