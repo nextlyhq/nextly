@@ -81,11 +81,11 @@ export function useTranslationReview({
 
   const stepReason =
     review.stepsHold ?? stepHold(taker.pending, part.version === null);
-  const { stageLabel, publishable, waitingFor, steps } = review.binding.state;
+  // The editor's state as it stands, the re-read among it, with the steps and
+  // why they are held taken for the language alone.
+  const { steps, stepReason: _sharedReason, ...kept } = review.binding.state;
   const state: ReviewActionState = {
-    stageLabel,
-    publishable,
-    waitingFor,
+    ...kept,
     // Whether the person may take each on the language, whatever they may do
     // to the shared fields.
     steps: steps.map(step => ({

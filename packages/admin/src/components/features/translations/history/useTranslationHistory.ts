@@ -26,10 +26,14 @@ import {
   type ViewedVersionHost,
 } from "@admin/components/features/versions/viewed-version-host";
 import type { TakeoverType } from "@admin/lib/builder/takeoverLayout";
+import type { TranslationUnit } from "@admin/services/translationUnits";
 import type { VersionScope } from "@admin/services/versionApi";
 
 /** One list for a page with no takeover field, so its identity never changes. */
 const NO_TAKEOVERS: TakeoverType[] = [];
+
+/** One list for a page the server lists no texts of. */
+const NO_UNITS: readonly Pick<TranslationUnit, "address" | "canEdit">[] = [];
 
 export interface TranslationHistoryInput<T extends FieldValues> {
   /** The document, as its history is addressed. */
@@ -43,6 +47,11 @@ export interface TranslationHistoryInput<T extends FieldValues> {
   fields: FieldConfig[];
   /** The fields the page writes; the same list for as long as they are the same. */
   rows: readonly { name: string }[];
+  /**
+   * What the server says of the language's texts; a field it says this person
+   * may not change is not put back, as the page draws it read-only.
+   */
+  units?: readonly Pick<TranslationUnit, "address" | "canEdit">[];
   /**
    * Whether nothing may be put into the page now: it is read-only to this
    * person, or a save is on its way, which a restored value would miss.
@@ -80,6 +89,24 @@ function isHeaderField(field: FieldConfig): boolean {
   return HEADER_FIELDS.has(name ?? "") && admin?.hidden !== true;
 }
 
+/**
+ * The rows a restore may put back: those the server does not say are shut to
+ * this person. A row's text is addressed by its path's fields alone.
+ */
+function restorableRows(
+  rows: readonly { name: string }[],
+  units: readonly Pick<TranslationUnit, "address" | "canEdit">[]
+): Set<string> {
+  const shut = new Set(
+    units
+      .filter(unit => !unit.canEdit)
+      .map(({ address }) =>
+        address.map(step => ("field" in step ? step.field : "")).join(".")
+      )
+  );
+  return new Set(rows.map(row => row.name).filter(name => !shut.has(name)));
+}
+
 /** `editor`, taking values back into the named fields alone. */
 export function restoreInto(
   editor: EditorRestoreSurface,
@@ -98,6 +125,7 @@ export function useTranslationHistory<T extends FieldValues>({
   restore,
   fields,
   rows,
+  units = NO_UNITS,
   readOnly,
   historyEnabled,
   takeoverTypes = NO_TAKEOVERS,
@@ -112,8 +140,8 @@ export function useTranslationHistory<T extends FieldValues>({
     locale: target.code,
   });
   const editor = useMemo(
-    () => restoreInto(surface, new Set(rows.map(row => row.name))),
-    [surface, rows]
+    () => restoreInto(surface, restorableRows(rows, units)),
+    [surface, rows, units]
   );
   const host = useViewedVersion(fields, takeoverTypes, undefined, editor);
   const offered = useHistoryOffered(scope.slug, {

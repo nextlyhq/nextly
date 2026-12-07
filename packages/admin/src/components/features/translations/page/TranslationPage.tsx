@@ -634,7 +634,7 @@ function useWriteRights({ document, schema }: TranslationFormProps): {
 
 /** The language's history: what is on screen, and what a restore may put back. */
 function usePageHistory(
-  { document, target, schema }: TranslationFormProps,
+  { document, target, schema, units }: TranslationFormProps,
   documentId: string,
   set: TranslationFieldSet,
   editing: TranslationFormState,
@@ -651,6 +651,7 @@ function usePageHistory(
     restore: editing.restore,
     fields: editing.fields,
     rows: set.rows,
+    units,
     readOnly: writesHeld,
     historyEnabled: schema.historyEnabled,
   });
