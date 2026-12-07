@@ -120,6 +120,8 @@ const HANDED_ON: Readonly<Record<string, string>> = {
     "The tables a staff user's deletion hands `eraseActorPersonalData`.",
   "domains/users/services/user-mutation-service.ts handed-on to an object audit_log":
     "The tables a staff user's deletion hands `eraseActorPersonalData`.",
+  "domains/users/services/user-mutation-service.ts handed-on to a list audit_log":
+    "Which erasure tables predate the stamp column, by their property names; `eraseActorPersonalData` only asks whether a table is in it.",
   "domains/users/services/user-mutation-service.ts handed-on to supportsErasure activity_log":
     "Asks which erasure columns the table has before the deletion's transaction: reads the catalog.",
   "domains/users/services/user-mutation-service.ts handed-on to supportsErasure audit_log":
@@ -158,21 +160,21 @@ const HANDED_ON: Readonly<Record<string, string>> = {
     "The logs' names, which a door that could edit any table asks before it writes, to refuse (`ctx.db.contributed(...).set`).",
   "domains/audit/log-tables.ts handed-on to a list audit_log":
     "The logs' names, which a door that could edit any table asks before it writes, to refuse (`ctx.db.contributed(...).set`).",
-  "schemas/_dialect-bundles/postgres.ts handed-on to an export activity_log":
+  "schemas/_dialect-bundles/postgres.ts handed-on to an export (activityLog) activity_log":
     "The dialect's table bundle publishing the definition.",
-  "schemas/_dialect-bundles/postgres.ts handed-on to an export audit_log":
+  "schemas/_dialect-bundles/postgres.ts handed-on to an export (auditLog) audit_log":
     "The dialect's table bundle publishing the definition.",
-  "schemas/_dialect-bundles/mysql.ts handed-on to an export activity_log":
+  "schemas/_dialect-bundles/mysql.ts handed-on to an export (activityLog) activity_log":
     "The dialect's table bundle publishing the definition.",
-  "schemas/_dialect-bundles/mysql.ts handed-on to an export audit_log":
+  "schemas/_dialect-bundles/mysql.ts handed-on to an export (auditLog) audit_log":
     "The dialect's table bundle publishing the definition.",
-  "schemas/_dialect-bundles/sqlite.ts handed-on to an export activity_log":
+  "schemas/_dialect-bundles/sqlite.ts handed-on to an export (activityLog) activity_log":
     "The dialect's table bundle publishing the definition.",
-  "schemas/_dialect-bundles/sqlite.ts handed-on to an export audit_log":
+  "schemas/_dialect-bundles/sqlite.ts handed-on to an export (auditLog) audit_log":
     "The dialect's table bundle publishing the definition.",
-  "schemas/index.ts handed-on to an export activity_log":
+  "schemas/index.ts handed-on to an export (activityLog) activity_log":
     "The schema index publishing the PostgreSQL definition.",
-  "schemas/index.ts handed-on to an export audit_log":
+  "schemas/index.ts handed-on to an export (auditLog) audit_log":
     "The schema index publishing the PostgreSQL definition.",
   "schemas/_dialect-bundles/postgres.relations.ts handed-on to CallExpression activity_log":
     "A relation the query builder reads by.",
@@ -332,17 +334,18 @@ describe("the scan, on a source planted for it", () => {
     const files = typeof code === "string" ? { "clear-log.ts": code } : code;
     const root = mkdtempSync(join(tmpdir(), "nextly-append-only-"));
     roots.push(root);
-    mkdirSync(join(root, "domains", "planted"), { recursive: true });
+    // A name holding a `/` is a path from the source root, so a file can be
+    // planted where a real one lives; any other is under `domains/planted/`.
+    const pathOf = (name: string) =>
+      name.includes("/") ? name : `domains/planted/${name}`;
     for (const [name, text] of Object.entries(files)) {
-      writeFileSync(join(root, "domains", "planted", name), text);
+      const path = join(root, ...pathOf(name).split("/"));
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, text);
     }
     const result = scan.scanTree(root);
     // The control's own population: every planted file was read.
-    expect(result.files.sort()).toEqual(
-      Object.keys(files)
-        .map(name => `domains/planted/${name}`)
-        .sort()
-    );
+    expect(result.files.sort()).toEqual(Object.keys(files).map(pathOf).sort());
     return result.references.filter(
       r => WRITES.has(r.use) || r.use === "handed-on"
     );
@@ -417,7 +420,9 @@ describe("the scan, on a source planted for it", () => {
         "clear.ts": `import { LOG_TABLE } from "./names";
            export const clear = adapter => adapter.delete(LOG_TABLE, { and: [] });`,
       }).map(placeOf)
-    ).toEqual(["domains/planted/names.ts handed-on to an export activity_log"]);
+    ).toEqual([
+      "domains/planted/names.ts handed-on to an export (LOG_TABLE) activity_log",
+    ]);
   });
 
   it("sees a log's table exported under another name", () => {
@@ -430,8 +435,54 @@ describe("the scan, on a source planted for it", () => {
         .map(placeOf)
         .sort()
     ).toEqual([
-      "domains/planted/alias.ts handed-on to an export audit_log",
-      "domains/planted/reexport.ts handed-on to an export audit_log",
+      "domains/planted/alias.ts handed-on to an export (SECURITY_LOG) audit_log",
+      "domains/planted/reexport.ts handed-on to an export (securityLog) audit_log",
+    ]);
+  });
+
+  it("sees a log's table exported by destructuring", () => {
+    expect(
+      scanPlanted(
+        `import { schema } from "../../schemas";
+         export const { auditLog: SEC } = schema;
+         const { activityLog: local } = schema;`
+      ).map(placeOf)
+    ).toEqual([
+      "domains/planted/clear-log.ts handed-on to an export (SEC) audit_log",
+    ]);
+  });
+
+  it("excuses an expected export by its name, and not another in the same file", () => {
+    // The schema index's own re-exports, planted where it lives, with one
+    // more under a new name: the list names the first two and not the third.
+    const planted = scanPlanted({
+      "schemas/index.ts": `export { auditLog, activityLog } from "./audit/postgres";
+         export { auditLog as securityLog } from "./audit/postgres";`,
+    });
+    expect(planted.map(placeOf).filter(place => !(place in HANDED_ON))).toEqual(
+      ["schemas/index.ts handed-on to an export (securityLog) audit_log"]
+    );
+    // The control: the expected two were seen, and excused by name.
+    expect(
+      planted
+        .map(placeOf)
+        .filter(place => place in HANDED_ON)
+        .sort()
+    ).toEqual([
+      "schemas/index.ts handed-on to an export (activityLog) activity_log",
+      "schemas/index.ts handed-on to an export (auditLog) audit_log",
+    ]);
+  });
+
+  it("sees a table read by the name it is published under", () => {
+    expect(
+      scanPlanted(
+        `export const clear = (db, tables) => db.delete(tables["auditLog"]);
+         export const table = tables => Reflect.get(tables, "activityLog");`
+      ).map(placeOf)
+    ).toEqual([
+      "domains/planted/clear-log.ts delete audit_log",
+      "domains/planted/clear-log.ts handed-on to get activity_log",
     ]);
   });
 

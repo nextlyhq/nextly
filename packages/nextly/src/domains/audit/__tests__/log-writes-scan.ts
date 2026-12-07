@@ -114,6 +114,8 @@ export function productSourceFiles(root: string): string[] {
 
 /** Methods that only read the table they are handed. */
 const READ_CALLS = new Set([
+  // A membership question about a list of the tables' names.
+  "has",
   "select",
   "selectDistinct",
   "from",
@@ -165,7 +167,6 @@ const HANDED_TO: Readonly<Record<string, string>> = {
   Property: "an object",
   ArrayExpression: "a list",
   ReturnStatement: "the caller",
-  ExportDefaultDeclaration: "an export",
 };
 
 /**
@@ -356,7 +357,12 @@ export class LogWritesScan {
     const parent = ancestors[ancestors.length - 1];
     const value = stringValue(node);
     if (value !== null) {
-      return isNameInValuePosition(node, parent) && this.sqlNames.has(value);
+      // The table's name, or the property it is published under read by name
+      // (`Reflect.get(tables, "auditLog")`).
+      return (
+        isNameInValuePosition(node, parent) &&
+        (this.sqlNames.has(value) || this.bundleKeys.has(value))
+      );
     }
     if (node.type === "MemberExpression") {
       const name = node.computed
@@ -373,6 +379,15 @@ export class LogWritesScan {
       // names a writer): its value is read as a reference if it is one.
       const name = keyName(node.key);
       return name !== null && this.sqlNames.has(name);
+    }
+    if (node.type === "Property" && parent?.type === "ObjectPattern") {
+      // `export const { auditLog: SEC } = schema`: a destructured export,
+      // which hands the table to every importer of `SEC`. A destructuring
+      // that is not exported binds a local name, followed as an alias.
+      const name = keyName(node.key);
+      return (
+        name !== null && this.bundleKeys.has(name) && exportedPattern(ancestors)
+      );
     }
     if (node.type === "ExportSpecifier") {
       // `export { auditLog as securityLog } from "…"`, or a bound name
@@ -407,7 +422,9 @@ export class LogWritesScan {
       return a === this.tableOf(bare.right, aliases) ? a : undefined;
     }
     const value = stringValue(bare);
-    if (value !== null) return this.sqlNames.has(value) ? value : undefined;
+    if (value !== null) {
+      return this.sqlNames.has(value) ? value : this.bundleKeys.get(value);
+    }
     if (bare.type === "MemberExpression") {
       const name = bare.computed
         ? stringValue(bare.property)
@@ -418,7 +435,8 @@ export class LogWritesScan {
     }
     if (bare.type === "Property") {
       const name = keyName(bare.key);
-      return name !== null && this.sqlNames.has(name) ? name : undefined;
+      if (name === null) return undefined;
+      return this.sqlNames.has(name) ? name : this.bundleKeys.get(name);
     }
     if (bare.type === "Identifier") return aliasAt(bare, aliases)?.table;
     if (bare.type === "ExportSpecifier") {
@@ -592,17 +610,21 @@ export class LogWritesScan {
     const parent = ancestors[depth];
     const text = (n: Node) => textOf(source, n).slice(0, 240);
 
+    // Exported, by name or bound to an exported name: whoever imports it is
+    // in another file, which this scan does not follow from here. Named by
+    // the name it is exported under, so a list of exports that are expected
+    // does not also excuse one under another name.
+    const exported = exportedName(node, at, ancestors, depth);
+    if (exported !== null) {
+      return {
+        use: "handed-on",
+        to: `an export (${exported})`,
+        text: text(parent ?? node),
+      };
+    }
     // An object key placing the table itself (`{ audit_log: … }`).
     if (node.type === "Property") {
       return { use: "handed-on", to: "an object", text: text(node) };
-    }
-    // Exported, by name or bound to an exported name: whoever imports it is
-    // in another file, which this scan does not follow from here.
-    if (
-      node.type === "ExportSpecifier" ||
-      exportedBinding(at, ancestors, depth)
-    ) {
-      return { use: "handed-on", to: "an export", text: text(parent ?? node) };
     }
     // Built into a longer string: a statement, if what comes before it ends
     // in a write, and otherwise a name handed on in a form this scan cannot
@@ -773,6 +795,52 @@ function exportedBinding(
     declarator.init === at &&
     ancestors[depth - 1]?.type === "VariableDeclaration" &&
     ancestors[depth - 2]?.type === "ExportNamedDeclaration"
+  );
+}
+
+/**
+ * The name a reference is exported under, or null for one not exported: an
+ * `export { local as name }`, an `export const name = <reference>`, a
+ * destructured `export const { auditLog: name } = …`, or `export default`.
+ */
+function exportedName(
+  node: Node,
+  at: Node,
+  ancestors: readonly Node[],
+  depth: number
+): string | null {
+  if (node.type === "ExportSpecifier") return keyName(node.exported);
+  if (node.type === "Property" && exportedPattern(ancestors)) {
+    const bound =
+      node.value.type === "AssignmentPattern" ? node.value.left : node.value;
+    return bound.type === "Identifier" ? bound.name : "a pattern";
+  }
+  if (exportedBinding(at, ancestors, depth)) {
+    const declarator = ancestors[depth];
+    return declarator?.type === "VariableDeclarator" &&
+      declarator.id.type === "Identifier"
+      ? declarator.id.name
+      : "a binding";
+  }
+  return ancestors[depth]?.type === "ExportDefaultDeclaration"
+    ? "default"
+    : null;
+}
+
+/**
+ * Whether the object pattern a property sits in is the binding of an
+ * exported `const` (`export const { auditLog: SEC } = schema`).
+ */
+function exportedPattern(ancestors: readonly Node[]): boolean {
+  const n = ancestors.length;
+  const pattern = ancestors[n - 1];
+  const declarator = ancestors[n - 2];
+  return (
+    pattern?.type === "ObjectPattern" &&
+    declarator?.type === "VariableDeclarator" &&
+    declarator.id === pattern &&
+    ancestors[n - 3]?.type === "VariableDeclaration" &&
+    ancestors[n - 4]?.type === "ExportNamedDeclaration"
   );
 }
 
