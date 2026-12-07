@@ -568,6 +568,10 @@ const LEDGER: Record<string, Entry> = {
   ),
   "previewUrl.*": exempt("read-only", "Answers a document's preview address."),
   "contentEvents.*": exempt("read-only", "Reads a subject's content events."),
+  "activityLogRead.*": exempt(
+    "read-only",
+    "The activity log's one read of activity and security rows together."
+  ),
   "scheduledWork.*": exempt(
     "read-only",
     "Answers whether scheduled work runs."

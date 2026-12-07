@@ -205,6 +205,9 @@ describe.each(getConfiguredTestDialects())(
         activityRowKindReading({
           subjectKind: "settings",
           collection: "schema",
+          action: "update",
+          agentName: null,
+          agentSessionId: null,
         }).label
       ).toBe("Schema");
     });

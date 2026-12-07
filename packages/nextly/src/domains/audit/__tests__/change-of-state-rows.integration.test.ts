@@ -763,7 +763,14 @@ describe.each(getConfiguredTestDialects())(
         expect(row.entryId).toBe(id);
         expect(row.entryTitle).toBe("Orders");
         expect(JSON.stringify(row)).not.toMatch(/s3cret|93\.184|token=/);
-        expect(activityRowKindReading(row).type).toBe("settings");
+        // A person's change, read by its namespace: no agent made it.
+        expect(
+          activityRowKindReading({
+            ...row,
+            agentName: null,
+            agentSessionId: null,
+          }).type
+        ).toBe("settings");
       }
     });
 
