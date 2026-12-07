@@ -142,6 +142,18 @@ export interface EmailSendingState {
 /** What the rule reads: the database the queue is in. */
 export interface EmailSendingDeps {
   adapter: DrizzleAdapter;
+  /**
+   * How far the rule reads failed attempts since the newest send: so many
+   * pages of so many rows. {@link FAILURE_SCAN} unless given; a test makes
+   * it small to reach the bound without thousands of rows.
+   */
+  failureScan?: FailureScan;
+}
+
+/** How many failed attempts the rule judges at most: `pages` of `pageSize`. */
+export interface FailureScan {
+  pageSize: number;
+  pages: number;
 }
 
 /** The select chain these reads make, in the form all three dialects share. */
@@ -157,8 +169,12 @@ interface SendingDb {
   };
 }
 
-/** How many failed attempts are judged at a time, for whether the provider failed. */
-const FAILURES_JUDGED = 200;
+/**
+ * How many failed attempts are judged at a time, for whether the provider
+ * failed, and how many pages at most: 2,000 failures since the newest send,
+ * so a batch refused address by address never costs a check more than that.
+ */
+const FAILURE_SCAN: FailureScan = { pageSize: 200, pages: 10 };
 
 /**
  * Refusals of the site's account rather than of one email: an HTTP 401 or
@@ -306,7 +322,11 @@ async function readOutage(
   );
   const sentState = eq(queue.state, "sent");
 
-  const failedSince = await providerFailuresSince(deps.adapter, newestSent);
+  const failedSince = await providerFailuresSince(
+    deps.adapter,
+    newestSent,
+    deps.failureScan ?? FAILURE_SCAN
+  );
   const keepsFailing = failedSince.length > 0;
 
   // Settled after the newest email that reached someone (every one, while
@@ -392,12 +412,16 @@ async function readOutage(
  * with a failure) or failed for good. Only a failure of the provider counts,
  * judged here in code a page at a time, as the stored failure is JSON no
  * dialect filters alike. The rows are read oldest first from the newest
- * send, and paged until a provider failure turns up, so no number of later
- * refusals of single emails hides one: the earliest is the outage's start.
+ * send, and paged until a provider failure turns up, so later refusals of
+ * single emails never hide one: the earliest is the outage's start. At most
+ * `scan.pages` pages are read, which bounds a check's cost; past them, a
+ * provider failure behind that many single-email refusals since the newest
+ * send isn't seen until a later one comes.
  */
 async function providerFailuresSince(
   adapter: DrizzleAdapter,
-  newestSent: number | null
+  newestSent: number | null,
+  scan: FailureScan
 ): Promise<number[]> {
   const queue = loadedDialect(adapter.getCapabilities().dialect).tables
     .emailQueue;
@@ -414,7 +438,7 @@ async function providerFailuresSince(
   // keeps it on every dialect) and id, which breaks ties between rows
   // written in the same ms.
   let cursor: { updatedAt: number; id: string } | undefined;
-  for (;;) {
+  for (let page = 0; page < scan.pages; page += 1) {
     const rows = await db
       .select({
         id: queue.id,
@@ -440,7 +464,7 @@ async function providerFailuresSince(
             )
       )
       .orderBy(asc(queue.updatedAt), asc(queue.id))
-      .limit(FAILURES_JUDGED);
+      .limit(scan.pageSize);
     const attempted = await jobsAttempted(
       adapter,
       rows.flatMap(row =>
@@ -469,12 +493,14 @@ async function providerFailuresSince(
     });
     if (failedAt.length > 0) return failedAt;
     const last = rows.at(-1);
-    if (rows.length < FAILURES_JUDGED || last === undefined) return [];
+    if (rows.length < scan.pageSize || last === undefined) return [];
     const lastAt = instant(last.updatedAt);
     // A row whose write time cannot be read gives no place to go on from.
     if (lastAt === null || typeof last.id !== "string") return [];
     cursor = { updatedAt: lastAt, id: last.id };
   }
+  // The bound reached with no failure of the provider among the rows read.
+  return [];
 }
 
 /** The later of two instants, either of which may be missing. */

@@ -103,17 +103,20 @@ alert. Email isn't going out when:
   can't be reached, or refuses the site's key or login. One address the provider refuses, a
   template that can't be shown, or a queued email the site can no longer read doesn't count, since it
   says nothing about the provider; or
-- an email has waited more than 15 minutes past its time, which means the site's jobs aren't running
-  (call `/api/jobs/run` every few minutes); or
+- an email has waited more than 15 minutes past its time, which means the queue is behind: usually the
+  site's jobs aren't running (call `/api/jobs/run` every few minutes), or a backlog is more than they
+  get through; or
 - in production, no email provider is set up, so emails are only written to the server log. In
   development that is the intended setup, and no alert is shown.
 
 The alert says roughly how many emails haven't been sent: "Emails haven't been sent", then "10 or
 more" and "100 or more". It is shown again, unread, only when the number passes 10 or 100, not with
 every email. The dashboard's Needs attention lists the same problem, by the same rule, with the
-exact number up to 100, and "100 or more" above that.
+exact number up to 99, and "99+" above that.
 
-The site checks at start-up, after every attempt to send an email, and on every run of its jobs.
+The site checks at start-up, after every attempt to send a queued email, and on every run of its jobs;
+reading the Inbox checks too. An email sent directly, or the provider's test, runs no check of its
+own: the next run of the jobs, or the next read of the Inbox, sees it.
 A person given the permission while email is still not going out gets the alert at the next check.
 The alert stays open until an email reaches someone after the outage began (a queued email, an email
 sent directly with `nextly.email.send`, or the provider's test from the email settings) and no email is

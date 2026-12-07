@@ -728,6 +728,58 @@ describe.each(getConfiguredTestDialects())(
       expect((await openAlertOf(t, admin)).id).toBe(open.id);
     });
 
+    it("reads failures since the newest send only up to its bound, to keep each check's cost bounded", async () => {
+      const t = await boot(dialect);
+      const { admin } = await people(t);
+      const deps = installedSendingDeps();
+      if (deps === null) throw new Error("the email service is not registered");
+      // Ten pages of two rows: a bound of 20 failures, reached with few rows.
+      const bounded = {
+        ...deps,
+        failureScan: { pageSize: 2, pages: 10 },
+        notices: container.get<NoticesService>("noticesService"),
+      };
+
+      // 21 single-address refusals, then the provider's refusal of the key.
+      const at = Date.now();
+      const single: string[] = [];
+      for (let i = 0; i < 21; i++) single.push(await storeOne(t));
+      await t.adapter.updateCount(
+        EMAIL_QUEUE_TABLE,
+        {
+          state: "failed",
+          message: null,
+          failure: JSON.stringify({ retryable: false, status: 550 }),
+          settledAt: at,
+          updatedAt: at,
+        },
+        { and: [{ column: "id", op: "IN", value: single }] }
+      );
+      const refused = await storeOne(t);
+      await t.adapter.updateCount(
+        EMAIL_QUEUE_TABLE,
+        {
+          state: "failed",
+          message: null,
+          failure: JSON.stringify({ retryable: false, status: 401 }),
+          settledAt: at + MINUTE,
+          updatedAt: at + MINUTE,
+        },
+        { and: [{ column: "id", op: "=", value: refused }] }
+      );
+
+      // Past the bound: the provider's failure is not read.
+      await checkEmailSending(bounded, new Date(at + MINUTE));
+      expect(await alerted(t, admin)).toBe(false);
+
+      // Two refusals fewer, and it is within the bound.
+      await t.adapter.delete(EMAIL_QUEUE_TABLE, {
+        and: [{ column: "id", op: "IN", value: single.slice(0, 2) }],
+      });
+      await checkEmailSending(bounded, new Date(at + MINUTE));
+      expect(await openAlertOf(t, admin)).toBeDefined();
+    });
+
     it("keeps a stuck queue's outage when its email's job was held by a runner that stopped", async () => {
       const t = await boot(dialect);
       const { admin } = await people(t);
