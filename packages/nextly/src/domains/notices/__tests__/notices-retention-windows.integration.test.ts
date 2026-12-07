@@ -198,6 +198,24 @@ describe.each(getConfiguredTestDialects())(
       expect(await keptAfterPass()).toEqual([done364]);
     });
 
+    it("restarts the 90 days of an item brought back from Done", async () => {
+      const restored = await record(assigned, "restored");
+      expect(await notices.markDone({ userId: alice, ids: [restored] })).toBe(
+        1
+      );
+      // Recorded 300 days ago and Done 200 days ago: kept only for being Done.
+      await age(restored, {
+        createdAt: daysAgo(300),
+        updatedAt: daysAgo(300),
+        doneAt: daysAgo(200),
+      });
+      expect(await notices.markUndone({ userId: alice, ids: [restored] })).toBe(
+        1
+      );
+
+      expect(await keptAfterPass()).toEqual([restored]);
+    });
+
     it("keeps an open alert older than a year", async () => {
       const open = await record(broken, "open");
       await age(open, { createdAt: daysAgo(400), updatedAt: daysAgo(400) });

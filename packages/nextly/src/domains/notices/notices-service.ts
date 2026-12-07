@@ -851,7 +851,11 @@ export class NoticesService {
   async markUndone(input: { userId: string; ids: string[] }): Promise<number> {
     if (input.ids.length === 0) return 0;
     const ids = await this.idsCovered(input.userId, { done: true }, input.ids);
-    return this.updateByIds(ids, { doneAt: null }, [
+    // Brought back counts as recorded now: retention keeps an item 90 days
+    // from its last record, and one kept only because it was Done would
+    // otherwise be deleted on the next pass, just after its person restored
+    // it. It also lists at the top of its tab, where they are looking.
+    return this.updateByIds(ids, { doneAt: null, updatedAt: new Date() }, [
       { column: "doneAt", op: "IS NOT NULL" },
     ]);
   }

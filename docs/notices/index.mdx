@@ -175,8 +175,10 @@ The Inbox keeps a notice for 90 days after it was last recorded: its first repor
 replacement, or, for an alert, when it was fixed, whichever is latest. A notice marked Done is kept
 for a year from when it was marked Done, and an open alert is kept for as long as it is open. These
 windows are fixed. The [activity log](/docs/audit-log)'s `audit.retention` setting doesn't change
-them, so a site that keeps its activity log forever (`audit.retention: false`) still has its Inbox
-cleaned up on these windows. A person's notices are deleted with their account.
+them, so a site that keeps its activity log forever (`audit.retention: false`), or longer than 90
+days, still has its Inbox cleaned up on these windows. A notice brought back from Done counts as
+recorded at that moment, so its 90 days start again. A person's notices are deleted with their
+account.
 
 ## Reading notices
 
