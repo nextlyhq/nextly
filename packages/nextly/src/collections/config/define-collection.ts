@@ -972,9 +972,6 @@ export interface CollectionConfig {
    * serve any number of collections and Singles; each has at most one. It
    * needs drafts kept beside the live version: `status` on and drafts enabled
    * in `versions`, or the configuration is refused, saying which is missing.
-   * Declaring it changes nothing at runtime yet.
-   *
-   * @experimental
    */
   workflow?: Workflow;
 

@@ -12,7 +12,6 @@
  * collection, among the languages the read was judged for.
  *
  * @module domains/workflows/stage-condition
- * @experimental
  */
 import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 import {
@@ -39,8 +38,6 @@ import { workflowAttachedTo } from "./registry";
 /**
  * The condition keeping entries of `collectionName` with a part in `stage`. A collection no
  * workflow is attached to, or a stage its workflow does not have, keeps no entry.
- *
- * @experimental
  */
 export function stageCondition(args: {
   dialect: SupportedDialect;
@@ -145,8 +142,6 @@ function liveCondition(args: PartOfRow, part: string | null): SQL {
  * Whether `part` of the row's document has stood in its workflow's first stage since the document
  * was created, no step having moved it: it has no review state, and it is not live. The list's
  * stage filter and the waiting list both read an unmoved part by it, so they cannot disagree.
- *
- * @experimental
  */
 export function unmovedPartCondition(
   args: PartOfRow & { part: string | null }
