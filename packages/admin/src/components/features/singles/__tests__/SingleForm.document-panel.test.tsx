@@ -7,6 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import userEvent from "@testing-library/user-event";
+import { cloneElement } from "react";
 
 import { act, render, screen, within } from "@admin/__tests__/utils";
 import {
@@ -55,6 +56,22 @@ vi.mock("@admin/hooks/useLocalization", () => ({
       siteLocales.list.find(locale => locale.code === code),
   }),
 }));
+// Every language of the Languages menu answered as one the person may open and
+// change, so a row that offers its language offers to translate it.
+vi.mock("@admin/components/features/languages-menu/useLocaleMayChange", () => ({
+  useLocaleMayChange: (args: { enabled: boolean }) =>
+    args.enabled ? { read: true, update: true } : undefined,
+}));
+// Translation mode's source pane is not what these tests read, so it draws
+// the editor alone.
+vi.mock(
+  "@admin/components/features/entries/TranslationMode/TranslationPanes",
+  () => ({
+    TranslationPanes: ({ children }: { children: React.ReactNode }) => (
+      <>{children}</>
+    ),
+  })
+);
 vi.mock("@admin/hooks/queries/useReleases", async importOriginal => ({
   ...(await importOriginal<
     typeof import("@admin/hooks/queries/useReleases")
@@ -451,5 +468,75 @@ describe("what the Single's panel says about the Single", () => {
     expect(
       within(lastChanged).queryByRole("button", { name: "History" })
     ).toBeNull();
+  });
+});
+
+describe("the Single's Languages button, with a language named to translate from", () => {
+  beforeEach(() => {
+    siteLocales.list = [
+      { code: "en", label: "English" },
+      { code: "de", label: "German" },
+    ];
+  });
+
+  /**
+   * Opens the Languages menu the editor hands its bar, editing German with
+   * English named as its source, and gives back German's row and whether the
+   * editor said German is being translated.
+   */
+  async function germanRow(
+    sourceDocument: Record<string, unknown> | undefined
+  ): Promise<{ translating: unknown; row: HTMLElement }> {
+    render(
+      <SingleForm
+        schema={schema}
+        document={document}
+        locale="de"
+        translation={{ from: "en", sourceDocument }}
+        onSubmit={vi.fn()}
+      />
+    );
+    const control = lastBar().languagesControl as React.ReactElement<
+      Record<string, unknown>
+    >;
+    // Nothing holding the language on screen, so German's row is drawn as a
+    // way to it whatever this editor's lock has settled to.
+    const { container } = render(
+      cloneElement(control, {
+        hold: {
+          viewingPastVersion: false,
+          recovering: false,
+          changeAwaiting: false,
+          documentHeld: false,
+        },
+      })
+    );
+    await userEvent.click(
+      within(container).getByRole("button", { name: /Languages/ })
+    );
+    const menu = await screen.findByRole("menu");
+    return {
+      translating: control.props.translating,
+      row: within(menu).getByRole("menuitem", { name: /^German/ }),
+    };
+  }
+
+  it("still offers Translate on the language while its source has not been read", async () => {
+    // No source document: the page is still reading it, or its read failed.
+    // No source pane is beside the fields, so German is not being translated.
+    const { translating, row } = await germanRow(undefined);
+    expect(translating).toBe(false);
+    expect(row).not.toHaveAttribute("aria-current");
+    // A way to German, wherever its translating is done.
+    expect(row.getAttribute("href")).toMatch(/[?&]locale=de(&|$)/);
+    expect(row.textContent).toMatch(/Translate$/);
+  });
+
+  it("marks the language as the one being translated once its source is read", async () => {
+    const { translating, row } = await germanRow({ title: "Hello" });
+    expect(translating).toBe(true);
+    expect(row).toHaveAttribute("aria-current", "true");
+    expect(row).not.toHaveAttribute("href");
+    expect(row.textContent).not.toMatch(/Translate$/);
   });
 });

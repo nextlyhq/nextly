@@ -1784,9 +1784,10 @@ export function EntryForm({
                                               }
                                             )}
                                             locale={locale}
-                                            translating={
-                                              translation?.from !== undefined
-                                            }
+                                            // Translating only once the source is read and beside the
+                                            // fields: while it loads, or after its read fails, the
+                                            // language's row still offers Translate.
+                                            translating={translationMode.active}
                                             hold={{
                                               viewingPastVersion:
                                                 viewingVersion !== null,
