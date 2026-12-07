@@ -128,6 +128,18 @@ describe.each(getConfiguredTestDialects())(
 
     it("stands where the content registry cannot say what the slug is now", async () => {
       const { t, access } = await boot(dialect);
+      const reader = await userWhoMay(t, "scm-degraded-reader", "read", [HOME]);
+      const readerAccess = readAccessCaller({
+        user: { id: reader, roles: [] },
+      });
+      // The control: the Single's reader reads its deleted documents' history
+      // while the registry answers.
+      expect(
+        await mayReadDeletedDocument(
+          { kind: "single", slug: HOME },
+          readerAccess
+        )
+      ).toBe(true);
       await markBoth(t);
       registry.unanswered = true;
       // Nothing says the slug is a Single, so the mark is not lifted.
@@ -136,6 +148,13 @@ describe.each(getConfiguredTestDialects())(
       // deleted document's history under it is read.
       expect(
         await mayReadDeletedDocument({ kind: "single", slug: HOME }, access)
+      ).toBe(false);
+      // Not even to the Single's reader, whom no mark refuses.
+      expect(
+        await mayReadDeletedDocument(
+          { kind: "single", slug: HOME },
+          readerAccess
+        )
       ).toBe(false);
     });
 
