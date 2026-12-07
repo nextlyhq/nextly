@@ -226,7 +226,7 @@ function ChosenReadOnly({
             })}
             className="font-medium text-foreground underline underline-offset-4"
           >
-            Change labels and colours
+            Change labels and colors
           </Link>
         </span>
       </p>
@@ -334,7 +334,7 @@ function EditWorkflowChoice({
       </span>
       <p id={ids.help} className="text-xs text-muted-foreground">
         Who approves changes before they&rsquo;re published. Stages are defined
-        by the workflow; their labels and colours are set in Settings ›
+        by the workflow; their labels and colors are set in Settings ›
         Workflows.
       </p>
       <WorkflowSelect

@@ -103,7 +103,7 @@ describe("the Review workflow setting", () => {
       screen.getByText(/Read-only here\. Built into Nextly\./)
     ).toBeTruthy();
     expect(
-      screen.getByRole("link", { name: "Change labels and colours" })
+      screen.getByRole("link", { name: "Change labels and colors" })
     ).toHaveAttribute("href", "/admin/settings/workflows/review");
   });
 
