@@ -99,8 +99,13 @@ const roleRead = vi.hoisted(() => ({
   failsFor: undefined as string | undefined,
 }));
 
-/** Whether every list's gate but the log's own refuses without a lookup. */
-const listGates = vi.hoisted(() => ({ refuse: false }));
+/**
+ * Which lists' gates refuse without a lookup: none, all but the log's own, or
+ * all but those any of several permissions opens (the API keys list).
+ */
+const listGates = vi.hoisted(() => ({
+  refuse: false as false | "all" | "all-but-any-of",
+}));
 
 vi.mock("../../../services/lib/rbac-epoch", async importOriginal => {
   const actual =
@@ -150,7 +155,10 @@ vi.mock("../../../auth/list-read-gates", async importOriginal => {
       const [, gate] = args;
       const logGate = "resource" in gate && gate.resource === "activity-log";
       if (!logGate) {
-        return listGates.refuse
+        const refused =
+          listGates.refuse === "all" ||
+          (listGates.refuse === "all-but-any-of" && !("anyOf" in gate));
+        return refused
           ? {
               success: false as const,
               statusCode: 403,
@@ -1951,13 +1959,25 @@ describe.each(getConfiguredTestDialects())(
       });
     });
 
+    it("shows no rows, and says so, when a list any of several permissions opens cannot be worked out", async () => {
+      const f = await boot(dialect);
+      // The control: every lookup answers.
+      expect((await viewerOf(f.admin)).kind).toBe("resolved");
+      // Only the API keys list, which any of its permissions opens, asks:
+      // the other lists' gates refuse without asking.
+      listGates.refuse = "all-but-any-of";
+      actorRead.fails = true;
+      const viewer = await viewerOf(f.admin);
+      expect(viewer).toEqual({ kind: "none", reason: "unresolved" });
+    });
+
     it("shows no rows, and says so, when the reader's settings areas cannot be worked out", async () => {
       const f = await boot(dialect);
       // The control: every lookup answers.
       expect((await viewerOf(f.admin)).kind).toBe("resolved");
       // The reader's roles cannot be read at all, and only the areas' checks
       // ask for them: the lists' gates refuse without asking.
-      listGates.refuse = true;
+      listGates.refuse = "all";
       roleRead.failsFor = f.admin;
       actorRead.fails = true;
       const viewer = await viewerOf(f.admin);

@@ -1647,5 +1647,39 @@ describe.each(getConfiguredTestDialects())(
         agentReadsMaxAgeMs: DEFAULT_AGENT_READ_MAX_AGE_MS,
       });
     });
+
+    it("says the agent choices are incomplete when there are more agents than it offers", async () => {
+      const f = await boot(dialect);
+      const agentRows = (from: number, count: number) =>
+        Array.from({ length: count }, (_, i) => ({
+          createdAt: at(from + i),
+          actorType: "user",
+          userId: f.admin,
+          agentName: `Agent ${String(from + i).padStart(4, "0")}`,
+          collection: POSTS,
+          subjectKind: "collection",
+        }));
+      type Choices = { agents?: string[]; incomplete: boolean };
+      const choicesOf = async (userId: string) =>
+        (await (
+          await get(userId, ["activity-log", "filters"])
+        ).json()) as Choices;
+      // The control: as many agents as are offered, every one offered, and
+      // the answer whole, to an owner and to a reader of people alike.
+      await insertActivity(f.t, agentRows(0, 500));
+      for (const reader of [f.owner, f.admin]) {
+        const whole = await choicesOf(reader);
+        expect(whole.agents, reader).toHaveLength(500);
+        expect(whole.incomplete, reader).toBe(false);
+      }
+      // One more: still five hundred offered, and the answer says some are
+      // missing.
+      await insertActivity(f.t, agentRows(500, 1));
+      for (const reader of [f.owner, f.admin]) {
+        const cut = await choicesOf(reader);
+        expect(cut.agents, reader).toHaveLength(500);
+        expect(cut.incomplete, reader).toBe(true);
+      }
+    });
   }
 );
