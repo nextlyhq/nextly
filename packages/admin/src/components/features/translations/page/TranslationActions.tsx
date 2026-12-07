@@ -16,8 +16,6 @@
  * @module components/features/translations/page/TranslationActions
  */
 
-import type { NarrowMenuItem } from "@admin/components/features/entries/EntryForm/DocumentActionBar";
-import { StepRefusalNote } from "@admin/components/features/entries/review/StepRefusalNote";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   useId,
@@ -28,6 +26,8 @@ import {
   type RefObject,
 } from "react";
 
+import type { NarrowMenuItem } from "@admin/components/features/entries/EntryForm/DocumentActionBar";
+import { StepRefusalNote } from "@admin/components/features/entries/review/StepRefusalNote";
 import {
   TopBarPlace,
   useInTopBar,

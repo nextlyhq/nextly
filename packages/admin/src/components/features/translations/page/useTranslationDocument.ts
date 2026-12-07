@@ -18,8 +18,8 @@
  */
 
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
-import { useMemo } from "react";
 import type { FieldConfig } from "nextly/config";
+import { useMemo } from "react";
 
 import type { LocaleTranslationMeta } from "@admin/components/features/entries/translation-meta";
 import {
@@ -39,8 +39,9 @@ import { entryApi, entryKeys } from "@admin/services/entryApi";
 import { singleApi } from "@admin/services/singleApi";
 import type { TranslationUnit } from "@admin/services/translationUnits";
 import { getCollectionFields } from "@admin/types/collection";
-import { fieldsWrittenPerLanguage } from "./translation-fields";
 import type { RemovedFromCodeMark } from "@admin/types/removed-from-code";
+
+import { fieldsWrittenPerLanguage } from "./translation-fields";
 
 /** A document as a read answers it. */
 export type DocumentRow = Record<string, unknown>;

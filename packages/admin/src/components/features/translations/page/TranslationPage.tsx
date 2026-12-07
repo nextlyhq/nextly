@@ -12,6 +12,7 @@
  * @module components/features/translations/page/TranslationPage
  */
 
+import { PageHeader } from "@nextlyhq/ui";
 import {
   useEffect,
   useMemo,
@@ -64,6 +65,10 @@ import {
   type TranslatedDocument,
 } from "@admin/lib/navigation/translation-address";
 import { getSearchParam } from "@admin/lib/search-params";
+import {
+  dismissTranslationSuggestion,
+  type TranslationUnit,
+} from "@admin/services/translationUnits";
 import type { ReleaseDocumentRef } from "@admin/types/releases";
 
 import {
@@ -73,10 +78,6 @@ import {
 } from "../history/TranslationHistory";
 import { useTranslationHistory } from "../history/useTranslationHistory";
 import { useTranslationReview } from "../workflow/useTranslationReview";
-import {
-  dismissTranslationSuggestion,
-  type TranslationUnit,
-} from "@admin/services/translationUnits";
 
 import { languagesGoingLiveToo, languageStanding } from "./language-standing";
 import {
@@ -1030,7 +1031,6 @@ function Notices({ props, view }: PartProps): JSX.Element {
 function Head({ props, view }: PartProps): JSX.Element {
   const { document, target, schema, live, written, translations } = props;
   const { title, paired, pageSource, labelOf, site, editing } = view;
-  const { review, readingHistory, writesHeld } = view;
   return (
     <>
       <Breadcrumbs
@@ -1044,8 +1044,8 @@ function Head({ props, view }: PartProps): JSX.Element {
           { label: title },
         ]}
       />
-      {/* The trail shows it; a heading says it. */}
-      <h1 className="sr-only">{title}</h1>
+      {/* The trail shows it; the shared header says it, unseen. */}
+      <PageHeader title={title} className="sr-only" />
       <TranslationStrip
         sourceLabel={paired ? labelOf(pageSource) : undefined}
         targetLabel={target.label}
