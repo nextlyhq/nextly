@@ -5,12 +5,12 @@ import { BaseService } from "../../../services/base-service";
 import type { Logger } from "../../../services/shared";
 
 import type { BuiltInRole } from "./public-role";
-import type { RoleChangeBy } from "./role-change-rows";
 import {
   type CreateRoleOptions,
   RoleMutationService,
 } from "./role/role-mutation-service";
 import { RoleQueryService } from "./role/role-query-service";
+import type { RoleChangeBy } from "./role-change-rows";
 
 /**
  * RoleService handles all role CRUD operations.

@@ -21,7 +21,7 @@ import {
   type AuditEventKind,
 } from "../../audit/audit-log-writer";
 
-import { securityActorColumns, type SecurityActor } from "./api-key-service";
+import { securityActorColumns, type SecurityActor } from "./security-actor";
 
 /** What one people-and-access row records beside its kind and actor. */
 export interface PeopleChange {

@@ -12,8 +12,8 @@
 
 import type { RequestActor } from "../../../auth/request-actor";
 import type { UserUpdateData } from "../../../types/database-operations";
-import type { SecurityActor } from "../../auth/services/api-key-service";
 import { recordPeopleChange } from "../../auth/services/people-change-row";
+import type { SecurityActor } from "../../auth/services/security-actor";
 import { securityActorFor } from "../../auth/services/user-role-service";
 
 /** How an account came to be, as its `user-created` row says. */

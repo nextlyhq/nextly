@@ -16,7 +16,6 @@ import {
   type LastSuperAdminTx,
 } from "../../users/services/last-super-admin";
 
-import { lockSecurityActor } from "./api-key-service";
 import { refuseLinkingPublicRole } from "./public-role";
 import {
   inheritsOf,
@@ -29,6 +28,7 @@ import {
   changingRoleGrants,
 } from "./role-grants-changed";
 import { MAX_ROLE_HIERARCHY_DEPTH, walkRoleGraph } from "./role-graph";
+import { lockSecurityActor } from "./security-actor";
 import { refuseGrantingSuperAdmin } from "./super-admin-grant";
 
 /**

@@ -1134,12 +1134,7 @@ export class UserMutationService extends BaseService {
         // Who made the account, for its security row: the request's person
         // or key, locked first as every change to people locks its actor;
         // with none, the person arriving through the provider made it.
-        const creator = await creatorOf(
-          txDb,
-          "external",
-          _context,
-          newUserId
-        );
+        const creator = await creatorOf(txDb, "external", _context, newUserId);
         if (!creator.madeThemselves) {
           await lockSecurityActor(
             txDb,

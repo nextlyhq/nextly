@@ -28,11 +28,11 @@ import { BaseService } from "../../../services/base-service";
 import type { Logger } from "../../../services/shared";
 import { requireFilterValue } from "../../../shared/lib/require-filter-value";
 import { rowLockServer } from "../../audit/audit-log-writer";
+import { recordPeopleChange } from "../../auth/services/people-change-row";
 import {
   lockSecurityActor,
   type SecurityActor,
-} from "../../auth/services/api-key-service";
-import { recordPeopleChange } from "../../auth/services/people-change-row";
+} from "../../auth/services/security-actor";
 import { parseInterfaceLanguage } from "../interface-language";
 
 import { isPasswordSet } from "./password-presence";

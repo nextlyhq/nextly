@@ -28,6 +28,7 @@
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 
+import type { RequestActor } from "../../../auth/request-actor";
 import { loadedDialect } from "../../../database/dialect-tables";
 import { toDbError } from "../../../database/errors";
 import { NextlyError } from "../../../errors";
@@ -43,7 +44,6 @@ import type {
   nextlyWebhooks as webhooksSqlite,
   nextlyWebhookDeliveries as deliveriesSqlite,
 } from "../../../schemas/webhooks/sqlite";
-import type { RequestActor } from "../../../auth/request-actor";
 import { BaseService } from "../../../shared/base-service";
 import {
   ExternalUrlError,
@@ -74,8 +74,8 @@ import {
 } from "../secret-entries";
 import { runEndpointProbe, type WebhookTestResult } from "../test-endpoint";
 import { REDACTED_HEADER_VALUE } from "../types";
-import { recordWebhookChange } from "../webhook-activity";
 import type { WebhookEventSubscription } from "../types";
+import { recordWebhookChange } from "../webhook-activity";
 
 /**
  * A signing secret described without revealing it: the display prefix and its
@@ -600,7 +600,8 @@ export class WebhookEndpointService extends BaseService {
    */
   async createEndpoint(
     input: CreateWebhookEndpointInput,
-    createdBy: string | null
+    createdBy: string | null,
+    actor?: RequestActor | null
   ): Promise<CreatedWebhookEndpoint> {
     await this.assertDeliverableUrl(input.url);
 
@@ -634,7 +635,7 @@ export class WebhookEndpointService extends BaseService {
           action: "create",
           webhookId: row.id,
           name: row.name,
-          actor: createdBy === null ? null : { type: "user", id: createdBy },
+          actor,
         });
       })
     );
@@ -746,14 +747,18 @@ export class WebhookEndpointService extends BaseService {
             ? ("switched-on" as const)
             : ("switched-off" as const)
           : undefined;
-        await recordWebhookChange(tx, {
-          action: "update",
-          webhookId: id,
-          name: patch.name ?? row.name,
-          changedFields: moved,
-          ...(switched ? { operation: switched } : {}),
-          actor,
-        });
+        // An update that moved nothing (every field resent as it stands)
+        // records nothing.
+        if (moved.length > 0) {
+          await recordWebhookChange(tx, {
+            action: "update",
+            webhookId: id,
+            name: patch.name ?? row.name,
+            changedFields: moved,
+            ...(switched ? { operation: switched } : {}),
+            actor,
+          });
+        }
         return true;
       })
     );
@@ -853,10 +858,7 @@ export class WebhookEndpointService extends BaseService {
    * this is for one you are finished with but whose record still matters. A row
    * once retired is not resurrected — a later registration is a new endpoint.
    */
-  async deleteEndpoint(
-    id: string,
-    actor?: RequestActor | null
-  ): Promise<void> {
+  async deleteEndpoint(id: string, actor?: RequestActor | null): Promise<void> {
     // Whether it is there, not how it reads: retiring an endpoint never
     // waits on its missed events being counted.
     if (!(await this.isLive(id))) throw this.notFound(id);
@@ -1064,28 +1066,33 @@ export class WebhookEndpointService extends BaseService {
     overlapSeconds: number,
     actor: RequestActor | null | undefined
   ): Promise<string> {
-    const secret = await this.withLockedSecrets(id, (row, now) => {
-      const fresh = generateWebhookSecret();
-      const primary = newSecretEntry(fresh, now);
+    const secret = await this.withLockedSecrets(
+      id,
+      (row, now) => {
+        const fresh = generateWebhookSecret();
+        const primary = newSecretEntry(fresh, now);
 
-      // Only the outgoing primary earns an overlap window. Any other live entry
-      // is already an overlap from an earlier rotation; a new rotation
-      // supersedes it, so it is dropped rather than accumulated — bounding the
-      // signature header at two.
-      const previousPrimary = this.liveSecretEntries(row, now).find(
-        entry => entry.expiresAt === null
-      );
-      const entries: StoredSecretEntry[] = [primary];
-      if (previousPrimary && overlapSeconds > 0) {
-        entries.push({
-          ...previousPrimary,
-          expiresAt: new Date(
-            now.getTime() + overlapSeconds * 1000
-          ).toISOString(),
-        });
-      }
-      return { entries, result: fresh, moved: true };
-    }, "secret-rotated", actor);
+        // Only the outgoing primary earns an overlap window. Any other live entry
+        // is already an overlap from an earlier rotation; a new rotation
+        // supersedes it, so it is dropped rather than accumulated — bounding the
+        // signature header at two.
+        const previousPrimary = this.liveSecretEntries(row, now).find(
+          entry => entry.expiresAt === null
+        );
+        const entries: StoredSecretEntry[] = [primary];
+        if (previousPrimary && overlapSeconds > 0) {
+          entries.push({
+            ...previousPrimary,
+            expiresAt: new Date(
+              now.getTime() + overlapSeconds * 1000
+            ).toISOString(),
+          });
+        }
+        return { entries, result: fresh, moved: true };
+      },
+      "secret-rotated",
+      actor
+    );
 
     // The delivery path reads secrets from its own row, but the cached registry
     // still lists this endpoint; invalidate so nothing serves a stale copy.

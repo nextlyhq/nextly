@@ -551,7 +551,8 @@ const SETTINGS_DRIVERS: Record<SettingsActivityNamespace, Driver> = {
         eventTypes: ["entry.updated"],
         headers: { authorization: TOKEN },
       } as never,
-      i.admin
+      i.admin,
+      adminActor(i)
     );
     await endpoints.updateEndpoint(
       endpoint.id,

@@ -273,13 +273,11 @@ export class UsersService extends BaseService {
    *
    * PR 4: returns void. Throws NextlyError(NOT_FOUND) when the user does
    * not exist, or NextlyError on DB errors.
-   *
-   * @param by - Who set it, named by its security row; none for trusted
-   *   server code.
    */
   async updatePasswordHash(
     userId: number | string,
     passwordHash: string,
+    // Who set it, named by its security row; none for trusted server code.
     by?: SecurityActor
   ): Promise<void> {
     return this.accountService.updatePasswordHash(userId, passwordHash, by);

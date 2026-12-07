@@ -29,7 +29,6 @@ import {
   refuseRemovingLastSuperAdmin,
   type LastSuperAdminTx,
 } from "../../../users/services/last-super-admin";
-import { lockSecurityActor } from "../api-key-service";
 import { PUBLIC_ROLE_SLUG, refuseLinkingPublicRole } from "../public-role";
 import {
   grantsOf,
@@ -44,6 +43,7 @@ import {
   afterRoleGrantsChanged,
   changingRoleGrants,
 } from "../role-grants-changed";
+import { lockSecurityActor } from "../security-actor";
 import { refuseGrantingSuperAdmin } from "../super-admin-grant";
 
 import { toDialectBool, validateRoleId } from "./utils";
@@ -636,7 +636,6 @@ export class RoleMutationService extends BaseService {
           const assignedChildRoleIds = (
             childRows as Array<{ childRoleId: unknown }>
           ).map(r => String(r.childRoleId));
-
 
           return { assignedPermIds, assignedChildRoleIds };
         };

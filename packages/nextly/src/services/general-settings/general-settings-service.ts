@@ -32,13 +32,12 @@
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { eq, sql } from "drizzle-orm";
 
-import { loadedDialect } from "../../database/dialect-tables";
 import type { RequestActor } from "../../auth/request-actor";
+import { loadedDialect } from "../../database/dialect-tables";
 import { recordSettingsActivity } from "../../domains/audit/record-settings-activity";
 import { flushContentChange } from "../../domains/flush-content-change";
 import { PLUGIN_SETTINGS_ACTIVITY_COLLECTION as SITE_SETTINGS_ACTIVITY_COLLECTION } from "../../domains/plugins/settings-activity";
 import { nextlySiteSettingsTags } from "../../runtime/cache/nextly-tags";
-import { sameStoredValue } from "../../shared/lib/same-stored-value";
 import type {
   GeneralSettingsRecord,
   GeneralSettingsUpdate,
@@ -49,6 +48,7 @@ import {
   markFollowedChanged,
   type FollowedState,
 } from "../../shared/lib/followed-value";
+import { sameStoredValue } from "../../shared/lib/same-stored-value";
 import { BaseService } from "../base-service";
 import type { Logger } from "../shared";
 
@@ -282,7 +282,9 @@ export class GeneralSettingsService extends BaseService {
     try {
       // The write and its activity row in one transaction: the row names the
       // settings that moved, and commits with them or not at all.
-      await this.withTransaction(tx => this.writeSettings(tx, data, now, actor, area));
+      await this.withTransaction(tx =>
+        this.writeSettings(tx, data, now, actor, area)
+      );
     } finally {
       // Read again by the next caller here, so it answers with this write.
       markFollowedChanged(settingsState());

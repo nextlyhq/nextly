@@ -29,7 +29,7 @@
  */
 import { createHash } from "node:crypto";
 
-import { sql } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
 
 import type { TestNextly } from "../../plugins/test-nextly";
 
@@ -70,26 +70,40 @@ interface RawDb {
   all?: (query: unknown) => unknown;
 }
 
-/** Every table the database has, read from its own catalogue. */
+/** Run one query of raw SQL and hand back its rows, on any dialect. */
+async function rowsOf(
+  t: TestNextly,
+  query: SQL
+): Promise<Array<Record<string, unknown>>> {
+  const db = t.adapter.getDrizzle() as RawDb;
+  if (t.adapter.getCapabilities().dialect === "sqlite") {
+    return (db.all?.(query) ?? []) as Array<Record<string, unknown>>;
+  }
+  const result = await db.execute?.(query);
+  // PostgreSQL answers `{ rows }`, MySQL `[rows, fields]`.
+  if (Array.isArray(result)) {
+    return (Array.isArray(result[0]) ? result[0] : result) as Array<
+      Record<string, unknown>
+    >;
+  }
+  return (result as { rows: Array<Record<string, unknown>> }).rows;
+}
+
+/**
+ * Every table the database has, read from its own catalogue rather than from
+ * what this instance registered: a table nothing here knows of is still a
+ * table an operation could change.
+ */
 export async function tablesOf(t: TestNextly): Promise<string[]> {
   const dialect = t.adapter.getCapabilities().dialect;
-  const db = t.adapter.getDrizzle() as RawDb;
-  const query =
+  const rows = await rowsOf(
+    t,
     dialect === "sqlite"
       ? sql`SELECT name AS name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`
       : dialect === "postgresql"
         ? sql`SELECT tablename AS name FROM pg_tables WHERE schemaname = current_schema()`
-        : sql`SELECT table_name AS name FROM information_schema.tables WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE'`;
-  const result =
-    dialect === "sqlite" ? await db.all?.(query) : await db.execute?.(query);
-  const rows = (
-    Array.isArray(result)
-      ? // MySQL answers `[rows, fields]`.
-        Array.isArray(result[0])
-        ? result[0]
-        : result
-      : (result as { rows: unknown[] }).rows
-  ) as Array<Record<string, unknown>>;
+        : sql`SELECT table_name AS name FROM information_schema.tables WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE'`
+  );
   return rows
     .map(row => String(row.name ?? row.NAME ?? row.TABLE_NAME))
     .filter(name => !(LOG_TABLES as readonly string[]).includes(name))
@@ -103,7 +117,7 @@ async function digests(
 ): Promise<Map<string, string>> {
   const out = new Map<string, string>();
   for (const table of tables) {
-    const rows = await t.adapter.select<Record<string, unknown>>(table);
+    const rows = await rowsOf(t, sql`SELECT * FROM ${sql.identifier(table)}`);
     const lines = rows.map(row => JSON.stringify(row)).sort();
     out.set(table, createHash("sha256").update(lines.join("\n")).digest("hex"));
   }

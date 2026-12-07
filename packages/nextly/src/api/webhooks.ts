@@ -31,7 +31,7 @@ import { z } from "zod";
 
 import { isErrorResponse, requireAnyPermission } from "../auth/middleware";
 import { toNextlyAuthError } from "../auth/middleware/to-nextly-error";
-import type { RequestActor } from "../auth/request-actor";
+import { actorFromAuthContext, type RequestActor } from "../auth/request-actor";
 import { container } from "../di";
 import { offsetPaginationToMeta } from "../dispatcher/helpers/service-envelope";
 import { SYSTEM_READ_POLICY } from "../domains/auth/system-write-policy";
@@ -557,7 +557,8 @@ export function declineMissedWebhookEvents(
 
 /**
  * The one gate both answers to the missed-events offer pass: a signed-in
- * person who may manage webhooks, then `answer`, told who answered.
+ * person who may manage webhooks, then `answer`, told who answered, as the
+ * request's authentication names them.
  */
 function answerMissedEvents(
   req: Request,
@@ -568,16 +569,8 @@ function answerMissedEvents(
     const authResult = await requireWebhookPermission(request, "update");
     if (isErrorResponse(authResult)) throw toNextlyAuthError(authResult);
     if (authResult.authMethod !== "session") denySessionOnly(action);
-    return answer(sessionPerson(authResult.userId));
+    return answer(actorFromAuthContext(authResult));
   })(req);
-}
-
-/**
- * Who a webhook change is recorded as made by: the signed-in person, as every
- * write route here is session only.
- */
-function sessionPerson(userId: string): RequestActor {
-  return { type: "user", id: userId };
 }
 
 /**
@@ -620,7 +613,8 @@ export const createWebhook = withErrorHandler(
     const service = await getWebhookService();
     const { endpoint, secret } = await service.createEndpoint(
       validated,
-      authResult.userId
+      authResult.userId,
+      actorFromAuthContext(authResult)
     );
 
     return respondMutation(
@@ -668,7 +662,7 @@ export function updateWebhook(req: Request, id: string): Promise<Response> {
     const updated = await service.updateEndpoint(
       id,
       validated,
-      sessionPerson(authResult.userId)
+      actorFromAuthContext(authResult)
     );
 
     return respondMutation("Webhook endpoint updated.", updated);
@@ -695,7 +689,7 @@ export function deleteWebhook(req: Request, id: string): Promise<Response> {
     if (authResult.authMethod !== "session") denySessionOnly("delete");
 
     const service = await getWebhookService();
-    await service.deleteEndpoint(id, sessionPerson(authResult.userId));
+    await service.deleteEndpoint(id, actorFromAuthContext(authResult));
 
     return respondAction("Webhook endpoint deleted.", { id });
   })(req);
@@ -793,7 +787,7 @@ export function rotateWebhookSecret(
     const { endpoint, secret } = await service.rotateSecret(
       id,
       validated,
-      sessionPerson(authResult.userId)
+      actorFromAuthContext(authResult)
     );
 
     return respondMutation("Webhook signing secret rotated.", {
@@ -825,7 +819,7 @@ export function expireWebhookOldSecrets(
     const service = await getWebhookService();
     const updated = await service.expireOldSecrets(
       id,
-      sessionPerson(authResult.userId)
+      actorFromAuthContext(authResult)
     );
 
     return respondMutation("Old signing secrets expired.", updated);

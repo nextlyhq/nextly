@@ -193,7 +193,12 @@ describe.each(getConfiguredTestDialects())(
       ).rejects.toThrow();
       expect(await rows()).toEqual([]);
 
-      // Positive control: the same save, its registry write taken, writes one.
+      // Positive control: the same save, its registry write taken, writes
+      // one. Not on MySQL, which commits each schema statement as it runs: the
+      // refused save leaves its file part-applied, and the history refuses
+      // every save after it until that is resolved. There the first case,
+      // the same save recorded, is the control.
+      if (dialect === "mysql") return;
       await save(
         {
           slug: "posts",

@@ -28,8 +28,15 @@ import {
 import { ServiceContainer } from "../../../services/index";
 import { recordFailureForGood } from "../../webhooks/failure-run";
 import type { WebhookEndpointService } from "../../webhooks/services/webhook-endpoint-service";
+import { userWhoMay } from "../../../__tests__/fixtures/permission-holders";
+import {
+  resolveActivityViewer,
+  visibleActivityRows,
+  type ActivityLogRow,
+} from "../activity-log-access";
 import { activityRowKindReading, auditKindReading } from "../kind-readings";
 
+import { readerOf, session } from "./activity-log-viewers";
 import {
   makeRole,
   makeUser,
@@ -635,7 +642,8 @@ describe.each(getConfiguredTestDialects())(
       const url = "https://93.184.216.34/hooks/s3cret-path?token=abc123";
       const { endpoint } = await endpoints.createEndpoint(
         { name: "Orders", url, eventTypes: ["entry.updated"] } as never,
-        i.admin
+        i.admin,
+        person
       );
       const id = endpoint.id;
       await endpoints.updateEndpoint(
@@ -684,6 +692,79 @@ describe.each(getConfiguredTestDialects())(
         expect(JSON.stringify(row)).not.toMatch(/s3cret|93\.184|token=/);
         expect(activityRowKindReading(row).type).toBe("settings");
       }
+    });
+
+    it("records nothing for a webhook update that moves nothing, and names the key that made one", async () => {
+      const i = await boot(dialect);
+      const endpoints = i.t.getService(
+        "webhookEndpointService"
+      ) as unknown as WebhookEndpointService;
+      const keyId = randomUUID();
+      const { endpoint } = await endpoints.createEndpoint(
+        {
+          name: "Orders",
+          url: "https://93.184.216.34/hooks",
+          eventTypes: ["entry.updated"],
+        } as never,
+        i.admin,
+        { type: "apiKey", id: keyId }
+      );
+      // Every field resent as it stands, as an edit form sends it.
+      await endpoints.updateEndpoint(
+        endpoint.id,
+        {
+          name: "Orders",
+          url: "https://93.184.216.34/hooks",
+          eventTypes: ["entry.updated"],
+          enabled: true,
+        } as never,
+        { type: "user", id: i.admin }
+      );
+      const rows = await activityRows(i.t, "webhooks");
+      expect(rows.map(row => [row.action, row.actorType, row.userId])).toEqual([
+        ["create", "apiKey", keyId],
+      ]);
+    });
+
+    it("shows a webhook's rows to a reader of webhooks, and not to a reader of the log alone", async () => {
+      const i = await boot(dialect);
+      const endpoints = i.t.getService(
+        "webhookEndpointService"
+      ) as unknown as WebhookEndpointService;
+      await endpoints.createEndpoint(
+        {
+          name: "Orders",
+          url: "https://93.184.216.34/hooks",
+          eventTypes: ["entry.updated"],
+        } as never,
+        i.admin,
+        { type: "user", id: i.admin }
+      );
+      const reader = await userWhoMay(i.t, "webhooks-reader", "read", [
+        "activity-log",
+        "webhooks",
+      ]);
+      const logOnly = await userWhoMay(i.t, "log-reader", "read", [
+        "activity-log",
+      ]);
+      const rows: ActivityLogRow[] = (
+        await i.t.adapter.select<Record<string, unknown>>("activity_log")
+      ).map(row => ({ source: "activity", row }));
+      const webhookRows = (shown: readonly ActivityLogRow[]) =>
+        shown.filter(entry => entry.row.collection === "webhooks");
+      const seen = async (userId: string) =>
+        webhookRows(
+          (
+            await visibleActivityRows(
+              rows,
+              await resolveActivityViewer(session(userId), readerOf(userId))
+            )
+          ).rows
+        );
+      // The row is there to be shown.
+      expect(webhookRows(rows)).toHaveLength(1);
+      expect(await seen(reader)).toHaveLength(1);
+      expect(await seen(logOnly)).toEqual([]);
     });
 
     it("records the site switching a webhook off as the System, with its failures, and nothing when the switch-off rolls back", async () => {

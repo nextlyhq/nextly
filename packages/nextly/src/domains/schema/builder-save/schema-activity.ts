@@ -85,7 +85,9 @@ export function schemaSaveChanges(save: CollectionSave): {
     fieldsAdded: [...after.keys()].filter(name => !before.has(name)).sort(),
     fieldsRemoved: [...before.keys()].filter(name => !after.has(name)).sort(),
     fieldsChanged: [...after.keys()]
-      .filter(name => before.has(name) && !same(before.get(name), after.get(name)))
+      .filter(
+        name => before.has(name) && !same(before.get(name), after.get(name))
+      )
       .sort(),
     settingsChanged:
       save.previous && save.entity
@@ -116,7 +118,11 @@ export async function recordSchemaSave(
   if (actor === undefined) return;
   const changes = schemaSaveChanges(save);
   const action =
-    save.entity === null ? "delete" : save.previous === null ? "create" : "update";
+    save.entity === null
+      ? "delete"
+      : save.previous === null
+        ? "create"
+        : "update";
   const changedFields = [
     ...(changes.fieldsAdded.length +
       changes.fieldsRemoved.length +

@@ -24,17 +24,16 @@ import type { Logger } from "../../../services/shared";
 import { drizzleHandleOf } from "../../../shared/lib/drizzle-handle-of";
 import { rowLockServer } from "../../audit/audit-log-writer";
 
-import { lockSecurityActor } from "./api-key-service";
 import {
   grantsOf,
   recordRolePermissionsChanged,
   type RoleChangeBy,
 } from "./role-change-rows";
-
 import {
   afterRoleGrantsChanged,
   changingRoleGrants,
 } from "./role-grants-changed";
+import { lockSecurityActor } from "./security-actor";
 
 /**
  * The transaction methods this service calls.

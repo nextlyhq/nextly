@@ -611,7 +611,6 @@ const RBAC_METHODS: Record<string, MethodHandler<RbacContainer>> = {
   },
 };
 
-
 /**
  * The methods {@link AUTH_METHODS} dispatches, by name: read from the map
  * itself, so a method added to it is in this list. What a check over every

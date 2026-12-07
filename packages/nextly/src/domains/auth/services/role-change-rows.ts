@@ -21,8 +21,8 @@ import { eq, inArray, type Column, type Table } from "drizzle-orm";
 
 import { drizzleHandleOf } from "../../../shared/lib/drizzle-handle-of";
 
-import type { SecurityActor } from "./api-key-service";
 import { recordPeopleChange } from "./people-change-row";
+import type { SecurityActor } from "./security-actor";
 
 /** Who made a role change, as its transport hands it over. */
 export type RoleChangeBy = SecurityActor | null | undefined;
@@ -103,7 +103,11 @@ export async function recordRoleCreated(
   tx: unknown,
   tables: RoleRowTables,
   by: RoleChangeBy,
-  role: { id: string; permissionIds: readonly string[]; inherits: readonly string[] }
+  role: {
+    id: string;
+    permissionIds: readonly string[];
+    inherits: readonly string[];
+  }
 ): Promise<void> {
   if (by === undefined) return;
   const db = drizzleHandleOf(tx);
