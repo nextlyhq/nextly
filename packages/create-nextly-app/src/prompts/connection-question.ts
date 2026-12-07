@@ -52,7 +52,9 @@ export function maskConnectionString(text: string, typing = false): string {
   const scheme = text.indexOf("://");
   if (scheme === -1) return maskedUnparsed(text);
   const start = scheme + 3;
-  const shown = [...text];
+  // One entry per UTF-16 unit, as `indexOf` and `length` count, so every
+  // offset below lands on the character it names.
+  const shown = text.split("");
   const hide = (from: number, to: number) => {
     for (let i = from; i < to; i++) if (text[i] !== ":") shown[i] = MASK;
   };

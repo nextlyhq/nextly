@@ -299,6 +299,18 @@ describe("the connection string", () => {
     }
   });
 
+  it("masks a login holding a character outside the basic plane", () => {
+    const text = "postgres://user😀:secret@localhost/app";
+    for (const typing of [true, false]) {
+      const shown = maskConnectionString(text, typing);
+      expect(shown).toHaveLength(text.length);
+      // Everything between "://" and the host's "@" is masked.
+      const login = shown.slice("postgres://".length, shown.lastIndexOf("@"));
+      expect(login).toMatch(/^[•:]+$/);
+      expect(shown.endsWith("@localhost/app")).toBe(true);
+    }
+  });
+
   it("is never asked for SQLite", () => {
     expect(ids({ db: "sqlite" })).not.toContain("conn");
   });
