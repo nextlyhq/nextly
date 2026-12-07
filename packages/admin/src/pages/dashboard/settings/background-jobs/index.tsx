@@ -8,11 +8,12 @@
  * publish looks exactly like one that was not due yet. This screen is the place
  * that difference becomes visible.
  *
- * The list is READ-ONLY, deliberately. No retry, cancel or requeue: each is a
- * write on already-authorized work and needs its own decision about who may
- * perform it, and offering them beside a read would settle those questions by
- * omission. The one write here is Run now, in the notice shown while scheduled
- * work is late or not running: a whole pass, as a scheduler runs it.
+ * Three writes are offered, each under the permission that lets a person see
+ * this screen at all, `manage-background-jobs`: Retry and Cancel in each
+ * job's own row menu (there is no job detail screen), and Run now, in the
+ * notice shown while scheduled work is late or not running: a whole pass, as
+ * a scheduler runs it. What Retry and Cancel may do is the server's rule; the
+ * screen offers them where that rule would and says what each refusal means.
  *
  * Two honesty rules shape the layout. Failures are stated ABOVE the table,
  * because an operator opening this page is nearly always answering "did the
@@ -39,6 +40,7 @@ import { Link } from "@admin/components/ui/link";
 import { ROUTES } from "@admin/constants/routes";
 import { JOBS_POLL_INTERVAL_MS, useJobs } from "@admin/hooks/queries/useJobs";
 import { useCan } from "@admin/hooks/useCan";
+import { useCurrentUserId } from "@admin/hooks/useCurrentUserId";
 import { useSearchParams } from "@admin/hooks/useSearchParams";
 import { getSearchParam, type SearchParams } from "@admin/lib/search-params";
 import {
@@ -52,8 +54,7 @@ import {
 
 const BACKGROUND_JOBS_PAGE = {
   title: "Background Jobs",
-  description:
-    "What the queue recently ran, and what it could not finish. Read-only.",
+  description: "What the queue recently ran, and what it could not finish.",
   crumb: "Background Jobs",
 } as const;
 
@@ -187,17 +188,19 @@ function JobsWindowNote({
           them.{" "}
         </>
       )}
-      Finished jobs are pruned — after {DEFAULT_JOB_RETENTION_DAYS} days unless
-      this installation configured otherwise — so a job missing from this list
-      may have run and been cleaned up rather than never having run. Refreshes
-      every {Math.round(JOBS_POLL_INTERVAL_MS / 1000)} seconds while this tab is
-      open.
+      Finished and cancelled jobs are pruned — after{" "}
+      {DEFAULT_JOB_RETENTION_DAYS} days unless this installation configured
+      otherwise — so a job missing from this list may have run and been cleaned
+      up rather than never having run. Refreshes every{" "}
+      {Math.round(JOBS_POLL_INTERVAL_MS / 1000)} seconds while this tab is open.
     </p>
   );
 }
 
 export const BackgroundJobsContent: React.FC = () => {
   const canRead = useCan("manage-background-jobs");
+  // Whose actions read "by you" on the rows.
+  const viewerId = useCurrentUserId();
   const fromUrl = jobsFilterFromUrl(useSearchParams());
   // The kind is the URL's alone, so the way back to every kind is a link. The
   // status follows the URL when it changes and is the select's otherwise.
@@ -292,6 +295,7 @@ export const BackgroundJobsContent: React.FC = () => {
         now={now}
         onStatusChange={setStatus}
         onWindowSizeChange={setWindowSize}
+        viewerId={viewerId}
       />
 
       <JobsWindowNote

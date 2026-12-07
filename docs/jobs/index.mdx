@@ -11,7 +11,7 @@ images, calling a slow third-party API. A job is that work, queued and run later
 | | |
 |---|---|
 | Built in | No plugin required |
-| Admin | A **Background Jobs** screen showing queued, running, failed and completed work |
+| Admin | A **Background Jobs** screen showing queued, running, failed, completed and cancelled work, where a failed job can be retried and an unfinished one cancelled |
 | Permission | Viewing jobs is an admin capability; a job runs as a user you nominate |
 
 ## Define a job
@@ -454,6 +454,24 @@ the actions they took stay, with when and which, but no longer say who (`by.eras
 `true`); an API key's actions are not a person's and stay as they are. Repeating a request that already took effect changes nothing: a
 second Cancel of a cancelled job, or a second Retry of a job already queued again, answers
 as the first did.
+
+### On the Background Jobs screen
+
+In **Settings › Background Jobs**, each job's row has a **…** menu: **Retry** on a failed
+job, and **Cancel…** on a job that is waiting, retrying, running or failed. There is no
+separate page for a job. A recurring sweep's row has no menu, and says "Runs automatically,
+every round". A running job whose cancel is already requested has no menu either.
+
+Cancel asks once before it does anything, in one line that says what it does for that job's
+status. Retry doesn't ask, since a failed job only runs again.
+
+Under the job's name, a row says who last retried or cancelled it and when, such as "Retried
+by Ada Lovelace · 2 minutes ago" or "Cancel requested by Ada Lovelace · just now · no further
+attempts". Your own actions say "by you". The **Status** filter has a **Cancelled** choice for jobs a person cancelled.
+
+Each outcome is announced, and a refusal says why in plain words, chosen by its `reason`
+(below). Everything is reachable by keyboard: Tab to a row's menu, Enter to open it, the
+arrow keys to choose, and Escape to close it.
 
 ### Over REST
 

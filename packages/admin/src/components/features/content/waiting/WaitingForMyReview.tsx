@@ -1,11 +1,10 @@
 /**
- * The "Waiting for my review" view (R-11, D10): every part whose next step the reader may take and
+ * The "Waiting for my review" view: every part whose next step the reader may take and
  * that waits for them, across collections and Singles. Each row names its document (a link to it),
  * where it lives, its stage, whom it waits for and when it was submitted. The count is a floor
  * ("1000+") where the list read only so far.
  *
  * @module components/features/content/waiting/WaitingForMyReview
- * @experimental
  */
 
 import { Button, PageHeader } from "@nextlyhq/ui";

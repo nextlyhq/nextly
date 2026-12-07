@@ -68,6 +68,60 @@ export interface WebhookEndpointSummary {
   createdBy: string | null;
   createdAt: string;
   updatedAt: string;
+  /**
+   * Set while the endpoint is on and every delivery to it has failed for
+   * twelve hours or more; `null` otherwise. The server works it out on each
+   * read, so it shows even when nothing was sent since.
+   */
+  failing: WebhookFailingMark | null;
+  /**
+   * Set while the site has the endpoint disabled after a day of failing, and
+   * after a person enables it until the missed events are resent or the
+   * offer is declined; `null` for an endpoint the site never disabled.
+   */
+  switchedOff: WebhookSwitchedOff | null;
+}
+
+/** An endpoint marked failing. Timestamps are ISO strings on the wire. */
+export interface WebhookFailingMark {
+  /** The first failure of the run. */
+  since: string;
+  /** The earliest time the site can disable it: a day after `since`, or now. */
+  switchOffAt: string;
+  /** How many of its deliveries in a row have failed for good so far. */
+  count: number;
+}
+
+/**
+ * An endpoint the site disabled after a day of failing. Timestamps are ISO
+ * strings on the wire.
+ */
+export interface WebhookSwitchedOff {
+  /** When the site disabled it. */
+  at: string;
+  /** The last delivery's error, in plain words. */
+  reason: string;
+  /** Events it missed that can still be resent. */
+  missedEvents: number;
+  /**
+   * When a person enabled it again, closing the window the missed events come
+   * from; `null` while it is still disabled. It can stay set while a person
+   * disables it again, so `enabled` says whether the offer can be answered.
+   */
+  until: string | null;
+  /**
+   * How many deliveries in a row had failed when it was disabled, while it is
+   * still disabled; `null` once it was enabled, which clears the run.
+   */
+  failures: number | null;
+  /** When that run of failures began, while it is still disabled. */
+  failingSince: string | null;
+}
+
+/** What resending an endpoint's missed events queued. */
+export interface ResendMissedEventsResult {
+  /** How many deliveries were queued. */
+  resent: number;
 }
 
 /**
