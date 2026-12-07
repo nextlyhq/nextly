@@ -1,0 +1,24 @@
+---
+title: MOVER_NOT_LOCAL_OWNER
+description: "`nextly workflow:move-stranded --as` named someone other than the person the command line acts as on this database."
+---
+
+## Cause
+
+`nextly workflow:move-stranded --as` named someone other than the person the command line acts as on this database.
+
+On a database on this machine, `nextly workflow:move-stranded` records each move as the person the command line acts as. `--as` may only name that same person; naming anyone else stops the command with exit code 2, and nothing is moved. On a database that is not on this machine, `--as` still names the person each move is recorded as.
+
+## Fix
+
+- Leave out `--as`: the moves are recorded as the person `nextly whoami` names.
+- Or run `nextly whoami --set <email>` first, to act as the person you named.
+
+## Example
+
+```text
+✗ `--as` names ed@example.com, but the command line acts as ada@example.com on this database. Nothing was moved.
+  Why:  Each move is recorded as the person the command line acts as, so it cannot be recorded as someone else.
+  Next: Leave out `--as`, or run `nextly whoami --set ed@example.com` first to act as them.
+  Docs: https://nextlyhq.com/docs/cli/errors/mover-not-local-owner  (MOVER_NOT_LOCAL_OWNER)
+```

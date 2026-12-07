@@ -75,6 +75,7 @@ const REGISTERED_BY_HAND: readonly string[] = [
   "users:clear-plaintext-passwords",
   "users:create-admin",
   "webhooks:prune",
+  "whoami",
   "workflow:move-stranded",
   "workflow:stranded",
 ];

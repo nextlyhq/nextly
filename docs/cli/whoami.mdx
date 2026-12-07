@@ -1,0 +1,64 @@
+---
+title: nextly whoami
+description: Who the nextly command line acts as on your local database, how to choose someone else, and what runs before the first administrator exists.
+---
+
+<Callout type="warn">
+  Experimental. The command, its output and the settings file it writes may change in a later release.
+</Callout>
+
+On a database on your machine, the `nextly` command line acts as a real person of that database, not with trusted access. A command that works on the site's data is held to that person's permissions, as a request of theirs in the admin would be.
+
+## Who it acts as
+
+- The person you chose with `nextly whoami --set <email>` for this project folder and database.
+- Otherwise, the earliest-created active super-admin.
+
+```bash
+nextly whoami
+# local · /home/you/app/data/nextly.db · SQLite · as Ada Admin (Super Admin)
+```
+
+The database is named exactly as the first line of every command names it. The role is the one the admin's Users screen shows for the person.
+
+Against a database that isn't on your machine, `nextly whoami` prints that the command line acts as no one there, and exits with code 2:
+
+```text
+LIVE database db.example.com:5432/shop · PostgreSQL · acts as no one here
+Next: sign this command line in to the site with `nextly login <url>`.
+```
+
+## Choosing someone else
+
+```bash
+nextly whoami --set editor@example.com
+```
+
+The person must be an active account of the database. The choice applies to this project folder and this database only, so two checkouts of a project, or one project pointed at two databases, choose apart.
+
+It is kept in `local-owners.json` in your own Nextly settings folder, never in the project, so `git status` stays clean and each teammate acts as themselves:
+
+| System  | Folder                                       |
+| ------- | -------------------------------------------- |
+| macOS   | `~/Library/Preferences/nextly-nodejs`        |
+| Linux   | `$XDG_CONFIG_HOME/nextly-nodejs` (default `~/.config/nextly-nodejs`) |
+| Windows | `%APPDATA%\nextly-nodejs\Config`             |
+
+The file holds the person's id and email for each project and database, and no database password or URL.
+
+If the chosen person is deactivated, deleted, or was invited and never finished signing up, commands that need a person stop with [`LOCAL_OWNER_GONE`](/docs/cli/errors/local-owner-gone) and exit code 2. The command line never falls back to someone else: choose again with `nextly whoami --set <email>`.
+
+## Before the first administrator
+
+Until the database has an active administrator, only setup and project work runs against it: `nextly migrate` and the other `migrate:*` commands, `db:sync`, `build`, `init`, `add`, the `generate:*` commands, `plugins`, `upgrade`, `prune`, `repair-columns`, `permissions:cleanup`, `setup-token`, `users:create-admin`, `media move-uploads`, `telemetry`, `codemods` and `whoami`.
+
+The commands that work on the site's data stop with [`FIRST_ADMIN_MISSING`](/docs/cli/errors/first-admin-missing) and exit code 2: `media orphans`, `media remove-sizes`, `media reindex-usage`, `events report`, `events abandon`, `webhooks:prune`, `i18n:restore`, `workflow:stranded` and `workflow:move-stranded`. Create the first administrator on the admin's setup page, `/admin/setup`, or with `nextly users:create-admin`; they then become the person the command line acts as, with no further step.
+
+## Permissions
+
+Each command that works on the site's data is held to the person's permissions:
+
+- `workflow:stranded` lists only the collections and Singles the person may read.
+- `workflow:move-stranded` needs the person's `update` permission on every collection and Single in its scope, and records each move as them. `--as` is optional here and may only name the same person.
+
+A command the person may not run stops with [`ACTING_PERSON_NOT_PERMITTED`](/docs/cli/errors/acting-person-not-permitted) and exit code 2, naming the permission, before it changes anything.

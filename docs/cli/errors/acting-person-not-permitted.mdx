@@ -1,0 +1,24 @@
+---
+title: ACTING_PERSON_NOT_PERMITTED
+description: "The person the command line acts as does not hold a permission the command needs."
+---
+
+## Cause
+
+The person the command line acts as does not hold a permission the command needs.
+
+On a database on this machine the command line acts as the person `nextly whoami` names, and holds them to the permissions their roles give them in the admin, as a request of theirs would be. The command needs a permission they do not hold, so it stopped with exit code 2 before changing anything.
+
+## Fix
+
+- Give the permission named to one of the person's roles on the admin's Roles screen.
+- Or act as someone who holds it: `nextly whoami --set <email>`.
+
+## Example
+
+```text
+✗ Ed Editor may not run `nextly workflow:move-stranded` here: it needs `update-posts`. Nothing was changed.
+  Why:  On a database on this machine the command line acts as the person `nextly whoami` names, with the permissions their roles give them in the admin.
+  Next: Give the permission to one of their roles in the admin, or act as someone who holds it with `nextly whoami --set <email>`.
+  Docs: https://nextlyhq.com/docs/cli/errors/acting-person-not-permitted  (ACTING_PERSON_NOT_PERMITTED)
+```

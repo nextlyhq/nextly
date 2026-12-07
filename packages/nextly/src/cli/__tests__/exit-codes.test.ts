@@ -32,6 +32,27 @@ const OWN: Record<string, string[]> = {
   "generate:types": [
     "with --check: 2 the component map is out of step with the config, 1 it could not be checked",
   ],
+  whoami: [
+    "2 acts as no one: no administrator yet, the chosen person can no longer act, or the database is not on this machine",
+  ],
+  ...Object.fromEntries(
+    [
+      "events abandon",
+      "events report",
+      "i18n:restore",
+      "media orphans",
+      "media reindex-usage",
+      "media remove-sizes",
+      "webhooks:prune",
+      "workflow:move-stranded",
+      "workflow:stranded",
+    ].map(name => [
+      name,
+      [
+        "2 refused on a database on this machine: no administrator yet, or the person it acts as can no longer act or may not do this",
+      ],
+    ])
+  ),
 };
 
 /** What `--help` prints for `command`, custom help text included. */

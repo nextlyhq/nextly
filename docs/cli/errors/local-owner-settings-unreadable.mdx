@@ -1,0 +1,24 @@
+---
+title: LOCAL_OWNER_SETTINGS_UNREADABLE
+description: "The file in the person's Nextly settings folder that records who the command line acts as could not be read."
+---
+
+## Cause
+
+The file in the person's Nextly settings folder that records who the command line acts as could not be read.
+
+Who the command line acts as on each project and database is kept in `local-owners.json`, in your own Nextly settings folder (on macOS `~/Library/Preferences/nextly-nodejs`, on Linux `~/.config/nextly-nodejs`, on Windows `%APPDATA%\nextly-nodejs\Config`), never in the project. The file exists but is not valid JSON, is not in the shape Nextly writes, or was written by a newer version of Nextly. Commands that need a person stop with exit code 2 rather than guess who to act as.
+
+## Fix
+
+- Move the file aside (keep it if a newer Nextly wrote it).
+- Choose again with `nextly whoami --set <email>`, or run the command and let it act as the earliest-created active super-admin.
+
+## Example
+
+```text
+✗ The record of who the command line acts as could not be read: /home/you/.config/nextly-nodejs/local-owners.json.
+  Why:  It is not valid JSON. No command acts as anyone on a database on this machine until it can be read, rather than guess.
+  Next: Move the file aside, then choose again with `nextly whoami --set <email>`.
+  Docs: https://nextlyhq.com/docs/cli/errors/local-owner-settings-unreadable  (LOCAL_OWNER_SETTINGS_UNREADABLE)
+```

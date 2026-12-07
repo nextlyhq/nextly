@@ -5,8 +5,16 @@
  * recorded in a stage its workflow no longer has (and that the definition
  * names nowhere for), and `nextly workflow:move-stranded`, which moves them to
  * a named stage in one transaction, recording one event per document as the
- * person `--as` names, with `--comment` as its note. `--dry-run` lists the
- * documents the move would take and what it would refuse, writing nothing.
+ * person the command line acts as, with `--comment` as its note. `--dry-run`
+ * lists the documents the move would take and what it would refuse, writing
+ * nothing.
+ *
+ * On a database on this machine both act as the person `nextly whoami` names:
+ * the list shows only the collections and Singles that person may read, a
+ * move needs their `update` permission on every collection and Single in its
+ * scope, and `--as` may only name that same person, which is also what it
+ * defaults to. On a database that is not on this machine `--as` names the
+ * person each move is recorded as, as before.
  *
  * The workflows are the configuration's, checked as boot checks them; the
  * database is read and written through the workflows domain, which decides
@@ -19,7 +27,7 @@
  * @example
  * ```bash
  * nextly workflow:stranded
- * nextly workflow:move-stranded --to drafting --as editor@example.com --comment "Legal check was retired"
+ * nextly workflow:move-stranded --to drafting --comment "Legal check was retired"
  * ```
  */
 
@@ -42,8 +50,19 @@ import { NextlyError } from "../../errors/nextly-error";
 import type { FieldDefinition } from "../../schemas/dynamic-collections";
 import type { CommandContext } from "../context";
 import { reportDryRun, type DryRunPlan } from "../dry-run";
-import { exitWithError } from "../errors";
+import { exitWithError, type CliError } from "../errors";
 import { issueLines } from "../errors/areas/general";
+import {
+  actingPersonNotPermitted,
+  localOwnerExitStatus,
+  moverNotLocalOwner,
+} from "../errors/areas/local-owner";
+import {
+  missingPermissions,
+  permittedResources,
+} from "../local-owner/permitted";
+import type { ActingPerson, ResolvedPerson } from "../local-owner/person";
+import { runActingPerson } from "../local-owner/setup-only";
 import {
   connectOrExit,
   requireDatabaseEnv,
@@ -225,6 +244,34 @@ function strandedRow(state: StrandedReviewState): string[] {
   ];
 }
 
+/** The person the run acts as, when it resolved one: on a database on this machine. */
+function actingPersonOf(
+  person: ActingPerson | undefined
+): ResolvedPerson | undefined {
+  return person?.kind === "person" ? person : undefined;
+}
+
+/**
+ * The stranded parts `person` may see: those of the collections and Singles they may read, as
+ * the admin's Needs attention shows them. Every part where no person is resolved.
+ *
+ * @experimental
+ */
+export async function strandedSeenBy(
+  run: StrandedRun,
+  person: ResolvedPerson | undefined
+): Promise<StrandedReviewState[]> {
+  const stranded = await runListStranded(run);
+  if (person === undefined) return stranded;
+  const readable = await permittedResources(
+    run.adapter,
+    person,
+    "read",
+    stranded.map(state => state.scopeSlug)
+  );
+  return stranded.filter(state => readable.has(state.scopeSlug));
+}
+
 /** The action of `nextly workflow:stranded`, loaded when it runs. */
 export async function workflowStrandedAction(
   cmdOptions: StrandedOptions,
@@ -233,7 +280,9 @@ export async function workflowStrandedAction(
   const { context, options } = commandRun(cmdOptions, cmd);
   try {
     context.logger.header("Stranded documents");
-    const stranded = await withStrandedRun(options, context, runListStranded);
+    const stranded = await withStrandedRun(options, context, run =>
+      strandedSeenBy(run, actingPersonOf(runActingPerson()))
+    );
     if (stranded.length === 0) {
       context.logger.success(
         "No document is in a stage its workflow no longer has."
@@ -245,18 +294,82 @@ export async function workflowStrandedAction(
       stranded.map(strandedRow)
     );
     context.logger.info(
-      "Move them with `nextly workflow:move-stranded --to <stage> --as <email> --comment <why>`."
+      "Move them with `nextly workflow:move-stranded --to <stage> --comment <why>`."
     );
   } catch (error) {
-    exitWithError(context.logger, error);
+    exitWithError(context.logger, error, localOwnerExitStatus(error));
   }
 }
 
 /** What a move names besides its scope. */
 interface MoveOptions {
   to: string;
-  as: string;
+  /** Who each move is recorded as; on a database on this machine, the person acted as. */
+  as?: string;
   comment: string;
+}
+
+/** The emails as sign-in compares them. */
+function sameEmail(a: string, b: string): boolean {
+  return a.trim().toLowerCase() === b.trim().toLowerCase();
+}
+
+/**
+ * Who a move is recorded as: the person the command line acts as on a database on this machine,
+ * whom `--as` may only repeat; else the person `--as` names, or undefined where it names none.
+ *
+ * @experimental
+ */
+export function moverOf(
+  given: string | undefined,
+  person: ResolvedPerson | undefined
+): string | undefined {
+  if (person === undefined) return given;
+  if (given !== undefined && !sameEmail(given, person.email)) {
+    throw moverNotLocalOwner(given, person.email);
+  }
+  return person.email;
+}
+
+/**
+ * The collections and Singles a move may reach: those its scope names, or every one a workflow
+ * is attached to. Judged whole rather than by what is stranded now, so a part stranded after the
+ * check is still covered by it.
+ */
+function moveScope(run: StrandedRun): string[] {
+  if (run.collection !== undefined) return [run.collection];
+  if (run.single !== undefined) return [run.single];
+  return [...run.workflows].flatMap(each => [
+    ...each.collections,
+    ...each.singles,
+  ]);
+}
+
+/**
+ * Refuses a move by `person` without `update` on every collection and Single it may reach,
+ * before anything is read for the move or written: an edit of the document is what a move is.
+ * Allowed where no person is resolved.
+ *
+ * @experimental
+ */
+export async function refuseMoveUnlessPermitted(
+  run: StrandedRun,
+  person: ResolvedPerson | undefined
+): Promise<void> {
+  if (person === undefined) return;
+  const missing = await missingPermissions(
+    run.adapter,
+    person,
+    "update",
+    moveScope(run)
+  );
+  if (missing.length > 0) {
+    throw actingPersonNotPermitted(
+      person.name,
+      "workflow:move-stranded",
+      missing
+    );
+  }
 }
 
 /** One document a move would take, as a dry run names it. */
@@ -276,7 +389,7 @@ function dryRunChange(moved: MovedStranded, to: string) {
  * @experimental
  */
 export async function strandedMoveDryRun(
-  run: StrandedRun & MoveOptions
+  run: StrandedRun & MoveOptions & { as: string }
 ): Promise<DryRunPlan> {
   try {
     const moved = await planMoveStrandedReviewStates(run.adapter, {
@@ -312,20 +425,39 @@ export async function workflowMoveStrandedAction(
   const { context, options } = commandRun(cmdOptions, cmd);
   try {
     context.logger.header("Move stranded documents");
+    // The move's preconditions, once connected and the person is known: who it is recorded as,
+    // and that they may make it. A refusal of either is the real run's, and a dry run's.
+    const mover = async (run: StrandedRun): Promise<string> => {
+      const person = actingPersonOf(runActingPerson());
+      const as = moverOf(cmdOptions.as, person);
+      // Required where no person is acted as, in Commander's own words for a missing option.
+      if (as === undefined) {
+        cmd.error("error: required option '--as <email>' not specified");
+      }
+      await refuseMoveUnlessPermitted(run, person);
+      return as;
+    };
     if (cmdOptions.dryRun === true) {
-      const plan = await withStrandedRun(options, context, run =>
-        strandedMoveDryRun({ ...run, ...cmdOptions })
-      );
+      const plan = await withStrandedRun(options, context, async run => {
+        let as: string;
+        try {
+          as = await mover(run);
+        } catch (error) {
+          if (localOwnerExitStatus(error) !== 2) throw error;
+          return { changes: [], refusals: [(error as CliError).what] };
+        }
+        return strandedMoveDryRun({ ...run, ...cmdOptions, as });
+      });
       reportDryRun(context.logger, plan);
       return;
     }
-    const moved = await withStrandedRun(options, context, run =>
-      runMoveStranded({ ...run, ...cmdOptions })
+    const moved = await withStrandedRun(options, context, async run =>
+      runMoveStranded({ ...run, ...cmdOptions, as: await mover(run) })
     );
     context.logger.success(
       `Moved ${moved.length} ${moved.length === 1 ? "document" : "documents"} to "${cmdOptions.to}".`
     );
   } catch (error) {
-    exitWithError(context.logger, error);
+    exitWithError(context.logger, error, localOwnerExitStatus(error));
   }
 }

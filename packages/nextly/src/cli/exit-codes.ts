@@ -10,6 +10,7 @@ import type { Command } from "commander";
 
 import { REPAIR_COLUMNS_EXIT_HELP } from "../domains/schema/repair-columns/exit-code";
 
+import { COMMAND_KINDS } from "./local-owner/setup-only";
 import {
   endsWithOperationExitCodes,
   exitCodesBlock,
@@ -23,11 +24,8 @@ import { STARTUP_PROBE_ENV, STARTUP_PROBE_EXIT } from "./startup-probe";
  */
 const SHARED_EXIT_CODES = `0 done or nothing to do · 1 failed or refused · ${STARTUP_PROBE_EXIT} stopped by the start-up probe (${STARTUP_PROBE_ENV} is set) · 130 interrupted`;
 
-/**
- * The codes a command adds to the shared ones, keyed by its name as typed after
- * `nextly` (a subcommand with its parent's name before it, as `media orphans`).
- */
-export const COMMAND_EXIT_CODES: Readonly<Record<string, readonly string[]>> = {
+/** The codes particular commands add, before the local owner rule's. */
+const OWN_EXIT_CODES: Readonly<Record<string, readonly string[]>> = {
   // `migrateExitCode`: an edited applied file is told apart from any other
   // failure.
   migrate: ["2 an applied migration file was edited since it ran"],
@@ -38,6 +36,34 @@ export const COMMAND_EXIT_CODES: Readonly<Record<string, readonly string[]>> = {
   "generate:types": [
     "with --check: 2 the component map is out of step with the config, 1 it could not be checked",
   ],
+  // `runWhoami`'s refusals.
+  whoami: [
+    "2 acts as no one: no administrator yet, the chosen person can no longer act, or the database is not on this machine",
+  ],
+};
+
+/**
+ * What a command that acts as a person adds (`local-owner/setup-only`): the local owner rule's
+ * refusals, which end it with 2 before it changes anything.
+ */
+const PERSON_EXIT_CODES: readonly string[] = [
+  "2 refused on a database on this machine: no administrator yet, or the person it acts as can no longer act or may not do this",
+];
+
+/**
+ * The codes a command adds to the shared ones, keyed by its name as typed after
+ * `nextly` (a subcommand with its parent's name before it, as `media orphans`).
+ */
+export const COMMAND_EXIT_CODES: Readonly<Record<string, readonly string[]>> = {
+  ...OWN_EXIT_CODES,
+  ...Object.fromEntries(
+    Object.entries(COMMAND_KINDS)
+      .filter(([, kind]) => kind === "person")
+      .map(([words]) => [
+        words,
+        [...(OWN_EXIT_CODES[words] ?? []), ...PERSON_EXIT_CODES],
+      ])
+  ),
 };
 
 /** The block that ends a help: the shared codes, then `own`. */
