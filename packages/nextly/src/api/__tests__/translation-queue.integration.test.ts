@@ -127,7 +127,11 @@ async function boot(drafts = false): Promise<TestNextly> {
           text({ name: "summary", localized: true }),
           // A field no reader may read: the queue names no field its caller
           // cannot see, whatever the predicate or the provenance answer says.
-          text({ name: "internal", localized: true, access: { read: () => false } }),
+          text({
+            name: "internal",
+            localized: true,
+            access: { read: () => false },
+          }),
           text({ name: "team", localized: false }),
         ],
       }),
@@ -158,7 +162,11 @@ async function boot(drafts = false): Promise<TestNextly> {
   return current;
 }
 
-type Update = (id: string, locale: string, data: Record<string, unknown>) => Promise<unknown>;
+type Update = (
+  id: string,
+  locale: string,
+  data: Record<string, unknown>
+) => Promise<unknown>;
 
 function writerOf(t: TestNextly): { entry: Update } {
   const handler = t.getService(
@@ -241,9 +249,12 @@ describe("the translation queue, per field", () => {
     const seen = pages.flatMap(p => p.items);
     const keys = seen.map(d => `${d.collection}:${d.id}`);
     expect(new Set(keys).size).toBe(keys.length);
-    // Nothing private, and every unfinished document exactly once.
+    // Nothing private, and every unfinished document exactly once. The fifth
+    // author's title was translated and it holds no other field with an
+    // English value, so it has left the queue: a save takes its document out.
+    const unfinished = ids.slice(0, 4);
     expect(keys.filter(k => k.startsWith("pages:")).sort()).toEqual(
-      [...ids].sort().map(id => `pages:${id}`)
+      unfinished.sort().map(id => `pages:${id}`)
     );
     expect(seen.filter(d => d.collection === "notes").map(d => d.id)).toEqual([
       note.item.id,
@@ -258,16 +269,15 @@ describe("the translation queue, per field", () => {
 
   it("reaches past five hundred documents, where the worklist's paging stopped", async () => {
     const t = await boot();
-    const { entry } = writerOf(t);
     const ids: string[] = [];
     for (let i = 0; i < 501; i += 1) {
       ids.push(await createPage(t, { title: `Doc ${i}` }));
     }
-    // One translated, so the page boundaries hold a saved document too.
-    await entry(ids[250], "de", { title: "Doc 250 (de)" });
 
     const pages = await wholeQueue("locale=de&state=missing&limit=200");
     const seen = pages.flatMap(p => p.items).map(d => d.id);
+    // Five hundred and one documents, three pages, none twice: the cursor
+    // reaches where the worklist's offset paging capped out.
     expect(seen).toHaveLength(501);
     expect(new Set(seen).size).toBe(501);
     expect(ids.every(id => seen.includes(id))).toBe(true);
@@ -364,9 +374,16 @@ describe("the translation queue, per field", () => {
       internal: "Hidden work",
     });
     await createPage(t, { title: "Private page", team: "private" });
-    // A document whose only untranslated readable field is none: its one
-    // missing field is the hidden one, and the document has no work to show.
-    await createPage(t, { title: "Only hidden", internal: "Hidden too" });
+    // A document whose only untranslated field is the hidden one: its title
+    // is written in German (a create fills a blank title from the slug, so
+    // leaving it unwritten was never an option) and its summary holds no
+    // English value. Nothing readable is missing, and the document has no
+    // work this queue can offer.
+    const hiddenOnly = await createPage(t, {
+      title: "Only hidden",
+      internal: "Hidden too",
+    });
+    await entry(hiddenOnly, "de", { title: "Nur versteckt" });
     await t.nextly.create({
       collection: "secrets",
       locale: "en",
@@ -378,11 +395,11 @@ describe("the translation queue, per field", () => {
     // named: the caller may not know it exists. The hidden-only document is
     // absent: work nobody may see is not work this queue offers.
     expect(items.map(d => `${d.collection}:${d.id}`)).toEqual([`pages:${id}`]);
-    // The hidden field is absent by name, by value and by origin; the readable
-    // missing field is named beside it.
+    // The hidden field is absent by name, by value and by origin; the
+    // readable missing fields are named beside it, in the schema's order.
     expect(items[0].fields).toEqual([
-      { name: "summary", label: "summary", state: "missing" },
       { name: "title", label: "title", state: "missing" },
+      { name: "summary", label: "summary", state: "missing" },
     ]);
   });
 
@@ -457,11 +474,11 @@ describe("the translation queue, per field", () => {
     await t.nextly.updateSingle({
       slug: "banner",
       locale: "en",
-      data: { headline: "Sale" },
+      data: { headline: "Sale", _overwrite: true },
     } as never);
     // The Single's headline translated, then its source changed: one
     // out-of-date field on a Single, beside the collection's missing ones.
-    await t.nextly.update({
+    await t.nextly.updateSingle({
       slug: "banner",
       locale: "de",
       data: { headline: "Angebot", _overwrite: true },

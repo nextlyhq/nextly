@@ -12,8 +12,8 @@
  * asks when the translator leaves with words unsaved.
  *
  * The suggestion, the glossary terms and the language's style have their places
- * here and stand empty: they arrive with the deferred work (#2231), and the
- * item is built so they drop in without moving anything else.
+ * here and stand empty until those features exist, and the item is built so
+ * they drop in without moving anything else.
  *
  * @module components/features/translations/queue/QueueItem
  */
@@ -28,24 +28,18 @@ import {
 } from "react";
 import { FormProvider } from "react-hook-form";
 
-import type { LocaleTranslationMeta } from "@admin/components/features/entries/translation-meta";
-import { isRemovedFromCode } from "@admin/components/features/entries/removed-from-code-notice";
-import { RemovedFromCodeNotice } from "@admin/components/features/entries/RemovedFromCodeNotice";
 import { DocumentLockBanner } from "@admin/components/features/entries/EntryForm/DocumentLockBanner";
 import { UnsavedChangesGuard } from "@admin/components/features/entries/EntryForm/UnsavedChangesGuard";
 import { VersionConflictDialog } from "@admin/components/features/entries/EntryForm/VersionConflictDialog";
 import { EntryLocaleProvider } from "@admin/components/features/entries/EntryLocaleContext";
+import { isRemovedFromCode } from "@admin/components/features/entries/removed-from-code-notice";
+import { RemovedFromCodeNotice } from "@admin/components/features/entries/RemovedFromCodeNotice";
+import type { LocaleTranslationMeta } from "@admin/components/features/entries/translation-meta";
 import {
   languageStanding,
   saveReach,
   saveReachSentence,
 } from "@admin/components/features/translations/page/language-standing";
-import { claimFrom } from "@admin/components/features/translations/page/translation-save";
-import { TranslationCards } from "@admin/components/features/translations/page/TranslationCards";
-import {
-  TranslationFieldRow,
-  type TranslationLanguage,
-} from "@admin/components/features/translations/page/TranslationFieldRow";
 import {
   eligibleSources,
   shownSource,
@@ -56,19 +50,28 @@ import {
   valuesPerLanguage,
   type TranslationField,
 } from "@admin/components/features/translations/page/translation-fields";
+import { claimFrom } from "@admin/components/features/translations/page/translation-save";
+import { TranslationCards } from "@admin/components/features/translations/page/TranslationCards";
+import {
+  TranslationFieldRow,
+  type TranslationLanguage,
+} from "@admin/components/features/translations/page/TranslationFieldRow";
 import {
   unitAt,
   unitsByAddress,
 } from "@admin/components/features/translations/page/units";
+import { useClaimNotice } from "@admin/components/features/translations/page/useClaimNotice";
 import {
   useTranslationDocument,
   type DocumentRow,
 } from "@admin/components/features/translations/page/useTranslationDocument";
+import { useTranslationForm } from "@admin/components/features/translations/page/useTranslationForm";
 import {
-  useTranslationForm,
-} from "@admin/components/features/translations/page/useTranslationForm";
-import { useClaimNotice } from "@admin/components/features/translations/page/useClaimNotice";
-import { Alert, AlertDescription, Button, Skeleton } from "@admin/components/ui";
+  Alert,
+  AlertDescription,
+  Button,
+  Skeleton,
+} from "@admin/components/ui";
 import { useDocumentTitle } from "@admin/hooks/useDocumentTitle";
 import { useLocalization } from "@admin/hooks/useLocalization";
 import { editsOffered, useUpdateAnswer } from "@admin/hooks/useUpdateAnswer";
@@ -80,6 +83,13 @@ import type { QueueItemKey } from "./queue-items";
 /** What a reader who may look and not write is told, as the editor tells them. */
 const READ_ONLY_FOR_READER =
   "Your access lets you view this, but not change it. If you need to change it, ask an admin.";
+
+/**
+ * An item writes no container's texts. One array for every render: the form
+ * derives its starting values from it, and a clean form is reset whenever
+ * those change, so a new array per render would reset it on every render.
+ */
+const NO_CONTAINERS: readonly TranslationField[] = [];
 
 interface QueueItemProps {
   /** The field of the document being worked on. */
@@ -147,8 +157,8 @@ export function QueueItem(props: QueueItemProps): JSX.Element {
     return (
       <Alert>
         <AlertDescription>
-          This field isn&rsquo;t one you can read here. It may have been
-          removed from the collection, or your access may not include it.
+          This field isn&rsquo;t one you can read here. It may have been removed
+          from the collection, or your access may not include it.
         </AlertDescription>
       </Alert>
     );
@@ -168,6 +178,7 @@ export function QueueItem(props: QueueItemProps): JSX.Element {
       translations={translations}
       row={row}
       removed={removed}
+      offersEdits={offersEdits}
       readOnly={removed || !offersEdits}
       reload={read.reload}
       onSaved={props.onSaved}
@@ -186,6 +197,7 @@ interface LoadedItemProps extends QueueItemProps {
   translations: Record<string, LocaleTranslationMeta> | undefined;
   row: TranslationField;
   removed: boolean;
+  offersEdits: boolean;
   readOnly: boolean;
   reload: () => Promise<DocumentRow | undefined>;
 }
@@ -203,6 +215,7 @@ function LoadedItem(props: LoadedItemProps): JSX.Element {
     translations,
     row,
     removed,
+    offersEdits,
     readOnly,
     reload,
     onSaved,
@@ -236,6 +249,9 @@ function LoadedItem(props: LoadedItemProps): JSX.Element {
     ]
   );
   const listed = useMemo(() => unitsByAddress(units), [units]);
+  // Held across renders for the same reason as NO_CONTAINERS: the form's
+  // checks are made from it.
+  const rows = useMemo(() => [row], [row]);
 
   const editing = useTranslationForm({
     document: item.document,
@@ -243,8 +259,8 @@ function LoadedItem(props: LoadedItemProps): JSX.Element {
     fields: schema.fields,
     // One row in the send list: the save is one changed field plus the
     // version it was read at, and nothing else of the document moves.
-    rows: [row],
-    nested: [],
+    rows,
+    nested: NO_CONTAINERS,
     written,
     // Asked as the save is made, when the form's rows are there to read. The
     // source is the one shown, which is what the text on screen was made
@@ -319,7 +335,11 @@ function LoadedItem(props: LoadedItemProps): JSX.Element {
     target.code,
     schema.hasStatus ? live.status : undefined
   );
-  const reach = saveReachSentence(saveReach(schema, standing), schema, target.label);
+  const reach = saveReachSentence(
+    saveReach(schema, standing),
+    schema,
+    target.label
+  );
   const claimNotice = useClaimNotice(
     item.document,
     typeof live.id === "string" ? live.id : ""
@@ -509,8 +529,8 @@ function ItemRow(props: ItemRowProps): JSX.Element {
       onSourceChange={onSourceChange}
       outOfDate={outOfDate}
       readOnly={readOnly}
-      // The suggestion slot stands empty: suggestions are the deferred work
-      // (#2231), and this is where they land.
+      // The suggestion slot stands empty until suggestions exist, and this is
+      // where they land.
       suggestion={undefined}
     />
   );

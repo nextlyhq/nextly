@@ -174,11 +174,6 @@ import {
   type TranslationFilterState,
   type TranslationStatusFilter,
 } from "../../i18n/companion-join";
-import {
-  TRANSLATION_QUEUE_WORK,
-  type TranslationQueueWork,
-  type TranslationQueueWorkFilter,
-} from "../../i18n/translation-queue-states";
 import type { SanitizedLocalizationConfig } from "../../i18n/config/types";
 import { EVERY_TRANSLATION } from "../../i18n/locale-selector";
 import {
@@ -206,6 +201,11 @@ import {
   resolveCompanionSchemaReadiness,
 } from "../../i18n/runtime/companion-readiness";
 import { withComponentShapes } from "../../i18n/runtime/component-shapes";
+import {
+  TRANSLATION_QUEUE_WORK,
+  type TranslationQueueWork,
+  type TranslationQueueWorkFilter,
+} from "../../i18n/translation-queue-states";
 import { inReleaseCondition } from "../../releases/in-release-condition";
 import {
   NO_DECISIONS,
@@ -375,6 +375,26 @@ function collectionFieldsFor(collection: unknown): FieldDefinition[] {
 function namesHiddenColumn(tableName: string, path: string): boolean {
   const isHidden = hiddenColumnMatcher(tableName);
   return isHidden(path) || isHidden(path.split(".")[0]);
+}
+
+/**
+ * The companion table a translation condition reads: its name, the main table's id
+ * column it joins on, every localized column, and the ones among them that are not text.
+ */
+function translationConditionColumns(
+  companion: CompanionSchema,
+  mainIdColumn: unknown
+) {
+  return {
+    companionTableName: companion.companionTableName,
+    mainIdColumn,
+    localizedColumns: companion.localizedFields.map(f => f.column),
+    // A number, date or JSON column is non-blank when not null: compared
+    // with an empty string, PostgreSQL refuses the filter.
+    nonTextColumns: companion.localizedFields
+      .filter(f => f.nonText)
+      .map(f => f.column),
+  };
 }
 
 /**
@@ -864,6 +884,13 @@ interface FilteredReadParams {
    * would over-count.
    */
   translationFilter?: TranslationStatusFilter;
+  /**
+   * The translation queue's filter, already extracted by the caller
+   * (listEntries), which strips `_translationQueue` from the `where` it
+   * forwards exactly as it strips `_translated` — so the total counts the
+   * same documents the page lists.
+   */
+  translationQueueFilter?: TranslationQueueWorkFilter;
   /**
    * Workflow conditions (`_pendingChange`, `_inRelease`), already extracted by
    * the caller (listEntries), which strips them from the `where` it forwards
@@ -1931,14 +1958,7 @@ export class CollectionQueryService extends BaseService {
     const { filter } = args;
     if (!this.localization) return undefined;
     return buildTranslationStatusCondition({
-      companionTableName: companion.companionTableName,
-      mainIdColumn,
-      localizedColumns: companion.localizedFields.map(f => f.column),
-      // A number, date or JSON column is non-blank when not null: compared
-      // with an empty string, PostgreSQL refuses the filter.
-      nonTextColumns: companion.localizedFields
-        .filter(f => f.nonText)
-        .map(f => f.column),
+      ...translationConditionColumns(companion, mainIdColumn),
       hasStatus: companion.hasStatus,
       // 🔴 The PHYSICAL answer, not the declared one, and it is the same probe the per-row badge
       // resolves — so the tab and the badge cannot disagree about whether the question is even
@@ -2002,8 +2022,12 @@ export class CollectionQueryService extends BaseService {
   private extractTranslationQueueFilter(
     explicit: TranslationQueueWorkFilter | undefined,
     where: WhereFilter | undefined
-  ): { filter: TranslationQueueWorkFilter | null; cleanedWhere: WhereFilter | undefined } {
-    if (explicit !== undefined) return { filter: explicit, cleanedWhere: where };
+  ): {
+    filter: TranslationQueueWorkFilter | null;
+    cleanedWhere: WhereFilter | undefined;
+  } {
+    if (explicit !== undefined)
+      return { filter: explicit, cleanedWhere: where };
     if (!where || typeof where !== "object") {
       return { filter: null, cleanedWhere: where };
     }
@@ -2050,12 +2074,7 @@ export class CollectionQueryService extends BaseService {
     const missing =
       filter.work === "missing" || filter.work === "all"
         ? buildFieldMissingCondition({
-            companionTableName: companion.companionTableName,
-            mainIdColumn,
-            localizedColumns: companion.localizedFields.map(f => f.column),
-            nonTextColumns: companion.localizedFields
-              .filter(f => f.nonText)
-              .map(f => f.column),
+            ...translationConditionColumns(companion, mainIdColumn),
             defaultLocale: this.localization.defaultLocale,
             locale: filter.locale,
           })
@@ -2900,7 +2919,10 @@ export class CollectionQueryService extends BaseService {
       const queueCondition = await this.translationQueueCondition(
         companion,
         schema.id,
-        { collectionName: params.collectionName, filter: translationQueueFilter }
+        {
+          collectionName: params.collectionName,
+          filter: translationQueueFilter,
+        }
       );
       if (queueCondition) conditions.push(queueCondition);
     }
@@ -5513,6 +5535,7 @@ export class CollectionQueryService extends BaseService {
       // separately or the aggregate would find nothing and over-count.
       translationFilter: params.translationFilter,
       // Stripped with it, and passed separately for the same reason.
+      translationQueueFilter: params.translationQueueFilter,
       workflowFilter: params.workflowFilter,
       // Resolved once for this request by the caller; see the parameters.
       resolvedComponentTables: params.resolvedComponentTables,

@@ -20,9 +20,164 @@ import {
 import {
   queueDocumentFrom,
   queueDocumentParam,
+  queueTargetFrom,
   queueWorkFrom,
 } from "../queue-params";
 import { metadataVerdict } from "../TranslationQueue";
+
+const api = vi.hoisted(() => ({
+  findByID: vi.fn(),
+  update: vi.fn(),
+  entryUnits: vi.fn(),
+  getDocument: vi.fn(),
+  updateDocument: vi.fn(),
+  singleUnits: vi.fn(),
+}));
+const schemas = vi.hoisted(() => ({
+  collection: undefined as unknown,
+  single: undefined as unknown,
+}));
+const reader = vi.hoisted(() => ({
+  update: "allowed" as "allowed" | "refused",
+  readsTranslations: true,
+}));
+const branding = vi.hoisted(() => ({
+  value: {} as Record<string, unknown>,
+  status: { isPending: false, isUnavailable: false },
+}));
+
+vi.mock("@admin/services/entryApi", async importOriginal => {
+  const actual =
+    await importOriginal<typeof import("@admin/services/entryApi")>();
+  return {
+    ...actual,
+    entryApi: {
+      ...actual.entryApi,
+      findByID: api.findByID,
+      update: api.update,
+      translationUnits: api.entryUnits,
+    },
+  };
+});
+vi.mock("@admin/services/singleApi", async importOriginal => {
+  const actual =
+    await importOriginal<typeof import("@admin/services/singleApi")>();
+  return {
+    ...actual,
+    singleApi: {
+      ...actual.singleApi,
+      getDocument: api.getDocument,
+      updateDocument: api.updateDocument,
+      translationUnits: api.singleUnits,
+    },
+  };
+});
+vi.mock("@admin/hooks/queries/useCollections", async importOriginal => ({
+  ...(await importOriginal<
+    typeof import("@admin/hooks/queries/useCollections")
+  >()),
+  useCollectionSchema: (slug: string | undefined) => ({
+    data: slug === undefined ? undefined : schemas.collection,
+    isLoading: false,
+    error: null,
+  }),
+}));
+vi.mock("@admin/hooks/queries/useSingles", async importOriginal => ({
+  ...(await importOriginal<typeof import("@admin/hooks/queries/useSingles")>()),
+  useSingleSchema: (slug: string | undefined) => ({
+    data: slug === undefined ? undefined : schemas.single,
+    isLoading: false,
+    error: null,
+  }),
+}));
+vi.mock("@admin/hooks/useCanRequest", async importOriginal => ({
+  ...(await importOriginal<typeof import("@admin/hooks/useCanRequest")>()),
+  useCanRequest: () => reader.readsTranslations,
+}));
+vi.mock("@admin/hooks/useUpdateAnswer", async importOriginal => ({
+  ...(await importOriginal<typeof import("@admin/hooks/useUpdateAnswer")>()),
+  useUpdateAnswer: () => reader.update,
+}));
+vi.mock("@admin/hooks/queries/useDocumentLockHolder", () => ({
+  useDocumentLockHolder: () => null,
+}));
+vi.mock("@admin/hooks/useCurrentUserId", () => ({
+  useCurrentUserId: () => "me",
+}));
+vi.mock("@admin/context/providers/BrandingProvider", () => ({
+  useBranding: () => branding.value,
+  useBrandingStatus: () => branding.status,
+}));
+
+const COLLECTION = {
+  name: "pages",
+  label: "Pages",
+  localized: true,
+  status: true,
+  draftsEnabled: false,
+  admin: { useAsTitle: "title" },
+  fields: [
+    { name: "title", type: "text", label: "Title" },
+    { name: "summary", type: "textarea", label: "Summary" },
+  ],
+};
+const PUBLISHED = { translated: true, status: "published" };
+// The Spanish title was written from an older English one, which is why it is
+// out of date: the item shows the older text, to be written over.
+const WRITTEN = {
+  id: "a1",
+  title: "Sobre",
+  summary: "",
+  status: "published",
+  _rev: "3.es:1",
+  _translations: {
+    en: PUBLISHED,
+    es: {
+      ...PUBLISHED,
+      fields: { title: { origin: "person", outOfDate: true } },
+    },
+  },
+};
+const LIVE = {
+  ...WRITTEN,
+  _translations: undefined,
+  _allLocales: {
+    title: { en: "About", es: "Sobre" },
+    summary: { en: "A summary", es: "" },
+  },
+};
+const UNITS = [
+  {
+    address: [{ field: "title" }],
+    key: "title",
+    path: "title",
+    value: "Sobre",
+    canEdit: true,
+    // The server says the source moved since this was made from it, which
+    // is why the item is on the out-of-date list at all.
+    outOfDate: true,
+    sources: [{ locale: "en", value: "About", fingerprint: "f1" }],
+    suggestion: null,
+  },
+  {
+    address: [{ field: "summary" }],
+    key: "summary",
+    path: "summary",
+    value: null,
+    canEdit: true,
+    sources: [{ locale: "en", value: "A summary", fingerprint: "f2" }],
+    suggestion: null,
+  },
+];
+
+const ITEM = {
+  document: { kind: "collection", slug: "pages", id: "a1" } as const,
+  field: "title",
+  title: "About",
+  collectionLabel: "Pages",
+  fieldLabel: "Title",
+  state: "outOfDate",
+};
 
 describe("the queue's items, as a sequence", () => {
   const row: QueueDocumentFields = {
@@ -69,7 +224,9 @@ describe("the queue's items, as a sequence", () => {
     // At the end there is no wrap-around: undefined, and the caller says so.
     expect(nextItemAfter(items, items[2], undefined)).toBeUndefined();
     // A saved field judged gone: next skips it on the list it leaves behind.
-    expect(nextItemAfter(items, items[1], itemKeyOf(items[1]))).toEqual(items[2]);
+    expect(nextItemAfter(items, items[1], itemKeyOf(items[1]))).toEqual(
+      items[2]
+    );
   });
 
   it("drops one item and keeps the order", () => {
@@ -81,6 +238,21 @@ describe("the queue's items, as a sequence", () => {
 });
 
 describe("the queue's address", () => {
+  const TARGETS = ["es", "ar"];
+
+  it("refuses the source language, and keeps a language the queue translates into", () => {
+    // `en` is the source: nothing is ever missing in it, so its queue would
+    // be a confident, meaningless answer.
+    expect(queueTargetFrom("en", TARGETS)).toBe("es");
+    // The control: falling back every time would ignore every saved link.
+    expect(queueTargetFrom("ar", TARGETS)).toBe("ar");
+  });
+
+  it("starts at the first language when the URL names none, and has none on a one-language site", () => {
+    expect(queueTargetFrom(undefined, TARGETS)).toBe("es");
+    expect(queueTargetFrom("en", [])).toBeUndefined();
+  });
+
   it("reads the work a URL names, or missing where it names none", () => {
     expect(queueWorkFrom(undefined)).toBe("missing");
     expect(queueWorkFrom("outOfDate")).toBe("outOfDate");
@@ -103,10 +275,18 @@ describe("the queue's address", () => {
 
 describe("the screen's verdict about its languages", () => {
   it("tells in flight, failed, and one-language apart", () => {
-    expect(metadataVerdict({ pending: true, unavailable: false, enabled: false })).toBe("pending");
-    expect(metadataVerdict({ pending: false, unavailable: true, enabled: false })).toBe("unavailable");
-    expect(metadataVerdict({ pending: false, unavailable: false, enabled: false })).toBe("single-language");
-    expect(metadataVerdict({ pending: false, unavailable: false, enabled: true })).toBe("ready");
+    expect(
+      metadataVerdict({ pending: true, unavailable: false, enabled: false })
+    ).toBe("pending");
+    expect(
+      metadataVerdict({ pending: false, unavailable: true, enabled: false })
+    ).toBe("unavailable");
+    expect(
+      metadataVerdict({ pending: false, unavailable: false, enabled: false })
+    ).toBe("single-language");
+    expect(
+      metadataVerdict({ pending: false, unavailable: false, enabled: true })
+    ).toBe("ready");
   });
 });
 
@@ -123,7 +303,7 @@ describe("the queue's list", () => {
 
   it("groups the fields by document, and hands the clicked one back", async () => {
     const onSelect = vi.fn();
-    const { default: QueueList } = await import("../QueueList");
+    const { QueueList } = await import("../QueueList");
     renderWithProviders(
       <QueueList
         pages={[{ documents: [row], meta: { total: 1, limit: 50 } }]}
@@ -148,7 +328,7 @@ describe("the queue's list", () => {
   });
 
   it("says when there is nothing, and hedges it while some source went unchecked", async () => {
-    const { default: QueueList } = await import("../QueueList");
+    const { QueueList } = await import("../QueueList");
     renderWithProviders(
       <QueueList
         pages={[{ documents: [], meta: { total: 0, limit: 50 } }]}
@@ -187,13 +367,15 @@ describe("the queue's list", () => {
     );
     expect(screen.getByText(/Not everything was checked/)).toBeTruthy();
     expect(
-      screen.getByText(/Nothing was found in the sources that could be checked\./)
+      screen.getByText(
+        /Nothing was found in the sources that could be checked\./
+      )
     ).toBeTruthy();
   });
 
   it("offers Load more while the cursor says more is known", async () => {
     const onLoadMore = vi.fn();
-    const { default: QueueList } = await import("../QueueList");
+    const { QueueList } = await import("../QueueList");
     renderWithProviders(
       <QueueList
         pages={[
@@ -219,156 +401,6 @@ describe("the queue's list", () => {
 });
 
 describe("the queue's item", () => {
-  const api = vi.hoisted(() => ({
-    findByID: vi.fn(),
-    update: vi.fn(),
-    entryUnits: vi.fn(),
-    getDocument: vi.fn(),
-    updateDocument: vi.fn(),
-    singleUnits: vi.fn(),
-  }));
-  const schemas = vi.hoisted(() => ({
-    collection: undefined as unknown,
-    single: undefined as unknown,
-  }));
-  const reader = vi.hoisted(() => ({
-    update: "allowed" as "allowed" | "refused",
-    readsTranslations: true,
-  }));
-  const branding = vi.hoisted(() => ({
-    value: {} as Record<string, unknown>,
-    status: { isPending: false, isUnavailable: false },
-  }));
-
-  vi.mock("@admin/services/entryApi", async importOriginal => {
-    const actual =
-      await importOriginal<typeof import("@admin/services/entryApi")>();
-    return {
-      ...actual,
-      entryApi: {
-        ...actual.entryApi,
-        findByID: api.findByID,
-        update: api.update,
-        translationUnits: api.entryUnits,
-      },
-    };
-  });
-  vi.mock("@admin/services/singleApi", async importOriginal => {
-    const actual =
-      await importOriginal<typeof import("@admin/services/singleApi")>();
-    return {
-      ...actual,
-      singleApi: {
-        ...actual.singleApi,
-        getDocument: api.getDocument,
-        updateDocument: api.updateDocument,
-        translationUnits: api.singleUnits,
-      },
-    };
-  });
-  vi.mock("@admin/hooks/queries/useCollections", async importOriginal => ({
-    ...(await importOriginal<
-      typeof import("@admin/hooks/queries/useCollections")
-    >()),
-    useCollectionSchema: (slug: string | undefined) => ({
-      data: slug === undefined ? undefined : schemas.collection,
-      isLoading: false,
-      error: null,
-    }),
-  }));
-  vi.mock("@admin/hooks/queries/useSingles", async importOriginal => ({
-    ...(await importOriginal<typeof import("@admin/hooks/queries/useSingles")>()),
-    useSingleSchema: (slug: string | undefined) => ({
-      data: slug === undefined ? undefined : schemas.single,
-      isLoading: false,
-      error: null,
-    }),
-  }));
-  vi.mock("@admin/hooks/useCanRequest", async importOriginal => ({
-    ...(await importOriginal<typeof import("@admin/hooks/useCanRequest")>()),
-    useCanRequest: () => reader.readsTranslations,
-  }));
-  vi.mock("@admin/hooks/useUpdateAnswer", async importOriginal => ({
-    ...(await importOriginal<typeof import("@admin/hooks/useUpdateAnswer")>()),
-    useUpdateAnswer: () => reader.update,
-  }));
-  vi.mock("@admin/hooks/queries/useDocumentLockHolder", () => ({
-    useDocumentLockHolder: () => null,
-  }));
-  vi.mock("@admin/hooks/useCurrentUserId", () => ({
-    useCurrentUserId: () => "me",
-  }));
-  vi.mock("@admin/context/providers/BrandingProvider", () => ({
-    useBranding: () => branding.value,
-    useBrandingStatus: () => branding.status,
-  }));
-
-  const COLLECTION = {
-    name: "pages",
-    label: "Pages",
-    localized: true,
-    status: true,
-    draftsEnabled: false,
-    admin: { useAsTitle: "title" },
-    fields: [
-      { name: "title", type: "text", label: "Title" },
-      { name: "summary", type: "textarea", label: "Summary" },
-    ],
-  };
-  const PUBLISHED = { translated: true, status: "published" };
-  const WRITTEN = {
-    id: "a1",
-    title: "About",
-    summary: "",
-    status: "published",
-    _rev: "3.es:1",
-    _translations: {
-      en: PUBLISHED,
-      es: { ...PUBLISHED, fields: { title: { origin: "person", outOfDate: true } } },
-    },
-  };
-  const LIVE = {
-    ...WRITTEN,
-    _translations: undefined,
-    _allLocales: {
-      title: { en: "About", es: "" },
-      summary: { en: "A summary", es: "" },
-    },
-  };
-  const UNITS = [
-    {
-      address: [{ field: "title" }],
-      key: "title",
-      path: "title",
-      value: "",
-      canEdit: true,
-      sources: [
-        { locale: "en", value: "About", fingerprint: "f1" },
-      ],
-      suggestion: null,
-    },
-    {
-      address: [{ field: "summary" }],
-      key: "summary",
-      path: "summary",
-      value: null,
-      canEdit: true,
-      sources: [
-        { locale: "en", value: "A summary", fingerprint: "f2" },
-      ],
-      suggestion: null,
-    },
-  ];
-
-  const ITEM = {
-    document: { kind: "collection", slug: "pages", id: "a1" } as const,
-    field: "title",
-    title: "About",
-    collectionLabel: "Pages",
-    fieldLabel: "Title",
-    state: "outOfDate",
-  };
-
   beforeEach(() => {
     vi.clearAllMocks();
     window.history.replaceState(null, "", "/admin/translations?locale=es");
@@ -414,12 +446,11 @@ describe("the queue's item", () => {
     // The source is beside the text being written, and the mark says why the
     // item is here.
     await within(group).findByText("About");
-    expect(screen.getByText("Out of date")).toBeTruthy();
+    expect(within(group).getByText("out of date")).toBeTruthy();
 
-    await userEvent.type(
-      within(group).getByRole("textbox", { name: "Title" }),
-      "Acerca"
-    );
+    const input = within(group).getByRole("textbox", { name: "Title" });
+    await userEvent.clear(input);
+    await userEvent.type(input, "Acerca");
     await userEvent.click(
       screen.getByRole("button", { name: "Save and next" })
     );
@@ -449,10 +480,13 @@ describe("the queue's item", () => {
       />
     );
     await screen.findByRole("group", { name: "Title" });
-    expect(screen.getByText(/may only look/)).toBeTruthy();
+    expect(screen.getByText(/view this, but not change it/)).toBeTruthy();
     expect(
-      (screen.getByRole("button", { name: "Save and next" }) as HTMLButtonElement)
-        .disabled
+      (
+        screen.getByRole("button", {
+          name: "Save and next",
+        }) as HTMLButtonElement
+      ).disabled
     ).toBe(true);
   });
 
@@ -460,7 +494,12 @@ describe("the queue's item", () => {
     const { QueueItem } = await import("../QueueItem");
     const onSaved = vi.fn();
     api.update.mockRejectedValue({
-      response: { status: 400, data: { errors: [{ path: "title", code: "invalid", message: "Too long." }] } },
+      response: {
+        status: 400,
+        data: {
+          errors: [{ path: "title", code: "invalid", message: "Too long." }],
+        },
+      },
     });
     renderWithProviders(
       <QueueItem
@@ -473,10 +512,9 @@ describe("the queue's item", () => {
       />
     );
     const group = await screen.findByRole("group", { name: "Title" });
-    await userEvent.type(
-      within(group).getByRole("textbox", { name: "Title" }),
-      "Acerca"
-    );
+    const input = within(group).getByRole("textbox", { name: "Title" });
+    await userEvent.clear(input);
+    await userEvent.type(input, "Acerca");
     await userEvent.click(
       screen.getByRole("button", { name: "Save and next" })
     );

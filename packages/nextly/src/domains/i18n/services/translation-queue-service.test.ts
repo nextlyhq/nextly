@@ -12,7 +12,10 @@ describe("the queue cursor", () => {
   it("travels round the wire as itself", () => {
     const cursor = {
       v: 1 as const,
-      collections: { pages: ["2026-12-06T10:00:00.000Z", "doc-1"], notes: null },
+      collections: {
+        pages: ["2026-12-06T10:00:00.000Z", "doc-1"],
+        notes: null,
+      },
       singlesDone: ["banner"],
     };
     expect(decodeQueueCursor(encodeQueueCursor(cursor))).toEqual(cursor);
@@ -23,7 +26,9 @@ describe("the queue cursor", () => {
     expect(decodeQueueCursor(undefined)).toBeNull();
     expect(decodeQueueCursor("")).toBeNull();
     expect(decodeQueueCursor("not base64 at all!!!")).toBeNull();
-    expect(decodeQueueCursor(encodeQueueCursor({ unexpected: true } as never))).toBeNull();
+    expect(
+      decodeQueueCursor(encodeQueueCursor({ unexpected: true } as never))
+    ).toBeNull();
     // A cursor of another version is one nothing can read.
     expect(
       decodeQueueCursor(
@@ -45,7 +50,10 @@ describe("the queue cursor", () => {
     const mixed = Buffer.from(
       JSON.stringify({
         v: 1,
-        collections: { pages: ["2026-12-06T10:00:00.000Z", "a"], notes: "junk" },
+        collections: {
+          pages: ["2026-12-06T10:00:00.000Z", "a"],
+          notes: "junk",
+        },
         singlesDone: ["banner", 7],
       })
     ).toString("base64url");
@@ -66,23 +74,38 @@ describe("the queue's order", () => {
 
   it("orders by the instant, most recent first", () => {
     expect(
-      byQueueOrder(at("2026-12-06T10:00:00.000Z", "a"), at("2026-12-05T10:00:00.000Z", "b"))
+      byQueueOrder(
+        at("2026-12-06T10:00:00.000Z", "a"),
+        at("2026-12-05T10:00:00.000Z", "b")
+      )
     ).toBeLessThan(0);
     expect(
-      byQueueOrder(at("2026-12-05T10:00:00.000Z", "b"), at("2026-12-06T10:00:00.000Z", "a"))
+      byQueueOrder(
+        at("2026-12-05T10:00:00.000Z", "b"),
+        at("2026-12-06T10:00:00.000Z", "a")
+      )
     ).toBeGreaterThan(0);
-    // One moment spelled two ways is one position.
+    // One moment, different ids: the id decides, ascending.
     expect(
-      byQueueOrder(at("2026-12-06T10:00:00.000Z", "a"), at("2026-12-06T10:00:00.000Z", "z"))
-    ).toBe(0);
+      byQueueOrder(
+        at("2026-12-06T10:00:00.000Z", "a"),
+        at("2026-12-06T10:00:00.000Z", "z")
+      )
+    ).toBeLessThan(0);
   });
 
   it("breaks a tie by the id, ascending", () => {
     expect(
-      byQueueOrder(at("2026-12-06T10:00:00.000Z", "a"), at("2026-12-06T10:00:00.000Z", "b"))
+      byQueueOrder(
+        at("2026-12-06T10:00:00.000Z", "a"),
+        at("2026-12-06T10:00:00.000Z", "b")
+      )
     ).toBeLessThan(0);
     expect(
-      byQueueOrder(at("2026-12-06T10:00:00.000Z", "b"), at("2026-12-06T10:00:00.000Z", "a"))
+      byQueueOrder(
+        at("2026-12-06T10:00:00.000Z", "b"),
+        at("2026-12-06T10:00:00.000Z", "a")
+      )
     ).toBeGreaterThan(0);
   });
 
@@ -94,21 +117,42 @@ describe("the queue's order", () => {
       byQueueOrder(at("2026-12-06T10:00:00.000Z", "b"), at("not a date", "a"))
     ).toBeLessThan(0);
     // Two unparseable stamps are one tie, broken by the id.
-    expect(byQueueOrder(at("not a date", "b"), at("also not", "a"))).toBeGreaterThan(0);
+    expect(
+      byQueueOrder(at("not a date", "b"), at("also not", "a"))
+    ).toBeGreaterThan(0);
   });
 
-  it("seeks strictly after a position", () => {
+  it("seeks strictly past a position, further down a most-recent-first list", () => {
     const at = (updatedAt: string, id: string) => ({ updatedAt, id });
-    expect(standsAfter(at("2026-12-05T10:00:00.000Z", "z"), ["2026-12-06T10:00:00.000Z", "a"])).toBe(
-      false
-    );
-    expect(standsAfter(at("2026-12-06T10:00:00.000Z", "b"), ["2026-12-06T10:00:00.000Z", "a"])).toBe(
-      true
-    );
-    // The position itself is never after itself: a seek cannot serve the same row twice.
-    expect(standsAfter(at("2026-12-06T10:00:00.000Z", "a"), ["2026-12-06T10:00:00.000Z", "a"])).toBe(
-      false
-    );
+    // The list runs newest first, so the rows past a position are its ELDERS:
+    // a row the position's document was written after stands after it.
+    expect(
+      standsAfter(at("2026-12-05T10:00:00.000Z", "z"), [
+        "2026-12-06T10:00:00.000Z",
+        "a",
+      ])
+    ).toBe(true);
+    // The same instant, greater id: the tie-break's later side.
+    expect(
+      standsAfter(at("2026-12-06T10:00:00.000Z", "b"), [
+        "2026-12-06T10:00:00.000Z",
+        "a",
+      ])
+    ).toBe(true);
+    // A row the position stands after -- newer, or the position itself -- is
+    // not past it: a seek cannot serve the same row twice.
+    expect(
+      standsAfter(at("2026-12-06T10:00:00.000Z", "a"), [
+        "2026-12-06T10:00:00.000Z",
+        "a",
+      ])
+    ).toBe(false);
+    expect(
+      standsAfter(at("2026-12-07T10:00:00.000Z", "a"), [
+        "2026-12-06T10:00:00.000Z",
+        "a",
+      ])
+    ).toBe(false);
   });
 });
 
@@ -136,15 +180,18 @@ describe("the queue's field classification", () => {
     ]);
   });
 
-  it("asks for a value in both languages before it calls a field missing", () => {
+  it("tells a language nobody wrote from a field a rule refused", () => {
     const fields = classifyQueueFields({
       ...base,
       work: "missing",
-      // `internal` is withheld in German by a read rule: absent there, it is
-      // never named, whatever the predicate saw.
+      // German holds no value anywhere -- no key of it on any field -- so
+      // the title is missing work. `secret` has no German key EITHER, but
+      // German stands beside it on the title: secret's read refused it
+      // there, and the queue names no field its caller cannot see.
       perLanguage: {
-        title: { en: "Hello" },
-        internal: { en: "Hidden" },
+        title: { en: "Hello", de: "" },
+        secret: { en: "Hidden" },
+        summary: { en: "A summary", de: "Zusammenfassung" },
       },
     });
     expect(fields).toEqual([
@@ -191,7 +238,9 @@ describe("the queue's field classification", () => {
         work: "outOfDate",
         documentOutOfDate: true,
         perLanguage,
-        drafted: { title: { origin: "person", sourceLocale: "en", outOfDate: true } },
+        drafted: {
+          title: { origin: "person", sourceLocale: "en", outOfDate: true },
+        },
       }).map(f => f.state)
     ).toEqual(["outOfDate"]);
   });
@@ -214,10 +263,9 @@ describe("the queue's field classification", () => {
     expect(
       classifyQueueFields({ ...args, work: "outOfDate" }).map(f => f.name)
     ).toEqual(["told"]);
-    expect(classifyQueueFields({ ...args, work: "all" }).map(f => f.name)).toEqual([
-      "missing",
-      "told",
-    ]);
+    expect(
+      classifyQueueFields({ ...args, work: "all" }).map(f => f.name)
+    ).toEqual(["missing", "told"]);
   });
 
   it("labels a field as its schema does", () => {

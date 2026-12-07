@@ -23,28 +23,23 @@
  * @module api/translation-queue
  */
 
-import {
-  readLanguagesFor,
-  withRuleLanguage,
-} from "../auth/access/rule-language";
 import { container, getService } from "../di";
 import { getAdapterFromDI } from "../dispatcher/helpers/di";
 import { COMPANION_UPDATED_AT_COLUMN } from "../domains/i18n/companion-columns";
-import { resolveCompanionColumn } from "../domains/i18n/runtime/companion-readiness";
+import { appLocalization } from "../domains/i18n/configured-locales";
 import {
   fieldProvenanceOf,
   provenanceFieldsOf,
 } from "../domains/i18n/provenance/field-status";
 import { translationProvenancePresent } from "../domains/i18n/provenance/record-provenance";
 import { buildCompanionSchema } from "../domains/i18n/runtime/companion-io";
-import { appLocalization } from "../domains/i18n/configured-locales";
+import { resolveCompanionColumn } from "../domains/i18n/runtime/companion-readiness";
 import {
   byQueueOrder,
   classifyQueueFields,
   decodeQueueCursor,
   encodeQueueCursor,
   type QueueCursor,
-  type QueueDocument,
 } from "../domains/i18n/services/translation-queue-service";
 import {
   AUTHORIZATION_CONCURRENCY,
@@ -60,6 +55,7 @@ import {
 } from "../domains/i18n/services/translation-worklist-service";
 import {
   TRANSLATION_QUEUE_WORK,
+  type QueueDocument,
   type TranslationQueueResponse,
   type TranslationQueueWork,
 } from "../domains/i18n/translation-queue-states";
@@ -69,20 +65,14 @@ import { getCachedNextly } from "../init";
 import type { CollectionsHandler } from "../services/collections-handler";
 import type { ReadCaller } from "../services/dashboard/readable-resources";
 
-import {
-  authenticatedRead,
-  readCaller,
-  PRIVATE_NO_STORE_HEADERS,
-} from "./authenticated-read";
+import { readCaller, PRIVATE_NO_STORE_HEADERS } from "./authenticated-read";
 import { respondData } from "./response-shapes";
 import {
   assertConfiguredLocale,
-  DEFAULT_LIMIT,
+  authenticatedLocaleRead,
   localizedCollections,
-  MAX_LIMIT,
   parseLimit,
-  readableCollections,
-  resolveStalenessCapability,
+  readableLocalizedSources,
 } from "./translations";
 import { withErrorHandler } from "./with-error-handler";
 
@@ -141,8 +131,14 @@ function perLanguageOf(
   const every = row._allLocales;
   const out: Record<string, Record<string, unknown>> = {};
   if (typeof every !== "object" || every === null) return out;
-  for (const [name, values] of Object.entries(every as Record<string, unknown>)) {
-    if (typeof values === "object" && values !== null && !Array.isArray(values)) {
+  for (const [name, values] of Object.entries(
+    every as Record<string, unknown>
+  )) {
+    if (
+      typeof values === "object" &&
+      values !== null &&
+      !Array.isArray(values)
+    ) {
       out[name] = values as Record<string, unknown>;
     }
   }
@@ -164,7 +160,7 @@ function overviewOf(
   if (typeof all !== "object" || all === null) return undefined;
   const mine = (all as Record<string, unknown>)[locale];
   if (typeof mine !== "object" || mine === null) return undefined;
-  return mine as { stale?: boolean; fields?: Record<string, FieldAnswer> };
+  return mine;
 }
 
 /** A field's label as its schema names it, or its name where it names none. */
@@ -218,7 +214,9 @@ function companionFor(
   return buildCompanionSchema({
     slug: record.slug,
     tableName: record.tableName,
-    fields: record.fields as Parameters<typeof buildCompanionSchema>[0]["fields"],
+    fields: record.fields as Parameters<
+      typeof buildCompanionSchema
+    >[0]["fields"],
     dialect,
     status: record.hasStatus,
   });
@@ -243,21 +241,10 @@ function companionFor(
  *   - cursor: the previous answer's `meta.nextCursor`, as it was given
  */
 export const getTranslationQueue = withErrorHandler(async (req: Request) => {
-  const { auth, searchParams } = await authenticatedRead(req);
-  const requested = searchParams.get("locale");
-  // Required, and refused rather than defaulted: a queue for a language nobody
-  // asked about is a list of work that is not theirs, as for the worklist.
-  if (requested === null || requested === "") {
-    throw NextlyError.validation({
-      errors: [
-        {
-          path: "locale",
-          code: "required",
-          message: "A `locale` is required: the queue answers for one language.",
-        },
-      ],
-    });
-  }
+  const { auth, searchParams, requested } = await authenticatedLocaleRead(
+    req,
+    "queue"
+  );
   const work = parseWork(searchParams.get("state"));
   const limit = parseLimit(searchParams.get("limit"));
   const cursor = decodeQueueCursor(searchParams.get("cursor"));
@@ -266,32 +253,21 @@ export const getTranslationQueue = withErrorHandler(async (req: Request) => {
   const locale = assertConfiguredLocale(requested);
   // The locale check above threw if the app has no localization, so the config
   // is here — the default language is what every missing field is missing from.
-  const defaultLocale =
-    appLocalization()?.defaultLocale ?? locale;
+  const defaultLocale = appLocalization()?.defaultLocale ?? locale;
   const handler = container.get<CollectionsHandler>("collectionsHandler");
   const caller = await readCaller(auth);
   const adapter = getAdapterFromDI();
 
   const localized = await localizedCollections();
-  // The read decision is told the languages this queue reads: the one worked on,
-  // and those its titles are read in, as the worklist resolves them.
-  const titleLanguages = readLanguagesFor(appLocalization(), undefined).locales;
-  const readable = await withRuleLanguage(
-    { locale, locales: [...new Set([...titleLanguages, locale])] },
-    () =>
-      readableCollections(
-        caller,
-        localized.map(c => c.slug)
-      )
-  );
-
   // The staleness half of the question is only answerable where the translations
   // table records when each language was written. Resolved for the states that
   // read it, and its cost left unpaid for `missing`.
-  const staleCapability =
-    work === "missing"
-      ? null
-      : await resolveStalenessCapability(localized, readable);
+  const { readable, staleCapability } = await readableLocalizedSources(
+    caller,
+    locale,
+    localized,
+    work !== "missing"
+  );
   const withCapability = staleCapability?.collections ?? localized;
 
   // The same classification the worklist applies. `all` keeps every readable
@@ -307,9 +283,7 @@ export const getTranslationQueue = withErrorHandler(async (req: Request) => {
   const bySlug = new Map(eligible.map(c => [c.slug, c]));
 
   const provenancePresent =
-    adapter !== undefined
-      ? await translationProvenancePresent(adapter)
-      : false;
+    adapter !== undefined ? await translationProvenancePresent(adapter) : false;
   const drizzle =
     adapter !== undefined && provenancePresent
       ? adapter.getDrizzle<never>()
@@ -405,7 +379,7 @@ export const getTranslationQueue = withErrorHandler(async (req: Request) => {
       const drafted =
         companion !== null && drizzle !== undefined
           ? await fieldProvenanceOf(
-              drizzle as never,
+              drizzle,
               adapter.dialect,
               {
                 scopeKind: "collection",
@@ -414,9 +388,7 @@ export const getTranslationQueue = withErrorHandler(async (req: Request) => {
               },
               docs.map(doc => worklistId(doc)),
               "draft"
-            ).catch(
-              () => new Map<string, Record<string, FieldAnswer>>()
-            )
+            ).catch(() => new Map<string, Record<string, FieldAnswer>>())
           : new Map<string, Record<string, FieldAnswer>>();
       const documents: QueueDocument[] = [];
       for (const doc of docs) {
@@ -729,7 +701,7 @@ async function singleWork(args: {
       const drafted =
         companion !== null && drizzle !== undefined
           ? await fieldProvenanceOf(
-              drizzle as never,
+              drizzle,
               adapter.dialect,
               {
                 scopeKind: "single",

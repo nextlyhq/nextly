@@ -40,7 +40,7 @@ export interface QueueItemKey {
 }
 
 /** The document a server row addresses, as the URL parameter spells it. */
-export function documentOf(row: QueueDocumentFields): QueueDocument {
+function documentOf(row: QueueDocumentFields): QueueDocument {
   return row.kind === "single"
     ? { kind: "single", slug: row.collection }
     : { kind: "collection", slug: row.collection, id: row.id };
@@ -89,10 +89,17 @@ export function nextItemAfter(
   current: QueueItemKey | undefined,
   gone: string | undefined
 ): QueueItemKey | undefined {
-  const left = gone === undefined ? items : items.filter(i => itemKeyOf(i) !== gone);
-  if (current === undefined) return left[0];
-  const at = left.findIndex(i => itemKeyOf(i) === itemKeyOf(current));
-  return at === -1 ? left[0] : left[at + 1];
+  if (current === undefined) return items[0];
+  // Where current stood in the page's own order, served or not: the run goes
+  // FORWARD from there, and the list's end ends it. An item already served
+  // (`gone`) is passed over, and unsaved items before the one just saved
+  // wait where they are -- the refetched list brings them back to the top.
+  const at = items.findIndex(i => itemKeyOf(i) === itemKeyOf(current));
+  if (at === -1) return undefined;
+  for (let i = at + 1; i < items.length; i += 1) {
+    if (gone === undefined || itemKeyOf(items[i]) !== gone) return items[i];
+  }
+  return undefined;
 }
 
 /** The list once `gone` has been served: the same order, one item fewer. */

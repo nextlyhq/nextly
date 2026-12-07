@@ -16,17 +16,10 @@
  * @module components/features/translations/queue/TranslationQueue
  */
 
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useState,
-  type JSX,
-} from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo, useState, type JSX } from "react";
 
-import { PageHeader } from "@nextlyhq/ui";
-
+import type { TranslationLanguage } from "@admin/components/features/translations/page/TranslationFieldRow";
 import {
   Alert,
   AlertDescription,
@@ -44,15 +37,11 @@ import {
   Skeleton,
 } from "@admin/components/ui";
 import { useBrandingStatus } from "@admin/context/providers/BrandingProvider";
-import type { TranslationLanguage } from "@admin/components/features/translations/page/TranslationFieldRow";
 import { singleDocumentKeys } from "@admin/hooks/queries/useSingles";
 import { useLocalization } from "@admin/hooks/useLocalization";
 import { setSearchParam, setSearchParams } from "@admin/lib/navigation";
 import { entryKeys } from "@admin/services/entryApi";
 
-import { QueueItem } from "./QueueItem";
-import { QueueList } from "./QueueList";
-import { useTranslationQueue } from "./useTranslationQueue";
 import {
   flattenQueueItems,
   itemKeyOf,
@@ -60,13 +49,16 @@ import {
   type QueueDocumentFields,
   type QueueItemKey,
 } from "./queue-items";
+import type { queueDocumentFrom, queueWorkFrom } from "./queue-params";
 import {
   QUEUE_PARAMS,
   QUEUE_WORK_LABELS,
-  queueDocumentFrom,
   queueDocumentParam,
-  queueWorkFrom,
+  queueTargetFrom,
 } from "./queue-params";
+import { QueueItem } from "./QueueItem";
+import { QueueList } from "./QueueList";
+import { useTranslationQueue } from "./useTranslationQueue";
 
 /**
  * Which of three situations this screen is actually in.
@@ -95,7 +87,11 @@ export function metadataVerdict({
 }
 
 /** What to show when the languages cannot be listed, and why. */
-function MetadataNotice({ verdict }: { verdict: MetadataVerdict }): JSX.Element {
+function MetadataNotice({
+  verdict,
+}: {
+  verdict: MetadataVerdict;
+}): JSX.Element {
   if (verdict === "pending") {
     return (
       <div className="flex flex-col gap-2">
@@ -110,8 +106,8 @@ function MetadataNotice({ verdict }: { verdict: MetadataVerdict }): JSX.Element 
       <Alert>
         <AlertTitle>Couldn&rsquo;t load this app&rsquo;s languages</AlertTitle>
         <AlertDescription>
-          The workspace settings didn&rsquo;t load, so there is nothing to list a
-          language&rsquo;s work against yet. Reloading usually resolves it.
+          The workspace settings didn&rsquo;t load, so there is nothing to list
+          a language&rsquo;s work against yet. Reloading usually resolves it.
         </AlertDescription>
       </Alert>
     );
@@ -191,17 +187,17 @@ export function TranslationQueue({
   const [held, setHeld] = useState<HeldMove | undefined>(undefined);
   // Keys served earlier in this run, dropped from the list locally until the
   // server's answer agrees — a save must never offer its own item again.
-  const [removedKeys, setRemovedKeys] = useState<ReadonlySet<string>>(new Set());
+  const [removedKeys, setRemovedKeys] = useState<ReadonlySet<string>>(
+    new Set()
+  );
 
-  // The language is resolved BEFORE the query, as the worklist resolved it: a
-  // URL naming the SOURCE language is a configured locale the server accepts,
-  // and would answer nonsense — nothing is missing in the language everything
-  // is written in.
+  // The language is resolved BEFORE the query, so the source language is
+  // never asked for.
   const targets = locales.filter(l => l.code !== defaultLocale);
-  const active =
-    localeParam !== undefined && targets.some(t => t.code === localeParam)
-      ? localeParam
-      : targets[0]?.code;
+  const active = queueTargetFrom(
+    localeParam,
+    targets.map(t => t.code)
+  );
 
   const query = useTranslationQueue({ locale: active, work });
 
@@ -243,7 +239,8 @@ export function TranslationQueue({
     }
     const asked = queueDocumentParam(documentParam);
     return items.find(
-      item => item.field === fieldParam && queueDocumentParam(item.document) === asked
+      item =>
+        item.field === fieldParam && queueDocumentParam(item.document) === asked
     );
   }, [items, documentParam, fieldParam]);
 
@@ -292,16 +289,6 @@ export function TranslationQueue({
     moveTo(next);
   };
 
-  /** Skip without saving, any ask already made. */
-  const skipFrom = (served: QueueItemKey) => {
-    const next = nextItemAfter(items, served, undefined);
-    if (next === undefined) {
-      clearSelection();
-      return;
-    }
-    moveTo(next);
-  };
-
   const select = useCallback(
     (item: QueueItemKey) => {
       if (itemDirty) {
@@ -318,11 +305,18 @@ export function TranslationQueue({
 
   const skip = useCallback(
     (served: QueueItemKey) => {
+      const next = nextItemAfter(items, served, undefined);
       if (itemDirty) {
-        setHeld({ next: nextItemAfter(items, served, undefined) });
+        setHeld({ next });
         return;
       }
-      skipFrom(served);
+      // Skip without saving: on to the next item, or out of the run at the
+      // list's end.
+      if (next === undefined) {
+        clearSelection();
+        return;
+      }
+      moveTo(next);
     },
     [itemDirty, items]
   );
@@ -356,7 +350,10 @@ export function TranslationQueue({
       />
       <ChoiceRow
         legend="Showing"
-        options={QUEUE_WORK_LABELS.map(t => ({ value: t.value, label: t.label }))}
+        options={QUEUE_WORK_LABELS.map(t => ({
+          value: t.value,
+          label: t.label,
+        }))}
         selected={work}
         onSelect={next => setSearchParam(QUEUE_PARAMS.state, next)}
       />

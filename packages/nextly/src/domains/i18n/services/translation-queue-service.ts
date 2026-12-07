@@ -14,12 +14,12 @@
  */
 
 import { isBlank } from "../companion-join";
-import {
-  type QueueDocument,
-  type QueueField,
-  type QueueFieldState,
-  type TranslationQueueWork,
+import type {
+  QueueField,
+  TranslationQueueWork,
 } from "../translation-queue-states";
+
+import { byMostRecentlyUpdated } from "./translation-worklist-service";
 
 /** One page's documents per source, and where each source's next page starts. */
 export interface QueueCursor {
@@ -51,13 +51,21 @@ export function encodeQueueCursor(cursor: QueueCursor): string {
 }
 
 /** The cursor a request carries, or `null` where it names none that can be read. */
-export function decodeQueueCursor(raw: string | null | undefined): QueueCursor | null {
+export function decodeQueueCursor(
+  raw: string | null | undefined
+): QueueCursor | null {
   if (raw === null || raw === undefined || raw === "") return null;
   try {
-    const parsed: unknown = JSON.parse(Buffer.from(raw, "base64url").toString("utf8"));
+    const parsed: unknown = JSON.parse(
+      Buffer.from(raw, "base64url").toString("utf8")
+    );
     if (typeof parsed !== "object" || parsed === null) return null;
     const c = parsed as Partial<QueueCursor>;
-    if (c.v !== 1 || typeof c.collections !== "object" || c.collections === null) {
+    if (
+      c.v !== 1 ||
+      typeof c.collections !== "object" ||
+      c.collections === null
+    ) {
       return null;
     }
     if (!Array.isArray(c.singlesDone)) return null;
@@ -80,7 +88,9 @@ export function decodeQueueCursor(raw: string | null | undefined): QueueCursor |
     return {
       v: 1,
       collections,
-      singlesDone: c.singlesDone.filter((s): s is string => typeof s === "string"),
+      singlesDone: c.singlesDone.filter(
+        (s): s is string => typeof s === "string"
+      ),
     };
   } catch {
     return null;
@@ -103,12 +113,8 @@ export function byQueueOrder(
   a: { updatedAt: string; id: string },
   b: { updatedAt: string; id: string }
 ): number {
-  const at = Date.parse(a.updatedAt);
-  const bt = Date.parse(b.updatedAt);
-  const aOk = Number.isFinite(at);
-  const bOk = Number.isFinite(bt);
-  if (aOk && bOk && at !== bt) return bt - at;
-  if (aOk !== bOk) return aOk ? -1 : 1;
+  const byTime = byMostRecentlyUpdated(a, b);
+  if (byTime !== 0) return byTime;
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }
 
@@ -129,9 +135,10 @@ export function standsAfter(
  * one implementation, and none of it re-derived here.
  *
  * - `missing`: the default language holds a value and this one holds none. A field the
- *   caller cannot read in either language is absent from `_allLocales` for that language
- *   and is therefore never listed: the queue names no field its caller may not see, and
- *   a blank source is not missing work.
+ *   caller cannot read in a language is absent from `_allLocales` for THAT language
+ *   while the fields beside it carry it, and is never listed; a language nobody wrote
+ *   has its key absent from every field, and its fields are missing work. The queue
+ *   names no field its caller may not see, and a blank source is not missing work.
  * - `outOfDate`: the recorded provenance says the source moved since the value was made
  *   from it.
  * - `mayBeOutOfDate`: the document's language is out of date by its language-level
@@ -150,43 +157,91 @@ export function classifyQueueFields(args: {
   /** Each translatable field's values by language, as the read kept them. */
   perLanguage: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
   /** The per-field provenance the overview recorded for `locale`, where it did. */
-  provenance: Readonly<Record<string, { origin?: string; sourceLocale?: string; outOfDate?: boolean }>> | undefined;
+  provenance:
+    | Readonly<
+        Record<
+          string,
+          { origin?: string; sourceLocale?: string; outOfDate?: boolean }
+        >
+      >
+    | undefined;
   /**
    * The fields of this language a held draft stands in, with the draft's own
    * answer. A drafted field is not missing work — someone has text waiting to
    * go live there — and it is judged by its draft's record rather than by the
    * live value the read shows.
    */
-  drafted: Readonly<Record<string, { origin?: string; sourceLocale?: string; outOfDate?: boolean }>> | undefined;
+  drafted:
+    | Readonly<
+        Record<
+          string,
+          { origin?: string; sourceLocale?: string; outOfDate?: boolean }
+        >
+      >
+    | undefined;
   /** Whether the document's language is out of date by its language-level answer. */
   documentOutOfDate: boolean;
   /** Each field's label, by name, from its schema. */
   labelOf: (name: string) => string;
 }): QueueField[] {
-  const { work, locale, defaultLocale, perLanguage, provenance, drafted, documentOutOfDate, labelOf } =
-    args;
+  const {
+    work,
+    locale,
+    defaultLocale,
+    perLanguage,
+    provenance,
+    drafted,
+    documentOutOfDate,
+    labelOf,
+  } = args;
+  // Whether the read reached each language at all. A language never written
+  // has no companion row, so its key is absent from EVERY field; a field a
+  // read rule refuses in one language has its key absent from THAT FIELD
+  // alone, while the fields beside it carry the language. The two absences
+  // mean opposite things -- "no value anywhere" is missing work, "withheld
+  // here" is work the caller may not see -- and key presence alone cannot
+  // tell them apart. The fields beside the one in question are what does.
+  const targetRead = Object.values(perLanguage).some(values =>
+    Object.hasOwn(values, locale)
+  );
+  const defaultRead = Object.values(perLanguage).some(values =>
+    Object.hasOwn(values, defaultLocale)
+  );
   const fields: QueueField[] = [];
   for (const [name, values] of Object.entries(perLanguage)) {
     if (name === "id") continue;
     const source = values[defaultLocale];
     const target = values[locale];
-    const keyMissing =
-      !Object.hasOwn(values, defaultLocale) || !Object.hasOwn(values, locale);
+    const readableHere = !targetRead || Object.hasOwn(values, locale);
+    const readableThere = !defaultRead || Object.hasOwn(values, defaultLocale);
     const recorded = drafted?.[name] ?? provenance?.[name];
     const draftedHere = Object.hasOwn(drafted ?? {}, name);
     const missing =
-      !keyMissing &&
+      readableHere &&
+      readableThere &&
       !draftedHere &&
       !isBlank(source) &&
       (target === undefined || isBlank(target));
     const told = recorded?.outOfDate === true;
-    const mayBe = !missing && !told && documentOutOfDate && recorded === undefined;
+    // A document out of date by its language-level answer names its
+    // TRANSLATED fields as maybe behind: a field this language holds no
+    // value of is missing work or nothing, never "may be out of date".
+    const mayBe =
+      !missing &&
+      !told &&
+      documentOutOfDate &&
+      recorded === undefined &&
+      !isBlank(target);
     const inAnswer =
       (work === "missing" && missing) ||
       (work === "outOfDate" && (told || mayBe)) ||
       (work === "all" && (missing || told || mayBe));
     if (!inAnswer) continue;
-    const field: QueueField = { name, label: labelOf(name), state: missing ? "missing" : told ? "outOfDate" : "mayBeOutOfDate" };
+    const field: QueueField = {
+      name,
+      label: labelOf(name),
+      state: missing ? "missing" : told ? "outOfDate" : "mayBeOutOfDate",
+    };
     if (!missing && recorded?.origin !== undefined) {
       field.origin = recorded.origin;
       if (typeof recorded.sourceLocale === "string") {

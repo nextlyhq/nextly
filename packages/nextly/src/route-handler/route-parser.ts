@@ -4166,8 +4166,12 @@ export function parseRestRoute(
     if (result) return result;
   }
 
-  // Handle the translation worklist
-  if (resource === "translations") {
+  // Handle the translation worklist and queue. Only a one-segment address is
+  // offered (the bare list, or `fields`): a deeper one names a resource this
+  // service does not have, and must answer not found rather than parse as the
+  // queue — `/api/translations/fields/es` would otherwise quietly serve the
+  // whole queue, the same fall-through the worklist refuses for `/es`.
+  if (resource === "translations" && subresource === undefined) {
     const result = parseTranslationRoutes(id, httpMethod, routeParams);
     if (result) return result;
   }

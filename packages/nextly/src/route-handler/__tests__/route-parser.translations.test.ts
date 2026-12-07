@@ -44,9 +44,9 @@ describe("translation worklist and queue routes", () => {
   });
 
   it("does not serve the queue from a deeper path", () => {
-    expect(
-      parseRestRoute(["translations", "fields", "es"], "GET")
-    ).toBeNull();
+    // Not a route at all: the parser answers its empty unknown, which the
+    // route layer serves as not found.
+    expect(parseRestRoute(["translations", "fields", "es"], "GET")).toEqual({});
   });
 
   it("is read-only", () => {
@@ -56,7 +56,9 @@ describe("translation worklist and queue routes", () => {
       expect(parseRestRoute(["translations"], method)).not.toMatchObject({
         method: "getTranslationWorklist",
       });
-      expect(parseRestRoute(["translations", "fields"], method)).not.toMatchObject({
+      expect(
+        parseRestRoute(["translations", "fields"], method)
+      ).not.toMatchObject({
         method: "getTranslationQueue",
       });
     }

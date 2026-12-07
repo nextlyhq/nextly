@@ -14,25 +14,43 @@
  * @module components/features/translations/queue/queue-params
  */
 
+import {
+  TRANSLATION_QUEUE_WORK,
+  type TranslationQueueWork,
+} from "nextly/translation-queue-states";
+
 import { LOCALE_PARAM } from "@admin/constants/search-params";
 
 /** The work the queue may be asked for, as the server names it. */
-export const QUEUE_WORKS = ["missing", "outOfDate", "all"] as const;
+export type QueueWork = TranslationQueueWork;
 
-export type QueueWork = (typeof QUEUE_WORKS)[number];
+/**
+ * The language a URL asked for when it is one the queue translates into, else
+ * the first such language, else none (a site with one language). A URL naming
+ * the SOURCE language is refused: the server accepts it as a configured
+ * language and answers nonsense, since nothing is missing in the language
+ * everything is written in.
+ */
+export function queueTargetFrom(
+  raw: string | undefined,
+  targets: readonly string[]
+): string | undefined {
+  return raw !== undefined && targets.includes(raw) ? raw : targets[0];
+}
 
 /** The work a URL asked for, or the question the queue exists for. */
 export function queueWorkFrom(raw: string | string[] | undefined): QueueWork {
   const value = Array.isArray(raw) ? raw[0] : raw;
-  return QUEUE_WORKS.find(work => work === value) ?? "missing";
+  return TRANSLATION_QUEUE_WORK.find(work => work === value) ?? "missing";
 }
 
 /** The label each filter is offered under, in the order a translator wants them. */
-export const QUEUE_WORK_LABELS: readonly { value: QueueWork; label: string }[] = [
-  { value: "missing", label: "Missing" },
-  { value: "outOfDate", label: "Out of date" },
-  { value: "all", label: "All" },
-];
+export const QUEUE_WORK_LABELS: readonly { value: QueueWork; label: string }[] =
+  [
+    { value: "missing", label: "Missing" },
+    { value: "outOfDate", label: "Out of date" },
+    { value: "all", label: "All" },
+  ];
 
 /** The document a queue item translates: an entry by its id, or a Single. */
 export type QueueDocument =
@@ -49,7 +67,13 @@ export function queueDocumentFrom(
   if (kind === "single" && slug !== undefined && slug !== "") {
     return { kind: "single", slug };
   }
-  if (kind === "collection" && slug !== undefined && slug !== "" && id !== undefined && id !== "") {
+  if (
+    kind === "collection" &&
+    slug !== undefined &&
+    slug !== "" &&
+    id !== undefined &&
+    id !== ""
+  ) {
     return { kind: "collection", slug, id };
   }
   return undefined;
