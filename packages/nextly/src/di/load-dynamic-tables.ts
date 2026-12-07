@@ -512,12 +512,16 @@ export interface LoadedBuilderEntities {
  * The columns a registry read keeps where the registry has them, each independent of the others.
  * A registry too old to have one still yields its entities, without it.
  */
-const OPTIONAL_REGISTRY_COLUMNS = [
-  "localized",
-  "source",
-  "config_path",
-  // The review workflow a Builder entity names: a registry `nextly migrate` has not brought up to
-  // this release yet has no such column, and its entities then name none.
+const OPTIONAL_REGISTRY_COLUMNS = ["localized", "source", "config_path"];
+
+/**
+ * The optional columns of a collection or Single registry: those every registry has, and the
+ * review workflow a Builder entity names, which a registry `nextly migrate` has not brought up to
+ * this release yet lacks (its entities then name none). A field group has none, so its registry
+ * is never asked for one, which would cost every read of it a refused statement first.
+ */
+const OPTIONAL_ENTITY_REGISTRY_COLUMNS = [
+  ...OPTIONAL_REGISTRY_COLUMNS,
   "workflow",
 ];
 
@@ -536,7 +540,7 @@ function optionalColumnTries(optional: readonly string[]): string[] {
 }
 
 /**
- * Every row of a registry table, with each optional column (`OPTIONAL_REGISTRY_COLUMNS`) where the
+ * Every row of a registry table, with each of its optional columns (`optional`) where the
  * registry has it. Each is dropped only when the registry has no such column, so an older registry
  * still yields its entities rather than none; any other failure is not a missing column and is
  * thrown.
@@ -545,18 +549,19 @@ async function readRegistryRows(
   adapter: DrizzleAdapter,
   table: string,
   columns: string,
-  registry: StartRegistry | undefined
+  registry: StartRegistry | undefined,
+  optional: readonly string[] = OPTIONAL_REGISTRY_COLUMNS
 ): Promise<DynamicTableRow[]> {
   // Each optional column kept where the registry has it, as the tries below settle on.
   const shared = registry
     ? await startRegistryRows(registry, table, has => {
         const required = columns.split(",").map(column => column.trim());
         if (!required.every(has)) return undefined;
-        return [...required, ...OPTIONAL_REGISTRY_COLUMNS.filter(has)];
+        return [...required, ...optional.filter(has)];
       })
     : undefined;
   if (shared !== undefined) return shared;
-  const tries = optionalColumnTries(OPTIONAL_REGISTRY_COLUMNS);
+  const tries = optionalColumnTries(optional);
   for (const [at, extra] of tries.entries()) {
     try {
       return await adapter.executeQuery<DynamicTableRow>(
@@ -609,7 +614,15 @@ export async function loadBuilderEntities(
       ? "slug, table_name, fields, status, versions"
       : "slug, table_name, fields";
     try {
-      const rows = await readRegistryRows(adapter, table, columns, registry);
+      const rows = await readRegistryRows(
+        adapter,
+        table,
+        columns,
+        registry,
+        hasStatusColumn
+          ? OPTIONAL_ENTITY_REGISTRY_COLUMNS
+          : OPTIONAL_REGISTRY_COLUMNS
+      );
       return rows.flatMap(row => builderEntityOfRow(row, hasStatusColumn));
     } catch (error) {
       // A table not there yet (a fresh database) has no entities. Any other failure leaves a
