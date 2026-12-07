@@ -108,6 +108,16 @@ vi.mock("@admin/context/providers/BrandingProvider", () => ({
   useBranding: () => branding.value,
   useBrandingStatus: () => branding.status,
 }));
+// The address writes, passed through as written, so a test can ask which
+// move the screen made.
+const navigation = vi.hoisted(() => ({
+  setSearchParams: vi.fn(),
+}));
+vi.mock("@admin/lib/navigation", async importOriginal => {
+  const actual = await importOriginal<typeof import("@admin/lib/navigation")>();
+  navigation.setSearchParams.mockImplementation(actual.setSearchParams);
+  return { ...actual, setSearchParams: navigation.setSearchParams };
+});
 
 const COLLECTION = {
   name: "pages",
@@ -672,15 +682,22 @@ describe("the queue's item", () => {
       screen.getByRole("button", { name: "Save and next" })
     );
     // The saved field was the last one loaded; the run carries on with the
-    // next page's first field rather than ending.
-    await waitFor(() =>
-      expect(new URLSearchParams(window.location.search).get("document")).toBe(
-        "collection:pages:a2"
-      )
+    // next page's first field rather than ending. Asked of the move the screen
+    // makes: the item's unsaved-changes guard owns the history writes here,
+    // and the screen reads its selection from its props, not the address.
+    await waitFor(
+      () =>
+        expect(navigation.setSearchParams).toHaveBeenCalledWith({
+          document: "collection:pages:a2",
+          field: "title",
+        }),
+      { timeout: 5000 }
     );
-    expect(new URLSearchParams(window.location.search).get("field")).toBe(
-      "title"
-    );
+    // The control: the run did not end there.
+    expect(navigation.setSearchParams).not.toHaveBeenCalledWith({
+      document: null,
+      field: null,
+    });
   });
 
   it("keeps the item where a save was refused for its own rules", async () => {
