@@ -903,18 +903,25 @@ function RowAt({
         suggested === undefined ? undefined : { value: suggested.value }
       }
       suggestionChoices={suggestionChoices}
-      review={row => (
-        <FieldSourceReview
-          document={props.document}
-          field={translated}
-          target={props.target}
-          languageOf={languageOf}
-          origin={view.originOf(path)}
-          isSaving={view.editing.isSaving}
-          reload={props.reload}
-          {...row}
-        />
-      )}
+      // Offered for a field of the document's own alone: what changed is kept
+      // of a top-level field, so a text inside a container (drawn with the
+      // gate it inherits) keeps its mark and has no review.
+      review={
+        inside.inherited === undefined
+          ? row => (
+              <FieldSourceReview
+                document={props.document}
+                field={translated}
+                target={props.target}
+                languageOf={languageOf}
+                origin={view.originOf(path)}
+                isSaving={view.editing.isSaving}
+                reload={props.reload}
+                {...row}
+              />
+            )
+          : undefined
+      }
       {...inside}
     />
   );
