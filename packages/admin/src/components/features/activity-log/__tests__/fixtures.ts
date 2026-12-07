@@ -1,0 +1,314 @@
+/**
+ * Activity log items as the read answers them, one per kind of actor, and
+ * the filter choices an owner is offered. Shared by the page's tests.
+ *
+ * @module components/features/activity-log/__tests__/fixtures
+ */
+import type {
+  ActivityLogFilterChoices,
+  ActivityLogItem,
+} from "../activity-log-types";
+
+let next = 0;
+
+/** An item with every required field, `overrides` on top. */
+export function item(
+  overrides: Partial<ActivityLogItem> = {}
+): ActivityLogItem {
+  next += 1;
+  return {
+    id: `activity:row-${next}`,
+    record: "activity",
+    at: "2026-12-07T11:20:51.000Z",
+    type: { id: "content", label: "Content" },
+    kind: { id: "collection", label: "Entries" },
+    what: { action: "update", event: "saved" },
+    actor: { kind: "person", source: "people", words: "Sara Malik" },
+    target: {
+      kind: "entry",
+      slug: "posts",
+      id: "post-1",
+      label: "Spring menu launch",
+      exists: true,
+    },
+    ...overrides,
+  };
+}
+
+/** A person saved an entry. */
+export const personSave = (o: Partial<ActivityLogItem> = {}) =>
+  item({ changedFields: ["Title", "Body"], ...o });
+
+/** An agent, from the command line, published an entry, approved on phone. */
+export const agentPublish = (o: Partial<ActivityLogItem> = {}) =>
+  item({
+    what: { action: "update", event: "published" },
+    actor: {
+      kind: "agent",
+      source: "agents",
+      words: "Claude Code, for Sara Malik, approved on phone",
+      agent: {
+        name: "Claude Code",
+        door: "command",
+        session: "sess-1",
+        approvedVia: "phone",
+        decision: "approved",
+      },
+    },
+    target: {
+      kind: "entry",
+      slug: "posts",
+      id: "post-2",
+      label: "Gift cards are back",
+      exists: true,
+    },
+    changedFields: ["Status"],
+    ...o,
+  });
+
+/** An agent through an AI app read a collection. */
+export const agentRead = (o: Partial<ActivityLogItem> = {}) =>
+  item({
+    type: { id: "agents", label: "Agents and AI access" },
+    kind: { id: "agent-read", label: "Agent reads" },
+    what: { action: "read" },
+    actor: {
+      kind: "agent",
+      source: "agents",
+      words: "ChatGPT, for Ada Lovelace",
+      agent: {
+        name: "ChatGPT",
+        door: "chat-app",
+        session: "sess-2",
+        approvedVia: null,
+        decision: null,
+      },
+    },
+    target: { kind: "collection", slug: "menu-items" },
+    ...o,
+  });
+
+/** An agent using an agent's API key. */
+export const agentByKey = (o: Partial<ActivityLogItem> = {}) =>
+  item({
+    actor: {
+      kind: "agent",
+      source: "agents",
+      words: "Menu sync, for Ada Lovelace",
+      agent: {
+        name: "Menu sync",
+        door: "rest-key",
+        session: null,
+        approvedVia: null,
+        decision: null,
+      },
+    },
+    ...o,
+  });
+
+/** An agent on the person's own machine. */
+export const agentLocal = (o: Partial<ActivityLogItem> = {}) =>
+  item({
+    actor: {
+      kind: "agent",
+      source: "agents",
+      words: "Cursor, for Omar Haddad",
+      agent: {
+        name: "Cursor",
+        door: "local",
+        session: "sess-3",
+        approvedVia: null,
+        decision: null,
+      },
+    },
+    ...o,
+  });
+
+/** An API key updated an entry. */
+export const keyUpdate = (o: Partial<ActivityLogItem> = {}) =>
+  item({
+    actor: { kind: "api-key", source: "keys", words: "API key Till sync" },
+    ...o,
+  });
+
+/** A job ran, for the person who set it up. */
+export const automationRun = (o: Partial<ActivityLogItem> = {}) =>
+  item({
+    type: { id: "data", label: "Data and system" },
+    kind: { id: "background-jobs", label: "Background jobs" },
+    what: { action: "run" },
+    actor: {
+      kind: "automation",
+      source: "automations",
+      words: "Nightly menu import, for Ada Lovelace",
+    },
+    target: { kind: "settings", slug: "background-jobs" },
+    facts: {
+      run: "job",
+      outcome: "finished",
+      startedAt: "2026-12-07T06:00:00.000Z",
+      durationMs: 41_000,
+      counts: { read: 212, created: 3, updated: 18 },
+      attempts: 1,
+    },
+    ...o,
+  });
+
+/** A scheduled release published. */
+export const releaseRun = (o: Partial<ActivityLogItem> = {}) =>
+  item({
+    kind: { id: "content-releases", label: "Releases" },
+    what: { action: "run" },
+    actor: {
+      kind: "release",
+      source: "automations",
+      words: "Release Spring launch",
+    },
+    target: { kind: "settings", slug: "content-releases" },
+    facts: { run: "scheduled-run", outcome: "finished", durationMs: 3000 },
+    ...o,
+  });
+
+/** A plugin's start-up writes. */
+export const pluginStart = (o: Partial<ActivityLogItem> = {}) =>
+  item({
+    type: { id: "data", label: "Data and system" },
+    kind: { id: "system-runs", label: "System runs" },
+    what: { action: "run" },
+    actor: { kind: "plugin", source: "system", words: "Plugin SEO" },
+    target: { kind: "settings", slug: "system-runs" },
+    facts: { run: "plugin-start", outcome: "finished", durationMs: 200 },
+    ...o,
+  });
+
+/** A deployment upgraded the database. */
+export const deployUpgrade = (o: Partial<ActivityLogItem> = {}) =>
+  item({
+    type: { id: "data", label: "Data and system" },
+    kind: { id: "system-runs", label: "System runs" },
+    what: { action: "run" },
+    actor: {
+      kind: "deployment",
+      source: "system",
+      words: "Deployment (Vercel build, commit 3f2a1c9)",
+      deployment: { host: "Vercel build", commit: "3f2a1c9d8e7f" },
+    },
+    target: { kind: "settings", slug: "system-runs" },
+    facts: {
+      run: "database-upgrade",
+      outcome: "failed",
+      durationMs: 1800,
+      files: 2,
+      failedReason: "MIGRATION_FAILED",
+    },
+    ...o,
+  });
+
+/** The System noticed a retention change. */
+export const systemRetention = (o: Partial<ActivityLogItem> = {}) =>
+  item({
+    id: "security:sys-1",
+    record: "security",
+    type: { id: "data", label: "Data and system" },
+    kind: { id: "audit-retention-changed", label: "Log retention changed" },
+    what: { action: "audit-retention-changed" },
+    actor: { kind: "system", source: "system", words: "System" },
+    target: null,
+    facts: { activityBefore: 90, activityAfter: 120, authAfter: "forever" },
+    ...o,
+  });
+
+/** A sign-in, as an owner reads it: with its IP address and browser. */
+export const signIn = (o: Partial<ActivityLogItem> = {}) =>
+  item({
+    id: "security:sign-1",
+    record: "security",
+    type: { id: "security", label: "Sign-ins and security" },
+    kind: { id: "login-succeeded", label: "Signed in" },
+    what: { action: "login-succeeded" },
+    actor: { kind: "person", source: "people", words: "Sara Malik" },
+    target: { kind: "user", id: "u-sara", label: "Sara Malik", exists: true },
+    facts: { strategy: "password" },
+    ipAddress: "81.2.69.160",
+    userAgent:
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/19.0 Safari/605.1.15",
+    ...o,
+  });
+
+/** A failed sign-in by nobody identified. */
+export const anonymousFailure = (o: Partial<ActivityLogItem> = {}) =>
+  item({
+    id: "security:fail-1",
+    record: "security",
+    type: { id: "security", label: "Sign-ins and security" },
+    kind: { id: "login-failed", label: "Failed sign-in" },
+    what: { action: "login-failed" },
+    actor: {
+      kind: "person",
+      source: "people",
+      words: "Someone (not signed in)",
+    },
+    target: { kind: "user", id: "u-omar", label: "Omar Haddad", exists: true },
+    ...o,
+  });
+
+/** A row that recorded no actor. */
+export const unrecorded = (o: Partial<ActivityLogItem> = {}) =>
+  item({
+    actor: {
+      kind: "person",
+      source: "people",
+      words: "Unknown (not recorded)",
+    },
+    ...o,
+  });
+
+/** The choices an owner is offered, AI on, no plugin. */
+export function choices(
+  overrides: Partial<ActivityLogFilterChoices> = {}
+): ActivityLogFilterChoices {
+  return {
+    types: [
+      { id: "content", label: "Content" },
+      { id: "settings", label: "Settings" },
+      { id: "people", label: "People and access" },
+      { id: "security", label: "Sign-ins and security" },
+      { id: "agents", label: "Agents and AI access" },
+      { id: "data", label: "Data and system" },
+    ],
+    sources: [
+      { id: "people", label: "People" },
+      { id: "agents", label: "Agents" },
+      { id: "keys", label: "Keys" },
+      { id: "automations", label: "Automations" },
+      { id: "system", label: "System" },
+    ],
+    actions: [
+      { id: "created", label: "Created" },
+      { id: "saved", label: "Saved" },
+      { id: "published", label: "Published" },
+      { id: "read", label: "Read" },
+      { id: "login-succeeded", label: "Signed in" },
+    ],
+    doors: ["local", "command", "chat-app", "rest-key", "deploy"],
+    agents: ["ChatGPT", "Claude Code"],
+    who: {
+      people: [
+        { id: "u-ada", label: "Ada Lovelace" },
+        { id: "u-sara", label: "Sara Malik" },
+      ],
+      keys: [{ id: "k-till", label: "Till sync" }],
+    },
+    targets: {
+      collections: ["posts"],
+      singles: ["opening-hours"],
+      settings: [{ id: "email-providers", label: "Email providers" }],
+      people: [{ id: "u-sara", label: "Sara Malik" }],
+      roles: [{ id: "r-editor", label: "Editor" }],
+      keys: [{ id: "k-till", label: "Till sync" }],
+    },
+    plugins: [],
+    incomplete: false,
+    ...overrides,
+  };
+}

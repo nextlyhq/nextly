@@ -1,0 +1,187 @@
+// @vitest-environment jsdom
+/**
+ * The list: rows grouped by the day they fall on in the site's zone, newest
+ * first, an agent's row led by the agent, and an owner's facts only where
+ * the read sent them.
+ *
+ * @module components/features/activity-log/__tests__/ActivityLogList.test
+ */
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+
+import { rowViewOf, type RowContext } from "../activity-row-model";
+import type { ActivityLogItem } from "../activity-log-types";
+import { ActivityLogList } from "../ActivityLogList";
+
+import {
+  agentByKey,
+  agentLocal,
+  agentPublish,
+  agentRead,
+  anonymousFailure,
+  automationRun,
+  deployUpgrade,
+  keyUpdate,
+  personSave,
+  pluginStart,
+  releaseRun,
+  signIn,
+  systemRetention,
+  unrecorded,
+} from "./fixtures";
+
+const KARACHI: RowContext = {
+  names: { collection: slug => (slug === "posts" ? "Blog posts" : slug) },
+  clock: { timeZone: "Asia/Karachi" },
+  today: "2026-12-07",
+};
+
+function renderList(
+  items: ActivityLogItem[],
+  options: {
+    onOpen?: () => void;
+    onSession?: (s: string) => void;
+    session?: string;
+  } = {}
+) {
+  const rows = items.map(each => rowViewOf(each, KARACHI));
+  return render(
+    <ActivityLogList
+      rows={rows}
+      hrefOf={ref =>
+        ref.kind === "entry"
+          ? `/admin/collections/${ref.slug}/${ref.id}`
+          : undefined
+      }
+      session={options.session}
+      sessionsOffered
+      onOpen={options.onOpen ?? vi.fn()}
+      onSession={options.onSession ?? vi.fn()}
+      footer={null}
+    />
+  );
+}
+
+describe("the list's days", () => {
+  it("groups rows by the day they fall on in the site's zone, newest first", () => {
+    renderList([
+      personSave({ at: "2026-12-07T05:00:00.000Z" }),
+      // 23:30 UTC on the 6th is 04:30 on the 7th in Karachi.
+      signIn({ at: "2026-12-06T23:30:00.000Z" }),
+      keyUpdate({ at: "2026-12-06T10:00:00.000Z" }),
+      personSave({ at: "2026-12-04T10:00:00.000Z" }),
+    ]);
+    const days = screen
+      .getAllByRole("heading", { level: 2 })
+      .map(h => h.textContent);
+    expect(days).toEqual(["Today, 7 Dec", "Yesterday, 6 Dec", "4 Dec"]);
+    const today = screen.getByRole("region", { name: "Today, 7 Dec" });
+    expect(within(today).getAllByRole("listitem")).toHaveLength(2);
+    expect(within(today).getAllByRole("listitem")[1].textContent).toContain(
+      "Sara Malik signed in"
+    );
+    expect(within(today).getAllByRole("listitem")[1].textContent).toContain(
+      "04:30"
+    );
+  });
+});
+
+describe("a row's sentence", () => {
+  it("leads an agent's row with the agent, and says who it worked for under it", () => {
+    renderList([agentPublish()]);
+    const row = screen.getByRole("listitem");
+    const sentence = row.querySelector("p");
+    expect(sentence?.textContent).toBe(
+      "Claude Code published “Gift cards are back”"
+    );
+    expect(within(row).getByText("for Sara Malik")).toBeTruthy();
+    expect(within(row).getByText("approved on phone")).toBeTruthy();
+    expect(within(row).getByText("Command line")).toBeTruthy();
+    expect(
+      within(row)
+        .getByRole("link", { name: "“Gift cards are back”" })
+        .getAttribute("href")
+    ).toBe("/admin/collections/posts/post-2");
+  });
+
+  it("words each kind of actor in plain words, never blank", () => {
+    renderList([
+      personSave(),
+      agentRead(),
+      agentByKey(),
+      agentLocal(),
+      keyUpdate(),
+      automationRun(),
+      releaseRun(),
+      pluginStart(),
+      deployUpgrade(),
+      systemRetention(),
+      anonymousFailure(),
+      unrecorded(),
+    ]);
+    const sentences = screen
+      .getAllByRole("listitem")
+      .map(row => row.querySelector("p")?.textContent);
+    expect(sentences).toEqual([
+      "Sara Malik saved “Spring menu launch”",
+      "ChatGPT read entries in menu-items",
+      "Menu sync saved “Spring menu launch”",
+      "Cursor saved “Spring menu launch”",
+      "API key Till sync saved “Spring menu launch”",
+      "Nightly menu import ran a background job",
+      "Release Spring launch ran a scheduled release",
+      "Plugin SEO wrote its start-up settings",
+      "Deployment upgraded the database",
+      "System noticed a new retention window",
+      "Someone (not signed in) tried to sign in to Omar Haddad’s account",
+      "Unknown (not recorded) saved “Spring menu launch”",
+    ]);
+    const lines = screen
+      .getAllByRole("listitem")
+      .map(row => row.textContent ?? "");
+    expect(lines[3]).toContain("from the command line");
+    expect(lines[5]).toContain("for Ada Lovelace");
+    expect(lines[5]).toContain("212 read · 3 created · 18 updated");
+    expect(lines[5]).toContain("Finished");
+    expect(lines[8]).toContain("Vercel build, commit 3f2a1c9");
+    expect(lines[8]).toContain("Failed");
+  });
+
+  it("shows an IP address and browser only where the read sent them, an owner's", () => {
+    renderList([signIn()]);
+    expect(screen.getByRole("listitem").textContent).toContain("81.2.69.160");
+    expect(screen.getByRole("listitem").textContent).toContain(
+      "Safari 19 on macOS"
+    );
+  });
+
+  it("shows neither to anyone the read sent none to", () => {
+    renderList([signIn({ ipAddress: undefined, userAgent: undefined })]);
+    const row = screen.getByRole("listitem");
+    expect(row.textContent).not.toContain("81.2.69.160");
+    expect(row.querySelector(".font-mono")).toBeNull();
+  });
+});
+
+describe("a row's controls", () => {
+  it("names the details button by the sentence and when, and opens the row", () => {
+    const onOpen = vi.fn();
+    renderList([signIn({ at: "2026-12-07T04:31:00.000Z" })], { onOpen });
+    const button = screen.getByRole("button", {
+      name: "Details: Sara Malik signed in, today at 09:31",
+    });
+    fireEvent.click(button);
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    expect(onOpen.mock.calls[0][0].item.id).toBe("security:sign-1");
+  });
+
+  it("offers an agent's session, except on the session already shown", () => {
+    const onSession = vi.fn();
+    const { unmount } = renderList([agentPublish()], { onSession });
+    fireEvent.click(screen.getByRole("button", { name: "This session" }));
+    expect(onSession).toHaveBeenCalledWith("sess-1");
+    unmount();
+    renderList([agentPublish()], { session: "sess-1" });
+    expect(screen.queryByRole("button", { name: "This session" })).toBeNull();
+  });
+});

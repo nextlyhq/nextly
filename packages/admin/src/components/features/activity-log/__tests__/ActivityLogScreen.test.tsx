@@ -1,0 +1,407 @@
+// @vitest-environment jsdom
+/**
+ * The page's states: loading, a first page that failed, a new site, nothing
+ * matching, rows left out, a short or empty page with more behind it, a
+ * later page failing, a filter the read refused, and Load more.
+ *
+ * @module components/features/activity-log/__tests__/ActivityLogScreen.test
+ */
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import type { ReactNode } from "react";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+
+import type { ActivityLogItem, ActivityLogPage } from "../activity-log-types";
+import { ActivityLogScreen } from "../ActivityLogScreen";
+
+import { choices, item, personSave, signIn } from "./fixtures";
+
+const api = vi.hoisted(() => ({
+  listActivityLog: vi.fn(),
+  getActivityLogFilters: vi.fn(),
+  getActivityLogRow: vi.fn(),
+}));
+vi.mock("@admin/services/activityLogApi", () => api);
+
+const media = vi.hoisted(() => ({ wide: true }));
+vi.mock("@admin/hooks/useMediaQuery", () => ({
+  useMediaQuery: () => media.wide,
+}));
+vi.mock("@admin/hooks/useAdminDateFormatter", () => ({
+  useAdminDateFormatter: () => ({ timezone: "UTC", timeFormat: undefined }),
+}));
+vi.mock("@admin/components/features/widgets/frame/collection-label", () => ({
+  useCollectionLabel: () => (slug: string) =>
+    slug === "posts" ? "Blog posts" : slug,
+}));
+vi.mock("@admin/lib/navigation/useDocumentAddress", () => ({
+  useDocumentAddress: () => (doc: { slug: string; id?: string }) =>
+    `/admin/collections/${doc.slug}/${doc.id ?? ""}`,
+}));
+vi.mock("@admin/hooks/useCurrentUserPermissions", () => ({
+  useCurrentUserPermissions: () => ({ hasPermission: () => true }),
+}));
+vi.mock("@admin/components/features/settings/SettingsLayout", () => ({
+  SettingsLayout: ({
+    title,
+    description,
+    actions,
+    children,
+  }: {
+    title: string;
+    description: string;
+    actions?: ReactNode;
+    children: ReactNode;
+  }) => (
+    <div>
+      <h1>{title}</h1>
+      <p>{description}</p>
+      {actions}
+      {children}
+    </div>
+  ),
+}));
+
+beforeAll(() => {
+  Element.prototype.hasPointerCapture = () => false;
+  Element.prototype.setPointerCapture = () => undefined;
+  Element.prototype.releasePointerCapture = () => undefined;
+  Element.prototype.scrollIntoView = () => undefined;
+});
+
+// The admin's router announces each history move; the page listens for it.
+const realPush = window.history.pushState.bind(window.history);
+const realReplace = window.history.replaceState.bind(window.history);
+beforeEach(() => {
+  window.history.pushState = (...args: Parameters<History["pushState"]>) => {
+    realPush(...args);
+    window.dispatchEvent(new Event("locationchange"));
+  };
+  window.history.replaceState = (
+    ...args: Parameters<History["replaceState"]>
+  ) => {
+    realReplace(...args);
+    window.dispatchEvent(new Event("locationchange"));
+  };
+  realReplace(null, "", "/admin/settings/activity-log");
+  media.wide = true;
+  api.listActivityLog.mockReset();
+  api.getActivityLogFilters.mockReset();
+  api.getActivityLogRow.mockReset();
+  api.getActivityLogFilters.mockResolvedValue(choices());
+});
+afterEach(() => {
+  window.history.pushState = realPush;
+  window.history.replaceState = realReplace;
+});
+
+function page(
+  items: ActivityLogItem[],
+  meta: { hasNext?: boolean; nextBefore?: string; incomplete?: boolean } = {}
+): ActivityLogPage {
+  return {
+    items,
+    meta: {
+      total: items.length,
+      page: 1,
+      limit: 50,
+      totalPages: 1,
+      hasNext: meta.hasNext ?? false,
+      hasPrev: false,
+      ...(meta.nextBefore ? { nextBefore: meta.nextBefore } : {}),
+      incomplete: meta.incomplete ?? false,
+    },
+  };
+}
+
+/** A 400 naming `path`, as the read refuses a filter. */
+function refusal(path: string, code = "INVALID") {
+  return Object.assign(new Error("Validation failed."), {
+    status: 400,
+    code: "VALIDATION_ERROR",
+    data: { errors: [{ path, code, message: "No." }] },
+  });
+}
+
+function renderScreen(address = "") {
+  realReplace(null, "", `/admin/settings/activity-log${address}`);
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={client}>
+      <ActivityLogScreen />
+    </QueryClientProvider>
+  );
+}
+
+describe("the page's states", () => {
+  it("shows placeholder rows, busy, while the first page is read, the filters usable", () => {
+    api.listActivityLog.mockReturnValue(new Promise(() => undefined));
+    renderScreen();
+    expect(
+      screen.getByLabelText("Loading activity").getAttribute("aria-busy")
+    ).toBe("true");
+    expect(screen.getByLabelText("Type")).toBeTruthy();
+    expect(screen.queryByText(/shown, newest first/)).toBeNull();
+  });
+
+  it("says a first page that failed couldn't be loaded, and tries again", async () => {
+    api.listActivityLog.mockRejectedValueOnce(new Error("offline"));
+    api.listActivityLog.mockResolvedValueOnce(page([personSave()]));
+    renderScreen();
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("The Activity log couldn’t be loaded.");
+    expect(alert.textContent).toContain(
+      "Check your connection and try again. Nothing was changed."
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Sara Malik")).toBeTruthy();
+  });
+
+  it("says a new site has nothing yet", async () => {
+    api.listActivityLog.mockResolvedValue(page([]));
+    renderScreen();
+    expect(
+      await screen.findByText("Nothing has happened on this site yet.")
+    ).toBeTruthy();
+  });
+
+  it("says nothing matches the filters, and clears them", async () => {
+    api.listActivityLog.mockResolvedValue(page([]));
+    renderScreen("?type=security");
+    expect(
+      await screen.findByText("Nothing matches these filters.")
+    ).toBeTruthy();
+    fireEvent.click(
+      screen.getAllByRole("button", { name: "Clear filters" })[0]
+    );
+    await waitFor(() => expect(window.location.search).toBe(""));
+  });
+
+  it("counts what is shown in a status message, filtered and in the site's zone", async () => {
+    api.listActivityLog.mockResolvedValue(
+      page([personSave()], { hasNext: true, nextBefore: "c1" })
+    );
+    renderScreen("?type=content");
+    const count = await screen.findByText(/shown, newest first/);
+    expect(count.textContent).toBe(
+      "1+ shown, newest first · filtered · times in UTC"
+    );
+    expect(count.closest("[role=status]")).toBeTruthy();
+  });
+
+  it("says rows may be missing when a check couldn't be answered, keeping the rows", async () => {
+    api.listActivityLog.mockResolvedValue(
+      page([personSave()], { incomplete: true })
+    );
+    renderScreen();
+    expect(
+      await screen.findByText(
+        "Some rows may be missing, because a permission check couldn’t be answered just now."
+      )
+    ).toBeTruthy();
+    expect(screen.getByText("Sara Malik")).toBeTruthy();
+  });
+});
+
+describe("a page with more behind it", () => {
+  it("reads on past an empty first page, then says the rest isn't checked yet, never that it's empty", async () => {
+    api.listActivityLog
+      .mockResolvedValueOnce(page([], { hasNext: true, nextBefore: "c1" }))
+      .mockResolvedValueOnce(page([], { hasNext: true, nextBefore: "c2" }))
+      .mockResolvedValueOnce(page([], { hasNext: true, nextBefore: "c3" }));
+    renderScreen();
+    expect(
+      await screen.findByText(
+        "Nothing you can see in the newest part of the log."
+      )
+    ).toBeTruthy();
+    expect(api.listActivityLog).toHaveBeenCalledTimes(3);
+    const befores = api.listActivityLog.mock.calls.map(([params]) =>
+      (params as URLSearchParams).get("before")
+    );
+    expect(befores).toEqual([null, "c1", "c2"]);
+    expect(
+      screen.queryByText("Nothing has happened on this site yet.")
+    ).toBeNull();
+    expect(screen.getByRole("button", { name: "Load more" })).toBeTruthy();
+  });
+
+  it("shows the rows a read on found", async () => {
+    api.listActivityLog
+      .mockResolvedValueOnce(page([], { hasNext: true, nextBefore: "c1" }))
+      .mockResolvedValueOnce(page([personSave()], { hasNext: false }));
+    renderScreen();
+    expect(await screen.findByText("Sara Malik")).toBeTruthy();
+  });
+
+  it("loads more under the first page's own filters, says what it found, and keeps focus", async () => {
+    api.listActivityLog
+      .mockResolvedValueOnce(
+        page([personSave()], { hasNext: true, nextBefore: "c1" })
+      )
+      .mockResolvedValueOnce(
+        page([personSave(), personSave()], { hasNext: true, nextBefore: "c2" })
+      );
+    renderScreen("?date=7d");
+    const more = await screen.findByRole("button", { name: "Load more" });
+    more.focus();
+    await act(async () => fireEvent.click(more));
+    expect(await screen.findByText("2 older rows loaded")).toBeTruthy();
+    const [first, second] = api.listActivityLog.mock.calls.map(
+      ([params]) => params as URLSearchParams
+    );
+    expect(second.get("before")).toBe("c1");
+    expect(second.get("from")).toBe(first.get("from"));
+    expect(document.activeElement?.textContent).toBe("Load more");
+  });
+
+  it("gives way to the end of the list, focus on the first row it loaded", async () => {
+    const later = signIn({ id: "security:later" });
+    api.listActivityLog
+      .mockResolvedValueOnce(
+        page([personSave()], { hasNext: true, nextBefore: "c1" })
+      )
+      .mockResolvedValueOnce(page([later], { hasNext: false }));
+    renderScreen();
+    await act(async () =>
+      fireEvent.click(await screen.findByRole("button", { name: "Load more" }))
+    );
+    expect(
+      await screen.findByText("That’s everything kept for these filters.")
+    ).toBeTruthy();
+    await waitFor(() =>
+      expect(document.activeElement?.getAttribute("data-details-for")).toBe(
+        "security:later"
+      )
+    );
+  });
+
+  it("keeps what loaded when a later page fails", async () => {
+    api.listActivityLog
+      .mockResolvedValueOnce(
+        page([personSave()], { hasNext: true, nextBefore: "c1" })
+      )
+      .mockRejectedValueOnce(new Error("offline"));
+    renderScreen();
+    await act(async () =>
+      fireEvent.click(await screen.findByRole("button", { name: "Load more" }))
+    );
+    expect(
+      await screen.findByText(
+        "Couldn’t load more, so this shows what loaded before."
+      )
+    ).toBeTruthy();
+    expect(screen.getByText("Sara Malik")).toBeTruthy();
+  });
+});
+
+describe("a filter the read refused", () => {
+  it("drops the parameter it names, once, and says so", async () => {
+    api.listActivityLog
+      .mockRejectedValueOnce(refusal("who"))
+      .mockResolvedValueOnce(page([personSave()]));
+    renderScreen("?who=user:gone&type=content");
+    expect(
+      await screen.findByText(
+        "A filter in this address wasn’t recognised, so it was left out."
+      )
+    ).toBeTruthy();
+    expect(window.location.search).toBe("?type=content");
+    expect(await screen.findByText("Sara Malik")).toBeTruthy();
+  });
+
+  it("shows a second refusal as the error it is", async () => {
+    api.listActivityLog
+      .mockRejectedValueOnce(refusal("who"))
+      .mockRejectedValueOnce(refusal("type"));
+    renderScreen("?who=user:gone&type=content");
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(window.location.search).toBe("?type=content");
+  });
+
+  it("drops the agent filter when AI is off, and says why", async () => {
+    api.listActivityLog
+      .mockRejectedValueOnce(refusal("source", "AI_OFF"))
+      .mockResolvedValueOnce(page([]));
+    renderScreen("?source=agents&agent=Cursor");
+    expect(
+      await screen.findByText(
+        "AI is turned off for this site, so the agent filter isn’t available."
+      )
+    ).toBeTruthy();
+    expect(window.location.search).toBe("");
+  });
+});
+
+describe("a row's details", () => {
+  it("opens from the address, reading a row the pages don't hold", async () => {
+    api.listActivityLog.mockResolvedValue(page([]));
+    api.getActivityLogRow.mockResolvedValue(signIn());
+    renderScreen("?row=security:sign-1");
+    const dialog = await screen.findByRole("dialog");
+    await waitFor(() => expect(dialog.textContent).toContain("81.2.69.160"));
+    expect(api.getActivityLogRow).toHaveBeenCalledWith("security:sign-1");
+  });
+
+  it("says a row it can't read isn't available", async () => {
+    api.listActivityLog.mockResolvedValue(page([]));
+    api.getActivityLogRow.mockRejectedValue(
+      Object.assign(new Error("Not found"), { status: 404 })
+    );
+    renderScreen("?row=activity:gone");
+    expect(
+      await screen.findByText(
+        "This row isn’t available. It may be older than the log keeps, or not one you can see."
+      )
+    ).toBeTruthy();
+  });
+
+  it("opens with a history entry of its own, and filters to an agent's session from it", async () => {
+    const agent = item({
+      actor: {
+        kind: "agent",
+        source: "agents",
+        words: "Claude Code, for Sara Malik",
+        agent: {
+          name: "Claude Code",
+          door: "command",
+          session: "s-9",
+          approvedVia: null,
+          decision: null,
+        },
+      },
+    });
+    api.listActivityLog.mockResolvedValue(page([agent]));
+    renderScreen();
+    const before = window.history.length;
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^Details: Claude Code saved/ })
+    );
+    expect(window.history.length).toBe(before + 1);
+    expect(new URLSearchParams(window.location.search).get("row")).toBe(
+      agent.id
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Show this session" })
+    );
+    await waitFor(() =>
+      expect(window.location.search).toBe("?source=agents&session=s-9")
+    );
+  });
+});
