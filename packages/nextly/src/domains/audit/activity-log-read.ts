@@ -511,6 +511,22 @@ function addShown(
   }
 }
 
+/**
+ * The records `query` reads for a reader `narrowing` describes, each with its
+ * condition: a record the filters rule out entirely is not read at all.
+ */
+function streamsOf(
+  query: ActivityLogQuery,
+  narrowing: ActivityRowNarrowing
+): Stream[] {
+  return (["security", "activity"] as const).flatMap(trail => {
+    const where = trailCondition(trail, query, narrowing);
+    return where === null
+      ? []
+      : [{ trail, where, buffer: [], after: undefined, ended: false }];
+  });
+}
+
 /** A row's identity across both records. */
 function keyOf(entry: ActivityLogRow): string {
   return `${entry.source} ${String(entry.row.id)}`;
@@ -563,15 +579,7 @@ export async function listActivityLog(
       incomplete: viewer.reason === "unresolved",
     };
   }
-  const narrowing = await activityRowNarrowing(viewer);
-  const streams: Stream[] = (["security", "activity"] as const).flatMap(
-    trail => {
-      const where = trailCondition(trail, query, narrowing);
-      return where === null
-        ? []
-        : [{ trail, where, buffer: [], after: undefined, ended: false }];
-    }
-  );
+  const streams = streamsOf(query, await activityRowNarrowing(viewer));
   // A reader whose owner check could not be answered is read as no owner, so
   // the answer may be missing rows whatever the filters leave to read.
   if (streams.length === 0) {
@@ -1173,31 +1181,18 @@ async function choicesFrom(
 }
 
 /**
- * The agents a reader is offered: every agent's name to an owner or a reader
- * of people, since an agent always acts for a person; to anyone else, only
- * the agents that acted for them.
+ * Every agent the log names, in one read of each record: an owner's choices,
+ * since an owner is shown every row.
  */
-async function agentChoices(
-  adapter: DrizzleAdapter,
-  everyone: boolean,
-  userId: string
-): Promise<string[]> {
+async function everyAgentNamed(adapter: DrizzleAdapter): Promise<string[]> {
   const names = new Set<string>();
   for (const trail of ["activity", "security"] as const) {
-    const person = trail === "activity" ? "userId" : "actorUserId";
     const rows = await adapter.select<Record<string, unknown>>(
       trail === "activity" ? ACTIVITY_TABLE : SECURITY_TABLE,
       {
         columns: ["agentName"],
         distinct: true,
-        where: {
-          and: [
-            { column: "agentName", op: "IS NOT NULL" },
-            ...(everyone
-              ? []
-              : [{ column: person, op: "=" as const, value: userId }]),
-          ],
-        },
+        where: { and: [{ column: "agentName", op: "IS NOT NULL" }] },
         limit: MAX_CHOICES,
       }
     );
@@ -1206,7 +1201,55 @@ async function agentChoices(
       if (name) names.add(name);
     }
   }
-  return [...names].sort((a, b) => a.localeCompare(b)).slice(0, MAX_CHOICES);
+  return [...names].sort((x, y) => x.localeCompare(y)).slice(0, MAX_CHOICES);
+}
+
+/**
+ * The agents a reader is offered: each named on a row the reader is shown,
+ * so a choice never tells them of a row they may not see. An owner is shown
+ * every row, and is offered every agent at once. Anyone else is offered the
+ * agents on the rows the list would show them, read as the list reads them
+ * (agents' rows only, and only those that acted for them where they may not
+ * read people), within the same bound on the rows read; a walk the bound
+ * stops says the choices may be missing some.
+ */
+async function agentChoices(
+  adapter: DrizzleAdapter,
+  viewer: Extract<ActivityViewer, { kind: "resolved" }>,
+  peopleReader: boolean,
+  userId: string
+): Promise<{ names: string[]; incomplete: boolean }> {
+  if (viewer.owner) {
+    return { names: await everyAgentNamed(adapter), incomplete: false };
+  }
+  if (!peopleReader && userId === "") return { names: [], incomplete: false };
+  const query: ActivityLogQuery = {
+    ...parseActivityLogQuery(
+      new URLSearchParams({
+        agents: "only",
+        ...(peopleReader ? {} : { for: userId }),
+      }),
+      { aiOff: false, pluginFilters: [] }
+    ),
+    limit: MAX_ROWS_READ,
+  };
+  const streams = streamsOf(query, await activityRowNarrowing(viewer));
+  if (streams.length === 0) {
+    return { names: [], incomplete: viewer.ownerUnknown };
+  }
+  const walked = await new Walk(adapter, viewer, query, false).run(
+    streams,
+    undefined
+  );
+  const names = new Set<string>();
+  for (const entry of walked.visible) {
+    const name = textOf(entry.row.agentName);
+    if (name) names.add(name);
+  }
+  return {
+    names: [...names].sort((x, y) => x.localeCompare(y)).slice(0, MAX_CHOICES),
+    incomplete: !walked.ended || walked.incomplete || viewer.ownerUnknown,
+  };
 }
 
 /** The security kinds and plugin kinds `narrowing` lets a reader see. */
@@ -1291,9 +1334,16 @@ async function agentFilterChoicesOf(
   viewer: ActivityViewer,
   mayList: ListAccess,
   userId: string
-): Promise<Pick<ActivityLogFilterChoices, "doors" | "agents" | "plugins">> {
-  if (viewer.kind === "none")
-    return { doors: [...ATTRIBUTION_DOORS], agents: [], plugins: [] };
+): Promise<{
+  choices: Pick<ActivityLogFilterChoices, "doors" | "agents" | "plugins">;
+  incomplete: boolean;
+}> {
+  if (viewer.kind === "none") {
+    return {
+      choices: { doors: [...ATTRIBUTION_DOORS], agents: [], plugins: [] },
+      incomplete: false,
+    };
+  }
   const owner = viewer.owner;
   const plugins = await Promise.all(
     publishedPluginAuditFilters().map(async filter => ({
@@ -1304,10 +1354,10 @@ async function agentFilterChoicesOf(
         : {}),
     }))
   );
+  const agents = await agentChoices(adapter, viewer, mayList("users"), userId);
   return {
-    doors: [...ATTRIBUTION_DOORS],
-    agents: await agentChoices(adapter, mayList("users"), userId),
-    plugins,
+    choices: { doors: [...ATTRIBUTION_DOORS], agents: agents.names, plugins },
+    incomplete: agents.incomplete,
   };
 }
 
@@ -1332,6 +1382,9 @@ export async function activityLogFilterChoices(
   const mayList: ListAccess = list => owner || lists.has(list);
   const userId = reader.auth.userId ?? "";
   const { people, keys, roles } = await listChoicesOf(adapter, mayList, userId);
+  const agentChoicesOf = aiOff
+    ? undefined
+    : await agentFilterChoicesOf(adapter, viewer, mayList, userId);
   return {
     types: ACTIVITY_TYPES.map(id => ({ id, label: ACTIVITY_TYPE_LABELS[id] })),
     sources: ACTIVITY_SOURCES.filter(
@@ -1343,9 +1396,7 @@ export async function activityLogFilterChoices(
       ).map(id => ({ id, label: ACTION_LABELS[id] })),
       ...securityKindChoices(narrowing),
     ],
-    ...(aiOff
-      ? {}
-      : await agentFilterChoicesOf(adapter, viewer, mayList, userId)),
+    ...(agentChoicesOf?.choices ?? {}),
     who: { people, keys },
     targets: {
       ...contentChoicesOf(content),
@@ -1354,7 +1405,8 @@ export async function activityLogFilterChoices(
       keys,
     },
     // A collection or Single whose check could not be answered is not
-    // offered, and the answer says some may be missing.
-    incomplete: content.incomplete,
+    // offered, and an agent walk the bound stopped, and the answer says
+    // some may be missing.
+    incomplete: content.incomplete || agentChoicesOf?.incomplete === true,
   };
 }

@@ -953,12 +953,36 @@ describe.each(getConfiguredTestDialects())(
     it("never offers a reader who may not read people an agent seen only on other people's rows", async () => {
       const f = await boot(dialect);
       await writeFixture(f.t, f);
+      // Agents named only on rows of a collection whose read rule refuses
+      // everyone but an owner: one acting for the admin, one for the Editor.
+      // Neither row is shown to them, so neither name is offered to them.
+      await insertActivity(f.t, [
+        {
+          createdAt: at(30),
+          actorType: "user",
+          userId: f.admin,
+          agentName: "Locked Agent",
+          action: "update",
+          collection: LOCKED,
+          subjectKind: "collection",
+        },
+        {
+          createdAt: at(31),
+          actorType: "user",
+          userId: f.editor,
+          agentName: "Editor's Locked Agent",
+          action: "update",
+          collection: LOCKED,
+          subjectKind: "collection",
+        },
+      ]);
       type Choices = { agents?: string[]; targets: { collections: string[] } };
       const choicesOf = async (userId: string) =>
         (await (
           await get(userId, ["activity-log", "filters"])
         ).json()) as Choices;
-      // The admin reads people, so every agent's name is offered.
+      // The admin reads people, so every agent named on a row they are shown
+      // is offered, and the one named only on the locked row is not.
       expect(sorted((await choicesOf(f.admin)).agents ?? [])).toEqual([
         "Claude Code",
         "Cursor",
@@ -967,6 +991,37 @@ describe.each(getConfiguredTestDialects())(
       // Claude Code only ever acted for the admin.
       const editor = await choicesOf(f.editor);
       expect(editor.agents).toEqual(["Cursor"]);
+      // An owner is shown every row, so is offered every agent.
+      expect(sorted((await choicesOf(f.owner)).agents ?? [])).toEqual([
+        "Claude Code",
+        "Cursor",
+        "Editor's Locked Agent",
+        "Locked Agent",
+      ]);
+      expect(
+        ((await choicesOf(f.admin)) as Choices & { incomplete: boolean })
+          .incomplete
+      ).toBe(false);
+
+      // More agents' rows the admin may not see than one read takes: the
+      // choices stop there, and say some may be missing.
+      await insertActivity(
+        f.t,
+        Array.from({ length: 2_100 }, (_, i) => ({
+          createdAt: at(40 + i),
+          actorType: "user",
+          userId: f.admin,
+          agentName: "Locked Agent",
+          action: "update",
+          collection: LOCKED,
+          subjectKind: "collection",
+        }))
+      );
+      const capped = (await choicesOf(f.admin)) as Choices & {
+        incomplete: boolean;
+      };
+      expect(capped.agents ?? []).not.toContain("Locked Agent");
+      expect(capped.incomplete).toBe(true);
       expect(editor.targets.collections).toContain(POSTS);
     });
 
