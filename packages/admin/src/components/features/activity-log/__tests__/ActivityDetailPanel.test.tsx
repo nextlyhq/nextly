@@ -218,6 +218,38 @@ describe("who acted, for every kind of actor", () => {
     });
   });
 
+  it("an agent through a key whose maker has no name: the key, never a deleted user", () => {
+    const actor = {
+      kind: "agent" as const,
+      variant: "named" as const,
+      source: "agents" as const,
+      words: "Menu sync, for API key Till sync",
+      agent: {
+        name: "Menu sync",
+        door: "rest-key",
+        session: null,
+        approvedVia: null,
+        decision: null,
+      },
+    };
+    let { dialog } = open(agentByKey({ actor }));
+    expect(
+      terms(within(dialog).getByRole("region", { name: "Who" }))
+    ).toMatchObject({ Agent: "Menu sync", For: "API key Till sync" });
+    cleanup();
+    ({ dialog } = open(
+      agentByKey({
+        actor: {
+          ...actor,
+          key: { id: "k-till", name: "Till sync", madeBy: null },
+        },
+      })
+    ));
+    const who = terms(within(dialog).getByRole("region", { name: "Who" }));
+    expect(who).toMatchObject({ Agent: "Menu sync", Key: "Till sync" });
+    expect(Object.values(who).join(" ")).not.toContain("Deleted user");
+  });
+
   it("an API key, an automation, a release, a plugin, a deployment and the System", () => {
     const who = (each: ActivityLogItem) => {
       cleanup();

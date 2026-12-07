@@ -199,6 +199,60 @@ describe("a row's sentence", () => {
     expect(named.actor.avatar).toBe("person");
   });
 
+  it("names the key an agent acted through when its maker has no name, never a deleted user", () => {
+    // The read leaves `person` out for a key whose maker has no name, and
+    // its words name the key instead.
+    const throughKey = (actor: Partial<ActivityLogItem["actor"]>) =>
+      agentByKey({
+        actor: {
+          kind: "agent",
+          variant: "named",
+          source: "agents",
+          words: "Menu sync, for API key Till sync",
+          agent: {
+            name: "Menu sync",
+            door: "rest-key",
+            session: null,
+            approvedVia: null,
+            decision: null,
+          },
+          ...actor,
+        },
+      });
+    renderList([
+      // Sent the key: a reader who may read key changes.
+      throughKey({ key: { id: "k-till", name: "Till sync", madeBy: null } }),
+      // Not sent it: the read's own words name it.
+      throughKey({}),
+      // An approval after it, as the words end with it.
+      throughKey({
+        words: "Menu sync, for API key Till sync, approved on phone",
+        agent: {
+          name: "Menu sync",
+          door: "rest-key",
+          session: null,
+          approvedVia: "phone",
+          decision: "approved",
+        },
+      }),
+      // Words in no form it knows: drawn whole, nothing guessed.
+      throughKey({ words: "Menu sync (via a retired door)" }),
+    ]);
+    const items = screen.getAllByRole("listitem");
+    const rows = items.map(row => row.textContent);
+    // Led by the agent alone, with whom it stood for on the line under it.
+    expect(
+      items.slice(0, 3).map(row => row.querySelector("p")?.textContent)
+    ).toEqual(Array(3).fill("Menu sync saved “Spring menu launch”"));
+    expect(rows[0]).toContain("with API key Till sync");
+    expect(rows[1]).toContain("for API key Till sync");
+    expect(rows[2]).toContain("for API key Till sync");
+    expect(rows[2]).toContain("approved on phone");
+    expect(rows[2]).not.toContain("Till sync, approved");
+    expect(rows[3]).toContain("Menu sync (via a retired door)");
+    for (const row of rows) expect(row).not.toContain("Deleted user");
+  });
+
   it("shows an IP address and browser only where the read sent them, an owner's", () => {
     renderList([signIn()]);
     expect(screen.getByRole("listitem").textContent).toContain("81.2.69.160");

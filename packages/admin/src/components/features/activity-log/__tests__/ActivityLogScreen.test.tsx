@@ -14,6 +14,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import {
   afterEach,
@@ -27,6 +28,8 @@ import {
 
 import { dayKeyOf, startOfDay, zoneLabel } from "../activity-log-time";
 import type { ActivityLogItem, ActivityLogPage } from "../activity-log-types";
+import { QUERY_GC_TIME, QUERY_STALE_TIME } from "@admin/constants/query";
+
 import { ActivityLogScreen } from "../ActivityLogScreen";
 
 import { choices, item, personSave, signIn } from "./fixtures";
@@ -319,6 +322,85 @@ describe("the site's time zone", () => {
     expect(screen.queryByText("Sara Malik")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("Sara Malik")).toBeTruthy();
+  });
+});
+
+describe("coming back to the page", () => {
+  it("reads the list again after an edit elsewhere, within the admin's cache time", async () => {
+    // The admin's own cache settings: rows are fresh for five minutes.
+    const client = new QueryClient({
+      defaultOptions: {
+        queries: {
+          retry: false,
+          staleTime: QUERY_STALE_TIME,
+          gcTime: QUERY_GC_TIME,
+          refetchOnWindowFocus: false,
+        },
+      },
+    });
+    const show = () =>
+      render(
+        <QueryClientProvider client={client}>
+          <ActivityLogScreen />
+        </QueryClientProvider>
+      );
+    api.listActivityLog
+      .mockResolvedValueOnce(page([personSave()]))
+      .mockResolvedValueOnce(
+        page([
+          personSave({
+            id: "activity:after-edit",
+            target: {
+              kind: "entry",
+              slug: "posts",
+              id: "post-9",
+              label: "Edited just now",
+              exists: true,
+            },
+          }),
+          personSave(),
+        ])
+      );
+    const first = show();
+    expect(await screen.findByText("Sara Malik")).toBeTruthy();
+    // The reader leaves to edit an entry, and comes back.
+    first.unmount();
+    show();
+    expect(await screen.findByText("“Edited just now”")).toBeTruthy();
+    expect(api.listActivityLog).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("the page's clock", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("moves Today on at the site's midnight while the page stays open, and a custom range with it", async () => {
+    // Only the clock and the minute tick are faked; the reads still settle.
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    // 23:59 on 7 Dec in Santiago, three hours behind UTC in December.
+    vi.setSystemTime(new Date("2026-12-08T02:59:00.000Z"));
+    api.getActivityLogFilters.mockResolvedValue(
+      choices({ timezone: "America/Santiago" })
+    );
+    api.listActivityLog.mockResolvedValue(
+      page([personSave({ at: "2026-12-08T01:00:00.000Z" })])
+    );
+    renderScreen();
+    expect(await screen.findByText("Today, 7 Dec")).toBeTruthy();
+    await act(async () => {
+      vi.advanceTimersByTime(2 * 60_000);
+    });
+    expect(await screen.findByText("Yesterday, 7 Dec")).toBeTruthy();
+    expect(screen.queryByText("Today, 7 Dec")).toBeNull();
+    await userEvent.click(screen.getByLabelText("Date"));
+    await userEvent.click(
+      screen.getByRole("option", { name: "Custom range…" })
+    );
+    await waitFor(() =>
+      expect(window.location.search).toBe("?from=2026-12-02&to=2026-12-08")
+    );
   });
 });
 

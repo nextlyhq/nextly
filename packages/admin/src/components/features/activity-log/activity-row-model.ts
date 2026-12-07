@@ -16,6 +16,7 @@
 import {
   actorPhraseParts,
   agentDoorWord,
+  approvalClause,
 } from "@admin/components/features/versions/history-story-attribution";
 
 import { browserWords, runSummaryOf, type FactTone } from "./activity-facts";
@@ -84,15 +85,63 @@ const personView: ActorViewer = item => ({
   avatar: "person",
 });
 
-/** An agent's row: led by the agent, split by the one phrase builder. */
+/** Whom an agent's row stood for, and whether that is the key it acted with. */
+interface AgentPrincipal {
+  name: string;
+  isKey: boolean;
+}
+
+/**
+ * The part of an agent's words after "for": "<agent>, for <whom>" and the
+ * approval, as the read words it. Undefined where the words aren't in that
+ * form, so nothing is guessed from them.
+ */
+function forPartOfWords(item: ActivityLogItem): string | undefined {
+  const { words, agent } = item.actor;
+  const head = `${agent?.name ?? "Agent"}, for `;
+  const approval = approvalClause({
+    approvedVia: agent?.approvedVia ?? null,
+    approvalDecision: agent?.decision ?? null,
+  });
+  const tail = approval ? `, ${approval}` : "";
+  if (!words.startsWith(head) || !words.endsWith(tail)) return undefined;
+  const whom = words.slice(head.length, words.length - tail.length);
+  return whom === "" ? undefined : whom;
+}
+
+/**
+ * Whom an agent's row stood for: the person the read names; else the API key
+ * it acted with, where the read sends it; else what the read's own words say
+ * after "for" (a key whose maker has no name reads "API key <name>" there).
+ * An absent person is never taken for a deleted one: only the words say so.
+ */
+export function agentPrincipalOf(
+  item: ActivityLogItem
+): AgentPrincipal | undefined {
+  const { person, key } = item.actor;
+  if (person) return { name: person.name, isKey: false };
+  if (key) {
+    const name = key.name === null ? "Deleted API key" : `API key ${key.name}`;
+    return { name, isKey: true };
+  }
+  const said = forPartOfWords(item);
+  return said === undefined ? undefined : { name: said, isKey: false };
+}
+
+/**
+ * An agent's row: led by the agent, split by the one phrase builder. Where
+ * the row names no one it stood for, its words are drawn whole.
+ */
 const agentView: ActorViewer = item => {
-  const { agent, person, key } = item.actor;
-  const parts = actorPhraseParts(person?.name ?? DELETED_USER, {
+  const { agent } = item.actor;
+  const principal = agentPrincipalOf(item);
+  if (!principal) return wordsAlone("agent")(item);
+  const parts = actorPhraseParts(principal.name, {
     agentName: agent?.name ?? "Agent",
     door: agent?.door ?? null,
     approvedVia: agent?.approvedVia ?? null,
     approvalDecision: agent?.decision ?? null,
-    actorIsKey: key !== undefined && person === undefined,
+    actorIsKey: principal.isKey,
   });
   return { lead: parts.lead, clauses: parts.clauses, avatar: "agent" };
 };

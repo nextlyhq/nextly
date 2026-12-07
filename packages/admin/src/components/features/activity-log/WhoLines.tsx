@@ -4,7 +4,7 @@ import { Button } from "@nextlyhq/ui";
 import type { JSX, ReactNode } from "react";
 
 import { doorChoiceLabel } from "./activity-log-address";
-import type { RowView } from "./activity-row-model";
+import { agentPrincipalOf, type RowView } from "./activity-row-model";
 
 /** Where an approval was given, as the panel says it. */
 const APPROVAL_PLACES: Readonly<Record<string, string>> = {
@@ -117,6 +117,21 @@ function sessionLines(row: RowView, context: WhoContext): DetailLine[] {
   ];
 }
 
+/**
+ * Whom an agent acted for: the person, with what that means; else what the
+ * read's words name (a key whose maker has no name). A key the read sends is
+ * on its own line.
+ */
+function agentForLines(row: RowView): DetailLine[] {
+  if (row.item.actor.person) {
+    return forLine(row, "The agent can never do more than this person can.");
+  }
+  const principal = agentPrincipalOf(row.item);
+  return principal && !principal.isKey
+    ? [{ term: "For", value: principal.name }]
+    : [];
+}
+
 /** An agent's row: the agent, whom it acted for, its door, key, approval and session. */
 function agentLines(row: RowView, context: WhoContext): DetailLine[] {
   const door = row.item.actor.agent?.door;
@@ -124,7 +139,7 @@ function agentLines(row: RowView, context: WhoContext): DetailLine[] {
   const key = row.item.actor.key?.name;
   return [
     { term: "Agent", value: row.actor.lead },
-    ...forLine(row, "The agent can never do more than this person can."),
+    ...agentForLines(row),
     ...(doorWords ? [{ term: "Door", value: doorWords }] : []),
     ...(key ? [{ term: "Key", value: key }] : []),
     ...approvalLines(row),

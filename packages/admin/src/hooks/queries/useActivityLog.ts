@@ -143,9 +143,9 @@ export interface ActivityLogResult {
 /**
  * The log under `filters`, newest first, a page at a time, the date filter
  * read in `timeZone`, and not read at all while a date filter waits for a
- * zone (`null`). Read again when the tab regains focus only while one
- * page is loaded: a refresh reads every loaded page again. No polling: the
- * log is read by people looking back.
+ * zone (`null`). Read again each time the page opens, and when the tab
+ * regains focus only while one page is loaded: a refresh reads every loaded
+ * page again. No polling: the log is read by people looking back.
  */
 export function useActivityLog(
   filters: ActivityLogFilters,
@@ -178,6 +178,11 @@ export function useActivityLog(
         ? { before: last.nextBefore, params: last.params }
         : undefined,
     refetchOnWindowFocus: query => (query.state.data?.pages.length ?? 0) <= 1,
+    // Read again whenever the page opens, as the dashboard's activity reads
+    // are: a reader who edits an entry and comes back sees the row it wrote,
+    // rather than the admin's five-minute cache. What loaded shows meanwhile.
+    staleTime: 0,
+    refetchOnMount: "always",
   });
 
   const pages = read.data?.pages;

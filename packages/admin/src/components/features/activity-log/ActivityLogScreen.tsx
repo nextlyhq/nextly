@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, type JSX, type ReactNode } from "react";
+import { useMemo, type JSX, type ReactNode } from "react";
 
 import { SettingsLayout } from "@admin/components/features/settings/SettingsLayout";
 import { useCollectionLabel } from "@admin/components/features/widgets/frame/collection-label";
@@ -11,6 +11,7 @@ import {
 } from "@admin/hooks/queries/useActivityLog";
 import { useAdminDateFormatter } from "@admin/hooks/useAdminDateFormatter";
 import { useMediaQuery } from "@admin/hooks/useMediaQuery";
+import { useNowTick } from "@admin/hooks/useNowTick";
 import { useSearchParams } from "@admin/hooks/useSearchParams";
 import { resolveLocalTimezone } from "@admin/lib/dates/format";
 import type { SearchParams } from "@admin/lib/search-params";
@@ -330,7 +331,11 @@ export function ActivityLogScreen({
   const choices = choicesRead.data;
   const site = useSiteClock(choices, choicesRead.isError);
   const { clock } = site;
-  const [now] = useState(() => new Date());
+  // The shared minute tick, so Today and Yesterday, and a custom range's
+  // default end, move on at the site's midnight while the page stays open.
+  // The rows are keyed on the day it lands on, so they are worked out again
+  // once a day, not once a minute.
+  const now = new Date(useNowTick());
   const today = dayKeyOf(now, clock.timeZone);
   const zone = zoneLabel(clock.timeZone, now);
   const wide = useMediaQuery(WIDE_QUERY);
