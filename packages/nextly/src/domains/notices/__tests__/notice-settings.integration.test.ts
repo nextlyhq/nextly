@@ -137,6 +137,40 @@ function secondSession(): NoticesService {
   });
 }
 
+/**
+ * Another session whose settings writes each wait until `count` of them have
+ * read the row: the interleaving two quick presses can have, made certain
+ * rather than left to how the calls happen to be scheduled.
+ */
+function racingSession(count: number): NoticesService {
+  const adapter = current!.adapter;
+  let arrived = 0;
+  let release: () => void = () => undefined;
+  const allRead = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  const upsert = adapter.upsert.bind(adapter);
+  const db = new Proxy(adapter, {
+    get(target, property) {
+      if (property === "upsert") {
+        return async (...args: Parameters<typeof upsert>) => {
+          // A write comes after its read: once `count` have arrived, every
+          // one of them has read the row before any writes it.
+          if (args[0] === NOTICE_SETTINGS_TABLE) {
+            arrived += 1;
+            if (arrived >= count) release();
+            await allRead;
+          }
+          return upsert(...args);
+        };
+      }
+      const value: unknown = Reflect.get(target, property, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  return new NoticesService({ db: db as unknown as NoticesDb });
+}
+
 /** This person's settings rows, by kind, for the kinds of this file. */
 async function rowsOf(
   notices: NoticesService,
@@ -231,24 +265,50 @@ describe.each(getConfiguredTestDialects())(
     });
 
     it("keeps both of two quick changes to one kind's two switches", async () => {
-      const { notices, people } = await boot(dialect);
+      const { people } = await boot(dialect);
       const alice = people.alice!;
-      // Sent together, as two quick presses are: each reads the row before
-      // either has written it, so a write of both switches loses one.
+      // Each reads the row before either writes it, as two quick presses
+      // can: a write of both switches then loses one.
+      const first = racingSession(2);
       await Promise.all([
-        notices.updateSetting(alice, "test.assigned", { inApp: false }),
-        notices.updateSetting(alice, "test.assigned", { email: false }),
+        first.updateSetting(alice, "test.assigned", { inApp: false }),
+        first.updateSetting(alice, "test.assigned", { email: false }),
       ]);
       expect((await rowsOf(secondSession(), alice))["test.assigned"]).toEqual([
         false,
         false,
       ]);
-      // Both back, in either order, leave no row.
+      // Both back the same way leave no row.
+      const second = racingSession(2);
       await Promise.all([
-        notices.updateSetting(alice, "test.assigned", { email: true }),
-        notices.updateSetting(alice, "test.assigned", { inApp: true }),
+        second.updateSetting(alice, "test.assigned", { email: true }),
+        second.updateSetting(alice, "test.assigned", { inApp: true }),
       ]);
       expect(await storedCount()).toBe(0);
+    });
+
+    it("never stores a critical kind with both off, from two quick changes that each leave one on", async () => {
+      const { notices, people } = await boot(dialect);
+      const alice = people.alice!;
+      const racing = racingSession(2);
+      await Promise.all([
+        racing.updateSetting(alice, "test.stopped", { inApp: false }),
+        racing.updateSetting(alice, "test.stopped", { email: false }),
+      ]);
+      // In the app is the switch the rules keep.
+      const stored = await current!.adapter.select<{
+        inApp: unknown;
+        email: unknown;
+      }>(NOTICE_SETTINGS_TABLE, { columns: ["inApp", "email"] });
+      expect(
+        stored.map(row => [Boolean(row.inApp), Boolean(row.email)])
+      ).toEqual([[true, false]]);
+      // Email back on leaves In the app as the person saw it: on.
+      await notices.updateSetting(alice, "test.stopped", { email: true });
+      expect((await rowsOf(secondSession(), alice))["test.stopped"]).toEqual([
+        true,
+        true,
+      ]);
     });
 
     it("keeps a switch a change leaves undefined as it stands", async () => {
@@ -440,6 +500,11 @@ describe("notification settings on SQLite with its foreign keys off", () => {
     }>("PRAGMA foreign_keys");
     expect(pragma?.foreign_keys).toBe(0);
     await expectDeletionTakesOnlyTheirs(booted);
+    // Still off once the account is gone, so no cascade did the work.
+    const [after] = await current!.adapter.executeQuery<{
+      foreign_keys: number;
+    }>("PRAGMA foreign_keys");
+    expect(after?.foreign_keys).toBe(0);
   });
 });
 

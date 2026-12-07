@@ -81,6 +81,11 @@ export interface NoticeSettingsDb {
     data: Record<string, unknown>,
     options: { conflictColumns: string[]; updateColumns?: string[] }
   ): Promise<T>;
+  updateCount(
+    table: string,
+    data: Record<string, unknown>,
+    where: VersionsWhere
+  ): Promise<number>;
   delete(table: string, where: VersionsWhere): Promise<number>;
 }
 
@@ -282,6 +287,24 @@ export class NoticeSettings {
         updateColumns: [...Object.keys(named), "updatedAt"],
       }
     );
+    // Each change was checked against the row as it was read, so two quick
+    // changes to a critical kind (In the app off, Email off) can each pass
+    // and together store both off. One conditional statement puts In the
+    // app back on, the switch the rules keep, so the stored row never holds
+    // what the person could not have chosen.
+    if (isCriticalKind(kind)) {
+      await this.db.updateCount(
+        NOTICE_SETTINGS_TABLE,
+        { inApp: true },
+        {
+          and: [
+            ownRow(userId, kind.key),
+            { column: "inApp", op: "=", value: false },
+            { column: "email", op: "=", value: false },
+          ],
+        }
+      );
+    }
     // A row now equal to the defaults is removed, by one conditional
     // statement, so a change to the other switch landing meanwhile is
     // never taken with it.
