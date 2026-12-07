@@ -10,6 +10,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { renderWithProviders } from "@admin/__tests__/utils";
+import { parseApiError } from "@admin/lib/api/parseApiError";
 
 import {
   flattenQueueItems,
@@ -1339,5 +1340,118 @@ describe("the queue's item", () => {
       document: null,
       field: null,
     });
+  });
+});
+
+describe("a queue item for a translator who may read only the language they write", () => {
+  /** Spanish as the server answers it for them: no other language's state. */
+  const OWN = { ...WRITTEN, _translations: undefined };
+  const sent = () => api.update.mock.calls[0]?.[2] as Record<string, unknown>;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.history.replaceState(null, "", "/admin/translations?locale=es");
+    branding.value = {
+      plugins: [],
+      locales: {
+        defaultLocale: "en",
+        fallback: true,
+        locales: [
+          { code: "en", label: "English", rtl: false, fallbackLocale: [] },
+          { code: "es", label: "Spanish", rtl: false, fallbackLocale: ["en"] },
+        ],
+      },
+    };
+    branding.status = { isPending: false, isUnavailable: false };
+    reader.update = "allowed";
+    reader.readsTranslations = false;
+    schemas.collection = COLLECTION;
+    // The read of every language is refused them.
+    api.findByID.mockImplementation(
+      (_slug: string, _id: string, read: { everyLanguage?: boolean }) =>
+        read.everyLanguage
+          ? Promise.reject(
+              parseApiError(
+                { error: { code: "FORBIDDEN", message: "You may not." } },
+                403
+              )
+            )
+          : Promise.resolve(OWN)
+    );
+    api.update.mockResolvedValue({ item: { ...OWN, _rev: "3.es:2" } });
+  });
+
+  /** Opens the item's field, changes it and saves; what was sent. */
+  async function changeAndSave(onSaved: () => void): Promise<void> {
+    const { QueueItem } = await import("../QueueItem");
+    renderWithProviders(
+      <QueueItem
+        item={ITEM}
+        target={{ code: "es", label: "Spanish", rtl: false }}
+        defaultLocale="en"
+        onSaved={onSaved}
+        onSkipped={() => {}}
+        onDirtyChange={() => {}}
+      />
+    );
+    // Opens on the language's own read: the refusal is their access, not a
+    // read that failed.
+    const group = await screen.findByRole("group", { name: "Title" });
+    const input = within(group).getByRole("textbox", { name: "Title" });
+    expect(input).toHaveValue("Sobre");
+    expect(screen.queryByText("You may not.")).toBeNull();
+    await userEvent.clear(input);
+    await userEvent.type(input, "Acerca");
+    await userEvent.click(
+      screen.getByRole("button", { name: "Save and next" })
+    );
+    await waitFor(() => expect(api.update).toHaveBeenCalledOnce());
+  }
+
+  it("says of a saved text what the list says of its source", async () => {
+    // The list names the source they may read the title from.
+    api.entryUnits.mockResolvedValue([
+      {
+        address: [{ field: "title" }],
+        path: "title",
+        canEdit: true,
+        sources: [{ locale: "en", value: "About", fingerprint: "f1" }],
+      },
+    ]);
+    const onSaved = vi.fn();
+    await changeAndSave(onSaved);
+    expect(sent()).toMatchObject({
+      title: "Acerca",
+      _provenance: {
+        title: {
+          origin: "translated",
+          sourceLocale: "en",
+          sourceFingerprint: "f1",
+        },
+      },
+    });
+    // Saved, the run moves on as from any item.
+    await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
+  });
+
+  it("writes a text the list names no source of as original content", async () => {
+    api.entryUnits.mockResolvedValue([
+      {
+        address: [{ field: "title" }],
+        path: "title",
+        canEdit: true,
+        sources: [],
+      },
+    ]);
+    await changeAndSave(() => {});
+    expect(sent()).toMatchObject({
+      _provenance: { title: { origin: "original" } },
+    });
+  });
+
+  it("claims nothing of a text the list does not name, whose sources it cannot know", async () => {
+    api.entryUnits.mockResolvedValue([]);
+    await changeAndSave(() => {});
+    expect(sent()).not.toHaveProperty("_provenance");
   });
 });

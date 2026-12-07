@@ -51,6 +51,7 @@ import {
 } from "@admin/components/features/translations/page/source-eligibility";
 import {
   translationFields,
+  translationFieldsInOneLanguage,
   valuesPerLanguage,
   type TranslationField,
 } from "@admin/components/features/translations/page/translation-fields";
@@ -125,16 +126,24 @@ export function QueueItem(props: QueueItemProps): JSX.Element {
   useDocumentTitle(`${item.title} — ${item.fieldLabel}`);
   const offersEdits = editsOffered(useUpdateAnswer(item.document.slug));
 
+  // Refused the read of every language, as a translator limited to the
+  // language they write is, the item goes on without it: off the schema and
+  // this language's own read, as the translation page does.
+  const classifiedBy = live ?? written;
+  const everyLanguage = live !== undefined;
+
   // The selected field, as the document's own set names it. The queue lists a
   // field the server counted; the page's set is the one decision about where a
   // field is written. Only a field with one value per language is written
   // here: a container's texts and a field with an editor of its own are not.
   const set = useMemo(
     () =>
-      schema !== undefined && live !== undefined
-        ? translationFields(schema.fields, live)
-        : undefined,
-    [schema, live]
+      schema === undefined || classifiedBy === undefined
+        ? undefined
+        : everyLanguage
+          ? translationFields(schema.fields, classifiedBy)
+          : translationFieldsInOneLanguage(schema.fields, classifiedBy),
+    [schema, classifiedBy, everyLanguage]
   );
   const row = useMemo(
     () => set?.rows.find(candidate => candidate.name === item.field),
@@ -146,10 +155,7 @@ export function QueueItem(props: QueueItemProps): JSX.Element {
   // typed in it, and is said above it.
   if (
     read.error !== null &&
-    (schema === undefined ||
-      live === undefined ||
-      written === undefined ||
-      units === undefined)
+    (schema === undefined || written === undefined || units === undefined)
   ) {
     return (
       <Alert variant="destructive">
@@ -162,7 +168,8 @@ export function QueueItem(props: QueueItemProps): JSX.Element {
   if (
     read.isLoading ||
     schema === undefined ||
-    live === undefined ||
+    // Unknown yet whether every language was read or refused: waited for.
+    read.everyLanguage === undefined ||
     written === undefined ||
     units === undefined ||
     set === undefined
@@ -301,7 +308,8 @@ function TranslatedOnPage({
 /** What the loaded item carries, held so the editing pass renders once. */
 interface LoadedItemProps extends QueueItemProps {
   schema: NonNullable<ReturnType<typeof useTranslationDocument>["schema"]>;
-  live: DocumentRow;
+  /** Every language's read; undefined where the reader may read only one. */
+  live: DocumentRow | undefined;
   written: DocumentRow;
   units: readonly TranslationUnit[];
   translations: Record<string, LocaleTranslationMeta> | undefined;
@@ -350,10 +358,11 @@ function LoadedItem(props: LoadedItemProps): JSX.Element {
       locales: site.locales,
       defaultLocale: site.defaultLocale,
       target: target.code,
-      values: valuesPerLanguage(live),
+      // No other language's values where the reader may read only this one.
+      values: live === undefined ? {} : valuesPerLanguage(live),
       translations,
       hasStatus: schema.hasStatus,
-      status: typeof live.status === "string" ? live.status : undefined,
+      status: typeof live?.status === "string" ? live.status : undefined,
     }),
     [
       site.locales,
@@ -502,7 +511,7 @@ function LoadedItem(props: LoadedItemProps): JSX.Element {
   const standing = languageStanding(
     translations,
     target.code,
-    schema.hasStatus ? live.status : undefined
+    schema.hasStatus ? live?.status : undefined
   );
   const reach = saveReachSentence(
     saveReach(schema, standing),
@@ -511,7 +520,7 @@ function LoadedItem(props: LoadedItemProps): JSX.Element {
   );
   const claimNotice = useClaimNotice(
     item.document,
-    typeof live.id === "string" ? live.id : ""
+    typeof written.id === "string" ? written.id : ""
   );
 
   return (
