@@ -17568,7 +17568,6 @@ export class CollectionMutationService extends BaseService {
       collectionName,
       db
     );
-    if (!companion) return undefined;
     // A top-level component's text is read from the components' own tables, keyed by the
     // instance's id, where the write sent the field: its readiness is the one this write
     // resolved for each component, as the document companion's is.
@@ -17585,6 +17584,18 @@ export class CollectionMutationService extends BaseService {
             readiness: name => cachedCompanionReadiness(this.adapter, name),
           })
         : undefined;
+    // A collection whose only text is its components' has no translation
+    // table: its components' text is the whole of what it is made from.
+    if (!companion) {
+      return componentReader === undefined
+        ? undefined
+        : {
+            db: tx,
+            kept: await this.sourceTextKept(tx),
+            suggestionsKept: await this.suggestionsKept(tx),
+            read: componentReader,
+          };
+    }
     return {
       db: tx,
       kept: await this.sourceTextKept(tx),

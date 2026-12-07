@@ -583,5 +583,23 @@ describe.each(getConfiguredTestDialects())(
         })
       );
     });
+
+    it("keeps the source text a Spanish save was made from", async () => {
+      const document = await savedInSpanish();
+      const kept = await t!.adapter.select<{
+        scopeSlug: string;
+        entryId: string;
+        fieldPath: string;
+        sourceLocale: string;
+      }>(TRANSLATION_SOURCES_TABLE);
+      expect(kept).toContainEqual(
+        expect.objectContaining({
+          scopeSlug: "cu_seo_only",
+          entryId: document.kind === "collection" ? document.id : undefined,
+          fieldPath: "seo#.metaTitle",
+          sourceLocale: "en",
+        })
+      );
+    });
   }
 );
