@@ -33,7 +33,7 @@ import {
   neverEmailed,
   siteEmailWords,
 } from "./notice-setting-words";
-import type { NoticeSetting } from "./notice-settings-api";
+import type { NoticeSetting, NoticeSettingChange } from "./notice-settings-api";
 import { NOTIFICATIONS_ANCHOR } from "./notification-settings-href";
 import {
   useNoticeSettings,
@@ -150,23 +150,7 @@ function SettingsGroup({
 
 /** One kind's row: its name, then each switch with what it says. */
 function SettingRow({ row }: { row: NoticeSetting }): JSX.Element {
-  const update = useUpdateNoticeSetting();
-  // The change being saved, shown at once; the server's answer replaces it.
-  const pending =
-    update.isPending && update.variables?.kind === row.kind
-      ? update.variables
-      : undefined;
-  const inApp = pending?.inApp ?? row.inApp;
-  const email = pending?.email ?? row.email;
-  // One save at a time per row: a second switch pressed while the first is
-  // saving would replace the change shown and race it on the server.
-  const saving = update.isPending;
-  const never = neverEmailed(row);
-  // "always" only where the server holds In the app on: a never-emailed
-  // kind that is also critical. Any other keeps its switch.
-  const alwaysInApp = never && row.locked.inApp;
-  const site = siteEmailWords(row);
-
+  const shown = useShownSetting(row);
   return (
     <tr className="border-b border-border align-top last:border-b-0">
       <th
@@ -179,44 +163,98 @@ function SettingRow({ row }: { row: NoticeSetting }): JSX.Element {
         ) : null}
       </th>
       <td className="py-3 pr-3">
-        {alwaysInApp ? (
-          <LockedWord word={ALWAYS_IN_APP} label={`${row.label}: In the app`} />
-        ) : (
-          <SettingSwitch
-            label={`${row.label}: In the app`}
-            checked={inApp}
-            locked={row.locked.inApp}
-            saving={saving}
-            onChange={value => update.mutate({ kind: row.kind, inApp: value })}
-          />
-        )}
+        <InAppCell row={row} shown={shown} />
       </td>
       <td className="py-3">
-        {never ? (
-          <LockedWord word={NEVER_EMAILED} label={`${row.label}: Email`} />
-        ) : (
-          <div className="flex flex-col gap-1">
-            <SettingSwitch
-              label={`${row.label}: Email`}
-              checked={email}
-              locked={row.locked.email}
-              saving={saving}
-              onChange={value =>
-                update.mutate({ kind: row.kind, email: value })
-              }
-            />
-            {row.emailTiming === null ? null : (
-              <span className="text-xs text-muted-foreground">
-                {EMAIL_TIMING_WORDS[row.emailTiming]}
-              </span>
-            )}
-            {site === null ? null : (
-              <span className="text-xs text-muted-foreground">{site}</span>
-            )}
-          </div>
-        )}
+        <EmailCell row={row} shown={shown} />
       </td>
     </tr>
+  );
+}
+
+/** A row's switches as shown, and how a press saves one. */
+interface ShownSetting {
+  inApp: boolean;
+  email: boolean;
+  /** The row's change is being saved: its switches wait until it is. */
+  saving: boolean;
+  save: (change: Omit<NoticeSettingChange, "kind">) => void;
+}
+
+/**
+ * The row's switches with the change being saved shown at once; the
+ * server's answer replaces it. One save at a time per row: a second switch
+ * pressed while the first is saving would replace the change shown and race
+ * it on the server.
+ */
+function useShownSetting(row: NoticeSetting): ShownSetting {
+  const update = useUpdateNoticeSetting();
+  const pending = update.isPending ? update.variables : undefined;
+  return {
+    inApp: pending?.inApp ?? row.inApp,
+    email: pending?.email ?? row.email,
+    saving: update.isPending,
+    save: change => update.mutate({ kind: row.kind, ...change }),
+  };
+}
+
+/**
+ * In the app: a switch, or "always" only where the server holds it on, a
+ * never-emailed kind that is also critical. Any other keeps its switch.
+ */
+function InAppCell({
+  row,
+  shown,
+}: {
+  row: NoticeSetting;
+  shown: ShownSetting;
+}): JSX.Element {
+  const label = `${row.label}: In the app`;
+  if (neverEmailed(row) && row.locked.inApp) {
+    return <LockedWord word={ALWAYS_IN_APP} label={label} />;
+  }
+  return (
+    <SettingSwitch
+      label={label}
+      checked={shown.inApp}
+      locked={row.locked.inApp}
+      saving={shown.saving}
+      onChange={value => shown.save({ inApp: value })}
+    />
+  );
+}
+
+/** Email: a switch with how it is sent and the site's own say, or "can't". */
+function EmailCell({
+  row,
+  shown,
+}: {
+  row: NoticeSetting;
+  shown: ShownSetting;
+}): JSX.Element {
+  const label = `${row.label}: Email`;
+  if (neverEmailed(row)) {
+    return <LockedWord word={NEVER_EMAILED} label={label} />;
+  }
+  const site = siteEmailWords(row);
+  return (
+    <div className="flex flex-col gap-1">
+      <SettingSwitch
+        label={label}
+        checked={shown.email}
+        locked={row.locked.email}
+        saving={shown.saving}
+        onChange={value => shown.save({ email: value })}
+      />
+      {row.emailTiming === null ? null : (
+        <span className="text-xs text-muted-foreground">
+          {EMAIL_TIMING_WORDS[row.emailTiming]}
+        </span>
+      )}
+      {site === null ? null : (
+        <span className="text-xs text-muted-foreground">{site}</span>
+      )}
+    </div>
   );
 }
 

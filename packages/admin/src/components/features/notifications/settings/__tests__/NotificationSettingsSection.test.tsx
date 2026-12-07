@@ -21,6 +21,8 @@ const server = vi.hoisted(() => ({
   rows: [] as NoticeSetting[],
   /** Every request, as `VERB /path body`. */
   asked: [] as string[],
+  /** When set, a save answers only once it settles. */
+  hold: null as Promise<void> | null,
 }));
 
 vi.mock("@admin/lib/api/protectedApi", () => ({
@@ -34,6 +36,7 @@ vi.mock("@admin/lib/api/protectedApi", () => ({
     }),
     patch: vi.fn(async (path: string, body: Record<string, unknown>) => {
       server.asked.push(`PATCH ${path} ${JSON.stringify(body)}`);
+      await server.hold;
       const row = server.rows.find(each => each.kind === body.kind)!;
       if (typeof body.inApp === "boolean") row.inApp = body.inApp;
       if (typeof body.email === "boolean") row.email = body.email;
@@ -131,6 +134,7 @@ async function kindsIn(heading: string): Promise<string[]> {
 
 beforeEach(() => {
   server.asked = [];
+  server.hold = null;
 });
 
 describe("the Notifications section", () => {
@@ -225,6 +229,58 @@ describe("the Notifications section", () => {
       }).parentElement?.textContent
     ).toContain("always");
     expect(within(table).getByText("can't email this one")).toBeVisible();
+  });
+
+  it("keeps the In the app switch for a kind that can't be emailed but isn't critical", async () => {
+    // "always" is only where the server holds In the app on; here a person
+    // may still turn it off.
+    renderSection([
+      row("forms.submitted", "New submission", {
+        email: false,
+        defaults: { inApp: true, email: false },
+        emailTiming: null,
+        locked: { inApp: false, email: true },
+      }),
+    ]);
+    const inApp = await screen.findByRole("switch", {
+      name: "New submission: In the app",
+    });
+    expect(inApp).toBeChecked();
+    expect(inApp).toBeEnabled();
+    expect(screen.queryByText("always")).toBeNull();
+    expect(screen.getByText("can't email this one")).toBeVisible();
+  });
+
+  it("takes one save at a time per row: the other switch waits while one saves", async () => {
+    let answer: () => void = () => undefined;
+    server.hold = new Promise(resolve => {
+      answer = resolve;
+    });
+    renderSection([ASSIGNED, TRANSLATIONS]);
+    await userEvent.click(
+      await screen.findByRole("switch", { name: "Assigned to you: Email" })
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole("switch", { name: "Assigned to you: In the app" })
+      ).toBeDisabled()
+    );
+    // The change shows at once, and another kind's row is not held.
+    expect(
+      screen.getByRole("switch", { name: "Assigned to you: Email" })
+    ).not.toBeChecked();
+    expect(
+      screen.getByRole("switch", { name: "Translations out of date: Email" })
+    ).toBeEnabled();
+    answer();
+    await waitFor(() =>
+      expect(
+        screen.getByRole("switch", { name: "Assigned to you: In the app" })
+      ).toBeEnabled()
+    );
+    expect(server.asked.filter(each => each.startsWith("PATCH"))).toEqual([
+      'PATCH /notices/settings {"kind":"workflows.assigned","email":false}',
+    ]);
   });
 
   it.each([
