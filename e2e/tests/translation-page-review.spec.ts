@@ -197,8 +197,15 @@ test("a writer hands Spanish to a reviewer, and publishes it once it is approved
       ...before,
       es: "approved",
     });
-    // Nothing is live by a step.
-    expect((await servedIn(page.request, id, "es")).summary ?? null).toBeNull();
+    // Nothing is live by a step: a language that is not published is not
+    // found by its readers.
+    const unpublished = await page.request.get(
+      `${ENTRIES}/${id}?locale=es&fallback-locale=none&status=published`
+    );
+    expect(
+      unpublished.status(),
+      "a language that is not live is served as not found"
+    ).toBe(404);
 
     await openSpanish(writing, id);
     await expect(publish).not.toHaveAttribute("data-held");
