@@ -145,6 +145,29 @@ someone opens their alerts. It is not critical.
 Both alerts also declare email, at most once an hour, for when notice emails follow each kind's
 settings; until then, neither is emailed.
 
+### Who an abandoned plugin event alert reaches
+
+When core gives up delivering a plugin's durable event (the subscriber failed every attempt, so it
+won't be tried again), every super admin gets an alert, each their own: "An event to the SEO plugin
+was abandoned". The plugin is named the way the admin's sidebar names it: its label, or the site's
+own label for it, else its name, as the sidebar names it now. Events given up on for one plugin
+group into one row, "2 events to the SEO plugin were abandoned". The alert links to the plugin's
+page, and never repeats what the subscriber threw. Only super admins get it and can read it: not
+people who may change settings, and not anyone granted a `manage-plugin-events` permission a site or
+plugin declares. Someone who stops being a super admin keeps their rows, withheld. A failed attempt
+that will be retried tells nobody. It goes to the Inbox only, never by email.
+
+The alert is fixed for everyone when a later delivery to any of that plugin's subscribers succeeds,
+or when an operator abandons the delivery themselves with `nextly events abandon`. When someone opens
+their alerts, it is also fixed once none of this alert's own deliveries is still given up on, or once
+the site starts without the plugin or with it turned off. Turning the plugin back on doesn't reopen
+it. It is not critical.
+
+Closing is best effort and bounded, so a fixed alert may stay open a little longer. A success or an
+abandon closes at most a thousand of a plugin's open alerts at a time, and stops when its pass runs
+out of time; opening the alerts closes only what it can confirm, in bounded reads. Whatever is left
+closes at the plugin's next success or abandon. An alert is never closed while its problem stands.
+
 ### Done
 
 You can file a notice away as **Done**, so it leaves both tabs and every count. An alert that is
