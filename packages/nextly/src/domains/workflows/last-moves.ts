@@ -8,8 +8,9 @@
  * One read decides which event is a part's last move (`readLatestMoves`), for one document or for
  * a list's page of them: the latest event's id for each document and part, then those events, each
  * selecting only the columns its reader names. So a document's review read (`lastMovesOn`, on the
- * caller's transaction, so it agrees with the review state read beside it) and a list's rows
- * (`rowLastMovesOf`) name the same move, in two statements per 500 documents.
+ * caller's transaction, so it agrees with the review state read beside it), a list's rows and the
+ * waiting list's items (`rowLastMovesOf`) name the same move, in two statements per 500 documents
+ * of each collection or Single.
  *
  * @module domains/workflows/last-moves
  */
@@ -253,20 +254,22 @@ export async function lastMovesOn(
 }
 
 /**
- * The last move of each part of the documents `entryIds` of the collection `slug`, by document
- * and then by part (null for the shared part), read for a list's page at once on the pool: only
- * the kind, the time and the stage moved into, which is what a list draws a stage's kind from.
+ * The last move of each part of the documents `entryIds` of one collection or Single (`scope`),
+ * by document and then by part (null for the shared part), read for a list's page at once on the
+ * pool: only the kind, the time and the stage moved into, which is what a list draws a stage's
+ * kind from. A collection list reads its page's rows; the waiting list reads its page's items,
+ * once for each collection and each Single the page holds.
  */
 export function rowLastMovesOf(
   source: MovesSource,
   dialect: SupportedDialect,
-  slug: string,
+  scope: Pick<ReviewDocument, "scopeKind" | "scopeSlug">,
   entryIds: readonly string[]
 ): Promise<Map<string, Map<string | null, RowLastMove>>> {
   return readLatestMoves<RowMoveRow, RowLastMove>(
     source,
     dialect,
-    { scopeKind: "collection", scopeSlug: slug, entryIds },
+    { scopeKind: scope.scopeKind, scopeSlug: scope.scopeSlug, entryIds },
     e => ({ kind: e.kind, occurredAt: e.occurredAt, toState: e.toState }),
     event => ({
       kind: event.kind,

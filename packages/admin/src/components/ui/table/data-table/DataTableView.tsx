@@ -726,9 +726,15 @@ const TABLE_SCROLL_BOX =
  * box's edge, since the surface around it clips. It is drawn by a layer laid
  * over the box rather than by the box itself, whose own outline is painted
  * beneath the table: the header row's background covered its top edge.
+ *
+ * The layer exists in the layout only while the ring is drawn. Laid over the
+ * box at all times, transparent or not, it sat on top of every cell, so
+ * anything that reads what lies under a point (axe's contrast check among
+ * them) found the layer instead of the row, and no cell's contrast could be
+ * judged.
  */
 const TABLE_SCROLL_BOX_RING =
-  "pointer-events-none absolute inset-0 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-[-2px] peer-focus-visible:outline-ring";
+  "pointer-events-none absolute inset-0 hidden peer-focus-visible:block peer-focus-visible:outline-2 peer-focus-visible:outline-offset-[-2px] peer-focus-visible:outline-ring";
 
 export function DataTableView<Row extends object>({
   columns,

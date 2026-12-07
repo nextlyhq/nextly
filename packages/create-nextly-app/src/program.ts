@@ -1,6 +1,5 @@
 import path from "node:path";
 
-import * as telemetry from "@nextlyhq/telemetry";
 import { Command } from "commander";
 
 import { resolveProjectArg, validateProjectName } from "./cli-args";
@@ -20,6 +19,7 @@ import {
   type RunOutput,
 } from "./output/run";
 import { ui } from "./output/ui";
+import { withoutPageLabel } from "./page-labels";
 import {
   AGENT_RULES,
   CODING_TOOLS,
@@ -55,12 +55,20 @@ import {
   isExistingNextProject,
 } from "./prompts/project-name";
 import type { CreateNextlyOptions, DatabaseType } from "./types";
+import { InstallStop, exitOnInterrupt, stopInstall } from "./usage-data/exit";
+import {
+  startInstall,
+  type InstallUsage,
+  type UsageDeps,
+} from "./usage-data/run";
 
 /** What the program runs against; tests replace the standard input. */
 export interface ProgramDeps {
   createNextly?: (options: CreateNextlyOptions) => Promise<void>;
   /** Where `--database-url -` reads from, and whether a terminal is there. */
   stdin?: NodeJS.ReadableStream & { isTTY?: boolean };
+  /** What the run's usage data is opened with; tests keep it on the machine. */
+  usage?: UsageDeps;
 }
 
 interface CliOptions {
@@ -89,18 +97,29 @@ interface CliOptions {
   useYalc?: boolean;
   // Commander sets it from --no-skills: true unless that is passed.
   skills?: boolean;
+  // Commander sets it from --no-telemetry: false only when that is passed.
+  telemetry?: boolean;
+  // The page label a copied install command carries, as typed; read only
+  // into install_started, through the fixed list.
+  from?: string;
 }
 
-/** The command as typed, every connection string in it masked. */
+/**
+ * The command as typed, every connection string in it masked and `--from`
+ * left out: the page label is never shown, whatever was typed for it.
+ */
 function commandLine(args: readonly string[]): string {
-  return scrubbed(["create-nextly-app", ...args].join(" "), args);
+  return scrubbed(
+    ["create-nextly-app", ...withoutPageLabel(args)].join(" "),
+    args
+  );
 }
 
 /**
  * Stop with a one-line refusal, before anything is written: on standard
  * error, and in the JSON document under `code`. Exit 1 for a run that could
  * not be made as given; 2 for one refused until it asks for something else,
- * such as a removed choice.
+ * such as a removed choice. Thrown, so the run ends through its one exit.
  */
 function refuse(
   output: RunOutput,
@@ -113,7 +132,7 @@ function refuse(
   const text = scrubbed(message, args);
   output.stop(code, text);
   console.error(`Error: ${text}`);
-  process.exit(exitCode);
+  throw new InstallStop(exitCode);
 }
 
 /** Stops a run that asks for a removed choice, such as `-t blog`, with exit 2. */
@@ -519,6 +538,18 @@ export function buildProgram(deps: ProgramDeps = {}): Command {
       "--dry-run",
       "Check everything, the database connection included, and show the plan; write, install and send nothing"
     )
+    // @experimental: the flag, and the "off" it saves on this machine.
+    .option(
+      "--no-telemetry",
+      "Send no anonymous usage data, and save that answer on this machine"
+    )
+    // @experimental: set by the copy buttons on nextlyhq.com. Only a label
+    // on the fixed list is kept, anything else is "other", and it goes
+    // nowhere but install_started: never printed, written or saved.
+    .option(
+      "--from <label>",
+      "The nextlyhq.com page this command was copied from; sent only with anonymous usage data"
+    )
     .option(
       "-t, --template <template>",
       "Old name for --start (blank, plugin); the blog template was removed"
@@ -575,19 +606,13 @@ Exit codes: 0 made (or a dry run found nothing wrong) · 1 could not run
         version: packageVersion(),
       });
       let databaseUrl: string | undefined;
+      // The run's usage data, opened once the flags are read and checked.
+      let usage: InstallUsage | undefined;
+      let stopListening = () => {};
       try {
         // First: before usage data starts, the folder is read or anything is
         // asked, so a removed choice writes and sends nothing.
         refuseRemovedChoice(output, options, args);
-
-        // A dry run sends nothing, so usage data is not started for it.
-        if (!options.dryRun) {
-          // Cheap, no network. Prints the one-time banner if needed.
-          await telemetry.init({
-            cliName: "create-nextly-app",
-            cliVersion: packageVersion(),
-          });
-        }
 
         const run = await prepare(
           output,
@@ -600,14 +625,13 @@ Exit codes: 0 made (or a dry run found nothing wrong) · 1 could not run
         databaseUrl = run.databaseUrl;
         for (const notice of run.notices) say(`Note: ${notice}`);
 
+        // A dry run sends nothing, so usage data is not started for it. A
+        // refusal above sends nothing either: nothing was said about usage
+        // data yet. From here, the line about it comes first, then the
+        // events; whatever ends the run sends its closing event.
         if (!options.dryRun) {
-          telemetry.capture("scaffold_started", {
-            flags: {
-              yes: Boolean(options.yes),
-              skipInstall: Boolean(options.skipInstall),
-              useYalc: Boolean(options.useYalc),
-            },
-          });
+          usage = openUsage(options, run, stdin, deps.usage);
+          if (usage.state.on) stopListening = exitOnInterrupt();
         }
 
         let plan = run.plan;
@@ -639,6 +663,10 @@ Exit codes: 0 made (or a dry run found nothing wrong) · 1 could not run
                 ? run.env
                 : { ...run.env, detectedPackageManager: folder.packageManager };
             plan = resolvePlan({ ...run.answers, ...asked }, env);
+            // Every section is answered once the questions are: those not
+            // sent as they were answered are sent now.
+            usage?.sections(plan);
+            usage?.reach("review");
             sayWarnings(output, plan, {
               findings,
               given: run.answers,
@@ -653,9 +681,13 @@ Exit codes: 0 made (or a dry run found nothing wrong) · 1 could not run
               recreate: null,
               created: null,
               next,
+              // A dry run sends nothing.
+              usageData: usage?.field ?? "off",
             });
           },
         });
+
+        if (usage) closeUsage(usage, finished, plan);
 
         if (options.dryRun && finished && output.mode === "text") {
           ui.note(planLines(plan).join("\n"), "Plan");
@@ -664,6 +696,12 @@ Exit codes: 0 made (or a dry run found nothing wrong) · 1 could not run
           );
         }
       } catch (error) {
+        // A stop already said and recorded: the run ends through its exit.
+        if (error instanceof InstallStop) {
+          stopListening();
+          await stopInstall(error.exitCode, error.failure);
+        }
+        usage?.failed({ error_code: "unknown" });
         // An error nothing above caught still never prints the connection
         // string (a driver's message can quote it), nor a connection string
         // given to another flag, which a runtime error can echo back.
@@ -674,18 +712,58 @@ Exit codes: 0 made (or a dry run found nothing wrong) · 1 could not run
         output.stop("failed", message);
         output.finish(1);
         if (databaseUrl === undefined) throw error;
-        // Not process.exit: the telemetry below still flushes.
+        // Not an exit: the usage data below still waits to be sent.
         console.error(`Error: ${message}`);
         process.exitCode = 1;
       } finally {
+        stopListening();
         output.finish(Number(process.exitCode ?? 0));
         output.end();
-        // Always flush. shutdown() has its own 2s timeout so this never hangs.
-        if (!options.dryRun) await telemetry.shutdown();
+        // The closing event, waited for at most 2 seconds; never an error.
+        await usage?.end();
       }
     });
 
   return program;
+}
+
+/**
+ * Opens a real run's usage data once its flags are read and checked: the
+ * line about it first, then `install_started`. `--yes` answers every section
+ * now; the others are sent as they are answered, or once the run has checked
+ * it has every answer.
+ */
+function openUsage(
+  options: CliOptions,
+  run: PreparedRun,
+  stdin: { isTTY?: boolean },
+  deps: UsageDeps | undefined
+): InstallUsage {
+  const usage = startInstall(
+    {
+      version: packageVersion(),
+      noTelemetry: options.telemetry === false,
+      terminal: Boolean(stdin.isTTY),
+      asks: run.interactive,
+      from: options.from,
+    },
+    deps
+  );
+  if (options.yes) usage.sections(run.plan);
+  return usage;
+}
+
+/**
+ * The closing event of a run that returned: made, or, returned without
+ * finishing, cancelled at a question.
+ */
+function closeUsage(
+  usage: InstallUsage,
+  finished: boolean,
+  plan: SetupPlan
+): void {
+  if (finished) usage.completed(plan);
+  else usage.failed({ error_code: "cancelled" });
 }
 
 /**

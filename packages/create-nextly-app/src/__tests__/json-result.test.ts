@@ -98,13 +98,21 @@ const ENVELOPE = {
         {
           type: "object",
           additionalProperties: false,
-          required: ["path", "plan", "recreate", "created", "next"],
+          required: [
+            "path",
+            "plan",
+            "recreate",
+            "created",
+            "next",
+            "usageData",
+          ],
           properties: {
             path: { type: "string" },
             plan: planSchema,
             recreate: { type: ["string", "null"] },
             created: { type: ["array", "null"] },
             next: { type: "array", items: { type: "string" } },
+            usageData: { enum: ["on", "off"] },
           },
         },
       ],

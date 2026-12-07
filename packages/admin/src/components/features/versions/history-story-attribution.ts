@@ -65,7 +65,7 @@ function wordFor(
  * when the row names no place, or a place or decision this build has no word
  * for, rather than calling an unknown decision an approval.
  */
-function approvalClause(
+export function approvalClause(
   attribution: ActorAttributionWords
 ): string | undefined {
   const place = wordFor(APPROVAL_PLACE_WORDS, attribution.approvedVia);

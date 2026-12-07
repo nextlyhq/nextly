@@ -20,6 +20,7 @@ import type {
 } from "../connection-test/prompt";
 import type { ServerDialect } from "../connection-test/types";
 import {
+  presetExists,
   presetNameFor,
   presetSavedMessage,
   savePreset,
@@ -36,7 +37,9 @@ import { planWarnings, type PlanFindings } from "../plan/warnings";
 import { changeAnswer, resetsOf } from "../review/change";
 import { GIT_PLANNED, gitRowText, reviewModel } from "../review/model";
 import { askReview } from "../review/prompt";
-import type { ReviewItem } from "../review/screen";
+import { USAGE_ROW, type ReviewItem } from "../review/screen";
+import { REVIEW_OFF_LINE } from "../usage-data/notice";
+import type { UsageState } from "../usage-data/start-switch";
 
 import { connectionStringOf } from "./connection-question";
 import {
@@ -49,11 +52,17 @@ import {
   type FlowQuestion,
 } from "./flow";
 import type { FlowTerminal } from "./flow/ask";
-import type { PromptFlow, PromptFlowResult } from "./flow/flow";
+import type { CancelPlace, PromptFlow, PromptFlowResult } from "./flow/flow";
 import { progressLine, sameAnswer } from "./flow/progress";
-import type { FlowValue, QuestionOutcome, SelectQuestion } from "./flow/types";
+import type {
+  FlowSection,
+  FlowValue,
+  QuestionOutcome,
+  SelectQuestion,
+} from "./flow/types";
 import {
   askFolderConflict,
+  askReplacePreset,
   connectionIO,
   type AskedAt,
   type FolderAnswer,
@@ -69,6 +78,25 @@ export interface FolderChoice {
   allowExistingTarget: boolean;
   /** Set when the person chose to clear it: done only when creating. */
   clearTargetDir?: string;
+}
+
+/**
+ * What the guided setup tells the run's usage data, and reads from it for
+ * the review's row. It sends nothing itself.
+ *
+ * @experimental
+ */
+export interface GuidedUsage {
+  /** Whether usage data is sent for this run, and if not, why not. */
+  state(): UsageState;
+  /** A section the person finished, with the plan its answers so far make. */
+  onSection(section: FlowSection, plan: SetupPlan): void;
+  /** The review reached: the sections it shows, each answered by now. */
+  onReview(sections: readonly FlowSection[], plan: SetupPlan): void;
+  /** The run cancelled, at a question or at the review. */
+  onCancel(place: CancelPlace): void;
+  /** The review's usage row turned off: nothing more is sent. */
+  turnOff(): void;
 }
 
 /** @experimental */
@@ -95,8 +123,8 @@ export interface GuidedSetupOptions {
   ): Promise<ConnectionOutcome>;
   /** A dry run changes nothing, so it never offers to create a database. */
   dryRun: boolean;
-  /** Whether usage data is sent for this run, for the review's row. */
-  usageData: boolean;
+  /** The run's usage data: its sections, its cancel and the review's row. */
+  usage: GuidedUsage;
   terminal: Required<FlowTerminal>;
   settingsFolder?: string;
 }
@@ -246,6 +274,15 @@ class GuidedSession {
     this.flow = createPromptFlow(this.questions, {
       ask: this.ask,
       reset: (id, value, answers) => resetsOf(answers, id, value),
+      // Each section's answer is sent as it is answered, never held.
+      hooks: {
+        onSectionAnswered: (section, answers) =>
+          options.usage.onSection(
+            section,
+            resolvePlan(planAnswersOf(answers), this.env)
+          ),
+        onCancel: place => options.usage.onCancel(place),
+      },
     });
   }
 
@@ -466,6 +503,15 @@ class GuidedSession {
       { ...planAnswersOf(answers), ...definedOf(this.chosen) },
       this.env
     );
+    // Sections left on their defaults (Skip to review) are answered now.
+    this.options.usage.onReview(
+      [
+        ...new Set(
+          resolveFlow(this.questions, answers).shown.map(q => q.section)
+        ),
+      ],
+      plan
+    );
     const outcome = await askReview(
       this.modelOf(answers, plan),
       this.options.terminal,
@@ -490,7 +536,7 @@ class GuidedSession {
       answers,
       plan,
       env: this.env,
-      usageData: this.options.usageData,
+      usage: this.options.usage.state(),
       warnings: planWarnings(plan, this.findingsFor(answers)).map(
         warning => warning.message
       ),
@@ -508,7 +554,7 @@ class GuidedSession {
       case "create":
         return { status: "end", result: this.created(answers, plan) };
       case "save":
-        await this.save(plan);
+        if ((await this.save(plan)) === "cancel") return this.cancelled();
         return { status: "again", answers };
       case "back":
         return { status: "flow", result: await this.backToLast(answers) };
@@ -535,20 +581,30 @@ class GuidedSession {
     };
   }
 
-  /** Saves the preset, saying so above the review, which opens again. */
-  private async save(plan: SetupPlan): Promise<void> {
+  /**
+   * Saves the preset, saying so above the review, which opens again. One of
+   * the same name is replaced only once the person says so; Go back or Esc
+   * writes nothing, and Ctrl+C cancels the run.
+   */
+  private async save(plan: SetupPlan): Promise<"done" | "cancel"> {
     const name = presetNameFor((this.folder as FolderChoice).projectName);
+    const where =
+      this.options.settingsFolder === undefined
+        ? {}
+        : { settingsFolder: this.options.settingsFolder };
     try {
+      if (await presetExists(name, where)) {
+        this.fresh();
+        const answer = await askReplacePreset(this.segment, name);
+        this.fresh();
+        if (answer === "interrupt") return "cancel";
+        if (answer === "back") return "done";
+      }
       // The package manager and git only where the person chose them.
       const chosen = (["packageManager", "git"] as const).filter(
         key => this.chosen[key] !== undefined
       );
-      await savePreset(name, plan, {
-        chosen,
-        ...(this.options.settingsFolder === undefined
-          ? {}
-          : { settingsFolder: this.options.settingsFolder }),
-      });
+      await savePreset(name, plan, { chosen, ...where });
       this.options.terminal.output.write(
         `${pc.green("◇")} ${presetSavedMessage(name)}\n`
       );
@@ -557,6 +613,14 @@ class GuidedSession {
     } catch (error) {
       this.message = `The preset could not be saved: ${(error as Error).message}`;
     }
+    return "done";
+  }
+
+  /** The usage row's "change": usage data off for the rest of the run, said once. */
+  private turnOffUsage(): void {
+    this.options.usage.turnOff();
+    this.options.terminal.output.write(`${pc.green("◇")} ${REVIEW_OFF_LINE}\n`);
+    this.fresh();
   }
 
   /** Back on the review: the last question shown, asked again even if a flag answered it. */
@@ -632,6 +696,10 @@ class GuidedSession {
     answers: Record<string, FlowValue>,
     plan: SetupPlan
   ): Promise<Step> {
+    if (id === USAGE_ROW) {
+      this.turnOffUsage();
+      return { status: "again", answers };
+    }
     if (id === "packageManager" || id === "git") {
       const detected = await askDetected(id, plan, this.env, this.ask);
       if (detected === "cancel") return this.cancelled();

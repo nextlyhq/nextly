@@ -29,9 +29,9 @@ vi.mock("@nextlyhq/telemetry", async importOriginal => {
   const real = await importOriginal<typeof import("@nextlyhq/telemetry")>();
   return {
     ...real,
-    init: vi.fn(real.init),
-    capture: vi.fn(real.capture),
-    shutdown: vi.fn(real.shutdown),
+    openToolsUsage: vi.fn(real.openToolsUsage),
+    readMachineUsage: vi.fn(real.readMachineUsage),
+    saveMachineUsageOff: vi.fn(real.saveMachineUsageOff),
   };
 });
 const connection = vi.hoisted(() => ({
@@ -76,7 +76,9 @@ beforeEach(async () => {
   connection.result = { ok: true, server: "PostgreSQL 17.2", database: "app" };
   connection.calls = 0;
   ui.reset();
-  vi.mocked(telemetry.init).mockClear();
+  vi.mocked(telemetry.openToolsUsage).mockClear();
+  vi.mocked(telemetry.readMachineUsage).mockClear();
+  vi.mocked(telemetry.saveMachineUsageOff).mockClear();
 });
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -104,7 +106,9 @@ describe("--dry-run --json in an empty folder", () => {
     expect(documentOf(result).result?.plan.start).toBe("website");
     expect(await listing(work)).toEqual(before);
     expect(await fakes.calls()).toEqual([]);
-    expect(telemetry.init).not.toHaveBeenCalled();
+    expect(telemetry.openToolsUsage).not.toHaveBeenCalled();
+    expect(telemetry.readMachineUsage).not.toHaveBeenCalled();
+    expect(telemetry.saveMachineUsageOff).not.toHaveBeenCalled();
     for (const spy of network) expect(spy).not.toHaveBeenCalled();
   });
 
@@ -369,6 +373,8 @@ describe("--dry-run as text", () => {
       expect(said).toContain(line);
     }
     expect(await readdir(work)).toEqual([]);
-    expect(telemetry.init).not.toHaveBeenCalled();
+    expect(telemetry.openToolsUsage).not.toHaveBeenCalled();
+    expect(telemetry.readMachineUsage).not.toHaveBeenCalled();
+    expect(telemetry.saveMachineUsageOff).not.toHaveBeenCalled();
   });
 });

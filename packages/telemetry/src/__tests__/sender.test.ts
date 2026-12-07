@@ -321,6 +321,42 @@ describe("the end of a run", () => {
     }
   }, 15_000);
 
+  it("a flush given its own timeout waits at most that, and leaves the run's 2 seconds alone", async () => {
+    const receiver: Receiver = await startReceiver({ silent: true });
+    try {
+      const session = cliSession({ endpoint: receiver.endpoint });
+      session.capture("command_run", run);
+      const started = performance.now();
+      await session.flush({ timeoutMs: 300 });
+      const own = performance.now() - started;
+      expect(own).toBeGreaterThanOrEqual(250);
+      expect(own).toBeLessThan(800);
+      // The run's own budget is untouched: the closing flush still sends,
+      // and waits its full 2 seconds for an answer.
+      session.capture("command_run", { ...run, exit_code: 0 });
+      const closing = performance.now();
+      await session.flush();
+      expect(performance.now() - closing).toBeGreaterThanOrEqual(1900);
+      expect(receiver.bodies).toHaveLength(2);
+      expectSilence();
+    } finally {
+      await receiver.close();
+    }
+  }, 15_000);
+
+  it("caps a flush's own timeout at 2 seconds", async () => {
+    const receiver: Receiver = await startReceiver({ silent: true });
+    try {
+      const session = cliSession({ endpoint: receiver.endpoint });
+      session.capture("command_run", run);
+      const started = performance.now();
+      await session.flush({ timeoutMs: 60_000 });
+      expect(performance.now() - started).toBeLessThan(2400);
+    } finally {
+      await receiver.close();
+    }
+  }, 10_000);
+
   it("caps a longer budget at 2 seconds", async () => {
     const receiver: Receiver = await startReceiver({ silent: true });
     try {

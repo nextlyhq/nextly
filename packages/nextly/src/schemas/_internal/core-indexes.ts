@@ -65,6 +65,9 @@ export const MEDIA_INDEXES = [
   { name: "media_uploaded_at_idx", columns: ["uploadedAt"] },
   // Filter by folder.
   { name: "media_folder_id_idx", columns: ["folderId"] },
+  // Find the records of one stored file by its fingerprint. Not unique: two
+  // records may share one file.
+  { name: "media_sha256_idx", columns: ["sha256"] },
 ] as const satisfies readonly CoreIndex<string>[];
 
 export const NEXTLY_JOBS_INDEXES = [
@@ -184,6 +187,16 @@ export const NOTICES_INDEXES = [
   {
     name: "nextly_notices_open_idx",
     columns: ["userId", "intent", "resolvedAt"],
+  },
+] as const satisfies readonly CoreIndex<string>[];
+
+export const NOTICE_SETTINGS_INDEXES = [
+  // One choice per person and kind: the row a save replaces, and what a
+  // person's settings and every read of their kinds look up.
+  {
+    name: "nextly_notice_settings_user_kind_uidx",
+    columns: ["userId", "kind"],
+    unique: true,
   },
 ] as const satisfies readonly CoreIndex<string>[];
 

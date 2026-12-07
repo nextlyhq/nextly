@@ -501,6 +501,8 @@ async function waitingItemsFor(
     /** Where a cursor walk resumes: read from past it. */
     after?: WaitingPosition;
     collection?: string;
+    /** Whether each item's last move is read (`WaitingQuery.withLastMoves`): yes unless `false`. */
+    withLastMoves?: boolean;
   }
 ) {
   const readable = await readableAttached(asker);
@@ -510,6 +512,9 @@ async function waitingItemsFor(
     limit: query.limit,
     offset: query.offset,
     ...(query.after === undefined ? {} : { after: query.after }),
+    ...(query.withLastMoves === undefined
+      ? {}
+      : { withLastMoves: query.withLastMoves }),
     readsEntity: (kind, slug) =>
       Promise.resolve(
         readable.has(slug) &&
@@ -543,6 +548,8 @@ export async function waitingEntryIds(
     limit: cap,
     offset: 0,
     collection,
+    // The filter keeps documents by id alone: no part's last move is read for it.
+    withLastMoves: false,
   });
   const ids = [
     ...new Set(

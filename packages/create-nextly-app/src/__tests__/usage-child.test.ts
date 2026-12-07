@@ -1,0 +1,200 @@
+/**
+ * The installer as its own process, as an agent or a script runs it: no
+ * terminal, both streams piped, the person's settings folder moved into the
+ * test's, and debug mode on, so each event is printed on standard error
+ * where it would have been sent and nothing leaves the machine. The notice
+ * comes first on standard error and standard output holds only the JSON
+ * document; `--no-telemetry` prints no event; Ctrl+C during the dependency
+ * install records the cancel and exits with the interrupted code.
+ */
+import { mkdir } from "node:fs/promises";
+import path from "node:path";
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { runChild } from "./flags-harness";
+import {
+  HERMETIC,
+  installFakeManagers,
+  makeWorkdir,
+  removeWorkdir,
+} from "./scaffold-harness";
+import { startReceiver } from "./usage-harness";
+
+let dir: string;
+let work: string;
+let env: Record<string, string>;
+
+beforeEach(async () => {
+  dir = await makeWorkdir("nextly-usage-child-");
+  work = path.join(dir, "work");
+  const home = path.join(dir, "home");
+  await mkdir(work);
+  await mkdir(home);
+  await installFakeManagers(dir);
+  env = {
+    // The settings folder is the test's: every platform's base moved.
+    HOME: home,
+    USERPROFILE: home,
+    XDG_CONFIG_HOME: path.join(home, ".config"),
+    APPDATA: path.join(home, "AppData"),
+    // On, whatever runs the tests: no CI marker, no off switch.
+    CI: "",
+    GITHUB_ACTIONS: "",
+    DO_NOT_TRACK: "",
+    NEXTLY_TELEMETRY_DISABLED: "",
+    NEXTLY_TELEMETRY_DEBUG: "1",
+    npm_config_user_agent: "pnpm/10.18.0 npm/? node/v24.21.0 linux x64",
+  };
+});
+afterEach(async () => {
+  vi.unstubAllEnvs();
+  await removeWorkdir(dir);
+});
+
+const DEBUG = "nextly usage data (debug, not sent): ";
+const YES = ["my-site", "--yes", "--start", "blank", ...HERMETIC];
+
+/** The events debug mode printed, in order. */
+function printedEvents(stderr: string): string[] {
+  return stderr
+    .split("\n")
+    .filter(line => line.startsWith(DEBUG))
+    .map(line => line.slice(DEBUG.length).split(" ")[0] ?? "");
+}
+
+describe("with no terminal", () => {
+  it("says the notice on standard error before the first event; standard output is the JSON document", async () => {
+    const result = await runChild([...YES, "--json"], { cwd: work, env });
+    expect(result.code, result.stderr).toBe(0);
+    const lines = result.stderr.split("\n");
+    const notice = lines.indexOf(
+      "Nextly sends anonymous usage data. Turn it off: --no-telemetry or NEXTLY_TELEMETRY_DISABLED=1"
+    );
+    const firstEvent = lines.findIndex(line => line.startsWith(DEBUG));
+    expect(notice).toBeGreaterThanOrEqual(0);
+    expect(firstEvent).toBeGreaterThan(notice);
+    expect(printedEvents(result.stderr)).toEqual([
+      "install_started",
+      "install_step",
+      "install_step",
+      "install_step",
+      "install_step",
+      "install_completed",
+    ]);
+    const document = JSON.parse(result.stdout) as {
+      result: { usageData: string };
+    };
+    expect(document.result.usageData).toBe("on");
+  }, 60_000);
+
+  it("--no-telemetry prints no event at all, and says it is off", async () => {
+    const result = await runChild([...YES, "--no-telemetry", "--json"], {
+      cwd: work,
+      env,
+    });
+    expect(result.code, result.stderr).toBe(0);
+    expect(result.stderr).not.toContain(DEBUG);
+    expect(result.stderr).toContain(
+      "Usage data is off, and saved off on this machine."
+    );
+    expect(
+      (JSON.parse(result.stdout) as { result: { usageData: string } }).result
+        .usageData
+    ).toBe("off");
+  }, 60_000);
+});
+
+describe("Ctrl+C while the dependencies install", () => {
+  it("records the cancel at that step, then exits with 130", async () => {
+    let interrupted = false;
+    const result = await runChild(
+      ["my-site", "--yes", "--start", "blank", ...HERMETIC],
+      {
+        cwd: work,
+        env: { ...env, FAKE_PM_HANG_MS: "8000" },
+        onOutput: (text, child) => {
+          if (!interrupted && text.includes("Installing dependencies")) {
+            interrupted = true;
+            child.kill("SIGINT");
+          }
+        },
+      }
+    );
+    expect(interrupted).toBe(true);
+    expect(result.code).toBe(130);
+    const failed = result.stderr
+      .split("\n")
+      .find(line => line.startsWith(`${DEBUG}install_failed`));
+    expect(failed).toContain('"step":"install_dependencies"');
+    expect(failed).toContain('"error_code":"cancelled"');
+    expect(printedEvents(result.stderr)).not.toContain("install_completed");
+  }, 60_000);
+});
+
+/**
+ * Every request the child makes to Nextly's ingest address goes to the
+ * receiver this names instead, through the child's own global fetch, which
+ * the sender calls: no usage data leaves the machine. Anything else the run
+ * fetches goes where it was going.
+ */
+const TO_RECEIVER = `
+const receiver = new URL(process.env.NEXTLY_TEST_RECEIVER);
+const send = globalThis.fetch;
+globalThis.fetch = (url, init) => {
+  const to = new URL(String(url instanceof Request ? url.url : url));
+  if (to.host !== "telemetry.nextlyhq.com") return send(url, init);
+  to.protocol = receiver.protocol;
+  to.host = receiver.host;
+  return send(to, init);
+};
+`;
+
+describe("Ctrl+C while the dependencies install, sending for real", () => {
+  it("the cancel reaches the address before the process exits with 130", async () => {
+    const receiver = await startReceiver();
+    try {
+      let interrupted = false;
+      const { NEXTLY_TELEMETRY_DEBUG: _debug, ...sending } = env;
+      const result = await runChild(
+        ["my-site", "--yes", "--start", "blank", ...HERMETIC],
+        {
+          cwd: work,
+          env: {
+            ...sending,
+            NEXTLY_TELEMETRY_DEBUG: "",
+            NEXTLY_TEST_RECEIVER: receiver.endpoint,
+            FAKE_PM_HANG_MS: "8000",
+          },
+          preload: TO_RECEIVER,
+          onOutput: (text, child) => {
+            if (!interrupted && text.includes("Installing dependencies")) {
+              interrupted = true;
+              child.kill("SIGINT");
+            }
+          },
+        }
+      );
+      const exitedAt = Date.now();
+      expect(interrupted).toBe(true);
+      expect(result.code).toBe(130);
+      expect(result.stderr).not.toContain(DEBUG);
+      const failed = receiver
+        .arrivals()
+        .find(({ event }) => event === "install_failed");
+      expect(failed?.at).toBeLessThanOrEqual(exitedAt);
+      expect(
+        receiver.events().find(sent => sent.event === "install_failed")
+          ?.properties
+      ).toMatchObject({
+        step: "install_dependencies",
+        error_code: "cancelled",
+      });
+      expect(receiver.events().map(sent => sent.event)).not.toContain(
+        "install_completed"
+      );
+    } finally {
+      await receiver.close();
+    }
+  }, 60_000);
+});

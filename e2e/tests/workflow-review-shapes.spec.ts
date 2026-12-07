@@ -3,8 +3,9 @@
  * shape of its kind beside its words, read from the row's review state. A dashed ring while
  * still being written, a half-filled circle in review, a ticked disc once approved, a triangle
  * where changes were asked for, and a dashed square for a stage the workflow no longer has. The
- * note left in a removed stage says so in the editor too, by the same square. The column is
- * held to WCAG 2.2 AA in light and dark.
+ * note left in a removed stage says so in the editor too, by the same square, and in a note
+ * above the form whose Submit for review takes it back into review. The column and the note
+ * are held to WCAG 2.2 AA in light and dark.
  *
  * A removed stage is staged in the suite's own database (`support/removed-stage.mjs`), since no
  * request can leave a part in a stage the running workflow does not define.
@@ -21,6 +22,7 @@ import { expectNoAxeViolations } from "./support/axe";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 import {
+  expectStage,
   openNote,
   resetReviewSettings,
   REVIEWED_NOTES,
@@ -116,6 +118,7 @@ test("the Review column draws each stage's kind as the editor does, a removed st
       visibleRow(page, `Workflow note ${stamp} removed`)
     ).toContainText("Needs review again");
     await expectNoAxeViolations(page, { include: "[data-row-id]" });
+    await expectScrollRingOnKeyboardFocus(page);
   }
 
   // The editor says the same of the removed stage, by the same square.
@@ -141,4 +144,74 @@ test("the Review column draws each stage's kind as the editor does, a removed st
     "data-stage-glyph",
     "removed"
   );
+
+  // Above the form, a note says what the removed stage means for the note,
+  // with no date (nothing records when the workflow changed in code), and is
+  // held to WCAG 2.2 AA in light and dark.
+  for (const theme of ["light", "dark"] as const) {
+    await openNote(page, notes.removed, theme);
+    const note = removedStageNote(page);
+    await expect(note).toBeVisible();
+    await expect(note).toContainText(
+      "This reviewed note is treated as Drafting and can't be published until it is reviewed again."
+    );
+    // A draft: there are no readers to reassure.
+    await expect(note).not.toContainText("Readers still see");
+    await expect(note).not.toContainText("changed in code");
+    await expectNoAxeViolations(page, {
+      include: '[data-testid="removed-stage-note"]',
+    });
+  }
+  // What changed opens the workflow's settings, which this account may read.
+  await expect(
+    removedStageNote(page).getByRole("link", { name: "What changed" })
+  ).toHaveAttribute("href", "/admin/settings/workflows/review");
+
+  // Its Submit for review takes the note's leading step, as the header's
+  // would: the note moves into review, and the note above the form is gone.
+  await removedStageNote(page)
+    .getByRole("button", { name: "Submit for review" })
+    .click();
+  await expectStage(page, notes.removed, "inReview");
+  await expect(removedStageNote(page)).toHaveCount(0);
+  await expect(statusLine(page)).toContainText("In review");
+  const moved = await sharedPartOf(page, notes.removed);
+  expect(moved.removedStage).toBeNull();
 });
+
+/** The note above the form about a stage the workflow no longer has. */
+function removedStageNote(page: Page): Locator {
+  return page.getByRole("region", {
+    name: `Stage “${REMOVED}” no longer exists`,
+  });
+}
+
+/**
+ * The list's table is wider than its box here (the Review column is past the
+ * edge), so the box is a tab stop. Its focus ring is a layer over the box that
+ * is drawn only while the box has keyboard focus: left over the rows, it hid
+ * every cell from axe's contrast check above.
+ */
+async function expectScrollRingOnKeyboardFocus(page: Page): Promise<void> {
+  const box = page
+    .locator('[data-frame-part="list-rows"] [role="region"]')
+    .filter({ visible: true });
+  const ring = box.locator("xpath=following-sibling::span[1]");
+  await expect(box).toHaveAttribute("tabindex", "0");
+  await expect(ring).toBeHidden();
+  // Reached by Tab from the search above it, as a keyboard user reaches it.
+  await page.locator("[data-entry-search-input]").focus();
+  for (let stop = 0; stop < 40; stop += 1) {
+    if (await box.evaluate(element => element === document.activeElement)) {
+      break;
+    }
+    await page.keyboard.press("Tab");
+  }
+  await expect(box).toBeFocused();
+  await expect(ring).toBeVisible();
+  expect(
+    await ring.evaluate(element => getComputedStyle(element).outlineStyle)
+  ).toBe("solid");
+  await page.keyboard.press("Shift+Tab");
+  await expect(ring).toBeHidden();
+}
