@@ -635,13 +635,14 @@ export async function createNextly(
   // --- The connection is tested before anything is written ---
   //
   // For a run that asked no connection question: without a terminal, or
-  // with --yes. A placeholder, used when no string was given at all, is not
+  // with --yes; and for every dry run, which reports the connection as
+  // checked. A placeholder, used when no string was given at all, is not
   // tested: the person is told to set DATABASE_URL in .env instead.
   if (
     projectType !== "plugin" &&
     databaseType !== "sqlite" &&
     urlGiven &&
-    (options.interactive === false || defaults)
+    (options.interactive === false || defaults || options.dryRun)
   ) {
     const tested = await testConnection(databaseType, databaseUrl);
     if (!tested.ok) {

@@ -12,6 +12,7 @@ import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { ui } from "./clack-recorder";
 import { documentOf, run } from "./flags-harness";
 import {
   type FakeRun,
@@ -67,6 +68,7 @@ beforeEach(async () => {
   vi.stubEnv("DATABASE_URL", "");
   connection.result = { ok: true, server: "PostgreSQL 17.2", database: "app" };
   connection.calls = 0;
+  ui.reset();
   vi.mocked(telemetry.init).mockClear();
 });
 afterEach(async () => {
@@ -167,6 +169,33 @@ async function existingApp(
   );
   await writeFile(path.join(app, "next.config.ts"), "export default {};\n");
 }
+
+describe("--dry-run on a terminal", () => {
+  it("tests a connection string it was given, and stops when it fails", async () => {
+    connection.result = {
+      ok: false,
+      cause: "unreachable",
+      message: "Can't reach the PostgreSQL server at 127.0.0.1:1.",
+    };
+    ui.answers.confirm = false;
+    const result = await run(
+      [
+        "my-app",
+        "--start",
+        "blank",
+        "--db",
+        "postgres",
+        "--database-url",
+        "postgresql://127.0.0.1:1/app",
+        "--dry-run",
+      ],
+      { cwd: work, tty: true }
+    );
+    expect(connection.calls).toBe(1);
+    expect(result.code).toBe(1);
+    expect(await readdir(work)).toEqual([]);
+  });
+});
 
 describe("--dry-run in an existing app", () => {
   it("is refused, as the real run is, where the app has Nextly at another version", async () => {
