@@ -889,6 +889,7 @@ The Direct API also exposes typed namespaces for users, media, forms, field grou
 | `nextly.permissions`    | RBAC permissions                 | `find`, `findByID`, `create`, `delete`                                                                 |
 | `nextly.access`         | Permission checks                | `check`, `checkApiKey`                                                                                 |
 | `nextly.apiKeys`        | API keys                         | `list`, `findByID`, `create`, `update`, `revoke`                                                       |
+| `nextly.webhooks`       | Webhook endpoints (experimental) | `list`, `get`                                                                                          |
 
 `nextly.apiKeys`, on the module-level `nextly` and on `await getNextly()` alike, honours `overrideAccess: false`, set on the call or on the instance (`new Nextly({ overrideAccess: false, user })`), and judges the `user` the way the admin's API key routes judge them:
 
@@ -907,6 +908,8 @@ The writes of `nextly.roles` (`create`, `update`, `delete`, `setPermissions`), `
 - field groups: `create-settings`, `update-settings` or `delete-settings`.
 
 A super-admin passes. An API key (`actor`) is judged by its own grants. A checked call that names no `user` is refused with `AUTH_REQUIRED`, and every refusal comes before anything is written.
+
+`nextly.webhooks` reads endpoints only: `list()` answers every endpoint on one page as `{ items, meta }`, and `get({ id })` one endpoint or `null`, each in the shape `GET /admin/api/webhooks` answers, with its `failing` mark and `switchedOff` record and never a secret. With `overrideAccess: false` each asks of its `user` `read-webhooks` or `update-webhooks`, as the REST routes do; see [Webhooks](/docs/webhooks#an-endpoint-that-keeps-failing).
 
 The full TypeScript surface is generated from [`packages/nextly/src/direct-api/namespaces/`](https://github.com/nextlyhq/nextly/tree/main/packages/nextly/src/direct-api/namespaces).
 

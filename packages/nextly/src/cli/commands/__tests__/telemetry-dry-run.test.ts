@@ -28,6 +28,9 @@ vi.mock("@nextlyhq/telemetry", () => ({
   resetConsent: () => void store.calls.push("resetConsent"),
   capture: () => void store.calls.push("capture"),
   getStatus: () => ({ disabled: false }),
+  // The run's defaults read agent detection from this module too; every run here is a person's,
+  // and reading it opens no consent store.
+  detectAgent: () => ({ run_by: "person" }),
 }));
 
 let output: string[];

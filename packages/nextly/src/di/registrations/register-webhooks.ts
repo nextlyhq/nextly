@@ -75,7 +75,9 @@ export function registerWebhookServices(ctx: RegistrationContext): void {
   setEndpointPresenceRefresher(() =>
     container
       .get<WebhookEndpointRegistry>("webhookEndpointRegistry")
-      .hasEnabledEndpoints()
+      // An endpoint the site switched off still counts: what it misses is
+      // read from the outbox when it is turned back on.
+      .hasEndpointsToRecordFor()
   );
   void refreshEndpointPresence();
 

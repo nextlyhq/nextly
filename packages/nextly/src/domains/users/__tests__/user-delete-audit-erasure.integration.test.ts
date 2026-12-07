@@ -902,7 +902,7 @@ describe.each(getConfiguredTestDialects())(
       // Controls: core's own row keeps its metadata, and so does a plugin row
       // about someone else.
       await auditWriter.write({
-        kind: "password-changed",
+        kind: "login-succeeded",
         actorUserId: String(leaving.id),
         metadata: { strategy: "password" },
       });
@@ -947,7 +947,7 @@ describe.each(getConfiguredTestDialects())(
       expect(
         metadataOf("acme-auth.identity-unlinked", String(admin.id))
       ).toBeNull();
-      expect(metadataOf("password-changed", String(leaving.id))).toContain(
+      expect(metadataOf("login-succeeded", String(leaving.id))).toContain(
         "password"
       );
       expect(

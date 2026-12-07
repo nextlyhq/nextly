@@ -57,6 +57,7 @@ import {
 } from "../../domains/webhooks/drain-runner";
 import type { WebhookEndpointRegistry } from "../../domains/webhooks/endpoint-registry";
 import type { RunDrainResult } from "../../domains/webhooks/run-drain";
+import { createSwitchedOffEmailJob } from "../../domains/webhooks/switched-off-email";
 import { createWebhookDrainJob } from "../../domains/webhooks/webhook-drain-job";
 import { createWorkflowNoticeEmailJob } from "../../domains/workflows/workflow-notices";
 import { env } from "../../lib/env";
@@ -255,6 +256,9 @@ export function registerJobServices(ctx: RegistrationContext): void {
     // queued in the step's or assignment's transaction where the site sends email and the
     // trigger's switch is on, and sent once that has committed.
     registry.register(createWorkflowNoticeEmailJob(noticeEmailDeps));
+    // The one email of a webhook the site switched off: queued in the
+    // switch-off's transaction, and sent once that has committed.
+    registry.register(createSwitchedOffEmailJob(noticeEmailDeps));
     // The regular check that alerts an API key's owner and super admins as
     // the key nears its expiry, and closes the alerts of keys dealt with.
     registry.register(createApiKeyExpiryAlertsJob(adapter));

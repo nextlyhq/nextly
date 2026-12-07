@@ -25,6 +25,7 @@ type OptionalKeys<T> = Exclude<keyof T, RequiredKeys<T>>;
 
 expectTypeOf<RequiredKeys<OperationDefinition>>().toEqualTypeOf<
   | "id"
+  | "version"
   | "command"
   | "aliases"
   | "summary"
@@ -45,7 +46,14 @@ expectTypeOf<RequiredKeys<OperationDefinition>>().toEqualTypeOf<
 
 // Off unless declared, or only present to replace a derived value.
 expectTypeOf<OptionalKeys<OperationDefinition>>().toEqualTypeOf<
-  "alwaysAllow" | "raise" | "chatExposed" | "toolName" | "docs"
+  | "alwaysAllow"
+  | "raise"
+  | "chatExposed"
+  | "toolName"
+  | "toolNameAliases"
+  | "docs"
+  | "printsSecret"
+  | "content"
 >();
 
 // Each effect is required too.
@@ -60,6 +68,7 @@ expectTypeOf<readonly []>().not.toExtend<OperationDefinition["examples"]>();
 // written, and a raise rule reads the input as parsed.
 const update = defineOperation({
   id: "content.update",
+  version: 1,
   command: ["content", "update"],
   aliases: [],
   summary: "Update entries",
