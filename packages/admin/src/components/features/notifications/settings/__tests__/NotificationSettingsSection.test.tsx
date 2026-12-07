@@ -21,7 +21,7 @@ const server = vi.hoisted(() => ({
   rows: [] as NoticeSetting[],
   /** Every request, as `VERB /path body`. */
   asked: [] as string[],
-  /** When set, a save answers only once it settles. */
+  /** When set, a save or a reset answers only once it settles. */
   hold: null as Promise<void> | null,
 }));
 
@@ -44,6 +44,7 @@ vi.mock("@admin/lib/api/protectedApi", () => ({
     }),
     delete: vi.fn(async (path: string) => {
       server.asked.push(`DELETE ${path}`);
+      await server.hold;
       for (const row of server.rows) {
         row.inApp = row.defaults.inApp;
         row.email = row.defaults.email;
@@ -283,6 +284,48 @@ describe("the Notifications section", () => {
     expect(server.asked.filter(each => each.startsWith("PATCH"))).toEqual([
       'PATCH /notices/settings {"kind":"workflows.assigned","email":false}',
     ]);
+  });
+
+  it("offers Reset only once no row's change is still saving", async () => {
+    let answer: () => void = () => undefined;
+    server.hold = new Promise(resolve => {
+      answer = resolve;
+    });
+    renderSection([{ ...ASSIGNED, email: false }]);
+    await userEvent.click(
+      await screen.findByRole("switch", { name: "Assigned to you: In the app" })
+    );
+    const reset = screen.getByRole("button", { name: "Reset to defaults" });
+    await waitFor(() => expect(reset).toHaveAttribute("aria-disabled", "true"));
+    // Pressed while the save is out, it sends nothing.
+    await userEvent.click(reset);
+    expect(server.asked).not.toContain("DELETE /notices/settings");
+    answer();
+    await waitFor(() =>
+      expect(reset).toHaveAttribute("aria-disabled", "false")
+    );
+  });
+
+  it("holds every switch while Reset saves", async () => {
+    let answer: () => void = () => undefined;
+    server.hold = new Promise(resolve => {
+      answer = resolve;
+    });
+    renderSection([{ ...ASSIGNED, email: false }, TRANSLATIONS]);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Reset to defaults" })
+    );
+    const other = screen.getByRole("switch", {
+      name: "Translations out of date: Email",
+    });
+    await waitFor(() => expect(other).toHaveAttribute("aria-disabled", "true"));
+    // Pressed while Reset is out, it sends nothing.
+    await userEvent.click(other);
+    expect(server.asked.filter(each => each.startsWith("PATCH"))).toEqual([]);
+    answer();
+    await waitFor(() =>
+      expect(other).toHaveAttribute("aria-disabled", "false")
+    );
   });
 
   it.each([

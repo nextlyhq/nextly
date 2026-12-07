@@ -8,6 +8,7 @@
  * @module components/features/notifications/settings/useNoticeSettings
  */
 import {
+  useIsMutating,
   useMutation,
   useQuery,
   useQueryClient,
@@ -46,6 +47,17 @@ function settingFailed(error: Error): void {
   });
 }
 
+/** What every row's save is filed under, so Reset can wait for them all. */
+const SETTING_SAVE_KEY = [...NOTICES_KEY, "settings", "save"] as const;
+
+/**
+ * Whether any row's change is being saved: Reset waits until none is, since
+ * a save landing after it would bring back a choice Reset said it removed.
+ */
+export function useNoticeSettingSaving(): boolean {
+  return useIsMutating({ mutationKey: SETTING_SAVE_KEY }) > 0;
+}
+
 /** Save one kind's change at once, then read every Inbox view and count again. */
 export function useUpdateNoticeSetting(): UseMutationResult<
   NoticeSetting,
@@ -54,6 +66,7 @@ export function useUpdateNoticeSetting(): UseMutationResult<
 > {
   const queryClient = useQueryClient();
   return useMutation({
+    mutationKey: SETTING_SAVE_KEY,
     mutationFn: (change: NoticeSettingChange) =>
       noticeSettingsApi.update(change),
     onError: settingFailed,

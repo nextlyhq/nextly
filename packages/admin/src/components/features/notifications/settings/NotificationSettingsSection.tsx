@@ -36,6 +36,7 @@ import {
 import type { NoticeSetting, NoticeSettingChange } from "./notice-settings-api";
 import { NOTIFICATIONS_ANCHOR } from "./notification-settings-href";
 import {
+  useNoticeSettingSaving,
   useNoticeSettings,
   useResetNoticeSettings,
   useUpdateNoticeSetting,
@@ -50,6 +51,7 @@ const GROUPS: ReadonlyArray<{ tab: InboxTab; heading: string }> = [
 export function NotificationSettingsSection(): JSX.Element {
   const settings = useNoticeSettings();
   const reset = useResetNoticeSettings();
+  const saving = useNoticeSettingSaving();
   const anchor = useRef<HTMLDivElement>(null);
 
   // Opened by its address from the Inbox's links: brought into view once
@@ -77,6 +79,9 @@ export function NotificationSettingsSection(): JSX.Element {
   const changed = rows.some(
     row => row.inApp !== row.defaults.inApp || row.email !== row.defaults.email
   );
+  // Never alongside a row's save: one landing after Reset would bring its
+  // choice back, and one starting during it would be undone by it.
+  const resetUnavailable = !changed || reset.isPending || saving;
 
   return (
     <div
@@ -91,7 +96,12 @@ export function NotificationSettingsSection(): JSX.Element {
       {GROUPS.map(({ tab, heading }) => {
         const group = rows.filter(row => row.tab === tab);
         return group.length === 0 ? null : (
-          <SettingsGroup key={tab} heading={heading} rows={group} />
+          <SettingsGroup
+            key={tab}
+            heading={heading}
+            rows={group}
+            resetting={reset.isPending}
+          />
         );
       })}
       <div>
@@ -100,10 +110,10 @@ export function NotificationSettingsSection(): JSX.Element {
           variant="outline"
           // Unavailable rather than disabled while nothing differs, so a
           // keyboard user who has just reset keeps focus here.
-          aria-disabled={!changed || reset.isPending}
+          aria-disabled={resetUnavailable}
           className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
           onClick={() => {
-            if (changed && !reset.isPending) reset.mutate();
+            if (!resetUnavailable) reset.mutate();
           }}
         >
           Reset to defaults
@@ -117,9 +127,12 @@ export function NotificationSettingsSection(): JSX.Element {
 function SettingsGroup({
   heading,
   rows,
+  resetting,
 }: {
   heading: string;
   rows: readonly NoticeSetting[];
+  /** "Reset to defaults" is being saved: every row waits for it. */
+  resetting: boolean;
 }): JSX.Element {
   return (
     <table className="w-full table-fixed border-collapse text-sm">
@@ -141,7 +154,7 @@ function SettingsGroup({
       </thead>
       <tbody>
         {rows.map(row => (
-          <SettingRow key={row.kind} row={row} />
+          <SettingRow key={row.kind} row={row} resetting={resetting} />
         ))}
       </tbody>
     </table>
@@ -149,8 +162,14 @@ function SettingsGroup({
 }
 
 /** One kind's row: its name, then each switch with what it says. */
-function SettingRow({ row }: { row: NoticeSetting }): JSX.Element {
-  const shown = useShownSetting(row);
+function SettingRow({
+  row,
+  resetting,
+}: {
+  row: NoticeSetting;
+  resetting: boolean;
+}): JSX.Element {
+  const shown = useShownSetting(row, resetting);
   return (
     <tr className="border-b border-border align-top last:border-b-0">
       <th
@@ -183,17 +202,19 @@ interface ShownSetting {
 
 /**
  * The row's switches with the change being saved shown at once; the
- * server's answer replaces it. One save at a time per row: a second switch
- * pressed while the first is saving would replace the change shown and race
- * it on the server.
+ * server's answer replaces it. One save at a time per row, and none while
+ * Reset saves: a second switch pressed while the first is saving would
+ * replace the change shown and race it on the server.
  */
-function useShownSetting(row: NoticeSetting): ShownSetting {
+function useShownSetting(row: NoticeSetting, resetting: boolean): ShownSetting {
   const update = useUpdateNoticeSetting();
   const pending = update.isPending ? update.variables : undefined;
   return {
     inApp: pending?.inApp ?? row.inApp,
     email: pending?.email ?? row.email,
-    saving: update.isPending,
+    // Reset being saved holds every row: a change made meanwhile could land
+    // before it and be undone, or after it and bring a choice back.
+    saving: update.isPending || resetting,
     save: change => update.mutate({ kind: row.kind, ...change }),
   };
 }
