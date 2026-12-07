@@ -115,12 +115,6 @@ export type BuilderSettingsValues = {
    * and Version history on, since it keeps its drafts within the history.
    */
   workflow?: string | null;
-  /**
-   * Whether its history keeps drafts, as loaded: a workflow turned them on, and they stay on once
-   * it is removed, until Version history is turned off. Read, never edited here; the definition
-   * file says it so a replay keeps them.
-   */
-  draftsKept?: boolean;
 };
 
 type Props = {

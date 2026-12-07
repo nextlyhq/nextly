@@ -113,15 +113,3 @@ export function namedWorkflowOf(entity: {
   }
   return null;
 }
-
-/**
- * Whether a loaded entity keeps drafts within its history: a workflow turned them on, and they
- * stay on, even once it is removed, until Version history is turned off.
- */
-export function draftsKeptOf(versions: unknown): boolean {
-  return (
-    versions !== null &&
-    typeof versions === "object" &&
-    (versions as { drafts?: { enabled?: unknown } }).drafts?.enabled === true
-  );
-}

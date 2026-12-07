@@ -185,4 +185,35 @@ describe("a Builder collection's review workflow on its page", () => {
       })
     ).toBeInTheDocument();
   });
+
+  it("sends no workflow with a save of another setting on a collection whose workflow fell back", async () => {
+    loaded = {
+      ...MENU_ITEMS,
+      workflow: null,
+      workflowFallback: {
+        kind: "collection",
+        slug: "menu-items",
+        workflow: "seasonal-review",
+        reason: "missing",
+        why: "`seasonal-review` is not defined.",
+      },
+    } as unknown as Collection;
+    const user = renderPage();
+    await screen.findByTestId("field-row-price");
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.type(
+      within(dialog).getByRole("textbox", { name: /Description/ }),
+      "Seasonal dishes"
+    );
+    await user.click(within(dialog).getByRole("button", { name: /^save$/i }));
+    await user.click(screen.getByRole("button", { name: /^save/i }));
+    const review = await screen.findByRole("alertdialog");
+    await user.click(within(review).getByRole("button", { name: /^save$/i }));
+
+    await waitFor(() => expect(updateCollection).toHaveBeenCalledTimes(1));
+    const updates = updateCollection.mock.calls[0]?.[0].updates;
+    expect(updates).toMatchObject({ description: "Seasonal dishes" });
+    expect(updates).not.toHaveProperty("workflow");
+  });
 });

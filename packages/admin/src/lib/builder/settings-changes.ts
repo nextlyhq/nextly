@@ -57,9 +57,7 @@ type ComparedKey =
   | AdvancedSwitchKey
   | "versionsMaxPerDoc"
   | "workflow"
-  | "startingFieldType"
-  // Read from the stored history, never edited: it changes only with the switches compared above.
-  | "draftsKept";
+  | "startingFieldType";
 type UncomparedKey = Exclude<keyof BuilderSettingsValues, ComparedKey>;
 const _everySettingIsCompared: [UncomparedKey] extends [never] ? true : never =
   true;

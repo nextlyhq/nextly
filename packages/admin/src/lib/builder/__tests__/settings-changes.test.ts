@@ -31,9 +31,8 @@ describe("settingChanges", () => {
 
   // Every setting a person can change, named in the Builder's words. The
   // starting field is chosen once, at create, and is no setting after it.
-  // The drafts a workflow kept are read from the stored history, never changed here.
   const changed: Record<
-    Exclude<keyof BuilderSettingsValues, "startingFieldType" | "draftsKept">,
+    Exclude<keyof BuilderSettingsValues, "startingFieldType">,
     [BuilderSettingsValues, string, string, string]
   > = {
     singularName: [
@@ -126,10 +125,6 @@ describe("settingChanges", () => {
         { ...base, workflow: null }
       )
     ).toEqual([]);
-  });
-
-  it("counts no change of the drafts a workflow kept, which no one edits here", () => {
-    expect(settingChanges(base, { ...base, draftsKept: true })).toEqual([]);
   });
 
   it("names a retention of no limit", () => {

@@ -33,7 +33,6 @@ const EVERY_SETTING = {
   revalidate: false,
   webhooks: false,
   workflow: "review",
-  draftsKept: true,
   startingFieldType: "text",
 };
 
@@ -48,10 +47,7 @@ describe("the projection carries every setting the manifest declares", () => {
       const projected = manifestSettingsFrom(EVERY_SETTING, kind);
       const emitted = Object.entries(projected)
         .filter(([, v]) => v !== undefined)
-        // The two settings the manifest spells its own way.
-        .map(([k]) =>
-          k === "localized" ? "i18n" : k === "drafts" ? "draftsKept" : k
-        )
+        .map(([k]) => (k === "localized" ? "i18n" : k))
         .sort();
       expect(emitted).toEqual(manifestSettingKeys(kind));
     }
@@ -82,43 +78,29 @@ describe("the projection carries every setting the manifest declares", () => {
     expect(collection.webhooks).toBe(false);
   });
 
-  it("names the review workflow and the drafts it keeps, as the server's own save records them", () => {
-    // The dev-schema endpoint full-replaces the entity, so a projection that dropped either would
-    // erase what the server's save wrote: the workflow, or drafts a replay then turns off.
-    const named = collectionEntityFromSettings(
-      "posts",
-      { ...EVERY_SETTING, draftsKept: false },
-      FIELDS
-    );
-    expect(named.workflow).toBe("review");
-    expect(named.drafts).toBe(true);
-    // Removed: no workflow, and the drafts it turned on stay while history is on.
-    const removed = singleEntityFromSettings(
-      "home",
-      { ...EVERY_SETTING, workflow: null },
-      FIELDS
-    );
-    expect(removed.workflow).toBeUndefined();
-    expect(removed.drafts).toBe(true);
-    // History off takes the drafts with it; never kept, none are said.
-    expect(
-      collectionEntityFromSettings(
+  it("leaves the workflow and its drafts to the server's own save: a mirror write after adding then removing one carries neither key", () => {
+    // The server's Builder save writes both keys to the definition file, and a mirror write
+    // without them keeps what it stored. Rebuilt here from the page's settings, they could be
+    // stale (drafts a removed workflow kept), and the full replace would write the stale ones.
+    for (const kind of ["collection", "single"] as const) {
+      const entityOf =
+        kind === "collection"
+          ? collectionEntityFromSettings
+          : singleEntityFromSettings;
+      const added = entityOf("posts", EVERY_SETTING, FIELDS);
+      const removed = entityOf(
         "posts",
-        { ...EVERY_SETTING, workflow: null, versions: false },
+        { ...EVERY_SETTING, workflow: null },
         FIELDS
-      ).drafts
-    ).toBeUndefined();
-    expect(
-      collectionEntityFromSettings(
-        "posts",
-        { ...EVERY_SETTING, workflow: null, draftsKept: false },
-        FIELDS
-      ).drafts
-    ).toBeUndefined();
-    // A component has no entries to review: the manifest refuses both keys on one.
-    const group = fieldGroupEntityFromSettings("seo", EVERY_SETTING, FIELDS);
-    expect(group.workflow).toBeUndefined();
-    expect(group.drafts).toBeUndefined();
+      );
+      for (const entity of [added, removed]) {
+        expect(entity).not.toHaveProperty("workflow");
+        expect(entity).not.toHaveProperty("drafts");
+      }
+      // The control: the mirror still carries the settings it owns.
+      expect(added.versions).toBe(true);
+      expect(added.status).toBe(true);
+    }
   });
 
   it("keeps version retention through an EDIT, not only a create", () => {

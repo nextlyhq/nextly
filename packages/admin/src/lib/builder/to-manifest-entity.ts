@@ -100,10 +100,6 @@ export interface BuilderSettingsInput {
   revalidate?: boolean;
   /** Whether writes are recorded to the webhook outbox. Defaults on; false opts out. */
   webhooks?: boolean;
-  /** The review workflow it names, by slug; absent for none. */
-  workflow?: string;
-  /** Whether its history keeps drafts: said only where it does. */
-  drafts?: boolean;
   useAsTitle?: string;
   defaultColumns?: string[];
   group?: string;
@@ -270,8 +266,6 @@ export function applyCommonSettings(
     versionsMaxPerDoc,
     revalidate,
     webhooks,
-    workflow,
-    drafts,
   } = settings;
   const admin: NonNullable<ManifestEntity["admin"]> = {};
   if (useAsTitle) admin.useAsTitle = useAsTitle;
@@ -293,8 +287,6 @@ export function applyCommonSettings(
   }
   if (revalidate !== undefined) entity.revalidate = revalidate;
   if (webhooks !== undefined) entity.webhooks = webhooks;
-  if (workflow !== undefined) entity.workflow = workflow;
-  if (drafts !== undefined) entity.drafts = drafts;
 }
 
 export function collectionToManifestEntity(

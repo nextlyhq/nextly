@@ -26,10 +26,7 @@ import {
   type ActiveOverlay,
   type BuilderSettingsValues,
 } from "@admin/components/features/schema-builder";
-import {
-  draftsKeptOf,
-  namedWorkflowOf,
-} from "@admin/components/features/schema-builder/builder-settings-modal/workflow-choice";
+import { namedWorkflowOf } from "@admin/components/features/schema-builder/builder-settings-modal/workflow-choice";
 import { WorkflowFallbackNotice } from "@admin/components/features/schema-builder/builder-settings-modal/WorkflowFallbackNotice";
 import { checkAddressAgain } from "@admin/components/features/schema-builder/new-entity/useAddressCheck";
 import { toast } from "@admin/components/ui";
@@ -119,10 +116,8 @@ function singleSettings(single: ApiSingle): BuilderSettingsValues {
     ).versions?.maxPerDoc,
     revalidate: single.revalidate?.disable !== true,
     webhooks: single.webhooks?.record !== false,
-    // The review workflow its definition names, kept while it falls back, and the drafts a
-    // workflow turned on, which stay until Version history is turned off.
+    // The review workflow its definition names, kept while it falls back.
     workflow: namedWorkflowOf(single),
-    draftsKept: draftsKeptOf(single.versions),
   };
 }
 
@@ -255,7 +250,7 @@ export default function SingleBuilderEditPage({
       updateSingle(
         {
           slug,
-          updates: singleSettingsUpdate(settings),
+          updates: singleSettingsUpdate(settings, pending.settingChanges),
         },
         {
           // The baseline moves only once the write lands. Clearing it first
@@ -279,7 +274,14 @@ export default function SingleBuilderEditPage({
         "Single applied to the database"
       );
     },
-    [slug, settings, updateSingle, pinFields, pinSettings]
+    [
+      slug,
+      settings,
+      updateSingle,
+      pinFields,
+      pinSettings,
+      pending.settingChanges,
+    ]
   );
 
   // No-schema-change path: persist labels/settings only.
@@ -291,7 +293,7 @@ export default function SingleBuilderEditPage({
           slug,
           // The settings as both saves send them, with the fields. Group and order never are.
           updates: {
-            ...singleSettingsUpdate(settings),
+            ...singleSettingsUpdate(settings, pending.settingChanges),
             fields: fieldDefinitions,
           },
         },
@@ -324,7 +326,15 @@ export default function SingleBuilderEditPage({
         }
       );
     },
-    [slug, settings, updateSingle, pinFields, pinSettings, groupsFirst]
+    [
+      slug,
+      settings,
+      updateSingle,
+      pinFields,
+      pinSettings,
+      groupsFirst,
+      pending.settingChanges,
+    ]
   );
 
   // i18n: preview and apply carry the same toggle, so the resolutions the user

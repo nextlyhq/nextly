@@ -28,7 +28,6 @@
  * @module lib/builder/settings-to-manifest
  */
 import type { BuilderSettingsValues } from "../../components/features/schema-builder";
-import { namedWorkflow } from "../../components/features/schema-builder/builder-settings-modal/workflow-choice";
 
 import {
   collectionToManifestEntity,
@@ -108,10 +107,10 @@ const CARRIED_BY_THE_MANIFEST: {
   versionsMaxPerDoc: ENTRY_KINDS,
   revalidate: ENTRY_KINDS,
   webhooks: ENTRY_KINDS,
-  // A component has no entries to review: the manifest refuses both keys on one. The review
-  // workflow, and the drafts it keeps, which the file says so a replay keeps them too.
-  workflow: ENTRY_KINDS,
-  draftsKept: ENTRY_KINDS,
+  // The review workflow is the server's to write: its Builder save names it in the file (and the
+  // drafts it keeps), and a write without the key keeps what it stored. Rebuilt here from the
+  // page's settings it could be stale, and this full replace would write the stale value.
+  workflow: [],
 };
 
 /** The settings keys the manifest carries for one kind, derived not restated. */
@@ -171,17 +170,6 @@ export function manifestSettingsFrom(
     versionsMaxPerDoc: when("versionsMaxPerDoc", settings.versionsMaxPerDoc),
     revalidate: when("revalidate", settings.revalidate !== false),
     webhooks: when("webhooks", settings.webhooks !== false),
-    // Absent for none, as the file records no workflow.
-    workflow: when("workflow", namedWorkflow(settings) ?? undefined),
-    // Drafts within the history: turned on by a named workflow, kept once it is removed, and gone
-    // with the history, as the server's own save records them. Said only where they are kept.
-    drafts: when(
-      "draftsKept",
-      settings.versions === true &&
-        (namedWorkflow(settings) !== null || settings.draftsKept === true)
-        ? true
-        : undefined
-    ),
   };
 }
 

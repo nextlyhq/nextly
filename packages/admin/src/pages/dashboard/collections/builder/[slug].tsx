@@ -32,10 +32,7 @@ import {
   type ActiveOverlay,
   type BuilderSettingsValues,
 } from "@admin/components/features/schema-builder";
-import {
-  draftsKeptOf,
-  namedWorkflowOf,
-} from "@admin/components/features/schema-builder/builder-settings-modal/workflow-choice";
+import { namedWorkflowOf } from "@admin/components/features/schema-builder/builder-settings-modal/workflow-choice";
 import { WorkflowFallbackNotice } from "@admin/components/features/schema-builder/builder-settings-modal/WorkflowFallbackNotice";
 import { checkAddressAgain } from "@admin/components/features/schema-builder/new-entity/useAddressCheck";
 import { toast } from "@admin/components/ui";
@@ -147,10 +144,8 @@ function collectionSettings(
     ).versions?.maxPerDoc,
     revalidate: collection.revalidate?.disable !== true,
     webhooks: collection.webhooks?.record !== false,
-    // The review workflow its definition names, kept while it falls back, and the drafts a
-    // workflow turned on, which stay until Version history is turned off.
+    // The review workflow its definition names, kept while it falls back.
     workflow: namedWorkflowOf(collection),
-    draftsKept: draftsKeptOf((collection as { versions?: unknown }).versions),
   };
 }
 
@@ -293,7 +288,7 @@ export default function CollectionBuilderEditPage({
       updateCollection(
         {
           collectionName: slug,
-          updates: collectionSettingsUpdate(settings),
+          updates: collectionSettingsUpdate(settings, pending.settingChanges),
         },
         {
           // The baseline moves only once the write lands. Clearing it first
@@ -317,7 +312,14 @@ export default function CollectionBuilderEditPage({
         "Schema applied to the database"
       );
     },
-    [slug, settings, updateCollection, pinFields, pinSettings]
+    [
+      slug,
+      settings,
+      updateCollection,
+      pinFields,
+      pinSettings,
+      pending.settingChanges,
+    ]
   );
 
   // Save settings and labels (no schema changes path). Stored hooks are not
@@ -333,7 +335,7 @@ export default function CollectionBuilderEditPage({
           // The settings as both saves send them, with the fields. Stored hooks are not sent
           // (see above), and group and order never are.
           updates: {
-            ...collectionSettingsUpdate(settings),
+            ...collectionSettingsUpdate(settings, pending.settingChanges),
             fields: fieldDefinitions,
           },
         },
@@ -367,7 +369,15 @@ export default function CollectionBuilderEditPage({
         }
       );
     },
-    [slug, settings, updateCollection, pinFields, pinSettings, groupsFirst]
+    [
+      slug,
+      settings,
+      updateCollection,
+      pinFields,
+      pinSettings,
+      groupsFirst,
+      pending.settingChanges,
+    ]
   );
 
   // The first save of an unsaved collection is its create: reviewed from the
