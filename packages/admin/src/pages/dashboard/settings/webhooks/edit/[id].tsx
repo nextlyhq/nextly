@@ -7,7 +7,9 @@ import { useCallback } from "react";
 import { SettingsLayout } from "@admin/components/features/settings/SettingsLayout";
 import { DeleteWebhookDialog } from "@admin/components/features/webhooks/DeleteWebhookDialog";
 import { EditWebhookLayout } from "@admin/components/features/webhooks/EditWebhookLayout";
+import { EndpointHealthNotice } from "@admin/components/features/webhooks/EndpointHealthNotice";
 import { RotateSecretDialog } from "@admin/components/features/webhooks/RotateSecretDialog";
+import { resendOffer } from "@admin/components/features/webhooks/status";
 import { WebhookCredentialPanel } from "@admin/components/features/webhooks/WebhookCredentialPanel";
 import { WebhookForm } from "@admin/components/features/webhooks/WebhookForm";
 import { WebhookSecretModal } from "@admin/components/features/webhooks/WebhookSecretModal";
@@ -24,6 +26,10 @@ import {
 } from "@admin/hooks/queries/useWebhooks";
 import { useCan } from "@admin/hooks/useCan";
 import { useDocumentTitle } from "@admin/hooks/useDocumentTitle";
+import {
+  useEndpointHealthActions,
+  useFailingLastError,
+} from "@admin/hooks/useEndpointHealthActions";
 import { useRouter } from "@admin/hooks/useRouter";
 import { useWebhookDeletion } from "@admin/hooks/useWebhookDeletion";
 import { useWebhookSecretActions } from "@admin/hooks/useWebhookSecretActions";
@@ -55,6 +61,11 @@ const EditWebhookContent: React.FC<{ id: string }> = ({ id }) => {
   const secretActions = useWebhookSecretActions(id);
   // `null` while the document is loading — the hook refuses to delete on it.
   const deletion = useWebhookDeletion(id, webhook?.name ?? null);
+  // Enable, Send test and the resend offer, for the notice at the top.
+  const healthActions = useEndpointHealthActions(id, webhook ?? null);
+  const sayEnabled = healthActions.enabled;
+  // A failing endpoint's notice names its newest delivery that failed.
+  const lastFailure = useFailingLastError(id, webhook ?? null);
 
   // Reaching this page requires update-webhooks (registry-gated). Delete is a
   // separate grant, but `update-webhooks` is the management umbrella that
@@ -77,10 +88,16 @@ const EditWebhookContent: React.FC<{ id: string }> = ({ id }) => {
       doUpdate(
         { id, input },
         {
-          onSuccess: () => {
+          onSuccess: saved => {
             toast.success("Endpoint updated", {
               description: `"${values.name}" has been saved.`,
             });
+            // A save that enabled an endpoint the site had disabled opens
+            // the resend offer, which is answered here, so the page stays.
+            if (input.enabled === true && resendOffer(saved) !== null) {
+              sayEnabled(saved);
+              return;
+            }
             navigateTo(ROUTES.SETTINGS_WEBHOOKS);
           },
           onError: (err: Error) => {
@@ -89,7 +106,7 @@ const EditWebhookContent: React.FC<{ id: string }> = ({ id }) => {
         }
       );
     },
-    [doUpdate, id, webhook]
+    [doUpdate, id, sayEnabled, webhook]
   );
 
   if (isError) {
@@ -112,6 +129,16 @@ const EditWebhookContent: React.FC<{ id: string }> = ({ id }) => {
        * moving these props around changes nothing about where they render.
        */}
       <EditWebhookLayout
+        notice={
+          <EndpointHealthNotice
+            webhook={webhook}
+            actions={healthActions}
+            deliveriesHref={buildRoute(ROUTES.SETTINGS_WEBHOOKS_DELIVERIES, {
+              id,
+            })}
+            lastFailure={lastFailure}
+          />
+        }
         credential={
           <WebhookCredentialPanel
             secrets={webhook.secrets}
@@ -129,6 +156,9 @@ const EditWebhookContent: React.FC<{ id: string }> = ({ id }) => {
         }
         configuration={
           <WebhookForm
+            // Read again when Enable in the notice turns the endpoint on, so
+            // the form's Enabled switch shows what the endpoint now is.
+            key={String(webhook.enabled)}
             defaultValues={toFormValues(webhook)}
             eventTypes={eventTypes.data}
             eventTypesFailed={eventTypes.isError}

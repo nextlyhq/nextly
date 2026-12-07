@@ -23,7 +23,7 @@ import { PAGINATION } from "@admin/constants/pagination";
 import { usePagination } from "@admin/hooks/usePagination";
 import type { WebhookEndpointSummary } from "@admin/types/webhooks";
 
-import { EndpointStatusBadge, describeEvents } from "./status";
+import { EndpointStatusCell, describeEvents } from "./status";
 
 export interface WebhookTableProps {
   data: WebhookEndpointSummary[];
@@ -68,7 +68,9 @@ const WEBHOOK_COLUMNS: NextlyColumn<WebhookEndpointSummary>[] = [
   {
     name: "enabled",
     header: "Status",
-    cell: ({ row }) => <EndpointStatusBadge enabled={row.enabled} />,
+    // The badge, and for a failing or site-disabled endpoint the line saying
+    // when it will be (or was) disabled and what it has missed.
+    cell: ({ row }) => <EndpointStatusCell webhook={row} />,
   },
   {
     name: "eventTypes",

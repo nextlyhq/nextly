@@ -1,0 +1,313 @@
+/**
+ * An endpoint that keeps failing, in a real browser: the Webhooks list and
+ * its page show it failing with the date it will be disabled, then disabled
+ * by the site with what it missed, distinct from one a person disabled; Enable
+ * on its page opens the offer to resend the missed events, and resending puts
+ * them in its delivery log, while declining sends nothing.
+ *
+ * Why the database is written at all: the site disables an endpoint only
+ * after a whole day of failed deliveries, and marks it failing after twelve
+ * hours, so no spec can wait for either. The endpoint is made through the
+ * API, then its row is left as the failure run would leave it, and read back
+ * through the API before anything is asserted, so a change to the stored
+ * record fails here, loudly, rather than seeding something the screens then
+ * misread. The events it missed are real: posts recorded while it is
+ * disabled, fanned out by a drain pass.
+ *
+ * Its address is rewritten to the loopback in the same write, which the
+ * delivery engine refuses to send to, so no delivery leaves the machine. The
+ * endpoint is made disabled, so nothing is sent to the address it was made
+ * with before the write.
+ *
+ * Writes go ONLY to the suite's own throwaway database, `e2e.db`, which the
+ * suite empties before every run (see `playwright.config.ts`).
+ */
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
+
+import { expect, type Page } from "@playwright/test";
+
+import { gotoAdmin } from "./support/admin";
+import { test } from "./support/test";
+
+const API = "/admin/api";
+
+/** The suite's own database, never the one `pnpm dev:app` uses. */
+const E2E_DB = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "../../apps/playground/data/e2e.db"
+);
+
+const HOUR_S = 60 * 60;
+
+/** The error a delivery to an endpoint that is off ends with. */
+const ENDPOINT_OFF_ERROR = "webhook disabled";
+
+interface Endpoint {
+  id: string;
+  enabled: boolean;
+  failing: { since: string; switchOffAt: string } | null;
+  switchedOff: {
+    at: string;
+    reason: string;
+    missedEvents: number;
+    until: string | null;
+  } | null;
+}
+
+interface Delivery {
+  status: string;
+  lastError: string | null;
+  resource: { id: string | null };
+}
+
+async function ok<T>(
+  response: Awaited<ReturnType<Page["request"]["post"]>>
+): Promise<T> {
+  expect(response.ok(), await response.text()).toBe(true);
+  return (await response.json()) as T;
+}
+
+/** An endpoint subscribed to every event, made disabled. */
+async function makeEndpoint(page: Page, name: string): Promise<string> {
+  const { item } = await ok<{ item: { doc: { id: string } } }>(
+    await page.request.post(`${API}/webhooks`, {
+      data: {
+        name,
+        // A public literal address passes the create-time check without a
+        // lookup; it is replaced by the loopback before anything is sent.
+        url: "https://93.184.215.14/nextly-e2e",
+        eventTypes: ["*"],
+        enabled: false,
+      },
+    })
+  );
+  return item.doc.id;
+}
+
+async function readEndpoint(page: Page, id: string): Promise<Endpoint> {
+  return ok<Endpoint>(await page.request.get(`${API}/webhooks/${id}`));
+}
+
+/**
+ * Leave the endpoint as the failure run would: failing for 13 hours, or
+ * disabled by the site an hour ago. Each write must change exactly one row.
+ */
+function leaveAsTheFailureRunWould(
+  id: string,
+  state: "failing" | "disabled"
+): void {
+  const now = Math.floor(Date.now() / 1000);
+  // The dev server holds the same file and may be writing: wait for its lock.
+  const db = new DatabaseSync(E2E_DB);
+  db.exec("PRAGMA busy_timeout = 5000");
+  try {
+    const { changes } =
+      state === "failing"
+        ? db
+            .prepare(
+              `UPDATE nextly_webhooks SET url = ?, enabled = 1, failure_count = 5,
+                 failing_since = ? WHERE id = ?`
+            )
+            .run("https://127.0.0.1/nextly-e2e", now - 13 * HOUR_S, id)
+        : db
+            .prepare(
+              `UPDATE nextly_webhooks SET url = ?, enabled = 0, failure_count = NULL,
+                 failing_since = NULL, switched_off_at = ?,
+                 switched_off_reason = ?, switched_off_until = NULL
+               WHERE id = ?`
+            )
+            .run(
+              "https://127.0.0.1/nextly-e2e",
+              now - HOUR_S,
+              "503 Service Unavailable",
+              id
+            );
+    expect(changes, `webhook ${id} was not written`).toBe(1);
+  } finally {
+    db.close();
+  }
+}
+
+/** A post, recorded as an event for every endpoint subscribed to it. */
+async function makePost(page: Page, title: string): Promise<string> {
+  const { item } = await ok<{ item: { id: string } }>(
+    await page.request.post(`${API}/collections/posts/entries`, {
+      data: {
+        title,
+        slug: title.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
+      },
+    })
+  );
+  return item.id;
+}
+
+/** One drain pass: the outbox fans out to the endpoints. */
+async function drain(page: Page): Promise<void> {
+  await ok(await page.request.post(`${API}/webhooks/drain`));
+}
+
+/**
+ * Whether the endpoint has a delivery for the post that is a real attempt:
+ * any delivery but one the switch-off ended. Before a resend a missed event
+ * has none, or only the ended one; after it, it has this.
+ */
+async function resentPosts(
+  page: Page,
+  id: string,
+  postIds: readonly string[]
+): Promise<string[]> {
+  const { items } = await ok<{ items: Delivery[] }>(
+    await page.request.get(`${API}/webhooks/${id}/deliveries?limit=100`)
+  );
+  return postIds.filter(postId =>
+    items.some(
+      delivery =>
+        delivery.resource.id === postId &&
+        !(
+          delivery.status === "failed" &&
+          delivery.lastError === ENDPOINT_OFF_ERROR
+        )
+    )
+  );
+}
+
+/**
+ * An endpoint disabled by the site, with two posts it missed, read back as
+ * the screens will read it.
+ */
+async function disabledWithMissedPosts(
+  page: Page,
+  name: string
+): Promise<{ id: string; postIds: string[] }> {
+  const id = await makeEndpoint(page, name);
+  leaveAsTheFailureRunWould(id, "disabled");
+  const postIds = [
+    await makePost(page, `${name} one`),
+    await makePost(page, `${name} two`),
+  ];
+  await drain(page);
+  await expect
+    .poll(async () => (await readEndpoint(page, id)).switchedOff?.missedEvents)
+    .toBe(2);
+  const endpoint = await readEndpoint(page, id);
+  expect(endpoint.enabled).toBe(false);
+  expect(endpoint.switchedOff?.until).toBeNull();
+  expect(await resentPosts(page, id, postIds)).toEqual([]);
+  return { id, postIds };
+}
+
+test.beforeEach(async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+});
+
+test("the list and the page show a failing endpoint as Failing, with the date it will be disabled", async ({
+  page,
+}) => {
+  const stamp = Date.now().toString(36);
+  const name = `Failing e2e ${stamp}`;
+  const id = await makeEndpoint(page, name);
+  leaveAsTheFailureRunWould(id, "failing");
+  const endpoint = await readEndpoint(page, id);
+  expect(endpoint.failing).not.toBeNull();
+  const offByPerson = `Off by a person e2e ${stamp}`;
+  await makeEndpoint(page, offByPerson);
+
+  await gotoAdmin(page, "/settings/webhooks");
+  const row = page.getByRole("row").filter({ hasText: name });
+  await expect(row.getByText("Failing", { exact: true })).toBeVisible();
+  await expect(row.getByText(/^Will be disabled on /)).toBeVisible();
+  // One a person disabled stays today's grey "Disabled", with no line.
+  const personRow = page.getByRole("row").filter({ hasText: offByPerson });
+  await expect(personRow.getByText("Disabled", { exact: true })).toBeVisible();
+  await expect(personRow.getByText(/missed event/)).toBeHidden();
+
+  await gotoAdmin(page, `/settings/webhooks/edit/${id}`);
+  const notice = page.getByRole("status", {
+    name: /^Failing: will be disabled on /,
+  });
+  await expect(notice).toBeVisible();
+  await expect(notice.getByRole("button", { name: "Send test" })).toBeVisible();
+});
+
+test("an endpoint the site disabled is enabled from its page, its missed events resent and found in its log", async ({
+  page,
+}) => {
+  const name = `Disabled e2e ${Date.now().toString(36)}`;
+  const { id, postIds } = await disabledWithMissedPosts(page, name);
+
+  await gotoAdmin(page, "/settings/webhooks");
+  const row = page.getByRole("row").filter({ hasText: name });
+  await expect(
+    row.getByText("Disabled after failing", { exact: true })
+  ).toBeVisible();
+  await expect(row.getByText(/· 2 missed events$/)).toBeVisible();
+
+  await gotoAdmin(page, `/settings/webhooks/edit/${id}`);
+  const disabled = page.getByRole("status", { name: "Disabled after failing" });
+  await expect(disabled).toContainText("503 Service Unavailable");
+  await expect(disabled).toContainText(
+    "Missed events aren’t resent unless you choose to."
+  );
+  await expect(
+    disabled.getByRole("button", { name: "Send test" })
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Resend/ })).toBeHidden();
+
+  await disabled.getByRole("button", { name: "Enable" }).click();
+  const offer = page.getByRole("status", {
+    name: "Enabled. Resend the 2 missed events?",
+  });
+  const resend = offer.getByRole("button", {
+    name: "Resend missed events (2)",
+  });
+  await expect(resend).toBeFocused();
+  await expect(
+    offer.getByRole("button", { name: "Don’t resend" })
+  ).toBeVisible();
+
+  await page.keyboard.press("Enter");
+  await expect(
+    page.getByRole("status", { name: "2 missed events queued" })
+  ).toBeVisible();
+  await expect(resend).toBeHidden();
+
+  await expect.poll(() => resentPosts(page, id, postIds)).toEqual(postIds);
+  const after = await readEndpoint(page, id);
+  expect(after.enabled).toBe(true);
+  expect(after.switchedOff).toBeNull();
+
+  await gotoAdmin(page, `/settings/webhooks/${id}/deliveries`);
+  await expect(page.getByRole("row").filter({ hasText: "entry." })).toHaveCount(
+    2
+  );
+});
+
+test("Enable from the list opens the offer on the page, and Don't resend sends nothing", async ({
+  page,
+}) => {
+  const name = `Declined e2e ${Date.now().toString(36)}`;
+  const { id, postIds } = await disabledWithMissedPosts(page, name);
+
+  await gotoAdmin(page, "/settings/webhooks");
+  const row = page.getByRole("row").filter({ hasText: name });
+  await row.getByRole("button", { name: "Row actions" }).click();
+  await page.getByRole("menuitem", { name: "Enable" }).click();
+
+  await expect(page).toHaveURL(new RegExp(`/settings/webhooks/edit/${id}$`));
+  const offer = page.getByRole("status", {
+    name: "Enabled. Resend the 2 missed events?",
+  });
+  await expect(
+    offer.getByRole("button", { name: "Resend missed events (2)" })
+  ).toBeFocused();
+
+  await offer.getByRole("button", { name: "Don’t resend" }).click();
+  await expect(offer).toBeHidden();
+  await expect
+    .poll(async () => (await readEndpoint(page, id)).switchedOff)
+    .toBeNull();
+  await drain(page);
+  expect(await resentPosts(page, id, postIds)).toEqual([]);
+});

@@ -18,10 +18,12 @@ import {
   type UseQueryResult,
 } from "@tanstack/react-query";
 
+import { deliveryKeys } from "@admin/hooks/queries/useDeliveries";
 import { webhookApi } from "@admin/services/webhookApi";
 import type {
   CreateWebhookInput,
   CreatedWebhook,
+  ResendMissedEventsResult,
   RotateWebhookInput,
   UpdateWebhookInput,
   WebhookEndpointSummary,
@@ -211,5 +213,44 @@ export function useTestEndpoint(): UseMutationResult<
 > {
   return useMutation<WebhookTestResult, Error, string>({
     mutationFn: id => webhookApi.testEndpoint(id),
+  });
+}
+
+/**
+ * Resend the events an endpoint missed while the site had it disabled. The
+ * endpoint is read again, since the offer ends, and so is its delivery log,
+ * where the resent events appear.
+ */
+export function useResendMissedEvents(): UseMutationResult<
+  ResendMissedEventsResult,
+  Error,
+  string,
+  unknown
+> {
+  const queryClient = useQueryClient();
+  return useMutation<ResendMissedEventsResult, Error, string>({
+    mutationFn: id => webhookApi.resendMissedEvents(id),
+    onSuccess: (_result, id) => {
+      void queryClient.invalidateQueries({ queryKey: webhookKeys.all() });
+      void queryClient.invalidateQueries({
+        queryKey: deliveryKeys.endpoint(id),
+      });
+    },
+  });
+}
+
+/** Decline the resend offer; the endpoint is read again, without it. */
+export function useDeclineMissedEvents(): UseMutationResult<
+  void,
+  Error,
+  string,
+  unknown
+> {
+  const queryClient = useQueryClient();
+  return useMutation<void, Error, string>({
+    mutationFn: id => webhookApi.declineMissedEvents(id),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: webhookKeys.all() });
+    },
   });
 }

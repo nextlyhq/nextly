@@ -422,6 +422,32 @@ type WebhookStates = {
 };
 ```
 
+### In the admin
+
+**Settings › Webhooks** shows each endpoint's state in its Status column:
+
+| Status                     | Mark  | What it means                                                                         |
+| -------------------------- | ----- | ------------------------------------------------------------------------------------- |
+| **Enabled**                | green | Deliveries are sent.                                                                  |
+| **Failing**                | amber | Every delivery has failed for 12 hours. The line below says when it will be disabled. |
+| **Disabled after failing** | red   | Nextly disabled it. The line below says when, and how many events it has missed.      |
+| **Disabled**               | grey  | A person disabled it.                                                                 |
+
+"Disabled" and "Enable" are the words for both kinds of disabled. An endpoint's page shows a
+notice while it needs you:
+
+- **Failing** says the date it will be disabled, since when every delivery has failed and the
+  newest one's error, with **Send test** and a link to its deliveries. One delivery that
+  arrives clears it; a test send doesn't count either way.
+- **Disabled after failing** says when Nextly disabled it, the last error and how many events
+  it has missed, with **Enable**, **Send test** and the deliveries. Nothing is resent unless
+  you choose to.
+- After **Enable**, on its page or from the list's row menu, which opens its page, the notice
+  asks "Enabled. Resend the {N} missed events?", with the window they come from, **Resend
+  missed events ({N})** and **Don't resend**. It stays on the page until you answer, and is
+  not offered again after either answer. After a resend, the events show in the endpoint's
+  delivery history.
+
 ## Delivery history
 
 Deliveries are recorded so you can see what was sent, what came back and how many attempts
