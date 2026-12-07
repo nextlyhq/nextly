@@ -84,21 +84,29 @@ export interface PackageManagerSignal {
  * the mix a second manager would add to.
  */
 export async function packageManagerSignals(
-  appDir: string
+  appDir: string,
+  options: { emptied?: boolean } = {}
 ): Promise<PackageManagerSignal[]> {
-  const workspace = await findWorkspaceRoot(appDir);
+  // A folder whose files are to be removed says nothing of its own: only a
+  // workspace above it can still choose its manager.
+  const own = !options.emptied;
+  const found = await findWorkspaceRoot(appDir);
+  const workspace =
+    found && (own || path.resolve(found.dir) !== path.resolve(appDir))
+      ? found
+      : undefined;
   const rootLockfiles = workspace ? await lockfileManagers(workspace.dir) : [];
   const rootDeclared = workspace
     ? await declaredAppPackageManager(workspace.dir)
     : undefined;
   const signals: Array<{ manager: PackageManager | undefined; what: string }> =
     [
-      ...(await lockfileManagers(appDir)).map(manager => ({
+      ...(own ? await lockfileManagers(appDir) : []).map(manager => ({
         manager,
         what: "its lockfile",
       })),
       {
-        manager: await declaredAppPackageManager(appDir),
+        manager: own ? await declaredAppPackageManager(appDir) : undefined,
         what: "its package.json",
       },
       ...rootLockfiles.map(manager => ({
