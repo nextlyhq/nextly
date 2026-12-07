@@ -2,7 +2,7 @@
 
 /**
  * Each language's stage in the workflow that holds a document's publishing,
- * by language code, with the shape of its kind, for the Languages panel to
+ * by language code, with the shape of its kind, for the Languages menu to
  * say beside each status. Read from the review state every other surface
  * reads, so it costs no request of its own. Undefined where no workflow is
  * attached, or before the document exists.
@@ -15,7 +15,7 @@ import type { ReleaseDocumentRef } from "@admin/types/releases";
 
 import { stageShapeOf, type StageShapeKind } from "./StageShape";
 
-/** A language's stage: its words, and the shape of its kind, which the panel draws beside them. */
+/** A language's stage: its words, and the shape of its kind, which the menu draws beside them. */
 export interface LanguageReviewStage {
   label: string;
   shape: StageShapeKind;

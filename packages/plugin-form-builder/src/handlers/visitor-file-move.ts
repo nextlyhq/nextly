@@ -140,7 +140,8 @@ async function holdersOf(
 /** The media item's record, or `undefined` when it is gone. */
 async function mediaItem(deps: MoveDeps, mediaId: string) {
   try {
-    return await deps.media.findById(mediaId, {});
+    // The move is the plugin's own work, read as itself.
+    return await deps.media.findById(mediaId, { as: "system" });
   } catch (error) {
     if (NextlyError.isNotFound(error)) return undefined;
     throw error;
@@ -197,7 +198,11 @@ async function readOriginal(
   if (item === undefined) return { stays: "missing" };
   const stays = staysBecause(deps, item);
   if (stays !== undefined) return { stays };
-  const bytes = await deps.media.readBytes(mediaId, { maxBytes: deps.maxSize });
+  const bytes = await deps.media.readBytes(
+    mediaId,
+    { maxBytes: deps.maxSize },
+    { as: "system" }
+  );
   if (bytes === null) return { stays: "missing" };
   return { item, bytes, hash: sha256(bytes) };
 }
@@ -437,9 +442,10 @@ async function freeOriginal(
 ): Promise<boolean> {
   if ((await mediaItem(deps, mediaId)) !== undefined) {
     if (await sendPending(deps, holders)) return false;
-    if (await deps.media.isInUse(mediaId)) return false;
+    if (await deps.media.isInUse(mediaId, { as: "system" })) return false;
     if (!(await stillTheCopy(deps, mediaId, fileId))) return false;
-    await deps.media.delete(mediaId);
+    // The original is the plugin's own upload, deleted as itself.
+    await deps.media.delete(mediaId, { as: "system" });
   }
   for (const holder of holders) {
     await deps.collections.updateEntry(
@@ -705,7 +711,7 @@ async function planEntryOf(
   if (item === undefined) return "missing";
   const stays = staysBecause(deps, item);
   if (stays === "type" || stays === "size") return stays;
-  return (await deps.media.isInUse(mediaId))
+  return (await deps.media.isInUse(mediaId, { as: "system" }))
     ? "willMoveKeepOriginal"
     : "willMove";
 }

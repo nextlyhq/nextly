@@ -34,6 +34,7 @@ export async function getAuthorBySlug(slug: string): Promise<Author | null> {
       async () => {
         const nextly = await getNextly({ config: nextlyConfig });
         const result = await nextly.find({
+          overrideAccess: true,
           collection: "authors",
           where: { slug: { equals: slug } },
           limit: 1,
@@ -64,6 +65,7 @@ export async function getAllAuthorSlugs(): Promise<string[]> {
       async () => {
         const nextly = await getNextly({ config: nextlyConfig });
         const result = await nextly.find({
+          overrideAccess: true,
           collection: "authors",
           limit: 1000,
           depth: 0,

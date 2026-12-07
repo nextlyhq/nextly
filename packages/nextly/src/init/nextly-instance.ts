@@ -602,17 +602,19 @@ export interface Nextly {
    * ```typescript
    * const nextly = await getNextly(config);
    *
-   * // Find users
+   * // Find users, as trusted server code
    * const users = await nextly.users.find({
+   *   overrideAccess: true,
    *   where: { role: { equals: 'admin' } },
    *   limit: 10,
    * });
    *
-   * // Get user by ID
-   * const user = await nextly.users.findByID({ id: 'user-123' });
+   * // Get user by ID, as the person asking
+   * const user = await nextly.users.findByID({ id: 'user-123', user: session.user });
    *
    * // Create user
    * const newUser = await nextly.users.create({
+   *   overrideAccess: true,
    *   email: 'user@example.com',
    *   password: 'secure123',
    *   data: { name: 'John Doe' },
@@ -620,12 +622,13 @@ export interface Nextly {
    *
    * // Update user
    * await nextly.users.update({
+   *   overrideAccess: true,
    *   id: 'user-123',
    *   data: { name: 'Jane Doe' },
    * });
    *
    * // Delete user
-   * await nextly.users.delete({ id: 'user-123' });
+   * await nextly.users.delete({ id: 'user-123', overrideAccess: true });
    * ```
    */
   users: {
@@ -688,27 +691,32 @@ export interface Nextly {
    * ```typescript
    * const nextly = await getNextly(config);
    *
-   * // Upload media
+   * // Upload media, as trusted server code
    * const media = await nextly.media.upload({
+   *   overrideAccess: true,
    *   file: { data: buffer, name: 'image.jpg', mimetype: 'image/jpeg', size: buffer.length },
    *   altText: 'My image',
    * });
    *
-   * // List media
-   * const files = await nextly.media.find({ folder: 'uploads', limit: 20 });
+   * // List media, as the person asking
+   * const files = await nextly.media.find({ folder: 'uploads', limit: 20, user: session.user });
    *
-   * // Get by ID
+   * // Get by ID, as a visitor: answered by the Public role's read-media
    * const file = await nextly.media.findByID({ id: 'media-123' });
    *
    * // Update metadata
-   * await nextly.media.update({ id: 'media-123', data: { altText: 'Updated' } });
+   * await nextly.media.update({
+   *   overrideAccess: true,
+   *   id: 'media-123',
+   *   data: { altText: 'Updated' },
+   * });
    *
    * // Delete
-   * await nextly.media.delete({ id: 'media-123' });
+   * await nextly.media.delete({ id: 'media-123', overrideAccess: true });
    *
    * // Folders
-   * const folder = await nextly.media.folders.create({ name: 'Photos' });
-   * const folders = await nextly.media.folders.list();
+   * const folder = await nextly.media.folders.create({ name: 'Photos', overrideAccess: true });
+   * const folders = await nextly.media.folders.list({ overrideAccess: true });
    * ```
    */
   media: {
@@ -1085,17 +1093,22 @@ export interface Nextly {
   /**
    * Content releases — batch documents and put them live at one instant.
    *
-   * Every operation authorizes: pass `overrideAccess: false` with the acting
-   * `userId` for a call made on a person's behalf. Left at its default the call
-   * is trusted, like the rest of the Direct API.
+   * Every operation authorizes: pass the acting `userId` for a call made on a
+   * person's behalf. Like the rest of the Direct API it is checked by default;
+   * trusted server code asks for trust with `overrideAccess: true`.
    *
    * @example
    * ```typescript
-   * // `userId` is REQUIRED for a member even on a trusted call: the drain
-   * // performs each member as its recorded author, and a member with none can
-   * // never be materialised.
-   * const release = await nextly.releases.create({ title: "Spring launch" });
+   * // Trusted server code: each call asks for trust, since a call naming
+   * // nobody is checked as a visitor. `userId` is REQUIRED for a member even
+   * // on a trusted call: the drain performs each member as its recorded
+   * // author, and a member with none can never be materialised.
+   * const release = await nextly.releases.create({
+   *   overrideAccess: true,
+   *   title: "Spring launch",
+   * });
    * await nextly.releases.addMember({
+   *   overrideAccess: true,
    *   releaseId: release.id,
    *   userId: editor.id,
    *   scopeKind: "collection",
@@ -1105,6 +1118,7 @@ export interface Nextly {
    *   action: "publish",
    * });
    * await nextly.releases.schedule({
+   *   overrideAccess: true,
    *   id: release.id,
    *   at: new Date("2026-09-01T09:00:00Z"),
    *   timezone: "Europe/Berlin",
@@ -1256,9 +1270,9 @@ export interface Nextly {
   /**
    * API keys: list, read, create, rename and revoke.
    *
-   * Trusted by default, like the rest of the Direct API. A call with
-   * `overrideAccess: false` and a `user` is judged as the admin's key routes
-   * judge that user: the matching `api-keys` permission, which reaches every
+   * Checked by default, like the rest of the Direct API; trusted server code
+   * asks with `overrideAccess: true`. A call naming a `user` is judged as the
+   * admin's key routes judge that user: the matching `api-keys` permission, which reaches every
    * key; a key made only for that user; owners shown only to someone who may
    * read users; and no making or changing keys as an API key. Declared as the
    * namespace's own type, so a method added to it cannot be missing here.

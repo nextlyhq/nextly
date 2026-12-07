@@ -20,8 +20,8 @@ inside `packages/nextly`.
 
 - Direct API lists return `{ items, meta }`; mutations return a result with
   `.item`. There is no `docs`/`totalDocs` shape anywhere.
-- `overrideAccess` defaults to `true` (trusted server context) and returns
-  before any check. Under `overrideAccess: false` there is ONE decision, the
+- `overrideAccess` defaults to `false`; `true` (trusted) returns before
+  any check. Under `overrideAccess: false` there is ONE decision, the
   RBAC gate (`checkCollectionAccess` → the access decision, `decide()`, through
   `auth/access/gate-adapters`, or `apiKeyWriteAllowed` for a scoped key):
   super-admin bypass, then DB

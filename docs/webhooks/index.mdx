@@ -389,8 +389,9 @@ be resent.
 
 An endpoint read carries the state, marked experimental: `GET /admin/api/webhooks/:id` and
 the list, and from server code `nextly.webhooks.get({ id })` and `nextly.webhooks.list()`,
-which answer the same fields and, with `overrideAccess: false`, ask the same permission
-(`read-webhooks` or `update-webhooks`). REST sends times as ISO strings; the Direct API
+which answer the same fields and ask the same permission (`read-webhooks` or
+`update-webhooks`) of the `user` they name; server code that must read without a person passes
+`overrideAccess: true`. REST sends times as ISO strings; the Direct API
 answers `Date` objects:
 
 ```ts
