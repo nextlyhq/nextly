@@ -145,6 +145,31 @@ function perLanguageOf(
   return out;
 }
 
+/**
+ * The row a collection document's title is read from. The read is in the worked-on
+ * language with no fallback, so a title that language does not hold yet reads blank,
+ * and a document with missing work is the one most likely to lack it. Each blank field
+ * takes the default language's value from the values beside the row, which hold only
+ * what the caller may read in that language.
+ */
+function titleRowOf(
+  row: Record<string, unknown>,
+  defaultLocale: string
+): Record<string, unknown> {
+  const named: Record<string, unknown> = { ...row };
+  for (const [name, values] of Object.entries(perLanguageOf(row))) {
+    const own = named[name];
+    const blank =
+      own === undefined ||
+      own === null ||
+      (typeof own === "string" && own.trim() === "");
+    if (blank && values[defaultLocale] !== undefined) {
+      named[name] = values[defaultLocale];
+    }
+  }
+  return named;
+}
+
 /** One language's overview entry, where the read carried one. */
 interface FieldAnswer {
   origin?: string;
@@ -435,7 +460,10 @@ export const getTranslationQueue = withErrorHandler(async (req: Request) => {
           collection: coll.slug,
           collectionLabel: coll.label,
           id,
-          title: worklistTitle(doc, record?.useAsTitle),
+          title: worklistTitle(
+            titleRowOf(doc, defaultLocale),
+            record?.useAsTitle
+          ),
           updatedAt: worklistUpdatedAt(doc.updatedAt ?? doc.updated_at),
           fields,
         });

@@ -242,6 +242,21 @@ describe("the translation queue, per field", () => {
     expect(meta.total).toBe(1);
   });
 
+  it("names a document by its default-language title where the worked-on language holds none", async () => {
+    const t = await boot();
+    const { entry } = writerOf(t);
+    const untitled = await createPage(t, { title: "Fresh" });
+    const titled = await createPage(t, { title: "Hello", summary: "S" });
+    await entry(titled, "de", { title: "Hallo" });
+
+    const { items } = await queue("locale=de&state=missing");
+    // The German title is the missing work, so the English one names the
+    // document rather than its id.
+    expect(items.find(d => d.id === untitled)?.title).toBe("Fresh");
+    // A title the worked-on language holds is its own.
+    expect(items.find(d => d.id === titled)?.title).toBe("Hallo");
+  });
+
   it("pages across collections and a Single with no repeats or gaps, rows sharing one second", async () => {
     const t = await boot();
     const { entry } = writerOf(t);
