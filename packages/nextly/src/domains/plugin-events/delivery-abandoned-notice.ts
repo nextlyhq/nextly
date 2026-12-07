@@ -11,18 +11,28 @@
  * operator has dealt with it.
  *
  * Fixed by a later delivery to any of the plugin's subscribers that succeeds
- * (the dispatcher says so), by an operator abandoning the delivery (the
- * abandon command says so), or by the plugin being removed from the site
- * (the kind's `resolve` finds it, once the site has booted without it).
+ * (the dispatcher says so at the end of its pass), by an operator abandoning
+ * the delivery (the abandon command says so), and, found on the next read by
+ * the kind's `resolve`, once none of the plugin's deliveries is still given
+ * up on, or once the site has booted without the plugin or with it turned
+ * off.
  *
- * The alert keeps the plugin's name and the label the admin shows it by,
- * never what the subscriber threw: a handler's error may carry anything.
+ * Super admins only, as people, not as holders of a permission: a site or a
+ * plugin may declare any permission, so none can stand for "super admins".
+ * Recorded for each super admin, and read only while the reader still is one.
+ *
+ * The alert keeps the plugin's name and the label the admin showed it by
+ * when it was raised, never what the subscriber threw: a handler's error may
+ * carry anything. It is shown with the label the admin shows now.
  *
  * Registered by the jobs registration (`register-jobs`), which owns the
  * dispatch job.
  *
  * @module domains/plugin-events/delivery-abandoned-notice
  */
+import { createHash } from "node:crypto";
+
+import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { z } from "zod";
 
 import { container } from "../../di/container";
@@ -34,12 +44,16 @@ import {
 } from "../../route-handler/handler-config";
 import { NOTICES_TABLE } from "../../schemas/notices/table-name";
 import { PLUGIN_EVENT_DELIVERIES_TABLE } from "../../schemas/plugin-events";
+import { isSuperAdmin } from "../../services/lib/permissions";
 import type { Logger } from "../../services/shared";
 import { consoleLogger } from "../../shared/types";
 import { errorForLog } from "../media/remove-stored-files";
+import { audienceHolders } from "../notices/notice-audience";
 import {
   defineNoticeKind,
+  NOTICE_REFERENCE_MAX,
   type NoticeText,
+  type NoticeToJudge,
   type OperationalNoticeKind,
 } from "../notices/notice-kinds";
 import { NoticesService, type NoticesDb } from "../notices/notices-service";
@@ -49,7 +63,10 @@ import type { VersionsDbApi } from "../versions/db-api";
 const abandonedDeliveryData = z.object({
   /** The plugin's name, as it is configured. */
   plugin: z.string(),
-  /** What the admin calls the plugin: its sidebar label, else its name. */
+  /**
+   * What the admin called the plugin when the alert was raised: shown only
+   * once the plugin is no longer booted to ask.
+   */
   label: z.string(),
 });
 
@@ -81,6 +98,16 @@ export function pluginOfSubscriber(subscriber: string): string {
   return at < 0 ? subscriber : subscriber.slice(0, at);
 }
 
+/**
+ * The alert's subject for a plugin: its name, or, for a name longer than a
+ * notice's subject may be, a digest of it that still names one plugin.
+ */
+export function pluginSubjectOf(plugin: string): string {
+  return plugin.length <= NOTICE_REFERENCE_MAX
+    ? plugin
+    : `plugin#${createHash("sha256").update(plugin, "utf8").digest("hex")}`;
+}
+
 /** A plugin's page in the admin, as a path. */
 export function pluginPagePath(plugin: string): string {
   return `/admin/plugins/${encodeURIComponent(pluginAdminSlug(plugin))}`;
@@ -97,10 +124,10 @@ export function pluginPagePath(plugin: string): string {
  *
  * The label is the sidebar's: a site's `admin.pluginOverrides` appearance laid
  * over the plugin's own, field by field as the admin's plugin list lays it,
- * then its label, else its name. The overrides are the route's config, so a
- * command run without the app names a plugin by its own label. Read here
- * rather than through the admin's plugin list, which would bring the whole
- * plugin admin surface into the dispatcher for one string.
+ * then its label, else its name. The overrides are the route's config, so
+ * where the route has not loaded it yet, a plugin is named by its own label.
+ * Read here rather than through the admin's plugin list, which would bring
+ * the whole plugin admin surface into the dispatcher for one string.
  */
 function configuredPlugins(): Map<string, string> | undefined {
   if (!isServicesRegistered()) return undefined;
@@ -119,34 +146,83 @@ function configuredPlugins(): Map<string, string> | undefined {
 }
 
 /**
- * What the admin calls `plugin`: its label, else its name; its name alone
+ * What the admin calls `plugin` now: its label, else its name; its name alone
  * before anything has booted.
  */
 export function pluginLabelOf(plugin: string): string {
   return configuredPlugins()?.get(plugin) ?? plugin;
 }
 
-/**
- * Of these plugins, those removed from the site or turned off: absent from
- * the plugins it booted with turned on. Before anything has booted, none: an
- * alert is never closed on a guess.
- */
-export function pluginsRemoved(plugins: readonly string[]): Set<string> {
+/** The booted plugins' names, by the alert subject each is known by. */
+function bootedBySubject(): Map<string, string> | undefined {
   const configured = configuredPlugins();
-  if (configured === undefined) return new Set();
-  return new Set(plugins.filter(plugin => !configured.has(plugin)));
+  if (configured === undefined) return undefined;
+  return new Map(
+    [...configured.keys()].map(plugin => [pluginSubjectOf(plugin), plugin])
+  );
 }
 
-/** Each plugin still configured, with its page. */
-function pluginLinks(plugins: readonly string[]): Promise<Map<string, string>> {
-  const configured = configuredPlugins();
+/**
+ * Of these subjects, the plugins removed from the site or turned off: absent
+ * from the plugins it booted with turned on. Before anything has booted,
+ * none: an alert is never closed on a guess.
+ */
+export function pluginsRemoved(subjects: readonly string[]): Set<string> {
+  const booted = bootedBySubject();
+  if (booted === undefined) return new Set();
+  return new Set(subjects.filter(subject => !booted.has(subject)));
+}
+
+/**
+ * Of these subjects, the plugins none of whose deliveries is still given up
+ * on: every one was since delivered, abandoned or pruned. Catches an abandon
+ * whose own closing was cut short. Read from the given-up deliveries, the
+ * few an operator still has to deal with, by the status index; filtered by
+ * plugin here because a delivery is keyed by a hash of its subscriber.
+ */
+async function pluginsNoLongerFailing(
+  db: Pick<VersionsDbApi, "select">,
+  subjects: readonly string[]
+): Promise<Set<string>> {
+  const rows = await db.select<{ subscriber: unknown }>(
+    PLUGIN_EVENT_DELIVERIES_TABLE,
+    {
+      columns: ["subscriber"],
+      where: { and: [{ column: "status", op: "=", value: "failed" }] },
+    }
+  );
+  const failing = new Set(
+    rows.map(row => pluginSubjectOf(pluginOfSubscriber(String(row.subscriber))))
+  );
+  return new Set(subjects.filter(subject => !failing.has(subject)));
+}
+
+/** Each subject whose plugin is still booted, with that plugin's page. */
+function pluginLinks(
+  subjects: readonly string[]
+): Promise<Map<string, string>> {
+  const booted = bootedBySubject();
   return Promise.resolve(
     new Map(
-      plugins
-        .filter(plugin => configured?.has(plugin) === true)
-        .map(plugin => [plugin, pluginPagePath(plugin)])
+      subjects.flatMap(subject => {
+        const plugin = booted?.get(subject);
+        return plugin === undefined ? [] : [[subject, pluginPagePath(plugin)]];
+      })
     )
   );
+}
+
+/**
+ * Of these alerts, the ones this person may be told about now: all of them
+ * for a super admin, none for anyone else. A person who stops being a super
+ * admin keeps the rows, withheld.
+ */
+async function readableBySuperAdmin(
+  userId: string,
+  notices: readonly NoticeToJudge<AbandonedDeliveryNoticeData>[]
+): Promise<Map<string, AbandonedDeliveryNoticeData>> {
+  if (notices.length === 0 || !(await isSuperAdmin(userId))) return new Map();
+  return new Map(notices.map(notice => [notice.id, notice.data]));
 }
 
 export const PLUGIN_EVENT_ABANDONED_NOTICE: OperationalNoticeKind<AbandonedDeliveryNoticeData> =
@@ -159,17 +235,32 @@ export const PLUGIN_EVENT_ABANDONED_NOTICE: OperationalNoticeKind<AbandonedDeliv
     label: "Plugin event abandoned",
     subjectType: "plugin",
     data: abandonedDeliveryData,
-    render: (data, { grouped }) => abandonedDeliveryWords(data, grouped ?? 1),
+    // Named as the admin names the plugin now, so a label the site changes
+    // after the alert was raised reads the same as the sidebar.
+    render: (data, { grouped }) =>
+      abandonedDeliveryWords(
+        { ...data, label: configuredPlugins()?.get(data.plugin) ?? data.label },
+        grouped ?? 1
+      ),
     link: pluginLinks,
-    // Super admins only. No permission of this name is seeded or granted, so
-    // its holders are the super-admin role and the roles inheriting it, and
-    // the read check passes for a super admin alone: a plugin's deliveries
-    // are site-wide plumbing, not any one area's.
-    audience: { action: "manage", resource: "plugin-events" },
+    // Shown to a super admin only, whoever else it might have been written
+    // for.
+    readable: readableBySuperAdmin,
     // Everything given up on for one plugin is one row.
     group: data => data.plugin,
-    // Fixed once the plugin is removed from the site or turned off.
-    resolve: plugins => Promise.resolve(pluginsRemoved(plugins)),
+    // Fixed once the plugin is removed or turned off, or once none of its
+    // deliveries is still given up on. Without a database to ask, only the
+    // first: an alert is never closed on a guess.
+    resolve: async subjects => {
+      const removed = pluginsRemoved(subjects);
+      const db = installedReader();
+      if (db === undefined) return removed;
+      const settled = await pluginsNoLongerFailing(
+        db,
+        subjects.filter(subject => !removed.has(subject))
+      );
+      return new Set([...removed, ...settled]);
+    },
     // In the app only: the agreed defaults send no email for it.
     channels: { inApp: true, email: false },
   });
@@ -178,6 +269,13 @@ export const PLUGIN_EVENT_ABANDONED_NOTICE: OperationalNoticeKind<AbandonedDeliv
 function installedNotices(): NoticesService | undefined {
   return container.has("noticesService")
     ? container.get<NoticesService>("noticesService")
+    : undefined;
+}
+
+/** The adapter, when the install has one. */
+function installedAdapter(): DrizzleAdapter | undefined {
+  return container.has("adapter")
+    ? container.get<DrizzleAdapter>("adapter")
     : undefined;
 }
 
@@ -197,6 +295,24 @@ function logger(): Pick<Logger, "warn"> {
   return container.has("logger")
     ? container.get<Pick<Logger, "warn">>("logger")
     : consoleLogger;
+}
+
+/**
+ * Every super admin now. The holders of a permission no role is meant to be
+ * granted are the super-admin role's people and anyone granted it after all;
+ * each is then asked the one super-admin question, so a grant of that
+ * permission reaches no one who is not a super admin.
+ */
+async function superAdmins(adapter: DrizzleAdapter): Promise<string[]> {
+  const holders = await audienceHolders(adapter, {
+    action: "manage",
+    resource: "plugin-events",
+  });
+  const admins: string[] = [];
+  for (const userId of holders) {
+    if (await isSuperAdmin(userId)) admins.push(userId);
+  }
+  return admins;
 }
 
 /** A delivery given up on, as the dispatcher holds it. */
@@ -239,54 +355,13 @@ async function openItems(
     where: {
       and: [
         { column: "subjectType", op: "=", value: "plugin" },
-        { column: "subjectId", op: "=", value: plugin },
+        { column: "subjectId", op: "=", value: pluginSubjectOf(plugin) },
         { column: "kind", op: "=", value: PLUGIN_EVENT_ABANDONED_NOTICE.key },
         { column: "resolvedAt", op: "IS NULL" },
       ],
     },
   });
   return [...new Set(rows.map(row => String(row.occurrence)).filter(keep))];
-}
-
-/**
- * Whether a delivery to one of this plugin's subscribers succeeded after
- * `failedAt`, by its stored finish.
- *
- * Asked from the next whole second after the failure on: SQLite keeps a
- * delivery's finish to the second, so a success earlier in the same second
- * would otherwise read as later, and the alert would close at once on a
- * success that came before it. From the next second, every dialect answers
- * alike, and a success within the failure's own second is never counted.
- *
- * A delivery stores the time it was claimed as its finish, no later than the
- * time it succeeded, so a success this finds surely came after the failure.
- * One it misses leaves the alert open; it is never closed wrongly. Few rows:
- * only deliveries finished since the failure, an instant ago, filtered by
- * plugin here because a delivery is keyed by a hash of its subscriber.
- */
-async function deliveredSince(
-  db: Pick<VersionsDbApi, "select">,
-  plugin: string,
-  failedAt: Date
-): Promise<boolean> {
-  const nextSecond = new Date(
-    Math.floor(failedAt.getTime() / 1000) * 1000 + 1000
-  );
-  const rows = await db.select<{ subscriber: unknown }>(
-    PLUGIN_EVENT_DELIVERIES_TABLE,
-    {
-      columns: ["subscriber"],
-      where: {
-        and: [
-          { column: "status", op: "=", value: "delivered" },
-          { column: "finishedAt", op: ">=", value: nextSecond },
-        ],
-      },
-    }
-  );
-  return rows.some(
-    row => pluginOfSubscriber(String(row.subscriber)) === plugin
-  );
 }
 
 /** Close one item of this plugin. */
@@ -297,7 +372,7 @@ async function closeItem(
 ): Promise<void> {
   await service.resolve({
     kind: PLUGIN_EVENT_ABANDONED_NOTICE,
-    subjectId: plugin,
+    subjectId: pluginSubjectOf(plugin),
     occurrence,
   });
 }
@@ -308,21 +383,21 @@ async function closeItem(
  * logged and the work goes on.
  */
 export interface AbandonedDeliveryAlerts {
-  /**
-   * The dispatcher gave up on a delivery: its alert is recorded, and closed
-   * at once when a delivery to the plugin has succeeded since.
-   */
+  /** The dispatcher gave up on a delivery: its alert is recorded. */
   failed(delivery: AbandonedDelivery): Promise<void>;
   /**
    * Deliveries to these plugins succeeded, each by the time given: each
-   * plugin's items given up on by then are fixed. Told once per plugin for a
-   * dispatch pass, with its latest success, so a busy pass reads each
-   * plugin's open items once rather than once per delivery.
+   * plugin's items given up on by then are fixed. Told once per plugin at
+   * the end of a dispatch pass, with its latest success, so a success later
+   * in the same pass than a give-up fixes it, and each plugin's open items
+   * are read once rather than once per delivery.
    */
   delivered(latestSuccess: ReadonlyMap<string, Date>): Promise<void>;
   /**
    * An operator abandoned these deliveries: their items are dealt with. Told
    * once per page of the command, so each plugin's open items are read once.
+   * Should this be cut short, the kind's `resolve` closes them once none of
+   * the plugin's deliveries is still given up on.
    */
   abandoned(
     deliveries: readonly { id: string; subscriber: string }[]
@@ -336,11 +411,11 @@ export interface AbandonedDeliveryAlerts {
  * closed there, so an operator's abandon closes its alert wherever it runs.
  *
  * Two dispatchers at once can leave an alert open after a later success: one
- * gives up while the other's handler is still running, the success reads the
- * open items before the give-up records its alert, and the give-up's check
- * finds the success's finish (its claim) before the failure. The alert then
- * closes at the plugin's next success, an abandon, or its removal; it is
- * never closed wrongly.
+ * gives up while the other's success is told at the end of its own pass,
+ * having read the open items before the give-up recorded its alert. The alert
+ * then closes at the plugin's next success, an abandon, once none of its
+ * deliveries is still given up on, or at its removal; it is never closed
+ * wrongly.
  */
 export function abandonedDeliveryAlerts(
   own?: NoticesDb
@@ -361,43 +436,26 @@ export function abandonedDeliveryAlerts(
   return {
     async failed(delivery) {
       const plugin = pluginOfSubscriber(delivery.subscriber);
-      const occurrence = abandonedOccurrence(delivery);
-      let found: Awaited<ReturnType<typeof ready>>;
       try {
         // Inside the guard: a container that cannot build the service is a
         // failure to log like any other, never one thrown at the dispatcher.
-        found = await ready();
-        if (found === undefined) return;
-        await found.service.recordForAudience({
-          kind: PLUGIN_EVENT_ABANDONED_NOTICE,
-          subjectId: plugin,
-          occurrence,
-          data: { plugin, label: pluginLabelOf(plugin) },
-          // The site's own dispatcher, not anyone's act.
-          actor: null,
-        });
+        const found = await ready();
+        const adapter = installedAdapter();
+        if (found === undefined || adapter === undefined) return;
+        for (const userId of await superAdmins(adapter)) {
+          await found.service.record({
+            kind: PLUGIN_EVENT_ABANDONED_NOTICE,
+            userId,
+            subjectId: pluginSubjectOf(plugin),
+            occurrence: abandonedOccurrence(delivery),
+            data: { plugin, label: pluginLabelOf(plugin) },
+            // The site's own dispatcher, not anyone's act.
+            actor: null,
+          });
+        }
       } catch (error) {
         logger().warn(
           "An abandoned plugin event's alert could not be recorded",
-          {
-            deliveryId: delivery.id,
-            plugin,
-            error: errorForLog(error),
-          }
-        );
-        return;
-      }
-      // Asked after the alert is recorded, never before: a success landing
-      // between this give-up and the recording closes only the items it finds
-      // open, and this one was not yet there.
-      try {
-        if (await deliveredSince(found.db, plugin, delivery.failedAt)) {
-          await closeItem(found.service, plugin, occurrence);
-        }
-      } catch (error) {
-        // Not known to be fixed, so the alert stays open.
-        logger().warn(
-          "An abandoned plugin event's alert could not be checked against a later delivery",
           { deliveryId: delivery.id, plugin, error: errorForLog(error) }
         );
       }
@@ -429,10 +487,7 @@ export function abandonedDeliveryAlerts(
         } catch (error) {
           logger().warn(
             "A plugin's abandoned event alerts could not be closed",
-            {
-              plugin,
-              error: errorForLog(error),
-            }
+            { plugin, error: errorForLog(error) }
           );
         }
       }
@@ -471,10 +526,7 @@ export function abandonedDeliveryAlerts(
         } catch (error) {
           logger().warn(
             "An abandoned plugin event's alert could not be closed",
-            {
-              plugin,
-              error: errorForLog(error),
-            }
+            { plugin, error: errorForLog(error) }
           );
         }
       }

@@ -30,6 +30,7 @@ import {
   pluginOfSubscriber,
   pluginPagePath,
   pluginsRemoved,
+  pluginSubjectOf,
 } from "../delivery-abandoned-notice";
 
 /** Whether the site has booted, as the services' registration answers it. */
@@ -37,6 +38,22 @@ const boot = vi.hoisted(() => ({ registered: false }));
 vi.mock("../../../di/service-access", async importOriginal => ({
   ...(await importOriginal<typeof import("../../../di/service-access")>()),
   isServicesRegistered: () => boot.registered,
+}));
+
+/** Who holds the alert's permission, and who of them is a super admin. */
+const people = vi.hoisted(() => ({
+  holders: [] as string[],
+  superAdmins: new Set<string>(),
+}));
+vi.mock("../../notices/notice-audience", async importOriginal => ({
+  ...(await importOriginal<typeof import("../../notices/notice-audience")>()),
+  audienceHolders: async () => people.holders,
+}));
+vi.mock("../../../services/lib/permissions", async importOriginal => ({
+  ...(await importOriginal<
+    typeof import("../../../services/lib/permissions")
+  >()),
+  isSuperAdmin: async (userId: string) => people.superAdmins.has(userId),
 }));
 
 const FAILED_AT = new Date("2026-12-07T10:00:00.000Z");
@@ -77,6 +94,8 @@ afterEach(() => {
   container.clear();
   // Back to "nothing has booted".
   boot.registered = false;
+  people.holders = [];
+  people.superAdmins = new Set();
   setHandlerConfig(null as unknown as SanitizedNextlyConfig);
   vi.restoreAllMocks();
 });
@@ -94,11 +113,25 @@ describe("the abandoned plugin event alert as declared", () => {
     });
   });
 
-  it("goes to super admins only, through a permission no role is given", () => {
-    expect(PLUGIN_EVENT_ABANDONED_NOTICE.audience).toEqual({
-      action: "manage",
-      resource: "plugin-events",
-    });
+  it("is read by a super admin only, whoever else holds a row of it", async () => {
+    people.superAdmins = new Set(["admin"]);
+    const rows = [
+      {
+        id: "n1",
+        subjectId: "@acme/seo",
+        data: { plugin: "@acme/seo", label: "SEO" },
+      },
+    ];
+    expect(
+      await PLUGIN_EVENT_ABANDONED_NOTICE.readable?.("admin", rows)
+    ).toEqual(new Map([["n1", rows[0]!.data]]));
+    // Granted the permission the alert's holders are found by, or a super
+    // admin no more: shown nothing.
+    expect(
+      await PLUGIN_EVENT_ABANDONED_NOTICE.readable?.("granted", rows)
+    ).toEqual(new Map());
+    // It names no audience, so no permission can widen who reads it.
+    expect(PLUGIN_EVENT_ABANDONED_NOTICE.audience).toBeUndefined();
   });
 
   it("is about a plugin, closes by its own rule, and links each one", () => {
@@ -150,6 +183,29 @@ describe("the plugin a subscriber belongs to", () => {
   });
 });
 
+describe("the alert's subject", () => {
+  it("is the plugin's name, or a bounded digest of one too long to fit", () => {
+    expect(pluginSubjectOf("@acme/seo")).toBe("@acme/seo");
+    const long = `@acme/${"x".repeat(200)}`;
+    const subject = pluginSubjectOf(long);
+    expect(subject).toMatch(/^plugin#[0-9a-f]{64}$/);
+    expect(subject.length).toBeLessThanOrEqual(191);
+    expect(pluginSubjectOf(`${long}y`)).not.toBe(subject);
+  });
+
+  it("links a long-named plugin while it is booted, and closes it once it is gone", async () => {
+    const long = `@acme/${"x".repeat(200)}`;
+    configure([{ name: long }]);
+    expect(
+      await PLUGIN_EVENT_ABANDONED_NOTICE.link?.([pluginSubjectOf(long)])
+    ).toEqual(new Map([[pluginSubjectOf(long), pluginPagePath(long)]]));
+    configure([{ name: "@acme/seo" }]);
+    expect(pluginsRemoved([pluginSubjectOf(long)])).toEqual(
+      new Set([pluginSubjectOf(long)])
+    );
+  });
+});
+
 describe("where the alert leads", () => {
   it("is the plugin's page, by the admin's slug for it", () => {
     expect(pluginPagePath("@acme/seo")).toBe("/admin/plugins/acme-seo");
@@ -186,6 +242,17 @@ describe("when a plugin counts as removed", () => {
     );
   });
 
+  it("is when none of its deliveries is still given up on", async () => {
+    configure([{ name: "@acme/seo" }, { name: "@acme/forms" }]);
+    fakes({ failedSubscribers: ["@acme/forms:receipt"] });
+    expect(
+      await PLUGIN_EVENT_ABANDONED_NOTICE.resolve?.([
+        "@acme/seo",
+        "@acme/forms",
+      ])
+    ).toEqual(new Set(["@acme/seo"]));
+  });
+
   it("is never, before anything has booted", async () => {
     expect(pluginsRemoved(["@acme/seo"])).toEqual(new Set());
     expect(
@@ -197,7 +264,8 @@ describe("when a plugin counts as removed", () => {
 /** A notices service and adapter in the container that record what they are asked. */
 function fakes(options: {
   openOccurrences?: string[];
-  deliveredSubscribers?: string[];
+  /** The subscribers of the deliveries still given up on. */
+  failedSubscribers?: string[];
   /** Whether the notices table is there. */
   tablePresent?: boolean;
 }) {
@@ -205,9 +273,9 @@ function fakes(options: {
   const resolved: unknown[] = [];
   container.register("noticesService", () => ({
     ready: vi.fn(async () => options.tablePresent ?? true),
-    recordForAudience: vi.fn(async (input: unknown) => {
+    record: vi.fn(async (input: unknown) => {
       recorded.push(input);
-      return { created: 1 };
+      return { created: true, id: "n" };
     }),
     resolve: vi.fn(async (input: unknown) => {
       resolved.push(input);
@@ -217,7 +285,7 @@ function fakes(options: {
   const select = vi.fn(async (table: string) =>
     table === "nextly_notices"
       ? (options.openOccurrences ?? []).map(occurrence => ({ occurrence }))
-      : (options.deliveredSubscribers ?? []).map(subscriber => ({
+      : (options.failedSubscribers ?? []).map(subscriber => ({
           subscriber,
         }))
   );
@@ -226,30 +294,56 @@ function fakes(options: {
 }
 
 describe("what the dispatcher's give-up records", () => {
-  it("records one alert for the plugin, by its label, from no one", async () => {
+  it("records one alert for each super admin, by the plugin's label, from no one, and none for anyone else", async () => {
     configure([{ name: "@acme/seo", label: "SEO" }]);
+    // Someone granted the permission the holders are found by is a holder,
+    // but not a super admin.
+    people.holders = ["admin-1", "admin-2", "granted"];
+    people.superAdmins = new Set(["admin-1", "admin-2"]);
     const { recorded, resolved } = fakes({});
     await abandonedDeliveryAlerts().failed({
       id: "d1",
       subscriber: "@acme/seo:sitemap",
       failedAt: FAILED_AT,
     });
-    expect(recorded).toEqual([
-      expect.objectContaining({
-        kind: PLUGIN_EVENT_ABANDONED_NOTICE,
-        subjectId: "@acme/seo",
-        occurrence: abandonedOccurrence({ id: "d1", failedAt: FAILED_AT }),
-        data: { plugin: "@acme/seo", label: "SEO" },
-        actor: null,
-      }),
-    ]);
+    expect(recorded).toEqual(
+      ["admin-1", "admin-2"].map(userId =>
+        expect.objectContaining({
+          kind: PLUGIN_EVENT_ABANDONED_NOTICE,
+          userId,
+          subjectId: "@acme/seo",
+          occurrence: abandonedOccurrence({ id: "d1", failedAt: FAILED_AT }),
+          data: { plugin: "@acme/seo", label: "SEO" },
+          actor: null,
+        })
+      )
+    );
     expect(resolved).toEqual([]);
+  });
+
+  it("records a long-named plugin under a subject that fits", async () => {
+    const long = `@acme/${"x".repeat(200)}`;
+    configure([{ name: long }]);
+    people.holders = ["admin"];
+    people.superAdmins = new Set(["admin"]);
+    const { recorded } = fakes({});
+    await abandonedDeliveryAlerts().failed({
+      id: "d1",
+      subscriber: `${long}:sync`,
+      failedAt: FAILED_AT,
+    });
+    expect(recorded[0]).toMatchObject({
+      subjectId: pluginSubjectOf(long),
+      data: { plugin: long },
+    });
   });
 
   it("names the plugin by a site's own label for it", async () => {
     configure([{ name: "@acme/seo", label: "SEO" }], {
       "acme-seo": { appearance: { label: "Search" } },
     });
+    people.holders = ["admin"];
+    people.superAdmins = new Set(["admin"]);
     const { recorded } = fakes({});
     await abandonedDeliveryAlerts().failed({
       id: "d1",
@@ -261,54 +355,24 @@ describe("what the dispatcher's give-up records", () => {
     });
   });
 
-  it("names the plugin by its name before anything has booted", async () => {
-    const { recorded } = fakes({});
-    await abandonedDeliveryAlerts().failed({
-      id: "d1",
-      subscriber: "@acme/seo:sitemap",
-      failedAt: FAILED_AT,
+  it("is shown by the label the admin shows now, a site's later change included", () => {
+    configure([{ name: "@acme/seo", label: "SEO" }], {
+      "acme-seo": { appearance: { label: "Search" } },
     });
-    expect(recorded[0]).toMatchObject({
-      data: { plugin: "@acme/seo", label: "@acme/seo" },
-    });
-  });
-
-  it("closes it at once when the plugin got a delivery since, and not for another plugin's", async () => {
-    const mine = fakes({ deliveredSubscribers: ["@acme/seo:indexer"] });
-    await abandonedDeliveryAlerts().failed({
-      id: "d1",
-      subscriber: "@acme/seo:sitemap",
-      failedAt: FAILED_AT,
-    });
-    expect(mine.resolved).toHaveLength(1);
-
-    container.clear();
-    const theirs = fakes({ deliveredSubscribers: ["@acme/forms:indexer"] });
-    await abandonedDeliveryAlerts().failed({
-      id: "d2",
-      subscriber: "@acme/seo:sitemap",
-      failedAt: FAILED_AT,
-    });
-    expect(theirs.resolved).toEqual([]);
-  });
-
-  it("looks for a later success only from the next whole second, as every dialect can tell", async () => {
-    // SQLite keeps a delivery's finish to the second: a success earlier in
-    // the failure's own second must not read as later.
-    const { select } = fakes({});
-    await abandonedDeliveryAlerts().failed({
-      id: "d1",
-      subscriber: "@acme/seo:sitemap",
-      failedAt: new Date("2026-12-07T10:00:05.800Z"),
-    });
-    const read = select.mock.calls.find(
-      ([table]) => table === "nextly_plugin_event_deliveries"
-    ) as unknown as [string, { where: { and: unknown[] } }];
-    expect(read[1].where.and).toContainEqual({
-      column: "finishedAt",
-      op: ">=",
-      value: new Date("2026-12-07T10:00:06.000Z"),
-    });
+    expect(
+      PLUGIN_EVENT_ABANDONED_NOTICE.render(
+        { plugin: "@acme/seo", label: "SEO" },
+        { grouped: 1 } as never
+      ).title
+    ).toBe("An event to the Search plugin was abandoned");
+    // Once the plugin is gone, the label it had when the alert was raised.
+    configure([]);
+    expect(
+      PLUGIN_EVENT_ABANDONED_NOTICE.render(
+        { plugin: "@acme/seo", label: "SEO" },
+        { grouped: 1 } as never
+      ).title
+    ).toBe("An event to the SEO plugin was abandoned");
   });
 
   it("records nothing, and warns about nothing, before the notices table exists", async () => {

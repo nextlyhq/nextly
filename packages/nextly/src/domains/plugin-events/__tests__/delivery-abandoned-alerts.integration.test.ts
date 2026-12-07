@@ -36,6 +36,7 @@ import {
 } from "../../../plugins/test-nextly";
 import { setBootedConfig } from "../../../route-handler/handler-config";
 import { NOTICES_TABLE } from "../../../schemas/notices/table-name";
+import { ServiceContainer } from "../../../services";
 import { isSuperAdmin } from "../../../services/lib/permissions";
 import type { NoticesService } from "../../notices/notices-service";
 import { seedLiveAuthor } from "../../releases/__tests__/helpers/live-author";
@@ -43,6 +44,7 @@ import { abandonDurableDeliveries } from "../abandon";
 import {
   PLUGIN_EVENT_ABANDONED_NOTICE,
   pluginPagePath,
+  pluginSubjectOf,
 } from "../delivery-abandoned-notice";
 import { dispatchDurableEvents } from "../dispatch";
 import {
@@ -61,6 +63,8 @@ const EVENTS = [{ name: PAID, durable: true as const }];
 /** The plugins that subscribe to it. */
 const SEO = "@test/seo";
 const FORMS = "@test/forms";
+/** A plugin whose name is longer than a notice's subject may be. */
+const LONG = `@test/${"long-name-".repeat(22)}`;
 /** A whole second, as SQLite keeps it. */
 const T0 = new Date("2026-12-07T09:00:00.000Z");
 
@@ -86,7 +90,53 @@ const PLUGINS = [
     admin: { appearance: { label: "SEO" } },
   }),
   definePlugin({ name: FORMS, version: "1.0.0", nextly: ">=0.0.0" }),
+  definePlugin({ name: LONG, version: "1.0.0", nextly: ">=0.0.0" }),
 ];
+
+/**
+ * Someone whose role is granted `manage-plugin-events`: a permission a site
+ * or a plugin may declare, which must not make them a reader of this alert.
+ */
+async function grantee(t: TestNextly): Promise<string> {
+  const person = await seedLiveAuthor(t);
+  const permission = await directOf(t).permissions.create({
+    data: {
+      action: "manage",
+      resource: "plugin-events",
+      name: "Manage plugin events",
+      slug: "manage-plugin-events",
+    },
+  });
+  const role = await directOf(t).roles.create({
+    data: {
+      name: "Plugin events keeper",
+      slug: "plugin-events-keeper",
+      permissionIds: [permission.item.id],
+    },
+  });
+  await directOf(t).users.update({
+    id: person,
+    data: { roles: [role.item.id] },
+  });
+  expect(await isSuperAdmin(person)).toBe(false);
+  return person;
+}
+
+/** A second super admin, so one can be made an ordinary user again. */
+async function secondSuperAdmin(
+  t: TestNextly
+): Promise<{ person: string; superAdminRole: string }> {
+  const person = await seedLiveAuthor(t);
+  const roles = await directOf(t).roles.find({ limit: 100 });
+  const superAdmin = roles.items.find(role => role.slug === "super-admin");
+  expect(superAdmin).toBeDefined();
+  await directOf(t).users.update({
+    id: person,
+    data: { roles: [superAdmin!.id] },
+  });
+  expect(await isSuperAdmin(person)).toBe(true);
+  return { person, superAdminRole: superAdmin!.id };
+}
 
 /** A start of the site without these plugins, as its boot publishes it. */
 function startWithout(name: string): void {
@@ -101,10 +151,18 @@ function noticesOf(): NoticesService {
 
 function directOf(t: TestNextly) {
   return t.nextly as unknown as {
+    permissions: {
+      create: (args: {
+        data: Record<string, unknown>;
+      }) => Promise<{ item: { id: string } }>;
+    };
     roles: {
       create: (args: {
         data: Record<string, unknown>;
       }) => Promise<{ item: { id: string } }>;
+      find: (args: {
+        limit: number;
+      }) => Promise<{ items: { id: string; slug: string }[] }>;
     };
     users: {
       update: (args: {
@@ -171,12 +229,15 @@ async function stored(t: TestNextly) {
   }));
 }
 
-/** Who holds an open alert about this plugin. */
+/** Who holds an open alert about this plugin, each once. */
 async function openFor(t: TestNextly, plugin: string): Promise<string[]> {
-  return (await stored(t))
-    .filter(row => row.plugin === plugin && row.open)
-    .map(row => row.userId)
-    .sort();
+  return [
+    ...new Set(
+      (await stored(t))
+        .filter(row => row.plugin === plugin && row.open)
+        .map(row => row.userId)
+    ),
+  ].sort();
 }
 
 describe.each(getConfiguredTestDialects())(
@@ -343,6 +404,103 @@ describe.each(getConfiguredTestDialects())(
 
       expect(await openFor(t, SEO)).toEqual([]);
       expect(await openFor(t, FORMS)).toEqual([admin]);
+    });
+
+    it("records nothing for someone granted the permission the holders are found by, who reads nothing", async () => {
+      const { t, events, dispatch } = await boot(dialect);
+      const { admin } = await people(t);
+      const granted = await grantee(t);
+      const subscribers = createDurableSubscribers();
+      subscribers.register(SEO, PAID, "sitemap", () => {
+        throw new Error("the sitemap is unreachable");
+      });
+      await events.record(PAID, { order: "o-1" });
+      expect(await dispatch(subscribers)).toMatchObject({ failed: 1 });
+
+      expect(await openFor(t, SEO)).toEqual([admin]);
+      expect((await noticesOf().find({ userId: granted })).rows).toEqual([]);
+    });
+
+    it("withholds the alert from a super admin who is one no more", async () => {
+      const { t, events, dispatch } = await boot(dialect);
+      const { admin } = await people(t);
+      const { person: other, superAdminRole } = await secondSuperAdmin(t);
+      const subscribers = createDurableSubscribers();
+      subscribers.register(SEO, PAID, "sitemap", () => {
+        throw new Error("the sitemap is unreachable");
+      });
+      await events.record(PAID, { order: "o-1" });
+      await dispatch(subscribers);
+      expect(await openFor(t, SEO)).toEqual([admin, other].sort());
+
+      await new ServiceContainer(t.adapter).userRoles.unassignRoleFromUser(
+        other,
+        superAdminRole
+      );
+      expect(await isSuperAdmin(other)).toBe(false);
+
+      const page = await noticesOf().find({ userId: other });
+      expect(JSON.stringify(page.rows)).not.toMatch(/SEO plugin/);
+    });
+
+    it("closes an abandoned delivery's alert on the next read when the abandon's own closing was cut short", async () => {
+      const { t, adapter, events, dispatch } = await boot(dialect);
+      const { admin } = await people(t);
+      const subscribers = createDurableSubscribers();
+      subscribers.register(SEO, PAID, "sitemap", () => {
+        throw new Error("the sitemap is unreachable");
+      });
+      subscribers.register(FORMS, PAID, "receipt", () => {
+        throw new Error("the address is refused");
+      });
+      await events.record(PAID, { order: "o-1" });
+      await events.record(PAID, { order: "o-2" });
+      expect(await dispatch(subscribers)).toMatchObject({ failed: 4 });
+      const items = await stored(t);
+      const seoIds = [
+        ...new Set(
+          items.filter(row => row.plugin === SEO).map(row => row.deliveryId)
+        ),
+      ];
+      const formsId = items.find(row => row.plugin === FORMS)!.deliveryId;
+
+      // The abandons commit; their alerts' closing fails, as a crash between
+      // the two would leave them.
+      const resolve = vi
+        .spyOn(noticesOf(), "resolve")
+        .mockRejectedValue(new Error("the process stopped"));
+      for (const deliveryId of [...seoIds, formsId]) {
+        expect(
+          await abandonDurableDeliveries(adapter, { deliveryId })
+        ).toHaveLength(1);
+      }
+      resolve.mockRestore();
+      expect(await openFor(t, SEO)).toEqual([admin]);
+
+      // The control: FORMS still has a delivery given up on, so its alert
+      // stays open; every SEO delivery was abandoned, so its alert closes.
+      await noticesOf().find({ userId: admin });
+      expect(await openFor(t, SEO)).toEqual([]);
+      expect(await openFor(t, FORMS)).toEqual([admin]);
+    });
+
+    it("records a plugin whose name is past a subject's limit, links it while booted, and closes it once it is gone", async () => {
+      const { t, events, dispatch } = await boot(dialect);
+      const { admin } = await people(t);
+      const subscribers = createDurableSubscribers();
+      subscribers.register(LONG, PAID, "sync", () => {
+        throw new Error("unreachable");
+      });
+      await events.record(PAID, { order: "o-1" });
+      expect(await dispatch(subscribers)).toMatchObject({ failed: 1 });
+
+      expect(await openFor(t, pluginSubjectOf(LONG))).toEqual([admin]);
+      const page = await noticesOf().find({ userId: admin });
+      expect(page.rows[0]?.subject.link).toBe(pluginPagePath(LONG));
+
+      startWithout(LONG);
+      await noticesOf().find({ userId: admin });
+      expect(await openFor(t, pluginSubjectOf(LONG))).toEqual([]);
     });
 
     it("closes at the next read once a start no longer has the plugin, and not before", async () => {
