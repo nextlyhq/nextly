@@ -968,9 +968,6 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
         workflow: b.workflow,
         schemaHash,
       };
-      // The workflow it names, and what it brings to every other entity, judged as a start judges
-      // them, before the DDL below runs.
-      await judgeSingleWorkflow(b.slug, request, b.fields, b.workflow);
       const { record: single, migrationStatus } =
         await withFieldGroupCopiesJudged(getComponentRegistryFromDI(), () =>
           svc.metadata.createSingle(request)
@@ -1017,8 +1014,6 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
           : migrationStatus === "failed"
             ? `Single "${b.slug}" was created but its table could not be applied. It cannot be read until the schema change succeeds.`
             : `Single "${b.slug}" created. Run migrations to apply the table.`;
-      // The workflow it names, or a change to what the workflow needs, takes effect here.
-      await refreshSingleWorkflow(b, b.slug);
       return respondMutation(message, single, { status: 201 });
     },
   },
@@ -1491,8 +1486,6 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
           )
       );
 
-      // The workflow it names, or a change to what the workflow needs, takes effect here.
-      await refreshSingleWorkflow(b, slug, saved.record.workflow);
       return respondMutation(schemaSaveAnswer(slug, saved), saved.record);
     },
   },
@@ -2345,40 +2338,4 @@ async function settleSingleUnderLock(
     }
   );
   return versions === undefined ? {} : { versions };
-}
-
-/**
- * Refuse a Single's create that a start would answer with an attachment it cannot make, its own or
- * another entity's, by the one judge every schema save goes through (`judgeBuilderSave`), with the
- * settings the create stores.
- */
-async function judgeSingleWorkflow(
-  slug: string,
-  settings: { status?: boolean; versions?: unknown; localized?: boolean },
-  fields: readonly unknown[] | undefined,
-  workflow: string | null | undefined
-): Promise<void> {
-  const { judgeBuilderSave } = await import(
-    "../../domains/dynamic-collections/services/builder-workflow-refresh"
-  );
-  await judgeBuilderSave("single", slug, null, {
-    status: settings.status === true,
-    versions: settings.versions ?? null,
-    localized: settings.localized === true,
-    fields: fields ?? [],
-    workflow,
-  });
-}
-
-/** After a Single's save, its workflow takes effect in this process (`refreshAfterBuilderSave`). */
-async function refreshSingleWorkflow(
-  body: unknown,
-  slug: string,
-  // The workflow its row names as saved, where the caller has the row.
-  workflow?: unknown
-): Promise<void> {
-  const { refreshAfterBuilderSave } = await import(
-    "../../domains/dynamic-collections/services/builder-workflow-refresh"
-  );
-  await refreshAfterBuilderSave(body, { kind: "single", slug, workflow });
 }

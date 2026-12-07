@@ -518,7 +518,7 @@ export class SingleMetadataService {
     // 🔴 The exclusion wraps ALL THREE phases, not just the apply. A storage migration renaming
     // tables between the plan and the row write would leave this create describing storage that
     // moved underneath it, and the row is as much a part of the schema as the table is.
-    return withSchemaChangeExcluded(
+    const created = await withSchemaChangeExcluded(
       {
         adapter: this.adapter,
         logger: this.logger,
@@ -528,6 +528,13 @@ export class SingleMetadataService {
       },
       () => this.createSingleExcluded(input)
     );
+    // The workflow it names takes effect in this process, for every caller of this service.
+    await workflowsFollowSave(
+      { workflow: input.workflow },
+      input.slug,
+      created.record
+    );
+    return created;
   }
 
   private async createSingleExcluded(
@@ -542,6 +549,19 @@ export class SingleMetadataService {
     // the process restarts, even though the registry insert afterwards correctly rejects the
     // duplicate. The insert is what makes the row safe; it is not what makes the process safe.
     await this.assertCreateStillPossible(input);
+    // The workflow it names, and what it brings to every other entity, judged as a start judges
+    // them (`judgeBuilderSave`), under this lock and before anything is planned or written.
+    await (
+      await import(
+        "../../dynamic-collections/services/builder-workflow-refresh"
+      )
+    ).judgeBuilderSave("single", input.slug, null, {
+      status: input.status === true,
+      versions: input.versions ?? null,
+      localized: input.localized === true,
+      fields: input.fields ?? [],
+      workflow: input.workflow,
+    });
     // A new Single holds no pair of sibling fields yet, so every pair it is created with is new.
     assertNoNewSiblingClashes(
       { kind: "single", slug: input.slug },
@@ -1009,7 +1029,7 @@ export class SingleMetadataService {
     // Only named fields at the top level, as a collection's API takes them: a field cannot be
     // created in, or moved into, a group with no name there (`assertTopLevelFieldsNamed`).
     if (input.fields !== undefined) assertTopLevelFieldsNamed(input.fields);
-    return withSchemaChangeExcluded(
+    const saved = await withSchemaChangeExcluded(
       {
         adapter: this.adapter,
         logger: this.logger,
@@ -1028,6 +1048,14 @@ export class SingleMetadataService {
       },
       () => this.updateSingleSchemaExcluded(input)
     );
+    // A change to its workflow, or to what the workflow needs, takes effect in this process, for
+    // every caller of this service.
+    await workflowsFollowSave(
+      { workflow: input.updateData.workflow },
+      input.slug,
+      saved.record
+    );
+    return saved;
   }
 
   private async updateSingleSchemaExcluded(
@@ -3757,4 +3785,23 @@ async function refuseFillsTheirFieldsRefuse(
     }
   }
   if (errors.length > 0) throw NextlyError.validation({ errors });
+}
+
+/**
+ * After a Single save this service made, its workflow takes effect in this process
+ * (`refreshAfterBuilderSave`): the one place every Single create and schema update reaches, the
+ * Builder's and the exported services' alike, so none has to ask for it and none asks twice.
+ */
+async function workflowsFollowSave(
+  sent: { workflow?: unknown },
+  slug: string,
+  record: { workflow?: unknown }
+): Promise<void> {
+  await (
+    await import("../../dynamic-collections/services/builder-workflow-refresh")
+  ).refreshAfterBuilderSave(sent, {
+    kind: "single",
+    slug,
+    workflow: record.workflow,
+  });
 }

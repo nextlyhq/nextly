@@ -18,6 +18,9 @@
  *   Review between the update's first read and its write is what a history-off update is judged
  *   against, and refused by.
  *
+ * - a workflow named through the exported collections service, with no Builder route in between,
+ *   is in force as soon as the save returns: the publish gate holds an unapproved publish.
+ *
  * On SQLite, where a deploy boots again on the same database: a collection handed to the Schema
  * Builder whose old code entry remains in the configuration is the Builder's, so the workflow its
  * Builder save names is attached at once and at the next start.
@@ -50,6 +53,7 @@ import {
   type TestNextly,
 } from "../../../plugins/test-nextly";
 import type { ServiceContainer } from "../../../services";
+import type { CollectionsHandler } from "../../../services/collections-handler";
 import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
 import { defineCollection } from "../../../collections/config/define-collection";
 import { clearServices } from "../../../di/register";
@@ -442,6 +446,54 @@ describe.each(getConfiguredTestDialects())(
       expect(row?.workflow).toBe("review");
       expect(draftsKept(row)).toBe(true);
       expect(workflowAttachedTo("single", HOME)?.workflow.slug).toBe("review");
+    });
+  }
+);
+
+describe.each(getConfiguredTestDialects())(
+  "a workflow named through the exported collections service (%s)",
+  dialect => {
+    it("is in force once the update returns: the publish gate holds an unapproved publish", async () => {
+      await boot(dialect);
+      const handler = app().getService(
+        "collectionsHandler"
+      ) as CollectionsHandler;
+      const SERVED = "bws_served";
+      await handler.createCollection({
+        name: SERVED,
+        label: "Served",
+        status: true,
+        versions: true,
+        fields: [{ name: "title", type: "text" }],
+      } as never);
+
+      await handler.updateCollection(
+        { collectionName: SERVED },
+        { workflow: "review" }
+      );
+
+      expect(workflowAttachedTo("collection", SERVED)?.workflow.slug).toBe(
+        "review"
+      );
+      const created = await handler.createEntry(
+        { collectionName: SERVED, overrideAccess: true },
+        { title: "Held" }
+      );
+      const id = (created.data as { id?: string } | undefined)?.id;
+      expect(typeof id).toBe("string");
+      let refused = false;
+      try {
+        const answer = (await app().nextly.publish({
+          collection: SERVED as never,
+          id: id as string,
+          locales: "all",
+          data: { _overwrite: true },
+        } as never)) as { success?: unknown } | null;
+        refused = answer !== null && answer.success === false;
+      } catch {
+        refused = true;
+      }
+      expect(refused).toBe(true);
     });
   }
 );

@@ -810,15 +810,6 @@ const COLLECTIONS_METHODS: Record<
         () => svc.createCollection(created)
       );
       const collection = unwrapServiceResult(result);
-      // The workflow it names takes effect in this process, as the next start would give it.
-      await (
-        await import(
-          "../../domains/dynamic-collections/services/builder-workflow-refresh"
-        )
-      ).refreshAfterBuilderSave(body, {
-        kind: "collection",
-        slug: (collection as { slug?: string } | null)?.slug ?? "",
-      });
       return respondMutation(
         result.message ?? "Collection created.",
         collection,
@@ -992,16 +983,6 @@ const COLLECTIONS_METHODS: Record<
       );
       const collection = unwrapServiceResult(result, {
         slug: p.collectionName,
-      });
-      // A change to its workflow, or to what the workflow needs, takes effect in this process.
-      await (
-        await import(
-          "../../domains/dynamic-collections/services/builder-workflow-refresh"
-        )
-      ).refreshAfterBuilderSave(body, {
-        kind: "collection",
-        slug: p.collectionName,
-        workflow: (collection as { workflow?: unknown } | null)?.workflow,
       });
       return respondMutation(
         result.message ?? "Collection updated.",
