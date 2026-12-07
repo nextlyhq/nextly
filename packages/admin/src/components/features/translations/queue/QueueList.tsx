@@ -257,13 +257,15 @@ export function QueueList({
                     selected !== undefined && itemKeyOf(selected) === key;
                   return (
                     <li key={key}>
-                      {/* Named for the document AND the field AND its state:
+                      {/* Named for the field AND its state AND the document:
                           reached by keyboard, this button is read without its
-                          group, and titles are not unique across collections. */}
+                          group, and titles are not unique across collections.
+                          The name starts with the words the button shows, so
+                          a person who says what they see reaches it. */}
                       <button
                         type="button"
                         aria-pressed={active}
-                        aria-label={`${item.fieldLabel} of ${item.title}, ${STATE_MARK[item.state] ?? item.state}, in ${item.collectionLabel}`}
+                        aria-label={`${item.fieldLabel}, ${STATE_MARK[item.state] ?? item.state}, ${item.title}, in ${item.collectionLabel}`}
                         onClick={() => onSelect(item)}
                         className={cn(
                           "flex w-full items-center justify-between gap-3 rounded-md px-2 py-1.5 text-left text-sm",

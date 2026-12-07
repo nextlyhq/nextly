@@ -330,8 +330,22 @@ describe("the queue's list", () => {
       />
     );
     const button = screen.getByRole("button", {
-      name: "Title of About, Missing, in Pages",
+      name: "Title, Missing, About, in Pages",
     });
+    // The name starts with the words the button shows, read as a person reads
+    // them: punctuation and spacing aside.
+    const words = (text: string | null) =>
+      (text ?? "")
+        .replace(/[^\p{L}\p{N}]+/gu, " ")
+        .trim()
+        .toLowerCase();
+    const shown = words(
+      Array.from(button.children, child => child.textContent).join(" ")
+    );
+    expect(shown).toBe("title missing");
+    expect(words(button.getAttribute("aria-label")).startsWith(shown)).toBe(
+      true
+    );
     await userEvent.click(button);
     expect(onSelect).toHaveBeenCalledWith(
       expect.objectContaining({ field: "title", title: "About" })
@@ -459,7 +473,7 @@ describe("the queue's list", () => {
       failedRead([{ documents: [row], meta: { total: 3, nextCursor: "abc" } }])
     );
     expect(
-      screen.getByRole("button", { name: "Title of About, Missing, in Pages" })
+      screen.getByRole("button", { name: "Title, Missing, About, in Pages" })
     ).toBeTruthy();
     expect(screen.getByRole("alert").textContent).toMatch(
       /Couldn.t load the queue\. The server didn't answer\./
@@ -595,7 +609,7 @@ describe("the queue's item", () => {
         fieldParam="title"
       />
     );
-    const listed = { name: "Title of About, Missing, in Pages" };
+    const listed = { name: "Title, Missing, About, in Pages" };
     const group = await screen.findByRole("group", { name: "Title" });
     const input = within(group).getByRole("textbox", { name: "Title" });
     await userEvent.clear(input);
