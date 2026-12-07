@@ -8,6 +8,7 @@ import { withQuery } from "@admin/constants/routes";
 import {
   useActivityLog,
   useActivityLogFilters,
+  type ActivityLogResult,
 } from "@admin/hooks/queries/useActivityLog";
 import { useAdminDateFormatter } from "@admin/hooks/useAdminDateFormatter";
 import { useMediaQuery } from "@admin/hooks/useMediaQuery";
@@ -195,6 +196,59 @@ function detailContextOf(parts: {
   };
 }
 
+/** Only one agent session's rows: Source is Agents, the session chosen. */
+function sessionOf(filters: Filters, session: string): Filters {
+  return { ...filters, sources: ["agents"], session, plugins: {} };
+}
+
+/** The list, the read's choices and the rows as the page draws them. */
+function useActivityLogData(filters: Filters, clock: SiteClock, today: string) {
+  const list = useActivityLog(filters, clock.timeZone);
+  const choicesRead = useActivityLogFilters();
+  const choices = choicesRead.data;
+  const collection = useCollectionLabel();
+  const rowContext: RowContext = useMemo(
+    () => ({ names: { collection }, clock, today }),
+    [collection, clock, today]
+  );
+  const rows = useMemo(
+    () => list.items.map(item => rowViewOf(item, rowContext)),
+    [list.items, rowContext]
+  );
+  const names = useMemo(
+    () => namesOf(choices, rows, collection, today),
+    [choices, rows, collection, today]
+  );
+  return { list, choicesRead, choices, collection, rowContext, rows, names };
+}
+
+/** Where the list stands: its state, how many rows show, and what to note above it. */
+function pageSummaryOf(
+  list: ActivityLogResult,
+  rows: number,
+  dropping: boolean,
+  choices: ActivityLogFilterChoices | undefined
+) {
+  // A refusal being dropped is not the list failing: it asks again.
+  const failedFirst = list.isError && rows === 0 && !dropping;
+  const state = bodyStateOf({
+    isLoading: list.isLoading,
+    failedFirst,
+    rows,
+    hasNext: list.hasNext,
+  });
+  return {
+    failedFirst,
+    state,
+    shown: `${rows}${list.hasNext ? "+" : ""}`,
+    settled: state !== "loading" && state !== "failed",
+    // Rows left out by the list or by the choices.
+    incomplete: list.incomplete || choices?.incomplete === true,
+    // A later page failed, and what loaded before is kept.
+    laterFailed: list.isError && rows > 0,
+  };
+}
+
 /** The site's clock, from General Settings: its zone and its 12- or 24-hour time. */
 function useSiteClock(): SiteClock {
   const { timezone, timeFormat } = useAdminDateFormatter();
@@ -231,24 +285,9 @@ export function ActivityLogScreen({
   const zone = zoneLabel(clock.timeZone, now);
   const wide = useMediaQuery(WIDE_QUERY);
 
-  const list = useActivityLog(filters, clock.timeZone);
-  const choicesRead = useActivityLogFilters();
-  const choices = choicesRead.data;
-  const collection = useCollectionLabel();
+  const { list, choicesRead, choices, collection, rowContext, rows, names } =
+    useActivityLogData(filters, clock, today);
   const hrefOf = useTargetHref();
-
-  const rowContext: RowContext = useMemo(
-    () => ({ names: { collection }, clock, today }),
-    [collection, clock, today]
-  );
-  const rows = useMemo(
-    () => list.items.map(item => rowViewOf(item, rowContext)),
-    [list.items, rowContext]
-  );
-  const names = useMemo(
-    () => namesOf(choices, rows, collection, today),
-    [choices, rows, collection, today]
-  );
   const filtered = isFiltered(filters);
   const setFilters = (next: Filters) => writeFilters(next, address);
   const clear = () => setFilters(NO_FILTERS);
@@ -261,12 +300,6 @@ export function ActivityLogScreen({
     row.release();
     writeFilters(next, address, true);
   };
-  const toSession = (session: string): Filters => ({
-    ...filters,
-    sources: ["agents"],
-    session,
-    plugins: {},
-  });
 
   const detailContext = detailContextOf({
     clock,
@@ -276,18 +309,11 @@ export function ActivityLogScreen({
     choices,
     session: filters.session,
     onWho: who => filterFromPanel({ ...NO_FILTERS, who }),
-    onSession: session => filterFromPanel(toSession(session)),
+    onSession: session => filterFromPanel(sessionOf(filters, session)),
   });
 
-  const failedFirst = list.isError && rows.length === 0 && !refused.dropping;
-  const state = bodyStateOf({
-    isLoading: list.isLoading,
-    failedFirst,
-    rows: rows.length,
-    hasNext: list.hasNext,
-  });
-  const shown = `${rows.length}${list.hasNext ? "+" : ""}`;
-  const settled = state !== "loading" && state !== "failed";
+  const { failedFirst, state, shown, settled, incomplete, laterFailed } =
+    pageSummaryOf(list, rows.length, refused.dropping, choices);
   const view: ActivityLogView = {
     filters,
     readParams: () => readParamsOf(filters, clock.timeZone, new Date()),
@@ -297,9 +323,6 @@ export function ActivityLogScreen({
     filtered,
     names,
   };
-  // Rows left out by the list or by the choices, and a later page that failed.
-  const incomplete = list.incomplete || choices?.incomplete === true;
-  const laterFailed = list.isError && rows.length > 0;
   const retry = () => {
     list.refetch();
     void choicesRead.refetch();
@@ -333,7 +356,7 @@ export function ActivityLogScreen({
           chipNames={names}
           wide={wide}
           zone={zone}
-          showRowsLabel={list.isLoading ? "Show rows" : `Show ${shown} rows`}
+          showRowsLabel={settled ? `Show ${shown} rows` : "Show rows"}
         />
         <div className="grid gap-2.5">
           {settled && (
@@ -365,7 +388,7 @@ export function ActivityLogScreen({
                 session={filters.session}
                 sessionsOffered={detailContext.sessionsOffered}
                 onOpen={row.open}
-                onSession={session => setFilters(toSession(session))}
+                onSession={session => setFilters(sessionOf(filters, session))}
                 footer={footer}
               />
             }
