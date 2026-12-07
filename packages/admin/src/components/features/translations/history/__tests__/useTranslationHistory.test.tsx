@@ -56,6 +56,32 @@ const rows = [
   { name: "caption" },
 ];
 
+/** An unnamed group that makes what it holds read-only. */
+const SHUT = { type: "group", admin: { readOnly: true }, fields: [] };
+/** An unnamed group shown only for a photo. */
+const FOR_PHOTOS = {
+  type: "group",
+  admin: { condition: { field: "kind", operator: "equals", value: "photo" } },
+  fields: [],
+};
+
+/**
+ * The fields as the page hands them to its form, without the unnamed groups
+ * around them, and its rows, each with those groups.
+ */
+const flatFields = [
+  { name: "title", type: "text", localized: true },
+  { name: "boxed", type: "text", localized: true },
+  { name: "caption", type: "text", localized: true },
+  { name: "kind", type: "text", localized: false },
+  { name: "price", type: "number", localized: false },
+] as unknown as FieldConfig[];
+const flatRows = [
+  { name: "title" },
+  { name: "boxed", within: [SHUT] },
+  { name: "caption", within: [FOR_PHOTOS] },
+];
+
 const post: VersionScope = { kind: "collection", slug: "posts", entryId: "e1" };
 const home: VersionScope = { kind: "single", slug: "home", documentId: "s1" };
 
@@ -64,6 +90,8 @@ interface Input {
   readOnly?: boolean;
   historyEnabled?: boolean | undefined;
   units?: readonly Pick<TranslationUnit, "address" | "canEdit">[];
+  /** The fields and rows as the page hands them over: flat, rows with groups. */
+  asThePage?: boolean;
 }
 
 interface Output {
@@ -82,7 +110,9 @@ function usePage({
   readOnly = false,
   historyEnabled = true,
   units,
+  asThePage = false,
 }: Input): Output {
+  const formFields = asThePage ? flatFields : fields;
   const form = useForm<Record<string, unknown>>({
     defaultValues: {
       title: "Ahora",
@@ -97,7 +127,7 @@ function usePage({
   const own = useEditorRestoreSurface({
     restore,
     form,
-    fields,
+    fields: formFields,
     readOnly: NOT_READ_ONLY,
     localized: true,
     language: "Spanish",
@@ -108,8 +138,8 @@ function usePage({
     target: { code: "es", label: "Spanish" },
     form,
     restore,
-    fields,
-    rows,
+    fields: formFields,
+    rows: asThePage ? flatRows : rows,
     units,
     readOnly,
     historyEnabled,
@@ -164,6 +194,20 @@ describe("what a restore may put back on a translation page", () => {
     expect(result.current.own.canEdit("caption")).toBe(true);
     expect(result.current.editor.canEdit("caption")).toBe(false);
     expect(result.current.editor.canEdit("title")).toBe(true);
+  });
+
+  it("is never a field an unnamed group around it shuts, as the page draws it", () => {
+    const { result } = page({ asThePage: true });
+    // The page hands the form its fields without the groups, so the editor's
+    // own check reads each field alone.
+    expect(result.current.own.canEdit("boxed")).toBe(true);
+    expect(result.current.editor.canEdit("boxed")).toBe(false);
+    expect(result.current.editor.canEdit("title")).toBe(true);
+
+    expect(result.current.editor.canEdit("caption")).toBe(true);
+    act(() => result.current.form.setValue("kind", "video"));
+    expect(result.current.own.canEdit("caption")).toBe(true);
+    expect(result.current.editor.canEdit("caption")).toBe(false);
   });
 
   it("is never a field that is in neither the form nor the rows", () => {

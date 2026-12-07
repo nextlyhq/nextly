@@ -117,14 +117,12 @@ export function useFieldsWrittenPerLanguage<T>(
   read: T | undefined,
   declared: (read: T) => readonly object[] | undefined
 ): ReadonlySet<string> | undefined {
+  // Picked out here, so the answer is kept for as long as the declarations
+  // are the same: no list at all is always the one empty list.
+  const fields = read === undefined ? undefined : fieldsOf(declared(read));
   return useMemo(
-    () =>
-      read === undefined
-        ? undefined
-        : fieldsWrittenPerLanguage(fieldsOf(declared(read))),
-    // The picker is the caller's own and reads the read alone.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [read]
+    () => (fields === undefined ? undefined : fieldsWrittenPerLanguage(fields)),
+    [fields]
   );
 }
 

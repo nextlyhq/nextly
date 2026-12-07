@@ -15,8 +15,9 @@
 
 import type { FieldConfig } from "nextly/config";
 import { useMemo } from "react";
-import type { FieldValues, UseFormReturn } from "react-hook-form";
+import type { FieldValues, Path, UseFormReturn } from "react-hook-form";
 
+import { viewFieldRefusal } from "@admin/components/features/entries/EntryForm/document-view-field-refusal";
 import type { EditorRestoreSurface } from "@admin/components/features/versions/document-history-context";
 import type { EditorRestore } from "@admin/components/features/versions/editor-restore";
 import { useHistoryOffered } from "@admin/components/features/versions/history-offered";
@@ -35,6 +36,12 @@ const NO_TAKEOVERS: TakeoverType[] = [];
 /** One list for a page the server lists no texts of. */
 const NO_UNITS: readonly Pick<TranslationUnit, "address" | "canEdit">[] = [];
 
+/** A field the page writes, and the unnamed groups around it, outermost first. */
+export interface RestoredRow {
+  name: string;
+  within?: readonly object[];
+}
+
 export interface TranslationHistoryInput<T extends FieldValues> {
   /** The document, as its history is addressed. */
   scope: VersionScope;
@@ -45,8 +52,11 @@ export interface TranslationHistoryInput<T extends FieldValues> {
   restore: EditorRestore;
   /** Every field the form holds; the same list for as long as it is the same schema. */
   fields: FieldConfig[];
-  /** The fields the page writes; the same list for as long as they are the same. */
-  rows: readonly { name: string }[];
+  /**
+   * The fields the page writes, each with the unnamed groups around it; the
+   * same list for as long as they are the same.
+   */
+  rows: readonly RestoredRow[];
   /**
    * What the server says of the language's texts; a field it says this person
    * may not change is not put back, as the page draws it read-only.
@@ -94,7 +104,7 @@ function isHeaderField(field: FieldConfig): boolean {
  * this person. A row's text is addressed by its path's fields alone.
  */
 function restorableRows(
-  rows: readonly { name: string }[],
+  rows: readonly RestoredRow[],
   units: readonly Pick<TranslationUnit, "address" | "canEdit">[]
 ): Set<string> {
   const shut = new Set(
@@ -115,6 +125,29 @@ export function restoreInto(
   return {
     ...editor,
     canEdit: name => names.has(name) && editor.canEdit(name),
+  };
+}
+
+/**
+ * `editor`, refusing a field the unnamed groups around it close, as the page
+ * draws it: a read-only group, or one whose condition is not met now. The page
+ * hands the form the fields without those groups, so the editor's own check
+ * reads the field's gate alone.
+ */
+export function withinGroups(
+  editor: EditorRestoreSurface,
+  rows: readonly RestoredRow[],
+  valueAt: (path: string) => unknown
+): EditorRestoreSurface {
+  const around = new Map(rows.map(row => [row.name, row.within ?? []]));
+  return {
+    ...editor,
+    canEdit: name =>
+      editor.canEdit(name) &&
+      viewFieldRefusal(
+        { declaration: {}, within: around.get(name) ?? [] },
+        valueAt
+      ) === null,
   };
 }
 
@@ -140,8 +173,13 @@ export function useTranslationHistory<T extends FieldValues>({
     locale: target.code,
   });
   const editor = useMemo(
-    () => restoreInto(surface, restorableRows(rows, units)),
-    [surface, rows, units]
+    () =>
+      withinGroups(
+        restoreInto(surface, restorableRows(rows, units)),
+        rows,
+        path => form.getValues(path as Path<T>)
+      ),
+    [surface, rows, units, form]
   );
   const host = useViewedVersion(fields, takeoverTypes, undefined, editor);
   const offered = useHistoryOffered(scope.slug, {

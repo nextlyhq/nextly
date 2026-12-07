@@ -30,10 +30,7 @@ import { DocumentLockBanner } from "@admin/components/features/entries/EntryForm
 import { UnsavedChangesGuard } from "@admin/components/features/entries/EntryForm/UnsavedChangesGuard";
 import { VersionConflictDialog } from "@admin/components/features/entries/EntryForm/VersionConflictDialog";
 import { EntryLocaleProvider } from "@admin/components/features/entries/EntryLocaleContext";
-import {
-  OPEN_GATE,
-  type FieldGate,
-} from "@admin/components/features/entries/fields/field-admin-gates";
+import type { FieldGate } from "@admin/components/features/entries/fields/field-admin-gates";
 import { isRemovedFromCode } from "@admin/components/features/entries/removed-from-code-notice";
 import { RemovedFromCodeNotice } from "@admin/components/features/entries/RemovedFromCodeNotice";
 import { storedStampOf } from "@admin/components/features/entries/review/review-words";
@@ -108,6 +105,7 @@ import { scopeOf, TranslationActions } from "./TranslationActions";
 import { TranslationCards } from "./TranslationCards";
 import {
   TranslationFieldRow,
+  useGateAround,
   type TranslationLanguage,
 } from "./TranslationFieldRow";
 import { PanelRow, statusWords, TranslationPanel } from "./TranslationPanel";
@@ -934,13 +932,15 @@ function FieldAt({
   ...part
 }: PartProps & { row: TranslationField }): JSX.Element | null {
   const { levels, set, sources, isOutOfDate } = part.view;
+  // What the unnamed groups around it pass down, as the form draws them.
+  const around = useGateAround(row.within);
   const outOfDate = isOutOfDate(row.name);
   const level = levels.get(row.name);
   if (level !== undefined) {
     return (
       <NestedTextLevel
         level={level}
-        inherited={OPEN_GATE}
+        inherited={around}
         // Said of the container only where it is not said of the texts inside.
         outOfDate={
           outOfDate &&
