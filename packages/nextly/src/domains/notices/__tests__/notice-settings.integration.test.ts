@@ -19,7 +19,6 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 
 import { defineCollection, text } from "../../../config";
-import { createAdapter } from "../../../database/factory";
 import {
   createTestNextly,
   getConfiguredTestDialects,
@@ -103,15 +102,9 @@ const POSTS = defineCollection({
 
 /** The instance and its people; the first account made is its super admin. */
 async function boot(
-  dialect: TestDialect,
-  adapter?: Awaited<ReturnType<typeof createAdapter>>
+  dialect: TestDialect
 ): Promise<{ notices: NoticesService; people: Record<string, string> }> {
-  // A supplied adapter is the database the test chose, booted as given.
-  current = await createTestNextly({
-    dialect,
-    collections: [POSTS],
-    ...(adapter ? { adapter } : {}),
-  });
+  current = await createTestNextly({ dialect, collections: [POSTS] });
   const nextly = current.nextly as unknown as {
     users: {
       create: (a: { data: Record<string, unknown> }) => Promise<{
@@ -434,16 +427,19 @@ describe.each(getConfiguredTestDialects())(
 );
 
 describe("notification settings on SQLite with its foreign keys off", () => {
-  // `foreignKeys: false` is a setting a site may choose, and with it the
+  // A SQLite database may run with its foreign keys off, and then the
   // table's cascade never runs: the account deletion has to remove the
-  // person's settings itself.
+  // person's settings itself. Turned off after boot, since the SQLite
+  // driver starts with them on and the adapter's `foreignKeys: false` only
+  // leaves them as the driver set them.
   it("still deletes a person's settings with their account, and no one else's", async () => {
-    const adapter = await createAdapter({
-      type: "sqlite",
-      memory: true,
-      foreignKeys: false,
-    } as Parameters<typeof createAdapter>[0]);
-    await expectDeletionTakesOnlyTheirs(await boot("sqlite", adapter));
+    const booted = await boot("sqlite");
+    await current!.adapter.executeQuery("PRAGMA foreign_keys = OFF");
+    const [pragma] = await current!.adapter.executeQuery<{
+      foreign_keys: number;
+    }>("PRAGMA foreign_keys");
+    expect(pragma?.foreign_keys).toBe(0);
+    await expectDeletionTakesOnlyTheirs(booted);
   });
 });
 
