@@ -70,12 +70,15 @@ import {
   Alert,
   AlertDescription,
   Button,
+  buttonVariants,
   Skeleton,
 } from "@admin/components/ui";
+import { Link } from "@admin/components/ui/link";
 import { useDocumentTitle } from "@admin/hooks/useDocumentTitle";
 import { useLocalization } from "@admin/hooks/useLocalization";
 import { editsOffered, useUpdateAnswer } from "@admin/hooks/useUpdateAnswer";
 import { apiErrorMessage } from "@admin/lib/api/parseApiError";
+import { translationAddress } from "@admin/lib/navigation/translation-address";
 import type { TranslationUnit } from "@admin/services/translationUnits";
 
 import type { QueueItemKey } from "./queue-items";
@@ -116,7 +119,8 @@ export function QueueItem(props: QueueItemProps): JSX.Element {
 
   // The selected field, as the document's own set names it. The queue lists a
   // field the server counted; the page's set is the one decision about where a
-  // field is written, and a container's column is written whole here.
+  // field is written. Only a field with one value per language is written
+  // here: a container's texts and a field with an editor of its own are not.
   const set = useMemo(
     () =>
       schema !== undefined && live !== undefined
@@ -125,7 +129,7 @@ export function QueueItem(props: QueueItemProps): JSX.Element {
     [schema, live]
   );
   const row = useMemo(
-    () => set?.written.find(candidate => candidate.name === item.field),
+    () => set?.rows.find(candidate => candidate.name === item.field),
     [set, item.field]
   );
 
@@ -154,6 +158,17 @@ export function QueueItem(props: QueueItemProps): JSX.Element {
     );
   }
   if (row === undefined) {
+    const kept = keptElsewhere(set, item.field);
+    if (kept !== undefined) {
+      return (
+        <TranslatedOnPage
+          item={item}
+          target={target}
+          kept={kept}
+          onSkipped={props.onSkipped}
+        />
+      );
+    }
     return (
       <Alert>
         <AlertDescription>
@@ -185,6 +200,63 @@ export function QueueItem(props: QueueItemProps): JSX.Element {
       onSkipped={props.onSkipped}
       onDirtyChange={props.onDirtyChange}
     />
+  );
+}
+
+/** How a field the item does not write is translated. */
+type KeptElsewhere = "inside" | "own editor";
+
+/**
+ * Where the field named `name` is translated when it is not one value per
+ * language: a container's texts are written one by one on the translation
+ * page, and a field with an editor of its own is written there. Undefined
+ * where the set does not name it at all.
+ */
+function keptElsewhere(
+  set: ReturnType<typeof translationFields>,
+  name: string
+): KeptElsewhere | undefined {
+  if (set.nested.some(field => field.name === name)) return "inside";
+  if (set.elsewhere.some(field => field.name === name)) return "own editor";
+  return undefined;
+}
+
+/**
+ * A field the item does not write. Saving it here would send its whole value,
+ * the rows and the values every language shares with it, so the item names
+ * where it is translated, links to the document's translation page in the
+ * language being written, and offers Skip.
+ */
+function TranslatedOnPage({
+  item,
+  target,
+  kept,
+  onSkipped,
+}: {
+  item: QueueItemKey;
+  target: TranslationLanguage;
+  kept: KeptElsewhere;
+  onSkipped: () => void;
+}): JSX.Element {
+  return (
+    <div>
+      <p className="text-sm">
+        {kept === "inside"
+          ? `${item.fieldLabel} holds several texts, and they're translated one by one on the translation page.`
+          : `${item.fieldLabel} is translated in an editor of its own, not in the queue. The translation page lists it.`}
+      </p>
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        <Link
+          href={translationAddress(item.document, { target: target.code })}
+          className={buttonVariants()}
+        >
+          Open on the translation page
+        </Link>
+        <Button type="button" variant="outline" onClick={onSkipped}>
+          Skip
+        </Button>
+      </div>
+    </div>
   );
 }
 

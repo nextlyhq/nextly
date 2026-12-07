@@ -691,4 +691,64 @@ describe("the queue's item", () => {
     await waitFor(() => expect(api.update).toHaveBeenCalledOnce());
     expect(onSaved).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ["a container of texts", "intro", "Introduction"],
+    ["a field with an editor of its own", "layout", "Layout"],
+  ])(
+    "sends %s to the translation page, with no editor and no save",
+    async (_kind, field, fieldLabel) => {
+      schemas.collection = {
+        ...COLLECTION,
+        fields: [
+          ...COLLECTION.fields,
+          {
+            name: "intro",
+            type: "group",
+            label: "Introduction",
+            fields: [{ name: "lead", type: "textarea", label: "Lead" }],
+          },
+          { name: "layout", type: "blocks", label: "Layout" },
+        ],
+      };
+      const served = {
+        ...LIVE,
+        _allLocales: {
+          ...LIVE._allLocales,
+          intro: { en: { lead: "Lead in English" }, es: null },
+          layout: { en: { nodes: [] }, es: null },
+        },
+      };
+      api.findByID.mockImplementation(
+        (_slug: string, _id: string, read: { everyLanguage?: boolean }) =>
+          Promise.resolve(read.everyLanguage ? served : WRITTEN)
+      );
+      const { QueueItem } = await import("../QueueItem");
+      const onSkipped = vi.fn();
+      renderWithProviders(
+        <QueueItem
+          item={{ ...ITEM, field, fieldLabel, state: "missing" }}
+          target={{ code: "es", label: "Spanish", rtl: false }}
+          defaultLocale="en"
+          onSaved={() => {}}
+          onSkipped={onSkipped}
+          onDirtyChange={() => {}}
+        />
+      );
+      const open = await screen.findByRole("link", {
+        name: "Open on the translation page",
+      });
+      expect(open.getAttribute("href")).toBe(
+        "/admin/translations/collections/pages/a1?locale=es"
+      );
+      expect(
+        screen.queryByRole("button", { name: "Save and next" })
+      ).toBeNull();
+      expect(screen.queryByText(/isn.t one you can read here/)).toBeNull();
+
+      await userEvent.click(screen.getByRole("button", { name: "Skip" }));
+      expect(onSkipped).toHaveBeenCalledOnce();
+      expect(api.update).not.toHaveBeenCalled();
+    }
+  );
 });
