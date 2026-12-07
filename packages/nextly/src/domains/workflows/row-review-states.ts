@@ -78,8 +78,6 @@ export interface RowPartReview {
   publishable: boolean;
   /**
    * Whether its stage is a review stage, as the document's review read says it (`isReviewStage`).
-   *
-   * @experimental
    */
   reviewStage: boolean;
   enteredAt: Date | null;

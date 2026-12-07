@@ -1020,7 +1020,7 @@ What the fields mean:
 - **`stage`:** `null` for a live part with nothing waiting to go live.
 - **`stageLabel`, `stageColour`:** the stage as Settings shows it: the label and colour saved there, else the code's label and `null`.
 - **`publishable`:** whether the part's stage allows publishing.
-- **`reviewStage`** (experimental): whether the part's stage is a review stage, one a step of kind `approve` leaves. With `publishable` and `lastMove`, it tells the kinds of stage apart whatever a workflow names them: still being written, in review, approved, or sent back for changes.
+- **`reviewStage`**: whether the part's stage is a review stage, one a step of kind `approve` leaves. With `publishable` and `lastMove`, it tells the kinds of stage apart whatever a workflow names them: still being written, in review, approved, or sent back for changes.
 - **`approval`:** `{ versionNo, by, at }` where the part holds an approval, else `null`.
 - **`revision` and `version`:** what a step sends back as what it saw.
 - **`reviewedVersionNo`:** the number of the part's version under review: its newest recorded version, in its language or, for the shared part, in any language. It is what approving the part approves; `null` for a part never saved.

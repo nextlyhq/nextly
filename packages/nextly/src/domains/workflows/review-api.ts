@@ -124,8 +124,6 @@ export interface PartReview {
   /**
    * Whether its stage is a review stage: one an approval leaves (`isReviewStage`). With
    * `publishable` and `lastMove`, what an admin draws the kind of stage a part stands in from.
-   *
-   * @experimental
    */
   reviewStage: boolean;
   enteredAt: Date | null;
