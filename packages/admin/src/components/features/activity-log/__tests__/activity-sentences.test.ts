@@ -84,6 +84,7 @@ const SECURITY_TARGETS: Record<string, readonly (ActivityLogTarget | null)[]> =
       { kind: "user", id: "u-gone", label: null, exists: false },
     ],
     "audit-retention-changed": [null],
+    "activity-log-exported": [null],
   };
 
 const names = {
@@ -213,6 +214,28 @@ describe("what a sentence names", () => {
         })
       )
     ).toBe("gave Omar Haddad the role Content Editor (EU)");
+  });
+
+  it("says an export of the log in the format it was made in", () => {
+    const exported = (facts?: Record<string, unknown>) =>
+      said(
+        sentenceOf(
+          signIn({
+            kind: {
+              id: "activity-log-exported",
+              label: "Activity log exported",
+            },
+            what: { action: "activity-log-exported" },
+            target: null,
+            ...(facts ? { facts } : {}),
+          }),
+          names
+        )
+      );
+    expect(exported({ format: "json" })).toBe(
+      "exported the activity log as JSON"
+    );
+    expect(exported()).toBe("exported the activity log");
   });
 
   it("gives a role and the person it went to", () => {

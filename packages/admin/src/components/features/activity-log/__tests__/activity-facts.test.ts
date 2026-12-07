@@ -85,6 +85,34 @@ describe("the details list's facts", () => {
     ]);
   });
 
+  it("writes an export's format and the filters it was made under", () => {
+    const lines = factLines(
+      {
+        format: "csv",
+        filters: {
+          types: ["security", "people"],
+          sources: [],
+          from: "2026-11-07T00:00:00.000Z",
+          who: { kind: "user", id: "u-1" },
+          plugin: [{ name: "shop.app", column: "agentName", value: "Mobile" }],
+        },
+      },
+      when
+    );
+    expect(lines.map(line => [line.label, line.value])).toEqual([
+      ["Format", "CSV"],
+      [
+        "Filters",
+        "Type: security, people · Who: user:u-1 · From at 2026-11-07T00:00:00.000Z · shop.app: Mobile",
+      ],
+    ]);
+    expect(
+      factLines({ filters: { types: [], sources: [], plugin: [] } }, when).map(
+        line => line.value
+      )
+    ).toEqual(["No filters"]);
+  });
+
   it("writes a retention window in days, or forever", () => {
     expect(
       factLines({ activityAfter: 120, authAfter: "forever" }, when).map(

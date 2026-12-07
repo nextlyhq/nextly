@@ -3,10 +3,15 @@ title: Exporting the log
 description: Download the records a filtered view of the log holds, as CSV or as versioned JSON, and how each export is recorded.
 ---
 
-`GET /api/activity-log/export` writes every record the reader's filtered view of the log holds
-into one file, newest first. It is experimental: its parameters and the CSV's columns may change
-before the Activity log page ships. The JSON format is versioned, and changes only as described
-below.
+Settings › Activity log › **Export** saves the records the page's filtered view holds, newest
+first, as a CSV or JSON file. The dialog says what the file will hold, shows how many records have
+come while it runs, and can be cancelled; a cancelled or failed export saves nothing. When the file
+is saved, a message names how many records it holds, and the export's own record appears at the
+top of the log.
+
+Behind it, `GET /api/activity-log/export` writes every record the reader's filtered view of the
+log holds into one file. It is experimental: its parameters and the CSV's columns may change. The
+JSON format is versioned, and changes only as described below.
 
 | Parameter | Means |
 | --- | --- |
