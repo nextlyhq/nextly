@@ -92,7 +92,7 @@ describe("a row's sentence", () => {
     const row = screen.getByRole("listitem");
     const sentence = row.querySelector("p");
     expect(sentence?.textContent).toBe(
-      "Claude Code published “Gift cards are back”"
+      "Docs Agent published “Gift cards are back”"
     );
     expect(within(row).getByText("for Sara Malik")).toBeTruthy();
     expect(within(row).getByText("approved on phone")).toBeTruthy();
@@ -124,7 +124,7 @@ describe("a row's sentence", () => {
       .map(row => row.querySelector("p")?.textContent);
     expect(sentences).toEqual([
       "Sara Malik saved “Spring menu launch”",
-      "ChatGPT read entries in menu-items",
+      "Menu Assistant read entries in menu-items",
       "Menu sync saved “Spring menu launch”",
       "Cursor saved “Spring menu launch”",
       "API key Till sync saved “Spring menu launch”",

@@ -43,7 +43,7 @@ const names: ControlNames & FilterNames = {
   entry: () => undefined,
   person: id => (id === "u-sara" ? "Sara Malik" : undefined),
   plugin: (parameter, value) => ({ label: parameter, value }),
-  session: () => "Claude Code for Sara Malik",
+  session: () => "Docs Agent for Sara Malik",
   day: day => day,
 };
 
@@ -133,14 +133,14 @@ describe("each control writes its own parameter", () => {
 describe("the agent filter", () => {
   it("opens with Source Agents, and leaves with the agent's choices when Source changes", async () => {
     const onChange = renderFilters(
-      parse("source=agents&agent=Claude+Code&door=command&session=s1")
+      parse("source=agents&agent=Docs+Agent&door=command&session=s1")
     );
     expect(screen.getByRole("group", { name: "Agents" })).toBeTruthy();
     expect(await choose(onChange, "Source", "People")).toBe("source=people");
   });
 
   it("clears the agent's choices when Source is cleared", async () => {
-    const onChange = renderFilters(parse("source=agents&agent=Claude+Code"));
+    const onChange = renderFilters(parse("source=agents&agent=Docs+Agent"));
     expect(await choose(onChange, "Source", "Any source")).toBe("");
   });
 
@@ -170,7 +170,7 @@ describe("chips", () => {
     );
     expect(screen.getAllByRole("listitem").map(li => li.textContent)).toEqual([
       "One entry in Blog posts",
-      "One agent session: Claude Code for Sara Malik",
+      "One agent session: Docs Agent for Sara Malik",
     ]);
   });
 

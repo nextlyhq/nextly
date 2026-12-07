@@ -46,9 +46,9 @@ export const agentPublish = (o: Partial<ActivityLogItem> = {}) =>
     actor: {
       kind: "agent",
       source: "agents",
-      words: "Claude Code, for Sara Malik, approved on phone",
+      words: "Docs Agent, for Sara Malik, approved on phone",
       agent: {
-        name: "Claude Code",
+        name: "Docs Agent",
         door: "command",
         session: "sess-1",
         approvedVia: "phone",
@@ -75,9 +75,9 @@ export const agentRead = (o: Partial<ActivityLogItem> = {}) =>
     actor: {
       kind: "agent",
       source: "agents",
-      words: "ChatGPT, for Ada Lovelace",
+      words: "Menu Assistant, for Ada Lovelace",
       agent: {
-        name: "ChatGPT",
+        name: "Menu Assistant",
         door: "chat-app",
         session: "sess-2",
         approvedVia: null,
@@ -291,7 +291,7 @@ export function choices(
       { id: "login-succeeded", label: "Signed in" },
     ],
     doors: ["local", "command", "chat-app", "rest-key", "deploy"],
-    agents: ["ChatGPT", "Claude Code"],
+    agents: ["Menu Assistant", "Docs Agent"],
     who: {
       people: [
         { id: "u-ada", label: "Ada Lovelace" },

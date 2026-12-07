@@ -106,11 +106,11 @@ describe("who acted, for every kind of actor", () => {
   it("an agent from the command line, approved on phone, with its session", () => {
     const { dialog, ctx } = open(agentPublish());
     expect(terms(within(dialog).getByRole("region", { name: "Who" }))).toEqual({
-      Agent: "Claude Code",
+      Agent: "Docs Agent",
       For: "Sara MalikThe agent can never do more than this person can.",
       Door: "Command line",
       Approved: "On phone",
-      Session: "Claude Code for Sara MalikShow this session",
+      Session: "Docs Agent for Sara MalikShow this session",
     });
     fireEvent.click(
       within(dialog).getByRole("button", { name: "Show this session" })

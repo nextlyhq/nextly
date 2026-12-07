@@ -76,7 +76,7 @@ export interface ActorView {
  *
  * Read from `actor.person` where the read sends it. Until it does, the name
  * is taken from the read's own words for the row, which name the person
- * after "for" ("Claude Code, for Sara Malik, approved on phone"), and there
+ * after "for" ("Docs Agent, for Sara Malik, approved on phone"), and there
  * is no id, so nothing that needs one ("Their activity") is offered.
  */
 export function personOf(item: ActivityLogItem): ActivityLogPerson | undefined {
@@ -294,7 +294,7 @@ function metaPartsOf(
 }
 
 /**
- * The whole sentence in plain words: "Claude Code published “Spring menu”",
+ * The whole sentence in plain words: "Docs Agent published “Spring menu”",
  * or "Sara Malik · Roles changed" for a kind with no phrase.
  */
 function plainSentence(actor: ActorView, sentence: Sentence): string {
@@ -356,7 +356,7 @@ export function detailsLabel(row: RowView): string {
   return `Details: ${row.plain}, ${day} at ${row.time}`;
 }
 
-/** "One agent session" chip's words for a session: "Claude Code for Sara Malik". */
+/** "One agent session" chip's words for a session: "Docs Agent for Sara Malik". */
 export function sessionWords(row: RowView): string {
   const person = personOf(row.item);
   return person ? `${row.actor.lead} for ${person.name}` : row.actor.lead;

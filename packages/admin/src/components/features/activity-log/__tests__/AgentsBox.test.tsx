@@ -33,12 +33,12 @@ const MCP: ActivityLogFilterChoices["plugins"] = [
   {
     parameter: "mcp.app",
     label: "AI app",
-    choices: [{ value: "chatgpt", label: "ChatGPT" }],
+    choices: [{ value: "menu-assistant", label: "Menu Assistant" }],
   },
   {
     parameter: "mcp.connection",
     label: "Connection",
-    choices: [{ value: "c-1", label: "ChatGPT · Ada Lovelace" }],
+    choices: [{ value: "c-1", label: "Menu Assistant · Ada Lovelace" }],
   },
   // A filter that offers no list is not drawn as a control.
   { parameter: "mcp.tool", label: "Tool" },
@@ -97,11 +97,13 @@ describe("the Agents box", () => {
   it("sends a plugin filter's value under its own parameter", async () => {
     const onChange = renderBox(choices({ plugins: MCP }));
     await userEvent.click(screen.getByLabelText("AI app"));
-    await userEvent.click(screen.getByRole("option", { name: "ChatGPT" }));
+    await userEvent.click(
+      screen.getByRole("option", { name: "Menu Assistant" })
+    );
     const next = onChange.mock.calls[0][0] as ActivityLogFilters;
-    expect(next.plugins).toEqual({ "mcp.app": "chatgpt" });
+    expect(next.plugins).toEqual({ "mcp.app": "menu-assistant" });
     expect(readParamsOf(next, "UTC", new Date()).get("mcp.app")).toBe(
-      "chatgpt"
+      "menu-assistant"
     );
   });
 

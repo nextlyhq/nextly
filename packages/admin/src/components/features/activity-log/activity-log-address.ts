@@ -473,7 +473,7 @@ export interface FilterNames {
     parameter: string,
     value: string
   ) => { label: string; value: string };
-  /** "Claude Code for Sara Malik", from the loaded rows of that session. */
+  /** "Docs Agent for Sara Malik", from the loaded rows of that session. */
   session: (id: string) => string | undefined;
   /** A day in a range: "1 Dec". */
   day: (day: DayKey) => string;

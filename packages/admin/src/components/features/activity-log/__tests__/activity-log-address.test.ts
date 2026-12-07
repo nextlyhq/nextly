@@ -45,14 +45,14 @@ const names: FilterNames = {
   collection: slug => (slug === "posts" ? "Blog posts" : slug),
   person: id => (id === "u-sara" ? "Sara Malik" : undefined),
   plugin: (parameter, value) => ({ label: "AI app", value: `${value}!` }),
-  session: id => (id === "s1" ? "Claude Code for Sara Malik" : undefined),
+  session: id => (id === "s1" ? "Docs Agent for Sara Malik" : undefined),
   day: day => day,
 };
 
 describe("the address", () => {
   it("reads back every filter it wrote", () => {
     const filters = parse(
-      "type=security&source=agents&date=30d&who=user%3Au-sara&target=collection%3Aposts&action=published&agent=Claude+Code&for=u-sara&door=command&session=s1&mcp.app=chatgpt"
+      "type=security&source=agents&date=30d&who=user%3Au-sara&target=collection%3Aposts&action=published&agent=Docs+Agent&for=u-sara&door=command&session=s1&mcp.app=menu-assistant"
     );
     expect(filters).toEqual({
       types: ["security"],
@@ -61,11 +61,11 @@ describe("the address", () => {
       who: "user:u-sara",
       target: "collection:posts",
       action: "published",
-      agent: "Claude Code",
+      agent: "Docs Agent",
       for: "u-sara",
       door: "command",
       session: "s1",
-      plugins: { "mcp.app": "chatgpt" },
+      plugins: { "mcp.app": "menu-assistant" },
     });
     expect(parse(serializeActivityLogFilters(filters))).toEqual(filters);
   });
@@ -103,21 +103,20 @@ describe("the address", () => {
   });
 
   it("keeps the Agents box's choices only while Source is Agents alone", () => {
-    const query = "agent=Claude+Code&session=s1&door=command&mcp.app=chatgpt";
+    const query =
+      "agent=Docs+Agent&session=s1&door=command&mcp.app=menu-assistant";
     expect(parse(query)).toEqual(NO_FILTERS);
     expect(parse(`source=people,agents&${query}`).agent).toBeUndefined();
-    expect(parse(`source=agents&${query}`).agent).toBe("Claude Code");
+    expect(parse(`source=agents&${query}`).agent).toBe("Docs Agent");
   });
 
   it("clears the Agents box's choices when Source moves off Agents", () => {
-    const agents = parse(
-      "source=agents&agent=Claude+Code&session=s1&mcp.app=x"
-    );
+    const agents = parse("source=agents&agent=Docs+Agent&session=s1&mcp.app=x");
     expect(withSources(agents, ["people"])).toEqual({
       ...NO_FILTERS,
       sources: ["people"],
     });
-    expect(withSources(agents, ["agents"]).agent).toBe("Claude Code");
+    expect(withSources(agents, ["agents"]).agent).toBe("Docs Agent");
   });
 
   it("reads a range written backwards the way round it can mean", () => {
@@ -172,7 +171,9 @@ describe("what the read is asked", () => {
 
   it("forwards the other filters as the address holds them", () => {
     const params = readParamsOf(
-      parse("type=content,settings&source=agents&agent=Cursor&mcp.app=chatgpt"),
+      parse(
+        "type=content,settings&source=agents&agent=Cursor&mcp.app=menu-assistant"
+      ),
       "UTC",
       now
     );
@@ -180,7 +181,7 @@ describe("what the read is asked", () => {
       type: "content,settings",
       source: "agents",
       agent: "Cursor",
-      "mcp.app": "chatgpt",
+      "mcp.app": "menu-assistant",
     });
   });
 });
@@ -232,7 +233,7 @@ describe("the chips", () => {
     expect(filterChips(filters, names).map(chip => chip.text)).toEqual([
       "Source: Agents",
       "One entry in Blog posts",
-      "One agent session: Claude Code for Sara Malik",
+      "One agent session: Docs Agent for Sara Malik",
     ]);
   });
 

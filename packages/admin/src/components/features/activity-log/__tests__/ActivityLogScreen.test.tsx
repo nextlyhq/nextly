@@ -377,9 +377,9 @@ describe("a row's details", () => {
       actor: {
         kind: "agent",
         source: "agents",
-        words: "Claude Code, for Sara Malik",
+        words: "Docs Agent, for Sara Malik",
         agent: {
-          name: "Claude Code",
+          name: "Docs Agent",
           door: "command",
           session: "s-9",
           approvedVia: null,
@@ -391,7 +391,7 @@ describe("a row's details", () => {
     renderScreen();
     const before = window.history.length;
     fireEvent.click(
-      await screen.findByRole("button", { name: /^Details: Claude Code saved/ })
+      await screen.findByRole("button", { name: /^Details: Docs Agent saved/ })
     );
     expect(window.history.length).toBe(before + 1);
     expect(new URLSearchParams(window.location.search).get("row")).toBe(

@@ -104,7 +104,7 @@ export interface ActivityLogKey {
 export interface ActivityLogActor {
   kind: ActivityLogActorKind;
   source: ActivityLogSource;
-  /** In plain words, never blank: "Sara Malik", "Claude Code, for Sara Malik". */
+  /** In plain words, never blank: "Sara Malik", "Docs Agent, for Sara Malik". */
   words: string;
   agent?: ActivityLogAgent;
   deployment?: { host: string | null; commit: string | null };
