@@ -1,11 +1,14 @@
 /**
- * Which commands need a person, and the run's own record of the one it acts as.
+ * What each command asks of the person the command line acts as, and the run's own record of
+ * that person.
  *
- * On a database on this machine the command line acts as a person (`acting-person.ts`). Setup
- * and project work needs no one, and must run before any administrator exists: `nextly migrate`
- * on a new project is how the tables an administrator is kept in come to exist. Every other
- * command acts as the person, is refused while there is no one to act as, and is held to that
- * person's permissions.
+ * On a database on this machine the command line acts as a person (`acting-person.ts`). Before
+ * any administrator exists, setup and project work runs as no one: `nextly migrate` on a new
+ * project is how the tables an administrator is kept in come to exist. Once one exists, every
+ * command acts as the person, setup work included, and a chosen person who can no longer act
+ * stops it. A command that drops or rewrites data or accounts runs only as a super-admin. A
+ * command that works on the site's data is refused while there is no one to act as, and is held
+ * to the person's permissions.
  *
  * Every command the program registers is named here, one way or the other; a test walks the
  * program and fails on any command missing, so a new command cannot skip the rule unseen.
@@ -15,18 +18,28 @@
  * @module cli/local-owner/setup-only
  * @experimental
  */
-import { resolve } from "node:path";
-
 import type { Command } from "commander";
+
+import type { RequestActor } from "../../auth/request-actor";
 
 import type { ActingPerson } from "./person";
 
 /** What a command does, as the local owner rule reads it. */
 export type CommandKind =
-  /** Setup or project work: runs before any administrator exists, and acts as no one. */
+  /**
+   * Setup, project or read-only work: runs as no one before any administrator exists, and as the
+   * person once one does.
+   */
   | "setup"
+  /**
+   * Setup work that drops or rewrites data or accounts: runs as no one before any administrator
+   * exists, and once one does, only as a super-admin.
+   */
+  | "super-admin"
   /** Work on the site's data: acts as the person, refused while there is no one. */
-  | "person";
+  | "person"
+  /** `nextly whoami`, which resolves the person itself, so it can name and replace a choice. */
+  | "self";
 
 /**
  * Every command, by the words that name it after `nextly`. A group that only leads to other
@@ -45,7 +58,7 @@ export const COMMAND_KINDS: Readonly<Record<string, CommandKind>> = {
   "generate:schema": "setup",
   "generate:types": "setup",
   "generate:widget": "setup",
-  "i18n:convert-zoned-dates": "setup",
+  "i18n:convert-zoned-dates": "super-admin",
   "i18n:restore": "person",
   init: "setup",
   media: "setup",
@@ -58,19 +71,19 @@ export const COMMAND_KINDS: Readonly<Record<string, CommandKind>> = {
   "migrate:baseline": "setup",
   "migrate:check": "setup",
   "migrate:create": "setup",
-  "migrate:down": "setup",
+  "migrate:down": "super-admin",
   "migrate:field-groups": "setup",
-  "migrate:fresh": "setup",
+  "migrate:fresh": "super-admin",
   "migrate:resolve": "setup",
   "migrate:status": "setup",
-  "permissions:cleanup": "setup",
+  "permissions:cleanup": "super-admin",
   plugins: "setup",
   "plugins add": "setup",
   "plugins info": "setup",
   "plugins install": "setup",
   "plugins list": "setup",
   "plugins uninstall": "setup",
-  prune: "setup",
+  prune: "super-admin",
   "repair-columns": "setup",
   "setup-token": "setup",
   telemetry: "setup",
@@ -79,12 +92,12 @@ export const COMMAND_KINDS: Readonly<Record<string, CommandKind>> = {
   "telemetry reset": "setup",
   "telemetry status": "setup",
   upgrade: "setup",
-  "users:clear-plaintext-passwords": "setup",
+  "users:clear-plaintext-passwords": "super-admin",
   "users:create-admin": "setup",
   "webhooks:prune": "person",
-  // Says who the command line acts as, or why no one: it must answer before an administrator
-  // exists too.
-  whoami: "setup",
+  // Says who the command line acts as, or why no one, and chooses: it must answer, and replace a
+  // choice that can no longer act, so it resolves the person itself.
+  whoami: "self",
   "workflow:move-stranded": "person",
   "workflow:stranded": "person",
 };
@@ -112,11 +125,6 @@ interface LocalOwnerRun {
   kind: CommandKind;
   /** The command's own options, as Commander parsed them: what it needs may depend on them. */
   options: Readonly<Record<string, unknown>>;
-  /**
-   * The project folder the run works in, absolute: `--cwd`, else the folder it was started in.
-   * Resolved as the run begins, since a command may enter the folder before it connects.
-   */
-  cwd: string;
   /** The entity the command chose to work on, once it has (`declareRunTarget`). */
   target?: RunTarget;
   verbose: boolean;
@@ -125,22 +133,24 @@ interface LocalOwnerRun {
 
 let run: LocalOwnerRun | undefined;
 let settled: ActingPerson | undefined;
+/** Whether the run's gate has passed, a person resolved or, before any administrator, no one. */
+let held = false;
 
 /** Records the command a run is about to run; the program calls it as each run begins. */
 export function beginLocalOwnerRun(
   command: Command,
-  globals: { verbose?: boolean; color?: boolean; cwd?: string }
+  globals: { verbose?: boolean; color?: boolean }
 ): void {
   const words = commandWords(command);
   run = {
     command: words,
     kind: kindOf(words),
     options: command.opts(),
-    cwd: resolve(globals.cwd ?? process.cwd()),
     verbose: globals.verbose === true,
     noColor: globals.color === false,
   };
   settled = undefined;
+  held = false;
 }
 
 /** An entity a command works on, as it chose it: the archive's spelling of its kind. */
@@ -157,23 +167,42 @@ export function declareRunTarget(target: RunTarget): void {
   if (run !== undefined) run = { ...run, target };
 }
 
-/** The run's command, when it needs a person; undefined for setup work or outside a run. */
-export function runNeedingPerson(): Omit<LocalOwnerRun, "kind"> | undefined {
-  return run?.kind === "person" ? run : undefined;
+/**
+ * The run, while its gate has yet to pass: every command but `nextly whoami`, which resolves the
+ * person itself. Undefined outside a run, and once the gate has passed.
+ */
+export function runToHold(): LocalOwnerRun | undefined {
+  return run !== undefined && run.kind !== "self" && !held ? run : undefined;
 }
 
-/** Keeps the person the run acts as, once resolved at its first connection. */
-export function settleRunPerson(person: ActingPerson): void {
+/**
+ * Records that the run's gate passed: acting as `person`, or as no one where setup work runs
+ * before any administrator exists.
+ */
+export function settleRunPerson(person: ActingPerson | undefined): void {
   settled = person;
+  held = true;
 }
 
 /**
  * The person the run acts as: resolved at the run's first connection to a database on this
- * machine, by a command that needs one. Undefined before then, for setup work, and on a
+ * machine. Undefined before then, for setup work before any administrator exists, and on a
  * database that is not on this machine.
  *
  * @experimental
  */
 export function runActingPerson(): ActingPerson | undefined {
   return settled;
+}
+
+/**
+ * The actor a command's records name: the person the run acts as, where it resolved one;
+ * undefined otherwise, for the writer's own default.
+ *
+ * @experimental
+ */
+export function runActor(): RequestActor | undefined {
+  return settled?.kind === "person"
+    ? { type: "user", id: settled.userId }
+    : undefined;
 }

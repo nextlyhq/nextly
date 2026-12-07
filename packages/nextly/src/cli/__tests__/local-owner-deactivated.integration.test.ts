@@ -4,11 +4,17 @@
  * naming `nextly whoami --set <email>`, and neither falls back to the administrator who is still
  * there.
  *
- * The command is stopped by the gate every such command meets at its first connection
- * (`holdToLocalPerson`), run as the program runs it: the run begun for the command, in a project
- * folder given as `--cwd` (not the one the process started in), on a database the run reads as on
- * this machine. The same gate stops a person who lacks a permission the command needs, before
- * the command reads or writes anything.
+ * The command is stopped by the gate every command meets at its first connection
+ * (`holdToLocalPerson`), run as the program runs it: the run begun for the command, on a database
+ * the run reads as on this machine. The choice is the one kept for the folder the connection was
+ * made from, the same as the database it reached, whatever `--cwd` names: a run given another
+ * `--cwd` that connects from the chosen project still acts as the chosen person.
+ *
+ * Once an administrator exists, every command meets the gate, setup work included: a chosen
+ * person who can no longer act stops it, and a command that drops or rewrites data or accounts
+ * runs only as a super-admin. Before one exists, setup work runs as no one. The same gate stops
+ * a person who lacks a permission a data command needs, the admin's own grant for that work,
+ * before the command reads or writes anything.
  */
 import { rmSync } from "node:fs";
 import { join } from "node:path";
@@ -76,6 +82,18 @@ class Exited extends Error {
 let t: TestNextly | undefined;
 let folder = "";
 
+/** The folder the gate's connection is made from: the process's own, where it connects. */
+const here = () => process.cwd();
+
+/** Keeps `userId` as the choice for the folder the connection is made from. */
+async function choose(userId: string): Promise<void> {
+  await writeOwnerChoice(
+    record.folder,
+    await ownerKey(here(), databaseIn(here())),
+    { userId, email: `${userId}@example.test` }
+  );
+}
+
 beforeEach(() => {
   const place = newPlace();
   folder = place.projectFolder;
@@ -100,7 +118,8 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
  */
 async function gate(n: TestNextly, words = ["workflow:stranded"]) {
   const { holdToLocalPerson } = await import("../local-owner/gate");
-  beginLocalOwnerRun(commandAt(createProgram(), words), { cwd: folder });
+  // The run reads no `--cwd`: the choice comes from where the connection is made.
+  beginLocalOwnerRun(commandAt(createProgram(), words), {});
   const printed: string[] = [];
   vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
     printed.push(args.map(String).join(" "));
@@ -138,8 +157,8 @@ function whoami(n: TestNextly): Promise<number> {
     {},
     {
       // The database as found from the project, as the gate keys a choice, on this machine.
-      database: { ...databaseIn(folder), place: "local" },
-      projectFolder: folder,
+      database: { ...databaseIn(here()), place: "local" },
+      projectFolder: here(),
       ownersFolder: record.folder,
       open: async () => ({ adapter: adapterOf(n), close: async () => {} }),
       write: () => {},
@@ -156,15 +175,7 @@ describe.each(getConfiguredTestDialects())(
       await account(n, "ada", "Ada", minute(1));
       await makeSuperAdmin(n, "ada");
       await account(n, "ed", "Ed", minute(2));
-      await writeOwnerChoice(
-        record.folder,
-        // Keyed by the run's project folder, `--cwd`, not the folder the process started in.
-        await ownerKey(folder, databaseIn(folder)),
-        {
-          userId: "ed",
-          email: "ed@example.test",
-        }
-      );
+      await choose("ed");
 
       // While Ed is active, both act as Ed.
       expect(await whoami(n)).toBe(0);
@@ -209,14 +220,7 @@ describe.each(getConfiguredTestDialects())(
         person: "ada@example.test",
       });
 
-      await writeOwnerChoice(
-        record.folder,
-        await ownerKey(folder, databaseIn(folder)),
-        {
-          userId: "ed",
-          email: "ed@example.test",
-        }
-      );
+      await choose("ed");
       const refused = await gate(n, ["events", "report"]);
       expect(refused.code).toBe(2);
       expect(refused.printed).toContain("ACTING_PERSON_NOT_PERMITTED");
@@ -231,6 +235,143 @@ describe.each(getConfiguredTestDialects())(
         await role(n, "job-runner", [["manage", "background-jobs"]])
       );
       expect(await gate(n, ["events", "report"])).toMatchObject({
+        code: 0,
+        person: "ed@example.test",
+      });
+    });
+
+    it("acts as the person chosen for the project it connects from, whatever --cwd names", async () => {
+      const n = await boot(dialect);
+      await account(n, "ada", "Ada", minute(1));
+      await makeSuperAdmin(n, "ada");
+      await account(n, "ed", "Ed", minute(2));
+      await choose("ed");
+
+      // Ed holds no role: the chosen project's database is never reached as the administrator.
+      const refused = await gate(n, ["events", "report"]);
+      expect(refused.code).toBe(2);
+      expect(refused.printed).toContain(
+        "Ed may not run `nextly events report`"
+      );
+    });
+
+    it("lets setup work run as no one before an administrator exists", async () => {
+      const n = await boot(dialect);
+      await account(n, "ed", "Ed", minute(1));
+      await choose("ed");
+      expect(await gate(n, ["migrate"])).toEqual({
+        code: 0,
+        person: undefined,
+        printed: "",
+      });
+      // A command needing a person is refused all the same.
+      expect((await gate(n, ["events", "report"])).code).toBe(2);
+    });
+
+    it("holds setup work to the chosen person once an administrator exists, never falling back", async () => {
+      const n = await boot(dialect);
+      await account(n, "ada", "Ada", minute(1));
+      await makeSuperAdmin(n, "ada");
+      await account(n, "ed", "Ed", minute(2));
+      await choose("ed");
+
+      expect(await gate(n, ["migrate:status"])).toMatchObject({
+        code: 0,
+        person: "ed@example.test",
+      });
+      await deactivate(n, "ed");
+      for (const words of [["migrate"], ["migrate:status"], ["build"]]) {
+        const refused = await gate(n, words);
+        expect(refused.code, words.join(" ")).toBe(2);
+        expect(refused.printed).toContain("LOCAL_OWNER_GONE");
+      }
+    });
+
+    it("runs a command that drops or rewrites data only as a super-admin", async () => {
+      const n = await boot(dialect);
+      await account(n, "ada", "Ada", minute(1));
+      await makeSuperAdmin(n, "ada");
+      await account(n, "ed", "Ed", minute(2));
+      // Ed may do a great deal, but is no super-admin.
+      await giveRole(
+        n,
+        "ed",
+        await role(n, "almost-everything", [
+          ["update", "settings"],
+          ["delete", "settings"],
+          ["manage", "background-jobs"],
+        ])
+      );
+      for (const words of [
+        ["migrate:fresh"],
+        ["migrate:down"],
+        ["prune"],
+        ["users:clear-plaintext-passwords"],
+        ["i18n:convert-zoned-dates"],
+        ["permissions:cleanup"],
+      ]) {
+        // The administrator, acted as by default, may.
+        expect(await gate(n, words), words.join(" ")).toMatchObject({
+          code: 0,
+          person: "ada@example.test",
+        });
+      }
+      await choose("ed");
+      const refused = await gate(n, ["migrate:fresh"]);
+      expect(refused.code).toBe(2);
+      expect(refused.printed).toContain("LOCAL_OWNER_NOT_SUPER_ADMIN");
+      expect(refused.printed).toContain("super-admin role");
+    });
+
+    it("holds webhooks:prune to the grant the admin's drain asks: update-webhooks", async () => {
+      const n = await boot(dialect);
+      await account(n, "ada", "Ada", minute(1));
+      await makeSuperAdmin(n, "ada");
+      await account(n, "ed", "Ed", minute(2));
+      await giveRole(
+        n,
+        "ed",
+        await role(n, "webhook-remover", [["delete", "webhooks"]])
+      );
+      await choose("ed");
+
+      const refused = await gate(n, ["webhooks:prune"]);
+      expect(refused.code).toBe(2);
+      expect(refused.printed).toContain("it needs `update-webhooks`");
+
+      await giveRole(
+        n,
+        "ed",
+        await role(n, "webhook-keeper", [["update", "webhooks"]])
+      );
+      expect(await gate(n, ["webhooks:prune"])).toMatchObject({
+        code: 0,
+        person: "ed@example.test",
+      });
+    });
+
+    it("refuses media reindex-usage at its first connection, before it boots the services, without update-media", async () => {
+      const n = await boot(dialect);
+      await account(n, "ada", "Ada", minute(1));
+      await makeSuperAdmin(n, "ada");
+      await account(n, "ed", "Ed", minute(2));
+      await giveRole(
+        n,
+        "ed",
+        await role(n, "media-reader", [["read", "media"]])
+      );
+      await choose("ed");
+
+      const refused = await gate(n, ["media", "reindex-usage"]);
+      expect(refused.code).toBe(2);
+      expect(refused.printed).toContain("it needs `update-media`");
+
+      await giveRole(
+        n,
+        "ed",
+        await role(n, "media-editor", [["update", "media"]])
+      );
+      expect(await gate(n, ["media", "reindex-usage"])).toMatchObject({
         code: 0,
         person: "ed@example.test",
       });

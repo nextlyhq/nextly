@@ -290,6 +290,29 @@ export async function deletions(): Promise<Record<string, number>> {
   return counts;
 }
 
+/** Who each `deleted` event of `gt_posts` names, in a stable order. */
+export async function deletionActors(): Promise<
+  Array<{ actorKind: string; actorId: string | null }>
+> {
+  const rows = await instance!.adapter.select<{
+    actorKind: string;
+    actorId: string | null;
+  }>("nextly_content_events", {
+    columns: ["actorKind", "actorId"],
+    where: {
+      and: [
+        { column: "subjectSlug", op: "=", value: "gt_posts" },
+        { column: "kind", op: "=", value: "deleted" },
+      ],
+    },
+  });
+  return rows
+    .map(row => ({ actorKind: row.actorKind, actorId: row.actorId ?? null }))
+    .sort((a, b) =>
+      `${a.actorKind}${a.actorId}`.localeCompare(`${b.actorKind}${b.actorId}`)
+    );
+}
+
 /** Whether each of `gt_posts`' permissions is orphaned; it has some. */
 export async function orphanedPermissions(): Promise<boolean[]> {
   const rows = await instance!.adapter.select<{

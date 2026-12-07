@@ -10,6 +10,7 @@ import {
   firstAdminMissing,
   localOwnerGone,
   localOwnerNotFound,
+  localOwnerNotSuperAdmin,
   localOwnerSettingsUnreadable,
   moverNotLocalOwner,
 } from "../../errors/areas/local-owner";
@@ -29,6 +30,8 @@ export const LOCAL_OWNER_CASES = {
     actingPersonNotPermitted("Ed Editor", "workflow:move-stranded", [
       "update-posts",
     ]),
+  LOCAL_OWNER_NOT_SUPER_ADMIN: () =>
+    localOwnerNotSuperAdmin("Ed Editor", "migrate:fresh"),
   MOVER_NOT_LOCAL_OWNER: () =>
     moverNotLocalOwner("ed@example.com", "ada@example.com"),
 } satisfies ErrorCases;

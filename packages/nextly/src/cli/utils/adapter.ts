@@ -23,7 +23,7 @@ import { DIALECTS } from "../../shared/lib/stated-dialect";
 import { reportDryRun } from "../dry-run";
 import { announceMode } from "../environment";
 import { connectionFailure, databaseEnvError } from "../errors/areas/database";
-import { runNeedingPerson } from "../local-owner/setup-only";
+import { runToHold } from "../local-owner/setup-only";
 import { endAtProbe } from "../startup-probe";
 
 import type { Logger } from "./logger";
@@ -358,10 +358,9 @@ async function createForTarget(
       return failed(error);
     }
   }
-  // A command that acts as a person meets the local owner rule here, at its first connection:
-  // after its configuration named the schema, through this connection, before any query of its
-  // own. Setup work never loads the gate.
-  if (runNeedingPerson() !== undefined) {
+  // Every command meets the local owner rule here, at its first connection: after its
+  // configuration named the schema, through this connection, before any query of its own.
+  if (runToHold() !== undefined) {
     const { holdToLocalPerson } = await import("../local-owner/gate");
     await holdToLocalPerson(adapter);
   }

@@ -10,6 +10,7 @@ import type { Command } from "commander";
 
 import { REPAIR_COLUMNS_EXIT_HELP } from "../domains/schema/repair-columns/exit-code";
 
+import { declaredFirstLine } from "./first-line";
 import { COMMAND_KINDS } from "./local-owner/setup-only";
 import {
   endsWithOperationExitCodes,
@@ -51,6 +52,34 @@ const PERSON_EXIT_CODES: readonly string[] = [
 ];
 
 /**
+ * What setup work that may reach a database adds: once the database has an administrator, the
+ * chosen person can no longer act, and for a command that drops or rewrites data or accounts, the
+ * person is no super-admin.
+ */
+const SETUP_EXIT_CODES: Readonly<Record<"setup" | "super-admin", string>> = {
+  setup:
+    "2 refused on a database on this machine with an administrator: the person chosen can no longer act",
+  "super-admin":
+    "2 refused on a database on this machine with an administrator: the person chosen can no longer act, or is not a super-admin",
+};
+
+/**
+ * The codes `command`, named `words`, ends with beyond the shared ones: its own, and the local
+ * owner rule's where it may reach a database (`first-line`'s declaration says whether it may).
+ */
+function ownExitCodes(command: Command, words: string): readonly string[] {
+  const own = COMMAND_EXIT_CODES[words] ?? [];
+  const kind = COMMAND_KINDS[words];
+  if (kind !== "setup" && kind !== "super-admin") return own;
+  const first = declaredFirstLine(command);
+  const mayConnect =
+    first !== undefined &&
+    (first.kind === "database" ||
+      (first.kind === "start" && first.database !== "no database"));
+  return mayConnect ? [...own, SETUP_EXIT_CODES[kind]] : own;
+}
+
+/**
  * The codes a command adds to the shared ones, keyed by its name as typed after
  * `nextly` (a subcommand with its parent's name before it, as `media orphans`).
  */
@@ -84,7 +113,7 @@ function addCommandsExitCodesHelp(
     if (!endsWithOperationExitCodes(command)) {
       command.addHelpText(
         "after",
-        exitCodesHelp(COMMAND_EXIT_CODES[path.join(" ")] ?? [])
+        exitCodesHelp(ownExitCodes(command, path.join(" ")))
       );
     }
     addCommandsExitCodesHelp(command, path);

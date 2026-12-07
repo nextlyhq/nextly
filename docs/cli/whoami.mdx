@@ -50,9 +50,15 @@ If the chosen person is deactivated, deleted, or was invited and never finished 
 
 ## Before the first administrator
 
-Until the database has an active administrator, only setup and project work runs against it: `nextly migrate` and the other `migrate:*` commands, `db:sync`, `build`, `init`, `add`, the `generate:*` commands, `plugins`, `upgrade`, `prune`, `repair-columns`, `permissions:cleanup`, `setup-token`, `users:create-admin`, `media move-uploads`, `telemetry`, `codemods` and `whoami`.
+Until the database has an active administrator, only setup and project work runs against it, as no one: `nextly migrate` and the other `migrate:*` commands, `db:sync`, `build`, `init`, `add`, the `generate:*` commands, `plugins`, `upgrade`, `prune`, `repair-columns`, `permissions:cleanup`, `setup-token`, `users:create-admin`, `media move-uploads`, `telemetry`, `codemods` and `whoami`.
 
 The commands that work on the site's data stop with [`FIRST_ADMIN_MISSING`](/docs/cli/errors/first-admin-missing) and exit code 2: `media orphans`, `media remove-sizes`, `media reindex-usage`, `events report`, `events abandon`, `webhooks:prune`, `i18n:restore`, `workflow:stranded` and `workflow:move-stranded`. Create the first administrator on the admin's setup page, `/admin/setup`, or with `nextly users:create-admin`. Where no one was chosen for this project and database, they then become the person the command line acts as, with no further step; a choice kept from an earlier database at the same address still applies, and `nextly whoami --set <email>` replaces it.
+
+## Once there is an administrator
+
+Every command acts as the person `whoami` names, setup work included. If the chosen person is deactivated, deleted or never finished signing up, or the record of choices can't be read, every command that reaches the database stops with exit code 2; none falls back to someone else.
+
+The commands that drop or rewrite data or accounts run only as a super-admin: `migrate:fresh`, `migrate:down`, `prune`, `users:clear-plaintext-passwords`, `i18n:convert-zoned-dates` and `permissions:cleanup`. As anyone else they stop with [`LOCAL_OWNER_NOT_SUPER_ADMIN`](/docs/cli/errors/local-owner-not-super-admin) and exit code 2. A migration records the person on the activity it writes, such as the deletion of each document a removed collection held.
 
 ## Permissions
 
@@ -62,7 +68,7 @@ Each command that works on the site's data is held to what the admin would let t
 | ------------------------------------------------ | --------------------------------------------------------------------- |
 | `media orphans`, `media remove-sizes`            | `delete-media`                                                        |
 | `media reindex-usage`                            | `update-media`                                                        |
-| `webhooks:prune`                                 | `delete-webhooks`                                                     |
+| `webhooks:prune`                                 | `update-webhooks`, as the admin's webhook drain asks                  |
 | `events report`, `events abandon`                | `manage-background-jobs`                                              |
 | `i18n:restore --collection <slug>`               | `update-<slug>` on that collection or Single; `update-settings` for a field group |
 | `workflow:stranded`                              | lists only the collections and Singles the person may read            |
@@ -72,4 +78,4 @@ For a collection or a Single, its code-defined `access` rule counts too, as it d
 
 A command the person may not run stops with [`ACTING_PERSON_NOT_PERMITTED`](/docs/cli/errors/acting-person-not-permitted) and exit code 2, naming the permission.
 
-Use `--cwd <folder>` to run a command for a project folder other than the one you're in. The choice made with `whoami --set` is looked up for that folder and its database, a relative SQLite path being that project's file.
+The choice a command acts on is the one kept for the folder it connects from and the database it reaches, so the two always match. `nextly whoami --cwd <folder>` enters that folder first, reading its environment files, so it names and chooses for that project. Other commands connect with the environment of the folder you run them in, and use that folder's choice.

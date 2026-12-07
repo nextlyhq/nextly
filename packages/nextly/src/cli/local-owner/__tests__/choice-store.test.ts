@@ -214,6 +214,18 @@ describe("a record that cannot be read", () => {
     return file;
   }
 
+  it("refuses a path it cannot read at all, a folder where the file belongs, as it refuses a damaged file", async () => {
+    await writeOwnerChoice(folder, "a", {
+      userId: "u1",
+      email: "a@example.com",
+    });
+    const [name] = readdirSync(folder);
+    const file = join(folder, name ?? "");
+    rmSync(file);
+    mkdirSync(file);
+    expect(await readEnd("a")).toBe("LOCAL_OWNER_SETTINGS_UNREADABLE");
+  });
+
   it("refuses a file that is not JSON", async () => {
     await damage("{ not json");
     expect(await readEnd("a")).toBe("LOCAL_OWNER_SETTINGS_UNREADABLE");

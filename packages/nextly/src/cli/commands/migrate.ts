@@ -360,6 +360,7 @@ import type { UserConfig } from "../../users/config/types";
 import { busyTableNotices } from "../busy-table-options";
 import { reportDryRun } from "../dry-run";
 import { CliError, exitWithError } from "../errors";
+import { runActor } from "../local-owner/setup-only";
 import type { CommandContext } from "../program";
 import {
   openCommandAdapter,
@@ -2893,11 +2894,14 @@ function metadataArgsOf(
   deps: MigrateCoreDeps,
   judgedLeftovers: readonly string[]
 ): Parameters<typeof reconcileMigrationMetadata>[0] {
+  // Who the run's records name: the person the command line acts as, where it resolved one.
+  const actor = runActor();
   return {
     adapter: deps.adapter as unknown as DrizzleAdapter,
     db: deps.db,
     dialect: deps.dialect,
     migrationsDir: deps.migrationsDir,
+    ...(actor === undefined ? {} : { actor }),
     ...(deps.declared === undefined ? {} : { declared: deps.declared }),
     ...(deps.registryRows === undefined
       ? {}

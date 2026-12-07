@@ -2,8 +2,10 @@
  * What each command that acts as a person needs that person to hold, as the admin would ask it of
  * them, so the gate can refuse a person who may not before the command reads or writes anything.
  *
- * A system permission (`delete-media`) is asked as stored; a collection's or a Single's is asked
- * through the access gate, its code-defined rule included (`permitted.ts`). The two workflow
+ * A system permission is the grant the admin's own route asks for the same work, taken from the
+ * one policy both read (`SYSTEM_WRITE_POLICY`, `WEBHOOK_DRAIN_GRANT`), so the two never disagree;
+ * a collection's or a Single's is asked through the access gate, its code-defined rule included
+ * (`permitted.ts`). The two workflow
  * commands are judged per collection and Single by the commands themselves, since what they may
  * list or move depends on which ones hold stranded documents: their entry needs nothing here.
  *
@@ -14,12 +16,18 @@
  * @module cli/local-owner/command-needs
  * @experimental
  */
+import {
+  SYSTEM_WRITE_POLICY,
+  WEBHOOK_DRAIN_GRANT,
+  type SystemPermission,
+} from "../../domains/auth/system-write-policy";
+
 import type { RunTarget } from "./setup-only";
 
 /** A permission a command needs. */
 export type CommandNeed =
-  /** A system permission, spelled as stored: `delete-media`. */
-  | { kind: "system"; action: string; resource: string }
+  /** A system grant: any one of these permissions, each spelled as stored (`delete-media`). */
+  | { kind: "system"; anyOf: readonly SystemPermission[] }
   /** An action on a collection or a Single, asked through its gate. */
   | {
       kind: "entity";
@@ -40,14 +48,16 @@ export interface RunFacts {
   target?: RunTarget;
 }
 
-const system = (action: string, resource: string): CommandNeed => ({
+/** A grant the admin's routes ask, as a need: one permission, or any one of several. */
+const system = (
+  grant: SystemPermission | { readonly anyOf: readonly SystemPermission[] }
+): CommandNeed => ({
   kind: "system",
-  action,
-  resource,
+  anyOf: "anyOf" in grant ? grant.anyOf : [grant],
 });
 
 /** The permission a change to the site's structure needs. */
-const STRUCTURE = system("update", "settings");
+const STRUCTURE = system(SYSTEM_WRITE_POLICY.fieldGroups.update);
 
 /**
  * `i18n:restore`'s need: an update of the entity it chose to restore into, which it declares
@@ -72,20 +82,30 @@ function restoreNeeds(options: CommandOptions, run: RunFacts): CommandNeed[] {
   ];
 }
 
+/**
+ * What the admin's job routes ask of whoever reports or runs background work: there is no read
+ * permission of its own (`api/jobs-list-route.ts`).
+ */
+const BACKGROUND_WORK = system({
+  action: "manage",
+  resource: "background-jobs",
+});
+
 /** Each command that acts as a person, by its words, and what it needs. */
 export const COMMAND_NEEDS: Readonly<
   Record<string, (options: CommandOptions, run: RunFacts) => CommandNeed[]>
 > = {
   // Plugins' durable event deliveries are background work: reported and abandoned by whoever
   // manages it in the admin.
-  "events abandon": () => [system("manage", "background-jobs")],
-  "events report": () => [system("manage", "background-jobs")],
+  "events abandon": () => [BACKGROUND_WORK],
+  "events report": () => [BACKGROUND_WORK],
   "i18n:restore": restoreNeeds,
   // Removing thumbnails and sizes deletes media files; reindexing rewrites the media records.
-  "media orphans": () => [system("delete", "media")],
-  "media remove-sizes": () => [system("delete", "media")],
-  "media reindex-usage": () => [system("update", "media")],
-  "webhooks:prune": () => [system("delete", "webhooks")],
+  "media orphans": () => [system(SYSTEM_WRITE_POLICY.media.delete)],
+  "media remove-sizes": () => [system(SYSTEM_WRITE_POLICY.media.delete)],
+  "media reindex-usage": () => [system(SYSTEM_WRITE_POLICY.media.update)],
+  // The retention pass the admin's drain route runs, held to that route's grant.
+  "webhooks:prune": () => [system(WEBHOOK_DRAIN_GRANT)],
   // Judged per collection and Single by the commands themselves.
   "workflow:move-stranded": () => [],
   "workflow:stranded": () => [],

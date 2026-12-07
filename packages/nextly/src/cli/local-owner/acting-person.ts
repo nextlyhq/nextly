@@ -1,21 +1,16 @@
 /**
- * The person the command line acts as on a database on this machine, resolved once a run, and
- * the options a server call made as them carries.
+ * The person the command line acts as on a database on this machine, resolved once a run.
  *
  * On the person's own machine the command line is not a trusted back door: it acts as a real
  * account of the database, held to that account's permissions as a request of theirs would be.
  * That account is the one chosen with `nextly whoami --set` for this project and database, or
- * else the earliest-created active administrator (`resolve.ts`). A server call made for a command
- * names them with `{ user, overrideAccess: false }` ({@link callOptions}) and never asks for
- * trust.
+ * else the earliest-created active administrator (`resolve.ts`).
  *
  * @module cli/local-owner/acting-person
  * @experimental
  */
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
-import { buildUserContext } from "../../auth/user-context";
-import { listRoleSlugsForUserStrict } from "../../services/lib/permissions";
 import type { DatabaseTarget } from "../database-target";
 import { firstAdminMissing, localOwnerGone } from "../errors/areas/local-owner";
 import { CliError } from "../errors/cli-error";
@@ -47,6 +42,14 @@ export async function resolveActingPerson(
   place: ActingPersonPlace
 ): Promise<ActingPerson> {
   const people = localPeopleOn(adapter);
+  // A database not yet migrated has no one in it: the same as one with no administrator. Asked
+  // before the record of choices is read, so setup work on a new database never depends on it.
+  const earliestAdmin = (await people.hasPeopleTables())
+    ? await people.earliestActiveAdmin()
+    : undefined;
+  if (earliestAdmin === undefined) {
+    return { kind: "refused", error: firstAdminMissing(place.command) };
+  }
   let choice;
   try {
     choice = await readOwnerChoice(
@@ -57,15 +60,11 @@ export async function resolveActingPerson(
     if (error instanceof CliError) return { kind: "refused", error };
     throw error;
   }
-  // A database not yet migrated has no one in it: the same as one with no administrator.
-  if (!(await people.hasPeopleTables())) {
-    return { kind: "refused", error: firstAdminMissing(place.command) };
-  }
   const resolution = resolveLocalOwner({
     choice,
     chosenPerson:
       choice === undefined ? undefined : await people.personById(choice.userId),
-    earliestAdmin: await people.earliestActiveAdmin(),
+    earliestAdmin,
   });
   if (resolution.kind === "no-admin") {
     return { kind: "refused", error: firstAdminMissing(place.command) };
@@ -77,23 +76,12 @@ export async function resolveActingPerson(
     };
   }
   const { person } = resolution;
-  // The role slugs a rule is judged on, read as the server reads them for a signed-in caller.
-  const roles = await listRoleSlugsForUserStrict(
-    person.id,
-    adapter.getDrizzle()
-  );
   return {
     kind: "person",
     userId: person.id,
     email: person.email,
     name: person.name ?? person.email,
     role: await people.roleLabel(person.id),
-    userContext: buildUserContext({
-      id: person.id,
-      name: person.name ?? undefined,
-      email: person.email,
-      roles,
-    }),
     chosen: resolution.chosen,
   };
 }

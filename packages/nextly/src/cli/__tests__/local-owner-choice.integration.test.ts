@@ -7,9 +7,6 @@
  * super-admin role with no expiry. An earlier account whose role lapses on a date, or that is
  * deactivated, is passed over; two made at the same moment are ordered by id.
  *
- * The person acted as is the caller a server call is made as: built by `buildUserContext` from
- * their roles, and handed on with `overrideAccess: false`.
- *
  * Driven through the functions `nextly whoami` and the gate run (`runWhoami`,
  * `resolveActingPerson`), over the harness's own connection.
  */
@@ -18,7 +15,6 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { buildUserContext } from "../../auth/user-context";
 import {
   createTestNextly,
   getConfiguredTestDialects,
@@ -27,7 +23,7 @@ import {
 } from "../../plugins/test-nextly";
 import { runWhoami } from "../commands/whoami";
 import { resolveActingPerson } from "../local-owner/acting-person";
-import { callOptions, type ActingPerson } from "../local-owner/person";
+import type { ActingPerson } from "../local-owner/person";
 import { createLogger } from "../utils/logger";
 
 import {
@@ -197,24 +193,6 @@ describe.each(getConfiguredTestDialects())(
       expect(refused).toEqual({ code: 2, lines: [] });
       // Nor can anyone be chosen until then.
       expect((await whoami(n, here, "ed@example.test")).code).toBe(2);
-    });
-
-    it("hands server calls the person, built as every door builds a caller, never trusted", async () => {
-      const n = await boot(dialect);
-      await account(n, "ada", "Ada", minute(1));
-      await makeSuperAdmin(n, "ada");
-
-      const person = await resolveActingPerson(adapterOf(n), place());
-      if (person.kind !== "person") throw new Error(who(person));
-      expect(callOptions(person)).toEqual({
-        user: buildUserContext({
-          id: "ada",
-          name: "Ada",
-          email: "ada@example.test",
-          roles: ["super-admin"],
-        }),
-        overrideAccess: false,
-      });
     });
 
     it("refuses whoami --set with exit 2 where the record kept for this place cannot be read", async () => {

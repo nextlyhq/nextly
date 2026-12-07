@@ -43,6 +43,7 @@ import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 import { and, eq, inArray, like, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 
+import type { RequestActor } from "../../../auth/request-actor";
 import { loadedDialect } from "../../../database/dialect-tables";
 import { contentEventsTables } from "../../../schemas/content-events";
 import { recordWriteEvent } from "../../content-events/write-event";
@@ -489,6 +490,11 @@ export interface RetirementRun {
   adapter: DrizzleAdapter;
   db: unknown;
   dialect: SupportedDialect;
+  /**
+   * Who the deletion events name: the person a command acts as on a database on this machine;
+   * the system where none is acted as.
+   */
+  actor?: RequestActor;
 }
 
 /** What a run did with the captures it found. */
@@ -687,7 +693,13 @@ async function settleCapture(
       await assertSchemaLockHeld();
       const captured = await readIds(tx.getDrizzle(), dialect, key);
       if (captured !== undefined) {
-        await recordDeletions(tx, adapter, head, captured);
+        await recordDeletions(
+          tx,
+          adapter,
+          head,
+          captured,
+          run.actor ?? { type: "system" }
+        );
       }
       await reachStopPoint(`${name}: recorded deletion events`);
       await forgetKey(tx.getDrizzle(), dialect, key);
@@ -704,7 +716,8 @@ async function recordDeletions(
   tx: Parameters<typeof recordWriteEvent>[0],
   adapter: DrizzleAdapter,
   head: CaptureHead,
-  captured: CapturedIds
+  captured: CapturedIds,
+  actor: RequestActor
 ): Promise<void> {
   for (const id of captured.ids) {
     await recordWriteEvent(
@@ -713,7 +726,7 @@ async function recordDeletions(
       {
         subject: { kind: head.kind, slug: head.slug, id },
         kind: "deleted",
-        actor: { type: "system" },
+        actor,
       }
     );
   }

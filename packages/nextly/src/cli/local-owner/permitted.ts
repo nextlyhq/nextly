@@ -49,6 +49,9 @@ import type { Logger } from "../../services/shared";
 import type { CommandNeed } from "./command-needs";
 import type { ResolvedPerson } from "./person";
 
+/** A need not met: its permission, or the permissions any one of which would meet it. */
+export type UnmetNeed = string | readonly string[];
+
 /** A collection or a Single, as a need names it. */
 export type EntityRef = { kind: "collection" | "single"; slug: string };
 
@@ -166,20 +169,15 @@ export function unmetNeeds(
   person: Pick<ResolvedPerson, "userId">,
   needs: readonly CommandNeed[],
   config: RuleContextConfig
-): Promise<string[]> {
+): Promise<UnmetNeed[]> {
   const rules = entityRulesOf(config);
   return withAccessContext(adapter, config, async () => {
-    const unmet: string[] = [];
+    const unmet: UnmetNeed[] = [];
+    const named = new Set<string>();
     for (const need of needs) {
       const met =
         need.kind === "system"
-          ? await hasPermission(
-              person.userId,
-              need.action,
-              need.resource,
-              adapter.getDrizzle(),
-              adapter.getCapabilities().dialect
-            )
+          ? await holdsAnyOf(adapter, person, need.anyOf)
           : await mayAct(
               adapter,
               person,
@@ -188,14 +186,43 @@ export function unmetNeeds(
               rules,
               need.languages
             );
-      const slug =
+      const slugs =
         need.kind === "system"
-          ? permissionSlug(need.action, need.resource)
-          : permissionSlug(need.action, need.entity.slug);
-      if (!met && !unmet.includes(slug)) unmet.push(slug);
+          ? [
+              ...new Set(
+                need.anyOf.map(p => permissionSlug(p.action, p.resource))
+              ),
+            ]
+          : [permissionSlug(need.action, need.entity.slug)];
+      const key = slugs.join("|");
+      if (met || named.has(key)) continue;
+      named.add(key);
+      unmet.push(slugs.length === 1 ? (slugs[0] ?? "") : slugs);
     }
     return unmet;
   });
+}
+
+/** Whether `person` holds any one of `grants`, each asked as stored, with the super-admin bypass. */
+async function holdsAnyOf(
+  adapter: DrizzleAdapter,
+  person: Pick<ResolvedPerson, "userId">,
+  grants: readonly { action: string; resource: string }[]
+): Promise<boolean> {
+  for (const grant of grants) {
+    if (
+      await hasPermission(
+        person.userId,
+        grant.action,
+        grant.resource,
+        adapter.getDrizzle(),
+        adapter.getCapabilities().dialect
+      )
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**

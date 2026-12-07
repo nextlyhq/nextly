@@ -9,8 +9,6 @@
  * reaches subcommands (`media orphans` must be among them), and setup commands quietly made to
  * act as a person, or data commands quietly let run as no one (both pinned below).
  */
-import { resolve } from "node:path";
-
 import { describe, expect, it } from "vitest";
 
 import { COMMAND_NEEDS } from "../local-owner/command-needs";
@@ -19,7 +17,7 @@ import {
   COMMAND_KINDS,
   commandWords,
   kindOf,
-  runNeedingPerson,
+  runToHold,
 } from "../local-owner/setup-only";
 import { createProgram } from "../program";
 
@@ -70,7 +68,6 @@ describe("the local owner rule's classification", () => {
       "init",
       "users:create-admin",
       "setup-token",
-      "whoami",
     ]) {
       expect(kindOf(name), name).toBe("setup");
     }
@@ -100,7 +97,12 @@ describe("the local owner rule's classification", () => {
         { collection: "hero" },
         { target: { kind: "fieldGroup", slug: "hero" } }
       )
-    ).toEqual([{ kind: "system", action: "update", resource: "settings" }]);
+    ).toEqual([
+      {
+        kind: "system",
+        anyOf: [{ action: "update", resource: "settings" }],
+      },
+    ]);
     expect(
       restore?.(
         { collection: "home" },
@@ -116,15 +118,33 @@ describe("the local owner rule's classification", () => {
     // A restore that connects before naming its entity is held to the structure permission,
     // never let through on a guess.
     expect(restore?.({ collection: "posts" }, {})).toEqual([
-      { kind: "system", action: "update", resource: "settings" },
+      {
+        kind: "system",
+        anyOf: [{ action: "update", resource: "settings" }],
+      },
     ]);
   });
 
-  it("records the project folder a run works in as an absolute path, before a command moves", () => {
-    const command = commandAt(program, ["media", "orphans"]);
-    beginLocalOwnerRun(command, { cwd: "app" });
-    expect(runNeedingPerson()?.cwd).toBe(resolve(process.cwd(), "app"));
-    beginLocalOwnerRun(command, {});
-    expect(runNeedingPerson()?.cwd).toBe(process.cwd());
+  it("runs as a super-admin alone the setup work that drops or rewrites data or accounts", () => {
+    expect(paths.filter(name => kindOf(name) === "super-admin").sort()).toEqual(
+      [
+        "i18n:convert-zoned-dates",
+        "migrate:down",
+        "migrate:fresh",
+        "permissions:cleanup",
+        "prune",
+        "users:clear-plaintext-passwords",
+      ].sort()
+    );
+    // `nextly whoami` resolves the person itself, so it can name and replace a choice that can no
+    // longer act; every other command meets the gate.
+    expect(paths.filter(name => kindOf(name) === "self")).toEqual(["whoami"]);
+  });
+
+  it("holds every command to the gate but whoami", () => {
+    for (const name of paths) {
+      beginLocalOwnerRun(commandAt(program, name.split(" ")), {});
+      expect(runToHold() === undefined, name).toBe(name === "whoami");
+    }
   });
 });

@@ -1,19 +1,17 @@
 /**
- * The command line asks for no trust. A command acts on the site's data as the person it acts as
- * (`callOptions`: `{ user, overrideAccess: false }`); none starts a trusted server of its own or
- * makes a call with `overrideAccess: true`.
+ * The command line asks for no trust. A command acts on the site's data as the person it acts as,
+ * held to what they may do before it reads or writes (`local-owner/gate.ts`); none makes a call
+ * with `overrideAccess: true`, starts a trusted server of its own, or boots the service layer,
+ * whose calls name no person, outside a short list of files, each with why it may.
  *
- * The scan reads every command's source for the shapes a trusted call takes, outside a short
- * list of files, each with why it may. That the person's options are built as every door builds
- * a caller is proved against a database in `local-owner-choice.integration.test.ts`.
+ * The scan reads every command's source for those shapes, and finds them however they are
+ * written; each allowed file must still hold one, so the list never outlives its reason.
  */
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
-
-import { callOptions, type ResolvedPerson } from "../local-owner/person";
 
 const COMMANDS = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -31,6 +29,18 @@ const ALLOWED: ReadonlyMap<string, string> = new Map([
     join("codemods", "checked-server-calls.ts"),
     "reports these shapes in a project's own code, and holds them only as text it searches for",
   ],
+  [
+    "media.ts",
+    "boots the services to rebuild the media usage record (`media reindex-usage`), after the gate held the person to `update-media` at its first connection, before the boot",
+  ],
+  [
+    "plugin-hook-boot.ts",
+    "boots a plugin's install or uninstall hooks: setup work, run once the person is resolved where an administrator exists",
+  ],
+  [
+    "create-admin.ts",
+    "creates the first administrator through the account service, which runs only while there is none",
+  ],
 ]);
 
 /**
@@ -43,6 +53,9 @@ const TRUSTED = [
   /\bgetNextly\s*\(/g,
   /\brequireNextly\s*\(/g,
   /\bcreateNextly\s*\(/g,
+  // The service layer, booted or built whole: its calls name no person.
+  /\bregisterServices\s*\(/g,
+  /\bnew\s+ServiceContainer\s*\(/g,
 ];
 
 /** The line of each trusted shape in `text`, one-based. */
@@ -68,22 +81,6 @@ function sources(dir: string): string[] {
 }
 
 describe("the calls a command makes", () => {
-  it("carry the person, never trust", () => {
-    const person = {
-      kind: "person",
-      userId: "u1",
-      email: "ada@example.com",
-      name: "Ada",
-      role: "Super Admin",
-      userContext: { id: "u1", roles: ["super-admin"] },
-      chosen: false,
-    } as ResolvedPerson;
-    expect(callOptions(person)).toEqual({
-      user: person.userContext,
-      overrideAccess: false,
-    });
-  });
-
   it("finds a trusted call however it is written, and nothing in a checked one", () => {
     expect(
       trustedLines(
@@ -93,6 +90,11 @@ describe("the calls a command makes", () => {
     expect(trustedLines("await new Nextly(\n  {}\n);")).toEqual([1]);
     expect(trustedLines("call({ user, overrideAccess: false });")).toEqual([]);
     expect(trustedLines("const overrideAccessTrue = 1;")).toEqual([]);
+    expect(
+      trustedLines(
+        "await registerServices(\n  config\n);\nnew ServiceContainer(db);"
+      )
+    ).toEqual([1, 4]);
   });
 
   it("include no trusted call or server of a command's own, outside the files allowed", () => {

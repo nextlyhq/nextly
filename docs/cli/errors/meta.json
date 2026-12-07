@@ -88,6 +88,7 @@
     "fields-leaving-translation-not-moved",
     "local-owner-gone",
     "local-owner-not-found",
+    "local-owner-not-super-admin",
     "local-owner-settings-unreadable",
     "localization-not-provisioned",
     "lock-held-by-this-process",

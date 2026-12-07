@@ -1092,6 +1092,13 @@ exports[`each code, as a command ends with it > LOCAL_OWNER_NOT_FOUND 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/local-owner-not-found  (LOCAL_OWNER_NOT_FOUND)"
 `;
 
+exports[`each code, as a command ends with it > LOCAL_OWNER_NOT_SUPER_ADMIN 1`] = `
+"✗ Ed Editor may not run \`nextly migrate:fresh\` here: it drops or rewrites the site's data or accounts, which needs the super-admin role. Nothing was changed.
+  Why:  On a database on this machine the command line acts as the person \`nextly whoami\` names, and a command that drops or rewrites data or accounts runs only as a super-admin.
+  Next: Act as a super-admin with \`nextly whoami --set <email>\`, or give this person the super-admin role in the admin.
+  Docs: https://nextlyhq.com/docs/cli/errors/local-owner-not-super-admin  (LOCAL_OWNER_NOT_SUPER_ADMIN)"
+`;
+
 exports[`each code, as a command ends with it > LOCAL_OWNER_SETTINGS_UNREADABLE 1`] = `
 "✗ The record of who the command line acts as could not be read: /home/you/.config/nextly-nodejs/local-owners/5e1c0b9d2f4a6e8c1b3d5f7a9c0e2b4d.json.
   Why:  It is not valid JSON. No command acts as anyone on a database on this machine until it can be read, rather than guess.

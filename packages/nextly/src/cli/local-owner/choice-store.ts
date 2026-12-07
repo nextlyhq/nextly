@@ -164,7 +164,18 @@ async function readChoiceFile(
   file: string,
   key: string
 ): Promise<StoredOwnerChoice | undefined> {
-  const text = await readPrivateFile(file);
+  let text: string | null;
+  try {
+    text = await readPrivateFile(file);
+  } catch (error) {
+    // Anything but "no file" (a folder in its place, no right to read it) is refused as a damaged
+    // file is: no command guesses who to act as from a record it could not read.
+    const code = (error as NodeJS.ErrnoException).code;
+    throw localOwnerSettingsUnreadable(
+      file,
+      `It could not be opened${typeof code === "string" ? ` (${code})` : ""}.`
+    );
+  }
   return text === null ? undefined : parseChoice(text, file, key);
 }
 

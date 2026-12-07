@@ -1,23 +1,38 @@
 /**
- * The gate a command needing a person passes at its first connection to a database on this
- * machine: the person is resolved there, once a run, through that same connection, after the
- * command has loaded its configuration (which names the PostgreSQL schema the people are in) and
- * before it reads or writes anything else.
+ * The gate every command passes at its first connection to a database on this machine: the person
+ * it acts as is resolved there, once a run, through that same connection, after the command has
+ * loaded its configuration (which names the PostgreSQL schema the people are in) and before it
+ * reads or writes anything else.
  *
- * Refused, the command ends there with exit 2 and the refusal's code: no administrator yet, a
- * chosen person who can no longer act, or a person without a permission the command needs
- * (`command-needs.ts`), asked as the admin would ask it. Setup work never reaches it, and neither does a database
- * that is not on this machine, which acts as it did before.
+ * The person is the one chosen for the folder the connection is made from and the database it
+ * reaches, the process's own folder at that moment: where the command's environment and a
+ * relative SQLite path were read from. So the choice and the connection always come from one
+ * place, whatever `--cwd` names, and `nextly whoami`, which enters its project before it
+ * connects, keys a choice the same way.
  *
- * Loaded only by a run that needs a person.
+ * Refused, the command ends there with exit 2 and the refusal's code:
+ * - a command that works on the site's data, before any administrator exists;
+ * - any command, once one exists, whose chosen person can no longer act, or whose record of
+ *   choices cannot be read;
+ * - a command that drops or rewrites data or accounts, for a person who is not a super-admin;
+ * - a person without what a data command needs (`command-needs.ts`), asked as the admin asks it.
+ *
+ * Before any administrator exists, setup work runs as no one. A database that is not on this
+ * machine is not held here, and acts as it did before.
+ *
+ * Loaded only by a run that connects.
  *
  * @module cli/local-owner/gate
  * @experimental
  */
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
+import { isSuperAdminOrRefuse } from "../../services/lib/permissions";
 import { runDatabaseTarget } from "../environment";
-import { actingPersonNotPermitted } from "../errors/areas/local-owner";
+import {
+  actingPersonNotPermitted,
+  localOwnerNotSuperAdmin,
+} from "../errors/areas/local-owner";
 import type { CliError } from "../errors/cli-error";
 import { reportCliError } from "../errors/report";
 import { getCachedConfig } from "../utils/config-loader";
@@ -26,43 +41,52 @@ import { resolveActingPerson } from "./acting-person";
 import { databaseIn, localOwnersFolder } from "./choice-store";
 import { COMMAND_NEEDS } from "./command-needs";
 import { unmetNeeds } from "./permitted";
-import {
-  runActingPerson,
-  runNeedingPerson,
-  settleRunPerson,
-} from "./setup-only";
+import { runToHold, settleRunPerson } from "./setup-only";
 
-/** The run, as the program began it, when its command needs a person. */
-type PersonRun = NonNullable<ReturnType<typeof runNeedingPerson>>;
+/** The run, as the program began it, while its gate has yet to pass. */
+type HeldRun = NonNullable<ReturnType<typeof runToHold>>;
 
-/** The run's database, when it is one on this machine the gate holds a command to. */
-function localDatabase() {
+/** Whether the run's database is one on this machine the gate holds a command to. */
+function onThisMachine(): boolean {
   const database = runDatabaseTarget();
-  return database !== undefined &&
+  return (
+    database !== undefined &&
     database.place === "local" &&
     (database.kind === "sqlite" || database.kind === "server")
-    ? database
-    : undefined;
+  );
 }
 
 /**
- * The refusal that stops `run`, or undefined once its person is settled: no one to act as, or a
- * person without what the command needs, asked before the command reads or writes anything.
+ * The refusal that stops `run`, or undefined once the gate has passed, its person (or, for setup
+ * work before any administrator, no one) settled.
  */
 async function refusalFor(
   adapter: DrizzleAdapter,
-  run: PersonRun
+  run: HeldRun
 ): Promise<CliError | undefined> {
+  // The folder the connection was made from, and the database as found from there.
+  const folder = process.cwd();
   const person = await resolveActingPerson(adapter, {
-    // The folder the run works in, `--cwd` included, and its database as found from there, as
-    // `nextly whoami --set` keys them.
-    projectFolder: run.cwd,
-    database: databaseIn(run.cwd),
+    projectFolder: folder,
+    database: databaseIn(folder),
     ownersFolder: localOwnersFolder(),
     command: run.command,
   });
-  if (person.kind === "refused") return person.error;
-  // What the command needs, from its options and the entity it chose before connecting; the
+  if (person.kind === "refused") {
+    // Before any administrator exists, setup work runs as no one; nothing else does.
+    if (person.error.code === "FIRST_ADMIN_MISSING" && run.kind !== "person") {
+      settleRunPerson(undefined);
+      return undefined;
+    }
+    return person.error;
+  }
+  if (
+    run.kind === "super-admin" &&
+    !(await isSuperAdminOrRefuse(person.userId, adapter.getDrizzle()))
+  ) {
+    return localOwnerNotSuperAdmin(person.name, run.command);
+  }
+  // What a data command needs, from its options and the entity it chose before connecting; the
   // configuration it loaded then declares the rules.
   const config = getCachedConfig()?.config;
   const needs = (COMMAND_NEEDS[run.command] ?? (() => []))(run.options, {
@@ -78,14 +102,13 @@ async function refusalFor(
 
 /**
  * Resolves the person a run acts as through `adapter`, or ends the run with the refusal. Does
- * nothing for setup work, a database not on this machine, or a person already resolved.
+ * nothing for `nextly whoami`, a database not on this machine, or a run whose gate has passed.
  */
 export async function holdToLocalPerson(
   adapter: DrizzleAdapter
 ): Promise<void> {
-  const run = runNeedingPerson();
-  if (run === undefined || runActingPerson() !== undefined) return;
-  if (localDatabase() === undefined) return;
+  const run = runToHold();
+  if (run === undefined || !onThisMachine()) return;
   let refusal: CliError | undefined;
   try {
     refusal = await refusalFor(adapter, run);

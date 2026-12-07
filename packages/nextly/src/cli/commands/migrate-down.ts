@@ -130,6 +130,7 @@ import { describeError } from "../../errors/index";
 import { NextlyError } from "../../errors/nextly-error";
 import { busyTableNotices } from "../busy-table-options";
 import { exitWithError } from "../errors";
+import { runActor } from "../local-owner/setup-only";
 import type { CommandContext } from "../program";
 import type { SupportedDialect } from "../utils/adapter";
 import { openMigrationCommand } from "../utils/command-prerequisites";
@@ -1346,7 +1347,13 @@ function settlerOf(
   run: { adapter: DrizzleAdapter; db: unknown; dialect: SupportedDialect },
   logger: ReconcileLogger = QUIET
 ): () => Promise<void> {
-  return () => settleRetiredDocumentEvents({ ...run, logger }, "up");
+  // Who the records name: the person the command line acts as, where it resolved one.
+  const actor = runActor();
+  return () =>
+    settleRetiredDocumentEvents(
+      { ...run, logger, ...(actor === undefined ? {} : { actor }) },
+      "up"
+    );
 }
 
 /**
@@ -1610,11 +1617,13 @@ export async function downDatabaseDeps(args: {
       // After the DOWN's commit: nothing here may report it failed, so what cannot be recorded now
       // is said and left for the next run, which records it before it applies a file.
       const logger = args.logger ?? QUIET;
+      const actor = runActor();
       await deletionEventsOfRetiredDocuments({
         adapter,
         db,
         dialect,
         logger,
+        ...(actor === undefined ? {} : { actor }),
       }).catch((error: unknown) => {
         logger.warn(
           `${unit.source} is rolled back; the deletion events of what it dropped were not recorded (${

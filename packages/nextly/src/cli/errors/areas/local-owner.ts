@@ -43,6 +43,10 @@ export const LOCAL_OWNER_CODES = defineCodes({
     cause:
       "The person the command line acts as does not hold a permission the command needs.",
   },
+  LOCAL_OWNER_NOT_SUPER_ADMIN: {
+    cause:
+      "The command drops or rewrites data or accounts, which only a super-admin may do, and the person the command line acts as is not one.",
+  },
   MOVER_NOT_LOCAL_OWNER: {
     cause:
       "`nextly workflow:move-stranded --as` named someone other than the person the command line acts as on this database.",
@@ -102,18 +106,39 @@ export function localOwnerNotFound(email: string): CliError {
   });
 }
 
-/** The acting person lacks `permissions`, each spelled as stored (`update-posts`). */
+/**
+ * The acting person lacks `permissions`, each spelled as stored (`update-posts`), or a list of
+ * alternatives any one of which would do.
+ */
 export function actingPersonNotPermitted(
   person: string,
   command: string,
-  permissions: readonly string[]
+  permissions: readonly (string | readonly string[])[]
 ): CliError {
-  const named = permissions.map(slug => `\`${slug}\``).join(", ");
+  const named = permissions
+    .map(need =>
+      (typeof need === "string" ? [need] : need)
+        .map(slug => `\`${slug}\``)
+        .join(" or ")
+    )
+    .join(", ");
   return new CliError("ACTING_PERSON_NOT_PERMITTED", {
     what: `${person} may not run \`nextly ${command}\` here: it needs ${named}. Nothing was changed.`,
     why: "On a database on this machine the command line acts as the person `nextly whoami` names, with the permissions their roles give them in the admin.",
     next: `Give the permission to one of their roles in the admin, or act as someone who holds it with \`${CHOOSE_OWNER_COMMAND_LINE}\`.`,
-    context: { permissions: [...permissions] },
+    context: { permissions: permissions.map(need => need) },
+  });
+}
+
+/** A command that drops or rewrites data or accounts, acted as by someone who is no super-admin. */
+export function localOwnerNotSuperAdmin(
+  person: string,
+  command: string
+): CliError {
+  return new CliError("LOCAL_OWNER_NOT_SUPER_ADMIN", {
+    what: `${person} may not run \`nextly ${command}\` here: it drops or rewrites the site's data or accounts, which needs the super-admin role. Nothing was changed.`,
+    why: "On a database on this machine the command line acts as the person `nextly whoami` names, and a command that drops or rewrites data or accounts runs only as a super-admin.",
+    next: `Act as a super-admin with \`${CHOOSE_OWNER_COMMAND_LINE}\`, or give this person the super-admin role in the admin.`,
   });
 }
 
