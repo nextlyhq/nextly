@@ -71,6 +71,23 @@ const TRANSLATION_SOURCES_KEPT =
  * an approval, a grant, an undo and a deployment; on content events, the
  * agent's name beside the person.
  */
+/**
+ * Why visitors' files get a table of their own (#5553, #5559): a file a
+ * visitor uploads through a form is kept in the form builder's private
+ * storage rather than the media library, recorded in `dc_form_files`, and an
+ * upload names it by its new `file` column, unique per submission. The table
+ * and the column are new; `media` stays filled on every upload an
+ * installation already holds and becomes nullable only so a new upload can
+ * name a file instead. NULLs never collide in the unique index, so every row
+ * held before the upgrade meets it.
+ */
+const FORM_FILES_KEPT_PRIVATE =
+  "Visitors' files move into the form builder's private storage: a new dc_form_files table, a new nullable file column on uploads, unique per submission, and media made nullable for the uploads that name a file instead. Every upload an installation holds keeps its media value, and its NULL file never collides in the unique index.";
+
+/** Why the page builder keeps which forms each page places (#5571). */
+const FORM_USAGE_KEPT =
+  "The page builder records which forms each page places, so a form can show the pages it is placed on. The table is new and is filled by the usage index as pages are saved, so nothing an installation held lives in it.";
+
 const ATTRIBUTION_COLUMN_ADDED =
   "The activity log, the audit log and content events gain nullable columns saying which agent acted for the actor, through which door, and who approved. Each is new and NULL on every row an installation already holds, so nothing it held changes.";
 
@@ -990,5 +1007,54 @@ export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
       "create index nextly_notices.nextly_notices_tab_idx: (user_id, intent, done_at, updated_at, id)",
     dialects: ["sqlite"],
     reason: INBOX_INDEX_ADDED,
+  },
+  {
+    operation: "add column dc_form_uploads.file: text null",
+    dialects: ["postgresql", "sqlite"],
+    reason: FORM_FILES_KEPT_PRIVATE,
+  },
+  {
+    operation:
+      "add column dc_form_uploads.file: varchar(255) null collate utf8mb4_0900_ai_ci",
+    dialects: ["mysql"],
+    reason: FORM_FILES_KEPT_PRIVATE,
+  },
+  {
+    operation:
+      "change column dc_form_uploads.media: text not null -> text null",
+    dialects: ["postgresql", "sqlite"],
+    reason: FORM_FILES_KEPT_PRIVATE,
+  },
+  {
+    operation:
+      "change column dc_form_uploads.media: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) null collate utf8mb4_0900_ai_ci",
+    dialects: ["mysql"],
+    reason: FORM_FILES_KEPT_PRIVATE,
+  },
+  {
+    operation:
+      "create index dc_form_uploads.uq_dc_form_uploads_file_submission_1x5jrlp: unique (file, submission)",
+    dialects: ["sqlite"],
+    reason: FORM_FILES_KEPT_PRIVATE,
+  },
+  {
+    operation:
+      "create index dc_form_uploads.uq_dc_form_uploads_file_submission_1x5jrlp: unique USING btree (file, submission)",
+    dialects: ["postgresql"],
+    reason: FORM_FILES_KEPT_PRIVATE,
+  },
+  {
+    operation:
+      "create index dc_form_uploads.uq_dc_form_uploads_file_submission_1x5jrlp: unique btree (file, submission)",
+    dialects: ["mysql"],
+    reason: FORM_FILES_KEPT_PRIVATE,
+  },
+  {
+    operation: "create table dc_form_files",
+    reason: FORM_FILES_KEPT_PRIVATE,
+  },
+  {
+    operation: "create table page_builder__form_usage",
+    reason: FORM_USAGE_KEPT,
   },
 ];
