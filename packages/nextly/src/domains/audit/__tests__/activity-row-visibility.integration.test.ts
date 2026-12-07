@@ -61,7 +61,10 @@ import {
 } from "../activity-log-access";
 import { narrowingCondition } from "../activity-log-predicates";
 import { parseActivityLogQuery } from "../activity-log-query";
-import { listActivityLog } from "../activity-log-read";
+import {
+  activityLogFilterChoices,
+  listActivityLog,
+} from "../activity-log-read";
 
 import { presetHolder, readerOf, session } from "./activity-log-viewers";
 
@@ -1586,6 +1589,13 @@ describe.each(getConfiguredTestDialects())(
       expect(labels(answered.items)).toContain(post);
       expect(labels(answered.items)).not.toContain(hidden);
       expect(answered.incomplete).toBe(false);
+      const reader = { auth: session(f.editor), caller: readerOf(f.editor) };
+      const answeredChoices = await activityLogFilterChoices(
+        f.t.adapter,
+        reader
+      );
+      expect(answeredChoices.targets.collections).toContain(POSTS);
+      expect(answeredChoices.incomplete).toBe(false);
 
       // Their grants cannot be read: nothing is decided about any collection
       // by them, so the answer says some rows may be missing. Nothing is
@@ -1598,6 +1608,14 @@ describe.each(getConfiguredTestDialects())(
       for (const id of labels(unanswered.items)) {
         expect(labels(answered.items)).toContain(id);
       }
+      // The choices, decided by the collections' verdicts alone: none is
+      // offered, and the answer says so rather than reading as complete.
+      const unansweredChoices = await activityLogFilterChoices(
+        f.t.adapter,
+        reader
+      );
+      expect(unansweredChoices.targets.collections).not.toContain(POSTS);
+      expect(unansweredChoices.incomplete).toBe(true);
     });
 
     it("says a page is incomplete when the owner check cannot be answered, even with nothing left to read", async () => {
