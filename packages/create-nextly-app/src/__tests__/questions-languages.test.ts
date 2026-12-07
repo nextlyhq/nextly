@@ -174,3 +174,24 @@ describe("English", () => {
     );
   });
 });
+
+describe("a language given by flag that is not on the list", () => {
+  it("is on the list, ticked, so it can be unticked", async () => {
+    const questions = guidedQuestions({
+      env: ENV,
+      databaseUrl: undefined,
+      languages: ["en", "pt-BR"],
+    });
+    const term = terminal();
+    const driven = scripted(
+      terminalAsker({ input: term.input, output: term.output }),
+      term.input,
+      [[..."pt-br", KEYS.down, KEYS.space, KEYS.enter]]
+    );
+    const result = await createPromptFlow(questions, { ask: driven.ask }).run({
+      fixed: OTHERS,
+      given: { languages: ["en", "pt-BR"] },
+    });
+    expect(result).toMatchObject({ answers: { languages: ["en"] } });
+  });
+});

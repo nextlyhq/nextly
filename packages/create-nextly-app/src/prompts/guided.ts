@@ -30,7 +30,7 @@ import {
   type SetupPlan,
 } from "../plan/values";
 import { planWarnings, type PlanFindings } from "../plan/warnings";
-import { changeAnswer } from "../review/change";
+import { changeAnswer, resetsOf } from "../review/change";
 import { gitRowText, reviewModel } from "../review/model";
 import { askReview } from "../review/prompt";
 import type { ReviewItem } from "../review/screen";
@@ -195,6 +195,8 @@ class GuidedSession {
    */
   private segment: Asker;
   private message: string | undefined;
+  /** Set when a failed connection test was answered "Back to the database question". */
+  private databaseBackAsked = false;
 
   constructor(
     private readonly options: GuidedSetupOptions,
@@ -204,6 +206,9 @@ class GuidedSession {
       env,
       databaseUrl: options.databaseUrl,
       currentFolderName: options.currentFolderName,
+      ...(options.given.languages
+        ? { languages: options.given.languages }
+        : {}),
     });
     this.folder = options.folder;
     this.fixed = flowAnswersOf(options.given);
@@ -220,7 +225,10 @@ class GuidedSession {
       git: options.given.git,
     };
     this.segment = terminalAsker(options.terminal);
-    this.flow = createPromptFlow(this.questions, { ask: this.ask });
+    this.flow = createPromptFlow(this.questions, {
+      ask: this.ask,
+      reset: (id, value, answers) => resetsOf(answers, id, value),
+    });
   }
 
   private fresh(): void {
@@ -243,9 +251,14 @@ class GuidedSession {
     );
     if (tested.status === "ok")
       return { action: "continue", value: tested.url };
-    return tested.status === "back"
-      ? { action: "back", value: outcome.value }
-      : { action: "cancel" };
+    if (tested.status === "cancel") return { action: "cancel" };
+    this.databaseBackAsked = true;
+    // The database question is asked again even when a flag gave it: the
+    // run holds this very object of given answers, so taking the database
+    // and the string out of it lets its Back stop at the database.
+    delete this.fixed.db;
+    delete this.fixed.conn;
+    return { action: "back", value: outcome.value };
   };
 
   /** The folder a project name answers, its folder question asked if due. */
@@ -334,6 +347,8 @@ class GuidedSession {
         return { status: "flow", result: await this.backToDatabase(answers) };
       }
       answers = { ...answers, conn: connected.url };
+      // A flag's string replaced at its test stays replaced after Back.
+      if (Object.hasOwn(this.fixed, "conn")) this.fixed.conn = connected.url;
     }
     const plan = resolvePlan(
       { ...planAnswersOf(answers), ...definedOf(this.chosen) },
@@ -392,7 +407,13 @@ class GuidedSession {
     return {
       status: "create",
       folder: this.folder as FolderChoice,
-      answers: { ...planAnswersOf(answers), ...definedOf(this.chosen) },
+      // The package manager and git as the review showed them, read from the
+      // folder chosen here, which the caller's own reading may not be.
+      answers: {
+        ...planAnswersOf(answers),
+        packageManager: plan.packageManager,
+        git: plan.git,
+      },
       chosen: definedOf(this.chosen),
       plan,
       ...(typeof answers.conn === "string"
@@ -459,8 +480,14 @@ class GuidedSession {
       Object.assign(this.chosen, detected);
       return { status: "again", answers };
     }
+    this.databaseBackAsked = false;
     const changed = await changeAnswer(this.questions, answers, id, this.ask);
     if (changed.status === "cancel") return this.cancelled();
+    // A failed test's "Back to the database question" on the string being
+    // changed goes there, where Esc would return to the review.
+    if (changed.status === "kept" && this.databaseBackAsked) {
+      return { status: "flow", result: await this.backToDatabase(answers) };
+    }
     if (changed.status === "kept") return { status: "again", answers };
     this.fixed = without(this.fixed, changed.touched);
     return { status: "again", answers: changed.answers };

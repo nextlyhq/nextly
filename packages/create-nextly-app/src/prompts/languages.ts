@@ -40,9 +40,11 @@ function capitalised(name: string, code: string): string {
 /**
  * One option per language: its English name as the label, its own name and
  * its code as the hint, so typing any of the three finds it. English comes
- * first, then the rest from A to Z.
+ * first, then any language given that the list lacks (a regional form such
+ * as pt-BR, from `--languages`), so it can be unticked, then the rest from
+ * A to Z.
  */
-export function languageOptions(): FlowOption[] {
+export function languageOptions(given: readonly string[] = []): FlowOption[] {
   const others: FlowOption[] = [];
   for (const code of ISO_639_1) {
     if (code === MAIN_LANGUAGE) continue;
@@ -57,8 +59,20 @@ export function languageOptions(): FlowOption[] {
     others.push({ value: code, label, hint });
   }
   others.sort((a, b) => a.label.localeCompare(b.label, "en"));
+  const listed = new Set([
+    MAIN_LANGUAGE,
+    ...others.map(option => option.value),
+  ]);
+  const extra = [...new Set(given)]
+    .filter(code => !listed.has(code))
+    .map(code => ({
+      value: code,
+      label: nameIn("en", code) ?? code,
+      hint: code,
+    }));
   return [
     { value: MAIN_LANGUAGE, label: "English", hint: "the main language" },
+    ...extra,
     ...others,
   ];
 }

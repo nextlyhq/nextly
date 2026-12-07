@@ -60,11 +60,13 @@ export interface MultiSelectQuestion extends QuestionBase<readonly string[]> {
   options: readonly FlowOption[];
   /**
    * A list too long to read through: typing narrows it to the options whose
-   * label, hint or value hold what was typed.
+   * label, hint or value hold what was typed. Only such a list can lock
+   * options on, since only its prompt keeps them ticked.
    */
-  filterable?: boolean;
-  /** Options that stay ticked whatever is pressed. */
-  locked?: readonly string[];
+  filterable?: {
+    /** Options that stay ticked whatever is pressed. */
+    locked?: readonly string[];
+  };
 }
 
 export interface TextQuestion extends QuestionBase<string> {

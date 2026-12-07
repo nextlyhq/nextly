@@ -166,9 +166,10 @@ function stopAtConfig(
 async function refuseMixedManagers(
   appDir: string,
   selected: PackageManager,
-  startedAt: number
+  startedAt: number,
+  folder: { emptied?: boolean } = {}
 ): Promise<void> {
-  const signals = await packageManagerSignals(appDir);
+  const signals = await packageManagerSignals(appDir, folder);
   if (signals.every(signal => signal.manager === selected)) return;
   telemetry.capture("scaffold_failed", {
     stage: "detect",
@@ -564,10 +565,12 @@ export async function createNextly(
     };
     // A package manager chosen on the review is held to the folder's own.
     if (options.packageManager) {
+      // A folder whose files are to be removed holds no manager to them.
       await refuseMixedManagers(
         installInCwd ? cwd : path.join(cwd, projectName),
         options.packageManager,
-        overallStartedAt
+        overallStartedAt,
+        { emptied: clearTargetDir !== undefined }
       );
     }
   }

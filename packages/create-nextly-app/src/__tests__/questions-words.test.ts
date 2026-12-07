@@ -263,6 +263,29 @@ describe("the connection string", () => {
     }
   });
 
+  it("masks a password holding a slash, and a login with no host yet", () => {
+    for (const typing of [true, false]) {
+      const slash = maskConnectionString(
+        "postgres://alice:pa/ss@db/app",
+        typing
+      );
+      expect(slash).not.toMatch(/alice|pa\/ss/);
+      expect(slash).toContain("@db/app");
+      const unfinished = maskConnectionString("postgres://user:secret", typing);
+      expect(unfinished).not.toMatch(/user|secret/);
+      // Its "@" deleted mid-edit, the login runs into the host.
+      const noAt = maskConnectionString(
+        "postgres://alice:secretlocalhost/app",
+        typing
+      );
+      expect(noAt).not.toMatch(/alice|secret/);
+    }
+    // A host and port, finished or not, still read as typed once submitted.
+    expect(maskConnectionString("postgres://localhost:5432")).toBe(
+      "postgres://localhost:5432"
+    );
+  });
+
   it("is never asked for SQLite", () => {
     expect(ids({ db: "sqlite" })).not.toContain("conn");
   });

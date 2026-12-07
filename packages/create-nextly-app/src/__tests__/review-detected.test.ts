@@ -4,7 +4,7 @@
  * which says no new repository is made inside one; each changed from the
  * review into the plan. Each run is a dry run.
  */
-import { mkdir } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -141,5 +141,57 @@ describe("git", () => {
     expect(result.code, result.stderr).toBe(0);
     expect(reviewOf(screens[3] ?? "")).toMatch(/Git repository +No +Change/);
     expect(result.shown).toContain("git: no");
+  });
+});
+
+/** Clears the name question's answer and types another. */
+const typeName = (name: string): Step => ({
+  on: "◆ Project name",
+  keys: [
+    ...Array.from({ length: 20 }, () => KEYS.backspace),
+    ...name,
+    KEYS.enter,
+  ],
+});
+
+describe("a folder chosen by its name on the terminal", () => {
+  beforeEach(() => {
+    vi.stubEnv("npm_config_user_agent", USER_AGENTS.npm);
+  });
+
+  it("takes the review's git row into the plan: inside a repository, no repository", async () => {
+    // The run starts outside any repository; the folder named is one.
+    const repo = path.join(work, "inside-repo");
+    await mkdir(path.join(repo, ".git"), { recursive: true });
+    ui.answers.select = "ignore";
+    const { result, screens } = await guidedRun(
+      [],
+      [typeName("inside-repo"), toReview, create]
+    );
+    expect(result.code, result.stderr).toBe(0);
+    expect(reviewOf(screens.at(-1) ?? "")).toMatch(
+      /Git repository +No: this folder is already in a git repository/
+    );
+    expect(result.shown).toContain("git: no");
+  });
+
+  it("whose files are to be removed holds no package manager to a lockfile in them", async () => {
+    const taken = path.join(work, "taken");
+    await mkdir(taken);
+    await writeFile(path.join(taken, "package-lock.json"), "{}\n");
+    ui.answers.select = "remove";
+    const { result } = await guidedRun(
+      [],
+      [
+        typeName("taken"),
+        toReview,
+        // The package manager, two up from Create project: pnpm.
+        { on: REVIEW, keys: [KEYS.up, KEYS.up, KEYS.enter] },
+        { on: "◆ Package manager", keys: [KEYS.down, KEYS.enter] },
+        create,
+      ]
+    );
+    expect(result.code, result.stderr).toBe(0);
+    expect(result.shown).toContain("package-manager: pnpm");
   });
 });

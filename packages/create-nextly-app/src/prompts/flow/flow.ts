@@ -145,9 +145,23 @@ function skipToReview(
 
 export function createPromptFlow(
   questions: readonly FlowQuestion[],
-  options: { ask: Asker; hooks?: PromptFlowHooks }
+  options: {
+    ask: Asker;
+    hooks?: PromptFlowHooks;
+    /**
+     * The answers a new answer puts back on their defaults, given the
+     * answers before it (where it runs resets the database, say), so going
+     * back and changing one never keeps an answer made for the old one.
+     * Answers given another way (`fixed`) are kept.
+     */
+    reset?: (
+      id: string,
+      value: FlowValue,
+      answers: FlowAnswers
+    ) => readonly string[];
+  }
 ): PromptFlow {
-  const { ask, hooks = {} } = options;
+  const { ask, hooks = {}, reset } = options;
   const reported = new Set<FlowSection>();
   let cancelled = false;
 
@@ -212,7 +226,8 @@ export function createPromptFlow(
     question: FlowQuestion,
     index: number,
     given: Record<string, FlowValue>,
-    defaultValue: FlowValue | undefined
+    resolved: { answers: FlowAnswers; defaults: Record<string, FlowValue> },
+    isFixed: (id: string) => boolean
   ):
     | PromptFlowResult
     | { index: number; backward: boolean; error?: string } => {
@@ -223,7 +238,16 @@ export function createPromptFlow(
         section: question.section,
       });
     }
-    keepAnswer(given, question.id, outcome.value, defaultValue);
+    for (const id of reset?.(question.id, outcome.value, resolved.answers) ??
+      []) {
+      if (!isFixed(id)) delete given[id];
+    }
+    keepAnswer(
+      given,
+      question.id,
+      outcome.value,
+      resolved.defaults[question.id]
+    );
     if (outcome.action === "skip") {
       const skipped = skipToReview(questions, given);
       if (skipped.status === "review") return skipped;
@@ -306,7 +330,8 @@ export function createPromptFlow(
         question,
         index,
         given,
-        resolved.defaults[question.id]
+        resolved,
+        isFixed
       );
       if ("status" in next) return next;
       ({ index, backward, error } = next);

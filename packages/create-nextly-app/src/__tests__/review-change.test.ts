@@ -41,6 +41,15 @@ vi.mock("../connection-test/test-connection", async importOriginal => ({
   testConnection: async (dialect: string, url: string) => {
     connection.calls.push(url);
     connection.dialects.push(dialect);
+    // A string naming an unreachable host fails, as a real server would.
+    if (url.includes("unreachable")) {
+      return {
+        ok: false,
+        cause: "unreachable",
+        message: "Can't reach the PostgreSQL server.",
+        canCreate: false,
+      };
+    }
     return { ok: true, server: "PostgreSQL 17.2", database: "app" };
   },
 }));
@@ -294,5 +303,106 @@ describe("a change that moves the database by a reset", () => {
     // The new string is tested as PostgreSQL before the review opens.
     expect(connection.dialects.at(-1)).toBe("postgresql");
     expect(connection.calls.at(-1)).toBe("postgres://localhost:5432/my_app");
+  });
+});
+
+describe("a connection that fails after a change", () => {
+  it("goes to the database question on Back to the database question", async () => {
+    ui.answers.select = "back";
+    const { result, screens } = await guidedRun(
+      [
+        "my-app",
+        "--db",
+        "postgres",
+        "--database-url",
+        "postgres://localhost:5432/app",
+      ],
+      [
+        { on: "◆ How do you want to start?", keys: [KEYS.tab] },
+        // The connection string's row, seven up from Create project.
+        {
+          on: REVIEW,
+          keys: [...Array.from({ length: 7 }, () => KEYS.up), KEYS.enter],
+        },
+        {
+          on: "◆ PostgreSQL connection string",
+          keys: [
+            ...Array.from({ length: 60 }, () => KEYS.backspace),
+            ..."postgres://unreachable:5432/app",
+            KEYS.enter,
+          ],
+        },
+        { on: "◆ Database", keys: [KEYS.enter] },
+        { on: "◆ PostgreSQL connection string", keys: [KEYS.tab] },
+        { on: REVIEW, keys: [KEYS.enter] },
+      ]
+    );
+    expect(result.code, result.stderr).toBe(0);
+    expect(ui.asked).toEqual(["select: What now?"]);
+    expect(askedTitles(screens).slice(-2)).toEqual([
+      "Database",
+      "PostgreSQL connection string",
+    ]);
+  });
+});
+
+describe("a flag's connection string replaced at its failed test", () => {
+  it("is not tested again after Back", async () => {
+    ui.answers.select = "change";
+    ui.answers.password = "postgres://localhost:5432/good";
+    const { result } = await guidedRun(
+      [
+        "my-app",
+        "--db",
+        "postgres",
+        "--database-url",
+        "postgres://unreachable:5432/app",
+      ],
+      [
+        { on: "◆ How do you want to start?", keys: [KEYS.tab] },
+        // Back from the review, to the last question, then on to the review.
+        { on: REVIEW, keys: [KEYS.down, KEYS.enter] },
+        { on: "◆ Add their permission rules?", keys: [KEYS.enter] },
+        { on: REVIEW, keys: [KEYS.enter] },
+      ]
+    );
+    expect(result.code, result.stderr).toBe(0);
+    expect(connection.calls).toEqual([
+      "postgres://unreachable:5432/app",
+      "postgres://localhost:5432/good",
+    ]);
+  });
+});
+
+describe("a database given by flag, its connection failing in the questions", () => {
+  it("opens the database question on Back to the database question", async () => {
+    ui.answers.select = "back";
+    const { result, screens } = await guidedRun(
+      ["my-app", "--db", "postgres"],
+      [
+        { on: "◆ How do you want to start?", keys: [KEYS.enter] },
+        { on: "◆ Where will the site run?", keys: [KEYS.enter] },
+        {
+          on: "◆ PostgreSQL connection string",
+          keys: [
+            ...Array.from({ length: 60 }, () => KEYS.backspace),
+            ..."postgres://unreachable:5432/app",
+            KEYS.enter,
+          ],
+        },
+        // MySQL instead, on its own local address.
+        { on: "◆ Database", keys: [KEYS.down, KEYS.enter] },
+        { on: "◆ MySQL connection string", keys: [KEYS.enter] },
+        { on: "◆ Features", keys: [KEYS.tab] },
+        { on: REVIEW, keys: [KEYS.enter] },
+      ]
+    );
+    expect(result.code, result.stderr).toBe(0);
+    expect(askedTitles(screens).slice(2, 5)).toEqual([
+      "PostgreSQL connection string",
+      "Database",
+      "MySQL connection string",
+    ]);
+    expect(result.shown).toContain("db: mysql");
   });
 });

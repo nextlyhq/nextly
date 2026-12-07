@@ -37,6 +37,8 @@ export interface QuestionsContext {
   databaseUrl: string | undefined;
   /** The folder's name when the run installs in the current folder (`.`). */
   currentFolderName?: string;
+  /** Languages given by flag or preset, listed even when the list lacks them. */
+  languages?: readonly string[];
 }
 
 /** The plan's answers among the flow's: each question is keyed by its answer. */
@@ -201,9 +203,8 @@ export function guidedQuestions(context: QuestionsContext): FlowQuestion[] {
       title: "Which languages?",
       when: applies("languages"),
       default: answers => site(answers).languages,
-      filterable: true,
-      locked: ["en"],
-      options: languageOptions(),
+      filterable: { locked: ["en"] },
+      options: languageOptions(context.languages),
     },
     {
       id: "images",

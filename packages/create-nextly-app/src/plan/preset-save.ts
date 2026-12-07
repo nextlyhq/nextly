@@ -6,6 +6,7 @@
  *
  * @experimental
  */
+import { randomUUID } from "node:crypto";
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
@@ -41,6 +42,9 @@ export function presetAnswersOf(plan: SetupPlan): PlanAnswers {
   return answers;
 }
 
+/** A preset's name: one file name, starting with a letter or a number. */
+const PRESET_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
 /**
  * Saves the plan's answers as the preset `name`: `presets/<name>.json` in
  * the settings folder, made if missing. Written to a temporary file and
@@ -54,16 +58,25 @@ export async function savePreset(
   plan: SetupPlan,
   options: { settingsFolder?: string } = {}
 ): Promise<string> {
+  // One plain file name, so the preset can't land outside its folder.
+  if (!PRESET_NAME.test(name)) {
+    throw new Error(
+      `"${name}" can't be a preset name: use letters, numbers, ".", "_" and "-".`
+    );
+  }
   const folder = path.join(
     options.settingsFolder ?? nextlySettingsFolder(),
     "presets"
   );
   await mkdir(folder, { recursive: true });
   const file = path.join(folder, `${name}.json`);
-  const temporary = `${file}.${process.pid}.tmp`;
+  // Its own temporary file each time, so two saves never share one.
+  const temporary = `${file}.${randomUUID()}.tmp`;
   const preset = { version: PRESET_VERSION, answers: presetAnswersOf(plan) };
   try {
-    await writeFile(temporary, `${JSON.stringify(preset, null, 2)}\n`);
+    await writeFile(temporary, `${JSON.stringify(preset, null, 2)}\n`, {
+      flag: "wx",
+    });
     await rename(temporary, file);
   } catch (error) {
     await rm(temporary, { force: true });

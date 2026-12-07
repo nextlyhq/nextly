@@ -153,6 +153,32 @@ describe("a project name that reads as a file", () => {
   });
 });
 
+describe("the preset's name", () => {
+  it("is refused when it is not one file name, writing nothing", async () => {
+    const plan = resolvePlan({ start: "blank" }, ENV);
+    for (const name of ["../escape", "a/b", "a\\b", "..", ".", ""]) {
+      await expect(
+        savePreset(name, plan, { settingsFolder: settingsFolder() })
+      ).rejects.toThrow(/preset name/);
+    }
+    expect(await readdir(dir)).toEqual([]);
+  });
+});
+
+describe("two saves of one name at once", () => {
+  it("both finish, leaving one whole preset and no temporary file", async () => {
+    const options = { settingsFolder: settingsFolder() };
+    const [first, second] = await Promise.all([
+      savePreset("acme", resolvePlan({ start: "blank" }, ENV), options),
+      savePreset("acme", resolvePlan({ start: "plugin" }, ENV), options),
+    ]);
+    expect(first).toBe(second);
+    const saved = JSON.parse(await readFile(first, "utf8"));
+    expect(["blank", "plugin"]).toContain(saved.answers.start);
+    expect(await readdir(path.dirname(first))).toEqual(["acme.json"]);
+  });
+});
+
 describe("the message", () => {
   it("says how to use the preset, as the prototype does", () => {
     expect(presetSavedMessage("my-nextly-site")).toBe(

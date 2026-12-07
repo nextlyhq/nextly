@@ -182,7 +182,7 @@ function build(
           ...io,
           options: question.options,
           initialValues: context.value as readonly string[],
-          locked: question.locked,
+          locked: question.filterable.locked,
           render() {
             return frame(this, this.ticked, {
               value: this.ticked,

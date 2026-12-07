@@ -6,6 +6,7 @@
  * in the answered line and on the review, one "•" per character, so the
  * cursor stays where the person is typing.
  */
+import { connectionSecrets } from "../lib/connection-string";
 import type { PlanDatabase } from "../plan/values";
 
 const MASK = "•";
@@ -38,41 +39,45 @@ export function serverDatabaseLabel(
   return db === "mysql" ? "MySQL" : "PostgreSQL";
 }
 
-const masked = (text: string) => text.replace(/[^:]/g, MASK);
-
 /**
  * The string with its user name, password and query values masked, at the
- * same length. While it is being typed (`typing`), the part after "://" is
- * masked whole until an "@" or a "/" says what it is: until then it may be
- * a user name and a password rather than a host and a port.
+ * same length. What is secret before the query is what the installer's
+ * connection-string reader (`connectionSecrets`) says is, so the two can't
+ * disagree on where a login ends: a password holding "/" or "@", or a login
+ * whose "@" was deleted, reads as secret there. While the string is typed,
+ * the part after "://" is masked too until a "/" or "@" ends it, since a
+ * login being typed reads as a host until then.
  */
 export function maskConnectionString(text: string, typing = false): string {
   const scheme = text.indexOf("://");
   if (scheme === -1) return maskedUnparsed(text);
   const start = scheme + 3;
-  const rest = text.slice(start);
-  const end = rest.search(/[/?#]/);
-  const authority = end === -1 ? rest : rest.slice(0, end);
-  const after = end === -1 ? "" : rest.slice(end);
-  const at = authority.lastIndexOf("@");
-  let shownAuthority = authority;
-  if (at !== -1) {
-    shownAuthority = masked(authority.slice(0, at)) + authority.slice(at);
-  } else if (typing && end === -1) {
-    shownAuthority = masked(authority);
+  const queryAt = text.indexOf("?", start);
+  const end = queryAt === -1 ? text.length : queryAt;
+  const shown = [...text];
+  const hide = (from: number, to: number) => {
+    for (let i = from; i < to; i++) if (text[i] !== ":") shown[i] = MASK;
+  };
+  for (const secret of connectionSecrets(text)) {
+    if (secret === text) continue;
+    for (
+      let at = text.indexOf(secret, start);
+      at !== -1;
+      at = text.indexOf(secret, at + 1)
+    ) {
+      if (at + secret.length <= end) hide(at, at + secret.length);
+    }
   }
-  const query = after.indexOf("?");
-  const shownAfter =
-    query === -1
-      ? after
-      : after.slice(0, query + 1) +
-        after
-          .slice(query + 1)
-          .replace(
-            /=([^&#]*)/g,
-            (_match, value: string) => `=${MASK.repeat(value.length)}`
-          );
-  return text.slice(0, start) + shownAuthority + shownAfter;
+  const authorityEnd = text.slice(start, end).search(/[/@]/);
+  if (typing && authorityEnd === -1) hide(start, end);
+  // Each query value, whatever its length; the keys say what it is for.
+  const query = text
+    .slice(end)
+    .replace(
+      /=([^&#]*)/g,
+      (_match, value: string) => `=${MASK.repeat(value.length)}`
+    );
+  return shown.slice(0, end).join("") + query;
 }
 
 /** The schemes a connection string here may start with. */

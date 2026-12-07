@@ -51,33 +51,44 @@ interface ChangeState {
 }
 
 /**
- * Keeps an answer and, when it changed, clears what it resets. Which answers
- * those are is the plan's own rule (`changeAnswer` in the plan): where the
- * site runs resets the database and images, the start resets the features,
- * and the connection string goes whenever the database it was typed for is
- * no longer the one the answers make, a reset included.
+ * The answers a new answer to `id` puts back on their defaults, given the
+ * answers before it. Which those are is the plan's own rule (`changeAnswer`
+ * in the plan): where the site runs resets the database and images, the
+ * start resets the features, and the connection string goes whenever the
+ * database it was typed for is no longer the one the answers make, a reset
+ * included. The questions' Back and the review's Change both read it.
+ *
+ * @experimental
  */
+export function resetsOf(
+  answers: FlowAnswers,
+  id: string,
+  value: FlowValue
+): string[] {
+  if (sameAnswer(value, answers[id]) || !isPlanAnswer(id)) return [];
+  const conn = answers.conn;
+  const draft = {
+    answers: planAnswersOf(answers),
+    ...(typeof conn === "string" ? { connectionString: conn } : {}),
+  };
+  const next = changePlanAnswer(draft, id, value as PlanAnswers[typeof id]);
+  const dropped = Object.keys(draft.answers).filter(
+    key => !Object.hasOwn(next.answers, key)
+  );
+  if (
+    draft.connectionString !== undefined &&
+    next.connectionString === undefined
+  ) {
+    dropped.push("conn");
+  }
+  return dropped;
+}
+
+/** Keeps an answer, clearing what it resets. */
 function keep(state: ChangeState, id: string, value: FlowValue): void {
-  const previous = state.current[id];
-  if (!sameAnswer(value, previous) && isPlanAnswer(id)) {
-    const conn = state.current.conn;
-    const draft = {
-      answers: planAnswersOf(state.current),
-      ...(typeof conn === "string" ? { connectionString: conn } : {}),
-    };
-    const next = changePlanAnswer(draft, id, value as PlanAnswers[typeof id]);
-    for (const key of Object.keys(draft.answers)) {
-      if (Object.hasOwn(next.answers, key)) continue;
-      delete state.current[key];
-      state.reset.add(key);
-    }
-    if (
-      draft.connectionString !== undefined &&
-      next.connectionString === undefined
-    ) {
-      delete state.current.conn;
-      state.reset.add("conn");
-    }
+  for (const key of resetsOf(state.current, id, value)) {
+    delete state.current[key];
+    state.reset.add(key);
   }
   state.current[id] = value;
 }
