@@ -100,8 +100,11 @@ const ITEM: ActivityLogItem = {
   what: { action: "login-succeeded" },
   actor: {
     kind: "agent",
+    variant: "named",
     source: "agents",
     words: "Claude Code, for Sara Malik, approved on phone",
+    person: { id: "u-1", name: "Sara Malik" },
+    key: { id: "k-1", name: "Till sync", madeBy: "Sara Malik" },
     agent: {
       name: "=cmd|' /C calc'!A0",
       door: "command",
@@ -144,7 +147,9 @@ describe("csvHeader and csvRecord", () => {
       Source: "Agents",
       // An agent's name is the agent's to choose: guarded.
       Agent: "'=cmd|' /C calc'!A0",
+      For: "Sara Malik",
       Door: "Command line",
+      Key: "Till sync",
       Session: "0b1c2d3e",
       Approval: "approved on phone",
       Deployment: "",
@@ -189,7 +194,12 @@ describe("csvHeader and csvRecord", () => {
       );
       return cells[header.indexOf("Action")];
     };
-    const entry = { kind: "entry" as const, slug: "posts", id: "p1" };
+    const entry = {
+      kind: "entry" as const,
+      slug: "posts",
+      id: "p1",
+      exists: true as const,
+    };
     expect(activity({ action: "update", event: "published" }, entry)).toBe(
       "Published"
     );
@@ -208,6 +218,7 @@ describe("csvHeader and csvRecord", () => {
           ...ITEM,
           actor: {
             kind: "deployment",
+            variant: "named",
             source: "system",
             words: "Deployment (Vercel build, commit 3f2a1c9)",
             deployment: { host: "Vercel build", commit: "3f2a1c9aa0" },
@@ -222,5 +233,30 @@ describe("csvHeader and csvRecord", () => {
     );
     expect(cells[header.indexOf("Target")]).toBe("Deleted user");
     expect(cells[header.indexOf("Agent")]).toBe("");
+    expect(cells[header.indexOf("For")]).toBe("");
+    expect(cells[header.indexOf("Key")]).toBe("");
+  });
+
+  it("names a deleted entry as one, and no one as For on a person's own row", () => {
+    const header = cellsOf(csvHeader(false));
+    const cells = cellsOf(
+      csvRecord(
+        {
+          ...ITEM,
+          actor: {
+            kind: "person",
+            variant: "named",
+            source: "people",
+            words: "Sara Malik",
+            person: { id: "u-1", name: "Sara Malik" },
+          },
+          target: { kind: "entry", slug: "posts", exists: false },
+        },
+        false
+      )
+    );
+    expect(cells[header.indexOf("Target")]).toBe("Deleted entry in posts");
+    expect(cells[header.indexOf("Target id")]).toBe("");
+    expect(cells[header.indexOf("For")]).toBe("");
   });
 });

@@ -62,8 +62,14 @@ const agentSchema = z
 const actorSchema = z
   .object({
     kind: z.enum(ACTOR_KINDS),
+    variant: z.enum(["named", "anonymous", "unrecorded"]),
     source: z.enum(ACTIVITY_SOURCES),
     words: z.string().min(1),
+    person: z.object({ id: maybeText, name: text }).strict().optional(),
+    key: z
+      .object({ id: text, name: maybeText, madeBy: maybeText })
+      .strict()
+      .optional(),
     agent: agentSchema.optional(),
     deployment: z
       .object({ host: maybeText, commit: maybeText })
@@ -72,16 +78,40 @@ const actorSchema = z
   })
   .strict();
 
-/** What a row is about. */
-const targetSchema = z
-  .object({
-    kind: z.enum(["entry", "single", "collection", "settings", "user", "key"]),
-    slug: text.optional(),
-    id: text.optional(),
-    label: maybeText.optional(),
-    exists: z.boolean().optional(),
-  })
-  .strict();
+/**
+ * What a row is about: an entry that exists, an entry found deleted (no id,
+ * no title), a Single, a collection or settings area, or a person or key.
+ */
+const targetSchema = z.union([
+  z
+    .object({
+      kind: z.literal("entry"),
+      slug: text,
+      id: text,
+      label: maybeText.optional(),
+      exists: z.literal(true),
+    })
+    .strict(),
+  z
+    .object({ kind: z.literal("entry"), slug: text, exists: z.literal(false) })
+    .strict(),
+  z
+    .object({
+      kind: z.literal("single"),
+      slug: text,
+      label: maybeText.optional(),
+    })
+    .strict(),
+  z.object({ kind: z.enum(["collection", "settings"]), slug: text }).strict(),
+  z
+    .object({
+      kind: z.enum(["user", "key"]),
+      id: text,
+      label: maybeText,
+      exists: z.boolean(),
+    })
+    .strict(),
+]);
 
 /**
  * One row of the log, as the read answers it. Strict: a field the read adds
@@ -170,7 +200,9 @@ export const ACTIVITY_EXPORT_COLUMNS = [
   "Actor kind",
   "Source",
   "Agent",
+  "For",
   "Door",
+  "Key",
   "Session",
   "Approval",
   "Deployment",

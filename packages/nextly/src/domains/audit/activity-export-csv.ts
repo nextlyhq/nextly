@@ -117,16 +117,44 @@ function deploymentOf(item: ActivityLogItem): string | null {
 function targetOf(item: ActivityLogItem): string | null {
   const target = item.target;
   if (target === null) return null;
-  if (item.closedToOwners) return `Closed to owners (${target.slug ?? ""})`;
-  if (target.exists === false) return goneTargetOf(target);
-  return target.label ?? target.slug ?? target.id ?? null;
+  if (item.closedToOwners) {
+    return `Closed to owners (${"slug" in target ? target.slug : ""})`;
+  }
+  switch (target.kind) {
+    case "entry":
+      return target.exists
+        ? (target.label ?? target.id)
+        : `Deleted entry in ${target.slug}`;
+    case "single":
+      return target.label ?? target.slug;
+    case "collection":
+    case "settings":
+      return target.slug;
+    default:
+      return (
+        target.label ??
+        (target.kind === "user" ? "Deleted user" : "Deleted API key")
+      );
+  }
 }
 
-/** A target that no longer exists, in words. */
-function goneTargetOf(target: NonNullable<ActivityLogItem["target"]>): string {
-  if (target.kind === "user") return target.label ?? "Deleted user";
-  if (target.kind === "key") return target.label ?? "Deleted API key";
-  return `Deleted entry in ${target.slug ?? ""}`;
+/** The id of what a row is about, where it has one. */
+function targetIdOf(target: ActivityLogItem["target"]): string | null {
+  return target !== null && "id" in target ? target.id : null;
+}
+
+/**
+ * Who an actor acted for, where that is not the actor themselves: the
+ * person an agent acted for, or the person an automation runs as.
+ */
+function forOf(actor: ActivityLogItem["actor"]): string | null {
+  return actor.kind === "person" ? null : (actor.person?.name ?? null);
+}
+
+/** The API key an actor acted with, by name. */
+function keyOf(actor: ActivityLogItem["actor"]): string | null {
+  if (actor.key === undefined) return null;
+  return actor.key.name ?? "Deleted API key";
 }
 
 /** Who stood behind an agent's row, as its cells say it. */
@@ -160,10 +188,12 @@ function cellsOf(
     "Actor kind": ACTOR_KIND_LABELS[item.actor.kind],
     Source: ACTIVITY_SOURCE_LABELS[item.actor.source],
     ...agentCellsOf(item.actor.agent),
+    For: forOf(item.actor),
+    Key: keyOf(item.actor),
     Deployment: deploymentOf(item),
     Target: targetOf(item),
     "Target kind": item.target?.kind ?? null,
-    "Target id": item.target?.id ?? null,
+    "Target id": targetIdOf(item.target),
     "Changed fields": item.changedFields?.join("; ") ?? null,
     // The declared facts, whole and lossless; a spreadsheet reads them as
     // text, and a header that changed with each kind's facts would not line

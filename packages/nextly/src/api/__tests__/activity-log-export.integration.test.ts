@@ -540,6 +540,46 @@ describe.each(getConfiguredTestDialects())(
       expect(csv).not.toMatch(/(^|,)"=HYPERLINK/m);
     });
 
+    it("never writes a stored key the row's kind does not declare, in either format", async () => {
+      const f = await boot(dialect);
+      await writeFixture(f);
+      // Rows stored with a key their kind does not declare, as a row written
+      // before facts were projected, or around the projection, may be.
+      const marker = "undeclared-7f3c";
+      await insertSecurity(f.t, [
+        {
+          id: "s-undeclared",
+          kind: "login-succeeded",
+          createdAt: at(2000),
+          actorKind: "staff",
+          actorUserId: f.editor,
+          targetUserId: f.editor,
+          metadata: { strategy: "password", note: marker },
+        },
+      ]);
+      await insertActivity(f.t, [
+        {
+          id: "a-undeclared",
+          createdAt: at(2001),
+          actorType: "user",
+          userId: f.owner,
+          userName: f.owner,
+          collection: "email-providers",
+          subjectKind: "settings",
+          metadata: { changedFields: ["host"], note: marker },
+        },
+      ]);
+      for (const format of ["json", "csv"]) {
+        const text = await fileOf(await exportAs(f.owner, { format }));
+        expect(text, format).not.toContain(marker);
+        expect(text, format).not.toContain('"note"');
+        // The control: the rows are in the file, with their declared facts.
+        expect(text, format).toContain("security:s-undeclared");
+        expect(text, format).toContain("activity:a-undeclared");
+        expect(text, format).toMatch(/strategy[^,]*password/);
+      }
+    });
+
     it("gives a JSON export's rows exactly as the list does on a site with a time zone", async () => {
       const f = await boot(dialect);
       await writeFixture(f);
