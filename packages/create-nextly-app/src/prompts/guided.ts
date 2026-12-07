@@ -67,6 +67,7 @@ import {
   type AskedAt,
   type FolderAnswer,
 } from "./guided-prompts";
+import { holdKeys } from "./held-keys";
 import { guidedQuestions, planAnswersOf } from "./questions";
 
 /** The project's folder and what its folder question answered. */
@@ -747,14 +748,22 @@ class GuidedSession {
 export async function runGuidedSetup(
   options: GuidedSetupOptions
 ): Promise<GuidedSetupResult> {
-  const named = options.named;
-  const env = await options.environmentFor(
-    named === undefined || named.installInCwd
-      ? options.cwd
-      : path.join(options.cwd, named.projectName),
-    false
-  );
-  return new GuidedSession(options, env).run();
+  // Every prompt reads the keys held for the whole setup, so a key pressed
+  // while one prompt closes and the next opens reaches the next.
+  const keys = holdKeys(options.terminal.input);
+  try {
+    const named = options.named;
+    const env = await options.environmentFor(
+      named === undefined || named.installInCwd
+        ? options.cwd
+        : path.join(options.cwd, named.projectName),
+      false
+    );
+    const terminal = { ...options.terminal, input: keys.input };
+    return await new GuidedSession({ ...options, terminal }, env).run();
+  } finally {
+    keys.release();
+  }
 }
 
 /** The values that are set, so a spread never clears an answer. */

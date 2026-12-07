@@ -344,6 +344,57 @@ describe("the end of a run", () => {
     }
   }, 15_000);
 
+  it("a flush given `until` has no timer: an answer after 2.4 s still comes back", async () => {
+    const receiver: Receiver = await startReceiver({ delayMs: 2400 });
+    try {
+      const session = cliSession({ endpoint: receiver.endpoint });
+      session.capture("command_run", run);
+      const until = new AbortController();
+      const started = performance.now();
+      await session.flush({ until: until.signal });
+      const waited = performance.now() - started;
+      // Waited for the answer, past the 2 seconds a timer would have cut it at.
+      expect(waited).toBeGreaterThanOrEqual(2300);
+      expect(waited).toBeLessThan(3200);
+      expect(receiver.bodies).toHaveLength(1);
+      expectSilence();
+    } finally {
+      await receiver.close();
+    }
+  }, 10_000);
+
+  it("aborting `until` ends the wait at once, and leaves the run's 2 seconds alone", async () => {
+    const receiver: Receiver = await startReceiver({ silent: true });
+    try {
+      const session = cliSession({ endpoint: receiver.endpoint });
+      session.capture("command_run", run);
+      const until = new AbortController();
+      setTimeout(() => until.abort(), 300);
+      const started = performance.now();
+      await session.flush({ until: until.signal });
+      const own = performance.now() - started;
+      expect(own).toBeGreaterThanOrEqual(250);
+      expect(own).toBeLessThan(800);
+      // The closing flush still has its full 2 seconds.
+      session.capture("command_run", { ...run, exit_code: 0 });
+      const closing = performance.now();
+      await session.flush();
+      expect(performance.now() - closing).toBeGreaterThanOrEqual(1900);
+      expect(receiver.bodies).toHaveLength(2);
+      expectSilence();
+    } finally {
+      await receiver.close();
+    }
+  }, 15_000);
+
+  it("a flush whose `until` already aborted sends nothing", async () => {
+    const recorder = recordingFetch();
+    const session = cliSession({ fetch: recorder.fetch });
+    session.capture("command_run", run);
+    await session.flush({ until: AbortSignal.abort() });
+    expect(recorder.calls).toHaveLength(0);
+  });
+
   it("caps a flush's own timeout at 2 seconds", async () => {
     const receiver: Receiver = await startReceiver({ silent: true });
     try {

@@ -478,15 +478,83 @@ describe("each rule that turns usage data off opens no connection", () => {
   });
 });
 
+/**
+ * The install ID in the new project's `.env`, failing unless there is
+ * exactly one, and checked to be in no file git would commit.
+ */
+async function keptInstallId(project: string): Promise<string> {
+  const env = await readFile(path.join(project, ".env"), "utf8");
+  const ids = [...env.matchAll(/^NEXTLY_INSTALL_ID=([0-9a-f]{32})$/gm)];
+  expect(ids, env).toHaveLength(1);
+  const id = ids[0]?.[1] as string;
+  expect(
+    await readFile(path.join(project, ".env.example"), "utf8")
+  ).not.toContain(id);
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: project, encoding: "utf8" });
+  git("init", "-q");
+  git("add", "-A");
+  const tracked = git("ls-files").split("\n").filter(Boolean);
+  expect(tracked).toContain(".env.example");
+  expect(tracked).not.toContain(".env");
+  for (const file of tracked) {
+    expect(
+      await readFile(path.join(project, file), "utf8"),
+      file
+    ).not.toContain(id);
+  }
+  return id;
+}
+
+describe("every new project keeps its install ID in .env, outside git", () => {
+  // Each way a run can go: on, a person's "no" (which adds the off answer
+  // beside the ID), off only because of CI (no one's "no"), and debug mode.
+  const RUNS: [
+    string,
+    string[],
+    Record<string, string>,
+    "on" | "no" | "off",
+  ][] = [
+    ["usage data on", [], {}, "on"],
+    ["--no-telemetry", ["--no-telemetry"], {}, "no"],
+    ["DO_NOT_TRACK=1", [], { DO_NOT_TRACK: "1" }, "no"],
+    ["CI", [], { CI: "true" }, "off"],
+    ["NEXTLY_TELEMETRY_DEBUG=1", [], { NEXTLY_TELEMETRY_DEBUG: "1" }, "off"],
+  ];
+  for (const [name, flags, env, kind] of RUNS) {
+    it(name, async () => {
+      const global = vi.spyOn(globalThis, "fetch");
+      const result = await runWith([...YES, ...flags], { env });
+      expect(result.code, result.stderr).toBe(0);
+      const project = path.join(work, "my-site");
+      const id = await keptInstallId(project);
+      const text = await readFile(path.join(project, ".env"), "utf8");
+      if (kind === "no") expect(text).toContain("NEXTLY_USAGE_DATA_START=off");
+      else expect(text).not.toContain("NEXTLY_USAGE_DATA_START");
+      if (kind === "on") {
+        // Sent with every event while on, and the same ID as kept.
+        const sent = new Set(
+          network.events().map(event => event.properties.install_id)
+        );
+        expect([...sent]).toEqual([id]);
+      } else {
+        // An off run, debug mode included, sends nothing at all.
+        expect(network.bodies).toEqual([]);
+        expect(global).not.toHaveBeenCalled();
+      }
+    });
+  }
+});
+
 describe("debug mode prints and sends nothing, all the way", () => {
-  it("keeps no install ID in .env, and the done screen says nothing was sent", async () => {
+  it("keeps its install ID in .env, and the done screen says nothing was sent", async () => {
     const result = await runWith([...YES, "--json"], {
       env: { NEXTLY_TELEMETRY_DEBUG: "1" },
     });
     expect(result.code, result.stderr).toBe(0);
     expect(network.bodies).toEqual([]);
     const env = await readFile(path.join(work, "my-site", ".env"), "utf8");
-    expect(env).not.toContain("NEXTLY_INSTALL_ID");
+    expect(env).toMatch(/^NEXTLY_INSTALL_ID=[0-9a-f]{32}$/m);
     const next = documentOf(result).result?.next ?? [];
     expect(next).toContain(
       "Usage data was printed, not sent (NEXTLY_TELEMETRY_DEBUG is set)."
@@ -530,7 +598,7 @@ describe("--no-telemetry", () => {
 
     const env = await readFile(path.join(work, "my-site", ".env"), "utf8");
     expect(env).toContain("NEXTLY_USAGE_DATA_START=off");
-    expect(env).not.toContain("NEXTLY_INSTALL_ID");
+    expect(env).toMatch(/^NEXTLY_INSTALL_ID=[0-9a-f]{32}$/m);
     expect(env).not.toContain("NEXTLY_TELEMETRY_DISABLED");
   });
 
@@ -661,6 +729,46 @@ describe("a slow address", () => {
       }, 30_000);
     }
   }
+});
+
+describe("a slow first connection", () => {
+  it("is not cut off while the run goes on: install_started taking 1.8 s still arrives", async () => {
+    // The run is still going when the first request goes out.
+    fail.installMs = 2500;
+    const receiver = await startReceiver();
+    try {
+      // The first request waits 1.8 s before it is sent, as a cold
+      // connection (DNS, TLS) does; an abort before then sends nothing,
+      // as it would part-way through a real handshake.
+      let first = true;
+      const slowFirst = (async (url: URL | RequestInfo, init?: RequestInit) => {
+        if (first) {
+          first = false;
+          await new Promise<void>((resolve, reject) => {
+            const timer = setTimeout(resolve, 1800);
+            init?.signal?.addEventListener("abort", () => {
+              clearTimeout(timer);
+              reject(new DOMException("aborted", "AbortError"));
+            });
+          });
+        }
+        return fetch(url, init);
+      }) as typeof fetch;
+      const result = await runWith(YES, {
+        fetch: slowFirst,
+        endpoint: receiver.endpoint,
+      });
+      expect(result.code, result.stderr).toBe(0);
+      const received = names(receiver.events());
+      expect(received).toContain("install_started");
+      expect(received).toContain("install_completed");
+      expect(received.filter(event => event === "install_step")).toHaveLength(
+        4
+      );
+    } finally {
+      await receiver.close();
+    }
+  }, 30_000);
 });
 
 describe("an address that can't be reached", () => {

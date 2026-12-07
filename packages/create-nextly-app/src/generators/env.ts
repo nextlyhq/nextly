@@ -127,24 +127,30 @@ function blockFor(
 
 /**
  * An install's usage-data lines for the new project's `.env`: the install's
- * random ID, which the site sends with its first milestones, and a person's
- * "no", which only sets where the first admin's "Share anonymous usage data"
- * switch starts. Never `NEXTLY_TELEMETRY_DISABLED`: that variable locks a
+ * random ID, kept whether usage data is on or off and sent only while it is
+ * on, and a person's "no", which only sets where the first admin's "Share
+ * anonymous usage data" switch starts. Never `NEXTLY_TELEMETRY_DISABLED`: that variable locks a
  * site's switch, and an answer given while installing must never lock it.
  *
  * @experimental
  */
 export interface UsageEnvLines {
-  /** `NEXTLY_INSTALL_ID`, for a run that sent usage data. */
+  /** `NEXTLY_INSTALL_ID`, this install's random ID. */
   installId?: string;
   /** `NEXTLY_USAGE_DATA_START=off`, for a run a person said no to. */
   startOff: boolean;
 }
 
-const USAGE_COMMENT = `# Anonymous usage data: this install's random ID, which the site sends with
-# its first milestones, and where the first admin's "Share anonymous usage
-# data" switch starts. It only sets where the switch starts, never locks it.
-# Kept here, out of git, so a copy of the project never carries them.`;
+const USAGE_COMMENT = `# Anonymous usage data. Kept here, out of git, so a copy of the project
+# never carries it.`;
+
+/** What each usage-data line is, said in the comment just above it. */
+const USAGE_LINE_COMMENTS: Readonly<Record<string, string>> = {
+  NEXTLY_INSTALL_ID:
+    "# A random ID for this install, sent only if usage data is on.",
+  NEXTLY_USAGE_DATA_START: `# Where the first admin's "Share anonymous usage data" switch starts.
+# It only sets where the switch starts, and never locks it.`,
+};
 
 /** Said when `.env` could reach git, so the install ID was left out of it. */
 const INSTALL_ID_WITHHELD =
@@ -180,7 +186,10 @@ async function addUsageLines(
   const missing = usageLines(usage).filter(([key]) => !defined.has(key));
   if (missing.length === 0) return;
   const separator = text === "" || text.endsWith("\n") ? "" : "\n";
-  const lines = missing.map(([key, value]) => `${key}=${value}`).join("\n");
+  // Each line under its own comment, so none describes a line not written.
+  const lines = missing
+    .map(([key, value]) => `${USAGE_LINE_COMMENTS[key]}\n${key}=${value}`)
+    .join("\n");
   await fs.appendFile(
     file,
     `${separator}\n${USAGE_COMMENT}\n${lines}\n`,
