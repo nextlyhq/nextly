@@ -1455,22 +1455,41 @@ function adminEnvironmentProblems(
 }
 
 /**
- * Marks a configuration `sanitizeConfig` produced. Registered (`Symbol.for`), so
- * every copy of this module a process loads reads the same one, and not
- * enumerable, so a spread copy of the config, which may have been changed since,
- * carries no claim to have been sanitized as it now stands.
+ * Marks a configuration `defineConfig` produced: validated, then sanitized.
+ *
+ * Set by `defineConfig` alone, after its validation passes, never by
+ * `sanitizeConfig`, which validates nothing: a config the bare sanitizer made
+ * carries no claim to be valid, and is validated when it reaches
+ * `defineConfig`. Registered (`Symbol.for`), so every copy of this module a
+ * process loads reads the same one, and not enumerable, so a spread copy of
+ * the config, which may have been changed since, carries no such claim either.
  */
-const SANITIZED = Symbol.for("nextly.sanitizedConfig");
+const VALIDATED = Symbol.for("nextly.validatedConfig");
 
-/** Whether `config` is one `sanitizeConfig` produced, unchanged in identity since. */
-export function isSanitizedConfig(
+/**
+ * Whether `config` is one `defineConfig` produced, unchanged in identity
+ * since: validated and sanitized, and so returned as it is if it arrives
+ * again.
+ */
+export function isValidatedConfig(
   config: unknown
 ): config is SanitizedNextlyConfig {
   return (
     typeof config === "object" &&
     config !== null &&
-    (config as Record<symbol, unknown>)[SANITIZED] === true
+    (config as Record<symbol, unknown>)[VALIDATED] === true
   );
+}
+
+/**
+ * Mark `config` as validated and sanitized. For `defineConfig`, once its
+ * validation has passed; nothing else may call it.
+ *
+ * @internal
+ */
+export function markValidatedConfig<T extends object>(config: T): T {
+  Object.defineProperty(config, VALIDATED, { value: true, enumerable: false });
+  return config;
 }
 
 /**
@@ -1525,9 +1544,10 @@ function resolvedRetention(
 }
 
 export function sanitizeConfig(config: NextlyConfig): SanitizedNextlyConfig {
-  // Sanitizing is idempotent: a config this already produced is returned as it
-  // is, rather than resolved again from blocks it no longer carries.
-  if (isSanitizedConfig(config)) return config;
+  // A config `defineConfig` made is returned as it is. Any other sanitized
+  // config is sanitized again, keeping the retention it resolved
+  // (`resolvedRetention`), so sanitizing is idempotent either way.
+  if (isValidatedConfig(config)) return config;
   // The environment badge's label and tone, refused at boot rather than drawn
   // wrong on every dashboard.
   checkedAdminEnvironment(config.admin?.environment);
@@ -1694,10 +1714,8 @@ export function sanitizeConfig(config: NextlyConfig): SanitizedNextlyConfig {
   // What the configuration wrote of the deprecated setting, kept off the published type for the
   // start's warning alone. A config sanitized already, as the CLI sanitizes an export written with
   // `defineConfig` again, carries it under the symbol and keeps it.
-  const result = recordPerLanguageStorageWritten(
+  return recordPerLanguageStorageWritten(
     sanitized,
     config.experimental?.perLanguageStorage ?? perLanguageStorageWritten(config)
   );
-  Object.defineProperty(result, SANITIZED, { value: true, enumerable: false });
-  return result;
 }

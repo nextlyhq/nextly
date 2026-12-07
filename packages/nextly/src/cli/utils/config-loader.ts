@@ -99,7 +99,7 @@ import {
   configurationProblems,
 } from "../../shared/lib/config-problems";
 import { consoleLogger } from "../../shared/types";
-import { isSanitizedConfig } from "../../shared/types/config";
+import { isValidatedConfig } from "../../shared/types/config";
 
 import { bundleAndRequire } from "./config-bundler";
 
@@ -941,9 +941,11 @@ async function loadConfigInternal(
     // Kept as written: the transformers below receive copies of it
     // (`setupTransformerInput`), and `config` is rebuilt from their result,
     // so this stays the untransformed config a boot starts from. An export
-    // `defineConfig` already made is taken as it is, since it is the config
-    // the app's own boot reads; any other is validated and sanitized here.
-    const appConfig = isSanitizedConfig(rawConfig)
+    // `defineConfig` already made is taken as it is, since it was validated
+    // and sanitized there and is the config the app's own boot reads; any
+    // other, one the bare `sanitizeConfig` made included, is validated and
+    // sanitized here.
+    const appConfig = isValidatedConfig(rawConfig)
       ? rawConfig
       : defineConfig(rawConfig);
     let config = appConfig;
