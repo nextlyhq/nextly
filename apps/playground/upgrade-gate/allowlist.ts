@@ -90,6 +90,13 @@ const AVATAR_INDEX_ADDED =
 const ATTRIBUTION_INDEX_ADDED =
   "Two indexes on the activity log back reading one agent's or one agent session's rows, newest first. Building an index changes no row.";
 
+/**
+ * Why the Activity log read's eight indexes are created: each leads with a
+ * column one of its filters reads, then the time it pages by.
+ */
+const ACTIVITY_LOG_READ_INDEX_ADDED =
+  "Eight indexes on the activity and security logs back the Activity log read's filters (who acted and how, one entry, an action, a door, an agent and an agent session), newest first. Building an index changes no row; on PostgreSQL and SQLite writes to the table wait while it builds.";
+
 /** Why the table of command-line sign-ins and agent passes is created. */
 const CLI_CREDENTIALS_KEPT =
   "The sign-ins and passes the command line and agents hold are stored from the first one made after the upgrade. The table is new, so nothing an installation held lives in it.";
@@ -116,6 +123,13 @@ const INBOX_COLUMN_ADDED =
 /** Why the notices table's two Inbox indexes are created. */
 const INBOX_INDEX_ADDED =
   "Two indexes on the notices table back reading one person's open alerts and one tab of their Inbox, newest first. Building an index changes no row; the table's existing indexes stay.";
+
+/**
+ * Why the jobs table gains a person's marks: a running job's cancel mark and
+ * the list of who retried or cancelled it.
+ */
+const JOB_PERSON_MARKS_ADDED =
+  "The jobs table gains three nullable columns: when a person cancelled a running job, who retried or cancelled a job and when, and the dedupe key a failed job released, which a retry gives back. Each is new and NULL on every job an installation already holds, so nothing it held changes.";
 
 /**
  * Why the form builder's private files table is created, and its uploads
@@ -192,6 +206,44 @@ export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
     operation: "create index media.media_sha256_idx: btree (sha256)",
     dialects: ["mysql"],
     reason: MEDIA_FINGERPRINT_INDEXED,
+  },
+  {
+    operation:
+      "add column nextly_jobs.cancel_requested_at: timestamp with time zone null",
+    dialects: ["postgresql"],
+    reason: JOB_PERSON_MARKS_ADDED,
+  },
+  {
+    operation: "add column nextly_jobs.cancel_requested_at: datetime(3) null",
+    dialects: ["mysql"],
+    reason: JOB_PERSON_MARKS_ADDED,
+  },
+  {
+    operation: "add column nextly_jobs.cancel_requested_at: integer null",
+    dialects: ["sqlite"],
+    reason: JOB_PERSON_MARKS_ADDED,
+  },
+  {
+    operation: "add column nextly_jobs.person_actions: text null",
+    dialects: ["postgresql", "sqlite"],
+    reason: JOB_PERSON_MARKS_ADDED,
+  },
+  {
+    operation: "add column nextly_jobs.released_dedupe_key: text null",
+    dialects: ["postgresql", "sqlite"],
+    reason: JOB_PERSON_MARKS_ADDED,
+  },
+  {
+    operation:
+      "add column nextly_jobs.released_dedupe_key: varchar(191) null collate utf8mb4_0900_ai_ci",
+    dialects: ["mysql"],
+    reason: JOB_PERSON_MARKS_ADDED,
+  },
+  {
+    operation:
+      "add column nextly_jobs.person_actions: text null collate utf8mb4_0900_ai_ci",
+    dialects: ["mysql"],
+    reason: JOB_PERSON_MARKS_ADDED,
   },
   {
     operation: "add column nextly_webhooks.failure_count: integer null",
@@ -1142,6 +1194,149 @@ export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
       "create index nextly_notices.nextly_notices_tab_idx: (user_id, intent, done_at, updated_at, id)",
     dialects: ["sqlite"],
     reason: INBOX_INDEX_ADDED,
+  },
+  {
+    operation:
+      "create index activity_log.idx_activity_log_action: USING btree (action, created_at)",
+    dialects: ["postgresql"],
+    reason: ACTIVITY_LOG_READ_INDEX_ADDED,
+  },
+  {
+    operation:
+      "create index activity_log.idx_activity_log_actor_type: USING btree (actor_type, created_at)",
+    dialects: ["postgresql"],
+    reason: ACTIVITY_LOG_READ_INDEX_ADDED,
+  },
+  {
+    operation:
+      "create index activity_log.idx_activity_log_door: USING btree (door, created_at)",
+    dialects: ["postgresql"],
+    reason: ACTIVITY_LOG_READ_INDEX_ADDED,
+  },
+  {
+    operation:
+      "create index activity_log.idx_activity_log_entry: USING btree (entry_id, created_at)",
+    dialects: ["postgresql"],
+    reason: ACTIVITY_LOG_READ_INDEX_ADDED,
+  },
+  {
+    operation:
+      "create index audit_log.idx_audit_log_actor_kind: USING btree (actor_kind, created_at)",
+    dialects: ["postgresql"],
+    reason: ACTIVITY_LOG_READ_INDEX_ADDED,
+  },
+  {
+    operation:
+      "create index audit_log.idx_audit_log_agent_name: USING btree (agent_name, created_at)",
+    dialects: ["postgresql"],
+    reason: ACTIVITY_LOG_READ_INDEX_ADDED,
+  },
+  {
+    operation:
+      "create index audit_log.idx_audit_log_agent_session: USING btree (agent_session_id, created_at)",
+    dialects: ["postgresql"],
+    reason: ACTIVITY_LOG_READ_INDEX_ADDED,
+  },
+  {
+    operation:
+      "create index audit_log.idx_audit_log_door: USING btree (door, created_at)",
+    dialects: ["postgresql"],
+    reason: ACTIVITY_LOG_READ_INDEX_ADDED,
+  },
+  {
+    operation:
+      "create index activity_log.idx_activity_log_action: btree (action, created_at)",
+    dialects: ["mysql"],
+    reason: ACTIVITY_LOG_READ_INDEX_ADDED,
+  },
+  {
+    operation:
+      "create index activity_log.idx_activity_log_actor_type: btree (actor_type, created_at)",
+    dialects: ["mysql"],
+    reason: ACTIVITY_LOG_READ_INDEX_ADDED,
+  },
+  {
+    operation:
+      "create index activity_log.idx_activity_log_door: btree (door, created_at)",
+    dialects: ["mysql"],
+    reason: ACTIVITY_LOG_READ_INDEX_ADDED,
+  },
+  {
+    operation:
+      "create index activity_log.idx_activity_log_entry: btree (entry_id, created_at)",
+    dialects: ["mysql"],
+    reason: ACTIVITY_LOG_READ_INDEX_ADDED,
+  },
+  {
+    operation:
+      "create index audit_log.idx_audit_log_actor_kind: btree (actor_kind, created_at)",
+    dialects: ["mysql"],
+    reason: ACTIVITY_LOG_READ_INDEX_ADDED,
+  },
+  {
+    operation:
+      "create index audit_log.idx_audit_log_agent_name: btree (agent_name, created_at)",
+    dialects: ["mysql"],
+    reason: ACTIVITY_LOG_READ_INDEX_ADDED,
+  },
+  {
+    operation:
+      "create index audit_log.idx_audit_log_agent_session: btree (agent_session_id, created_at)",
+    dialects: ["mysql"],
+    reason: ACTIVITY_LOG_READ_INDEX_ADDED,
+  },
+  {
+    operation:
+      "create index audit_log.idx_audit_log_door: btree (door, created_at)",
+    dialects: ["mysql"],
+    reason: ACTIVITY_LOG_READ_INDEX_ADDED,
+  },
+  {
+    operation:
+      "create index activity_log.idx_activity_log_action: (action, created_at)",
+    dialects: ["sqlite"],
+    reason: ACTIVITY_LOG_READ_INDEX_ADDED,
+  },
+  {
+    operation:
+      "create index activity_log.idx_activity_log_actor_type: (actor_type, created_at)",
+    dialects: ["sqlite"],
+    reason: ACTIVITY_LOG_READ_INDEX_ADDED,
+  },
+  {
+    operation:
+      "create index activity_log.idx_activity_log_door: (door, created_at)",
+    dialects: ["sqlite"],
+    reason: ACTIVITY_LOG_READ_INDEX_ADDED,
+  },
+  {
+    operation:
+      "create index activity_log.idx_activity_log_entry: (entry_id, created_at)",
+    dialects: ["sqlite"],
+    reason: ACTIVITY_LOG_READ_INDEX_ADDED,
+  },
+  {
+    operation:
+      "create index audit_log.idx_audit_log_actor_kind: (actor_kind, created_at)",
+    dialects: ["sqlite"],
+    reason: ACTIVITY_LOG_READ_INDEX_ADDED,
+  },
+  {
+    operation:
+      "create index audit_log.idx_audit_log_agent_name: (agent_name, created_at)",
+    dialects: ["sqlite"],
+    reason: ACTIVITY_LOG_READ_INDEX_ADDED,
+  },
+  {
+    operation:
+      "create index audit_log.idx_audit_log_agent_session: (agent_session_id, created_at)",
+    dialects: ["sqlite"],
+    reason: ACTIVITY_LOG_READ_INDEX_ADDED,
+  },
+  {
+    operation: "create index audit_log.idx_audit_log_door: (door, created_at)",
+    dialects: ["sqlite"],
+    reason: ACTIVITY_LOG_READ_INDEX_ADDED,
   },
   {
     operation: "create table dc_form_files",

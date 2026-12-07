@@ -4,9 +4,6 @@ import {
   STARTS,
   type PlanAnswers,
 } from "../plan";
-import type { ProjectApproach } from "../types";
-
-import { APPROACHES } from "./choices";
 
 /** What a run without a terminal was told, and what it found on disk. */
 export interface AnswersGiven {
@@ -22,9 +19,6 @@ export interface AnswersGiven {
   targetLabel: string;
   /** The setup plan's answers given, by flags or a preset. */
   answers: PlanAnswers;
-  /** `--template blog`, which keeps its schema approach question. */
-  blog: boolean;
-  approach?: ProjectApproach;
   databaseUrl?: string;
 }
 
@@ -45,9 +39,6 @@ export function missingAnswers(given: AnswersGiven): string[] {
   return [
     ...targetAnswers(given),
     ...(start ? [] : [`--start <${STARTS.join("|")}>`]),
-    ...(given.blog && !given.approach && !given.defaults
-      ? [`--approach <${APPROACHES.join("|")}> (for the blog template)`]
-      : []),
     ...(start === "plugin" ? [] : appAnswers(given)),
   ];
 }

@@ -12,7 +12,11 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 
 import { invalidChoiceMessage } from "../lib/suggest";
-import type { CreateNextlyOptions, DatabaseType, ProjectType } from "../types";
+import type {
+  CreateNextlyOptions,
+  DatabaseType,
+  StartTemplate,
+} from "../types";
 import { detectAppPackageManager, detectPackageManager } from "../utils/detect";
 
 import { answerApplies, resolvePlan } from "./resolve";
@@ -53,6 +57,7 @@ export interface FlagValues {
   database?: string;
   skills?: boolean;
   approach?: string;
+  branch?: string;
 }
 
 /** What the command line answered. */
@@ -60,16 +65,47 @@ export interface FlagAnswers {
   answers: PlanAnswers;
   /** One line for each old spelling used, naming its new one. */
   notices: string[];
-  /**
-   * `--template blog`: the Blog template keeps today's path beside the plan
-   * until it is removed, and the plan holds a Blank start for it.
-   */
-  blog: boolean;
 }
 
 /** A command line that can't make a plan, said in one line. */
 export class FlagRefusal extends Error {
   override name = "FlagRefusal";
+}
+
+/**
+ * A choice that was removed, refused (exit 2) rather than read as another:
+ * the run stops before anything is written and says where to go instead.
+ */
+export class RemovedChoice extends Error {
+  override name = "RemovedChoice";
+}
+
+/** The Blog template's old name, kept only to refuse it with the way on. */
+export const REMOVED_BLOG_TEMPLATE: string = "blog";
+
+/**
+ * What a run asking for the Blog template is told. It names the guide for
+ * writing a site's pages in code and the Website start, the two ways on, and
+ * that the run stopped with nothing written.
+ */
+export const BLOG_REMOVED_MESSAGE: string =
+  "The Blog template was removed. To write your own blog pages in code, start Blank " +
+  'and follow "Build your front end in code": ' +
+  "https://nextlyhq.com/docs/guides/build-your-front-end-in-code. " +
+  "For a site you design visually, with a blog among its pages, use --start website. " +
+  "Nothing was written.";
+
+/**
+ * The refusal for a removed choice among the flags, or undefined when none
+ * was given. Checked before anything else a run does, so a removed choice
+ * writes, asks and sends nothing.
+ */
+export function removedChoiceOf(
+  flags: Pick<FlagValues, "template">
+): string | undefined {
+  return flags.template === REMOVED_BLOG_TEMPLATE
+    ? BLOG_REMOVED_MESSAGE
+    : undefined;
 }
 
 /** The old `--database` values, the new ones beside them. */
@@ -150,14 +186,9 @@ function renamed(old: string, now: string): string {
 const APPROACH_RETIRED =
   "--approach changes nothing now: the schema approach question was retired, because code and the Schema Builder mix freely.";
 
-/**
- * The start an old `--template` names: the plan's start, or the Blog,
- * which keeps today's path beside the plan.
- */
-function templateStart(template: string): Start | "blog" {
-  if (template === "blog") return "blog";
-  return one("--template", template, [...STARTS, "blog"]) as Start;
-}
+/** The notice for `--branch`, which chose where a start was downloaded from. */
+const BRANCH_RETIRED =
+  "--branch changes nothing now: no start is downloaded any more; every start comes with the installer.";
 
 /** Refuses an old spelling and a new one that disagree, naming both. */
 function agree<T>(
@@ -183,6 +214,11 @@ function agree<T>(
  * @experimental
  */
 export function answersFromFlags(flags: FlagValues): FlagAnswers {
+  // Before any other check, so `-t blog` is refused as removed whatever
+  // else the command line holds.
+  const removed = removedChoiceOf(flags);
+  if (removed !== undefined) throw new RemovedChoice(removed);
+
   const notices: string[] = [];
   const answers: PlanAnswers = {
     start: one("--start", flags.start, STARTS),
@@ -201,23 +237,16 @@ export function answersFromFlags(flags: FlagValues): FlagAnswers {
     git: flags.git,
   };
 
-  let blog = false;
   if (flags.template !== undefined) {
-    const start = templateStart(flags.template);
+    const start = one("--template", flags.template, STARTS);
     agree(
       `--template ${flags.template}`,
       start,
       `--start ${flags.start}`,
       answers.start
     );
-    if (start === "blog") {
-      blog = true;
-      // The Blog is a site, so its other answers are a Blank start's.
-      answers.start = "blank";
-    } else {
-      answers.start = start;
-      notices.push(renamed(`--template ${start}`, `--start ${start}`));
-    }
+    answers.start = start;
+    notices.push(renamed(`--template ${start}`, `--start ${start}`));
   }
 
   if (flags.database !== undefined) {
@@ -244,11 +273,12 @@ export function answersFromFlags(flags: FlagValues): FlagAnswers {
     notices.push(renamed("--no-skills", "--agents none"));
   }
 
-  // The Blog still has its two approaches until it is removed; for every
-  // other start the flag chooses nothing.
-  if (flags.approach !== undefined && !blog) notices.push(APPROACH_RETIRED);
+  // Retired flags still parse for a few releases, choose nothing, and say
+  // why, so an old script keeps running.
+  if (flags.approach !== undefined) notices.push(APPROACH_RETIRED);
+  if (flags.branch !== undefined) notices.push(BRANCH_RETIRED);
 
-  return { answers: definedOnly(answers), notices, blog };
+  return { answers: definedOnly(answers), notices };
 }
 
 /** `answers` without the keys left undefined, so a spread never clears one. */
@@ -376,8 +406,7 @@ function insideGitRepository(folder: string): boolean {
 }
 
 /** The template today's creation code makes for the plan's start. */
-export function projectTypeFor(start: Start, blog: boolean): ProjectType {
-  if (blog) return "blog";
+export function projectTypeFor(start: Start): StartTemplate {
   // No Website template exists yet: a Website start is made as a Blank one.
   return start === "plugin" ? "plugin" : "blank";
 }

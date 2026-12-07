@@ -76,6 +76,7 @@ import {
   fixedColumnLayout,
   LIST_TABLE,
   ROW_ACTIONS_COLUMN,
+  ROW_ACTIONS_NAMED_FOR,
   ROW_ACTIONS_TRIGGER,
   SELECTION_COLUMN,
 } from "./row-actions";
@@ -87,6 +88,7 @@ import {
   type PlacedRow,
   type RowSection,
 } from "./row-groups";
+import { useTableScrollsAcross } from "./scroll-across";
 import type {
   CellContext,
   DataTableGroup,
@@ -131,6 +133,14 @@ export interface DataTableViewProps<Row extends object> {
   selection?: DataTableSelection<Row>;
   /** Per-row action menu (three-dots). */
   rowActions?: (row: Row) => RowAction<Row>[];
+  /**
+   * The accessible name of a row's actions button, such as
+   * `row => \`Actions for ${row.title}\``. Left out, or `undefined` for a
+   * row, the button is named "Actions for" and the text of the row's primary
+   * cell, so each row's button is told apart rather than every one reading
+   * the same.
+   */
+  rowActionsLabel?: (row: Row) => string | undefined;
   /**
    * Draw the rows in groups, each under a header row with its title, a badge,
    * a count and actions. In the table each group is its own row group, named
@@ -544,10 +554,31 @@ function DetailToggle({
  * second line against the card's border.
  */
 /**
+ * How a row's actions button is named: by the page's own `label`, or else as
+ * the list's hidden "Actions for" text (`namedForId`) followed by the row's
+ * identifying cell (`nameId`). A menu button's name says what its menu acts
+ * on, so a screen reader moving down a list hears which row each one is for.
+ * The words are kept once per list, outside the rows, rather than in each
+ * button, so no cell's text gains them.
+ */
+function rowActionsNaming({
+  label,
+  nameId,
+  namedForId,
+}: {
+  label?: string;
+  nameId: string;
+  namedForId: string;
+}): { "aria-label"?: string; "aria-labelledby"?: string } {
+  if (label) return { "aria-label": label };
+  return { "aria-labelledby": `${namedForId} ${nameId}` };
+}
+
+/**
  * A row's action menu, built only when the person opens it. A list draws one
  * per row, twice (the table and the cards), so building every menu up front
  * mounted dozens of menus nobody opened. Until it first opens, the row draws
- * its button alone: in the same place, named "Row actions", announced as
+ * its button alone: in the same place, named for its row, announced as
  * opening a menu, and opening it by a click, Enter, Space or Arrow Down. The
  * menu is then built open, focused as the menu focuses itself when opened that
  * way (its first item from the keyboard), and stays built for the next time,
@@ -556,9 +587,18 @@ function DetailToggle({
 function RowActionsMenu<Row extends object>({
   row,
   actions,
+  label,
+  nameId,
+  namedForId,
 }: {
   row: Row;
   actions: RowAction<Row>[];
+  /** The page's own name for the button, from `rowActionsLabel`. */
+  label?: string;
+  /** The row's identifying cell, which names the button otherwise. */
+  nameId: string;
+  /** The list's hidden "Actions for" text, which starts that name. */
+  namedForId: string;
 }): JSX.Element {
   // How it was first opened, or null while it has never been: the keyboard
   // opens it on its first item, as the built menu does.
@@ -590,13 +630,14 @@ function RowActionsMenu<Row extends object>({
     setOpen(true);
   };
 
+  const naming = rowActionsNaming({ label, nameId, namedForId });
   const icon = <MoreHorizontal className="h-4 w-4" />;
   if (firstOpen === null) {
     return (
       <Button
         {...ROW_ACTIONS_TRIGGER}
+        {...naming}
         type="button"
-        aria-label="Row actions"
         aria-haspopup="menu"
         aria-expanded={false}
         data-state="closed"
@@ -621,7 +662,7 @@ function RowActionsMenu<Row extends object>({
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
-        <Button {...ROW_ACTIONS_TRIGGER} aria-label="Row actions">
+        <Button {...ROW_ACTIONS_TRIGGER} {...naming}>
           {icon}
         </Button>
       </DropdownMenuTrigger>
@@ -670,6 +711,25 @@ function RowActionsMenu<Row extends object>({
 
 const LAST_SHOWN_ROW_FLAT = "[&>tr:not(:has(~tr:not([hidden])))]:border-b-0";
 
+/**
+ * The box the table scrolls across in. The table primitive wraps its table
+ * in a scrolling box of its own, which takes no props; that box is let
+ * overflow here (`[&>div]:overflow-visible`), so this one, which the view
+ * can measure and name, is the only one that scrolls. `peer` lets the ring
+ * drawn over it (below) follow its focus.
+ */
+const TABLE_SCROLL_BOX =
+  "peer overflow-x-auto focus-visible:outline-none [&>div]:overflow-visible";
+
+/**
+ * The scroll box's focus ring: the shared Button's ring, drawn inside the
+ * box's edge, since the surface around it clips. It is drawn by a layer laid
+ * over the box rather than by the box itself, whose own outline is painted
+ * beneath the table: the header row's background covered its top edge.
+ */
+const TABLE_SCROLL_BOX_RING =
+  "pointer-events-none absolute inset-0 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-[-2px] peer-focus-visible:outline-ring";
+
 export function DataTableView<Row extends object>({
   columns,
   rows,
@@ -679,6 +739,7 @@ export function DataTableView<Row extends object>({
   primaryColumn,
   selection,
   rowActions,
+  rowActionsLabel,
   grouping,
   rowDetail,
   sort,
@@ -825,12 +886,22 @@ export function DataTableView<Row extends object>({
     }
   };
 
-  const renderRowActions = (row: Row) => {
+  // `nameId` is the row's in the view drawing it (see `describeRow`), so the
+  // button is named by that view's identifying cell.
+  const renderRowActions = (row: Row, nameId: string) => {
     const actions = [...(rowActions?.(row) ?? []), ...pluginRowActions].filter(
       a => isActionVisible(a, row)
     );
     if (actions.length === 0) return null;
-    return <RowActionsMenu row={row} actions={actions} />;
+    return (
+      <RowActionsMenu
+        row={row}
+        actions={actions}
+        label={rowActionsLabel?.(row)}
+        nameId={nameId}
+        namedForId={namedForId}
+      />
+    );
   };
 
   // The columns before the data: the detail toggle's, then the selection's. A
@@ -842,6 +913,9 @@ export function DataTableView<Row extends object>({
   // from the row's place in the list rather than its id, which may hold
   // characters an id list cannot. Prefixed per view: both views are mounted.
   const baseId = useId();
+  // The hidden "Actions for" text every row's actions button starts its name
+  // with (see `rowActionsNaming`).
+  const namedForId = `${baseId}-actions-for`;
   const placed = useMemo<PlacedRow<Row>[]>(
     () => rows.map((row, index) => ({ row, id: getRowId(row), index })),
     [rows, getRowId]
@@ -967,7 +1041,7 @@ export function DataTableView<Row extends object>({
               className={ROW_ACTIONS_COLUMN}
               onClick={e => e.stopPropagation()}
             >
-              {renderRowActions(row)}
+              {renderRowActions(row, nameId)}
             </TableCell>
           )}
         </TableRow>
@@ -1088,7 +1162,7 @@ export function DataTableView<Row extends object>({
                 aria-label="Select row"
               />
             )}
-            {renderRowActions(row)}
+            {renderRowActions(row, nameId)}
           </div>
         </CardHeader>
         {cardSecondary.length > 0 && (
@@ -1229,6 +1303,13 @@ export function DataTableView<Row extends object>({
   // How tall the pager stands, kept for the list's outline next time.
   const rememberedPager = useRememberedListPager(registryKey);
 
+  // A table wider than its box can only be scrolled by a pointer unless the
+  // box itself takes focus (WCAG 2.1.1; axe's scrollable-region-focusable),
+  // so while it scrolls the box is a tab stop, named as the table is. While
+  // the table fits it is neither, and adds no stop to the tab order.
+  const [scrollBox, setScrollBox] = useState<HTMLDivElement | null>(null);
+  const scrollsAcross = useTableScrollsAcross(scrollBox);
+
   // The limit worth stating rather than hiding: a component that RETURNS null
   // still counts as content here, because no inspection of the node can know
   // what it renders without rendering it. That case draws an empty surface, and
@@ -1283,6 +1364,11 @@ export function DataTableView<Row extends object>({
 
   return (
     <div className={cn("@container/table w-full", className)}>
+      {hasRowActions && (
+        <span id={namedForId} hidden>
+          {ROW_ACTIONS_NAMED_FOR}
+        </span>
+      )}
       {error && (
         <div
           role="alert"
@@ -1316,8 +1402,17 @@ export function DataTableView<Row extends object>({
 
         {/* Desktop / wide: table view. Named as a table's outline names its
             rows, so a test can hold the two to one box. */}
-        <div data-frame-part="list-rows" className="hidden @md/table:block">
-          <div className="overflow-x-auto">
+        <div
+          data-frame-part="list-rows"
+          className="relative hidden @md/table:block"
+        >
+          <div
+            ref={setScrollBox}
+            className={TABLE_SCROLL_BOX}
+            role={scrollsAcross ? "region" : undefined}
+            aria-label={scrollsAcross ? ariaLabel : undefined}
+            tabIndex={scrollsAcross ? 0 : undefined}
+          >
             <Table
               aria-label={ariaLabel}
               className={cn(LIST_TABLE, fixedLayout && FIXED_LAYOUT_TABLE)}
@@ -1398,6 +1493,9 @@ export function DataTableView<Row extends object>({
               )}
             </Table>
           </div>
+          {scrollsAcross && (
+            <span aria-hidden="true" className={TABLE_SCROLL_BOX_RING} />
+          )}
         </div>
         {footerContent}
       </div>

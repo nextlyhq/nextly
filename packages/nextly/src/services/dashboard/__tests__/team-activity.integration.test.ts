@@ -215,7 +215,7 @@ describe.each(getConfiguredTestDialects())(
       ]);
     });
 
-    it("names a deleted entry's deletion, and no event its dropped marks would have decided", async () => {
+    it("names a deleted entry's deletion, and its publish as a publish though its marks are gone", async () => {
       const t = await boot(dialect);
       const posts = writesTo(t, POSTS);
       const id = await posts.create(at(4), { title: "Gone", status: "draft" });
@@ -224,13 +224,14 @@ describe.each(getConfiguredTestDialects())(
 
       // The document is gone, so its history is kept without its title, id or marks: the
       // deletion and the creation still say what they were, by their action alone, and the
-      // publish, which only its dropped marks said, names no event rather than reading as a save.
+      // publish keeps the event its marks said before they were dropped, which names no
+      // document.
       const rows = await card(as(EDITOR), 10);
       expect(
         rows.map(row => [row.collection, row.action, row.event, row.entryId])
       ).toEqual([
         [POSTS, "delete", "deleted", null],
-        [POSTS, "update", undefined, null],
+        [POSTS, "update", "published", null],
         [POSTS, "create", "created", null],
       ]);
     });
