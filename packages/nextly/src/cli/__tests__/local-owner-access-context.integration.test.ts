@@ -4,7 +4,10 @@
  * - the collections the configuration closes to super-admin are closed to the person acted as,
  *   a super-admin included, even in a process where nothing declared them;
  * - a code rule that limits someone to some languages is told the languages the command writes,
- *   so a restore into French is refused to an editor whose rule allows English alone.
+ *   so a restore into French is refused to an editor whose rule allows English alone, and one
+ *   into a language the site no longer has is judged as every language, never as the default
+ *   it would resolve to. Asked with the service container emptied, as a command's process has
+ *   it, so the languages come from the loaded configuration alone.
  *
  * Asked through `unmetNeeds` and `permittedEntities`, as the gate and the workflow commands ask.
  */
@@ -16,6 +19,8 @@ import {
   useStoredClosedMarks,
 } from "../../auth/access/closed-to-super-admin";
 import { defineCollection, text } from "../../config";
+import { container } from "../../di/container";
+import { normalizeLocalization } from "../../domains/i18n/config/normalize";
 import {
   giveRole,
   role,
@@ -60,8 +65,14 @@ const COLLECTIONS = [
   }),
 ];
 
-/** The configuration a command loaded; the site's languages are read from the booted site. */
-const CONFIG = { collections: COLLECTIONS };
+/** The configuration a command loaded, its languages as the loader hands them on. */
+const CONFIG = {
+  collections: COLLECTIONS,
+  localization: normalizeLocalization({
+    locales: ["en", "fr"],
+    defaultLocale: "en",
+  }),
+};
 
 let t: TestNextly | undefined;
 
@@ -133,10 +144,18 @@ describe.each(getConfiguredTestDialects())(
           CONFIG
         );
 
-      expect(await restoreInto("en")).toEqual([]);
-      expect(await restoreInto("fr")).toEqual(["update-posts"]);
-      // Every language, where the command does not name one.
-      expect(await restoreInto()).toEqual(["update-posts"]);
+      // A command's process: no service registered, the configuration it loaded its only source.
+      const booted = container.detach();
+      try {
+        expect(await restoreInto("en")).toEqual([]);
+        expect(await restoreInto("fr")).toEqual(["update-posts"]);
+        // A language the site no longer configures restores under its own name, not English.
+        expect(await restoreInto("de")).toEqual(["update-posts"]);
+        // Every language, where the command does not name one.
+        expect(await restoreInto()).toEqual(["update-posts"]);
+      } finally {
+        container.restore(booted);
+      }
     });
   }
 );

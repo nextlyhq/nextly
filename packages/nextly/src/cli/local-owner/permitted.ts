@@ -31,7 +31,7 @@ import {
 } from "../../auth/access/gate-adapters";
 import {
   everyLanguage,
-  registeredWriteLanguagesFor,
+  registeredWriteAsNamedLanguagesFor,
   withRuleLanguage,
 } from "../../auth/access/rule-language";
 import { readStoredClosedMarks } from "../../domains/meta/closed-to-super-admin-marks";
@@ -91,7 +91,10 @@ export function withAccessContext<T>(
 
 /**
  * Whether `person` may take `action` on `entity`, as the entity's gate judges it, its rules told
- * `languages` (one language a command writes), or every language where it names none.
+ * `languages` (one language a command writes, kept under its own name: a restore writes archived
+ * values under the language they were archived in, so one the site no longer configures is
+ * judged as every language, never as the default it would resolve to), or every language where
+ * it names none.
  */
 async function mayAct(
   adapter: DrizzleAdapter,
@@ -107,7 +110,7 @@ async function mayAct(
   const language =
     languages === undefined
       ? everyLanguage()
-      : registeredWriteLanguagesFor(languages);
+      : registeredWriteAsNamedLanguagesFor(languages);
   const verdict = await withRuleLanguage(language, () =>
     entity.kind === "collection"
       ? collectionGateVerdict({
