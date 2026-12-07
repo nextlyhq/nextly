@@ -33,6 +33,7 @@ import {
 import type { CollectionsHandler } from "../../../../services/collections-handler";
 import type { SingleEntryService } from "../../../../services/singles/single-entry-service";
 import { TRANSLATION_SOURCES_TABLE } from "../../../../schemas/translation-sources";
+import { TRANSLATION_SUGGESTIONS_TABLE } from "../../../../schemas/translation-suggestions";
 import { valueFingerprint } from "../../provenance/value-fingerprint";
 import type { DocumentCaller, TranslatedDocument } from "../document-access";
 import {
@@ -511,6 +512,88 @@ describe("translation units of a top-level component", () => {
           { field: "label" },
         ])
       );
+    }
+  );
+
+  it.each(SITES)(
+    "$kind: forgets every language's record and suggestion of an instance a save removes",
+    async ({ dialect, kind }) => {
+      await boot(dialect);
+      const document = await made(kind, {
+        title: "A page",
+        features: [{ label: "Fast" }, { label: "Slow" }],
+      });
+      const [kept, removed] = await featureIds(document);
+      const address = (id: string): UnitAddress => [
+        { field: "features" },
+        { row: id },
+        { field: "label" },
+      ];
+      // Both texts are translated into Spanish, and one more suggestion for
+      // the text of the instance about to go waits.
+      for (const [id, from] of [
+        [kept, "Fast"],
+        [removed, "Slow"],
+      ] as const) {
+        const made_ = await submitSuggestion(
+          document,
+          TRUSTED,
+          suggested(address(id), `${from} es`, from)
+        );
+        await acceptSuggestion(document, ANN, { locale: "es", id: made_ });
+      }
+      await submitSuggestion(
+        document,
+        TRUSTED,
+        suggested(address(removed), "lento", "Slow")
+      );
+      const under = `features#${removed}`;
+      expect(
+        (await recordsOf(document, "es")).some(row =>
+          row.fieldPath.startsWith(under)
+        )
+      ).toBe(true);
+      // An English save keeps the one instance alone.
+      const body = {
+        features: [{ id: kept, label: "Fast" }],
+        _overwrite: true,
+      };
+      const as = { overrideAccess: true, locale: "en" };
+      const saved =
+        document.kind === "single"
+          ? await singles().update(document.slug, body, as)
+          : await handler().updateEntry(
+              { collectionName: document.slug, entryId: document.id, ...as },
+              body
+            );
+      expect(saved).toMatchObject({ success: true });
+      const records = await t!.adapter.select<{
+        scopeSlug: string;
+        fieldPath: string;
+      }>(PROVENANCE);
+      expect(
+        records.filter(
+          row =>
+            row.scopeSlug === document.slug && row.fieldPath.startsWith(under)
+        )
+      ).toEqual([]);
+      const suggestions = await t!.adapter.select<{
+        scopeSlug: string;
+        unitAddress: unknown;
+      }>(TRANSLATION_SUGGESTIONS_TABLE);
+      expect(
+        suggestions.filter(
+          row =>
+            row.scopeSlug === document.slug &&
+            JSON.stringify(row.unitAddress).includes(removed)
+        )
+      ).toEqual([]);
+      // The instance kept keeps its own.
+      expect(
+        (await recordsOf(document, "es")).some(row =>
+          row.fieldPath.startsWith(`features#${kept}`)
+        )
+      ).toBe(true);
     }
   );
 

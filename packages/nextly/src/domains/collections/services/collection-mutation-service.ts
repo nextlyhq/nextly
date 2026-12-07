@@ -16127,6 +16127,51 @@ export class CollectionMutationService extends BaseService {
   }
 
   /**
+   * Forgets, in every language, the records and suggestions of each instance a write removed from
+   * one of the document's top-level component fields, on `tx`, once the components' save is done:
+   * the instance's rows go in every language with it, so its text's records and suggestions would
+   * describe a unit the document no longer holds. `saved` is the component data as that save left
+   * it; a field it does not hold was not written, and keeps everything.
+   */
+  private async forgetRemovedComponentRows(
+    tx: TransactionContext,
+    args: {
+      entryId: string;
+      collectionName: string;
+      saved: Record<string, unknown>;
+      fields: readonly unknown[];
+    }
+  ): Promise<void> {
+    if (Object.keys(args.saved).length === 0) return;
+    const shapes = await componentFieldShapesOf(args.fields, tx.getDrizzle());
+    const written = [...shapes]
+      .filter(([field]) => args.saved[field] !== undefined)
+      .map(([field, shape]) => ({
+        field,
+        structure: args.saved[field],
+        shape,
+      }));
+    if (written.length === 0) return;
+    const document = {
+      scopeKind: "collection" as const,
+      scopeSlug: args.collectionName,
+      entryId: args.entryId,
+    };
+    if (await this.suggestionsKept(tx)) {
+      await forgetRemovedRowsSuggestions(tx, document, written, () =>
+        new VersionsRepository(tx).findAllWorkingDrafts(document)
+      );
+    }
+    if (!(await this.provenanceRecorded(tx))) return;
+    await forgetRemovedRowsProvenance(
+      tx,
+      document,
+      written,
+      await this.sourcePruning(tx)
+    );
+  }
+
+  /**
    * Remove a language's pending change, and free the base it was judged
    * against so retention may let that version go: once its content is live,
    * or once it no longer applies.
@@ -20243,6 +20288,12 @@ export class CollectionMutationService extends BaseService {
                 },
               });
             }
+            await this.forgetRemovedComponentRows(tx, {
+              entryId: params.entryId,
+              collectionName: params.collectionName,
+              saved: savedComponents,
+              fields,
+            });
           }
 
           // The write may not move the entry out of a filter that judged it:

@@ -188,13 +188,17 @@ export async function singleSourcePruning(
 
 /**
  * Forgets, in every language, the suggestions for and the record of each row a Single's write
- * removed from the structures it put on the main row, on its transaction.
+ * removed from the structures it put on the main row, or each instance it removed from a top-level
+ * component field, on its transaction.
  */
 async function forgetRemovedSingleRows(
   deps: Pick<SingleProvenanceDeps, "adapter" | "logger">,
   tx: TransactionContext,
   single: { slug: string; entryId: string },
-  written: readonly SharedStructureWritten[]
+  written: readonly Pick<
+    SharedStructureWritten,
+    "field" | "structure" | "shape"
+  >[]
 ): Promise<void> {
   if (written.length === 0) return;
   const document = {
@@ -379,4 +383,19 @@ export async function recordSingleProvenance(
     claims: write.claims,
     sources: await singleWriteSources(deps, tx, write, componentFields),
   });
+  // An instance the write removed from a component field goes in every language with its rows,
+  // so its text's records and suggestions go with it.
+  if (componentFields !== undefined && write.componentWrite !== undefined) {
+    const data = write.componentWrite.data;
+    await forgetRemovedSingleRows(
+      deps,
+      tx,
+      { slug: write.slug, entryId: write.entryId },
+      [...componentFields.shapes].map(([field, shape]) => ({
+        field,
+        structure: data[field],
+        shape,
+      }))
+    );
+  }
 }
