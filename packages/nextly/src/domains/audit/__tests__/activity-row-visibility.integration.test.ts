@@ -60,6 +60,8 @@ import {
   type ActivityViewer,
 } from "../activity-log-access";
 import { narrowingCondition } from "../activity-log-predicates";
+import { parseActivityLogQuery } from "../activity-log-query";
+import { listActivityLog } from "../activity-log-read";
 
 import { presetHolder, readerOf, session } from "./activity-log-viewers";
 
@@ -1483,6 +1485,27 @@ describe.each(getConfiguredTestDialects())(
       expect(
         warn.mock.calls.filter(([payload]) => "withheld" in (payload as object))
       ).toEqual([]);
+    });
+
+    it("says a page is incomplete when the owner check cannot be answered, even with nothing left to read", async () => {
+      const f = await boot(dialect);
+      // The control: the owner, checked, is shown the cross-site refusal.
+      const query = parseActivityLogQuery(
+        new URLSearchParams({ action: "csrf-failed" }),
+        { aiOff: false, pluginFilters: [] }
+      );
+      const reader = { auth: session(f.owner), caller: readerOf(f.owner) };
+      const whole = await listActivityLog(f.t.adapter, reader, query);
+      expect(whole.items.map(item => item.id)).toEqual(["security:av-csrf"]);
+      expect(whole.incomplete).toBe(false);
+
+      // Read as no owner, the cross-site refusal is an owner's alone, so no
+      // record is left to read at all: the page is empty, and still says it
+      // may be missing rows.
+      ownerCheck.failNext = 1;
+      const partial = await listActivityLog(f.t.adapter, reader, query);
+      expect(partial.items).toEqual([]);
+      expect(partial.incomplete).toBe(true);
     });
 
     it("judges a localized Single's preview-link row, and a collection's row naming no document, in the language each records", async () => {

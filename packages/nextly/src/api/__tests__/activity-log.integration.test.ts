@@ -31,7 +31,7 @@ process.env.NEXTLY_SECRET =
 
 import { randomUUID } from "node:crypto";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   grantTo,
@@ -39,6 +39,7 @@ import {
 } from "../../__tests__/fixtures/permission-holders";
 import { defineCollection, defineSingle, text } from "../../config";
 import { getDialectTables } from "../../database/index";
+import { POOL_WAIT_TIMEOUT_CODE } from "../../database/pool-wait-code";
 import { forgetAILock, recordAILock } from "../../domains/ai/ai-switch";
 import { presetHolder } from "../../domains/audit/__tests__/activity-log-viewers";
 import {
@@ -62,6 +63,23 @@ import {
 const POSTS = "al_posts";
 const RULES = "al_rules";
 const HOME = "al-home";
+/** Its read rule refuses everyone but an owner. */
+const LOCKED = "al_locked";
+/** Granted to the Admin preset alone. */
+const ADMIN_ONLY = "al_admin_only";
+/** Its read rule can be made unable to run. */
+const FRAGILE = "al_fragile";
+
+/** Whether the fragile collection's read rule cannot run, as a pool wait does. */
+const ruleFailure = vi.hoisted(() => ({ on: false }));
+const fragileRead = (): boolean => {
+  if (ruleFailure.on) {
+    throw Object.assign(new Error("waited for a database connection"), {
+      code: POOL_WAIT_TIMEOUT_CODE,
+    });
+  }
+  return true;
+};
 const KEY_ID = "al-key-till-sync";
 const ROLE_ID = "al-role-editor";
 const SESSION_ONE = "0b1c2d3e-4f50-4617-8899-aabbccddee01";
@@ -75,6 +93,7 @@ let current: TestNextly | undefined;
 
 afterEach(async () => {
   forgetAILock();
+  ruleFailure.on = false;
   await current?.destroy();
   current = undefined;
 });
@@ -107,6 +126,23 @@ async function boot(
         slug: RULES,
         grants: opened,
         access: { read: () => ({ title: { equals: "open" } }) },
+        fields: [text({ name: "title" })],
+      }),
+      defineCollection({
+        slug: LOCKED,
+        grants: opened,
+        access: { read: () => false },
+        fields: [text({ name: "title" })],
+      }),
+      defineCollection({
+        slug: ADMIN_ONLY,
+        grants: { presets: ["admin"] },
+        fields: [text({ name: "title" })],
+      }),
+      defineCollection({
+        slug: FRAGILE,
+        grants: opened,
+        access: { read: fragileRead },
         fields: [text({ name: "title" })],
       }),
     ],
@@ -459,8 +495,40 @@ async function writeFixture(
         metadata: { count: 1 },
       }
     ),
+    // A security row about a whole collection, naming it in its facts.
+    security(
+      "closure",
+      5,
+      { type: "people", source: "people" },
+      {
+        kind: "collection-super-admin-access-changed",
+        actorKind: "staff",
+        actorUserId: p.owner,
+        metadata: { collection: POSTS, before: "open", after: "closed" },
+      }
+    ),
   ]);
   return expected;
+}
+
+/**
+ * `count` rows naming the ruled collection's hidden entry, from `start`
+ * seconds on: rows the Editor may not see.
+ */
+function hiddenRows(
+  f: { owner: string; hidden: string },
+  count: number,
+  start: number
+) {
+  return Array.from({ length: count }, (_, i) => ({
+    id: `rules-hidden-${String(start + i).padStart(5, "0")}`,
+    createdAt: at(start + i),
+    actorType: "user",
+    userId: f.owner,
+    collection: RULES,
+    subjectKind: "collection",
+    entryId: f.hidden,
+  }));
 }
 
 /** The fixture label of an item, from the id the fixture gave its row. */
@@ -519,6 +587,7 @@ describe.each(getConfiguredTestDialects())(
         "deploy",
         "undeclared-area",
         "plugin-kind",
+        "closure",
       ]);
       expect(read.meta).toMatchObject({ hasNext: false, incomplete: false });
       const byLabel = new Map(read.items.map(item => [labelOf(item), item]));
@@ -661,6 +730,8 @@ describe.each(getConfiguredTestDialects())(
           "agent-read",
           "release-published",
           "download",
+          // A row about the whole collection, naming it only in its facts.
+          "closure",
         ])
       );
       expect(await o({ target: `single:${HOME}` })).toEqual(["home-saved"]);
@@ -694,6 +765,11 @@ describe.each(getConfiguredTestDialects())(
         ])
       );
       expect(await o({ action: "login-failed" })).toEqual(["failed-sign-in"]);
+      // An action no declaration knows is still applied, as the exact kind a
+      // row records: a removed plugin's rows are found by it, and one no row
+      // holds finds none, never every row.
+      expect(await o({ action: "acme.thing-done" })).toEqual(["plugin-kind"]);
+      expect(await o({ action: "acme.never-recorded" })).toEqual([]);
       expect(await o({ agent: "Cursor" })).toEqual(["agent-read"]);
       expect(await o({ agents: "only" })).toEqual(
         sorted(["post-published-by-agent", "agent-read"])
@@ -863,6 +939,39 @@ describe.each(getConfiguredTestDialects())(
       expect(editor.targets.collections).toContain(POSTS);
     });
 
+    it("offers only the collections and Singles the access decision lets the reader read", async () => {
+      const f = await boot(dialect);
+      type Choices = {
+        targets: { collections: string[]; singles: string[] };
+        incomplete: boolean;
+      };
+      const choicesOf = async (userId: string) =>
+        (await (
+          await get(userId, ["activity-log", "filters"])
+        ).json()) as Choices;
+      const editor = await choicesOf(f.editor);
+      // What the Editor reads, a filtered read included, and nothing else:
+      // not a collection whose rule refuses them, nor one they hold no grant
+      // on, whatever the database's narrowing keeps for them.
+      expect(editor.targets.collections).toEqual(
+        expect.arrayContaining([POSTS, RULES, FRAGILE])
+      );
+      expect(editor.targets.collections).not.toContain(LOCKED);
+      expect(editor.targets.collections).not.toContain(ADMIN_ONLY);
+      expect(editor.incomplete).toBe(false);
+      // The Admin holds the grant the Editor lacks.
+      expect((await choicesOf(f.admin)).targets.collections).toContain(
+        ADMIN_ONLY
+      );
+      // A collection whose check cannot run is not offered, and the answer
+      // says some may be missing.
+      ruleFailure.on = true;
+      const failing = await choicesOf(f.editor);
+      expect(failing.targets.collections).not.toContain(FRAGILE);
+      expect(failing.targets.collections).toContain(POSTS);
+      expect(failing.incomplete).toBe(true);
+    });
+
     it("pages through 1,200 rows while rows are written, finding each exactly once", async () => {
       const f = await boot(dialect);
       // 600 rows on each record, three to a second, so most pages end
@@ -949,11 +1058,9 @@ describe.each(getConfiguredTestDialects())(
 
     it("moves past a long run of rows its reader may not see, a bounded step at a time", async () => {
       const f = await boot(dialect);
-      // The custom reader reads the ruled collection, whose rule admits only
-      // the entry titled "open": every row here names the hidden one but the
-      // oldest, which names an open one.
-      const reader = await presetHolder(f.t, "editor");
-      await grantTo(f.t, reader, "read", ["activity-log"]);
+      // The Editor reads the ruled collection, whose rule admits only the
+      // entry titled "open": every row here names the hidden one but the
+      // oldest, which names an open one. More hidden rows than one page reads.
       const open = String(
         (
           await f.t.nextly.create({
@@ -973,25 +1080,44 @@ describe.each(getConfiguredTestDialects())(
           subjectKind: "collection",
           entryId: open,
         },
-        ...Array.from({ length: 300 }, (_, i) => ({
-          id: `rules-hidden-${String(i).padStart(3, "0")}`,
-          createdAt: at(1 + i),
-          actorType: "user",
-          userId: f.owner,
-          collection: RULES,
-          subjectKind: "collection",
-          entryId: f.hidden,
-        })),
+        ...hiddenRows(f, 2_300, 1),
       ]);
-      const first = await page(reader, { limit: "10" });
-      // Ten rounds of eleven rows read, none of them shown: short, and more.
+      const first = await page(f.editor, { limit: "10" });
+      // A page's worth of rows read, none of them shown: short, and more.
       expect(first.items).toEqual([]);
       expect(first.meta.hasNext).toBe(true);
-      const walked = await walk(reader, { limit: "10" });
+      const walked = await walk(f.editor, { limit: "10" });
       expect(walked.items.map(item => item.id)).toEqual([
         "activity:rules-open",
       ]);
-      expect(walked.pages).toBeGreaterThan(2);
+      expect(walked.pages).toBeGreaterThan(1);
+    });
+
+    it("answers the same whatever the page's size and however many rows it may not see, under the bound", async () => {
+      const f = await boot(dialect);
+      await emptyTheLog(f.t);
+      // Two stretches of rows the Editor may not see, ten and seven hundred,
+      // both under what one page reads, and nothing they may see.
+      await insertActivity(f.t, [
+        ...hiddenRows(f, 10, 0),
+        ...hiddenRows(f, 700, 1_000),
+      ]);
+      const stretch = (from: number, to: number) => ({
+        from: at(from).toISOString(),
+        to: at(to).toISOString(),
+      });
+      const answers = [];
+      for (const window of [stretch(0, 999), stretch(1_000, 1_999)]) {
+        for (const limit of ["1", "10", "100"]) {
+          const read = await page(f.editor, { ...window, limit });
+          answers.push({ items: read.items, hasNext: read.meta.hasNext });
+        }
+      }
+      // A page of one reads as far as a page of a hundred, so neither the
+      // page's size nor the number of hidden rows changes the answer.
+      for (const answer of answers) {
+        expect(answer).toEqual({ items: [], hasNext: false });
+      }
     });
   }
 );
