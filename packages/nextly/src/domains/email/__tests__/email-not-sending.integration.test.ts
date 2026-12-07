@@ -856,7 +856,7 @@ describe.each(getConfiguredTestDialects())(
       const began = Date.parse(fixed.occurrence);
       await t.adapter.updateCount(
         EMAIL_QUEUE_TABLE,
-        { updatedAt: began + 30_000 },
+        { settledAt: began + 30_000, updatedAt: began + 30_000 },
         { and: [{ column: "id", op: "=", value: later }] }
       );
       await t.adapter.updateCount(
@@ -896,7 +896,7 @@ describe.each(getConfiguredTestDialects())(
       const now = Date.now();
       await t.adapter.updateCount(
         EMAIL_QUEUE_TABLE,
-        { updatedAt: now + 30_000 },
+        { settledAt: now + 30_000, updatedAt: now + 30_000 },
         { and: [{ column: "id", op: "=", value: later }] }
       );
       await t.adapter.updateCount(
