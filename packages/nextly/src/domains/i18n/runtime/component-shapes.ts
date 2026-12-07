@@ -96,14 +96,7 @@ export async function componentFieldShapesOf(
   fields: readonly unknown[],
   executor?: unknown
 ): Promise<Map<string, SharedStructureShape>> {
-  const named = fields.filter(
-    (field): field is StructuredField & { name: string; type: string } =>
-      typeof field === "object" &&
-      field !== null &&
-      typeof (field as { name?: unknown }).name === "string" &&
-      typeof (field as { type?: unknown }).type === "string"
-  );
-  const placing = named.filter(field => {
+  const placing = namedFieldsOf(fields).filter(field => {
     const { single, many } = extractFieldGroupReferences(field);
     return many !== undefined || single !== undefined;
   });
@@ -167,6 +160,19 @@ export async function componentFieldShapesOf(
   return shapes;
 }
 
+/** The field definitions of `fields` with a string name and type, in their order; the rest dropped. */
+function namedFieldsOf(
+  fields: readonly unknown[]
+): (StructuredField & { name: string; type: string })[] {
+  return fields.filter(
+    (field): field is StructuredField & { name: string; type: string } =>
+      typeof field === "object" &&
+      field !== null &&
+      typeof (field as { name?: unknown }).name === "string" &&
+      typeof (field as { type?: unknown }).type === "string"
+  );
+}
+
 /** The slugs of the components one field places: one, a zone's several, or none. */
 function placedComponentSlugsOf(field: StructuredField): readonly string[] {
   const { single, many } = extractFieldGroupReferences(field);
@@ -185,13 +191,7 @@ export async function containerShapesOf(
   fields: readonly unknown[],
   executor?: unknown
 ): Promise<Map<string, SharedStructureShape>> {
-  const named = fields.filter(
-    (field): field is StructuredField & { name: string; type: string } =>
-      typeof field === "object" &&
-      field !== null &&
-      typeof (field as { name?: unknown }).name === "string" &&
-      typeof (field as { type?: unknown }).type === "string"
-  );
+  const named = namedFieldsOf(fields);
   const placing = named.filter(field => placesComponent(field));
   let fieldsOf: ComponentFieldsOf | undefined;
   if (placing.length > 0) {
