@@ -134,6 +134,13 @@ describe("the lists read from the declarations", () => {
   });
 });
 
+/** A person's update, naming no agent: the columns an agent's read is told by. */
+const BY_A_PERSON = {
+  action: "update",
+  agentName: null,
+  agentSessionId: null,
+} as const;
+
 describe("a stored row is placed by its kind's declaration", () => {
   it.each(Object.entries(SECURITY_KINDS))("a security row of %s", (kind, d) => {
     expect(auditKindReading(kind)).toEqual({ type: d.type, label: d.label });
@@ -145,25 +152,42 @@ describe("a stored row is placed by its kind's declaration", () => {
       const reading = { type: d.type, label: d.label };
       expect(
         activityRowKindReading({
+          ...BY_A_PERSON,
           subjectKind: "settings",
           collection: namespace,
         })
       ).toEqual(reading);
       expect(
-        activityRowKindReading({ subjectKind: null, collection: namespace })
+        activityRowKindReading({
+          ...BY_A_PERSON,
+          subjectKind: null,
+          collection: namespace,
+        })
       ).toEqual(reading);
     }
   );
 
   it("an entry's row, a Single's, and an older entry row with no subject_kind", () => {
     expect(
-      activityRowKindReading({ subjectKind: "collection", collection: "posts" })
+      activityRowKindReading({
+        ...BY_A_PERSON,
+        subjectKind: "collection",
+        collection: "posts",
+      })
     ).toEqual({ type: "content", label: "Entries" });
     expect(
-      activityRowKindReading({ subjectKind: "single", collection: "footer" })
+      activityRowKindReading({
+        ...BY_A_PERSON,
+        subjectKind: "single",
+        collection: "footer",
+      })
     ).toEqual({ type: "content", label: "Singles" });
     expect(
-      activityRowKindReading({ subjectKind: null, collection: "posts" })
+      activityRowKindReading({
+        ...BY_A_PERSON,
+        subjectKind: null,
+        collection: "posts",
+      })
     ).toEqual({ type: "content", label: "Entries" });
   });
 
@@ -174,13 +198,66 @@ describe("a stored row is placed by its kind's declaration", () => {
     });
     expect(
       activityRowKindReading({
+        ...BY_A_PERSON,
         subjectKind: "settings",
         collection: "not-declared",
       })
     ).toEqual({ type: "data", label: "not-declared" });
     expect(
-      activityRowKindReading({ subjectKind: "media", collection: "uploads" })
+      activityRowKindReading({
+        ...BY_A_PERSON,
+        subjectKind: "media",
+        collection: "uploads",
+      })
     ).toEqual({ type: "data", label: "media" });
+  });
+});
+
+describe("an agent's read is filed under Agents and AI access", () => {
+  it("whatever it read, named by the agent or, without a name, by its session", () => {
+    const agents = { type: "agents", label: "Agent reads" };
+    expect(
+      activityRowKindReading({
+        action: "read",
+        agentName: "Claude Code",
+        agentSessionId: null,
+        subjectKind: "collection",
+        collection: "posts",
+      })
+    ).toEqual(agents);
+    expect(
+      activityRowKindReading({
+        action: "read",
+        agentName: null,
+        agentSessionId: "0b1c2d3e-4f50-4617-8899-aabbccddeeff",
+        subjectKind: "settings",
+        collection: "email-deliveries",
+      })
+    ).toEqual(agents);
+  });
+
+  it("but a person's recorded read keeps its namespace's Type, and an agent's change keeps its own", () => {
+    expect(
+      activityRowKindReading({
+        action: "read",
+        agentName: null,
+        agentSessionId: null,
+        subjectKind: "settings",
+        collection: "email-deliveries",
+      })
+    ).toEqual({
+      type: SETTINGS_ACTIVITY_KINDS["email-deliveries"].type,
+      label: SETTINGS_ACTIVITY_KINDS["email-deliveries"].label,
+    });
+    expect(
+      activityRowKindReading({
+        action: "update",
+        agentName: "Claude Code",
+        agentSessionId: null,
+        subjectKind: "collection",
+        collection: "posts",
+      })
+    ).toEqual({ type: "content", label: "Entries" });
   });
 });
 

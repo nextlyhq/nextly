@@ -221,7 +221,13 @@ describe.each(getConfiguredTestDialects())(
         expiresIn: "7d",
       });
       // The log as an install had it before its newest columns: every insert
-      // names every column, so each security row now fails.
+      // names every column, so each security row now fails. That install had
+      // no index over the agent's name either.
+      await handle.adapter.executeQuery(
+        dialect === "mysql"
+          ? "DROP INDEX idx_audit_log_agent_name ON audit_log"
+          : "DROP INDEX idx_audit_log_agent_name"
+      );
       for (const column of ["approval_decision", "agent_name"]) {
         await handle.adapter.executeQuery(
           `ALTER TABLE audit_log DROP COLUMN ${column}`

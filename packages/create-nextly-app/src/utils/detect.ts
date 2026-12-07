@@ -32,6 +32,18 @@ export async function detectPackageManager(
 }
 
 /**
+ * The manager a new project in `targetDir` installs with, read before
+ * anything is written there: as {@link detectPackageManager} reads it, or,
+ * for a folder to be emptied first, the launcher, since no lockfile is left.
+ */
+export async function newProjectPackageManager(
+  targetDir: string,
+  options: { emptied: boolean }
+): Promise<PackageManager> {
+  return options.emptied ? launcher() : detectPackageManager(targetDir);
+}
+
+/**
  * The package manager of an app that already exists, which may be one member
  * of a workspace: its own lockfile first, then the lockfile of the workspace
  * that lists it (see {@link findWorkspaceRoot}), then the launcher. A member

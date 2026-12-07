@@ -2971,7 +2971,7 @@ const RELEASE_ROUTES: ReleaseRoute[] = [
 ];
 
 /**
- * The workflow routes, by path and verb (@experimental). Documents are named in the query or the
+ * The workflow routes, by path and verb. Documents are named in the query or the
  * body, as an entry of a collection or a Single, so one route serves both.
  */
 const WORKFLOW_ROUTES: readonly {
@@ -3160,17 +3160,66 @@ function parseReservedWebhookPath(
 }
 
 /**
+ * GET /api/activity-log → one page of the Activity log.
+ * GET /api/activity-log/filters → the filters its reader may use.
+ * GET /api/activity-log/:record/:id → one row, `record` being `activity` or
+ * `security`.
+ *
+ * `filters` is matched before a row's address, which takes two segments, so
+ * the two never meet. Any other shape, or any other method, is no route here.
+ */
+function parseActivityLogRoutes(
+  resource: string | undefined,
+  id: string | undefined,
+  subresource: string | undefined,
+  subId: string | undefined,
+  httpMethod: string,
+  routeParams: Record<string, string>
+): ParsedRoute | null {
+  if (resource !== "activity-log" || httpMethod !== "GET") return null;
+  if (id === undefined) {
+    return {
+      service: "activityLogRead",
+      operation: "list",
+      method: "listActivityLog",
+      routeParams,
+    };
+  }
+  if (id === "filters" && subresource === undefined) {
+    return {
+      service: "activityLogRead",
+      operation: "single",
+      method: "getActivityLogFilters",
+      routeParams,
+    };
+  }
+  if (subresource !== undefined && subId === undefined) {
+    return {
+      service: "activityLogRead",
+      operation: "single",
+      method: "getActivityLogRow",
+      routeParams: { ...routeParams, record: id, id: subresource },
+    };
+  }
+  return null;
+}
+
+/**
  * GET /api/jobs → list the most recently touched jobs.
  * GET or POST /api/jobs/run → run one background job pass.
+ * POST /api/jobs/{id}/retry → queue a failed job again.
+ * POST /api/jobs/{id}/cancel → cancel a job that hasn't finished.
  *
- * `run` is the only path under `jobs`, and it is an operation rather than an
- * id: there is no per-job REST surface yet, so nothing can collide with it.
+ * `run` is an operation rather than an id, and a job's id is a UUID, so the
+ * two cannot collide: `run` with nothing after it is the trigger, and a
+ * person action is always an id followed by its name.
  * GET is accepted because Vercel Cron triggers with a GET; the pass is
  * idempotent under its lease, and the route authorizes either method.
  */
 function parseJobRoutes(
   id: string | undefined,
   subresource: string | undefined,
+  subId: string | undefined,
   httpMethod: string,
   routeParams: Record<string, string>
 ): ParsedRoute | null {
@@ -3184,6 +3233,24 @@ function parseJobRoutes(
       operation: "list",
       method: "listJobs",
       routeParams,
+    };
+  }
+
+  // A person's Retry or Cancel: POST only, as a write, and nothing after its
+  // name, so a longer path is refused rather than read as one of them.
+  const action =
+    subresource === "retry"
+      ? "retryJob"
+      : subresource === "cancel"
+        ? "cancelJob"
+        : undefined;
+  if (id !== undefined && id !== "run" && action !== undefined) {
+    if (httpMethod !== "POST" || subId !== undefined) return null;
+    return {
+      service: "jobs",
+      operation: "update",
+      method: action,
+      routeParams: { ...routeParams, jobId: id },
     };
   }
 
@@ -3950,6 +4017,19 @@ export function parseRestRoute(
     };
   }
 
+  // The Activity log (`/activity-log`, `/activity-log/filters`,
+  // `/activity-log/:record/:id`). Read-only; its handler owns its
+  // authorization.
+  const activityLogRoute = parseActivityLogRoutes(
+    resource,
+    id,
+    subresource,
+    subId,
+    httpMethod,
+    routeParams
+  );
+  if (activityLogRoute) return activityLogRoute;
+
   // Whether scheduled work is running, answered by who asks
   // (`/scheduled-work`, optionally naming one document). Its handler owns its
   // authorization.
@@ -4106,7 +4186,7 @@ export function parseRestRoute(
     if (result) return result;
   }
 
-  // Review state, steps, assignments and settings under a workflow (@experimental).
+  // Review state, steps, assignments and settings under a workflow.
   if (resource === "workflows") {
     const result = parseWorkflowRoutes(
       id,
@@ -4159,7 +4239,13 @@ export function parseRestRoute(
 
   // Handle the background job trigger
   if (resource === "jobs") {
-    const result = parseJobRoutes(id, subresource, httpMethod, routeParams);
+    const result = parseJobRoutes(
+      id,
+      subresource,
+      subId,
+      httpMethod,
+      routeParams
+    );
     if (result) return result;
   }
 

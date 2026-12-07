@@ -360,6 +360,17 @@ export class JobRegistry {
 }
 
 /**
+ * Whether the job is one of the site's recurring sweeps, which a pass keeps
+ * queued: the registry's answer, so a plugin's sweep counts as core's does.
+ */
+export function isSweepJob(
+  registry: Pick<JobRegistry, "get">,
+  slug: string
+): boolean {
+  return registry.get(slug)?.sweep === true;
+}
+
+/**
  * The plugins' schedules, as a jobs pass asks them: enqueue each schedule's
  * latest window that has opened, once, and prune windows past keeping.
  */

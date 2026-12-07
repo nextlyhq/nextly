@@ -6,7 +6,6 @@
  * what waits now, as rows the view draws.
  *
  * @module hooks/queries/useWaitingForMe
- * @experimental
  */
 
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";

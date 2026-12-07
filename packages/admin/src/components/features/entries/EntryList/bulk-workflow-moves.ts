@@ -1,10 +1,9 @@
 /**
- * The workflow moves a list offers over several documents (R-11): Submit for review, Assign… and
+ * The workflow moves a list offers over several documents: Submit for review, Assign… and
  * Send back…, never Approve, and what each says once done: how many moved, and each refusal named
  * with its reason, as the server answered it.
  *
  * @module components/entries/EntryList/bulk-workflow-moves
- * @experimental
  */
 
 import type { BulkMoveAnswer } from "@admin/types/workflows";

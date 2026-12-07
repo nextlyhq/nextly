@@ -42,6 +42,9 @@ function job(overrides: Partial<JobListItem> = {}): JobListItem {
     lastError: "boom",
     runAt: null,
     nextAttemptAt: null,
+    sweep: false,
+    cancelRequestedAt: null,
+    personActions: [],
     createdAt: "2026-09-02T11:00:00.000Z",
     updatedAt: "2026-09-02T11:30:00.000Z",
     ...overrides,
@@ -136,6 +139,19 @@ describe("JobFailureSummary", () => {
     useJobs.mockReturnValue(holding([job()]));
     render(<JobFailureSummary />);
     expect(screen.getByRole("status")).toHaveTextContent("releases:drain");
+  });
+
+  it("points at the rows' Retry and Cancel on the jobs screen only", () => {
+    // On the jobs screen the rows are right below; elsewhere the notice's
+    // link leads there, and pointing at rows that aren't shown would mislead.
+    useJobs.mockReturnValue(holding([job()]));
+    const { unmount } = render(<JobFailureSummary linkToMonitor={false} />);
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Retry or cancel it from its row."
+    );
+    unmount();
+    render(<JobFailureSummary />);
+    expect(screen.getByRole("status")).not.toHaveTextContent(/from its row/);
   });
 
   it("reports a count from a TRUNCATED window as a lower bound", () => {
