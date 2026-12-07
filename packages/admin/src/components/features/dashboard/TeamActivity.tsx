@@ -8,7 +8,7 @@
  * The server answers only events about what the reader may read, so every row
  * drawn, and the one row more its `load` asks for, is one they may see.
  *
- * ## It shows a fixed page and offers no way past it
+ * ## It shows a fixed page, and "View all" opens the Activity log
  *
  * 🔴 That is the decision, not a gap. The server publishes `{ activities,
  * hasMore }` and deliberately no total -- counting the feed would mean
@@ -26,6 +26,11 @@
  * pagination affordance is the shape nothing else ships and the missing page is
  * a feature to decide on, not a link to point somewhere plausible.
  *
+ * That page is now the Activity log. "View all" opens it filtered to what the
+ * card shows, content and settings changes by people and the agents working
+ * for them, and only for a reader who may open it: the card itself keeps every
+ * reader it had.
+ *
  * @module components/features/dashboard/TeamActivity
  */
 
@@ -37,6 +42,7 @@ import type {
 } from "nextly/widget-result";
 import type React from "react";
 
+import { useTeamActivityShortcut } from "@admin/components/features/activity-log/activity-log-shortcuts";
 import {
   actorPhraseParts,
   actorSubject,
@@ -327,9 +333,10 @@ const EmptyState: React.FC = () => (
  *
  * It draws the "Number of entries" its reader chose, through the one list card
  * core's lists use, each row leading to the entry or Single it is about. Its `load` asks one row more than the card
- * draws, and that row is not drawn: the feed has no list to open, so the card
- * has no footer, and a footer only ever draws a link. A run of one person's
- * saves is one row.
+ * draws, and that row is not drawn: it says only that more exist, which the
+ * footer's "View all" counts for a reader who may open the Activity log. Anyone
+ * else gets no footer, since a footer only ever draws a link. A run of one
+ * person's saves is one row.
  *
  * The frame draws loading, no permission and error; an empty feed this card
  * reports itself, saying what the feed holds.
@@ -358,6 +365,9 @@ export const TeamActivityCard: React.FC<TeamActivityCardProps> = ({
   const table = tier === "large";
   const narrow = !useMediaQuery(WHOLE_PHRASE_QUERY) && !table;
   const labelOf = useCollectionLabel();
+  // The Activity log, filtered to what the card shows; undefined for a reader
+  // who may not open it, who then gets no footer.
+  const viewAllHref = useTeamActivityShortcut();
   // Each row opens where every other link to its document opens.
   const addressOf = useDocumentAddress();
   // A row this build cannot read is left out rather than drawn from guesses.
@@ -387,6 +397,7 @@ export const TeamActivityCard: React.FC<TeamActivityCardProps> = ({
       rows={rows}
       drawn={drawn}
       total={listTotal(data)}
+      {...(viewAllHref === undefined ? {} : { viewAllHref })}
       tier={tier}
       density={density}
     />

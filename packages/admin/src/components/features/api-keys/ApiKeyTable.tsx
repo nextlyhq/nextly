@@ -5,14 +5,15 @@
  *
  * Lists API keys with client-side search, pagination, and column visibility.
  * Clicking a row opens the edit dialog for active keys; per-row actions cover
- * edit and revoke. Revoked keys are read-only (no row click, no actions).
+ * the key's activity (where the page offers it), edit and revoke. Revoked keys
+ * are read-only (no row click, no actions).
  */
 
 import { Skeleton, Badge } from "@nextlyhq/ui";
 import type React from "react";
 import { useCallback, useMemo, useState, useEffect } from "react";
 
-import { AlertTriangle, Edit, Trash2 } from "@admin/components/icons";
+import { Activity, AlertTriangle, Edit, Trash2 } from "@admin/components/icons";
 import {
   type NextlyColumn,
   type RowAction,
@@ -24,6 +25,7 @@ import {
 } from "@admin/components/ui/table/list-view";
 import { PAGINATION } from "@admin/constants/pagination";
 import { usePagination } from "@admin/hooks/usePagination";
+import { navigateTo } from "@admin/lib/navigation";
 import type { ApiKeyMeta } from "@admin/services/apiKeyApi";
 
 // ============================================================
@@ -51,6 +53,11 @@ export interface ApiKeyTableProps {
    * own, so a missing owner means "hidden", not a deleted account.
    */
   ownersVisible: boolean;
+  /**
+   * Where a key's own activity opens: the Activity log filtered to it. Set by
+   * a page for a reader who may open the log; without it no row offers it.
+   */
+  activityHrefOf?: (key: ApiKeyMeta) => string;
 }
 
 // ============================================================
@@ -131,6 +138,7 @@ export const ApiKeyTable: React.FC<ApiKeyTableProps> = ({
   canEdit,
   canRevoke,
   ownersVisible,
+  activityHrefOf,
 }) => {
   const [search, setSearch] = useState("");
   const { page, pageSize, setPage, setPageSize, resetPage } = usePagination();
@@ -290,6 +298,20 @@ export const ApiKeyTable: React.FC<ApiKeyTableProps> = ({
       // answers to `update-api-keys`; revoking accepts `delete-api-keys` or
       // that same umbrella.
       const actions: RowAction<ApiKeyMeta>[] = [];
+      if (activityHrefOf) {
+        const href = activityHrefOf(key);
+        actions.push({
+          id: "activity",
+          // Named with the key, so a menu read on its own says whose it is.
+          label: (
+            <>
+              Activity <span className="sr-only">of {key.name}</span>
+            </>
+          ),
+          icon: <Activity className="h-4 w-4" />,
+          onSelect: () => navigateTo(href),
+        });
+      }
       if (canEdit) {
         actions.push({
           id: "edit",
@@ -309,7 +331,7 @@ export const ApiKeyTable: React.FC<ApiKeyTableProps> = ({
       }
       return actions;
     },
-    [onEdit, onRevoke, canEdit, canRevoke]
+    [onEdit, onRevoke, canEdit, canRevoke, activityHrefOf]
   );
 
   return (

@@ -11,10 +11,42 @@ import type { CoreListWidgetData } from "nextly/core-widget-data";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { render, screen, within } from "@admin/__tests__/utils";
+import { parseActivityLogAddress } from "@admin/components/features/activity-log/activity-log-address";
 import { inFrame } from "@admin/components/features/widgets/__tests__/in-frame";
 import { CardTierContext } from "@admin/components/features/widgets/frame/tier";
 
 import { TeamActivityCard, type TeamActivityCardProps } from "./TeamActivity";
+
+// The grants the reader holds, and whether AI is turned off for the site, set
+// per case: no grant and AI on by default.
+const reader = vi.hoisted(() => ({
+  held: [] as string[],
+  aiReason: undefined as string | undefined,
+}));
+// Only the grant check is the case's; the rest of the reader's access is the real hook's.
+vi.mock("@admin/hooks/useCurrentUserPermissions", async importOriginal => {
+  const actual =
+    await importOriginal<
+      typeof import("@admin/hooks/useCurrentUserPermissions")
+    >();
+  return {
+    ...actual,
+    useCurrentUserPermissions: () => ({
+      ...actual.useCurrentUserPermissions(),
+      hasPermission: (slug: string) => reader.held.includes(slug),
+    }),
+  };
+});
+vi.mock("@admin/hooks/queries/useAIStatus", () => ({
+  useAIStatus: () => ({
+    data:
+      reader.aiReason === undefined ? undefined : { reason: reader.aiReason },
+  }),
+}));
+afterEach(() => {
+  reader.held = [];
+  reader.aiReason = undefined;
+});
 
 /** One row of the card's data, as JSON carries it. */
 type Row = CoreListWidgetData["items"][number];
@@ -133,9 +165,10 @@ describe("the Team activity card", () => {
     );
   });
 
-  it("draws the rows its reader asked for, and no footer, since the feed has no list to open", () => {
-    // Asked for 3: its `load` asked 4, and the fourth is not drawn. The feed has no list view to
+  it("draws the rows its reader asked for, and no footer for a reader who may not open the Activity log", () => {
+    // Asked for 3: its `load` asked 4, and the fourth is not drawn. This reader has no list to
     // open, and a footer holds a link, never a bare count.
+    reader.held = ["read-posts"];
     const { unmount } = draw(
       [1, 2, 3, 4].map(n => row(n)),
       { limit: 3 }
@@ -151,6 +184,37 @@ describe("the Team activity card", () => {
     );
     expect(titles()).toEqual(["Doc 1", "Doc 2", "Doc 3"]);
     expect(screen.queryByTestId("list-card-footer")).not.toBeInTheDocument();
+  });
+
+  it("offers a holder of “View activity log” View all, opening the log filtered to what the card shows", () => {
+    reader.held = ["read-activity-log"];
+    draw(
+      [1, 2, 3, 4].map(n => row(n)),
+      { limit: 3 }
+    );
+    expect(titles()).toEqual(["Doc 1", "Doc 2", "Doc 3"]);
+    const footer = screen.getByTestId("list-card-footer");
+    expect(footer).toHaveTextContent("View all (4+)");
+    const opened = new URL(footer.getAttribute("href") ?? "", "http://x");
+    expect(opened.pathname).toBe("/admin/settings/activity-log");
+    expect(parseActivityLogAddress(opened.searchParams)).toMatchObject({
+      types: ["content", "settings"],
+      sources: ["people", "agents"],
+    });
+  });
+
+  it("opens Source People alone from View all while AI is turned off for the site", () => {
+    reader.held = ["read-activity-log"];
+    reader.aiReason = "turned-off";
+    draw([1, 2].map(n => row(n)));
+    const opened = new URL(
+      screen.getByTestId("list-card-footer").getAttribute("href") ?? "",
+      "http://x"
+    );
+    expect(parseActivityLogAddress(opened.searchParams)).toMatchObject({
+      types: ["content", "settings"],
+      sources: ["people"],
+    });
   });
 
   it("links each row to the entry or Single it is about, and a deletion to nothing", () => {

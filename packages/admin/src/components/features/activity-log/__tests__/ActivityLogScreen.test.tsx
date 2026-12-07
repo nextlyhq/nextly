@@ -32,7 +32,7 @@ import { QUERY_GC_TIME, QUERY_STALE_TIME } from "@admin/constants/query";
 
 import { ActivityLogScreen } from "../ActivityLogScreen";
 
-import { choices, item, personSave, signIn } from "./fixtures";
+import { agentPublish, choices, item, personSave, signIn } from "./fixtures";
 
 const api = vi.hoisted(() => ({
   listActivityLog: vi.fn(),
@@ -322,6 +322,34 @@ describe("the site's time zone", () => {
     expect(screen.queryByText("Sara Malik")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("Sara Malik")).toBeTruthy();
+  });
+});
+
+describe("while AI is turned off for the site", () => {
+  /** The choices the read offers while AI is off: no Agents, and no agent filter. */
+  function offeredWithAIOff() {
+    const { agents: _a, doors: _d, plugins: _p, ...rest } = choices();
+    return {
+      ...rest,
+      sources: rest.sources.filter(source => source.id !== "agents"),
+    };
+  }
+
+  it("offers no agent filter and no Agents choice, and still lists agents' past rows", async () => {
+    api.getActivityLogFilters.mockResolvedValue(offeredWithAIOff());
+    api.listActivityLog.mockResolvedValue(page([agentPublish()]));
+    renderScreen();
+    // The agent's past row, in its own wording.
+    expect(await screen.findByText("Docs Agent")).toBeTruthy();
+    await userEvent.click(screen.getByLabelText("Source"));
+    const offered = (await screen.findAllByRole("option")).map(
+      option => option.textContent
+    );
+    // The positive control: the Source choices are open, People among them.
+    expect(offered).toContain("People");
+    expect(offered).not.toContain("Agents");
+    expect(screen.queryByRole("group", { name: "Agents" })).toBeNull();
+    expect(screen.queryByLabelText("Agent")).toBeNull();
   });
 });
 
