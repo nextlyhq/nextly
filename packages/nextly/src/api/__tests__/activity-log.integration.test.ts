@@ -1145,6 +1145,55 @@ describe.each(getConfiguredTestDialects())(
       ).toBe(400);
     });
 
+    it("reads no more rows for a page than the bound, even when one record ends first", async () => {
+      const f = await boot(dialect);
+      await emptyTheLog(f.t);
+      // A security record that ends after one short batch, of rows the
+      // database keeps for the Editor (preview links in the ruled
+      // collection) and its rule refuses, and more activity rows the Editor
+      // may not see than one page reads.
+      await insertSecurity(
+        f.t,
+        Array.from({ length: 50 }, (_, i) => ({
+          kind: "preview-link-minted",
+          createdAt: at(3_000 + i),
+          actorKind: "staff",
+          actorUserId: f.owner,
+          metadata: {
+            scope: "collection",
+            collection: RULES,
+            entryId: f.hidden,
+            linkId: `pl-hidden-${i}`,
+            generation: 1,
+            expiresAt: "2026-12-31T00:00:00.000Z",
+          },
+        }))
+      );
+      await insertActivity(f.t, hiddenRows(f, 2_300, 1));
+      let rowsRead = 0;
+      const select = f.t.adapter.select.bind(f.t.adapter);
+      const spy = vi
+        .spyOn(f.t.adapter, "select")
+        .mockImplementation(async (table, options) => {
+          const rows = await select(table, options);
+          if (table === "activity_log" || table === "audit_log") {
+            rowsRead += rows.length;
+          }
+          return rows;
+        });
+      try {
+        const first = await page(f.editor, { limit: "10" });
+        expect(first.items).toEqual([]);
+        expect(first.meta.hasNext).toBe(true);
+      } finally {
+        spy.mockRestore();
+      }
+      // The control: the page read up to the bound, so the count sees its
+      // reads; and never past it.
+      expect(rowsRead).toBeGreaterThan(1_800);
+      expect(rowsRead).toBeLessThanOrEqual(2_000);
+    });
+
     it("moves past a long run of rows its reader may not see, a bounded step at a time", async () => {
       const f = await boot(dialect);
       // The Editor reads the ruled collection, whose rule admits only the

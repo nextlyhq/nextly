@@ -460,7 +460,12 @@ class Walk {
       // the page's rows read reach the bound; past it, only what is in hand
       // is taken.
       const fillable = streams.filter(s => s.buffer.length === 0 && !s.ended);
-      if (fillable.length > 0 && this.rowsRead < MAX_ROWS_READ) {
+      // Only while every batch about to be read fits within the bound, so a
+      // page never reads past it.
+      if (
+        fillable.length > 0 &&
+        this.rowsRead + fillable.length * BATCH_ROWS <= MAX_ROWS_READ
+      ) {
         await Promise.all(fillable.map(s => this.fill(s)));
       }
       const taken = this.take(streams, Math.max(want, JUDGED_ROWS));
