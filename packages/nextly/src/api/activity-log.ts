@@ -23,6 +23,7 @@
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
 import { container } from "../di/container";
+import type { NextlyServiceConfig } from "../di/register";
 import {
   activityLogFilterChoices,
   activityLogQueryOf,
@@ -84,7 +85,14 @@ const listRoute = async (request: Request): Promise<Response> => {
 /** GET /api/activity-log/filters */
 const filtersRoute = async (request: Request): Promise<Response> => {
   const { adapter, reader } = await readerOf(request);
-  return respondData({ ...(await activityLogFilterChoices(adapter, reader)) });
+  const config = container.get<NextlyServiceConfig>("config");
+  return respondData({
+    ...(await activityLogFilterChoices(
+      adapter,
+      reader,
+      config?.auditRetention
+    )),
+  });
 };
 
 /** GET /api/activity-log/:record/:id */

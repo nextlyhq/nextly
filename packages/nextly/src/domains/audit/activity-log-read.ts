@@ -21,8 +21,7 @@
  *   ever show the reader (`activityRowNarrowing`), so a page fills from rows
  *   they may see, and the rest is decided here.
  * - Reading stops when the page has its rows and one more (so `hasNext` is a
- *   fact), when both records end, or at the work bound: ten rounds or 2,000
- *   rows read. A page stopped by the bound comes back short, with `hasNext`
+ *   fact), when both records end, or at the work bound: 2,000 rows read. A page stopped by the bound comes back short, with `hasNext`
  *   and a cursor past what was read, so a reader whose rows are rare among
  *   many they may not see still moves through the log a bounded step at a
  *   time.
@@ -103,6 +102,11 @@ import {
 } from "./plugin-audit-filters";
 import { publishedPluginAuditKindReadings } from "./plugin-audit-kinds";
 import { principalMark } from "./principal-mark";
+import {
+  DEFAULT_AGENT_READ_MAX_AGE_MS,
+  activeAuditRetention,
+  type ResolvedAuditRetentionConfig,
+} from "./retention-config";
 import { SECURITY_KINDS } from "./security-kinds";
 import {
   SETTINGS_ACTIVITY_KINDS,
@@ -1278,7 +1282,44 @@ export interface ActivityLogFilterChoices {
     label: string;
     choices?: PluginAuditFilterChoice[];
   }[];
+  /**
+   * How long each record keeps its rows, as the site's configuration sets
+   * them.
+   *
+   * @experimental
+   */
+  retention: ActivityLogRetention;
   incomplete: boolean;
+}
+
+/**
+ * How long each record keeps its rows, in milliseconds. `false` keeps them
+ * forever.
+ *
+ * @experimental
+ */
+export interface ActivityLogRetention {
+  /** Content activity (`activity_log`). */
+  activityMaxAgeMs: number | false;
+  /** Sign-ins and security (`audit_log`). */
+  securityMaxAgeMs: number | false;
+  /** Agents' reads: built in rather than configured. */
+  agentReadsMaxAgeMs: number;
+}
+
+/**
+ * The windows the retention passes prune with: the reloaded policy, else the
+ * built one. None at all prunes nothing, so it reads as kept forever.
+ */
+function retentionOf(
+  built: ResolvedAuditRetentionConfig | undefined
+): ActivityLogRetention {
+  const policy = activeAuditRetention(built);
+  return {
+    activityMaxAgeMs: policy?.activityMaxAgeMs ?? false,
+    securityMaxAgeMs: policy?.authMaxAgeMs ?? false,
+    agentReadsMaxAgeMs: DEFAULT_AGENT_READ_MAX_AGE_MS,
+  };
 }
 
 /** How many people, keys, roles or agent names one list of choices offers. */
@@ -1317,10 +1358,27 @@ async function choicesFrom(
 }
 
 /**
- * Every agent the log names, in one read of each record: an owner's choices,
- * since an owner is shown every row.
+ * The first {@link MAX_CHOICES} of `names` in order, and whether any were
+ * left out, which says the choices are incomplete.
  */
-async function everyAgentNamed(adapter: DrizzleAdapter): Promise<string[]> {
+function firstChoices(names: ReadonlySet<string>): {
+  names: string[];
+  incomplete: boolean;
+} {
+  return {
+    names: [...names].sort((x, y) => x.localeCompare(y)).slice(0, MAX_CHOICES),
+    incomplete: names.size > MAX_CHOICES,
+  };
+}
+
+/**
+ * Every agent the log names, in one read of each record: an owner's choices,
+ * since an owner is shown every row. One past the bound is read, so a cut
+ * list says so.
+ */
+async function everyAgentNamed(
+  adapter: DrizzleAdapter
+): Promise<{ names: string[]; incomplete: boolean }> {
   const names = new Set<string>();
   for (const trail of ["activity", "security"] as const) {
     const rows = await adapter.select<Record<string, unknown>>(
@@ -1329,7 +1387,7 @@ async function everyAgentNamed(adapter: DrizzleAdapter): Promise<string[]> {
         columns: ["agentName"],
         distinct: true,
         where: { and: [{ column: "agentName", op: "IS NOT NULL" }] },
-        limit: MAX_CHOICES,
+        limit: MAX_CHOICES + 1,
       }
     );
     for (const row of rows) {
@@ -1337,7 +1395,7 @@ async function everyAgentNamed(adapter: DrizzleAdapter): Promise<string[]> {
       if (name) names.add(name);
     }
   }
-  return [...names].sort((x, y) => x.localeCompare(y)).slice(0, MAX_CHOICES);
+  return firstChoices(names);
 }
 
 /**
@@ -1356,7 +1414,7 @@ async function agentChoices(
   userId: string
 ): Promise<{ names: string[]; incomplete: boolean }> {
   if (viewer.owner) {
-    return { names: await everyAgentNamed(adapter), incomplete: false };
+    return everyAgentNamed(adapter);
   }
   if (!peopleReader && userId === "") return { names: [], incomplete: false };
   const query: ActivityLogQuery = {
@@ -1382,9 +1440,14 @@ async function agentChoices(
     const name = textOf(entry.row.agentName);
     if (name) names.add(name);
   }
+  const first = firstChoices(names);
   return {
-    names: [...names].sort((x, y) => x.localeCompare(y)).slice(0, MAX_CHOICES),
-    incomplete: !walked.ended || walked.incomplete || viewer.ownerUnknown,
+    names: first.names,
+    incomplete:
+      first.incomplete ||
+      !walked.ended ||
+      walked.incomplete ||
+      viewer.ownerUnknown,
   };
 }
 
@@ -1511,7 +1574,9 @@ async function agentFilterChoicesOf(
  */
 export async function activityLogFilterChoices(
   adapter: DrizzleAdapter,
-  reader: ActivityLogReader
+  reader: ActivityLogReader,
+  /** The site's configured retention, before any reload. */
+  builtRetention?: ResolvedAuditRetentionConfig
 ): Promise<ActivityLogFilterChoices> {
   const viewer = await resolveActivityViewer(reader.auth, reader.caller);
   const aiOff = aiTurnedOff();
@@ -1550,6 +1615,7 @@ export async function activityLogFilterChoices(
       roles,
       keys,
     },
+    retention: retentionOf(builtRetention),
     // A collection or Single whose check could not be answered is not
     // offered, and an agent walk the bound stopped, and the answer says
     // some may be missing.
