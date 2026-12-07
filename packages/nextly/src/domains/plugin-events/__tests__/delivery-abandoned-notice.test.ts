@@ -11,7 +11,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { SanitizedNextlyConfig } from "../../../collections/config/define-config";
 import { container } from "../../../di/container";
-import { setHandlerConfig } from "../../../route-handler/handler-config";
+import { buildPluginAdminMeta } from "../../../plugins/admin-meta";
+import type { PluginDefinition } from "../../../plugins/plugin-context";
+import {
+  setBootedConfig,
+  setHandlerConfig,
+} from "../../../route-handler/handler-config";
 import {
   clearNoticeKindsForTests,
   registerNoticeKind,
@@ -21,25 +26,48 @@ import {
   abandonedDeliveryAlerts,
   abandonedDeliveryWords,
   abandonedOccurrence,
+  pluginLabelOf,
   pluginOfSubscriber,
   pluginPagePath,
   pluginsRemoved,
 } from "../delivery-abandoned-notice";
 
+/** Whether the site has booted, as the services' registration answers it. */
+const boot = vi.hoisted(() => ({ registered: false }));
+vi.mock("../../../di/service-access", async importOriginal => ({
+  ...(await importOriginal<typeof import("../../../di/service-access")>()),
+  isServicesRegistered: () => boot.registered,
+}));
+
 const FAILED_AT = new Date("2026-12-07T10:00:00.000Z");
 
-/** A site configured with these plugins, as the route handler holds it. */
+/** A plugin as a site declares it, with an appearance of its own or none. */
+function plugin(
+  name: string,
+  appearance?: { label?: string; icon?: string }
+): PluginDefinition {
+  return {
+    name,
+    version: "1.0.0",
+    ...(appearance ? { admin: { appearance } } : {}),
+  } as unknown as PluginDefinition;
+}
+
+/**
+ * A site booted with these plugins, and the route's config holding the site's
+ * own overrides of how the admin shows them.
+ */
 function configure(
   plugins: { name: string; label?: string }[],
-  overrides?: Record<string, { appearance?: { label?: string } }>
+  overrides?: Record<string, { appearance?: { label?: string; icon?: string } }>
 ): void {
+  boot.registered = true;
+  setBootedConfig({
+    plugins: plugins.map(p =>
+      plugin(p.name, p.label ? { label: p.label } : undefined)
+    ),
+  } as never);
   setHandlerConfig({
-    plugins: plugins.map(plugin => ({
-      name: plugin.name,
-      ...(plugin.label
-        ? { admin: { appearance: { label: plugin.label } } }
-        : {}),
-    })),
     ...(overrides ? { admin: { pluginOverrides: overrides } } : {}),
   } as unknown as SanitizedNextlyConfig);
 }
@@ -47,7 +75,8 @@ function configure(
 afterEach(() => {
   clearNoticeKindsForTests();
   container.clear();
-  // Back to "no configuration loaded".
+  // Back to "nothing has booted".
+  boot.registered = false;
   setHandlerConfig(null as unknown as SanitizedNextlyConfig);
   vi.restoreAllMocks();
 });
@@ -144,7 +173,7 @@ describe("when a plugin counts as removed", () => {
     );
   });
 
-  it("is never, with no configuration loaded to ask", async () => {
+  it("is never, before anything has booted", async () => {
     expect(pluginsRemoved(["@acme/seo"])).toEqual(new Set());
     expect(
       await PLUGIN_EVENT_ABANDONED_NOTICE.resolve?.(["@acme/seo"])
@@ -216,7 +245,7 @@ describe("what the dispatcher's give-up records", () => {
     });
   });
 
-  it("names the plugin by its name with no configuration loaded", async () => {
+  it("names the plugin by its name before anything has booted", async () => {
     const { recorded } = fakes({});
     await abandonedDeliveryAlerts().failed({
       id: "d1",
@@ -289,5 +318,61 @@ describe("what a later success and an operator's abandon close", () => {
     expect(resolved).toEqual([
       expect.objectContaining({ subjectId: "@acme/seo", occurrence: before }),
     ]);
+  });
+});
+
+describe("the plugin's label, against the admin's own plugin list", () => {
+  /**
+   * The admin's plugin list decides the label people see; the alert decides it
+   * without that list, so the two are held to one answer here.
+   */
+  function bothLabels(
+    plugins: PluginDefinition[],
+    overrides?: Record<
+      string,
+      { appearance?: { label?: string; icon?: string } }
+    >
+  ): { mine: string[]; admin: string[] } {
+    boot.registered = true;
+    setBootedConfig({ plugins } as never);
+    setHandlerConfig({
+      ...(overrides ? { admin: { pluginOverrides: overrides } } : {}),
+    } as unknown as SanitizedNextlyConfig);
+    return {
+      mine: plugins.map(p => pluginLabelOf(p.name)),
+      admin: buildPluginAdminMeta(plugins, overrides as never).map(
+        meta => meta.appearance?.label || meta.name
+      ),
+    };
+  }
+
+  it("agrees when a site overrides the plugin's label", () => {
+    const { mine, admin } = bothLabels(
+      [plugin("@acme/seo", { label: "SEO", icon: "search" })],
+      { "acme-seo": { appearance: { label: "Search" } } }
+    );
+    expect(mine).toEqual(["Search"]);
+    expect(mine).toEqual(admin);
+  });
+
+  it("agrees when a site overrides only the icon, keeping the plugin's own label", () => {
+    const { mine, admin } = bothLabels(
+      [plugin("@acme/seo", { label: "SEO", icon: "search" })],
+      { "acme-seo": { appearance: { icon: "globe" } } }
+    );
+    expect(mine).toEqual(["SEO"]);
+    expect(mine).toEqual(admin);
+  });
+
+  it("agrees when only the plugin labels itself", () => {
+    const { mine, admin } = bothLabels([plugin("@acme/seo", { label: "SEO" })]);
+    expect(mine).toEqual(["SEO"]);
+    expect(mine).toEqual(admin);
+  });
+
+  it("agrees when the plugin has a name only", () => {
+    const { mine, admin } = bothLabels([plugin("@acme/seo")]);
+    expect(mine).toEqual(["@acme/seo"]);
+    expect(mine).toEqual(admin);
   });
 });

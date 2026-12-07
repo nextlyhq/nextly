@@ -13,7 +13,7 @@
  * Fixed by a later delivery to any of the plugin's subscribers that succeeds
  * (the dispatcher says so), by an operator abandoning the delivery (the
  * abandon command says so), or by the plugin being removed from the site
- * (the kind's `resolve` finds it, once a configuration is loaded to ask).
+ * (the kind's `resolve` finds it, once the site has booted without it).
  *
  * The alert keeps the plugin's name and the label the admin shows it by,
  * never what the subscriber threw: a handler's error may carry anything.
@@ -26,8 +26,12 @@
 import { z } from "zod";
 
 import { container } from "../../di/container";
+import { isServicesRegistered } from "../../di/service-access";
 import { pluginAdminSlug } from "../../plugins/plugin-slug";
-import { getHandlerConfig } from "../../route-handler/handler-config";
+import {
+  bootedPlugins,
+  getHandlerConfig,
+} from "../../route-handler/handler-config";
 import { NOTICES_TABLE } from "../../schemas/notices/table-name";
 import { PLUGIN_EVENT_DELIVERIES_TABLE } from "../../schemas/plugin-events";
 import type { Logger } from "../../services/shared";
@@ -82,20 +86,24 @@ export function pluginPagePath(plugin: string): string {
 }
 
 /**
- * The plugins this site is configured with now, by name, each with the label
- * the admin shows it by; or `undefined` when no configuration is loaded to
- * ask, as in a command run without the app. The label is the sidebar's: a
- * site's `admin.pluginOverrides` appearance laid over the plugin's own, field
- * by field as the admin's plugin list lays it, then its label, else its name.
- * Read here rather than through that list, which would bring the whole plugin
- * admin surface into the dispatcher for one string.
+ * The plugins this site booted with, by name, each with the label the admin
+ * shows it by; or `undefined` before anything has booted, when there is no
+ * plugin list to ask. Every boot publishes its plugin list, after its config
+ * transformers ran, in the app and in a command alike, so a start without a
+ * plugin is known as soon as it has booted.
+ *
+ * The label is the sidebar's: a site's `admin.pluginOverrides` appearance laid
+ * over the plugin's own, field by field as the admin's plugin list lays it,
+ * then its label, else its name. The overrides are the route's config, so a
+ * command run without the app names a plugin by its own label. Read here
+ * rather than through the admin's plugin list, which would bring the whole
+ * plugin admin surface into the dispatcher for one string.
  */
 function configuredPlugins(): Map<string, string> | undefined {
-  const config = getHandlerConfig();
-  if (config === null) return undefined;
-  const overrides = config.admin?.pluginOverrides;
+  if (!isServicesRegistered()) return undefined;
+  const overrides = getHandlerConfig()?.admin?.pluginOverrides;
   return new Map(
-    (config.plugins ?? []).map(plugin => {
+    bootedPlugins().map(plugin => {
       const appearance = {
         ...plugin.admin?.appearance,
         ...overrides?.[pluginAdminSlug(plugin.name)]?.appearance,
@@ -105,15 +113,18 @@ function configuredPlugins(): Map<string, string> | undefined {
   );
 }
 
-/** What the admin calls `plugin`: its label, else its name. */
-function labelOf(plugin: string): string {
+/**
+ * What the admin calls `plugin`: its label, else its name; its name alone
+ * before anything has booted.
+ */
+export function pluginLabelOf(plugin: string): string {
   return configuredPlugins()?.get(plugin) ?? plugin;
 }
 
 /**
- * Of these plugins, those removed from the site: absent from its configured
- * plugins. With no configuration to ask, none: an alert is never closed on a
- * guess.
+ * Of these plugins, those removed from the site: absent from the plugins it
+ * booted with. Before anything has booted, none: an alert is never closed on
+ * a guess.
  */
 export function pluginsRemoved(plugins: readonly string[]): Set<string> {
   const configured = configuredPlugins();
@@ -307,7 +318,7 @@ export function abandonedDeliveryAlerts(): AbandonedDeliveryAlerts {
           kind: PLUGIN_EVENT_ABANDONED_NOTICE,
           subjectId: plugin,
           occurrence,
-          data: { plugin, label: labelOf(plugin) },
+          data: { plugin, label: pluginLabelOf(plugin) },
           // The site's own dispatcher, not anyone's act.
           actor: null,
         });
