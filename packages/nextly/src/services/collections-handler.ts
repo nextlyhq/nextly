@@ -23,6 +23,7 @@ import {
   localizationNow,
 } from "../domains/i18n/localization-source";
 import type { SuggestionAcceptance } from "../domains/i18n/pipeline/acceptance";
+import type { TranslationQueueWorkFilter } from "../domains/i18n/translation-queue-states";
 import { releaseVisibilityFor } from "../domains/releases/release-visibility";
 import { MetaRetentionGate } from "../domains/retention/gate";
 import {
@@ -899,6 +900,8 @@ export class CollectionsHandler {
     sourceLocales?: boolean;
     /** `"all"`: attach every language's values beside the read's own (`_allLocales`). */
     translations?: "all";
+    /** The translation queue's own condition; see the query service. */
+    translationQueueFilter?: TranslationQueueWorkFilter;
     /** Arbitrary data passed to hooks via context */
     context?: Record<string, unknown>;
     /** The HTTP request behind this operation, when one produced it. */

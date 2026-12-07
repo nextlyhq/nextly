@@ -1286,7 +1286,7 @@ function sourceMovedAfterTarget(source: TableAlias, target: TableAlias): SQL {
  * INTERNAL, and deliberately not a member of {@link TRANSLATION_FILTER_STATES}: that tuple
  * feeds the public `_translated` filter and the admin's tabs, and a queue state offered beside
  * them would answer a question those filters cannot ask per field. The queue reaches this
- * through its own reserved key (`_translationQueue`), not through `_translated`.
+ * through its own read option (`translationQueueFilter`), which no caller's filter can carry.
  */
 export function buildFieldMissingCondition(args: {
   companionTableName: string;

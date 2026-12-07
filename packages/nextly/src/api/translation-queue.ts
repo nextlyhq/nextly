@@ -353,10 +353,11 @@ export const getTranslationQueue = withErrorHandler(async (req: Request) => {
           // re-check, as the worklist's read does. The read that follows still
           // applies the collection's field-level rules against the real user.
           routeAuthorized: true,
-          where: {
-            _translationQueue: { locale, work },
-            ...(position === undefined ? {} : seekAfter(position)),
-          } as never,
+          // The queue's own condition, which no caller's filter can carry.
+          translationQueueFilter: { locale, work },
+          ...(position === undefined
+            ? {}
+            : { where: seekAfter(position) as never }),
           limit,
           sort: "-updatedAt",
           depth: 0,

@@ -201,11 +201,7 @@ import {
   resolveCompanionSchemaReadiness,
 } from "../../i18n/runtime/companion-readiness";
 import { withComponentShapes } from "../../i18n/runtime/component-shapes";
-import {
-  TRANSLATION_QUEUE_WORK,
-  type TranslationQueueWork,
-  type TranslationQueueWorkFilter,
-} from "../../i18n/translation-queue-states";
+import type { TranslationQueueWorkFilter } from "../../i18n/translation-queue-states";
 import { inReleaseCondition } from "../../releases/in-release-condition";
 import {
   NO_DECISIONS,
@@ -278,7 +274,6 @@ import {
   declaredAsStored,
   groupKeyDeclarationProblem,
 } from "../query/group-key-declaration";
-import { TRANSLATION_QUEUE_KEY } from "../query/reserved-filter-keys";
 import { orderBySortKeys } from "../query/sort-order";
 import {
   timeseriesBoundOperand,
@@ -885,10 +880,9 @@ interface FilteredReadParams {
    */
   translationFilter?: TranslationStatusFilter;
   /**
-   * The translation queue's filter, already extracted by the caller
-   * (listEntries), which strips `_translationQueue` from the `where` it
-   * forwards exactly as it strips `_translated` — so the total counts the
-   * same documents the page lists.
+   * The translation queue's condition, forwarded by `listEntries` from its own
+   * option of that name so the total counts the same documents the page lists.
+   * Never read from `where`, where the shape check refuses its key.
    */
   translationQueueFilter?: TranslationQueueWorkFilter;
   /**
@@ -2004,56 +1998,6 @@ export class CollectionQueryService extends BaseService {
   }
 
   /**
-   * Pull the reserved `_translationQueue` key (the queue's filter) out of a where object,
-   * or take the one the caller already stripped, returning the validated filter and a
-   * cleaned where without it — the same contract the `_translated` extractor keeps, so the
-   * geo and component extractors and the workflow keys never see it.
-   *
-   * Shape: `{ _translationQueue: { locale, work } }`, work ∈ missing | outOfDate | all. A
-   * value that cannot be read answers with NO filter rather than a refused read: the key is
-   * built by the queue endpoint alone and never by a caller's hand, so an unreadable one
-   * arrives only as a version drift between the writer and this reader. Dropping it would
-   * answer a wider question than the caller asked, which a refused read does not — but the
-   * writer is this repository's own endpoint, type-checked against the same list, so the
-   * drift the guard exists for cannot be produced through the public surface, and the
-   * filter-free answer keeps a stale server behind an old client listing rather than 500ing
-   * every queue page.
-   */
-  private extractTranslationQueueFilter(
-    explicit: TranslationQueueWorkFilter | undefined,
-    where: WhereFilter | undefined
-  ): {
-    filter: TranslationQueueWorkFilter | null;
-    cleanedWhere: WhereFilter | undefined;
-  } {
-    if (explicit !== undefined)
-      return { filter: explicit, cleanedWhere: where };
-    if (!where || typeof where !== "object") {
-      return { filter: null, cleanedWhere: where };
-    }
-    const raw = where as Record<string, unknown>;
-    if (!(TRANSLATION_QUEUE_KEY in raw)) {
-      return { filter: null, cleanedWhere: where };
-    }
-    const { [TRANSLATION_QUEUE_KEY]: queued, ...rest } = raw;
-    const cleanedWhere =
-      Object.keys(rest).length > 0 ? (rest as WhereFilter) : undefined;
-    const f = queued as { locale?: unknown; work?: unknown };
-    const works: readonly TranslationQueueWork[] = TRANSLATION_QUEUE_WORK;
-    if (
-      typeof f?.locale !== "string" ||
-      typeof f?.work !== "string" ||
-      !works.includes(f.work as TranslationQueueWork)
-    ) {
-      return { filter: null, cleanedWhere };
-    }
-    return {
-      filter: { locale: f.locale, work: f.work as TranslationQueueWork },
-      cleanedWhere,
-    };
-  }
-
-  /**
    * Build the SQL condition for the queue's filter, per {@link buildFieldMissingCondition}
    * for `missing` and the provenance-aware staleness answer for `outOfDate` — the SAME
    * condition the worklist's review tab and the per-row badge answer "out of date" with, so
@@ -2770,9 +2714,8 @@ export class CollectionQueryService extends BaseService {
      */
     translationFilter?: TranslationStatusFilter;
     /**
-     * The translation queue's filter, when the caller already stripped
-     * `_translationQueue` from the filter it forwarded, as `translationFilter`
-     * is. Otherwise it is taken from `where` here.
+     * The translation queue's condition. Only ever given here: no filter
+     * carries it, so unlike `translationFilter` it is never taken from `where`.
      */
     translationQueueFilter?: TranslationQueueWorkFilter;
     /**
@@ -2903,18 +2846,15 @@ export class CollectionQueryService extends BaseService {
       if (translationCondition) conditions.push(translationCondition);
     }
 
-    // The translation queue's key comes out beside the language filter, for the
-    // same reason: it is a condition on the companion table, and the geo and
-    // component extractors below drop object keys they do not recognize. A
-    // localized collection without a companion contributes no condition — a
-    // collection marked localized but holding no translatable field has no
-    // companion to ask — and a filter that narrows nothing would answer
-    // EVERYTHING as queue work, so absent means absent rather than skipped.
-    const queueRead = this.extractTranslationQueueFilter(
-      params.translationQueueFilter,
-      extracted.cleanedWhere
-    );
-    const translationQueueFilter = queueRead.filter;
+    // The translation queue's condition, a condition on the companion table
+    // like the language filter. It arrives only as its own parameter, never in
+    // `where`: the queue's per-field predicate is not a filter a caller may
+    // write. A localized collection without a companion contributes no
+    // condition — a collection marked localized but holding no translatable
+    // field has no companion to ask — and a filter that narrows nothing would
+    // answer EVERYTHING as queue work, so absent means absent rather than
+    // skipped.
+    const translationQueueFilter = params.translationQueueFilter;
     if (translationQueueFilter && companion) {
       const queueCondition = await this.translationQueueCondition(
         companion,
@@ -2932,7 +2872,7 @@ export class CollectionQueryService extends BaseService {
     // extractors below would drop or refuse a key they do not recognize. A
     // value that cannot be read is refused rather than dropped, which would
     // answer a wider question than the caller asked.
-    const workflowRead = extractWorkflowFilter(queueRead.cleanedWhere);
+    const workflowRead = extractWorkflowFilter(extracted.cleanedWhere);
     refuseFilterProblems(workflowRead.problems);
     const whereAfterWorkflow = workflowRead.cleanedWhere as
       | WhereFilter
@@ -4357,6 +4297,13 @@ export class CollectionQueryService extends BaseService {
      * {@link readHooksWaived}.
      */
     hookExemptRead?: HookExemptRead;
+    /**
+     * Keep only the entries with translation work in one language: fields
+     * missing there, out of date there, or both. The translation queue's own
+     * condition, set by the queue's read and by no request: no filter can
+     * carry it, so a caller's `where` cannot ask it.
+     */
+    translationQueueFilter?: TranslationQueueWorkFilter;
   }): Promise<CollectionServiceResult<PaginatedResponse<unknown>>> {
     try {
       // An offset that names no row, or one beside a page, is refused before
@@ -4595,6 +4542,7 @@ export class CollectionQueryService extends BaseService {
         extractGeo: true,
         // A trusted list asks no read rule; a bulk write's narrows it instead.
         ruleFilter: access.filter ?? params.writeRuleFilter,
+        translationQueueFilter: params.translationQueueFilter,
       });
       const hasGeoFilters = geoFilters.length > 0;
 
@@ -4732,8 +4680,8 @@ export class CollectionQueryService extends BaseService {
           // Without it the count ignores the filter and over-counts
           // totalDocs/totalPages when a language filter is active.
           translationFilter: translationFilter ?? undefined,
-          // The queue's key was stripped with it, and for the same reason:
-          // the total has to count the same documents the page lists.
+          // The queue's condition, for the same reason: the total has to count
+          // the same documents the page lists.
           translationQueueFilter: translationQueueFilter ?? undefined,
           // The workflow keys were stripped with it, and for the same reason
           // are passed explicitly: without them the total would count every
@@ -5534,7 +5482,7 @@ export class CollectionQueryService extends BaseService {
       // Stripped from the `where` `listEntries` forwards, so it is passed
       // separately or the aggregate would find nothing and over-count.
       translationFilter: params.translationFilter,
-      // Stripped with it, and passed separately for the same reason.
+      // Never in `where`, so only ever passed separately.
       translationQueueFilter: params.translationQueueFilter,
       workflowFilter: params.workflowFilter,
       // Resolved once for this request by the caller; see the parameters.

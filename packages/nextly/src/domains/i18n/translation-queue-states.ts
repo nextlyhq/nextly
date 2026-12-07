@@ -21,7 +21,7 @@ export const TRANSLATION_QUEUE_WORK = ["missing", "outOfDate", "all"] as const;
 
 export type TranslationQueueWork = (typeof TRANSLATION_QUEUE_WORK)[number];
 
-/** The queue's filter, as the reserved key carries it. */
+/** The queue's condition, as the list read takes it (`translationQueueFilter`). */
 export interface TranslationQueueWorkFilter {
   /** The language the work is missing in, or out of date for. */
   locale: string;

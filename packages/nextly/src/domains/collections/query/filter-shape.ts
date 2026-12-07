@@ -25,7 +25,6 @@
 
 import { NextlyError } from "../../../errors/nextly-error";
 import { TRANSLATION_FILTER_STATES } from "../../i18n/translation-filter-states";
-import { TRANSLATION_QUEUE_WORK } from "../../i18n/translation-queue-states";
 
 import { parseNearQuery, parseWithinQuery } from "./geo-utils";
 import { TRANSLATED_KEY, TRANSLATION_QUEUE_KEY } from "./reserved-filter-keys";
@@ -324,12 +323,11 @@ function fieldProblems(
     });
     return;
   }
+  // The translation queue's condition is the queue's own: it reaches the read
+  // as `translationQueueFilter`, never in a filter. Named by a caller, at any
+  // depth, it is refused as a key no collection can be filtered on.
   if (key === TRANSLATION_QUEUE_KEY) {
-    into.push({
-      path,
-      code: "FILTER_MISPLACED_KEY",
-      message: `"${TRANSLATION_QUEUE_KEY}" asks for the queue's work and may only be given at the top level of a filter, as { "${TRANSLATION_QUEUE_KEY}": { "locale": "…", "work": "…" } }.`,
-    });
+    into.push(unknownFieldProblem(path, key));
     return;
   }
   // The workflow keys are conditions on other tables, read only at the top
@@ -355,31 +353,6 @@ function fieldProblems(
   }
   const issue = shorthandIssue(key, value);
   if (issue) into.push({ path, ...issue });
-}
-
-/**
- * The problems with the root's queue filter, appended to `into`. The queue's
- * vocabulary is its own (`translation-queue-states`), and a value outside it
- * is refused by name rather than dropped, which would answer a wider question
- * than the caller asked.
- */
-function queueProblems(value: unknown, into: FilterProblem[]): void {
-  const works: readonly string[] = TRANSLATION_QUEUE_WORK;
-  if (
-    isPlainObject(value) &&
-    typeof value.locale === "string" &&
-    value.locale.length > 0 &&
-    typeof value.work === "string" &&
-    works.includes(value.work) &&
-    Object.keys(value).every(k => k === "locale" || k === "work")
-  ) {
-    return;
-  }
-  into.push({
-    path: `where.${TRANSLATION_QUEUE_KEY}`,
-    code: "FILTER_INVALID_OPERAND",
-    message: `"${TRANSLATION_QUEUE_KEY}" needs { "locale": "<code>", "work": one of ${works.join(", ")} }.`,
-  });
 }
 
 /** The problems with the root's language filter, appended to `into`. */
@@ -461,10 +434,6 @@ function reservedKeyProblems(
 ): boolean {
   if (key === TRANSLATED_KEY) {
     translatedProblems(value, into);
-    return true;
-  }
-  if (key === TRANSLATION_QUEUE_KEY) {
-    queueProblems(value, into);
     return true;
   }
   if (isWorkflowKey(key)) {

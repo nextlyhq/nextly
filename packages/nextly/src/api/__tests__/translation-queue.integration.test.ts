@@ -694,6 +694,35 @@ describe("the translation queue, per field", () => {
     expect(Array.isArray(body.items)).toBe(true);
   });
 
+  it("refuses the queue's condition in a caller's own filter, where it would judge a field the caller may not read", async () => {
+    const t = await boot();
+    const { entry } = writerOf(t);
+    // Only the field no one may read is untranslated here, so a list kept by
+    // the queue's condition would tell its caller that field's German value
+    // is missing.
+    const hiddenOnly = await createPage(t, {
+      title: "Only hidden",
+      internal: "Hidden too",
+    });
+    await entry(hiddenOnly, "de", { title: "Nur versteckt" });
+    const handler = t.getService(
+      "collectionsHandler"
+    ) as unknown as CollectionsHandler;
+
+    const listed = await handler.listEntries({
+      collectionName: "pages",
+      user: { id: "u1" },
+      where: { _translationQueue: { locale: "de", work: "missing" } } as never,
+    });
+    expect(listed).toMatchObject({
+      success: false,
+      statusCode: 400,
+      publicData: {
+        errors: [expect.objectContaining({ code: "FILTER_UNKNOWN_FIELD" })],
+      },
+    });
+  });
+
   it("serves a Single's fields beside a collection's, out of date and missing alike", async () => {
     const t = await boot();
     await t.nextly.updateSingle({
