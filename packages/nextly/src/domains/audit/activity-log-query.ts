@@ -63,7 +63,6 @@ import {
   storedId,
   storedName,
 } from "./attribution";
-import { publishedPluginAuditKinds } from "./plugin-audit-kinds";
 import { SECURITY_KINDS, type SecurityKind } from "./security-kinds";
 import {
   SETTINGS_ACTIVITY_NAMESPACES,
@@ -467,11 +466,6 @@ const TARGET_FACTS = {
   entry: [["collection"], ["entryId", "id"]],
 } as const satisfies Record<string, readonly (readonly string[])[]>;
 
-/** A condition on `kind` holding one of `kinds`; none when there are none. */
-function candidatesOf(kinds: readonly string[]): Condition {
-  return kinds.length === 0 ? null : allOf(kindIn(kinds));
-}
-
 /** Whether `facts` hold one of each group of `TARGET_FACTS[kind]`. */
 function namesTarget(
   kind: keyof typeof TARGET_FACTS,
@@ -481,24 +475,27 @@ function namesTarget(
 }
 
 /**
- * The security kinds that can name a target of `kind`: core's and the
- * running plugins' whose declared facts hold one of each group of
- * `TARGET_FACTS`, read from their declarations, so a kind declared later
- * with those facts is a candidate too. A plugin kind that lists no facts is
- * a candidate as well: nothing says what its rows hold, so they are left to
- * the refinement in memory, and the database narrows no row the filter could
- * match.
+ * The security rows that can name a target of `kind`: those of core's kinds
+ * whose declared facts hold one of each group of `TARGET_FACTS`, read from
+ * the declarations, and those of every kind core does not declare. A
+ * plugin's rows keep the facts they were written with, whether the plugin
+ * still runs, was removed, or has since narrowed what its kind may carry, so
+ * the database leaves them to the refinement in memory rather than judge
+ * them by any declaration now.
  */
-function kindsNaming(kind: keyof typeof TARGET_FACTS): string[] {
+function candidatesOf(kind: keyof typeof TARGET_FACTS): Condition {
+  const core = Object.keys(SECURITY_KINDS);
   const named = Object.entries(SECURITY_KINDS)
     .filter(([, declared]) =>
       namesTarget(kind, new Set<string>(declared.facts))
     )
     .map(([name]) => name);
-  for (const [name, declared] of publishedPluginAuditKinds()) {
-    if (!declared.facts || namesTarget(kind, declared.facts)) named.push(name);
-  }
-  return named;
+  return allOf({
+    or: [
+      ...(named.length > 0 ? [kindIn(named)] : []),
+      { column: "kind", op: "NOT IN" as const, value: core },
+    ],
+  });
 }
 
 const ROLE_TARGET_KINDS: readonly SecurityKind[] = [
@@ -583,7 +580,7 @@ function targetCondition(
     case "collection":
     case "entry":
     case "single":
-      return candidatesOf(kindsNaming(target.kind));
+      return candidatesOf(target.kind);
     case "user":
       return allOf(eq("targetUserId", target.id));
     case "role":

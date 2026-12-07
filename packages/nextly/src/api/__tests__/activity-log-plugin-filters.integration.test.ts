@@ -220,15 +220,25 @@ describe.each(getConfiguredTestDialects())(
           { sha256: "3f2a1c9" },
           3
         ),
+        // A plugin since removed: nothing declares its kind now, and its row
+        // still names the entry it was about.
+        security(
+          "removed-p1",
+          "gone-plugin.page-saved",
+          { collection: "posts", entryId: "p1" },
+          4
+        ),
       ]);
       expect(await idsOf(owner, { target: "entry:posts:p1" })).toEqual([
         "security:code-p1",
         "security:older-p1",
+        "security:removed-p1",
       ]);
       expect(await idsOf(owner, { target: "collection:posts" })).toEqual([
         "security:code-p1",
         "security:code-p2",
         "security:older-p1",
+        "security:removed-p1",
       ]);
       // The control: every row is listed with no target asked for.
       expect(await idsOf(owner, { type: "data" })).toEqual(
