@@ -598,6 +598,61 @@ describe("translation units of a top-level component", () => {
   );
 
   it.each(SITES)(
+    "$kind: keeps the record of a text a save leaves out of an instance",
+    async ({ dialect, kind }) => {
+      await boot(dialect);
+      const document = await made(kind, {
+        title: "A page",
+        features: [{ label: "Fast", guarded: "G" }],
+      });
+      const [id] = await featureIds(document);
+      const save = async (locale: string, body: Record<string, unknown>) => {
+        const as = { overrideAccess: true, locale };
+        const saved =
+          document.kind === "single"
+            ? await singles().update(
+                document.slug,
+                { ...body, _overwrite: true },
+                as
+              )
+            : await handler().updateEntry(
+                { collectionName: document.slug, entryId: document.id, ...as },
+                { ...body, _overwrite: true }
+              );
+        expect(saved).toMatchObject({ success: true });
+      };
+      const guarded = `features#${id}.guarded`;
+      const fingerprintOf = async (locale: string) =>
+        (
+          await t!.adapter.select<{
+            scopeSlug: string;
+            locale: string;
+            fieldPath: string;
+            partState: string;
+            valueFingerprint: string;
+          }>(PROVENANCE)
+        ).find(
+          row =>
+            row.scopeSlug === document.slug &&
+            row.locale === locale &&
+            row.fieldPath === guarded &&
+            row.partState === "live"
+        )?.valueFingerprint;
+      // Both texts are saved in Spanish; then a patch gives the label alone.
+      await save("es", {
+        features: [{ id, label: "rápido", guarded: "g-es" }],
+      });
+      expect(await fingerprintOf("es")).toBe(valueFingerprint("g-es"));
+      await save("es", { features: [{ id, label: "veloz" }] });
+      expect(await fingerprintOf("es")).toBe(valueFingerprint("g-es"));
+      // The same in the default language: the text left out keeps its own.
+      const english = await fingerprintOf("en");
+      await save("en", { features: [{ id, label: "Quick" }] });
+      expect(await fingerprintOf("en")).toBe(english);
+    }
+  );
+
+  it.each(SITES)(
     "$kind: records a component text saved with a claim of its own",
     async ({ dialect, kind }) => {
       await boot(dialect);

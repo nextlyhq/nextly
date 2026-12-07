@@ -15971,6 +15971,9 @@ export class CollectionMutationService extends BaseService {
       },
       jsonFields: new Set(translation.jsonFields ?? []),
       shapes,
+      // A component's instances are written as a patch of the stored ones: a text left out of
+      // one is stored as it was.
+      patchedContainers: new Set(Object.keys(componentValues)),
       // Each language's counter as it stands, for a copy to be judged against the version of its
       // source it says it read.
       languageRevisions: await copySourceRevisions(

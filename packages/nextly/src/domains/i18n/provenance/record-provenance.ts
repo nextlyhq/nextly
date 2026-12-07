@@ -112,6 +112,13 @@ export interface ProvenanceWrite {
    */
   shapes?: ReadonlyMap<string, SharedStructureShape>;
   /**
+   * The containers among `values` whose value is a patch of what is stored, as a top-level
+   * component's instances are written: only the texts it gives are recorded. A text it leaves out
+   * is stored as it was and keeps its record; one it gives as empty is cleared; and the record of
+   * a text goes only with its instance, where the written list no longer holds that.
+   */
+  patchedContainers?: ReadonlySet<string>;
+  /**
    * Each of the document's languages' counters as they stand, read on the write's transaction:
    * what a copy's `sourceRevision` is compared with. Absent, no copy can be shown to come from
    * the source as it is.
@@ -337,6 +344,11 @@ type WriteWithTexts<T extends ProvenanceWrite = ProvenanceWrite> = T & {
   containers: ReadonlySet<string>;
   /** Every text those hold a place for, by its path. */
   texts: ReadonlySet<string>;
+  /**
+   * Every text a patched container's instances hold a place for, given or left out: what a
+   * patch keeps, so only a text whose instance is gone loses its record.
+   */
+  kept: ReadonlySet<string>;
 };
 
 /**
@@ -352,6 +364,7 @@ function withTexts<T extends ProvenanceWrite>(write: T): WriteWithTexts<T> {
   const values: Record<string, unknown> = { ...write.values };
   const claims: Record<string, ProvenanceClaim> = { ...write.claims };
   const texts = new Set<string>();
+  const kept = new Set<string>();
   const taken = new Set<string>();
   for (const address of documentTexts(write.values, {
     names: containers,
@@ -362,15 +375,27 @@ function withTexts<T extends ProvenanceWrite>(write: T): WriteWithTexts<T> {
     if (path.length > TRANSLATION_PROVENANCE_FIELD_PATH_LENGTH) continue;
     if (taken.has(compared)) continue;
     taken.add(compared);
-    texts.add(path);
     const at = unitValueIn(write.values, address);
+    // A text a patch leaves out is stored as it was: it is neither written nor cleared.
+    if (write.patchedContainers?.has(unitField(address)) === true) {
+      kept.add(path);
+      if (!at.found) continue;
+    }
+    texts.add(path);
     values[path] = at.found ? at.value : null;
     const claim =
       ownEntry(write.claims, path) ??
       ownEntry(write.claims, unitField(address));
     if (claim !== undefined) claims[path] = claim;
   }
-  return { ...write, values, claims, texts, containers: new Set(containers) };
+  return {
+    ...write,
+    values,
+    claims,
+    texts,
+    kept,
+    containers: new Set(containers),
+  };
 }
 
 /**
@@ -419,7 +444,10 @@ async function recordTranslationProvenance(
   ]);
 }
 
-/** Removes the record of each text a container written no longer holds, and answers their paths. */
+/**
+ * Removes the record of each text a container written no longer holds, and answers their paths.
+ * A patched container keeps the record of each text its instances still hold a place for.
+ */
 async function forgetGoneTexts(
   db: ProvenanceDb,
   write: WriteWithTexts,
@@ -431,7 +459,8 @@ async function forgetGoneTexts(
       path =>
         isTextPath(path) &&
         write.containers.has(fieldOfPath(path)) &&
-        !write.texts.has(path)
+        !write.texts.has(path) &&
+        !write.kept.has(path)
     ),
     existing
   );

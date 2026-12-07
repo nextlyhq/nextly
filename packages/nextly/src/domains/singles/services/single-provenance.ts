@@ -364,6 +364,11 @@ export async function recordSingleProvenance(
     partState: write.partState ?? "live",
     values,
     shapes,
+    // A component's instances are written as a patch of the stored ones: a text left out of
+    // one is stored as it was.
+    patchedContainers: new Set(
+      componentFields === undefined ? [] : componentFields.shapes.keys()
+    ),
     // Each language's counter as it stands, for a copy to be judged against the version of its
     // source it says it read.
     languageRevisions: await copySourceRevisions(tx.getDrizzle<SelectsRows>(), {
