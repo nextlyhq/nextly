@@ -164,7 +164,8 @@ export function readableInRead(
  * - `mayBeOutOfDate`: the document's language is out of date by its language-level
  *   answer, but the field has no recorded origin to tell it by — a translation from
  *   before origins were recorded. Claimed, because the document needs review; hedged,
- *   because which of its fields moved cannot be told.
+ *   because which of its fields moved cannot be told. So is a value recorded as of
+ *   unknown origin whose source moved since.
  *
  * Every state is held to one reading rule, the read's own (`mayRead`): a field is
  * listed under no work when the read withheld it in this language, in the default one,
@@ -248,7 +249,10 @@ export function classifyQueueFields(args: {
       !draftedHere &&
       !isBlank(source) &&
       (target === undefined || isBlank(target));
-    const told = readable && readableAtOrigin && recorded?.outOfDate === true;
+    const behind = readable && readableAtOrigin && recorded?.outOfDate === true;
+    // A value of unknown origin held to a source that moved since is behind
+    // no more surely than one with no record: maybe, not known to be.
+    const told = behind && recorded?.origin !== "unknown";
     // A document out of date by its language-level answer names its
     // TRANSLATED fields as maybe behind: a field this language holds no
     // value of is missing work or nothing, never "may be out of date".
@@ -256,9 +260,8 @@ export function classifyQueueFields(args: {
       readable &&
       !missing &&
       !told &&
-      documentOutOfDate &&
-      recorded === undefined &&
-      !isBlank(target);
+      !isBlank(target) &&
+      (behind || (documentOutOfDate && recorded === undefined));
     const inAnswer =
       (work === "missing" && missing) ||
       (work === "outOfDate" && (told || mayBe)) ||

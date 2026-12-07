@@ -504,6 +504,63 @@ describe("the translation queue, per field", () => {
     ]);
   });
 
+  /**
+   * A page whose German was written before origins were recorded, behind its
+   * English: both its translated fields are judged by the language's stamp
+   * alone. Answers the page's id.
+   */
+  async function legacyGermanBehind(t: TestNextly): Promise<string> {
+    const { entry } = writerOf(t);
+    const id = await createPage(t, { title: "Legacy", summary: "S" });
+    await entry(id, "de", { title: "Legacy (de)", summary: "S (de)" });
+    // A second later, so a stamp comparison sees the source move.
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    await entry(id, "en", { title: "Legacy, changed", summary: "S, changed" });
+    await (
+      t.adapter as unknown as {
+        executeQuery(statement: string): Promise<unknown>;
+      }
+    ).executeQuery(
+      `DELETE FROM ${TRANSLATION_PROVENANCE_TABLE} WHERE scope_slug = 'pages' AND entry_id = '${id}'`
+    );
+    return id;
+  }
+
+  it("keeps a translation with no recorded origin listed after another field of its language is saved", async () => {
+    const t = await boot();
+    const id = await legacyGermanBehind(t);
+    // One field is translated again: the language is written after its
+    // source, and the field written has a record of its own.
+    await writerOf(t).entry(id, "de", { title: "Legacy, changed (de)" });
+
+    const { items } = await queue("locale=de&state=outOfDate");
+    // The summary was not touched: it still predates the source's change.
+    expect(items.find(d => d.id === id)?.fields).toEqual([
+      {
+        name: "summary",
+        label: "summary",
+        state: "mayBeOutOfDate",
+        origin: "unknown",
+        sourceLocale: "en",
+      },
+    ]);
+  });
+
+  it("lists such a translation no longer once it is saved too", async () => {
+    const t = await boot();
+    const id = await legacyGermanBehind(t);
+    const { entry } = writerOf(t);
+    await entry(id, "de", { title: "Legacy, changed (de)" });
+    const before = await queue("locale=de&state=outOfDate");
+    expect(
+      before.items.find(d => d.id === id)?.fields.map(f => f.name)
+    ).toEqual(["summary"]);
+
+    await entry(id, "de", { summary: "S, changed (de)" });
+    const { items } = await queue("locale=de&state=outOfDate");
+    expect(items.find(d => d.id === id)).toBeUndefined();
+  });
+
   it("lists no field whose default-language value is blank", async () => {
     const t = await boot();
     const { entry } = writerOf(t);

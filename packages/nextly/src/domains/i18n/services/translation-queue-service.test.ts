@@ -295,6 +295,33 @@ describe("the queue's field classification", () => {
     expect(recorded[0]).toMatchObject({ origin: "person", sourceLocale: "en" });
   });
 
+  it("tells a value of unknown origin whose source moved as maybe out of date, whatever the document says", () => {
+    const fields = classify({
+      ...base,
+      work: "outOfDate",
+      // Another field of the language was saved since: the language-level
+      // answer no longer says the document is behind.
+      documentOutOfDate: false,
+      perLanguage: {
+        title: { en: "New", de: "Neu" },
+        summary: { en: "New", de: "Alt" },
+      },
+      provenance: {
+        title: { origin: "person", sourceLocale: "en", outOfDate: false },
+        summary: { origin: "unknown", sourceLocale: "en", outOfDate: true },
+      },
+    });
+    expect(fields).toEqual([
+      {
+        name: "summary",
+        label: "summary",
+        state: "mayBeOutOfDate",
+        origin: "unknown",
+        sourceLocale: "en",
+      },
+    ]);
+  });
+
   it("leaves a drafted field out of missing, and judges it by its draft", () => {
     const perLanguage = { title: { en: "Hello", de: "" } };
     expect(

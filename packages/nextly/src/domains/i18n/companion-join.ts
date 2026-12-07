@@ -1598,6 +1598,57 @@ async function readStaleLocales(
   return out;
 }
 
+/**
+ * The language one document's language is behind by its language-level stamp, or `null` where it
+ * is not: the stamp comparison {@link readStaleLocales} makes where no record can judge a value,
+ * against the same source (`stampSourceOf`), for one language of one document.
+ *
+ * Read through `db`, a write's own transaction, before the write moves the stamp. A write that
+ * stamps its language names the column itself, so it is not probed for here.
+ */
+export async function stampBehindOf(
+  db: unknown,
+  args: {
+    companionTableName: string;
+    dialect: SupportedDialect;
+    entryId: string;
+    locale: string;
+    defaultLocale: string;
+    /** The document's collection or Single, whose records may claim another source. */
+    scope: Pick<ProvenanceScope, "scopeKind" | "scopeSlug">;
+  }
+): Promise<string | null> {
+  const stamp = buildCompanionStampTable(args.companionTableName, args.dialect);
+  const target = sql.identifier(args.companionTableName);
+  const source = sql.identifier("nx_stale_source");
+  const parent = sql.identifier("_parent");
+  const localeCol = sql.identifier("_locale");
+  const sourceLocale = stampSourceOf({
+    // Only the document is read of it: which source its records claim.
+    provenance: { ...args.scope, fields: [], nonTextFields: [] },
+    entryId: sql`${target}.${parent}`,
+    locale: sql`${target}.${localeCol}`,
+    defaultLocale: args.defaultLocale,
+  });
+  const rows = await (db as SelectableDb)
+    .select({ sourceLocale })
+    .from(stamp.table)
+    .where(
+      and(
+        eq(stamp.parent as never, args.entryId),
+        eq(stamp.locale as never, args.locale),
+        sql`EXISTS (
+          SELECT 1 FROM ${target} ${source}
+          WHERE ${source}.${parent} = ${target}.${parent}
+          AND ${source}.${localeCol} = ${sourceLocale}
+          AND ${sourceMovedAfterTarget(source, target)}
+        )`
+      )
+    );
+  const found = rows[0]?.sourceLocale;
+  return typeof found === "string" ? found : null;
+}
+
 export async function populateTranslationStatus(
   args: TranslationStatusArgs
 ): Promise<void> {
