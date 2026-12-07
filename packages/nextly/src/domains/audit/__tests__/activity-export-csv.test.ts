@@ -102,7 +102,7 @@ const ITEM: ActivityLogItem = {
     kind: "agent",
     variant: "named",
     source: "agents",
-    words: "Claude Code, for Sara Malik, approved on phone",
+    words: "Cursor, for Sara Malik, approved on phone",
     person: { id: "u-1", name: "Sara Malik" },
     key: { id: "k-1", name: "Till sync", madeBy: "Sara Malik" },
     agent: {
@@ -142,7 +142,7 @@ describe("csvHeader and csvRecord", () => {
       Type: "Sign-ins and security",
       What: "Signed in",
       Action: "Signed in",
-      Who: "Claude Code, for Sara Malik, approved on phone",
+      Who: "Cursor, for Sara Malik, approved on phone",
       "Actor kind": "Agent",
       Source: "Agents",
       // An agent's name is the agent's to choose: guarded.

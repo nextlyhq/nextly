@@ -220,7 +220,7 @@ async function writeFixture(f: Fixture): Promise<void> {
       actorType: "user",
       userId: f.admin,
       userName: f.admin,
-      agentName: "Claude Code",
+      agentName: "Docs Agent",
       agentSessionId: "0b1c2d3e-4f50-4617-8899-aabbccddee01",
       door: "command",
       approvedVia: "phone",
