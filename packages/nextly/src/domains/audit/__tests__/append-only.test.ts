@@ -209,10 +209,6 @@ const HANDED_ON: Readonly<Record<string, string>> = {
     "The loaded dialect's tables, returned to whoever asks for them.",
   "schemas/audit/index.ts handed-on to an object activity_log":
     "The loaded dialect's tables, returned to whoever asks for them.",
-  "domains/audit/activity-log-read.ts handed-on to an object activity_log":
-    "The Activity log read's two tables, by record, handed only to `adapter.select`: it reads, never writes.",
-  "domains/audit/activity-log-read.ts handed-on to an object audit_log":
-    "The Activity log read's two tables, by record, handed only to `adapter.select`: it reads, never writes.",
   "domains/audit/log-tables.ts handed-on to a list activity_log":
     "The logs' names, which a door that could edit any table asks before it writes, to refuse (`ctx.db.contributed(...).set`).",
   "domains/audit/log-tables.ts handed-on to a list audit_log":

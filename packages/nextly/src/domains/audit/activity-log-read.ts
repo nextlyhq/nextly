@@ -124,11 +124,13 @@ const JUDGED_ROWS = 100;
  */
 const MAX_ROWS_READ = 2_000;
 
-/** Each record's table. */
-const TABLES: Readonly<Record<ActivityTrail, string>> = {
-  activity: "activity_log",
-  security: "audit_log",
-};
+/**
+ * Each record's table, named once each and chosen at every read by a
+ * conditional on the trail, so the append-only scan sees each name reach
+ * `adapter.select` and nothing else.
+ */
+const ACTIVITY_TABLE = "activity_log";
+const SECURITY_TABLE = "audit_log";
 
 /** Which record a trail is, as an item and a cursor name it. */
 const RECORD_OF: Readonly<Record<ActivityTrail, ActivityRecord>> = {
@@ -386,7 +388,7 @@ class Walk {
       ? allOf(stream.where, afterCondition(stream.trail, stream.after))
       : stream.where;
     const rows = await this.adapter.select<Record<string, unknown>>(
-      TABLES[stream.trail],
+      stream.trail === "activity" ? ACTIVITY_TABLE : SECURITY_TABLE,
       {
         columns: this.columnsOf(stream.trail),
         ...(where ? { where } : {}),
@@ -604,11 +606,14 @@ export async function readActivityLogRow(
   const rows =
     viewer.kind === "none"
       ? []
-      : await adapter.select<Record<string, unknown>>(TABLES[trail], {
-          columns,
-          where: { and: [{ column: "id", op: "=", value: id }] },
-          limit: 1,
-        });
+      : await adapter.select<Record<string, unknown>>(
+          trail === "activity" ? ACTIVITY_TABLE : SECURITY_TABLE,
+          {
+            columns,
+            where: { and: [{ column: "id", op: "=", value: id }] },
+            limit: 1,
+          }
+        );
   const entries: ActivityLogRow[] = rows.map(row =>
     trail === "activity"
       ? { source: "activity", row }
@@ -1145,19 +1150,22 @@ async function agentChoices(
   const names = new Set<string>();
   for (const trail of ["activity", "security"] as const) {
     const person = trail === "activity" ? "userId" : "actorUserId";
-    const rows = await adapter.select<Record<string, unknown>>(TABLES[trail], {
-      columns: ["agentName"],
-      distinct: true,
-      where: {
-        and: [
-          { column: "agentName", op: "IS NOT NULL" },
-          ...(everyone
-            ? []
-            : [{ column: person, op: "=" as const, value: userId }]),
-        ],
-      },
-      limit: MAX_CHOICES,
-    });
+    const rows = await adapter.select<Record<string, unknown>>(
+      trail === "activity" ? ACTIVITY_TABLE : SECURITY_TABLE,
+      {
+        columns: ["agentName"],
+        distinct: true,
+        where: {
+          and: [
+            { column: "agentName", op: "IS NOT NULL" },
+            ...(everyone
+              ? []
+              : [{ column: person, op: "=" as const, value: userId }]),
+          ],
+        },
+        limit: MAX_CHOICES,
+      }
+    );
     for (const row of rows) {
       const name = textOf(row.agentName);
       if (name) names.add(name);
