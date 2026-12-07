@@ -26,11 +26,11 @@ import {
 } from "../_internal/core-indexes-sqlite";
 import { sqliteTimestamp } from "../_internal/sqlite-timestamp";
 
-// Append-only by application convention. SQLite has no GRANT, so the posture is
-// enforced by the application rather than the engine here; on Postgres and MySQL
-// the guidance is to revoke DELETE and to scope UPDATE to the three columns an
-// erasure touches, because a blanket revoke would make deleting a user fail —
-// see the PostgreSQL definition. metadata is JSON-encoded text since SQLite has no native
+// Append-only, held by the application alone here: SQLite has no database
+// users and no GRANT, so whatever opens the file can change any row, and
+// `docs/audit-log/append-only.mdx` says so. Rows are inserted, deleted only by
+// the retention pass and edited only by erasure and a collection's rename,
+// which `domains/audit/__tests__/append-only.test.ts` holds. metadata is JSON-encoded text since SQLite has no native
 // JSON column. NULL actor_user_id covers events with no authenticated
 // actor (failed login, failed CSRF). NULL target_user_id covers
 // non-target events (failed CSRF on a non-account-scoped path).
@@ -81,6 +81,12 @@ export function auditLogColumns() {
     identityErasedAt: integer("identity_erased_at", { mode: "timestamp" }),
     // Who acted, and a plugin-defined person in columns of their own: see
     // the PostgreSQL definition.
+    // Who acted, by kind, as on PostgreSQL: "staff", "apiKey", "core",
+    // "anonymous", a plugin person's "<plugin>:<name>", and "automation",
+    // "release", "plugin", "deployment" and "system" for the machinery that
+    // acts on its own. An automation or a release names the person behind the
+    // run in `actor_user_id`; a plugin, a deployment or the system names no
+    // person. See the PostgreSQL definition and `domains/audit/actor-kinds`.
     actorKind: text("actor_kind"),
     actorPrincipalKind: text("actor_principal_kind"),
     actorPrincipalId: text("actor_principal_id"),
@@ -111,7 +117,13 @@ export function activityLogColumns() {
   return {
     id: text("id").primaryKey(),
     userId: text("user_id").notNull(),
-    /** What KIND of caller `user_id` refers to; see the PostgreSQL definition. */
+    /**
+     * What KIND of caller `user_id` refers to; see the PostgreSQL definition.
+     * Beside `user`, `apiKey`, `system` and `principal`: `automation` and
+     * `release`, whose `user_id` is the person behind the run (who it runs
+     * as, who scheduled it) so erasing them reaches the row, and `plugin` and
+     * `deployment`, whose `user_id` names no person.
+     */
     actorType: text("actor_type"),
     userName: text("user_name"),
     userEmail: text("user_email"),

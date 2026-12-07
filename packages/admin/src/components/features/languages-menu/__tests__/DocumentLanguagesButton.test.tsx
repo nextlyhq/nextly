@@ -107,11 +107,23 @@ function standsIn(stages: Record<string, string | null>) {
         workflow: { slug: "review", label: "Review" },
         // The shared fields' part as well, which no row is for.
         parts: [
-          { part: null, stage: "approved", stageLabel: "Approved" },
+          {
+            part: null,
+            stage: "approved",
+            stageLabel: "Approved",
+            publishable: true,
+            lastMove: null,
+            steps: [],
+          },
           ...Object.entries(stages).map(([part, stageLabel]) => ({
             part,
             stage: stageLabel === null ? null : "stage",
             stageLabel,
+            publishable: false,
+            lastMove: null,
+            // A part with an approval to give is in review; one with none is
+            // still being drafted. The shape drawn beside the stage reads this.
+            steps: stageLabel === "In review" ? [{ kind: "approve" }] : [],
           })),
         ],
         mayPublishWithoutReview: false,
@@ -174,6 +186,28 @@ describe("the document's Languages button", () => {
     ).not.toBeNull();
     // The language on screen too, after what it says of itself.
     expect(item(menu, /^English.*Editing.*live.*Drafting/)).not.toBeNull();
+  });
+
+  it("draws each stage with the shape of its kind, which is never the only key", async () => {
+    standsIn({ es: "In review", en: "Drafting" });
+    const menu = await open();
+    const spanish = item(menu, /^Spanish/)?.querySelector(
+      "[data-review-stage]"
+    );
+    expect(spanish).toHaveAttribute("data-review-stage", "In review");
+    expect(spanish).toHaveTextContent("In review");
+    expect(spanish?.querySelector("[data-stage-shape]")).toHaveAttribute(
+      "data-stage-shape",
+      "in-review"
+    );
+    // The control: another kind draws another shape.
+    expect(
+      item(menu, /^English/)?.querySelector("[data-stage-shape]")
+    ).toHaveAttribute("data-stage-shape", "drafting");
+    // The shape is drawn for the eye; the words are what is spoken.
+    expect(
+      spanish?.querySelector('[data-stage-shape="in-review"] svg')
+    ).toHaveAttribute("aria-hidden", "true");
   });
 
   it("says no stage of a language standing in none, nor the shared fields' own", async () => {

@@ -72,8 +72,8 @@ import {
   useWithStoredReferences,
 } from "@admin/hooks/queries/useStoredReferences";
 import { useStartRecoveryPointRead } from "@admin/hooks/useAutosaveRecovery";
-import { useCan } from "@admin/hooks/useCan";
 import { useAsksTranslationStatus } from "@admin/hooks/useCanRequest";
+import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
 import { autosaveScopeFor } from "@admin/hooks/useDocumentAutosave";
 import { useDocumentTitle } from "@admin/hooks/useDocumentTitle";
 import { useEditorLocale } from "@admin/hooks/useEditorLocale";
@@ -455,8 +455,10 @@ export default function EditEntryPage({
   // answer is on its way the view and the edit slots hold their writes as the
   // editor does, since the answer on screen grants nothing in the new one.
   const customViewAnswer = useUpdateAnswer(slug ?? "");
-  // The releases list is gated, as the banner says: asked only with the grant.
-  const canReadReleases = useCan("read-content-releases");
+  // The releases list is gated, as the banner says: asked only by someone
+  // who may read releases, by the admin's one releases capability.
+  const canReadReleases =
+    useCurrentUserPermissions().capabilities.canViewReleases;
   // A collection removed from code refuses every write to its entries, so the
   // custom view and the edit slots are handed their writes held, as a
   // reader's are, whoever opens it.

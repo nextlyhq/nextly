@@ -41,6 +41,16 @@ vi.mock("@admin/hooks/useCan", () => ({
   useCan: (slug: string) => !grants.missing.includes(slug),
 }));
 
+// Whether scheduled work is running is its own read, answered here so the
+// requests asserted below are the schedule's alone.
+const { scheduledWork } = vi.hoisted(() => ({
+  scheduledWork: { answer: undefined as unknown },
+}));
+vi.mock("@admin/hooks/queries/useScheduledWork", async importOriginal => ({
+  ...(await importOriginal<object>()),
+  useScheduledWork: () => ({ data: scheduledWork.answer }),
+}));
+
 function answer(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -67,6 +77,7 @@ beforeEach(() => {
   fetchMock.mockReset();
   fetchMock.mockResolvedValue(answer(201, SCHEDULED));
   grants.missing = [];
+  scheduledWork.answer = undefined;
   vi.stubGlobal("fetch", fetchMock);
 });
 
@@ -287,19 +298,19 @@ describe("the request", () => {
     );
   });
 
-  it("says, to a person who cannot see releases, who can check", async () => {
-    // They may schedule, but the Publishing section and the banner both read
-    // releases, so neither is drawn for them: pointing there sends them
-    // nowhere, and a retry may schedule the document twice.
+  it("points a person without the read grant to the document's releases too, as scheduling implies reading them", async () => {
+    // They may schedule, so they may read releases: the banner and the
+    // Publishing section both list the document's releases for them.
     grants.missing = ["read-content-releases"];
     fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
     open();
     await userEvent.click(submit());
 
     const alert = (await screen.findByRole("alert")).textContent ?? "";
-    expect(alert).toMatch(/may have been scheduled/);
-    expect(alert).not.toMatch(/Publishing section/);
-    expect(alert).toMatch(/someone who can see releases/);
+    expect(alert).toMatch(
+      /may have been scheduled\. Check the releases listed on this document/
+    );
+    expect(alert).not.toMatch(/someone who can see releases/);
   });
 });
 
@@ -753,5 +764,56 @@ describe("every language", () => {
     unmount();
     open();
     expect(screen.queryByText(/Every language moves together/)).toBeNull();
+  });
+});
+
+describe("while scheduled work isn't running", () => {
+  const line = () => screen.queryByTestId("scheduled-work-schedule-note");
+
+  it("says so before the schedule is confirmed, and still schedules it", async () => {
+    scheduledWork.answer = { access: "releases", level: "late" };
+    open();
+    expect(line()).toHaveTextContent(
+      "Scheduled publishing isn’t running right now, so this won’t go out on time until it’s fixed. You can still schedule it."
+    );
+    expect(line()).toHaveTextContent("Ask an administrator to fix it.");
+    expect(line()).toHaveAttribute("role", "note");
+    // Nothing on it for a person who can't fix it: no time, no way in.
+    expect(line()?.querySelector("a")).toBeNull();
+
+    setWall("2026-10-31T09:00");
+    expect(submit().disabled).toBe(false);
+    await userEvent.click(submit());
+    await waitFor(() =>
+      expect(requests().map(r => `${r.method} ${r.path}`)).toContain(
+        "POST /admin/api/releases/schedule-document"
+      )
+    );
+  });
+
+  it("tells someone who can fix it when it last ran, and leads to Background Jobs", () => {
+    scheduledWork.answer = {
+      access: "manage",
+      level: "not-running",
+      lastPassStartedAt: null,
+      missedReleases: 1,
+    };
+    open();
+    expect(line()).toHaveTextContent("Never ran.");
+    expect(line()).not.toHaveTextContent("Ask an administrator");
+    expect(
+      screen.getByRole("link", { name: "Open Background Jobs" })
+    ).toHaveAttribute("href", "/admin/settings/background-jobs");
+  });
+
+  it("says nothing while scheduled work is running, or in development, where the read reports nothing", () => {
+    scheduledWork.answer = {
+      access: "manage",
+      level: "none",
+      lastPassStartedAt: "2026-10-30T11:58:00.000Z",
+      missedReleases: 0,
+    };
+    open();
+    expect(line()).toBeNull();
   });
 });

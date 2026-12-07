@@ -17,6 +17,7 @@ import {
   operationListProblems,
   type OperationContribution,
 } from "./start-up-checks";
+import { toolNameProblems } from "./tool-names";
 
 /**
  * An operation as the list holds it: its declaration, with the two marks that
@@ -238,10 +239,16 @@ export async function assembleOperationList(
     { source: { kind: "core" }, operations: copyOperations(sources.core) },
     ...plugins.contributions,
   ];
-  const problems = [
+  const declared = [
     ...plugins.problems,
     ...(await operationListProblems(contributions)),
   ];
+  // Agent tool names are judged across the whole list, so two operations that
+  // would answer to one name are refused, naming both. They are judged once
+  // every declaration is sound: a name made from command words the checks
+  // already refused would only say the same problem twice.
+  const problems =
+    declared.length > 0 ? declared : toolNameProblems(contributions);
   if (problems.length > 0) {
     throw NextlyError.invalidInput({
       message: [

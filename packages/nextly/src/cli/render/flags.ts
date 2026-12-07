@@ -1,0 +1,73 @@
+/**
+ * The flags a built command takes, read from its operation's declaration, each with one meaning
+ * on every command that takes it: `--json` on every one, `--dry-run` where a dry run returns the plan, `--no-wait` where
+ * the run goes on in the background, `--fields` on every list and get, `--limit`, `--after` and
+ * `--all` on every list, `--locale` where the operation reads or writes content, and `--reveal`
+ * where it can print a secret. A command whose operation declares none of these takes none of
+ * them but `--json`, so an unknown flag is refused rather than ignored.
+ *
+ * `--sudo`, `--accept <plan>` and `--force` are never among them: a run needing more rights asks
+ * for them, a plan is accepted by its approval, and a destructive run takes its own consent.
+ *
+ * @module cli/render/flags
+ * @experimental
+ */
+import { InvalidArgumentError, type Command } from "commander";
+
+import type { OperationDefinition } from "../../operations/definition";
+import { withDryRun } from "../dry-run";
+
+/** What an operation declares that decides its command's flags. */
+export type FlaggedOperation = Pick<
+  OperationDefinition,
+  "command" | "dryRun" | "long" | "printsSecret" | "content"
+>;
+
+/** The help line each flag carries on every command that takes it. */
+export const FLAG_HELP = Object.freeze({
+  json: "Write one JSON document to standard output, and everything else to standard error",
+  noWait:
+    "Return the background run's ID at once, without waiting for it to end",
+  fields: "Return only these fields, separated by commas",
+  limit: "Return at most this many",
+  after: "Start after this cursor, from the page before",
+  all: "Follow the cursor to the end, within the limit the command states",
+  locale: "One language, by its code",
+  reveal: "Print the secret, which is otherwise left out",
+});
+
+/** `--limit`'s value: a whole number from 1, refused at parse time otherwise. */
+function wholeFromOne(value: string): number {
+  const count = Number(value);
+  if (!/^\d+$/.test(value) || !Number.isSafeInteger(count) || count < 1) {
+    throw new InvalidArgumentError("Give a whole number from 1.");
+  }
+  return count;
+}
+
+/** Adds to `command` every flag `operation` declares a use for. */
+export function addOperationFlags(
+  command: Command,
+  operation: FlaggedOperation
+): void {
+  const verb = operation.command.at(-1);
+  // Every command writes the one document when asked (`output-mode.ts`).
+  command.option("--json", FLAG_HELP.json);
+  if (operation.dryRun) withDryRun(command);
+  if (operation.long) command.option("--no-wait", FLAG_HELP.noWait);
+  if (verb === "list" || verb === "get") {
+    command.option("--fields <a,b>", FLAG_HELP.fields);
+  }
+  if (verb === "list") {
+    command
+      .option("--limit <n>", FLAG_HELP.limit, wholeFromOne)
+      .option("--after <cursor>", FLAG_HELP.after)
+      .option("--all", FLAG_HELP.all);
+  }
+  if (operation.content !== undefined) {
+    command.option("--locale <code>", FLAG_HELP.locale);
+  }
+  if (operation.printsSecret === true) {
+    command.option("--reveal", FLAG_HELP.reveal);
+  }
+}

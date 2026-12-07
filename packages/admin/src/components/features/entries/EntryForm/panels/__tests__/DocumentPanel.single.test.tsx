@@ -61,6 +61,32 @@ vi.mock("@admin/hooks/queries/useReleasesContaining", () => ({
   }),
 }));
 vi.mock("@admin/hooks/useCan", () => ({ useCan: () => true }));
+// Reading releases as the product decides it: the same grants `useCan`
+// answers here, read through the admin's one releases capability.
+vi.mock("@admin/hooks/useCurrentUserPermissions", async importOriginal => {
+  const real =
+    await importOriginal<
+      typeof import("@admin/hooks/useCurrentUserPermissions")
+    >();
+  return {
+    ...real,
+    useCurrentUserPermissions: () => {
+      const answer = real.useCurrentUserPermissions();
+      const releases = real.buildCapabilities(
+        ["read-content-releases"],
+        false,
+        undefined
+      );
+      return {
+        ...answer,
+        capabilities: {
+          ...answer.capabilities,
+          canViewReleases: releases.canViewReleases,
+        },
+      };
+    },
+  };
+});
 
 const SEARCH = "test/seo#Search";
 function Search(props: DocumentPanelSectionProps) {

@@ -12,5 +12,12 @@
       "digests": ["a46ee0722e3fd074"],
       "reason": "Accurate, and deliberately names the obsolete address. The sentence exists so a reader who tried /api/plugins/... and got a 404 can search for it and find the explanation; rewording it to avoid the literal would remove the only string that reader has. Remove this entry if the troubleshooting note goes."
     }
+  },
+  "refused-claim": {
+    "docs/audit-log/append-only.mdx": {
+      "count": 2,
+      "digests": ["428ea74494557915", "7d376263f996844a"],
+      "reason": "Accurate: the two lines are PostgreSQL statements an operator runs as the database owner (ALTER TABLE ... ENABLE ROW LEVEL SECURITY), in the page's optional hardening, not a claim that Nextly offers row-level security. append-only-grants.integration.test.ts runs them on PostgreSQL. Remove this entry if the optional PostgreSQL block goes."
+    }
   }
 }

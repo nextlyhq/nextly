@@ -7,7 +7,15 @@
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { render, screen, waitFor, within } from "@admin/__tests__/utils";
+import {
+  act,
+  createTestQueryClient,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@admin/__tests__/utils";
+import { reviewKeys } from "@admin/hooks/queries/useReviewState";
 import type { PartReview } from "@admin/types/workflows";
 
 import { ReviewSection } from "../ReviewSection";
@@ -141,6 +149,30 @@ describe("ReviewSection", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
+  it("has its announcement region in the page, empty, before any step is taken", async () => {
+    // A region left by an earlier case would make this pass on its own.
+    document.getElementById("nextly-review-announcer")?.remove();
+    fetchSpy.mockResolvedValue(answer(part()));
+
+    render(<ReviewSection document={post} />);
+    await screen.findByRole("region", { name: "Review" });
+
+    const region = document.getElementById("nextly-review-announcer");
+    expect(region).not.toBeNull();
+    expect(region?.getAttribute("aria-live")).toBe("polite");
+    expect(region?.textContent).toBe("");
+  });
+
+  it("can take focus back from a step dialog, as the place a step leaves the person", async () => {
+    fetchSpy.mockResolvedValue(answer(part()));
+
+    render(<ReviewSection document={post} />);
+    const section = await screen.findByRole("region", { name: "Review" });
+
+    expect(section).toHaveAttribute("data-review-focus");
+    expect(section).toHaveAttribute("tabindex", "-1");
+  });
+
   it("says the stage, who it waits for, and the last move", async () => {
     fetchSpy.mockResolvedValue(answer(part()));
     render(<ReviewSection document={post} />);
@@ -206,6 +238,36 @@ describe("ReviewSection", () => {
         },
       ])
     );
+  });
+
+  it("keeps Assign… focused, and never disabled, while an assignment is on its way", async () => {
+    // A browser drops focus from a control as it is disabled, so a keyboard
+    // user who assigned from the menu would be left at the top of the page.
+    fetchSpy.mockResolvedValue(answer(part()));
+    let answerAssign: (value: unknown) => void = () => undefined;
+    assignSpy.mockImplementation(
+      () =>
+        new Promise(resolve => {
+          answerAssign = resolve;
+        })
+    );
+    render(<ReviewSection document={post} />);
+    const section = await screen.findByRole("region", { name: "Review" });
+    const assign = within(section).getByRole("button", { name: "Assign…" });
+    assign.focus();
+    await userEvent.keyboard("{Enter}");
+    const me = await screen.findByRole("menuitem", { name: "Me" });
+    me.focus();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(assignSpy).toHaveBeenCalled());
+    await waitFor(() => expect(assign).toHaveFocus());
+    expect(assign).not.toBeDisabled();
+    expect(assign).toHaveAttribute("aria-disabled", "true");
+    // The menu stays shut until the assignment is answered.
+    await userEvent.keyboard("{Enter}");
+    expect(screen.queryByRole("menu")).toBeNull();
+    answerAssign({ message: "Assigned.", item: {} });
+    await waitFor(() => expect(assign).not.toHaveAttribute("aria-disabled"));
   });
 
   it("assigns the part to a role it waits for", async () => {
@@ -531,6 +593,136 @@ describe("ReviewSection", () => {
         parts: [null],
         seen: [{ part: null, revision: 2, version: "v2" }],
       })
+    );
+  });
+
+  it("draws each part's stage as words with a shape, never as a button", async () => {
+    fetchSpy.mockResolvedValue(answer(part()));
+    render(<ReviewSection document={post} />);
+    const section = await screen.findByRole("region", { name: "Review" });
+    const glyph = section.querySelector("[data-stage-glyph]");
+    expect(glyph).toHaveAttribute("data-stage-glyph", "in-review");
+    // The shape is drawn for the eye; the words beside it are what is read.
+    expect(glyph).toHaveAttribute("aria-hidden", "true");
+    const stage = glyph?.parentElement;
+    expect(stage).toHaveTextContent("In review");
+    expect(stage?.closest("button")).toBeNull();
+  });
+
+  it("says a step taken to assistive technology, not only in a toast", async () => {
+    stepSpy.mockResolvedValue({ message: "Step taken.", item: {} });
+    // A step only the panel offers: the header offers none where one of the
+    // parts it moves together may not take it.
+    fetchSpy.mockResolvedValue(panelOnlyApprove());
+    render(<ReviewSection document={post} locale="de" />);
+    const section = await screen.findByRole("region", { name: "Review" });
+    await userEvent.click(
+      within(section).getByRole("button", { name: "Approve" })
+    );
+    await waitFor(() => expect(announced()).toContain("Approve: done."));
+  });
+
+  it("says a refused step to assistive technology once, through its alert in place", async () => {
+    stepSpy.mockRejectedValue(new Error("Someone else moved it first."));
+    // A step only the panel offers: the header offers none where one of the
+    // parts it moves together may not take it.
+    fetchSpy.mockResolvedValue(panelOnlyApprove());
+    render(<ReviewSection document={post} locale="de" />);
+    const section = await screen.findByRole("region", { name: "Review" });
+    await userEvent.click(
+      within(section).getByRole("button", { name: "Approve" })
+    );
+    // An alert is read at once, so the polite region does not say it again.
+    await waitFor(() =>
+      expect(within(section).getByRole("alert")).toHaveTextContent(
+        "Someone else moved it first."
+      )
+    );
+    // In the status text colour that reads at AA in both schemes.
+    expect(within(section).getByRole("alert")).toHaveClass("text-danger-text");
+    expect(
+      announced().some(text => text.includes("Someone else moved it first."))
+    ).toBe(false);
+  });
+});
+
+/**
+ * The language waiting for this person's approval beside shared fields they
+ * may not approve, so the panel, not the header, offers Approve.
+ */
+function panelOnlyApprove() {
+  const approve = (mayTake: boolean) => ({
+    name: "approve",
+    label: "Approve",
+    kind: "approve" as const,
+    to: "approved",
+    mayTake,
+    primary: true,
+    commentRequired: false,
+  });
+  return answer(
+    part({ part: "de", steps: [approve(true)] }),
+    part({ part: null, steps: [approve(false)] })
+  );
+}
+
+/** What every polite status region on the page says now. */
+function announced(): string[] {
+  return Array.from(
+    document.querySelectorAll('[role="status"][aria-live="polite"]')
+  ).map(region => region.textContent?.trim() ?? "");
+}
+
+describe("the section's steps while the review state is read again", () => {
+  it("are busy and send nothing until the read lands, then send what it read", async () => {
+    stepSpy.mockResolvedValue({ message: "Step taken.", item: {} });
+    const approve = (mayTake: boolean) => ({
+      name: "approve",
+      label: "Approve",
+      kind: "approve" as const,
+      to: "approved",
+      mayTake,
+      primary: true,
+      commentRequired: false,
+    });
+    // The German part's Approve is the section's own: the shared fields wait
+    // too and this person may not approve them, so the header offers none.
+    const read = (revision: number, version: string) =>
+      answer(
+        part({ part: "de", steps: [approve(true)], revision, version }),
+        part({ part: null, steps: [approve(false)] })
+      );
+    fetchSpy.mockResolvedValueOnce(read(4, "v4"));
+    const queryClient = createTestQueryClient();
+    render(<ReviewSection document={post} locale="de" />, { queryClient });
+    const section = await screen.findByRole("region", { name: "Review" });
+    const own = section.querySelector('[data-review-part="de"]') as HTMLElement;
+    const button = within(own).getByRole("button", { name: "Approve" });
+
+    let land: (value: unknown) => void = () => undefined;
+    fetchSpy.mockReturnValueOnce(
+      new Promise(resolve => {
+        land = resolve;
+      })
+    );
+    act(() => {
+      void queryClient.invalidateQueries({ queryKey: reviewKeys.all() });
+    });
+    await waitFor(() => expect(button).toHaveAttribute("aria-busy", "true"));
+    expect(button).toBeEnabled();
+    await userEvent.click(button);
+    expect(stepSpy).not.toHaveBeenCalled();
+
+    act(() => land(read(5, "v5")));
+    await waitFor(() => expect(button).not.toHaveAttribute("aria-busy"));
+    await userEvent.click(within(own).getByRole("button", { name: "Approve" }));
+    await waitFor(() =>
+      expect(stepSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          parts: ["de"],
+          seen: [{ part: "de", revision: 5, version: "v5" }],
+        })
+      )
     );
   });
 });

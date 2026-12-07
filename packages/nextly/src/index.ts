@@ -1388,6 +1388,15 @@ export type {
   QueueJobArgs,
   QueueJobResult,
 } from "./direct-api/types/jobs";
+// The webhook endpoints, read with `nextly.webhooks.*` (experimental).
+export type {
+  GetWebhookArgs,
+  ListWebhooksArgs,
+  WebhookEndpoint,
+  WebhookFailingMark,
+  WebhookSwitchedOff,
+} from "./direct-api/types/webhooks";
+export type { WebhooksNamespace } from "./direct-api/namespaces/webhooks";
 // A plugin's `ctx.services.jobs`: the queue, and running one of its own
 // sweeps now. Named so a plugin can annotate what it hands that service to.
 export type { PluginJobsNamespace } from "./plugins/jobs/plugin-jobs";

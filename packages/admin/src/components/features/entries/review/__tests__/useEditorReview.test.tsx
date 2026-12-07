@@ -122,18 +122,22 @@ function Editor({
   canEdit = true,
   locale,
   workflowExpected,
+  stamp,
 }: {
   withReview?: boolean;
   isDirty?: boolean;
   canEdit?: boolean;
   locale?: string;
   workflowExpected?: boolean;
+  /** The document's stored stamp, which a save moves. */
+  stamp?: string;
 }): ReactElement {
   const methods = useForm({ defaultValues: { title: "Hello" } });
   const review = useEditorReview({
     document: post,
     locale,
     isDirty,
+    ...(stamp === undefined ? {} : { storedStamp: stamp }),
     ...(workflowExpected === undefined ? {} : { workflowExpected }),
   });
   return (
@@ -245,6 +249,22 @@ describe("the editor's next step under a workflow", () => {
         parts: [null],
         seen: [{ part: null, revision: 2, version: "v7" }],
       })
+    );
+  });
+
+  it("says a step taken from the header to assistive technology, not only in a toast", async () => {
+    held.slugs = new Set(["update-posts"]);
+    fetchSpy.mockResolvedValue(attached(part()));
+    render(<Editor />);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Submit for review" })
+    );
+    await waitFor(() =>
+      expect(
+        Array.from(
+          document.querySelectorAll('[role="status"][aria-live="polite"]')
+        ).map(region => region.textContent?.trim())
+      ).toContain("Submit for review: done.")
     );
   });
 
@@ -546,5 +566,98 @@ describe("the editor's next step under a workflow", () => {
         expect.objectContaining({ document: { single: "home" } })
       )
     );
+  });
+});
+
+describe("right after a save, while the review state is read again", () => {
+  /** A read of the review state held open until the test lets it land. */
+  function pendingRead(): (answer: unknown) => void {
+    let land: (answer: unknown) => void = () => undefined;
+    fetchSpy.mockReturnValueOnce(
+      new Promise(resolve => {
+        land = resolve;
+      })
+    );
+    return answer => land(answer);
+  }
+
+  it("holds Approve busy, sends nothing pressed meanwhile, then sends the new parts' revision and version", async () => {
+    const user = userEvent.setup();
+    held.slugs = new Set(["update-posts"]);
+    fetchSpy.mockResolvedValueOnce(
+      attached(part({ ...inReview(true), revision: 2, version: "v7" }))
+    );
+    const view = render(<Editor stamp="before" />);
+    const approve = await screen.findByRole("button", { name: "Approve" });
+    expect(approve).not.toHaveAttribute("aria-busy");
+
+    // The save moves the stamp, and the editor reads the review again.
+    const land = pendingRead();
+    view.rerender(<Editor stamp="after" />);
+    await waitFor(() => expect(approve).toHaveAttribute("aria-busy", "true"));
+    // The same control, still focusable, so a keyboard user keeps their place.
+    expect(screen.getByRole("button", { name: "Approve" })).toBe(approve);
+    expect(approve).toBeEnabled();
+    approve.focus();
+    await user.keyboard("{Enter}");
+    await user.click(approve);
+    expect(stepSpy).not.toHaveBeenCalled();
+    expect(approve).toHaveFocus();
+
+    land(attached(part({ ...inReview(true), revision: 3, version: "v8" })));
+    await waitFor(() => expect(approve).not.toHaveAttribute("aria-busy"));
+    await user.click(approve);
+    await waitFor(() =>
+      expect(stepSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          step: "approve",
+          seen: [{ part: null, revision: 3, version: "v8" }],
+        })
+      )
+    );
+    expect(stepSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("holds Publish busy where the stage allows publishing, until the read lands", async () => {
+    held.slugs = new Set(["update-posts", "publish-posts"]);
+    const approvedPart = part({
+      stage: "approved",
+      stageLabel: "Approved",
+      publishable: true,
+      steps: [],
+    });
+    fetchSpy.mockResolvedValueOnce(attached(approvedPart));
+    const view = render(<Editor stamp="before" />);
+    const publish = await screen.findByRole("button", { name: /^publish$/i });
+    await waitFor(() => expect(publish).not.toHaveAttribute("data-held"));
+
+    const land = pendingRead();
+    view.rerender(<Editor stamp="after" />);
+    await waitFor(() => expect(publish).toHaveAttribute("aria-busy", "true"));
+    land(attached(approvedPart));
+    await waitFor(() => expect(publish).not.toHaveAttribute("aria-busy"));
+  });
+});
+
+describe("a held Publish, pressed in the editor", () => {
+  it("opens Ready to publish? naming the stage, who it waits for, and who can approve it", async () => {
+    const user = userEvent.setup();
+    held.slugs = new Set(["update-posts", "publish-posts"]);
+    fetchSpy.mockResolvedValue(attached(part(inReview(false))));
+    render(<Editor />);
+    const publish = await screen.findByRole("button", { name: /^publish$/i });
+    await waitFor(() =>
+      expectHeld(publish, "Needs approval: In review, waiting for Editors")
+    );
+    await user.click(publish);
+    const panel = await screen.findByRole("dialog", {
+      name: "Ready to publish?",
+    });
+    expect(panel).toHaveTextContent("Not approved yet");
+    expect(panel).toHaveTextContent("In review, waiting for Editors.");
+    expect(panel).toHaveTextContent(
+      "Anyone with the Editors role can approve it."
+    );
+    expect(stepSpy).not.toHaveBeenCalled();
   });
 });

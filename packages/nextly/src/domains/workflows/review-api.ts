@@ -21,7 +21,7 @@ import { newestVersionNoPerLocale } from "../versions/versions-repository";
 
 import { isReviewStage, primaryStep } from "./define-workflow";
 import { holdersOf } from "./holders";
-import { livePartsOf, partStage, pendingPartsOn } from "./implicit-stage";
+import { livePartsOf, partPlacement, pendingPartsOn } from "./implicit-stage";
 import { lastMovesOn, type LastMove } from "./last-moves";
 import {
   documentTableOn,
@@ -51,6 +51,8 @@ import {
 } from "./review-state-repository";
 import {
   readStagePresentation,
+  removedStageShown,
+  type RemovedStage,
   type StagePresentation,
 } from "./stage-presentation";
 import {
@@ -151,6 +153,14 @@ export interface PartReview {
   waitingFor: PartWaitingFor | null;
   /** Its latest workflow event other than an assignment; null for a part that never moved. */
   lastMove: LastMove | null;
+  /**
+   * The stage its review state holds where the workflow no longer has it: its stored name and its
+   * last known label. The part still reads as being in the first stage (`stage`); null for a part
+   * in a stage the workflow has, or with no review state.
+   *
+   * @experimental
+   */
+  removedStage: RemovedStage | null;
 }
 
 /**
@@ -206,7 +216,8 @@ function stepsFrom(workflow: Workflow, stage: string | null): StepOut[] {
 
 /**
  * A document's review state, each part where it stands: its review state's stage, or for a part
- * with none, where its content puts it (`partStage`). Read in one transaction, so every part is
+ * with none, where its content puts it, with a stage the workflow no longer has named
+ * (`partPlacement`). Read in one transaction, so every part is
  * read as of one moment, its last move included. Who each part waits for, and which steps `caller`
  * may take, are asked after, on the pool, as every question of who holds a permission is. The
  * caller has already been allowed to read the document, so a document with no workflow attached
@@ -247,7 +258,7 @@ export async function reviewStateOf(
     })[] = [];
     for (const part of parts) {
       const state = states.find(candidate => candidate.part === part) ?? null;
-      const stage = partStage(workflow, state, {
+      const { stage, removedStage } = partPlacement(workflow, state, {
         live: live.get(part) === true,
         pending: pending(part),
       });
@@ -279,6 +290,7 @@ export async function reviewStateOf(
         reviewedVersionNo: versionUnderReview(newestByLocale, part) ?? null,
         steps: stepsFrom(workflow, stage),
         lastMove: moves.get(part) ?? null,
+        removedStage: removedStageShown(shown, removedStage),
       });
     }
     return read;

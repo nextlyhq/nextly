@@ -35,6 +35,8 @@ import {
 } from "react";
 
 import { ToolbarLabel } from "@admin/components/features/entries/EntryForm/toolbar-density";
+import { StageShape } from "@admin/components/features/entries/review/StageShape";
+import type { LanguageReviewStage } from "@admin/components/features/entries/review/useLanguageReviewStages";
 import { ChevronDown, Globe } from "@admin/components/icons";
 import { Link } from "@admin/components/ui/link";
 import { ROUTES } from "@admin/constants/routes";
@@ -64,7 +66,7 @@ export interface LanguagesButtonProps {
    * Each language's stage in the workflow that holds the document's publishing, by its code.
    * Absent where none does, and without an entry for a language standing in no stage.
    */
-  stages?: Readonly<Record<string, string>> | undefined;
+  stages?: Readonly<Record<string, LanguageReviewStage>> | undefined;
   /**
    * Why no other language can be opened at this moment, said above the languages. Each row then
    * keeps its status and leads nowhere. Absent, nothing holds them.
@@ -93,25 +95,48 @@ const ROW_CLASS = "items-center gap-3 px-2.5 py-2";
  */
 const LANGUAGES_SHOWN_UNTIL_FILTER = 8;
 
-/** A row's line: its parts set apart by a dot for the eye, and by a comma where it is spoken. */
-function StatusLine({ parts }: { parts: string[] }): JSX.Element | null {
-  if (parts.length === 0) return null;
+/** The dot between a line's parts for the eye, and the comma where it is spoken. */
+function PartBreak(): JSX.Element {
+  return (
+    <>
+      <span aria-hidden="true"> · </span>
+      <span className="sr-only">, </span>
+    </>
+  );
+}
+
+/**
+ * A row's line: its parts set apart by a dot for the eye, and by a comma where it is spoken,
+ * then its stage in a workflow, where one holds it.
+ */
+function StatusLine({
+  parts,
+  stage,
+}: {
+  parts: string[];
+  stage: LanguageReviewStage | undefined;
+}): JSX.Element | null {
+  if (parts.length === 0 && stage === undefined) return null;
   return (
     <>
       <span className="sr-only">, </span>
       <span className="block text-xs text-muted-foreground">
         {parts.map((part, index) => (
-          // A stage may be named as a status is, so the words alone are no key.
           <Fragment key={`${index} ${part}`}>
-            {index === 0 ? null : (
-              <>
-                <span aria-hidden="true"> · </span>
-                <span className="sr-only">, </span>
-              </>
-            )}
+            {index === 0 ? null : <PartBreak />}
             {part}
           </Fragment>
         ))}
+        {stage === undefined ? null : (
+          <>
+            {parts.length === 0 ? null : <PartBreak />}
+            {/* Words with the shape of the stage's kind, so it never rests on
+                colour, and plain text, never a control. */}
+            <span data-review-stage={stage.label}>
+              <StageShape shape={stage.shape} label={stage.label} />
+            </span>
+          </>
+        )}
       </span>
     </>
   );
@@ -127,7 +152,7 @@ function RowContent({
 }: {
   row: LanguageRow;
   /** Its stage in a workflow, said after its status. */
-  stage: string | undefined;
+  stage: LanguageReviewStage | undefined;
   canEdit: boolean;
   /** Whether it is the language on screen. */
   onScreen?: boolean;
@@ -148,12 +173,7 @@ function RowContent({
             </span>
           </>
         ) : null}
-        <StatusLine
-          parts={[
-            ...statusParts(row, onScreen, canEdit),
-            ...(stage === undefined ? [] : [stage]),
-          ]}
-        />
+        <StatusLine parts={statusParts(row, onScreen, canEdit)} stage={stage} />
         {action === null ? null : <span className="sr-only">, </span>}
       </span>
       {action}
@@ -250,7 +270,7 @@ function LanguageMenuRow({
   heldBy,
 }: {
   row: LanguageRow;
-  stage: string | undefined;
+  stage: LanguageReviewStage | undefined;
   href: string;
   scopeSlug: string;
   canEdit: boolean;
