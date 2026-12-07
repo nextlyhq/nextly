@@ -638,6 +638,40 @@ describe("the translation queue, per field", () => {
     expect(mine?.fields.map(f => f.name)).toEqual(["summary"]);
   });
 
+  it("lists a field whose held draft is out of date, though its live value is current", async () => {
+    const t = await boot();
+    const { entry } = writerOf(t);
+    const id = await createPage(t, { title: "Held", summary: "S" });
+    await entry(id, "de", { title: "Gehalten", summary: "S (de)" });
+    // The German title's record becomes a held draft's: a draft made from the
+    // English title as it first stood.
+    await (
+      t.adapter as unknown as {
+        executeQuery(statement: string): Promise<unknown>;
+      }
+    ).executeQuery(
+      `UPDATE ${TRANSLATION_PROVENANCE_TABLE} SET part_state = 'draft' WHERE scope_slug = 'pages' AND entry_id = '${id}' AND locale = 'de' AND field_path = 'title'`
+    );
+    // The English title moves, leaving the draft behind it. The live German
+    // title is then made from the new English: current, and nothing in the
+    // live language is missing, so only the draft says there is work.
+    await entry(id, "en", { title: "Held, changed" });
+    await entry(id, "de", { title: "Gehalten, neu" });
+
+    for (const state of ["outOfDate", "all"]) {
+      const { items } = await queue(`locale=de&state=${state}`);
+      expect(items.find(d => d.id === id)?.fields).toEqual([
+        {
+          name: "title",
+          label: "title",
+          state: "outOfDate",
+          origin: "person",
+          sourceLocale: "en",
+        },
+      ]);
+    }
+  });
+
   it("names a source whose held drafts cannot be read as not consulted, rather than offering its drafted fields", async () => {
     const t = await boot(true);
     const { entry } = writerOf(t);

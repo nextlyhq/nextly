@@ -181,7 +181,10 @@ import {
   localizationNow,
 } from "../../i18n/localization-source";
 import { storesPerLanguage } from "../../i18n/per-language-storage";
-import { provenanceFieldsOf } from "../../i18n/provenance/field-status";
+import {
+  draftOutOfDateSql,
+  provenanceFieldsOf,
+} from "../../i18n/provenance/field-status";
 import { translationProvenancePresent } from "../../i18n/provenance/record-provenance";
 import {
   ALL_LOCALES_KEY,
@@ -2004,6 +2007,11 @@ export class CollectionQueryService extends BaseService {
    * the queue and they cannot disagree about one document. `all` is the union: a field the
    * queue can offer work on is either missing or out of date, and both arms are conditions
    * on the companion rows, so one `OR` asks them together.
+   *
+   * Where provenance is recorded, `outOfDate` also takes a document whose held draft in the
+   * language is out of date by its own records ({@link draftOutOfDateSql}): the per-field
+   * answer judges a drafted field by its draft, so a stale draft beside a live value that is
+   * current or absent is still out-of-date work.
    */
   private async translationQueueCondition(
     companion: CompanionSchema,
@@ -2023,13 +2031,30 @@ export class CollectionQueryService extends BaseService {
             locale: filter.locale,
           })
         : undefined;
-    const outOfDate =
+    const liveOutOfDate =
       filter.work === "outOfDate" || filter.work === "all"
         ? await this.translationStatusCondition(companion, mainIdColumn, {
             collectionName: args.collectionName,
             filter: { locale: filter.locale, state: "stale" },
           })
         : undefined;
+    const draftOutOfDate =
+      liveOutOfDate !== undefined &&
+      (await translationProvenancePresent(this.adapter, this.logger))
+        ? draftOutOfDateSql({
+            scope: {
+              scopeKind: "collection",
+              scopeSlug: args.collectionName,
+              ...provenanceFieldsOf(companion.localizedFields),
+            },
+            entryId: sql`${mainIdColumn}`,
+            locale: sql`${filter.locale}`,
+          })
+        : undefined;
+    const outOfDate =
+      liveOutOfDate !== undefined && draftOutOfDate !== undefined
+        ? sql`(${liveOutOfDate} OR ${draftOutOfDate})`
+        : liveOutOfDate;
     if (missing !== undefined && outOfDate !== undefined) {
       return sql`(${missing} OR ${outOfDate})`;
     }
