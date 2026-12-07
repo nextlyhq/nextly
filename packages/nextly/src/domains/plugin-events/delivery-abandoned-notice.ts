@@ -103,10 +103,16 @@ export function pluginOfSubscriber(subscriber: string): string {
  * notice's subject may be, a digest of it that still names one plugin.
  */
 export function pluginSubjectOf(plugin: string): string {
-  return plugin.length <= NOTICE_REFERENCE_MAX
+  // Hashed subjects keep a namespace of their own: a name that would read
+  // as one is hashed too, so no plugin's name can ever equal another's
+  // digest.
+  return plugin.length <= NOTICE_REFERENCE_MAX && !plugin.startsWith(HASHED)
     ? plugin
-    : `plugin#${createHash("sha256").update(plugin, "utf8").digest("hex")}`;
+    : `${HASHED}${createHash("sha256").update(plugin, "utf8").digest("hex")}`;
 }
+
+/** What begins every hashed subject, and no plugin's own. */
+const HASHED = "plugin#";
 
 /** A plugin's page in the admin, as a path. */
 export function pluginPagePath(plugin: string): string {
@@ -411,12 +417,22 @@ function failedAtOf(occurrence: string): number {
   return Number.isNaN(at) ? Number.NEGATIVE_INFINITY : at;
 }
 
-/** The open items of this plugin that `keep` accepts. */
-async function openItems(
+/** Open rows read per page: every super admin holds a row of each item. */
+const OPEN_ROWS_PAGE = 200;
+
+/** Pages looked at per call at most; anything past them waits. */
+const PAGES_PER_CALL = 5;
+
+/**
+ * One page of this plugin's open items, in occurrence order, after `after`:
+ * at most {@link OPEN_ROWS_PAGE} rows, so a long backlog is never read at
+ * once.
+ */
+async function openItemsPage(
   db: Pick<VersionsDbApi, "select">,
   plugin: string,
-  keep: (occurrence: string) => boolean
-): Promise<string[]> {
+  after: string | undefined
+): Promise<{ occurrences: string[]; full: boolean }> {
   const rows = await db.select<{ occurrence: unknown }>(NOTICES_TABLE, {
     columns: ["occurrence"],
     where: {
@@ -425,44 +441,59 @@ async function openItems(
         { column: "subjectId", op: "=", value: pluginSubjectOf(plugin) },
         { column: "kind", op: "=", value: PLUGIN_EVENT_ABANDONED_NOTICE.key },
         { column: "resolvedAt", op: "IS NULL" },
+        ...(after === undefined
+          ? []
+          : [{ column: "occurrence", op: ">" as const, value: after }]),
       ],
     },
+    orderBy: [{ column: "occurrence", direction: "asc" }],
+    limit: OPEN_ROWS_PAGE,
   });
-  return [...new Set(rows.map(row => String(row.occurrence)).filter(keep))];
+  return {
+    occurrences: [...new Set(rows.map(row => String(row.occurrence)))],
+    full: rows.length === OPEN_ROWS_PAGE,
+  };
 }
 
-/** Items closed one by one per call at most; the rest close later. */
-const CLOSE_ONE_BY_ONE_MAX = 50;
+/**
+ * Close the items `keep` accepts on one page after `after`, each by its own
+ * occurrence: never the plugin's whole subject, which could take in an item
+ * recorded after the page was read. Where the next page starts, or
+ * `undefined` when there is none.
+ */
+async function closePage(
+  found: { service: NoticesService; db: Pick<VersionsDbApi, "select"> },
+  plugin: string,
+  keep: (occurrence: string) => boolean,
+  after: string | undefined
+): Promise<string | undefined> {
+  const page = await openItemsPage(found.db, plugin, after);
+  for (const occurrence of page.occurrences.filter(keep)) {
+    await found.service.resolve({
+      kind: PLUGIN_EVENT_ABANDONED_NOTICE,
+      subjectId: pluginSubjectOf(plugin),
+      occurrence,
+    });
+  }
+  return page.full ? page.occurrences[page.occurrences.length - 1] : undefined;
+}
 
 /**
- * Close this plugin's open items that `keep` accepts. When it accepts every
- * open item, the usual case, they are closed in one statement for the whole
- * plugin; otherwise one by one, at most {@link CLOSE_ONE_BY_ONE_MAX} a call,
- * the rest left to a later success, an abandon or the next read's `resolve`.
- * Either way bounded, so a plugin with a long backlog of give-ups never holds
- * the dispatcher for a round trip per one.
+ * Close this plugin's open items that `keep` accepts, a page at a time, at
+ * most {@link PAGES_PER_CALL} pages of {@link OPEN_ROWS_PAGE} rows, awaited.
+ * Bounded, so a plugin with a long backlog of give-ups never holds the
+ * dispatcher long; anything past those pages closes at the plugin's next
+ * success or abandon, which goes on from where this stopped.
  */
 async function closeItems(
   found: { service: NoticesService; db: Pick<VersionsDbApi, "select"> },
   plugin: string,
   keep: (occurrence: string) => boolean
 ): Promise<void> {
-  const open = await openItems(found.db, plugin, () => true);
-  const closing = open.filter(keep);
-  if (closing.length === 0) return;
-  if (closing.length === open.length) {
-    await found.service.resolve({
-      kind: PLUGIN_EVENT_ABANDONED_NOTICE,
-      subjectId: pluginSubjectOf(plugin),
-    });
-    return;
-  }
-  for (const occurrence of closing.slice(0, CLOSE_ONE_BY_ONE_MAX)) {
-    await found.service.resolve({
-      kind: PLUGIN_EVENT_ABANDONED_NOTICE,
-      subjectId: pluginSubjectOf(plugin),
-      occurrence,
-    });
+  let after: string | undefined;
+  for (let page = 0; page < PAGES_PER_CALL; page += 1) {
+    after = await closePage(found, plugin, keep, after);
+    if (after === undefined) return;
   }
 }
 
@@ -571,7 +602,9 @@ export function abandonedDeliveryAlerts(
           await closeItems(
             found,
             plugin,
-            occurrence => failedAtOf(occurrence) <= until
+            // A give-up in the very millisecond of the success is not counted
+            // fixed: which came first cannot be told, so it stays open.
+            occurrence => failedAtOf(occurrence) < until
           );
         } catch (error) {
           logger().warn(

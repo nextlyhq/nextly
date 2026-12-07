@@ -299,12 +299,11 @@ export async function dispatchDurableEvents(
       maxAttempts,
       random: options.random,
       dueWhere,
+      // Read after its write landed, so a give-up recorded meanwhile sees it.
+      settled: (subscriber, settledAt) =>
+        latestSuccess.set(pluginOfSubscriber(subscriber), settledAt),
     });
     if (outcome !== "skipped") result[outcome] += 1;
-    // Read after its write landed, so a give-up recorded meanwhile sees it.
-    if (outcome === "delivered") {
-      latestSuccess.set(pluginOfSubscriber(delivery.subscriber), now());
-    }
   }
   await closeFixedAlerts();
   return result;
@@ -335,6 +334,12 @@ interface RunDelivery {
   maxAttempts: number;
   random?: () => number;
   dueWhere: DueWhere;
+  /**
+   * Told when this dispatcher's success landed: its write settled the
+   * delivery. A success whose lease another dispatcher took is not one, as
+   * that dispatcher records the outcome.
+   */
+  settled?: (subscriber: string, at: Date) => void;
 }
 
 /** Claim one delivery, run it, and record what happened. */
@@ -454,7 +459,7 @@ async function runDelivery(
 
   // Delivered: and when it was the event's last open delivery, the event is
   // finished.
-  await adapter.transaction(tx =>
+  const landed = await adapter.transaction(tx =>
     settleDelivery(tx, run.dialect, delivery.eventId, at, () =>
       tx.updateCount(
         PLUGIN_EVENT_DELIVERIES_TABLE,
@@ -470,6 +475,7 @@ async function runDelivery(
       )
     )
   );
+  if (landed) run.settled?.(delivery.subscriber, run.now());
   return "delivered";
 }
 

@@ -361,6 +361,38 @@ describe.each(getConfiguredTestDialects())(
       expect(await openFor(t, FORMS)).toEqual([admin]);
     });
 
+    it("leaves a plugin's alert open after a success whose lease another dispatcher took", async () => {
+      const { t, adapter, events, dispatch } = await boot(dialect);
+      const { admin } = await people(t);
+      const first = createDurableSubscribers();
+      first.register(SEO, PAID, "sitemap", () => {
+        throw new Error("the sitemap is unreachable");
+      });
+      await events.record(PAID, { order: "o-1" });
+      expect(await dispatch(first)).toMatchObject({ failed: 1 });
+
+      // Later, SEO's indexer runs past its lease: another dispatcher took
+      // the delivery and gave up on it, so this one's success never lands.
+      clock = new Date(T0.getTime() + 60_000);
+      const later = createDurableSubscribers();
+      later.register(SEO, PAID, "indexer", async event => {
+        await adapter.update(
+          "nextly_plugin_event_deliveries",
+          { lockedBy: "another-dispatcher", status: "failed" },
+          {
+            and: [
+              { column: "eventId", op: "=", value: event.id },
+              { column: "subscriber", op: "=", value: `${SEO}:indexer` },
+            ],
+          }
+        );
+      });
+      await events.record(PAID, { order: "o-2" });
+      await dispatch(later);
+
+      expect(await openFor(t, SEO)).toEqual([admin]);
+    });
+
     it("closes the alert of a delivery an operator abandons", async () => {
       const { t, adapter, events, dispatch } = await boot(dialect);
       const { admin } = await people(t);

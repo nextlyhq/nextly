@@ -194,6 +194,14 @@ describe("the alert's subject", () => {
     expect(pluginSubjectOf(`${long}y`)).not.toBe(subject);
   });
 
+  it("never takes a short name that reads as a digest as it is", () => {
+    // Otherwise a plugin could be named after another plugin's digest.
+    const long = `@acme/${"x".repeat(200)}`;
+    const lookalike = pluginSubjectOf(long);
+    expect(pluginSubjectOf(lookalike)).not.toBe(lookalike);
+    expect(pluginSubjectOf(lookalike)).toMatch(/^plugin#[0-9a-f]{64}$/);
+  });
+
   it("links a long-named plugin while it is booted, and closes it once it is gone", async () => {
     const long = `@acme/${"x".repeat(200)}`;
     configure([{ name: long }]);
@@ -337,11 +345,22 @@ function fakes(options: {
     async (table: string, read?: { where?: unknown }): Promise<unknown[]> => {
       if (table === "nextly_notices") {
         const subject = valueOf(read?.where, "subjectId");
-        return items.filter(item =>
-          Array.isArray(subject)
-            ? subject.includes(item.subjectId)
-            : subject === undefined || subject === item.subjectId
+        // Items already closed are no longer open.
+        const closed = new Set(
+          resolved.map(call => `${call.subjectId} ${call.occurrence}`)
         );
+        const after = valueOf(read?.where, "occurrence") as string | undefined;
+        const limit = (read as { limit?: number } | undefined)?.limit;
+        const open = items
+          .filter(item =>
+            Array.isArray(subject)
+              ? subject.includes(item.subjectId)
+              : subject === undefined || subject === item.subjectId
+          )
+          .filter(item => !closed.has(`${item.subjectId} ${item.occurrence}`))
+          .filter(item => after === undefined || item.occurrence > after)
+          .sort((a, b) => (a.occurrence < b.occurrence ? -1 : 1));
+        return limit === undefined ? open : open.slice(0, limit);
       }
       const ids = valueOf(read?.where, "id");
       return (options.failedIds ?? [])
@@ -526,26 +545,40 @@ describe("what a later success and an operator's abandon close", () => {
     ]);
   });
 
-  it("a success that fixes every open item closes them in one call", async () => {
+  it("closes only the items it read, each by its own occurrence, never the whole plugin", async () => {
     const { resolved } = fakes({ openOccurrences: [before] });
     await abandonedDeliveryAlerts().delivered(
       new Map([["@acme/seo", new Date(FAILED_AT.getTime() + 120_000)]])
     );
     expect(resolved).toEqual([
-      { kind: PLUGIN_EVENT_ABANDONED_NOTICE, subjectId: "@acme/seo" },
+      expect.objectContaining({ subjectId: "@acme/seo", occurrence: before }),
     ]);
   });
 
-  it("closes at most fifty items one by one, leaving the rest for later", async () => {
-    const early = Array.from({ length: 60 }, (_, n) =>
-      abandonedOccurrence({ id: `e${n}`, failedAt: FAILED_AT })
-    );
-    const { resolved } = fakes({ openOccurrences: [...early, after] });
+  it("leaves open a give-up in the very millisecond of the success", async () => {
+    const { resolved } = fakes({ openOccurrences: [before] });
     await abandonedDeliveryAlerts().delivered(
-      new Map([["@acme/seo", new Date(FAILED_AT.getTime() + 1000)]])
+      new Map([["@acme/seo", FAILED_AT]])
     );
-    expect(resolved).toHaveLength(50);
-    expect(resolved.every(call => call.occurrence !== after)).toBe(true);
+    expect(resolved).toEqual([]);
+  });
+
+  it("closes a thousand items a call, and the rest at the next success", async () => {
+    const backlog = Array.from({ length: 1050 }, (_, n) =>
+      abandonedOccurrence({
+        id: `e${String(n).padStart(4, "0")}`,
+        failedAt: FAILED_AT,
+      })
+    );
+    const { resolved } = fakes({ openOccurrences: backlog });
+    const success = new Map([
+      ["@acme/seo", new Date(FAILED_AT.getTime() + 1000)],
+    ]);
+    await abandonedDeliveryAlerts().delivered(success);
+    expect(resolved).toHaveLength(1000);
+    await abandonedDeliveryAlerts().delivered(success);
+    expect(resolved).toHaveLength(1050);
+    expect(new Set(resolved.map(call => call.occurrence)).size).toBe(1050);
   });
 
   it("a pass's successes read each plugin's open items once", async () => {
