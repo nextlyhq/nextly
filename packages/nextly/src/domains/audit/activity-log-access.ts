@@ -1361,15 +1361,7 @@ export async function activityRowNarrowing(
 ): Promise<ActivityRowNarrowing> {
   if (viewer.kind === "none") return SHOWS_NOTHING;
   if (viewer.owner) return SHOWS_EVERYTHING;
-  const languages: (string | null)[] = [
-    null,
-    ...(viewer.documents.locales ?? []),
-  ];
-  const slugs = [...viewer.documents.kinds.keys()];
-  const verdicts = await entityVerdicts(
-    slugs.flatMap(slug => languages.map(locale => ({ slug, locale }))),
-    viewer.caller
-  );
+  const { slugs, verdicts } = await registeredVerdicts(viewer);
   const rbac = getRBACService();
   const ruled = (slug: string): boolean => {
     // Without the access service no rule can be read, so none is ruled out.
@@ -1412,5 +1404,79 @@ export async function activityRowNarrowing(
     settingsAreas: [...viewer.areas],
     collections,
     singles,
+  };
+}
+
+/**
+ * Each registered collection's and Single's read verdict for `viewer`, asked
+ * once per language the site has and once in none, through the one decision
+ * the rows are judged by.
+ */
+async function registeredVerdicts(
+  viewer: ResolvedViewer
+): Promise<{ slugs: string[]; verdicts: EntityVerdicts }> {
+  const languages: (string | null)[] = [
+    null,
+    ...(viewer.documents.locales ?? []),
+  ];
+  const slugs = [...viewer.documents.kinds.keys()];
+  const verdicts = await entityVerdicts(
+    slugs.flatMap(slug => languages.map(locale => ({ slug, locale }))),
+    viewer.caller
+  );
+  return { slugs, verdicts };
+}
+
+/**
+ * The content and settings areas a reader may read, as the filter choices
+ * offer them: by the access decision itself, never by the narrowing, which
+ * keeps what the rules may refuse.
+ *
+ * A collection or Single is offered only where the decision admits the reader
+ * in some language the site has. One whose check could not be answered is
+ * not offered, and the answer says it is incomplete, so a reader is never
+ * told of an entity on the strength of a check that did not run.
+ *
+ * @experimental
+ */
+export interface ReadableActivityContent {
+  collections: string[];
+  singles: string[];
+  settingsAreas: string[];
+  incomplete: boolean;
+}
+
+/**
+ * {@link ReadableActivityContent} for `viewer`.
+ *
+ * @experimental
+ */
+export async function readableActivityContent(
+  viewer: ActivityViewer
+): Promise<ReadableActivityContent> {
+  if (viewer.kind === "none") {
+    return {
+      collections: [],
+      singles: [],
+      settingsAreas: [],
+      incomplete: viewer.reason === "unresolved",
+    };
+  }
+  const { slugs, verdicts } = await registeredVerdicts(viewer);
+  const readable = slugs.filter(
+    slug =>
+      verdicts.readableSlugs.has(slug) &&
+      !verdicts.failed.has(slug) &&
+      !verdicts.unanswered.has(slug)
+  );
+  const kindOf = (slug: string) => viewer.documents.kinds.get(slug);
+  return {
+    collections: readable.filter(slug => kindOf(slug) === "collection"),
+    singles: readable.filter(slug => kindOf(slug) === "single"),
+    settingsAreas: [...viewer.areas],
+    incomplete:
+      viewer.ownerUnknown ||
+      verdicts.failed.size > 0 ||
+      verdicts.unanswered.size > 0,
   };
 }

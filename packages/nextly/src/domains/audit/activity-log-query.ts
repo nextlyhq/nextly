@@ -14,7 +14,9 @@
  *   `settings:<area>`, `user:<id>`, `role:<id>` or `key:<id>`.
  * - `action`: an event (`created`, `saved`, `published`, `unpublished`,
  *   `deleted`), `read`, `settings`, `run`, `refused`, or a security kind
- *   (`login-failed`, a plugin's `<plugin>.<name>`).
+ *   (`login-failed`, a plugin's `<plugin>.<name>`). Never ignored: any other
+ *   value is matched as the exact kind a row records, so it finds a removed
+ *   plugin's rows, or none.
  * - the agent filter: `agent` (a name), `agents=only`, `for` (a person's id:
  *   the agents that acted for them), `door`, `session`.
  * - a plugin's filter, by its declared name: `<plugin>.<name>=<value>`.
@@ -61,7 +63,6 @@ import {
   storedId,
   storedName,
 } from "./attribution";
-import { publishedPluginAuditKindReadings } from "./plugin-audit-kinds";
 import { SECURITY_KINDS, type SecurityKind } from "./security-kinds";
 import {
   SETTINGS_ACTIVITY_NAMESPACES,
@@ -271,15 +272,6 @@ function targetOf(raw: string | undefined): ActivityTarget | undefined {
   }
 }
 
-/** Whether `action` is one this version filters by. */
-function knownAction(action: string): boolean {
-  return (
-    (ACTIVITY_ACTIONS as readonly string[]).includes(action) ||
-    Object.prototype.hasOwnProperty.call(SECURITY_KINDS, action) ||
-    publishedPluginAuditKindReadings().has(action)
-  );
-}
-
 /** One field's refusal, as a validation error lists it. */
 function invalid(path: string, message: string, code = "INVALID") {
   return { path, code, message };
@@ -337,8 +329,10 @@ function asksForAgents(
 
 /** The date, who, target and action filters `p` asks for. */
 function narrowingFieldsOf(p: Params): Partial<ActivityLogQuery> {
-  const action =
-    p.action !== undefined && knownAction(p.action) ? p.action : undefined;
+  // An action is never dropped: one this version names is read by its word,
+  // and any other as the exact kind a row records, so a removed plugin's
+  // rows are still found by it, and an action no row holds finds none.
+  const action = p.action === "" ? undefined : p.action;
   const who = whoOf(p.who);
   const target = targetOf(p.target);
   return {
@@ -461,13 +455,38 @@ const collectionRow = {
   ],
 };
 
-/** The security kinds a document's target lives in the facts of. */
-const DOCUMENT_TARGET_KINDS: readonly SecurityKind[] = [
-  "preview-link-minted",
-  "preview-link-revoked",
-  "preview-links-revoked",
-  "file.downloaded",
-];
+/**
+ * The facts a security row names its target by, as the read's target reader
+ * (`securityTargetOf`) reads them: a collection or Single by its slug, an
+ * entry by its collection and its id.
+ */
+const TARGET_FACTS = {
+  collection: [["collection"]],
+  single: [["single"]],
+  entry: [["collection"], ["entryId", "id"]],
+} as const satisfies Record<string, readonly (readonly string[])[]>;
+
+/**
+ * The security kinds that can name a target of `kind`: those whose declared
+ * facts hold one of each group of `TARGET_FACTS`. Derived from the kinds'
+ * declarations, so a kind declared later with those facts is a candidate too.
+ */
+/** A condition on `kind` holding one of `kinds`; none when there are none. */
+function candidatesOf(kinds: readonly string[]): Condition {
+  return kinds.length === 0 ? null : allOf(kindIn(kinds));
+}
+
+function kindsNaming(kind: keyof typeof TARGET_FACTS): string[] {
+  return Object.entries(SECURITY_KINDS)
+    .filter(([, declared]) => {
+      const facts = declared.facts as readonly string[];
+      return TARGET_FACTS[kind].every(group =>
+        group.some(fact => facts.includes(fact))
+      );
+    })
+    .map(([name]) => name);
+}
+
 const ROLE_TARGET_KINDS: readonly SecurityKind[] = [
   "role-assigned",
   "role-revoked",
@@ -550,7 +569,7 @@ function targetCondition(
     case "collection":
     case "entry":
     case "single":
-      return allOf(kindIn(DOCUMENT_TARGET_KINDS));
+      return candidatesOf(kindsNaming(target.kind));
     case "user":
       return allOf(eq("targetUserId", target.id));
     case "role":

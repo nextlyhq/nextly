@@ -48,11 +48,13 @@ import { aiTurnedOff } from "../ai/ai-switch";
 
 import {
   activityRowNarrowing,
+  readableActivityContent,
   resolveActivityViewer,
   visibleActivityRows,
   type ActivityLogRow,
   type ActivityRowNarrowing,
   type ActivityViewer,
+  type ReadableActivityContent,
 } from "./activity-log-access";
 import {
   openActivityCursor,
@@ -100,13 +102,26 @@ import { publishedPluginAuditKindReadings } from "./plugin-audit-kinds";
 import { SECURITY_KINDS } from "./security-kinds";
 import {
   SETTINGS_ACTIVITY_KINDS,
-  SETTINGS_ACTIVITY_NAMESPACES,
   isSettingsActivityNamespace,
 } from "./settings-activity-namespaces";
 
-/** How many rounds of reads one page may make before it answers short. */
-const MAX_ROUNDS = 10;
-/** How many rows one page may read before it answers short. */
+/**
+ * How many rows one read of a record takes, whatever the page's size. Fixed,
+ * so how far a page reads before it answers short is never the caller's to
+ * set: a page of one row reads as far as a page of a hundred.
+ */
+const BATCH_ROWS = 200;
+/**
+ * How many rows are judged at a time: at least a page and one more, so a page
+ * fills in one step, and no more than that where a page is small, so a small
+ * page does not judge rows it will not show.
+ */
+const JUDGED_ROWS = 100;
+/**
+ * How many rows one page may read before it answers short. Rows, not rounds:
+ * with reads of a fixed size, a page stops after the same number of rows its
+ * reader may not see, whatever its size.
+ */
 const MAX_ROWS_READ = 2_000;
 
 /** Each record's table. */
@@ -364,9 +379,9 @@ class Walk {
       : SECURITY_COLUMNS;
   }
 
-  /** The next rows of `stream`, newest first, a page and one more. */
+  /** The next rows of `stream`, newest first, a batch of a fixed size. */
   private async fill(stream: Stream): Promise<void> {
-    const size = this.query.limit + 1;
+    const size = BATCH_ROWS;
     const where = stream.after
       ? allOf(stream.where, afterCondition(stream.trail, stream.after))
       : stream.where;
@@ -402,10 +417,13 @@ class Walk {
     if (rows.length < size || last === undefined) stream.ended = true;
   }
 
-  /** Take rows from the streams in the log's order while both can answer. */
-  private take(streams: Stream[]): ReadRow[] {
+  /**
+   * Take up to `most` rows from the streams in the log's order, while both
+   * can answer.
+   */
+  private take(streams: Stream[], most: number): ReadRow[] {
     const taken: ReadRow[] = [];
-    for (;;) {
+    while (taken.length < most) {
       // A record still being read with nothing in hand could hold the next
       // row: stop until it is read.
       if (streams.some(s => s.buffer.length === 0 && !s.ended)) break;
@@ -432,14 +450,22 @@ class Walk {
     let lastTaken: ActivityLogPosition | undefined;
     let incomplete = false;
     const want = this.query.limit + 1;
-    for (let round = 0; round < MAX_ROUNDS; round++) {
-      await Promise.all(
-        streams
-          .filter(s => s.buffer.length === 0 && !s.ended)
-          .map(s => this.fill(s))
-      );
-      const taken = this.take(streams);
-      if (taken.length > 0) lastTaken = taken[taken.length - 1].position;
+    for (;;) {
+      // A record with nothing in hand is read again, a batch at a time, until
+      // the page's rows read reach the bound; past it, only what is in hand
+      // is taken.
+      const fillable = streams.filter(s => s.buffer.length === 0 && !s.ended);
+      if (fillable.length > 0 && this.rowsRead < MAX_ROWS_READ) {
+        await Promise.all(fillable.map(s => this.fill(s)));
+      }
+      const taken = this.take(streams, Math.max(want, JUDGED_ROWS));
+      const ended = streams.every(s => s.ended && s.buffer.length === 0);
+      // Nothing more to take: the records ended, or the bound was reached
+      // with a record that could hold the next row unread.
+      if (taken.length === 0) {
+        return { visible, positions, lastTaken, ended, incomplete };
+      }
+      lastTaken = taken[taken.length - 1].position;
       const matching = taken.filter(row =>
         meetsRefinements(row.entry, this.query)
       );
@@ -457,13 +483,10 @@ class Walk {
         visible.push(entry);
         positions.set(entry, position);
       }
-      const ended = streams.every(s => s.ended && s.buffer.length === 0);
-      if (visible.length >= want || ended) {
-        return { visible, positions, lastTaken, ended, incomplete };
+      if (visible.length >= want) {
+        return { visible, positions, lastTaken, ended: false, incomplete };
       }
-      if (this.rowsRead >= MAX_ROWS_READ) break;
     }
-    return { visible, positions, lastTaken, ended: false, incomplete };
   }
 }
 
@@ -528,8 +551,10 @@ export async function listActivityLog(
         : [{ trail, where, buffer: [], after: undefined, ended: false }];
     }
   );
+  // A reader whose owner check could not be answered is read as no owner, so
+  // the answer may be missing rows whatever the filters leave to read.
   if (streams.length === 0) {
-    return { items: [], hasNext: false, incomplete: false };
+    return { items: [], hasNext: false, incomplete: viewer.ownerUnknown };
   }
   const walked = await new Walk(adapter, viewer, query, viewer.owner).run(
     streams,
@@ -550,7 +575,7 @@ export async function listActivityLog(
     ...(continueAt === undefined
       ? {}
       : { nextBefore: sealActivityCursor(continueAt, binding) }),
-    incomplete: walked.incomplete,
+    incomplete: walked.incomplete || viewer.ownerUnknown,
   };
 }
 
@@ -1168,39 +1193,26 @@ function securityKindChoices(
 /** Which of the system lists a reader may open. */
 type ListAccess = (list: "users" | "roles" | "apiKeys") => boolean;
 
-/** The collections, Singles and settings areas a reader is offered. */
+/**
+ * The collections, Singles and settings areas a reader is offered: what the
+ * access decision lets them read, never the narrowing, which keeps what the
+ * rules may still refuse.
+ */
 function contentChoicesOf(
-  narrowing: ActivityRowNarrowing,
-  viewer: ActivityViewer
+  content: ReadableActivityContent
 ): Pick<
   ActivityLogFilterChoices["targets"],
   "collections" | "singles" | "settings"
 > {
-  const registered =
-    viewer.kind === "resolved" ? viewer.documents.kinds : new Map();
-  const ofKind = (kind: "collection" | "single") =>
-    [...registered].filter(([, k]) => k === kind).map(([slug]) => String(slug));
-  const content =
-    narrowing.kind === "everything"
-      ? {
-          collections: ofKind("collection"),
-          singles: ofKind("single"),
-          areas: [...SETTINGS_ACTIVITY_NAMESPACES] as string[],
-        }
-      : narrowing.kind === "some"
-        ? {
-            collections: [...narrowing.collections],
-            singles: [...narrowing.singles],
-            areas: [...narrowing.settingsAreas],
-          }
-        : { collections: [], singles: [], areas: [] };
   return {
     collections: content.collections,
     singles: content.singles,
-    settings: content.areas.filter(isSettingsActivityNamespace).map(area => ({
-      id: area,
-      label: SETTINGS_ACTIVITY_KINDS[area].label,
-    })),
+    settings: content.settingsAreas
+      .filter(isSettingsActivityNamespace)
+      .map(area => ({
+        id: area,
+        label: SETTINGS_ACTIVITY_KINDS[area].label,
+      })),
   };
 }
 
@@ -1267,7 +1279,10 @@ export async function activityLogFilterChoices(
 ): Promise<ActivityLogFilterChoices> {
   const viewer = await resolveActivityViewer(reader.auth, reader.caller);
   const aiOff = aiTurnedOff();
-  const narrowing = await activityRowNarrowing(viewer);
+  const [narrowing, content] = await Promise.all([
+    activityRowNarrowing(viewer),
+    readableActivityContent(viewer),
+  ]);
   const lists: ReadonlySet<string> =
     viewer.kind === "resolved" ? viewer.lists : new Set<string>();
   const owner = viewer.kind === "resolved" && viewer.owner;
@@ -1290,14 +1305,13 @@ export async function activityLogFilterChoices(
       : await agentFilterChoicesOf(adapter, viewer, mayList, userId)),
     who: { people, keys },
     targets: {
-      ...contentChoicesOf(narrowing, viewer),
+      ...contentChoicesOf(content),
       people: mayList("users") ? people : [],
       roles,
       keys,
     },
-    incomplete:
-      viewer.kind === "none"
-        ? viewer.reason === "unresolved"
-        : viewer.ownerUnknown,
+    // A collection or Single whose check could not be answered is not
+    // offered, and the answer says some may be missing.
+    incomplete: content.incomplete,
   };
 }
