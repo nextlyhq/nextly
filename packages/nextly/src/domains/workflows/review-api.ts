@@ -380,6 +380,12 @@ export interface WaitingQuery {
    * with `offset` counted from there. Absent, the list starts at its oldest part.
    */
   after?: WaitingPosition;
+  /**
+   * Whether each item's last move is read, which costs a read per collection and per Single on
+   * the page: yes unless `false`. A caller that needs only which documents wait (a collection
+   * list's `_waitingForMe` filter) passes `false`, and each item's `lastMove` is then null.
+   */
+  withLastMoves?: boolean;
 }
 
 /** A document a waiting list asks the read check of, in the language its part names. */
@@ -539,11 +545,15 @@ export async function waitingFor(
       waits: each.waits,
     }))
   );
-  // Each part's last move, read once for each collection and each Single the page holds.
-  const moves = await pageLastMoves(
-    adapter,
-    page.map(each => each.part.document)
-  );
+  // Each part's last move, read once for each collection and each Single the page holds, unless
+  // the caller asked for which documents wait alone.
+  const moves =
+    query.withLastMoves === false
+      ? new Map<string, ReadonlyMap<string | null, RowLastMove>>()
+      : await pageLastMoves(
+          adapter,
+          page.map(each => each.part.document)
+        );
   return {
     items: page.map((each, index) => ({
       ...each.part,
