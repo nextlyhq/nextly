@@ -48,6 +48,8 @@ import type {
 import type { PluginDefinition } from "../../plugins/plugin-context";
 import { assertNoLegacyFieldGroupKey } from "../../shared/legacy-field-group-key";
 import {
+  isValidatedConfig,
+  markValidatedConfig,
   sanitizeConfig,
   type NextlyConfig,
   type SanitizedNextlyConfig,
@@ -242,6 +244,11 @@ function findLocalizedEntitySlug(config: NextlyConfig): string | null {
  * - `plugins`: `[]`
  * - `rateLimit`: enabled with defaults (100 read / 30 write per minute)
  *
+ * **The result is final.** Change what you pass to `defineConfig`, not what it
+ * returns: a config it returned, given to it again (as the CLI's config
+ * loader does), comes back as it is, and an edit made to it after it was
+ * returned is neither validated nor resolved, here or by the app's start.
+ *
  * @param config - The Nextly configuration object
  * @returns Normalized configuration with all defaults applied
  * @throws Error if a rule it judges fails (e.g., an invalid users block)
@@ -257,11 +264,18 @@ export function defineConfig<
   // widgets' types, and the returned type records those widgets for the generated component
   // map. At run time the config is validated and sanitized as before, its plugins copied into a
   // fresh array, since `P` may be read-only and the config's own field is not.
+  // A config this already made is returned as it is: it was validated and
+  // sanitized then (`isValidatedConfig`). One the bare `sanitizeConfig` made,
+  // which validates nothing, is validated below like any other, and keeps the
+  // retention it resolved when it is sanitized again.
+  if (isValidatedConfig(config)) {
+    return config;
+  }
   const { plugins, ...rest } = config;
   const written: NextlyConfig = {
     ...rest,
     ...(plugins === undefined ? {} : { plugins: [...plugins] }),
   };
   validateNextlyConfig(written);
-  return sanitizeConfig(written);
+  return markValidatedConfig(sanitizeConfig(written));
 }
