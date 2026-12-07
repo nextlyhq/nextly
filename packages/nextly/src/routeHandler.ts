@@ -464,7 +464,7 @@ const DIRECT_DISPATCH_SERVICES = new Set<string>([
   "schema",
   "contentEvents",
   "scheduledWork",
-  "activityLog",
+  "activityLogRead",
   "rolesScreen",
   // The Email hub's Activity reads (`/api/email-deliveries`).
   "email",
@@ -1808,7 +1808,7 @@ async function serveServiceRequest(
   // authorization and dispatches on the parsed method. Loaded when the log is
   // read, not with this module: every route would otherwise load the log's
   // access rules and readers at boot.
-  if (service === "activityLog") {
+  if (service === "activityLogRead") {
     const { handleActivityLogRequest } = await import("./api/activity-log");
     return handleActivityLogRequest(req, method ?? "", routeParams ?? {});
   }

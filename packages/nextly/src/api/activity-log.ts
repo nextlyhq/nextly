@@ -121,7 +121,7 @@ export const handleActivityLogRequest = privateToSession(
         return rowRoute(request, routeParams.record, routeParams.id);
       }
       throw NextlyError.notFound({
-        logContext: { service: "activityLog", method },
+        logContext: { service: "activityLogRead", method },
       });
     }
   )

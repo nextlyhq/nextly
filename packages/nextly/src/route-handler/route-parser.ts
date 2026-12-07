@@ -3179,7 +3179,7 @@ function parseActivityLogRoutes(
   if (resource !== "activity-log" || httpMethod !== "GET") return null;
   if (id === undefined) {
     return {
-      service: "activityLog",
+      service: "activityLogRead",
       operation: "list",
       method: "listActivityLog",
       routeParams,
@@ -3187,7 +3187,7 @@ function parseActivityLogRoutes(
   }
   if (id === "filters" && subresource === undefined) {
     return {
-      service: "activityLog",
+      service: "activityLogRead",
       operation: "single",
       method: "getActivityLogFilters",
       routeParams,
@@ -3195,7 +3195,7 @@ function parseActivityLogRoutes(
   }
   if (subresource !== undefined && subId === undefined) {
     return {
-      service: "activityLog",
+      service: "activityLogRead",
       operation: "single",
       method: "getActivityLogRow",
       routeParams: { ...routeParams, record: id, id: subresource },
@@ -3976,7 +3976,7 @@ export function parseRestRoute(
   // The Activity log (`/activity-log`, `/activity-log/filters`,
   // `/activity-log/:record/:id`). Read-only; its handler owns its
   // authorization.
-  const activityLog = parseActivityLogRoutes(
+  const activityLogRoute = parseActivityLogRoutes(
     resource,
     id,
     subresource,
@@ -3984,7 +3984,7 @@ export function parseRestRoute(
     httpMethod,
     routeParams
   );
-  if (activityLog) return activityLog;
+  if (activityLogRoute) return activityLogRoute;
 
   // Whether scheduled work is running, answered by who asks
   // (`/scheduled-work`, optionally naming one document). Its handler owns its

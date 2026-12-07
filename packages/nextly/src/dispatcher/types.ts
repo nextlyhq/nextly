@@ -55,7 +55,7 @@ export type ServiceType =
   | "scheduledWork"
   // The Activity log's read: its list, one row and its filters; its handler
   // owns its auth (@experimental).
-  | "activityLog";
+  | "activityLogRead";
 
 export type OperationType =
   | "single"
