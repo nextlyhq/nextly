@@ -23,7 +23,9 @@ const { site, permissions, bar, review, mayChange } = vi.hoisted(() => ({
   permissions: { held: [] as string[] },
   bar: { width: 1200 },
   mayChange: {
-    byLocale: {} as Record<string, boolean | undefined>,
+    // True or false is the update verdict of a language the person may read;
+    // "unreadable" is one whose read the server refuses.
+    byLocale: {} as Record<string, boolean | "unreadable" | undefined>,
     asked: [] as {
       scopeSlug: string;
       locale: string | undefined;
@@ -39,7 +41,13 @@ vi.mock("../useLocaleMayChange", () => ({
     enabled: boolean;
   }) => {
     mayChange.asked.push(args);
-    return args.enabled ? mayChange.byLocale[args.locale ?? "en"] : undefined;
+    const answer = args.enabled
+      ? mayChange.byLocale[args.locale ?? "en"]
+      : undefined;
+    if (answer === undefined) return undefined;
+    return answer === "unreadable"
+      ? { read: false, update: false }
+      : { read: true, update: answer };
   },
 }));
 
@@ -309,6 +317,18 @@ describe("the document's Languages button", () => {
         expect.objectContaining({ scopeSlug: "posts", locale: "es" }),
       ])
     );
+  });
+
+  it("leads nowhere in a language the person may not read, and says so", async () => {
+    // English may be read and changed; Spanish is refused by a rule on read.
+    mayChange.byLocale = { en: true, es: "unreadable" };
+    const menu = await open({ canEdit: true });
+    const spanish = item(menu, /^Spanish/);
+    // Not a link: the route would refuse it.
+    expect(spanish?.closest("a")).toBeNull();
+    expect(spanish).toHaveAttribute("aria-disabled", "true");
+    expect(spanish?.textContent).toMatch(/No access$/);
+    // The control, a readable Spanish row leading there, is the next test.
   });
 
   it("still leads there for someone who may not read every language's state", async () => {

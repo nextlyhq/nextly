@@ -1,6 +1,7 @@
 /**
- * Whether the person may change one language of the document whose editor is open, as the server
- * answers in that language's own capabilities request, or undefined while no answer is in hand.
+ * Whether the person may read, and may change, one language of the document whose editor is open,
+ * as the server answers in that language's own capabilities request, or undefined while no answer
+ * is in hand.
  *
  * A rule can answer by language, so each language is judged by its own request — the same
  * request, and the same cache entry, an editor open in that language is judged by, so a language
@@ -24,6 +25,14 @@ import {
 import { protectedApi } from "@admin/lib/api/protectedApi";
 import type { CapabilitiesResponse } from "@admin/types/permissions";
 
+/** What the server lets the person do with the document in one language. */
+export interface LocaleAccess {
+  /** Whether that language may be opened at all: a rule can refuse reading it. */
+  read: boolean;
+  /** Whether it may be changed there. */
+  update: boolean;
+}
+
 export function useLocaleMayChange(args: {
   /** The collection or Single the document belongs to. */
   scopeSlug: string;
@@ -31,7 +40,7 @@ export function useLocaleMayChange(args: {
   locale: string | undefined;
   /** Whether the row asking offers a language at all. */
   enabled: boolean;
-}): boolean | undefined {
+}): LocaleAccess | undefined {
   const answer = useQuery<CapabilitiesResponse>({
     queryKey: currentUserCapabilitiesKey(args.locale),
     queryFn: () =>
@@ -49,10 +58,15 @@ export function useLocaleMayChange(args: {
   });
   if (answer.data === undefined) return undefined;
   // The same derivation the editor's own page is judged by, so a row never
-  // says more than the server's verdict there does.
-  return capabilitiesAllow(
-    buildCapabilities([], answer.data.isSuperAdmin, answer.data),
-    args.scopeSlug,
-    "update"
+  // says more than the server's verdict there does — about reading the
+  // language as much as about changing it.
+  const capabilities = buildCapabilities(
+    [],
+    answer.data.isSuperAdmin,
+    answer.data
   );
+  return {
+    read: capabilitiesAllow(capabilities, args.scopeSlug, "read"),
+    update: capabilitiesAllow(capabilities, args.scopeSlug, "update"),
+  };
 }

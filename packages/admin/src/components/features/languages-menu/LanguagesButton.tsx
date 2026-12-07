@@ -280,7 +280,7 @@ function LanguageMenuRow({
 }): JSX.Element {
   // The row is mounted only while its menu is open, and asks only where it
   // offers its language: a row that leads nowhere says nothing about changing.
-  const mayChange = useLocaleMayChange({
+  const access = useLocaleMayChange({
     scopeSlug,
     locale: row.isDefault ? undefined : row.code,
     enabled: heldBy === undefined && !current,
@@ -308,6 +308,29 @@ function LanguageMenuRow({
       </DropdownMenuItem>
     );
   }
+  if (access?.read === false) {
+    // A rule refuses reading this language: no way there, since the editor's
+    // route would refuse it too. Reached by keyboard still, so its status and
+    // the reason it leads nowhere are heard.
+    return (
+      <DropdownMenuItem
+        aria-disabled="true"
+        className={ROW_CLASS}
+        onSelect={event => event.preventDefault()}
+      >
+        <RowContent
+          row={row}
+          stage={stage}
+          canEdit={canEdit}
+          action={
+            <span className="inline-flex h-8 shrink-0 items-center px-3 text-sm text-muted-foreground">
+              No access
+            </span>
+          }
+        />
+      </DropdownMenuItem>
+    );
+  }
   return (
     <DropdownMenuItem asChild className={ROW_CLASS}>
       <Link href={href}>
@@ -317,7 +340,7 @@ function LanguageMenuRow({
           canEdit={canEdit}
           action={
             <span className="inline-flex h-8 shrink-0 items-center rounded-md border border-border bg-background px-3 text-sm font-medium">
-              {actionWord(row, mayChange)}
+              {actionWord(row, access?.update)}
             </span>
           }
         />

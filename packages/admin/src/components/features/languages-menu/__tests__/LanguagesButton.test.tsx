@@ -41,7 +41,12 @@ vi.mock("../useLocaleMayChange", () => ({
     enabled: boolean;
   }) => {
     answers.asked.push(args);
-    return args.enabled ? answers.byLocale[args.locale ?? "en"] : undefined;
+    // Each answer here is about a language the person may read; whether they
+    // may change it is the boolean.
+    const update = args.enabled
+      ? answers.byLocale[args.locale ?? "en"]
+      : undefined;
+    return update === undefined ? undefined : { read: true, update };
   },
 }));
 
