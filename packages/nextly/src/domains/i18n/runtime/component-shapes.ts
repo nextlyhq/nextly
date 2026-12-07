@@ -115,9 +115,10 @@ export async function componentFieldShapesOf(
   const gateOf = async (slug: string): Promise<boolean> => {
     const known = keptPerLanguage.get(slug);
     if (known !== undefined) return known;
+    // Read on `executor`, a write's transaction where one is open, as the schemas above are.
     const meta = await getService(
       "fieldGroupRegistryService"
-    ).getComponentBySlug(slug);
+    ).getComponentBySlug(slug, executor);
     const kept =
       meta !== null &&
       storesPerLanguage(meta) &&

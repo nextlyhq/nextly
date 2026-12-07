@@ -8,14 +8,15 @@
  */
 import { describe, expect, it, vi } from "vitest";
 
+const getComponentBySlug = vi.hoisted(() =>
+  vi.fn(async (slug: string, _executor?: unknown) => ({
+    slug,
+    tableName: "comp_hero",
+    fields: [],
+  }))
+);
 vi.mock("../../../../di", () => ({
-  getService: () => ({
-    getComponentBySlug: async (slug: string) => ({
-      slug,
-      tableName: "comp_hero",
-      fields: [],
-    }),
-  }),
+  getService: () => ({ getComponentBySlug }),
 }));
 vi.mock("../../runtime/companion-io", () => ({
   buildCompanionSchema: () => ({
@@ -53,5 +54,7 @@ describe("reading a write's top-level component text", () => {
     expect(select.mock.calls[1]?.[0]).toBe("comp_hero_i18n");
     expect(select.mock.calls[1]?.[2]).toBe(executor);
     expect(values.get("hero#.title")?.value).toBe("Hola");
+    // The component's own metadata is read on it too, before either select.
+    expect(getComponentBySlug).toHaveBeenCalledWith("hero", executor);
   });
 });

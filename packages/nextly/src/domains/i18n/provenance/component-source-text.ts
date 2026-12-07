@@ -114,11 +114,13 @@ function fieldNamed(
  * registry does not hold, or one whose companion `readiness` does not say is there.
  */
 async function componentTableOf(
-  args: Pick<ComponentReaderArgs, "adapter" | "readiness">,
+  args: Pick<ComponentReaderArgs, "adapter" | "readiness" | "executor">,
   slug: string
 ): Promise<ComponentTable | undefined> {
+  // Read on the write's transaction, where one is open, as the instances and their rows are.
   const meta = await getService("fieldGroupRegistryService").getComponentBySlug(
-    slug
+    slug,
+    args.executor
   );
   if (meta === null) return undefined;
   const companion = buildCompanionSchema({
@@ -144,7 +146,10 @@ async function componentTableOf(
 
 /** The component fields of `args` that have a shape, each with the tables its texts are read from. */
 async function componentTextsOf(
-  args: Pick<ComponentReaderArgs, "adapter" | "fields" | "shapes" | "readiness">
+  args: Pick<
+    ComponentReaderArgs,
+    "adapter" | "fields" | "shapes" | "readiness" | "executor"
+  >
 ): Promise<ComponentTexts[]> {
   const out: ComponentTexts[] = [];
   for (const [field, shape] of args.shapes) {
