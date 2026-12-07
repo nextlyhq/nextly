@@ -667,7 +667,7 @@ export class LogWritesScan {
     source: Source,
     node: Node,
     ancestors: readonly Node[]
-  ): Omit<LogReference, "file" | "line"> {
+  ): Omit<LogReference, "file" | "line" | "in"> {
     const { at, depth } = usedValue(node, ancestors);
     const parent = ancestors[depth];
     const text = (n: Node) => textOf(source, n).slice(0, 240);
@@ -749,14 +749,15 @@ export class LogWritesScan {
     return { use: "handed-on", to: method ?? textOf(source, call.callee) };
   }
 
+  /** The parameters of the function this file declares as `name`, if any. */
   private localFunction(
     source: Source,
     name: string
-  ): (Node & { type: "FunctionDeclaration" }) | undefined {
-    let found: (Node & { type: "FunctionDeclaration" }) | undefined;
+  ): { params: readonly Node[] } | undefined {
+    let found: { params: readonly Node[] } | undefined;
     walk(source.program, node => {
       if (node.type === "FunctionDeclaration" && node.id?.name === name) {
-        found = node;
+        found = { params: node.params };
       }
       return found === undefined;
     });
