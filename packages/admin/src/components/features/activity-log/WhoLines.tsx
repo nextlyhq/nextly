@@ -1,5 +1,6 @@
 "use client";
 
+import { Button } from "@nextlyhq/ui";
 import type { JSX, ReactNode } from "react";
 
 import { doorChoiceLabel } from "./activity-log-address";
@@ -29,13 +30,14 @@ function ListLink({
   onClick: () => void;
 }): JSX.Element {
   return (
-    <button
-      type="button"
-      className="mt-0.5 block text-left underline underline-offset-2 hover:text-foreground"
+    <Button
+      variant="link"
+      size="sm"
+      className="mt-0.5 block h-auto p-0 text-left text-[13.5px] font-normal"
       onClick={onClick}
     >
       {children}
-    </button>
+    </Button>
   );
 }
 

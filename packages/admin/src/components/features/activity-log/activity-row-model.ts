@@ -67,8 +67,6 @@ export interface ActorView {
   /** What stood behind the lead, in order: "for Sara Malik", "approved on phone". */
   clauses: string[];
   avatar: AvatarKind;
-  /** A person's initials, for their avatar. */
-  initials?: string;
 }
 
 /**
@@ -96,20 +94,10 @@ export function personOf(item: ActivityLogItem): ActivityLogPerson | undefined {
     };
   }
   if (kind === "automation") {
-    const at = words.indexOf(", for ");
+    const at = words.lastIndexOf(", for ");
     return at < 0 ? undefined : { id: null, name: words.slice(at + 6) };
   }
   return undefined;
-}
-
-/** "SM" for Sara Malik. */
-function initialsOf(name: string): string {
-  const letters = name
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map(part => part[0]?.toUpperCase() ?? "");
-  return letters.join("") || "?";
 }
 
 /** Who acted in `item`, split into its lead and the clauses under it. */
@@ -139,7 +127,6 @@ const personView: ActorViewer = (item, person) => {
     lead: name,
     clauses: [],
     avatar: "person",
-    initials: initialsOf(name),
   };
 };
 
@@ -173,7 +160,7 @@ const ACTOR_VIEWS: Readonly<Record<ActivityLogActorKind, ActorViewer>> = {
   person: personView,
   agent: agentView,
   automation: (item, person) => {
-    const at = item.actor.words.indexOf(", for ");
+    const at = item.actor.words.lastIndexOf(", for ");
     return {
       lead: at < 0 ? item.actor.words : item.actor.words.slice(0, at),
       clauses: forClause(person),

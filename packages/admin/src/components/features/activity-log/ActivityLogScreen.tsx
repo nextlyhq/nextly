@@ -233,10 +233,11 @@ function pageSummaryOf(
   dropping: boolean,
   choices: ActivityLogFilterChoices | undefined
 ) {
-  // A refusal being dropped is not the list failing: it asks again.
-  const failedFirst = list.isError && rows === 0 && !dropping;
+  // Only a first page that failed with nothing loaded is the list failing;
+  // a refused filter being dropped is the list being read again.
+  const failedFirst = list.loadFailed && !dropping;
   const state = bodyStateOf({
-    isLoading: list.isLoading,
+    isLoading: list.isLoading || dropping,
     failedFirst,
     rows,
     hasNext: list.hasNext,
@@ -248,8 +249,6 @@ function pageSummaryOf(
     settled: state !== "loading" && state !== "failed",
     // Rows left out by the list or by the choices.
     incomplete: list.incomplete || choices?.incomplete === true,
-    // A later page failed, and what loaded before is kept.
-    laterFailed: list.isError && rows > 0,
   };
 }
 
@@ -296,7 +295,7 @@ export function ActivityLogScreen({
   const setFilters = (next: Filters) => writeFilters(next, address);
   const clear = () => setFilters(NO_FILTERS);
 
-  const refused = useRefusedFilters(list.error, filters, address);
+  const refused = useRefusedFilters(list.error, filters, filterKey, address);
   const more = useLoadMore(list, rows.length, filterKey);
   const row = useOpenRow(openRowOf(address), rows, list.isLoading, rowContext);
   // A filter set from the panel replaces the entry opening it added.
@@ -317,8 +316,12 @@ export function ActivityLogScreen({
     onSession: session => filterFromPanel(sessionOf(filters, session)),
   });
 
-  const { failedFirst, state, shown, settled, incomplete, laterFailed } =
-    pageSummaryOf(list, rows.length, refused.dropping, choices);
+  const { failedFirst, state, shown, settled, incomplete } = pageSummaryOf(
+    list,
+    rows.length,
+    refused.dropping,
+    choices
+  );
   const view: ActivityLogView = {
     filters,
     readParams: () => readParamsOf(filters, clock.timeZone, new Date()),
@@ -364,21 +367,23 @@ export function ActivityLogScreen({
           showRowsLabel={settled ? `Show ${shown} rows` : "Show rows"}
         />
         <div className="grid gap-2.5">
-          {settled && (
-            <CountLine
-              shown={shown}
-              filtered={filtered}
-              zone={zone}
-              onClear={filtered && wide ? clear : undefined}
-            />
-          )}
+          <CountLine
+            count={
+              settled
+                ? `${shown} shown, newest first${filtered ? " · filtered" : ""} · times in ${zone}`
+                : null
+            }
+            onClear={filtered && wide ? clear : undefined}
+          />
           <ListNotes
             loaded={more.loaded}
             notice={refused.notice}
             incomplete={incomplete}
-            laterFailed={laterFailed}
+            loadMoreFailed={list.loadMoreFailed}
+            refreshFailed={list.refreshFailed}
             privacy={settled}
-            onRetry={retry}
+            onRetryLoadMore={more.loadMore}
+            onRetryRefresh={retry}
           />
           <ActivityLogBody
             state={state}

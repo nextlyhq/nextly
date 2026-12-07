@@ -1,6 +1,6 @@
 "use client";
 
-import { Button } from "@nextlyhq/ui";
+import { Avatar, AvatarFallback, Badge, Button } from "@nextlyhq/ui";
 import {
   Bot,
   CircleHelp,
@@ -13,6 +13,7 @@ import type { JSX, ReactNode } from "react";
 
 import { Calendar, ChevronRight, Key, Puzzle } from "@admin/components/icons";
 import { Link } from "@admin/components/ui/link";
+import { getInitials } from "@admin/lib/utils";
 
 import type { FactTone } from "./activity-facts";
 import {
@@ -55,12 +56,11 @@ const AVATAR_ICONS: Readonly<
 export function ActorAvatar({ actor }: { actor: ActorView }): JSX.Element {
   if (actor.avatar === "person") {
     return (
-      <span
-        aria-hidden
-        className="grid size-7 place-items-center rounded-full bg-accent text-[11px] font-semibold text-foreground"
-      >
-        {actor.initials}
-      </span>
+      <Avatar size="sm" aria-hidden className="size-7">
+        <AvatarFallback className="bg-accent text-[11px] font-semibold text-foreground">
+          {getInitials(actor.lead)}
+        </AvatarFallback>
+      </Avatar>
     );
   }
   const Icon = AVATAR_ICONS[actor.avatar];
@@ -81,9 +81,12 @@ export function ActorAvatar({ actor }: { actor: ActorView }): JSX.Element {
 /** A row's Type, as an outlined tag. */
 export function TypeTag({ label }: { label: string }): JSX.Element {
   return (
-    <span className="inline-flex h-[18px] items-center whitespace-nowrap rounded border border-border px-[7px] text-[11px] font-medium text-muted-foreground">
+    <Badge
+      variant="outline"
+      className="h-[18px] whitespace-nowrap rounded px-[7px] py-0 text-[11px] font-medium text-muted-foreground"
+    >
       {label}
-    </span>
+    </Badge>
   );
 }
 
@@ -252,16 +255,17 @@ export function ActivityLogList({
                   key: "session",
                   boxed: true,
                   node: (
-                    <button
-                      type="button"
-                      className="whitespace-nowrap underline underline-offset-2 hover:text-foreground"
+                    <Button
+                      variant="link"
+                      size="sm"
+                      className="h-auto whitespace-nowrap p-0 text-xs font-normal text-muted-foreground hover:text-foreground"
                       onClick={event => {
                         event.stopPropagation();
                         onSession(id);
                       }}
                     >
                       This session
-                    </button>
+                    </Button>
                   ),
                 });
               }

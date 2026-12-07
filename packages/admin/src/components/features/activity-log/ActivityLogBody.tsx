@@ -1,6 +1,12 @@
 "use client";
 
-import { Button, Skeleton } from "@nextlyhq/ui";
+import {
+  Alert,
+  AlertDescription,
+  AlertTitle,
+  Button,
+  Skeleton,
+} from "@nextlyhq/ui";
 import type { JSX, ReactNode } from "react";
 
 import { AlertTriangle, Info, Lock, RotateCcw } from "@admin/components/icons";
@@ -61,24 +67,17 @@ function Quiet({
 /** A first page that failed: said in the list's place, with Try again. */
 function Failed({ onRetry }: { onRetry: () => void }): JSX.Element {
   return (
-    <div className="rounded-lg border border-border bg-card">
-      <div
-        role="alert"
-        className="grid grid-cols-[16px_minmax(0,1fr)] gap-x-2.5 gap-y-1 p-5 text-sm"
-      >
-        <AlertTriangle className="mt-0.5 size-4 text-danger-text" aria-hidden />
-        <p>The Activity log couldn’t be loaded.</p>
-        <p className="col-start-2 text-[13px] text-muted-foreground">
-          Check your connection and try again. Nothing was changed.
-        </p>
-        <div className="col-start-2 mt-2">
-          <Button variant="outline" size="sm" onClick={onRetry}>
-            <RotateCcw className="size-4" aria-hidden />
-            Try again
-          </Button>
-        </div>
-      </div>
-    </div>
+    <Alert variant="destructive">
+      <AlertTriangle className="size-4" aria-hidden />
+      <AlertTitle>The Activity log couldn’t be loaded.</AlertTitle>
+      <AlertDescription>
+        <p>Check your connection and try again. Nothing was changed.</p>
+        <Button variant="outline" size="sm" className="mt-2" onClick={onRetry}>
+          <RotateCcw className="size-4" aria-hidden />
+          Try again
+        </Button>
+      </AlertDescription>
+    </Alert>
   );
 }
 
@@ -183,6 +182,7 @@ export function LoadMoreFooter({
         {/* Kept focusable while it loads, so focus stays where it was. */}
         <Button
           variant="outline"
+          data-load-more=""
           aria-disabled={loadingMore}
           onClick={onLoadMore}
         >
@@ -192,32 +192,49 @@ export function LoadMoreFooter({
     );
   }
   if (!loadedMore) return null;
+  // Focus lands here when the last load found nothing more.
   return (
-    <p className="border-t border-border p-3.5 text-center text-[12.5px] text-muted-foreground">
+    <p
+      tabIndex={-1}
+      data-list-end=""
+      className="border-t border-border p-3.5 text-center text-[12.5px] text-muted-foreground focus:outline-none"
+    >
       That’s everything kept for these filters.
     </p>
   );
 }
 
-/** A quiet line above the list, said as a status message. */
-function Note({
+/**
+ * A status line, mounted from the first paint and kept: only its words
+ * change, which is what a screen reader announces. Off, it holds nothing
+ * and takes no room.
+ */
+function StatusLine({
+  on,
   icon,
   children,
   onRetry,
+  live = true,
 }: {
+  on: boolean;
   icon: "info" | "alert";
   children: ReactNode;
   onRetry?: () => void;
+  /** False where the words are announced elsewhere, said afresh each time. */
+  live?: boolean;
 }): JSX.Element {
   const Icon = icon === "info" ? Info : AlertTriangle;
   return (
-    <p
-      role="status"
-      className="flex flex-wrap items-start gap-x-2 gap-y-1 text-[13px] text-muted-foreground"
+    <div
+      className={
+        on
+          ? "flex flex-wrap items-start gap-x-2 gap-y-1 text-[13px] text-muted-foreground"
+          : "sr-only"
+      }
     >
-      <Icon className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-      <span>{children}</span>
-      {onRetry && (
+      {on && <Icon className="mt-0.5 size-3.5 shrink-0" aria-hidden />}
+      <p role={live ? "status" : undefined}>{on ? children : null}</p>
+      {on && onRetry && (
         <Button
           variant="link"
           size="sm"
@@ -227,50 +244,62 @@ function Note({
           Try again
         </Button>
       )}
-    </p>
+    </div>
   );
 }
 
 export interface ListNotesProps {
-  /** How many rows a Load more found, said to a screen reader. */
+  /** What a Load more found, said to a screen reader. */
   loaded: string;
   /** Why a filter from the address was left out. */
   notice: string | null;
   /** Rows may be missing: a check couldn't be answered. */
   incomplete: boolean;
-  /** A later page failed, and what loaded before is kept. */
-  laterFailed: boolean;
+  /** The last Load more failed. */
+  loadMoreFailed: boolean;
+  /** Reading the loaded rows again failed. */
+  refreshFailed: boolean;
   /** The privacy line, drawn once there is a list to qualify. */
   privacy: boolean;
-  onRetry: () => void;
+  onRetryLoadMore: () => void;
+  onRetryRefresh: () => void;
 }
 
-/** The lines above the list: what was left out, what may be missing, and the privacy line. */
+/** The lines above the list: what was left out, what may be missing, what failed, and the privacy line. */
 export function ListNotes({
   loaded,
   notice,
   incomplete,
-  laterFailed,
+  loadMoreFailed,
+  refreshFailed,
   privacy,
-  onRetry,
+  onRetryLoadMore,
+  onRetryRefresh,
 }: ListNotesProps): JSX.Element {
   return (
     <>
       <p role="status" className="sr-only">
         {loaded}
       </p>
-      {notice && <Note icon="info">{notice}</Note>}
-      {incomplete && (
-        <Note icon="info" onRetry={onRetry}>
-          Some rows may be missing, because a permission check couldn’t be
-          answered just now.
-        </Note>
-      )}
-      {laterFailed && (
-        <Note icon="alert" onRetry={onRetry}>
-          Couldn’t load more, so this shows what loaded before.
-        </Note>
-      )}
+      <StatusLine on={notice !== null} icon="info">
+        {notice}
+      </StatusLine>
+      <StatusLine on={incomplete} icon="info" onRetry={onRetryRefresh}>
+        Some rows may be missing, because a permission check couldn’t be
+        answered just now.
+      </StatusLine>
+      {/* Load more says its own failure, so a second failure is heard too. */}
+      <StatusLine
+        on={loadMoreFailed}
+        icon="alert"
+        live={false}
+        onRetry={onRetryLoadMore}
+      >
+        Couldn’t load more rows. What loaded before is still here.
+      </StatusLine>
+      <StatusLine on={refreshFailed} icon="alert" onRetry={onRetryRefresh}>
+        Couldn’t refresh, so this shows what loaded before.
+      </StatusLine>
       {privacy && (
         <p className="flex items-start gap-2 text-xs leading-[17px] text-muted-foreground">
           <Lock className="mt-0.5 size-3 shrink-0" aria-hidden />
@@ -284,29 +313,32 @@ export function ListNotes({
   );
 }
 
-/** How many rows are shown, newest first, whether filtered, and in which zone. */
+/**
+ * How many rows are shown, newest first, whether filtered, and in which
+ * zone: a status message mounted from the first paint, its words changed
+ * with each new view, so a change of filter is announced.
+ */
 export function CountLine({
-  shown,
-  filtered,
-  zone,
+  count,
   onClear,
 }: {
-  shown: string;
-  filtered: boolean;
-  zone: string;
+  /** The count's words, or null while the list is read or failed. */
+  count: string | null;
   /** Clear filters, offered here at width; on a phone it sits by the Filters button. */
   onClear: (() => void) | undefined;
 }): JSX.Element {
   return (
     <div
-      role="status"
-      className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted-foreground"
+      className={
+        count === null
+          ? "sr-only"
+          : "flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted-foreground"
+      }
     >
-      <span>
-        {shown} shown, newest first
-        {filtered ? " · filtered" : ""} · times in {zone}
+      <span role="status" data-testid="activity-count">
+        {count}
       </span>
-      {onClear && (
+      {count !== null && onClear && (
         <Button
           variant="link"
           size="sm"

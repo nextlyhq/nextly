@@ -147,6 +147,23 @@ describe("a row's sentence", () => {
     expect(lines[8]).toContain("Failed");
   });
 
+  it("splits an automation from the person it ran for at the last “, for ”, keeping a name that holds one", () => {
+    renderList([
+      automationRun({
+        actor: {
+          kind: "automation",
+          source: "automations",
+          words: "Import, for the spring menu, for Ada Lovelace",
+        },
+      }),
+    ]);
+    const row = screen.getByRole("listitem");
+    expect(row.querySelector("p")?.textContent).toBe(
+      "Import, for the spring menu ran a background job"
+    );
+    expect(row.textContent).toContain("for Ada Lovelace");
+  });
+
   it("shows an IP address and browser only where the read sent them, an owner's", () => {
     renderList([signIn()]);
     expect(screen.getByRole("listitem").textContent).toContain("81.2.69.160");

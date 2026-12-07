@@ -167,6 +167,14 @@ function dateOf(
   };
 }
 
+/** Whether any of the Agents box's filters is set. */
+function hasAgentFields(filters: ActivityLogFilters): boolean {
+  return (
+    AGENT_KEYS.some(key => filters[key] !== undefined) ||
+    Object.keys(filters.plugins).length > 0
+  );
+}
+
 /** Whether the Agents box applies: Source is Agents alone. */
 export function agentsChosen(filters: ActivityLogFilters): boolean {
   return filters.sources.length === 1 && filters.sources[0] === "agents";
@@ -274,7 +282,12 @@ export function serializeActivityLogFilters(
 export function activityLogHref(
   filters: Partial<ActivityLogFilters> = {}
 ): string {
-  const query = serializeActivityLogFilters({ ...NO_FILTERS, ...filters });
+  const asked: ActivityLogFilters = { ...NO_FILTERS, ...filters };
+  // The Agents box's filters apply only while Source is Agents alone, so a
+  // link naming one says so, rather than opening the unfiltered log.
+  const query = serializeActivityLogFilters(
+    hasAgentFields(asked) ? { ...asked, sources: ["agents"] } : asked
+  );
   return query
     ? `${ROUTES.SETTINGS_ACTIVITY_LOG}?${query}`
     : ROUTES.SETTINGS_ACTIVITY_LOG;
@@ -365,11 +378,20 @@ function withoutParameter(
   issue: { path?: string; code?: string }
 ): ActivityLogFilters {
   const path = issue.path ?? "";
-  if (issue.code === "AI_OFF" || AGENT_KEYS.some(key => key === path)) {
+  // AI turned off refuses the agent filter whole; any other refusal drops
+  // only the parameter it names.
+  if (issue.code === "AI_OFF") {
     const sources = filters.sources.filter(source => source !== "agents");
     return withoutAgentFields({ ...filters, sources });
   }
   switch (path) {
+    case "agent":
+    case "for":
+    case "door":
+    case "session": {
+      const { [path]: _gone, ...rest } = filters;
+      return rest;
+    }
     case "from":
     case "to": {
       const { date: _d, from: _f, to: _t, ...rest } = filters;

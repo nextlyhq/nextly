@@ -131,6 +131,27 @@ describe("the address", () => {
     expect(openRowOf(new URLSearchParams("row=elsewhere"))).toBeNull();
   });
 
+  it("never builds a link whose agent filter the page would drop", () => {
+    // The Agents box applies while Source is Agents alone, so a link naming
+    // a session or a person's agents says so itself.
+    for (const asked of [
+      { session: "s1" },
+      { for: "u-1", sources: ["people", "agents"] as const },
+      { plugins: { "mcp.app": "x" } },
+    ]) {
+      const href = activityLogHref({
+        ...asked,
+        sources: [...(asked.sources ?? [])],
+      });
+      const filters = parse(href.slice(href.indexOf("?") + 1));
+      expect(filters.sources, href).toEqual(["agents"]);
+      expect(
+        filters.session ?? filters.for ?? filters.plugins["mcp.app"],
+        href
+      ).toBeDefined();
+    }
+  });
+
   it("builds every link into the page through one builder", () => {
     expect(activityLogHref()).toBe("/admin/settings/activity-log");
     expect(activityLogHref({ who: "user:u-1" })).toBe(
@@ -204,6 +225,18 @@ describe("a refused filter", () => {
     expect(
       withoutRefused(filters, [{ path: "source", code: "AI_OFF" }])
     ).toEqual(NO_FILTERS);
+  });
+
+  it("drops only the agent filter a refusal names, keeping Source and the rest", () => {
+    const filters = parse(
+      "source=agents&agent=Docs+Agent&session=stale&door=command"
+    );
+    expect(withoutRefused(filters, [{ path: "session" }])).toEqual({
+      ...NO_FILTERS,
+      sources: ["agents"],
+      agent: "Docs Agent",
+      door: "command",
+    });
   });
 
   it("answers null when the refusal names nothing the address holds", () => {

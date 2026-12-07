@@ -124,9 +124,18 @@ export interface ActivityLogResult {
   isLoading: boolean;
   isError: boolean;
   error: Error | null;
+  /** The first page failed: nothing loaded. */
+  loadFailed: boolean;
+  /** The last Load more failed; what loaded before stays. */
+  loadMoreFailed: boolean;
+  /** Reading the loaded pages again failed; what loaded before stays. */
+  refreshFailed: boolean;
   isLoadingMore: boolean;
-  /** Reads the next page, answering how many rows it added and whether more follow. */
-  loadMore: () => Promise<{ added: number; more: boolean }>;
+  /**
+   * Reads the next page, answering how many rows it added, whether more
+   * follow, and whether the read failed, which is never "no more rows".
+   */
+  loadMore: () => Promise<{ added: number; more: boolean; failed: boolean }>;
   refetch: () => void;
 }
 
@@ -173,6 +182,9 @@ export function useActivityLog(
     isLoading: read.isLoading,
     isError: read.isError,
     error: read.error,
+    loadFailed: read.isLoadingError,
+    loadMoreFailed: read.isFetchNextPageError,
+    refreshFailed: read.isRefetchError,
     isLoadingMore: read.isFetchingNextPage,
     loadMore: async () => {
       const before = items.length;
@@ -181,7 +193,11 @@ export function useActivityLog(
         (count, page) => count + page.items.length,
         0
       );
-      return { added: Math.max(0, after - before), more: next.hasNextPage };
+      return {
+        added: Math.max(0, after - before),
+        more: next.hasNextPage,
+        failed: next.isFetchNextPageError,
+      };
     },
     refetch: () => {
       void read.refetch();

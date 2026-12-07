@@ -304,22 +304,141 @@ describe("a page with more behind it", () => {
     );
   });
 
-  it("keeps what loaded when a later page fails", async () => {
+  it("says a failed Load more failed, never that there's nothing more, and tries again", async () => {
     api.listActivityLog
       .mockResolvedValueOnce(
         page([personSave()], { hasNext: true, nextBefore: "c1" })
       )
-      .mockRejectedValueOnce(new Error("offline"));
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce(
+        page([signIn({ id: "security:later" })], { hasNext: false })
+      );
     renderScreen();
     await act(async () =>
       fireEvent.click(await screen.findByRole("button", { name: "Load more" }))
     );
     expect(
       await screen.findByText(
-        "Couldn’t load more, so this shows what loaded before."
+        "Couldn’t load more rows. What loaded before is still here."
       )
     ).toBeTruthy();
+    expect(await screen.findByText("Couldn’t load more rows.")).toBeTruthy();
+    expect(screen.queryByText(/everything kept/)).toBeNull();
     expect(screen.getByText("Sara Malik")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Load more" })).toBeTruthy();
+    const line = screen.getByText(
+      "Couldn’t load more rows. What loaded before is still here."
+    ).parentElement as HTMLElement;
+    await act(async () =>
+      fireEvent.click(
+        Array.from(line.querySelectorAll("button")).find(
+          button => button.textContent === "Try again"
+        ) as HTMLElement
+      )
+    );
+    expect(await screen.findByText("1 older row loaded")).toBeTruthy();
+    expect(
+      screen.queryByText(
+        "Couldn’t load more rows. What loaded before is still here."
+      )
+    ).toBeNull();
+  });
+
+  it("ignores a Load more whose filters changed while it ran", async () => {
+    let finish: (value: ActivityLogPage) => void = () => undefined;
+    api.listActivityLog
+      .mockResolvedValueOnce(
+        page([personSave()], { hasNext: true, nextBefore: "c1" })
+      )
+      .mockReturnValueOnce(
+        new Promise<ActivityLogPage>(resolve => {
+          finish = resolve;
+        })
+      )
+      .mockResolvedValueOnce(
+        page([signIn({ id: "security:a" }), signIn({ id: "security:b" })])
+      );
+    renderScreen();
+    fireEvent.click(await screen.findByRole("button", { name: "Load more" }));
+    act(() => {
+      window.history.replaceState(null, "", "?type=security");
+    });
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-details-for="security:b"]')
+      ).toBeTruthy()
+    );
+    await act(async () => {
+      finish(page([personSave(), personSave()], { hasNext: false }));
+      await new Promise(resolve => setTimeout(resolve, 50));
+    });
+    expect(screen.queryByText(/older rows? loaded/)).toBeNull();
+    expect(document.activeElement?.hasAttribute("data-details-for")).toBe(
+      false
+    );
+  });
+
+  it("moves focus to the Load more a load drew, when rows replace the empty panel", async () => {
+    api.listActivityLog
+      .mockResolvedValueOnce(page([], { hasNext: true, nextBefore: "c1" }))
+      .mockResolvedValueOnce(page([], { hasNext: true, nextBefore: "c2" }))
+      .mockResolvedValueOnce(page([], { hasNext: true, nextBefore: "c3" }))
+      .mockResolvedValueOnce(
+        page([personSave()], { hasNext: true, nextBefore: "c4" })
+      );
+    renderScreen();
+    const first = await screen.findByRole("button", { name: "Load more" });
+    first.focus();
+    await act(async () => fireEvent.click(first));
+    expect(await screen.findByText("Sara Malik")).toBeTruthy();
+    await waitFor(() =>
+      expect(document.activeElement?.hasAttribute("data-load-more")).toBe(true)
+    );
+    expect(document.activeElement).not.toBe(first);
+  });
+
+  it("moves focus to the end of the list when the last page was empty", async () => {
+    api.listActivityLog
+      .mockResolvedValueOnce(
+        page([personSave()], { hasNext: true, nextBefore: "c1" })
+      )
+      .mockResolvedValueOnce(page([], { hasNext: false }));
+    renderScreen();
+    await act(async () =>
+      fireEvent.click(await screen.findByRole("button", { name: "Load more" }))
+    );
+    await waitFor(() =>
+      expect(document.activeElement?.hasAttribute("data-list-end")).toBe(true)
+    );
+    expect(document.activeElement?.textContent).toBe(
+      "That’s everything kept for these filters."
+    );
+  });
+});
+
+describe("the status messages", () => {
+  it("are mounted from the first paint and keep their node, only their words changing", async () => {
+    let finish: (value: ActivityLogPage) => void = () => undefined;
+    api.listActivityLog.mockReturnValueOnce(
+      new Promise<ActivityLogPage>(resolve => {
+        finish = resolve;
+      })
+    );
+    renderScreen();
+    const count = screen.getByTestId("activity-count");
+    expect(count.getAttribute("role")).toBe("status");
+    expect(count.textContent).toBe("");
+    const before = screen.getAllByRole("status");
+    await act(async () => {
+      finish(page([personSave()], { incomplete: true }));
+    });
+    await screen.findByText("Sara Malik");
+    expect(screen.getByTestId("activity-count")).toBe(count);
+    expect(count.textContent).toBe("1 shown, newest first · times in UTC");
+    const missing = screen.getByText(
+      "Some rows may be missing, because a permission check couldn’t be answered just now."
+    );
+    expect(before).toContain(missing);
   });
 });
 
@@ -336,6 +455,31 @@ describe("a filter the read refused", () => {
     ).toBeTruthy();
     expect(window.location.search).toBe("?type=content");
     expect(await screen.findByText("Sara Malik")).toBeTruthy();
+  });
+
+  it("clears what it said with the reader's next change", async () => {
+    api.listActivityLog
+      .mockRejectedValueOnce(refusal("who"))
+      .mockResolvedValueOnce(page([personSave()]))
+      .mockResolvedValueOnce(page([signIn()]));
+    renderScreen("?who=user:gone&type=content");
+    const words =
+      "A filter in this address wasn’t recognised, so it was left out.";
+    expect(await screen.findByText(words)).toBeTruthy();
+    act(() => {
+      window.history.replaceState(null, "", "?type=security");
+    });
+    await waitFor(() => expect(screen.queryByText(words)).toBeNull());
+  });
+
+  it("shows the list loading, not failed, while it reads without the refused filter", async () => {
+    api.listActivityLog
+      .mockRejectedValueOnce(refusal("who"))
+      .mockReturnValueOnce(new Promise(() => undefined));
+    renderScreen("?who=user:gone&type=content");
+    await waitFor(() => expect(window.location.search).toBe("?type=content"));
+    expect(screen.getByLabelText("Loading activity")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("shows a second refusal as the error it is", async () => {
