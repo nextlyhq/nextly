@@ -146,24 +146,47 @@ function setScrollBoxWidths(content: number, box: number): () => void {
   };
 }
 
-/** A ResizeObserver whose callbacks the test calls, as a resize would. */
-function observeResizes(): () => void {
-  const callbacks: ResizeObserverCallback[] = [];
+/**
+ * A ResizeObserver that reports a resize only to the observers watching the
+ * element that resized, as the browser does. `resize(element)` stands for
+ * that element changing size; an observer that never called `observe` on it,
+ * or has since disconnected, hears nothing.
+ */
+function observeResizes(): (element: Element) => void {
+  const observers = new Set<{
+    callback: ResizeObserverCallback;
+    targets: Set<Element>;
+  }>();
   vi.stubGlobal(
     "ResizeObserver",
     class {
+      private readonly watching: {
+        callback: ResizeObserverCallback;
+        targets: Set<Element>;
+      };
       constructor(callback: ResizeObserverCallback) {
-        callbacks.push(callback);
+        this.watching = { callback, targets: new Set() };
+        observers.add(this.watching);
       }
-      observe() {}
-      unobserve() {}
-      disconnect() {}
+      observe(target: Element) {
+        this.watching.targets.add(target);
+      }
+      unobserve(target: Element) {
+        this.watching.targets.delete(target);
+      }
+      disconnect() {
+        this.watching.targets.clear();
+      }
     }
   );
-  return () =>
+  return element =>
     act(() => {
-      for (const callback of callbacks) {
-        callback([], {} as ResizeObserver);
+      for (const { callback, targets } of observers) {
+        if (!targets.has(element)) continue;
+        callback(
+          [{ target: element } as ResizeObserverEntry],
+          {} as ResizeObserver
+        );
       }
     });
 }
@@ -197,15 +220,37 @@ describe("the box the table scrolls across in", () => {
     expect(scrollBox()).not.toHaveAttribute("role");
   });
 
-  it("becomes one, and stops being one, as its width changes", () => {
+  it("becomes one when the box narrows under the table, and stops when it widens", () => {
+    const resize = observeResizes();
+    restoreWidths = setScrollBoxWidths(1200, 1200);
+    render(<DataTableView columns={columns} rows={rows} ariaLabel="Posts" />);
+    expect(scrollBox()).not.toHaveAttribute("tabindex");
+
+    // The box narrows (a sidebar opens); the table keeps its width.
+    restoreWidths();
+    restoreWidths = setScrollBoxWidths(1200, 600);
+    resize(scrollBox());
+    expect(screen.getByRole("region", { name: "Posts" })).toHaveAttribute(
+      "tabindex",
+      "0"
+    );
+
+    restoreWidths();
+    restoreWidths = setScrollBoxWidths(1200, 1200);
+    resize(scrollBox());
+    expect(scrollBox()).not.toHaveAttribute("tabindex");
+  });
+
+  it("becomes one when the table widens in a box that keeps its width, and stops when it narrows", () => {
     const resize = observeResizes();
     restoreWidths = setScrollBoxWidths(600, 600);
     render(<DataTableView columns={columns} rows={rows} ariaLabel="Posts" />);
     expect(scrollBox()).not.toHaveAttribute("tabindex");
 
+    // Rows arrive with wider content: only the table changes size.
     restoreWidths();
     restoreWidths = setScrollBoxWidths(1200, 600);
-    resize();
+    resize(screen.getByRole("table"));
     expect(screen.getByRole("region", { name: "Posts" })).toHaveAttribute(
       "tabindex",
       "0"
@@ -213,7 +258,7 @@ describe("the box the table scrolls across in", () => {
 
     restoreWidths();
     restoreWidths = setScrollBoxWidths(600, 600);
-    resize();
+    resize(screen.getByRole("table"));
     expect(scrollBox()).not.toHaveAttribute("tabindex");
   });
 });
