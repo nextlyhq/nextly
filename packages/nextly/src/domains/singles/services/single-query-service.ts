@@ -143,6 +143,7 @@ import {
   fillCompanionFields,
   populateCompanionFields,
   populateCompanionFieldsAllLocales,
+  populateComponentOnlyTranslationStatus,
   populateTranslationStatus,
   readComponentLanguages,
   selectEntryWithCompanion,
@@ -2474,7 +2475,6 @@ export class SingleQueryService extends BaseService {
       dialect: this.adapter.dialect,
       status: publishesPerLanguage(singleMeta),
     });
-    if (!companion) return;
     // Which languages hold a pending change. One document here, but the same
     // batched lookup the collection read uses, so both overviews answer the
     // question the same way.
@@ -2490,6 +2490,35 @@ export class SingleQueryService extends BaseService {
             [docId]
           )
         : undefined;
+    if (!companion) {
+      // No translation table of its own: a Single whose only translatable text is in its
+      // top-level components still has an overview, read from those components alone, as on a
+      // collection.
+      await populateComponentOnlyTranslationStatus({
+        adapter: this.adapter,
+        parentTable: singleMeta.tableName,
+        fields: singleMeta.fields,
+        rows: [doc],
+        locales: this.localization.locales.map(l => l.code),
+        defaultLocale: this.localization.defaultLocale,
+        staleness: !publicRead,
+        provenance: (await translationProvenancePresent(
+          this.adapter,
+          this.logger
+        ))
+          ? {
+              scopeKind: "single" as const,
+              scopeSlug: slug,
+              dialect: this.adapter.dialect,
+              ...provenanceFieldsOf([]),
+            }
+          : undefined,
+        pendingChangeLocales,
+        idKey: "id",
+        revealed,
+      });
+      return;
+    }
     // Resolved once and read twice — see the collection path for why probing a companion that is
     // not `ready` costs an introspection for an answer that is discarded.
     const readiness = await resolveCompanionSchemaReadiness(

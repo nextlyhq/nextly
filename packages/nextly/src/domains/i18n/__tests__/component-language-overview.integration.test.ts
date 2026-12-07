@@ -350,3 +350,140 @@ describe.each(getConfiguredTestDialects())(
     });
   }
 );
+
+/**
+ * A site whose collection and Single keep no translatable text of their own, only their
+ * component's: neither has a translation table, so the overview is read from the component alone.
+ */
+async function bootComponentOnly(dialect: TestDialect): Promise<void> {
+  t = await createTestNextly({
+    dialect,
+    localization: { locales: ["en", "es", "fr"], defaultLocale: "en" },
+    fieldGroups: [
+      defineFieldGroup({
+        slug: "clo_seo",
+        localized: true,
+        fields: [text({ name: "metaTitle" })],
+      }),
+    ],
+    collections: [
+      defineCollection({
+        slug: "clo_bare_pages",
+        localized: true,
+        fields: [
+          text({ name: "code", localized: false }),
+          fieldGroup({ name: "seo", component: "clo_seo" }),
+        ],
+      }),
+    ],
+    singles: [
+      defineSingle({
+        slug: "clo_bare_home",
+        localized: true,
+        fields: [
+          text({ name: "code", localized: false }),
+          fieldGroup({ name: "seo", component: "clo_seo" }),
+        ],
+      }),
+    ],
+  });
+}
+
+/** The component-only document, written in English with its shared code and its component's text. */
+async function madeBare(kind: Document["kind"]): Promise<Document> {
+  const data = { code: "a-1", seo: { metaTitle: "Meta" } };
+  if (kind === "single") {
+    const saved = await singles().update(
+      "clo_bare_home",
+      { ...data, _overwrite: true },
+      { overrideAccess: true, locale: "en" }
+    );
+    expect(saved).toMatchObject({ success: true });
+    return { kind };
+  }
+  const created = (await t!.nextly.create({
+    collection: "clo_bare_pages",
+    locale: "en",
+    data,
+  } as never)) as unknown as { item: { id: string } };
+  return { kind, id: created.item.id };
+}
+
+/** A person's save of the component-only document's `data` in `locale`. */
+async function saveBare(
+  document: Document,
+  locale: string,
+  data: Record<string, unknown>
+): Promise<void> {
+  const as = { overrideAccess: true, locale, user: { id: "ann" } };
+  const body = { ...data, _overwrite: true };
+  const saved =
+    document.kind === "single"
+      ? await singles().update("clo_bare_home", body, as)
+      : await handler().updateEntry(
+          { collectionName: "clo_bare_pages", entryId: document.id, ...as },
+          body
+        );
+  expect(saved, JSON.stringify(saved)).toMatchObject({ success: true });
+}
+
+/** The component-only document's per-language overview, as the admin reads it. */
+async function overviewOfBare(
+  document: Document
+): Promise<Record<string, LocaleTranslationMeta>> {
+  const read =
+    document.kind === "single"
+      ? await singles().get("clo_bare_home", {
+          overrideAccess: true,
+          translationStatus: true,
+        })
+      : await handler().getEntry({
+          collectionName: "clo_bare_pages",
+          entryId: document.id,
+          translationStatus: true,
+          overrideAccess: true,
+        });
+  expect(read.success, JSON.stringify(read)).toBe(true);
+  const overview = (read.data as Record<string, unknown>)._translations as
+    | Record<string, LocaleTranslationMeta>
+    | undefined;
+  // Broken by the overview returning before it is built for an entity with no translation table
+  // of its own, as it did: the read carried no overview at all.
+  expect(overview, "the read carries a language overview").toBeDefined();
+  return overview!;
+}
+
+describe("the language overview of a document whose only translatable text is a top-level component's", () => {
+  it.each(SITES)(
+    "$kind ($dialect): reads each language from the component alone, and Spanish stale once the English text moves",
+    async ({ dialect, kind }) => {
+      await bootComponentOnly(dialect);
+      const document = await madeBare(kind);
+
+      const untranslated = await overviewOfBare(document);
+      expect(untranslated.en.translated).toBe(true);
+      expect(untranslated.es.translated).toBe(false);
+      expect(untranslated.fr.translated).toBe(false);
+
+      await saveBare(document, "es", { seo: { metaTitle: "Meta es" } });
+      const translated = await overviewOfBare(document);
+      expect(translated.en.translated).toBe(true);
+      expect(translated.es.translated).toBe(true);
+      // CONTROL: French holds nothing anywhere.
+      expect(translated.fr.translated).toBe(false);
+      // Written after the English: not out of date.
+      expect(translated.es.stale).toBeUndefined();
+
+      // A second later, so the English change is written after the Spanish on a dialect whose
+      // timestamps keep whole seconds.
+      await aSecondLater();
+      await saveBare(document, "en", { seo: { metaTitle: "Meta, changed" } });
+      const moved = await overviewOfBare(document);
+      expect(moved.es.translated).toBe(true);
+      expect(moved.es.stale).toBe(true);
+      // Nothing to be out of date in French, and the source is never out of date against itself.
+      expect(moved.fr.stale).toBeUndefined();
+      expect(moved.en.stale).toBeUndefined();
+    }
+  );
+});

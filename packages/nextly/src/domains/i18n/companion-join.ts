@@ -1778,10 +1778,14 @@ export async function readComponentLanguages(args: {
   locales: readonly string[];
   /** Whether to read the rows' `_updated_at` too: false where staleness is not reported. */
   stamps: boolean;
+  /** The entity's placed components, where the caller has resolved them already. */
+  placed?: readonly PlacedComponentTranslations[];
 }): Promise<Map<string, ComponentLanguage>> {
   const out = new Map<string, ComponentLanguage>();
   if (args.ids.length === 0 || args.locales.length === 0) return out;
-  const placed = await placedComponentTranslations(args.adapter, args.fields);
+  const placed =
+    args.placed ??
+    (await placedComponentTranslations(args.adapter, args.fields));
   if (placed.length === 0) return out;
   const parentIds = args.ids.map(String);
   const entryOf = (key: string): ComponentLanguage => {
@@ -2186,8 +2190,142 @@ export async function populateTranslationStatus(
         )
       : new Map<string, number>();
 
-  for (const row of rows) {
-    const perLocaleRows = byParent.get(row[idKey]) ?? {};
+  writeTranslationOverview({
+    rows,
+    idKey,
+    outKey,
+    locales,
+    defaultLocale,
+    localizedFields,
+    hasStatus,
+    statusValues: args.statusValues,
+    revealed: args.revealed,
+    pendingChangeLocales: args.pendingChangeLocales,
+    byParent,
+    staleKeys,
+    fieldProvenance,
+    components,
+    entityStamps,
+    staleReported: args.staleness !== undefined,
+    provenance: args.provenance !== undefined,
+  });
+}
+
+/**
+ * The translation-status overview of a page of documents of an entity with no translation table of
+ * its own, whose only translatable text is in its top-level components (`placedComponentTranslations`):
+ * each language's entry built by the one builder the companion path uses (`buildLocaleMeta`), from
+ * the components' rows alone — translated where a component holds the language's text, stale by
+ * the components' stamps (`componentLanguageStale`, with no stamps of the document's own), with its
+ * fields' provenance and pending changes read as for an entity with a translation table, and no
+ * per-language status, as there is no row to carry one. Batched over the page. Nothing for an
+ * entity with no such component, as before.
+ */
+export async function populateComponentOnlyTranslationStatus(args: {
+  adapter: DrizzleAdapter;
+  /** The documents' own table, which each component instance names. */
+  parentTable: string;
+  /** The entity's own fields, the component fields among them. */
+  fields: readonly unknown[];
+  rows: Record<string, unknown>[];
+  /** Every configured locale code to report on. */
+  locales: string[];
+  /** The default locale — always reported as translated. */
+  defaultLocale: string;
+  /** Whether staleness is reported: false on a read told nothing of work in progress. */
+  staleness: boolean;
+  /** See {@link TranslationStatusArgs.provenance}. */
+  provenance?: ProvenanceScope & { dialect: SupportedDialect };
+  /** See {@link TranslationStatusArgs.pendingChangeLocales}. */
+  pendingChangeLocales?: Map<string, Set<string | null>>;
+  /** See {@link TranslationStatusArgs.revealed}. */
+  revealed?: ReadonlySet<unknown>;
+  idKey?: string;
+  outKey?: string;
+}): Promise<void> {
+  const idKey = args.idKey ?? "id";
+  if (args.rows.length === 0 || args.locales.length === 0) return;
+  const ids = args.rows
+    .map(row => row[idKey])
+    .filter(
+      (id): id is string | number =>
+        typeof id === "string" || typeof id === "number"
+    );
+  if (ids.length === 0) return;
+  const placed = await placedComponentTranslations(args.adapter, args.fields);
+  if (placed.length === 0) return;
+  const components = await readComponentLanguages({
+    adapter: args.adapter,
+    parentTable: args.parentTable,
+    fields: args.fields,
+    ids,
+    locales: args.locales,
+    stamps: args.staleness,
+    placed,
+  });
+  const db = args.adapter.getDrizzle() as SelectableDb;
+  const fieldProvenance = args.provenance
+    ? await fieldProvenanceOf(
+        db,
+        args.provenance.dialect,
+        args.provenance,
+        ids.map(String)
+      )
+    : undefined;
+  writeTranslationOverview({
+    rows: args.rows,
+    idKey,
+    outKey: args.outKey ?? TRANSLATION_OVERVIEW_KEY,
+    locales: args.locales,
+    defaultLocale: args.defaultLocale,
+    localizedFields: [],
+    hasStatus: false,
+    statusValues: undefined,
+    revealed: args.revealed,
+    pendingChangeLocales: args.pendingChangeLocales,
+    byParent: new Map(),
+    staleKeys: new Set(),
+    fieldProvenance,
+    components,
+    entityStamps: new Map(),
+    staleReported: args.staleness,
+    provenance: args.provenance !== undefined,
+  });
+}
+
+/**
+ * Each row's overview, from what was read for the whole page: one loop for the companion path
+ * and the component-only one, so the two cannot report a language differently.
+ */
+function writeTranslationOverview(args: {
+  rows: Record<string, unknown>[];
+  idKey: string;
+  outKey: string;
+  locales: string[];
+  defaultLocale: string;
+  localizedFields: LocalizedFieldRef[];
+  hasStatus: boolean;
+  statusValues: readonly string[] | undefined;
+  revealed: ReadonlySet<unknown> | undefined;
+  pendingChangeLocales: Map<string, Set<string | null>> | undefined;
+  /** Each document's own translation rows, by language; empty for an entity with none. */
+  byParent: ReadonlyMap<unknown, Record<string, Record<string, unknown>>>;
+  /** The `<id>::<locale>` keys the database reported stale (`readStaleLocales`). */
+  staleKeys: ReadonlySet<string>;
+  fieldProvenance:
+    | ReadonlyMap<string, Record<string, FieldProvenance>>
+    | undefined;
+  components: ReadonlyMap<string, ComponentLanguage> | undefined;
+  /** The documents' own rows' stamps (`readEntityStamps`); empty where there are none. */
+  entityStamps: ReadonlyMap<string, number>;
+  /** Whether staleness is reported at all. */
+  staleReported: boolean;
+  /** Whether provenance is recorded for the entity. */
+  provenance: boolean;
+}): void {
+  const { idKey, locales, defaultLocale, components } = args;
+  for (const row of args.rows) {
+    const perLocaleRows = args.byParent.get(row[idKey]) ?? {};
     const revealed = args.revealed?.has(row[idKey]) === true;
     const entryId = String(row[idKey]);
     // Whether any of the document's languages has a row in its components at all: one that has
@@ -2197,31 +2335,33 @@ export async function populateTranslationStatus(
       locales.some(code => components.has(documentLanguageKey(entryId, code)));
     const meta: Record<string, LocaleTranslationMeta> = {};
     for (const code of locales) {
-      const fields = fieldProvenance?.get(documentLanguageKey(entryId, code));
+      const fields = args.fieldProvenance?.get(
+        documentLanguageKey(entryId, code)
+      );
       meta[code] = buildLocaleMeta({
         componentContent:
           components?.get(documentLanguageKey(entryId, code))?.content === true,
         componentStale: () =>
           hasComponentRows &&
-          args.staleness !== undefined &&
+          args.staleReported &&
           componentLanguageStale({
             entryId,
             code,
             defaultLocale,
-            provenance: args.provenance !== undefined,
+            provenance: args.provenance,
             fields,
-            entityStamps,
+            entityStamps: args.entityStamps,
             components: components ?? new Map(),
           }),
         code,
         perLocaleRows,
-        localizedFields,
+        localizedFields: args.localizedFields,
         defaultLocale,
-        hasStatus,
+        hasStatus: args.hasStatus,
         statusValues: args.statusValues,
         revealed,
         isStale: (locale: string) =>
-          staleKeys.has(`${String(row[idKey])}::${locale}`),
+          args.staleKeys.has(`${entryId}::${locale}`),
         fields,
       });
     }
@@ -2229,9 +2369,9 @@ export async function populateTranslationStatus(
       meta,
       locales,
       defaultLocale,
-      args.pendingChangeLocales?.get(String(row[idKey]))
+      args.pendingChangeLocales?.get(entryId)
     );
-    row[outKey] = meta;
+    row[args.outKey] = meta;
   }
 }
 
