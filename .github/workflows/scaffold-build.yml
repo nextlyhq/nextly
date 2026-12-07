@@ -648,11 +648,14 @@ jobs:
           import config from "../nextly.config";
 
           const nextly = await getNextly({ config });
+          // Trusted server work: a Direct API call is checked unless it asks.
+          const trusted = { overrideAccess: true } as const;
           const data = { title: "After Build", name: "After Build", slug: "after-build" };
-          const category = await nextly.create({ collection: "categories", data });
-          const tag = await nextly.create({ collection: "tags", data });
+          const category = await nextly.create({ ...trusted, collection: "categories", data });
+          const tag = await nextly.create({ ...trusted, collection: "tags", data });
           for (let i = 1; i <= 10; i += 1) {
             await nextly.create({
+              ...trusted,
               collection: "posts",
               data: {
                 title: `After build ${i}`,
@@ -666,9 +669,10 @@ jobs:
             });
           }
           const named = { title: "None", name: "None", slug: "__none__" };
-          const namedCategory = await nextly.create({ collection: "categories", data: named });
-          const namedTag = await nextly.create({ collection: "tags", data: named });
+          const namedCategory = await nextly.create({ ...trusted, collection: "categories", data: named });
+          const namedTag = await nextly.create({ ...trusted, collection: "tags", data: named });
           await nextly.create({
+            ...trusted,
             collection: "posts",
             data: {
               title: "In the placeholder's slug",

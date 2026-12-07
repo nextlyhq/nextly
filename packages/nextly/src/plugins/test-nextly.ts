@@ -34,8 +34,7 @@ import {
   shutdownServices,
 } from "../di/register";
 import { getService } from "../di/service-access";
-import { requireNextly, resetNextlyInstance } from "../direct-api/nextly";
-import type { Nextly } from "../direct-api/nextly";
+import { Nextly, resetNextlyInstance } from "../direct-api/nextly";
 import { resetEmailProviderRegistry } from "../domains/email/services/email-provider-registry";
 import { normalizeLocalization } from "../domains/i18n/config/normalize";
 import type {
@@ -406,13 +405,19 @@ export interface CreateTestNextlyOptions {
 
 export interface TestNextly {
   /**
-   * The booted direct-API facade for CRUD assertions.
+   * A trusted direct-API handle for the test's own setup and assertions.
    *
-   * Resolved on access. Resolving it registers the `nextlyDirectAPI` container
-   * binding as a side effect, and that binding is what a hook's `req.nextly`
-   * comes from — so a test that reads this property before asserting anything
-   * about `req.nextly` has supplied the answer itself. Assert the binding
-   * first, then read this.
+   * The test is trusted server code, so its calls skip access rules unless
+   * they say `overrideAccess: false`, as a site's own seeding asks for trust
+   * explicitly. It is NOT the handle product code reaches: `getNextly()`,
+   * `requireNextly()` and a hook's `req.nextly` are checked by default, so a
+   * plugin's or core's own call that relies on trust it never asked for
+   * still fails under this harness. Never hand this handle into code under
+   * test in place of those; for the checked view a site's code gets, call
+   * this one with `overrideAccess: false`, or use `requireNextly()`.
+   *
+   * Resolved on access, and built apart from the product instance, so reading
+   * it registers nothing in the container.
    */
   nextly: Nextly;
   /** Container accessor for inspecting any registered service. */
@@ -1083,18 +1088,22 @@ async function bootServices(
   // a getter without a setter would turn that into a TypeError under the
   // strict mode ES modules always run in.
   let nextlyOverride: Nextly | undefined;
+  // The test's own trusted handle, made once per harness on first use.
+  let trustedNextly: Nextly | undefined;
 
   return {
-    // Resolved on access, not while assembling this object. `requireNextly()`
-    // registers the `nextlyDirectAPI` container binding as a side effect of
-    // building its instance, so calling it here made that binding exist under
-    // this harness whatever the code under test did. `req.nextly` resolves
-    // through exactly that binding, so a test asserting a hook receives the
-    // handle passed whether or not service registration had provided it --
-    // the harness was answering the question the test was asking. Deferring
-    // leaves the container the shape service registration alone gives it.
+    // Resolved on access, not while assembling this object, and built apart
+    // from the product instance. `requireNextly()` registers the
+    // `nextlyDirectAPI` container binding that `req.nextly` resolves through,
+    // so building that instance here made the binding exist whatever the code
+    // under test did -- the harness answering the question a test asks. And
+    // the product instance is checked by default while a test's own calls are
+    // trusted server code: one handle cannot be both.
     get nextly(): Nextly {
-      return nextlyOverride ?? requireNextly();
+      return (
+        nextlyOverride ??
+        (trustedNextly ??= new Nextly({ overrideAccess: true }))
+      );
     },
     set nextly(replacement: Nextly) {
       nextlyOverride = replacement;

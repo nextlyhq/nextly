@@ -77,7 +77,13 @@ export const BlockPages = defineCollection({
           // build one is the cycle this is avoiding. By mint time an instance
           // exists, because the request that is minting came through it.
           const nextly = await getCachedNextly();
-          return { findSingle: args => nextly.findSingle(args) };
+          // Trusted unless the call says otherwise: the site style decides the
+          // preview's sizes for whoever is editing, as the site's own server
+          // code reading its settings, not as a visitor.
+          return {
+            findSingle: args =>
+              nextly.findSingle({ overrideAccess: true, ...args }),
+          };
         },
         defaults: SITE_STYLE_DEFAULTS,
       }),

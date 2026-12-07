@@ -66,6 +66,10 @@ export const NOT_CHECKED: ReadonlyMap<string, string> = new Map([
   ["events abandon", "writes the event tables alone"],
   ["i18n:convert-zoned-dates", "reads what the database records alone"],
   ["upgrade", "runs other commands, each checked as itself"],
+  [
+    "codemods run",
+    "reads the project's source files, reading no configuration",
+  ],
   ["add", "edits the configuration, and loads it once edited"],
   ["plugins add", "edits the configuration, and loads it once edited"],
   ["telemetry status", "this machine's telemetry setting alone"],

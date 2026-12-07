@@ -53,6 +53,9 @@ function ctxWith(localized: boolean) {
       getAllComponents: vi.fn().mockResolvedValue([record]),
     },
     logger,
+    // The test's own setup, trusted: a namespace's calls are checked unless
+    // the instance or the call asks for trust.
+    defaultConfig: { overrideAccess: true },
   };
 }
 
