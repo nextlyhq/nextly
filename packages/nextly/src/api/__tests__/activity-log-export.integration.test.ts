@@ -763,6 +763,15 @@ describe.each(getConfiguredTestDialects())(
   }
 );
 
+/**
+ * The memory the process holds for JavaScript: its heap, and the bytes of the
+ * buffers outside it, where a queue of encoded chunks would sit.
+ */
+function heldBytes(): number {
+  const { heapUsed, arrayBuffers } = process.memoryUsage();
+  return heapUsed + arrayBuffers;
+}
+
 /** The heap's own collector, which the run does not expose by default. */
 function exposedGc(): () => void {
   setFlagsFromString("--expose-gc");
@@ -805,7 +814,7 @@ describe.each(getConfiguredTestDialects())(
         const measured: Record<string, unknown> = {};
         for (const format of ["csv", "json"] as const) {
           gc();
-          const baseline = process.memoryUsage().heapUsed;
+          const baseline = heldBytes();
           let peak = 0;
           const started = performance.now();
           const response = await exportAs(f.owner, { format });
@@ -824,16 +833,16 @@ describe.each(getConfiguredTestDialects())(
             lineEnds += decoder.decode(value).split("\n").length - 1;
             if (chunks % 50 === 0) {
               gc();
-              peak = Math.max(peak, process.memoryUsage().heapUsed - baseline);
+              peak = Math.max(peak, heldBytes() - baseline);
             }
           }
           const exportMs = Math.round(performance.now() - started);
           gc();
-          peak = Math.max(peak, process.memoryUsage().heapUsed - baseline);
+          peak = Math.max(peak, heldBytes() - baseline);
           measured[format] = {
             exportMs,
             chunks,
-            peakHeapGrowthMb: Math.round(peak / 1024 / 1024),
+            peakHeldGrowthMb: Math.round(peak / 1024 / 1024),
           };
           // CSV: the header and a record per row. JSON: a line per row, the
           // head's and the trailer's; its rows include the CSV export's own
