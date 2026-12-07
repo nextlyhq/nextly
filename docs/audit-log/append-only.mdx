@@ -16,12 +16,15 @@ No button, route, Direct API call, CLI command or agent operation clears, delete
 record, and Nextly's own tests fail on code that would. A plugin may add a column to either log
 and read it, but can't set it afterwards (see [What a plugin may add](/docs/plugins/schema#what-you-may-change)).
 
-Two operations outside the running site also change the logs, and both are deliberate:
+Three things outside the site's running code also change the logs:
 
 - On SQLite, a one-time repair at start rewrites timestamps that an older release stored as text,
   in every table, the logs included. It changes how a time is stored, never which time.
 - `nextly migrate:fresh` drops every table, the logs included, when an operator runs it and
   agrees to the data loss.
+- On a database first created by an earlier release, `activity_log` may still carry a foreign
+  key to `users` that deletes an account's activity records with the account, where they would
+  otherwise be erased and kept. New databases don't have it.
 
 ## What the database can and can't protect
 
@@ -93,7 +96,9 @@ so the log grows while the configuration says otherwise. A log you keep forever 
 REVOKE DELETE ON public.audit_log FROM site_user;
 ```
 
-That one is for the security log; name `public.activity_log` for the activity log.
+That one is for the security log; name `public.activity_log` for the activity log. If that log
+later gets a window again, grant `DELETE` on it back first: until you do, every retention pass on
+it fails, and each failure is logged while the site carries on.
 
 ## MySQL
 
@@ -201,7 +206,9 @@ END//
 DELIMITER ;
 ```
 
-That one is for the security log; name `activity_log` for the activity log.
+That one is for the security log; name `activity_log` for the activity log. If that log later
+gets a window again, drop the trigger first: until you do, every retention pass on it fails, and
+each failure is logged while the site carries on.
 
 ## Deleting only what is past the window
 

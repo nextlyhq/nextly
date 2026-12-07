@@ -128,12 +128,19 @@ interface SiteSetup {
   schema?: string;
 }
 
-/** Run one cleanup step, saying so when it fails rather than stopping the rest. */
-async function settle(what: string, step: () => unknown): Promise<void> {
+/**
+ * Run one cleanup step, recording a failure in `failures` rather than
+ * stopping the steps after it.
+ */
+async function settle(
+  failures: unknown[],
+  what: string,
+  step: () => unknown
+): Promise<void> {
   try {
     await step();
   } catch (error) {
-    console.warn(`append-only grants test: ${what} failed`, error);
+    failures.push(new Error(`cleanup: ${what} failed`, { cause: error }));
   }
 }
 
@@ -141,7 +148,8 @@ async function settle(what: string, step: () => unknown): Promise<void> {
  * Make a database, migrate it as the owner, apply the page's blocks with this
  * run's names (and schema), and run `body` as the site's user; then remove the
  * database and the user, whatever happened, each step on its own so one that
- * fails leaves the rest to run.
+ * fails leaves the rest to run. A failure of the case and of any cleanup step
+ * are all reported, the case's first.
  */
 async function withSiteUser(
   dialect: Server,
@@ -163,6 +171,7 @@ async function withSiteUser(
   let ownerSql: Connection | undefined;
   let site: DrizzleAdapter | undefined;
   let siteSql: Connection | undefined;
+  const failures: unknown[] = [];
   try {
     owner = await createTestNextly({
       adapter: (await adapterFor(scratch.url)) as never,
@@ -194,32 +203,49 @@ async function withSiteUser(
       siteSql,
       table: log => (schema === undefined ? log : `"${schema}".${log}`),
     });
-  } finally {
-    await settle("closing the site's connection", () => siteSql?.close());
-    await settle("closing the site's adapter", () => site?.disconnect());
-    // The role's privileges in this database, so the role can be dropped even
-    // if the database cannot.
-    if (dialect === "postgresql") {
-      await settle("dropping what the role holds", () =>
-        ownerSql?.run(`DROP OWNED BY ${name}`)
-      );
-    }
-    await settle("closing the owner's connection", () => ownerSql?.close());
-    await settle("stopping the owner's instance", () => owner?.destroy());
-    await settle("dropping the database", () => scratch.drop());
-    // A PostgreSQL role is the whole server's, so it outlives the database.
-    const admin = await connect(dialect, readDialectUrl(dialect) ?? "");
-    try {
-      await settle("dropping the site user", () =>
-        admin.run(
-          dialect === "postgresql"
-            ? `DROP ROLE IF EXISTS ${name}`
-            : `DROP USER IF EXISTS '${name}'@'%'`
-        )
-      );
-    } finally {
-      await settle("closing the admin connection", () => admin.close());
-    }
+  } catch (error) {
+    // Kept, and reported with any cleanup failure below rather than hidden
+    // by one.
+    failures.push(error);
+  }
+  const step = (what: string, run: () => unknown) =>
+    settle(failures, what, run);
+  await step("closing the site's connection", () => siteSql?.close());
+  await step("closing the site's adapter", () => site?.disconnect());
+  // The role's privileges in this database, so the role can be dropped even
+  // if the database cannot.
+  if (dialect === "postgresql") {
+    await step("dropping what the role holds", () =>
+      ownerSql?.run(`DROP OWNED BY ${name}`)
+    );
+  }
+  await step("closing the owner's connection", () => ownerSql?.close());
+  await step("stopping the owner's instance", () => owner?.destroy());
+  await step("dropping the database", () => scratch.drop());
+  // A PostgreSQL role is the whole server's, so it outlives the database.
+  let admin: Connection | undefined;
+  await step("connecting to drop the site user", async () => {
+    admin = await connect(dialect, readDialectUrl(dialect) ?? "");
+  });
+  if (admin) {
+    const connected = admin;
+    await step("dropping the site user", () =>
+      connected.run(
+        dialect === "postgresql"
+          ? `DROP ROLE IF EXISTS ${name}`
+          : `DROP USER IF EXISTS '${name}'@'%'`
+      )
+    );
+    await step("closing the admin connection", () => connected.close());
+  }
+  // The case's own failure first, then each cleanup step that failed: one
+  // never stands in for another.
+  if (failures.length === 1) throw failures[0];
+  if (failures.length > 1) {
+    throw new AggregateError(
+      failures,
+      `${failures.length} failures: the case's own, if any, first`
+    );
   }
 }
 
