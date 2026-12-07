@@ -136,11 +136,9 @@ export function assertPluginManifests(plugins: PluginDefinition[]): void {
   // manifest said it would keep, and nothing says so until it is needed.
   // The SAME call the provider makes, so resolution cannot accept a
   // declaration the provider would refuse.
-  // The Type and label each kind declares, and the facts its rows may carry,
-  // are published once all are checked, so the rows of a kind are read under
-  // the Type its plugin gave it (a kind declared the older way, under "Data
-  // and system"), and the Activity log's target filter finds the kinds that
-  // can name a document.
+  // The Type and label each kind declares are published once all are
+  // checked, so the rows of a kind are read under the Type its plugin gave it,
+  // and a kind declared the older way, under "Data and system".
   const published = new Map<string, PublishedPluginAuditKind>();
   for (const plugin of plugins) {
     // Disabled plugins are skipped, as `collectHookPoints` skips them: a

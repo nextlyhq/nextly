@@ -286,17 +286,11 @@ function pluginAuditKindReadings(
 export interface PublishedPluginAuditKind {
   /** Its Type and label, where the plugin gives them; absent the older way. */
   reading?: ActivityKindReading;
-  /**
-   * The metadata keys its rows may carry, or absent where the plugin lists
-   * none: then nothing says which facts its rows hold.
-   */
-  facts?: ReadonlySet<string>;
 }
 
 /**
  * What a plugin's declaration publishes about each kind, after it has been
- * checked by {@link collectPluginAuditKinds}: its reading, and the facts its
- * rows may carry.
+ * checked by {@link collectPluginAuditKinds}: its reading, where it has one.
  */
 export function pluginAuditKindsPublished(
   declared: readonly PluginAuditKind[]
@@ -305,10 +299,7 @@ export function pluginAuditKindsPublished(
   const kinds = new Map<string, PublishedPluginAuditKind>();
   for (const entry of declared) {
     const reading = readings.get(entry.kind);
-    kinds.set(entry.kind, {
-      ...(reading ? { reading } : {}),
-      ...(entry.metadataKeys ? { facts: new Set(entry.metadataKeys) } : {}),
-    });
+    kinds.set(entry.kind, reading ? { reading } : {});
   }
   return kinds;
 }
@@ -385,7 +376,7 @@ export function publishedPluginAuditKindReading(
   return publishedReadings.get(kind);
 }
 
-/** Every kind the running plugins declared, with its reading and facts. */
+/** Every kind the running plugins declared, with its reading. */
 export function publishedPluginAuditKinds(): ReadonlyMap<
   string,
   PublishedPluginAuditKind

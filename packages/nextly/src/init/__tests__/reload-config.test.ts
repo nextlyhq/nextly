@@ -2049,9 +2049,7 @@ describe("reloadNextlyConfig", () => {
     });
 
     beforeEach(() => {
-      publishPluginAuditKinds(
-        new Map([["acme.kept", { facts: new Set(["entryId"]) }]])
-      );
+      publishPluginAuditKinds(new Map([["acme.kept", {}]]));
       publishPluginAuditFilters([filter("kept")]);
       // The real loader resolves the new config's plugins, which publishes
       // their kinds and filters as it reads them; the mock does the same.
