@@ -17,6 +17,7 @@
  *
  * @module domains/audit/retention-window-check
  */
+import { NextlyError } from "../../errors/nextly-error";
 import { runAdapterTransaction } from "../../shared/lib/run-adapter-transaction";
 import type { MetaService } from "../meta/services/meta-service";
 
@@ -102,7 +103,10 @@ export type RetentionWindowOutcome =
   | "first-recorded"
   /** The windows were recorded and a row written. */
   | "recorded"
-  /** Another start recorded them first; it wrote any row there was. */
+  /**
+   * Another start recorded these same windows first, and wrote any row there
+   * was.
+   */
   | "taken";
 
 /** What {@link recordRetentionWindowChange} reads and writes through. */
@@ -147,70 +151,116 @@ export function checkTransaction(
   return work => db.transaction(work);
 }
 
+/** How many times a start compares again after another start moved the record. */
+const ATTEMPTS = 3;
+
 /**
  * Compare the windows `policy` runs with against the ones recorded, record
  * them, and write an `audit-retention-changed` row when they differ.
  *
  * One transaction holds the record and the row, so a start that dies between
  * them, or whose row cannot be stored, leaves neither and the next start
- * tries again. Several instances starting at once write one row: the
- * record moves by compare-and-set from the exact value each read, so only the
- * start that moves it writes the row, and every other finds it moved
- * (`"taken"`). A start with no record makes an empty one first, so even the
+ * tries again. A start with no record makes an empty one first, so even the
  * first start of several has a value to compare against.
+ *
+ * Several instances starting at once: the record moves by compare-and-set
+ * from the exact value each read, so one moves it and writes the row. Each
+ * other start reads again, in a transaction of its own. If what it finds is
+ * its own windows, it is done (`"taken"`). If it finds others, as an overlap
+ * of two deploys with different configurations leaves, its own windows are
+ * still unrecorded, and it compares again from what it found, so its change
+ * is recorded too, its row naming the windows it found as the ones before.
+ * Both changes are then in the log, in the order they took the record.
+ *
+ * After {@link ATTEMPTS} attempts that each lost the record to another start,
+ * this throws rather than return: the windows this start prunes with are
+ * then described by no record and no row, and the caller logs it as an
+ * error naming both.
  */
 export async function recordRetentionWindowChange(
   deps: RetentionWindowCheckDeps,
   policy: ResolvedAuditRetentionConfig
 ): Promise<RetentionWindowOutcome> {
   const after = retentionWindowsOf(policy);
-  return deps.transaction(async executor => {
-    let entry = await deps.meta.getEntry(RETENTION_WINDOWS_META_KEY, executor);
-    if (!entry.present) {
-      await deps.meta.insertIfAbsent(
-        RETENTION_WINDOWS_META_KEY,
-        null,
-        executor
-      );
-      entry = await deps.meta.getEntry(RETENTION_WINDOWS_META_KEY, executor);
+  let found: unknown = null;
+  for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
+    const result = await deps.transaction(executor =>
+      attemptRecord(deps, executor, after)
+    );
+    if (result.outcome !== "lost") {
+      // Found already recorded on a later attempt: another start recorded
+      // these windows while this one was comparing.
+      return result.outcome === "unchanged" && attempt > 1
+        ? "taken"
+        : result.outcome;
     }
-    const stored = entry.present ? entry.value : null;
-    const before = readRecordedWindows(stored);
-    if (before && sameWindows(before, after)) return "unchanged";
-
-    const moved = await deps.meta.compareAndSet(
-      RETENTION_WINDOWS_META_KEY,
-      stored,
-      after,
-      executor
-    );
-    if (!moved) return "taken";
-
-    const defaults = retentionWindowsOf(resolveAuditRetentionConfig());
-    if (!before && sameWindows(after, defaults)) return "first-recorded";
-
-    await deps.audit.write(
-      {
-        kind: "audit-retention-changed",
-        actorKind: "system",
-        metadata: {
-          ...(before
-            ? {
-                activityBefore: before.activity,
-                authBefore: before.auth,
-                agentReadsBefore: before.agentReads,
-              }
-            : {}),
-          activityAfter: after.activity,
-          authAfter: after.auth,
-          agentReadsAfter: after.agentReads,
-        },
-      },
-      // Strict: a row that cannot be stored fails the check, and the record
-      // moved above rolls back with it, so the next start compares again and
-      // writes the row then, rather than finding the windows "unchanged".
-      { tx: executor, strict: true }
-    );
-    return "recorded";
+    found = result.stored;
+  }
+  throw NextlyError.internal({
+    logContext: {
+      reason: "retention-windows-not-recorded",
+      attempts: ATTEMPTS,
+      windows: after,
+      lastRecorded: readRecordedWindows(found) ?? null,
+    },
   });
+}
+
+/**
+ * One attempt, in the transaction `executor` belongs to: what it found, or
+ * `"lost"` with the value it read when another start moved the record first.
+ */
+async function attemptRecord(
+  deps: RetentionWindowCheckDeps,
+  executor: unknown,
+  after: RetentionWindows
+): Promise<
+  | { outcome: Exclude<RetentionWindowOutcome, "taken"> }
+  | { outcome: "lost"; stored: unknown }
+> {
+  let entry = await deps.meta.getEntry(RETENTION_WINDOWS_META_KEY, executor);
+  if (!entry.present) {
+    await deps.meta.insertIfAbsent(RETENTION_WINDOWS_META_KEY, null, executor);
+    entry = await deps.meta.getEntry(RETENTION_WINDOWS_META_KEY, executor);
+  }
+  const stored = entry.present ? entry.value : null;
+  const before = readRecordedWindows(stored);
+  if (before && sameWindows(before, after)) return { outcome: "unchanged" };
+
+  const moved = await deps.meta.compareAndSet(
+    RETENTION_WINDOWS_META_KEY,
+    stored,
+    after,
+    executor
+  );
+  if (!moved) return { outcome: "lost", stored };
+
+  const defaults = retentionWindowsOf(resolveAuditRetentionConfig());
+  if (!before && sameWindows(after, defaults)) {
+    return { outcome: "first-recorded" };
+  }
+
+  await deps.audit.write(
+    {
+      kind: "audit-retention-changed",
+      actorKind: "system",
+      metadata: {
+        ...(before
+          ? {
+              activityBefore: before.activity,
+              authBefore: before.auth,
+              agentReadsBefore: before.agentReads,
+            }
+          : {}),
+        activityAfter: after.activity,
+        authAfter: after.auth,
+        agentReadsAfter: after.agentReads,
+      },
+    },
+    // Strict: a row that cannot be stored fails the check, and the record
+    // moved above rolls back with it, so the next start compares again and
+    // writes the row then, rather than finding the windows "unchanged".
+    { tx: executor, strict: true }
+  );
+  return { outcome: "recorded" };
 }

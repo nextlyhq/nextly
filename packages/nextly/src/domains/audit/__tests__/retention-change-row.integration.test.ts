@@ -344,76 +344,117 @@ describe.each(getConfiguredTestDialects())(
       ).toEqual([14]);
     }, 300_000);
 
+    /**
+     * Two instances starting at once with `activities` as their activity
+     * windows, in days, each held after its first read until both have read,
+     * so both decide from the same record before either moves it. Answers
+     * what each start found and what the database then holds.
+     */
+    async function startTogether(activities: readonly [number, number]) {
+      await migrated();
+      await boot("getNextly");
+      // Two instances: a connection each, as two processes starting have.
+      const instances = [await adapterFor(), await adapterFor()];
+      let arrived = 0;
+      try {
+        let release: () => void = () => undefined;
+        const bothRead = new Promise<void>(resolve => {
+          release = resolve;
+        });
+        const deps = (adapter: DrizzleAdapter): RetentionWindowCheckDeps => {
+          const meta = new MetaService(adapter, consoleLogger);
+          let first = true;
+          return {
+            meta: {
+              getEntry: async <T>(
+                key: string,
+                executor?: unknown,
+                options?: { lock?: boolean }
+              ) => {
+                const entry = await meta.getEntry<T>(key, executor, options);
+                if (first) {
+                  first = false;
+                  arrived += 1;
+                  if (arrived === 2) release();
+                  await Promise.race([
+                    bothRead,
+                    new Promise(resolve => setTimeout(resolve, 10_000)),
+                  ]);
+                }
+                return entry;
+              },
+              insertIfAbsent: (key, value, executor) =>
+                meta.insertIfAbsent(key, value, executor),
+              compareAndSet: (key, expected, next, executor) =>
+                meta.compareAndSet(key, expected, next, executor),
+            },
+            transaction: checkTransaction(adapter),
+            // The writer resolves its adapter by name; nothing else is
+            // registered, so the retention pass it offers has nothing to run.
+            audit: buildAuditLogWriter(name =>
+              name === "adapter" ? adapter : undefined
+            ),
+          };
+        };
+        const outcomes: RetentionWindowOutcome[] = await Promise.all(
+          instances.map((adapter, index) =>
+            recordRetentionWindowChange(
+              deps(adapter),
+              resolveAuditRetentionConfig({
+                activityMaxAgeMs: activities[index] * DAY,
+              })
+            )
+          )
+        );
+        return { outcomes, arrived, ...(await stored()) };
+      } finally {
+        for (const adapter of instances) {
+          await adapter.disconnect().catch(() => undefined);
+        }
+      }
+    }
+
     // Two starts at once need two connections, which SQLite's one writer
     // never has: its transactions take turns.
     it.skipIf(dialect === "sqlite")(
-      "writes one row when two starts record a new window at once",
+      "writes one row when two starts record the same new window at once",
       async () => {
-        await migrated();
-        await boot("getNextly");
-        // Two instances: a connection each, as two processes starting have.
-        const instances = [await adapterFor(), await adapterFor()];
-        try {
-          // Each check waits after its first read until both have read, so
-          // both decide from the old windows before either moves them.
-          let arrived = 0;
-          let release: () => void = () => undefined;
-          const bothRead = new Promise<void>(resolve => {
-            release = resolve;
-          });
-          const deps = (adapter: DrizzleAdapter): RetentionWindowCheckDeps => {
-            const meta = new MetaService(adapter, consoleLogger);
-            let first = true;
-            return {
-              meta: {
-                getEntry: async <T>(
-                  key: string,
-                  executor?: unknown,
-                  options?: { lock?: boolean }
-                ) => {
-                  const entry = await meta.getEntry<T>(key, executor, options);
-                  if (first) {
-                    first = false;
-                    arrived += 1;
-                    if (arrived === 2) release();
-                    await Promise.race([
-                      bothRead,
-                      new Promise(resolve => setTimeout(resolve, 10_000)),
-                    ]);
-                  }
-                  return entry;
-                },
-                insertIfAbsent: (key, value, executor) =>
-                  meta.insertIfAbsent(key, value, executor),
-                compareAndSet: (key, expected, next, executor) =>
-                  meta.compareAndSet(key, expected, next, executor),
-              },
-              transaction: checkTransaction(adapter),
-              // The writer resolves its adapter by name; nothing else is
-              // registered, so the retention pass it offers has nothing to run.
-              audit: buildAuditLogWriter(name =>
-                name === "adapter" ? adapter : undefined
-              ),
-            };
-          };
-          const policy = resolveAuditRetentionConfig({
-            activityMaxAgeMs: 10 * DAY,
-          });
-          const outcomes: RetentionWindowOutcome[] = await Promise.all(
-            instances.map(adapter =>
-              recordRetentionWindowChange(deps(adapter), policy)
-            )
-          );
-          // Both read the old windows: the barrier opened, not the timeout.
-          expect(arrived).toBe(2);
-          expect(outcomes.sort()).toEqual(["recorded", "taken"]);
-        } finally {
-          for (const adapter of instances) {
-            await adapter.disconnect().catch(() => undefined);
-          }
-        }
-        const { rows } = await stored();
+        const { outcomes, arrived, rows } = await startTogether([10, 10]);
+        // Both read the old windows: the barrier opened, not the timeout.
+        expect(arrived).toBe(2);
+        expect([...outcomes].sort()).toEqual(["recorded", "taken"]);
         expect(rows.map(row => row.metadata.activityAfter)).toEqual([10]);
+      },
+      300_000
+    );
+
+    it.skipIf(dialect === "sqlite")(
+      "records both changes when two starts record different windows at once",
+      async () => {
+        // Overlapping deploys with different configurations: neither start
+        // may prune with windows no row describes.
+        const { outcomes, arrived, rows, windows } = await startTogether([
+          7, 60,
+        ]);
+        expect(arrived).toBe(2);
+        expect(outcomes).toEqual(["recorded", "recorded"]);
+        // Two rows, chained: the second names the first's windows as the ones
+        // before. Which start won is the database's to decide, so the chain
+        // is read from the rows rather than assumed.
+        expect(rows).toHaveLength(2);
+        const first = rows.find(row => row.metadata.activityBefore === 90);
+        const second = rows.find(row => row !== first);
+        expect(first?.metadata.activityAfter).toBeOneOf([7, 60]);
+        expect(second?.metadata).toMatchObject({
+          activityBefore: first?.metadata.activityAfter,
+          activityAfter: first?.metadata.activityAfter === 7 ? 60 : 7,
+        });
+        // The record ends at the windows the last of them recorded.
+        expect(windows).toEqual({
+          activity: second?.metadata.activityAfter,
+          auth: 180,
+          agentReads: 30,
+        });
       },
       300_000
     );

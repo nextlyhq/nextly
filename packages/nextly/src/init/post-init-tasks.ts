@@ -175,9 +175,15 @@ async function recordRetentionWindowsAtStart(): Promise<void> {
       policy
     );
   } catch (error) {
+    // An error, not a warning: this start prunes with windows no record and
+    // no row describes, which is what the security row exists to prevent.
+    // The windows it runs with and the last ones it found are named when the
+    // check gave up on them (`retention-windows-not-recorded`).
     try {
-      getService("logger").warn("Could not record the retention windows", {
+      getService("logger").error("Could not record the retention windows", {
         error: error instanceof Error ? error.message : String(error),
+        ...((error as { logContext?: Record<string, unknown> })?.logContext ??
+          {}),
       });
     } catch {
       // No logger registered: there is nowhere to say it.
