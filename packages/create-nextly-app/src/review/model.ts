@@ -9,6 +9,7 @@
 import type { PlanEnvironment, SetupPlan } from "../plan/values";
 import type { FlowAnswers, FlowQuestion } from "../prompts/flow";
 import { answerText, titleOf } from "../prompts/flow/render";
+import type { UsageState } from "../usage-data/start-switch";
 
 export interface ReviewRow {
   /** The question it answers, or what was detected. */
@@ -27,8 +28,11 @@ export interface ReviewSection {
 /** @experimental */
 export interface ReviewModel {
   sections: ReviewSection[];
-  /** Whether usage data is sent for this run. */
-  usageData: boolean;
+  /**
+   * Whether usage data is sent for this run, and if not, why not. Its row
+   * offers "change" only while it is on: that turns it off.
+   */
+  usage: UsageState;
   /** One line each, for the combinations that will break. */
   warnings: string[];
 }
@@ -63,7 +67,7 @@ export function reviewModel(input: {
   answers: FlowAnswers;
   plan: SetupPlan;
   env: PlanEnvironment;
-  usageData: boolean;
+  usage: UsageState;
   warnings: readonly string[];
 }): ReviewModel {
   const { shown, answers, plan, env } = input;
@@ -111,7 +115,7 @@ export function reviewModel(input: {
   });
   return {
     sections,
-    usageData: input.usageData,
+    usage: input.usage,
     warnings: [...input.warnings],
   };
 }

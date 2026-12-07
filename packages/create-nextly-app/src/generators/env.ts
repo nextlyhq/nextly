@@ -126,6 +126,75 @@ function blockFor(
 }
 
 /**
+ * An install's usage-data lines for the new project's `.env`: the install's
+ * random ID, which the site sends with its first milestones, and a person's
+ * "no", which only sets where the first admin's "Share anonymous usage data"
+ * switch starts. Never `NEXTLY_TELEMETRY_DISABLED`: that variable locks a
+ * site's switch, and an answer given while installing must never lock it.
+ *
+ * @experimental
+ */
+export interface UsageEnvLines {
+  /** `NEXTLY_INSTALL_ID`, for a run that sent usage data. */
+  installId?: string;
+  /** `NEXTLY_USAGE_DATA_START=off`, for a run a person said no to. */
+  startOff: boolean;
+}
+
+const USAGE_COMMENT = `# Anonymous usage data: this install's random ID, which the site sends with
+# its first milestones, and where the first admin's "Share anonymous usage
+# data" switch starts. It only sets where the switch starts, never locks it.
+# Kept here, out of git, so a copy of the project never carries them.`;
+
+/** Said when `.env` could reach git, so the install ID was left out of it. */
+const INSTALL_ID_WITHHELD =
+  "NEXTLY_INSTALL_ID was not added to .env, so this install's random ID for usage data stays out of git (see above).";
+
+/** The usage-data lines, keyed. */
+function usageLines(usage: UsageEnvLines): [string, string][] {
+  return [
+    ...(usage.installId
+      ? [["NEXTLY_INSTALL_ID", usage.installId] as [string, string]]
+      : []),
+    ...(usage.startOff
+      ? [["NEXTLY_USAGE_DATA_START", "off"] as [string, string]]
+      : []),
+  ];
+}
+
+/**
+ * Adds the usage-data lines `.env` lacks. Only into a file of this project
+ * that stays out of git: a linked file is shared beyond it, and none goes
+ * into `.env.example`, which a project commits.
+ */
+async function addUsageLines(
+  cwd: string,
+  usage: UsageEnvLines,
+  files: GeneratedFiles
+): Promise<void> {
+  const file = path.join(cwd, ".env");
+  const stat = await fs.lstat(file).catch(absentAsNull);
+  if (!stat || isLinked(stat)) return;
+  const text = await fs.readFile(file, "utf-8");
+  const { defined } = readEnvKeys(text);
+  const missing = usageLines(usage).filter(([key]) => !defined.has(key));
+  if (missing.length === 0) return;
+  const separator = text === "" || text.endsWith("\n") ? "" : "\n";
+  const lines = missing.map(([key, value]) => `${key}=${value}`).join("\n");
+  await fs.appendFile(
+    file,
+    `${separator}\n${USAGE_COMMENT}\n${lines}\n`,
+    "utf-8"
+  );
+  // A file written new reports as written; one extended names the keys.
+  if (files.written.includes(".env")) return;
+  const added = missing.map(([key]) => key);
+  const entry = files.changed.find(change => change.path === ".env");
+  if (entry) entry.added.push(...added);
+  else files.changed.push({ path: ".env", added });
+}
+
+/**
  * Write `.env` and `.env.example`, and keep `.env` out of git.
  *
  * A file the project already has is never replaced: every line stays, and only
@@ -137,10 +206,12 @@ function blockFor(
  *
  * @param cwd - Working directory
  * @param database - Database configuration
+ * @param usage - The install's usage-data lines, for `.env` only
  */
 export async function generateEnv(
   cwd: string,
-  database: DatabaseConfig
+  database: DatabaseConfig,
+  usage?: UsageEnvLines
 ): Promise<EnvGenerationResult> {
   const files: GeneratedFiles = { written: [], changed: [], skipped: [] };
   const warnings: string[] = [];
@@ -166,6 +237,18 @@ export async function generateEnv(
     ))
   );
   if (exposure) warnings.push(await withheldWarning(cwd, exposure, withheld));
+  if (usage) {
+    // The install ID never reaches git: withheld from a `.env` that could,
+    // and said so. A person's "no" holds no ID and no secret, so it is
+    // written whatever happens, and never lost.
+    const idWithheld = exposure !== undefined && usage.installId !== undefined;
+    await addUsageLines(
+      cwd,
+      idWithheld ? { startOff: usage.startOff } : usage,
+      files
+    );
+    if (idWithheld) warnings.push(INSTALL_ID_WITHHELD);
+  }
   return { files, warnings };
 }
 
