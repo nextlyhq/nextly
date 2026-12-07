@@ -1,0 +1,442 @@
+/*
+ * Header & footer: the Pages panel's group of sets and the one-header site's
+ * rows, a set's settings and its pickers, the card for a header or footer
+ * selected on the canvas, the questions asked when one is done or published,
+ * the new set dialog, "Use a component" and the notices beside the canvas.
+ *
+ * Text and lines take the builder's tokens. The group, the card and the
+ * set's settings sit in the builder's chrome; the dialogs and popovers that
+ * draw these parts carry `nx-builder-tokens`. The component list is also
+ * drawn in the header & footer picker, a popover with no token scope, so its
+ * parts fall back to the admin's tokens there.
+ */
+
+/* ------------------------------------------------- the Pages panel group */
+.nx-pb-hf {
+  display: grid;
+  gap: 0.375rem;
+}
+
+.nx-pb-hf__list {
+  display: grid;
+  gap: 0.125rem;
+}
+
+/*
+ * A set's row, or one of a one-header site's two. Hovered or open, it takes
+ * the muted ground the builder's own list rows take (Variables, font roles),
+ * as the collection templates' rows do.
+ */
+.nx-pb-hf__row {
+  display: flex;
+  align-items: center;
+  border-radius: calc(var(--radius) - 2px);
+}
+
+.nx-pb-hf__row--set {
+  gap: 0.25rem;
+}
+
+.nx-pb-hf__row--open {
+  background-color: var(--nx-muted);
+}
+
+/* The row's link, or its name being renamed in place. */
+.nx-pb-hf__open {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 0.625rem;
+  min-width: 0;
+  padding: 0.25rem 0.375rem;
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+}
+
+.nx-pb-hf__set-picture {
+  flex-shrink: 0;
+  width: 46px;
+  height: 30px;
+  overflow: hidden;
+  border: 1px solid var(--nx-builder-border);
+  border-radius: calc(var(--radius) - 4px);
+}
+
+.nx-pb-hf__names {
+  display: grid;
+  min-width: 0;
+}
+
+.nx-pb-hf__name,
+.nx-pb-hf__note {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nx-pb-hf__name {
+  font-weight: 500;
+}
+
+.nx-pb-hf__note {
+  font-size: var(--text-xs);
+  line-height: var(--text-xs--line-height);
+  color: var(--nx-builder-text-muted);
+}
+
+/* The linked mark at the row's end. */
+.nx-pb-hf__mark {
+  display: flex;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.nx-pb-hf__mark--last {
+  margin-right: 0.25rem;
+}
+
+/* The set's ⋯: shown on the row's hover or focus, and while its menu is open. */
+.nx-pb-hf__menu {
+  flex-shrink: 0;
+  margin-right: 0.25rem;
+  padding: 0.125rem;
+  border-radius: 0.25rem;
+  color: var(--nx-builder-text-muted);
+  opacity: 0;
+}
+
+.nx-pb-hf__menu:focus-visible,
+.nx-pb-hf__menu[data-state="open"] {
+  opacity: 1;
+}
+
+.nx-pb-hf__failed {
+  display: grid;
+  justify-items: start;
+  gap: 0.5rem;
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+  color: var(--nx-builder-text-muted);
+}
+
+/* "Showing the first …": the whole list, in a new tab. */
+.nx-pb-hf__more {
+  display: block;
+  padding: 0.25rem 0.375rem;
+  border-radius: calc(var(--radius) - 2px);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs--line-height);
+  text-underline-offset: 4px;
+  color: var(--nx-builder-text-muted);
+}
+
+/* "+ New header & footer" is drawn as the templates group's "+ New": pages-panel.css. */
+
+@media (hover: hover) {
+  .nx-pb-hf__row:hover {
+    background-color: var(--nx-muted);
+  }
+
+  .nx-pb-hf__row--set:hover .nx-pb-hf__menu {
+    opacity: 1;
+  }
+
+  .nx-pb-hf__more:hover {
+    text-decoration-line: underline;
+  }
+}
+
+/* --------------------------------- the card for a selected header or footer */
+.nx-pb-region-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.nx-pb-region-card__head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+/* "Header" or "Footer", as a small tag before the name. */
+.nx-pb-region-card__tag {
+  padding: 0.125rem 0.375rem;
+  border: 1px solid var(--nx-builder-border);
+  border-radius: calc(var(--radius) - 4px);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--nx-builder-text-muted);
+}
+
+.nx-pb-region-card__line--relaxed {
+  line-height: 1.625;
+}
+
+.nx-pb-region-card__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+/* A link that shows another panel, inside a sentence. */
+.nx-pb-region-card__link {
+  padding: 0;
+  border-style: solid;
+  border-width: 0;
+  background-color: transparent;
+  font-weight: 500;
+  text-decoration-line: underline;
+  text-underline-offset: 2px;
+  color: var(--nx-builder-text);
+  cursor: pointer;
+}
+
+/* ----------------------------------------------------- a set's settings */
+.nx-pb-set-settings__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.nx-pb-set-settings__menu {
+  flex-shrink: 0;
+  padding: 0.125rem;
+  border-radius: 0.25rem;
+  color: var(--nx-builder-text-muted);
+}
+
+@media (hover: hover) {
+  .nx-pb-set-settings__menu:hover {
+    color: var(--nx-builder-text);
+  }
+}
+
+/* Who else uses a component, and the way to a copy of its own. */
+.nx-pb-set-settings__copy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.nx-pb-set-settings__copy-words {
+  min-width: 0;
+}
+
+/*
+ * The component lists: a set's header or footer picker, and "Use a
+ * component". The picker's popover carries no token scope, so each colour
+ * falls back to the admin token there.
+ */
+.nx-pb-hf-choices {
+  border-radius: calc(var(--radius) - 2px);
+}
+
+.nx-pb-hf-choices__list {
+  max-height: 20rem;
+  padding: 0.25rem;
+}
+
+/* A group set apart from the ones above it. */
+.nx-pb-hf-choices__part {
+  margin-top: 0.25rem;
+  padding-top: 0.25rem;
+  border-top: 1px solid var(--nx-builder-border, var(--nx-border));
+}
+
+.nx-pb-hf-choices__create {
+  padding: 0.375rem 0.5rem;
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+}
+
+.nx-pb-hf-choices__note {
+  padding: 0.5rem 0.75rem;
+  font-size: var(--text-xs);
+  line-height: var(--text-xs--line-height);
+  color: var(--nx-builder-text-muted, var(--nx-muted-foreground));
+}
+
+.nx-pb-hf-choices__note--below {
+  border-top: 1px solid var(--nx-builder-border, var(--nx-border));
+}
+
+/* --------------------------------------------------- "Use a component" */
+.nx-pb-use-component__chevron {
+  width: 0.875rem;
+  height: 0.875rem;
+  opacity: 0.6;
+}
+
+.nx-pb-use-component__popover {
+  width: 18rem;
+  padding: 0;
+}
+
+/* ----------------------------------------------------- new set dialog */
+@media (min-width: 40rem) {
+  .nx-pb-new-set {
+    max-width: 480px;
+  }
+}
+
+.nx-pb-new-set__form {
+  display: grid;
+  gap: 1rem;
+}
+
+.nx-pb-new-set__starts {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.nx-pb-new-set__legend {
+  margin-bottom: 0.375rem;
+}
+
+.nx-pb-new-set__start {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.625rem;
+}
+
+.nx-pb-new-set__radio {
+  margin-top: 0.125rem;
+}
+
+.nx-pb-new-set__start-label {
+  display: grid;
+  gap: 0.125rem;
+  font-weight: 400;
+}
+
+.nx-pb-new-set__start-name {
+  font-weight: 500;
+}
+
+/* ------------------------- the questions asked when done, or publishing */
+.nx-pb-hf-question--narrow {
+  max-width: var(--container-md);
+}
+
+/* Keep editing, drawn as the corner's close button. */
+.nx-pb-hf-question__close {
+  position: absolute;
+  top: 0.75rem;
+  right: 0.75rem;
+  width: 2rem;
+  height: 2rem;
+  margin-top: 0;
+  padding: 0;
+  border-color: transparent;
+  background-color: transparent;
+  color: var(--nx-builder-text-muted);
+}
+
+.nx-pb-hf-question__header {
+  text-align: left;
+}
+
+.nx-pb-hf-question__header--beside-close {
+  padding-right: 2rem;
+}
+
+.nx-pb-hf-question__footer {
+  gap: 0.5rem;
+}
+
+.nx-pb-hf-question__cancel {
+  margin-top: 0;
+}
+
+/*
+ * The answers: stacked full-width with the main one on top where the three
+ * don't fit in a row, else one row with Discard set apart on the left.
+ */
+.nx-pb-hf-question__answers {
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 0.5rem;
+}
+
+.nx-pb-hf-question__answer {
+  height: auto;
+  min-height: 2.25rem;
+  white-space: normal;
+}
+
+.nx-pb-hf-question__discard {
+  color: var(--nx-builder-text-muted);
+}
+
+@media (min-width: 40rem) {
+  .nx-pb-hf-question__answers {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+  }
+
+  /* The footer's own spacing between answers gives way to the gap. */
+  .nx-pb-hf-question__answers > :not(:last-child) {
+    margin-inline: 0;
+  }
+
+  .nx-pb-hf-question__answers > .nx-pb-hf-question__discard {
+    margin-right: auto;
+  }
+}
+
+/* ------------- the top bar's Save and Publish for a header or footer */
+.nx-pb-region-save {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.nx-pb-region-save__button {
+  gap: 0.375rem;
+}
+
+.nx-pb-region-save__button[aria-disabled="true"] {
+  cursor: default;
+}
+
+.nx-pb-region-save__button--quiet {
+  color: var(--nx-builder-text-muted);
+}
+
+.nx-pb-region-save__retry {
+  color: var(--nx-danger-text);
+}
+
+@media (hover: hover) {
+  .nx-pb-region-save__button[aria-disabled="true"]:hover {
+    opacity: 1;
+  }
+
+  .nx-pb-region-save__button--quiet:hover {
+    background-color: transparent;
+  }
+}
+
+/* ------------------------------------------- notices beside the canvas */
+.nx-pb-hf-notice__link {
+  text-decoration-line: underline;
+  text-underline-offset: 2px;
+}
+
+.nx-pb-hf-notice__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  margin-inline-start: auto;
+}

@@ -127,9 +127,11 @@ async function singleHeld(type: PublicAddressType): Promise<HeldDocument[]> {
   const nextly = await startedNextly();
   // Read only: a Single never saved has nothing to hold, and listing must
   // not create it.
+  // Trusted: the listing reads every document's addresses, whoever may see it.
   const single = (await nextly.findSingle({
     slug: type.slug,
     createIfMissing: false,
+    overrideAccess: true,
   } as never)) as Record<string, unknown> | null;
   if (single === null) return [];
   const id = String(single.id);
@@ -167,12 +169,14 @@ export async function heldPage(args: {
   // deleted or made while a caller pages through can never move one it has
   // not read yet behind where it has been. One more than asked, to know
   // whether another page follows.
+  // Trusted, as the Single's read above: every document, drafts included.
   const page = await nextly.find({
     collection: type.slug,
     sort: "id",
     ...(after === undefined ? {} : { where: { id: { greater_than: after } } }),
     limit: limit + 1,
     status: "all",
+    overrideAccess: true,
   } as never);
   const documents = page.items.slice(0, limit);
   if (documents.length === 0) return { items: [] };

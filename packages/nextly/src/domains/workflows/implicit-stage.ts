@@ -3,7 +3,8 @@
  * a part's stage by.
  *
  * - A part with a review state is in its stage, unless the workflow no longer has that stage:
- *   then it reads as the first stage, and waits as stranded (`stranded-stages`).
+ *   then it reads as the first stage, and waits as stranded (`stranded-stages`). Its placement
+ *   (`partPlacement`) names the stage it was stored in, so a reader can say it was removed.
  * - A part with none stands where its content puts it (`implicitStage`): a part with nothing
  *   unpublished has no stage, since published content stays live and has no review to open; a
  *   part that is not live starts at the first stage; a live part's working draft starts at the
@@ -49,8 +50,44 @@ function implicitStage(
 }
 
 /**
+ * Where a part stands, with the stage its review state holds where the workflow no longer has it.
+ *
+ * @experimental
+ */
+export interface PartPlacement {
+  /** The stage it is in: see {@link partStage}. */
+  stage: string | null;
+  /**
+   * The stage name its review state holds, where the workflow no longer has that stage (the part
+   * then reads as the first stage); null for a part in a stage the workflow has, or with no state.
+   */
+  removedStage: string | null;
+}
+
+/**
+ * Where a part stands: its review state's stage, read as the first stage when the workflow no
+ * longer has it (and that stage named as removed), and otherwise where its content puts it.
+ *
+ * @experimental
+ */
+export function partPlacement(
+  workflow: Workflow,
+  state: Pick<ReviewState, "stage"> | null,
+  content: PartContent
+): PartPlacement {
+  if (state === null) {
+    return { stage: implicitStage(workflow, content), removedStage: null };
+  }
+  const known = workflow.stages.some(stage => stage.name === state.stage);
+  return known
+    ? { stage: state.stage, removedStage: null }
+    : { stage: workflow.firstStage, removedStage: state.stage };
+}
+
+/**
  * The stage a part is in: its review state's, read as the first stage when the workflow no longer
- * has it, and otherwise where its content puts it. Null for a part with nothing to review.
+ * has it, and otherwise where its content puts it. Null for a part with nothing to review. The
+ * stage alone of {@link partPlacement}, so both answer from one rule.
  *
  * @experimental
  */
@@ -59,9 +96,7 @@ export function partStage(
   state: Pick<ReviewState, "stage"> | null,
   content: PartContent
 ): string | null {
-  if (state === null) return implicitStage(workflow, content);
-  const known = workflow.stages.some(stage => stage.name === state.stage);
-  return known ? state.stage : workflow.firstStage;
+  return partPlacement(workflow, state, content).stage;
 }
 
 /**

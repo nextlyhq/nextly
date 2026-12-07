@@ -568,3 +568,91 @@ describe("the Inbox page", () => {
     );
   });
 });
+
+/**
+ * The two alerts for work that failed for good, as the Inbox draws what the
+ * server groups: one row for each group, which opens to its failures, each
+ * leading where the failure is fixed. The words and the links are the ones
+ * the server writes for them.
+ */
+describe("the failed work alerts in the Inbox", () => {
+  /** A group of two open alerts of one kind, its head first. */
+  function failedGroup(
+    key: string,
+    kind: string,
+    title: string,
+    member: string,
+    link: string
+  ): void {
+    const head = {
+      ...item(`${key}-1`, title, { kind, alert: true, link }),
+      group: { key, count: 2 },
+    };
+    const second = item(`${key}-2`, member, { kind, alert: true, link });
+    server.items.push(head, second);
+    groupMembers[key] = [`${key}-1`, `${key}-2`];
+  }
+
+  /** The row standing for a group, and its line of when. */
+  async function groupRow(title: string): Promise<HTMLElement> {
+    await screen.findByText("Nothing for you right now.");
+    fireEvent.mouseDown(screen.getByRole("tab", { name: /Alerts/ }));
+    const shown = await list("Alerts");
+    return within(shown).getByRole("button", {
+      name: new RegExp(`^(?!More actions).*${title}`),
+    });
+  }
+
+  it("draws a kind's failed jobs as one row that opens to each, linked to that kind's failed jobs", async () => {
+    const jobs =
+      "/admin/settings/background-jobs?slug=email%3Asend&status=failed";
+    failedGroup(
+      "jobs-email",
+      "jobs.failed",
+      "2 'email:send' jobs failed",
+      "Job 'email:send' failed: SMTP refused",
+      jobs
+    );
+    renderPage();
+
+    const row = await groupRow("2 'email:send' jobs failed");
+    expect(row).toHaveAttribute("aria-expanded", "false");
+    expect(row.textContent).toContain("grouped");
+    expect(row.textContent).toContain("stays until fixed");
+    await userEvent.click(row);
+    const held = await screen.findByRole("list", {
+      name: "Items in 2 'email:send' jobs failed",
+    });
+    const links = within(held).getAllByRole("link");
+    expect(links).toHaveLength(2);
+    for (const link of links) expect(link).toHaveAttribute("href", jobs);
+  });
+
+  it("draws one host's failed deliveries as one row that opens to each, linked to the webhook's deliveries", async () => {
+    const deliveries = "/admin/settings/webhooks/wh_1/deliveries";
+    failedGroup(
+      "hook-orders",
+      "webhooks.delivery-failed",
+      "2 webhook deliveries failed to orders.example.com",
+      "A webhook delivery to orders.example.com failed",
+      deliveries
+    );
+    renderPage();
+
+    const row = await groupRow(
+      "2 webhook deliveries failed to orders\\.example\\.com"
+    );
+    expect(row).toHaveAttribute("aria-expanded", "false");
+    expect(row.textContent).toContain("grouped");
+    expect(row.textContent).toContain("stays until fixed");
+    await userEvent.click(row);
+    const held = await screen.findByRole("list", {
+      name: "Items in 2 webhook deliveries failed to orders.example.com",
+    });
+    const links = within(held).getAllByRole("link");
+    expect(links).toHaveLength(2);
+    for (const link of links) {
+      expect(link).toHaveAttribute("href", deliveries);
+    }
+  });
+});

@@ -5,8 +5,11 @@
  * that renamed or removed a stage, a discard, a publish closing review) moved the part or closed
  * its review.
  *
- * Read on the caller's transaction, so it agrees with the review state read beside it, in two
- * statements for the whole document: the latest event's id for each part, then those events.
+ * One read decides which event is a part's last move (`readLatestMoves`), for one document or for
+ * a list's page of them: the latest event's id for each document and part, then those events, each
+ * selecting only the columns its reader names. So a document's review read (`lastMovesOn`, on the
+ * caller's transaction, so it agrees with the review state read beside it) and a list's rows
+ * (`rowLastMovesOf`) name the same move, in two statements per 500 documents.
  *
  * @module domains/workflows/last-moves
  * @experimental
@@ -44,10 +47,21 @@ export interface LastMove {
   comment: string | null;
 }
 
+/**
+ * A listed row's part's last move, as a list draws its stage: the kind it was recorded as, when,
+ * and the stage it moved into. A narrower view of {@link LastMove}, read by the same read.
+ *
+ * @experimental
+ */
+export type RowLastMove = Pick<LastMove, "kind" | "at" | "to">;
+
 /** The kinds every workflow event is named with: `workflow-` and its own name. */
 const WORKFLOW_KINDS = "workflow-%";
 
-/** A stored event, as the read selects it. */
+/** Ids bound per statement, of documents or of events: SQLite binds 999 at most, the lowest. */
+const IDS_PER_READ = 500;
+
+/** A stored event, as the document's review read selects it. */
 interface MoveRow {
   id: string;
   kind: string;
@@ -61,6 +75,9 @@ interface MoveRow {
   note: string | null;
 }
 
+/** A stored event, as a list's rows select it. */
+type RowMoveRow = Pick<MoveRow, "id" | "kind" | "occurredAt" | "toState">;
+
 type Rows<T> = Promise<T[]>;
 
 /** The Drizzle query builders this read uses, in the form all three dialects share. */
@@ -72,12 +89,132 @@ interface MovesDb {
         on: unknown
       ): {
         where(condition: unknown): {
-          groupBy(column: unknown): Rows<Record<string, unknown>>;
+          groupBy(...columns: unknown[]): Rows<Record<string, unknown>>;
         };
       };
       where(condition: unknown): Rows<Record<string, unknown>>;
     };
   };
+}
+
+/** What the read is made on: a transaction, or the pool, each handing out its Drizzle instance. */
+type MovesSource = Pick<TransactionContext, "getDrizzle">;
+
+/** The documents of one collection or Single whose parts' last moves are read. */
+interface MovesScope {
+  scopeKind: ReviewDocument["scopeKind"];
+  scopeSlug: string;
+  entryIds: readonly string[];
+}
+
+/** The content events tables' columns, of the dialect read. */
+type EventColumns = ReturnType<
+  typeof contentEventsTables
+>["nextlyContentEvents"];
+
+/** The content events tables, of the dialect read. */
+type EventTables = ReturnType<typeof contentEventsTables>;
+
+/** A document's part a latest event is the last move of. */
+interface MovedPart {
+  entryId: string;
+  part: string | null;
+}
+
+/**
+ * The latest workflow event other than an assignment of each part of the documents `entryIds`,
+ * by event id, with the parts it is the last move of: one event can move several parts of a
+ * document at once. Ids are time-ordered, so the greatest is the latest.
+ */
+async function latestEventIds(
+  db: MovesDb,
+  tables: EventTables,
+  scope: Omit<MovesScope, "entryIds">,
+  entryIds: readonly string[]
+): Promise<Map<string, MovedPart[]>> {
+  const { nextlyContentEvents: e, nextlyContentEventParts: p } = tables;
+  const latest = await db
+    .select({ entryId: e.subjectId, part: p.part, id: max(e.id) })
+    .from(e)
+    .innerJoin(p, eq(p.eventId, e.id))
+    .where(
+      and(
+        eq(e.subjectKind, scope.scopeKind),
+        eq(e.subjectSlug, scope.scopeSlug),
+        entryIds.length === 1
+          ? eq(e.subjectId, entryIds[0])
+          : inArray(e.subjectId, [...entryIds]),
+        isNull(e.endedBy),
+        like(e.kind, WORKFLOW_KINDS),
+        ne(e.kind, workflowEventKind("assign"))
+      )
+    )
+    .groupBy(e.subjectId, p.part);
+  const partsOf = new Map<string, MovedPart[]>();
+  for (const row of latest) {
+    if (typeof row.id !== "string") continue;
+    const part = String(row.part);
+    const moved = partsOf.get(row.id) ?? [];
+    moved.push({
+      entryId: String(row.entryId),
+      part: part === SHARED_PART ? null : part,
+    });
+    partsOf.set(row.id, moved);
+  }
+  return partsOf;
+}
+
+/**
+ * The last move of each part of `scope`'s documents that has one, by document and then by part
+ * (null for the shared part): the one rule both readers name a part's last move by. Two
+ * statements per 500 documents: the latest event of each document's parts (`latestEventIds`),
+ * then those events, with the columns `columns` names of them, made into what each reader is told
+ * by `toMove`.
+ */
+async function readLatestMoves<Row extends { id: string }, Move>(
+  source: MovesSource,
+  dialect: SupportedDialect,
+  scope: MovesScope,
+  columns: (e: EventColumns) => Record<string, unknown>,
+  toMove: (row: Row) => Move
+): Promise<Map<string, Map<string | null, Move>>> {
+  const tables = contentEventsTables(dialect);
+  const e = tables.nextlyContentEvents;
+  const db = source.getDrizzle<MovesDb>();
+  const moves = new Map<string, Map<string | null, Move>>();
+  const place = (moved: MovedPart, move: Move) => {
+    const ofDocument = moves.get(moved.entryId) ?? new Map();
+    ofDocument.set(moved.part, move);
+    moves.set(moved.entryId, ofDocument);
+  };
+  for (const chunk of chunksOf([...new Set(scope.entryIds)])) {
+    const partsOf = await latestEventIds(db, tables, scope, chunk);
+    for (const ids of chunksOf([...partsOf.keys()])) {
+      const events = (await db
+        .select({ id: e.id, ...columns(e) })
+        .from(e)
+        .where(inArray(e.id, ids))) as unknown as Row[];
+      for (const event of events) {
+        const move = toMove(event);
+        for (const moved of partsOf.get(event.id) ?? []) place(moved, move);
+      }
+    }
+  }
+  return moves;
+}
+
+/** `values` in runs of at most 500, one statement's worth each. */
+function chunksOf(values: readonly string[]): string[][] {
+  const chunks: string[][] = [];
+  for (let at = 0; at < values.length; at += IDS_PER_READ) {
+    chunks.push(values.slice(at, at + IDS_PER_READ));
+  }
+  return chunks;
+}
+
+/** When an event happened, as each dialect's driver hands it back. */
+function dateOf(value: Date | string | number): Date {
+  return value instanceof Date ? value : new Date(value);
 }
 
 /**
@@ -91,39 +228,15 @@ export async function lastMovesOn(
   dialect: SupportedDialect,
   document: ReviewDocument
 ): Promise<Map<string | null, LastMove>> {
-  const { nextlyContentEvents: e, nextlyContentEventParts: p } =
-    contentEventsTables(dialect);
-  const db = tx.getDrizzle<MovesDb>();
-  // The latest event's id for each part: ids are time-ordered, so the greatest is the latest.
-  const latest = await db
-    .select({ part: p.part, id: max(e.id) })
-    .from(e)
-    .innerJoin(p, eq(p.eventId, e.id))
-    .where(
-      and(
-        eq(e.subjectKind, document.scopeKind),
-        eq(e.subjectSlug, document.scopeSlug),
-        eq(e.subjectId, document.entryId),
-        isNull(e.endedBy),
-        like(e.kind, WORKFLOW_KINDS),
-        ne(e.kind, workflowEventKind("assign"))
-      )
-    )
-    .groupBy(p.part);
-  const partsOf = new Map<string, (string | null)[]>();
-  for (const row of latest) {
-    if (typeof row.id !== "string") continue;
-    const part = String(row.part);
-    partsOf.set(row.id, [
-      ...(partsOf.get(row.id) ?? []),
-      part === SHARED_PART ? null : part,
-    ]);
-  }
-  const moves = new Map<string | null, LastMove>();
-  if (partsOf.size === 0) return moves;
-  const events = (await db
-    .select({
-      id: e.id,
+  const moves = await readLatestMoves<MoveRow, LastMove>(
+    tx,
+    dialect,
+    {
+      scopeKind: document.scopeKind,
+      scopeSlug: document.scopeSlug,
+      entryIds: [document.entryId],
+    },
+    e => ({
       kind: e.kind,
       actorKind: e.actorKind,
       actorId: e.actorId,
@@ -133,24 +246,43 @@ export async function lastMovesOn(
       fromState: e.fromState,
       toState: e.toState,
       note: e.note,
-    })
-    .from(e)
-    .where(inArray(e.id, [...partsOf.keys()]))) as unknown as MoveRow[];
-  for (const event of events) {
-    const move: LastMove = {
+    }),
+    event => ({
       kind: event.kind,
       actor: actorOf(event),
-      at:
-        event.occurredAt instanceof Date
-          ? event.occurredAt
-          : new Date(event.occurredAt),
+      at: dateOf(event.occurredAt),
       from: event.fromState,
       to: event.toState,
       comment: event.note,
-    };
-    for (const part of partsOf.get(event.id) ?? []) moves.set(part, move);
-  }
-  return moves;
+    })
+  );
+  return moves.get(document.entryId) ?? new Map();
+}
+
+/**
+ * The last move of each part of the documents `entryIds` of the collection `slug`, by document
+ * and then by part (null for the shared part), read for a list's page at once on the pool: only
+ * the kind, the time and the stage moved into, which is what a list draws a stage's kind from.
+ *
+ * @experimental
+ */
+export function rowLastMovesOf(
+  source: MovesSource,
+  dialect: SupportedDialect,
+  slug: string,
+  entryIds: readonly string[]
+): Promise<Map<string, Map<string | null, RowLastMove>>> {
+  return readLatestMoves<RowMoveRow, RowLastMove>(
+    source,
+    dialect,
+    { scopeKind: "collection", scopeSlug: slug, entryIds },
+    e => ({ kind: e.kind, occurredAt: e.occurredAt, toState: e.toState }),
+    event => ({
+      kind: event.kind,
+      at: dateOf(event.occurredAt),
+      to: event.toState,
+    })
+  );
 }
 
 /** The actor as the event was recorded with it. */

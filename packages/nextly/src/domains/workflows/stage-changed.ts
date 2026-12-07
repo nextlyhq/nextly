@@ -20,7 +20,7 @@
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
 import type { ContentEventActor } from "../content-events/actor";
-import { buildEnvelope } from "../webhooks/envelope";
+import { buildEnvelope, outboxActorOf } from "../webhooks/envelope";
 import { recordEvent } from "../webhooks/record-event";
 import {
   endpointsPresent,
@@ -157,14 +157,10 @@ export async function recordStageChanged(
 }
 
 /**
- * The outbox's actor for an actor as the record of content events keeps it: a person as a user,
- * an API key as itself, and anything the outbox has no kind for (a release, an agent, a
- * plugin-defined person, the system) as the system, as a write's own event records them.
+ * The outbox's actor for an actor as the record of content events keeps it: the outbox's one
+ * mapping (`outboxActorOf`), named for the content event's actor it is given here.
  *
  * @experimental
  */
-export function webhookActorOfEvent(actor: ContentEventActor): WebhookActor {
-  if (actor.kind === "person") return { type: "user", id: actor.id };
-  if (actor.kind === "apiKey") return { type: "apiKey", id: actor.id };
-  return { type: "system" };
-}
+export const webhookActorOfEvent: (actor: ContentEventActor) => WebhookActor =
+  outboxActorOf;

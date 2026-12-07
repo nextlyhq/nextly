@@ -1,5 +1,11 @@
 import { MUST_CHANGE_PASSWORD_CHALLENGE } from "../auth/pipeline/must-change-password";
-import { collectPluginAuditKinds } from "../domains/audit/plugin-audit-kinds";
+import type { ActivityKindReading } from "../domains/audit/activity-types";
+import {
+  collectPluginAuditKinds,
+  pluginAuditKindReadings,
+  publishPluginAuditKindReadings,
+  reportIgnoredAuditLabels,
+} from "../domains/audit/plugin-audit-kinds";
 import {
   assertModuleKeysFit,
   assertModuleNames,
@@ -126,6 +132,10 @@ export function assertPluginManifests(plugins: PluginDefinition[]): void {
   // manifest said it would keep, and nothing says so until it is needed.
   // The SAME call the provider makes, so resolution cannot accept a
   // declaration the provider would refuse.
+  // The Type and label each kind declares are published once all are
+  // checked, so the rows of a kind are read under the Type its plugin gave it,
+  // and a kind declared the older way, under "Data and system".
+  const kindReadings = new Map<string, ActivityKindReading>();
   for (const plugin of plugins) {
     // Disabled plugins are skipped, as `collectHookPoints` skips them: a
     // plugin that is off contributes no `ctx.audit`, so there is no trail for
@@ -139,7 +149,14 @@ export function assertPluginManifests(plugins: PluginDefinition[]): void {
       declared,
       plugin.name
     );
+    for (const [kind, reading] of pluginAuditKindReadings(declared)) {
+      kindReadings.set(kind, reading);
+    }
+    // A label with no Type is ignored rather than refused; said once here,
+    // where the declaration is read, rather than on every write.
+    reportIgnoredAuditLabels(plugin.name, declared);
   }
+  publishPluginAuditKindReadings(kindReadings);
   // Before anything reads it. A `clientConfig` that cannot be delivered is a
   // configuration error like an incompatible version, so it belongs with the
   // other fail-fast checks rather than surfacing when the admin first asks for

@@ -35,7 +35,11 @@ import pc from "picocolors";
 
 import type { DatabasePlace } from "../shared/lib/database-place";
 
-import { databaseTarget, type DatabaseTarget } from "./database-target";
+import {
+  databaseTarget,
+  databaseText,
+  type DatabaseTarget,
+} from "./database-target";
 
 /** The modes a run can be in, as Next.js names them. */
 export const CLI_MODES = ["development", "production", "test"] as const;
@@ -250,6 +254,15 @@ export function runDatabasePlace(): DatabasePlace | undefined {
 }
 
 /**
+ * The database this run uses, as the run's line names it: the same one answer the line and
+ * `runDatabasePlace` read, for a caller that reports it elsewhere (the JSON document's `target`).
+ * `undefined` when no environment was loaded.
+ */
+export function runDatabaseTarget(): Readonly<DatabaseTarget> | undefined {
+  return runDatabase();
+}
+
+/**
  * The line naming the database a run is about to use, where it is, the
  * run's mode and where its URL came from:
  * `● local · /srv/app/data/nextly.db · SQLite (development; DATABASE_URL from .env)`
@@ -264,9 +277,7 @@ export function modeLine(): string | undefined {
   if (!current || !database) return undefined;
   const facts = `(${current.mode}; DATABASE_URL ${sourceOf(current, "DATABASE_URL")})`;
   if (database.kind === "none") return `● no database ${facts}`;
-  const where = database.dialect
-    ? `${database.target} · ${database.dialect}`
-    : database.target;
+  const where = databaseText(database);
   return database.place === "local"
     ? `● local · ${where} ${facts}`
     : `● LIVE database ${where} ${facts}`;

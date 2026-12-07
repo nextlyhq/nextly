@@ -35,10 +35,13 @@
  *   id: 'post-123',
  * });
  *
- * // Create document -> MutationResult<T> = { message, item }
+ * // Create document -> MutationResult<T> = { message, item }. Calls are
+ * // checked by default, as a signed-out visitor where they name nobody;
+ * // trusted server code asks with `overrideAccess: true`.
  * const created = await nextly.create({
  *   collection: 'posts',
  *   data: { title: 'Hello', content: 'World' },
+ *   overrideAccess: true,
  * });
  * created.item;     // Post
  * created.message;  // string
@@ -121,6 +124,7 @@ import {
   createRolesNamespace,
   createUserFieldsNamespace,
   createUsersNamespace,
+  createWebhooksNamespace,
   type AINamespace,
   type AccessNamespace,
   type ApiKeysNamespace,
@@ -132,6 +136,7 @@ import {
   type VersionsNamespace,
   type WorkflowsNamespace,
   type ReleasesNamespace,
+  type WebhooksNamespace,
   type FieldGroupsNamespace,
   type EmailDeliveriesNamespace,
   type EmailNamespace,
@@ -272,6 +277,7 @@ import type {
   UploadMediaArgs,
 } from "./types/index";
 import type { JobSlug, QueueJobArgs } from "./types/jobs";
+import type { ListWebhooksArgs } from "./types/webhooks";
 
 /**
  * Nextly Direct API class.
@@ -280,25 +286,29 @@ import type { JobSlug, QueueJobArgs } from "./types/jobs";
  * All methods bypass HTTP and call directly into the service layer.
  *
  * **Default Behavior:**
- * - `overrideAccess: true` - Access control is bypassed by default (trusted server context)
- * - Set `overrideAccess: false` and provide `user` context to enforce access control
+ * - Every call is checked against access rules unless it asks for trust in so
+ *   many words with `overrideAccess: true`.
+ * - A checked call that names no `user` is judged as a site visitor who is not
+ *   signed in, as a REST request with no session is: it reads what the Public
+ *   role may read, and is refused every write.
  *
  * @example
  * ```typescript
  * const nextly = requireNextly();
  *
- * // Default: bypass access control (trusted server context)
- * // Returns ListResult<T> = { items, meta }.
+ * // Default: checked, as a visitor. Returns ListResult<T> = { items, meta }.
  * const posts = await nextly.find({ collection: 'posts' });
- * posts.items;       // Post[]
+ * posts.items;       // Post[] the Public role may read
  * posts.meta.total;  // number
  *
- * // Enforce access control for user-facing operations
+ * // Checked as a person
  * const userPosts = await nextly.find({
  *   collection: 'posts',
- *   overrideAccess: false,
  *   user: { id: 'user-123', role: 'editor' },
  * });
+ *
+ * // Trusted server work (seeding, background jobs): ask for it explicitly
+ * const allPosts = await nextly.find({ collection: 'posts', overrideAccess: true });
  * ```
  */
 export class Nextly implements NextlyContext {
@@ -325,11 +335,13 @@ export class Nextly implements NextlyContext {
   public readonly apiKeys: ApiKeysNamespace;
   public readonly jobs: JobsNamespace;
   public readonly releases: ReleasesNamespace;
+  /** @experimental The webhook endpoints, read as REST reads them. */
+  public readonly webhooks: WebhooksNamespace;
   /** A person's own notices. */
   public readonly notices: NoticesNamespace;
   /** @experimental AI: run, stream, embed, status, and the usage hook. */
   public readonly ai: AINamespace;
-  /** @experimental A translated field and its source. */
+  /** @experimental A translated document's texts, their sources and their suggestions. */
   public readonly translations: TranslationsNamespace;
   /** A document's history: list, read, compare, name, restore. */
   public readonly versions: VersionsNamespace;
@@ -349,36 +361,77 @@ export class Nextly implements NextlyContext {
    */
   constructor(config: DirectAPIConfig = {}) {
     refusePrincipalDefault(config);
+    // Checked unless the caller asks for trust: a call that says nothing about
+    // access is judged by the rules, and one that names nobody as a visitor.
+    // Only `true` is trust; an `undefined` forwarded from an optional is not.
     this.defaultConfig = {
-      overrideAccess: true,
       ...config,
+      overrideAccess: config.overrideAccess === true,
     };
 
-    this.users = withLanguagesPinned(createUsersNamespace(this));
-    this.media = withLanguagesPinned(createMediaNamespace(this));
+    // A namespace the access default judges is handed the instance's defaults,
+    // so a refusal of a call that relied on the old trusted default says so.
+    // The ones it does not judge (`forms`, `access`, `jobs`, `notices`, `ai`,
+    // `files`) are not, since trust would change nothing there.
+    this.users = withLanguagesPinned(
+      createUsersNamespace(this),
+      this.defaultConfig
+    );
+    this.media = withLanguagesPinned(
+      createMediaNamespace(this),
+      this.defaultConfig
+    );
     // One language list per call, as the collection and Single methods have through
     // `runAsCaller`: a submission writes an entry, and a field group's change seeds its rows.
     // Every namespace runs each call that way, with the stored schema version checked first, as a
     // request does, so no namespace is a door around either.
     this.forms = withLanguagesPinned(createFormsNamespace(this));
-    this.fieldGroups = withLanguagesPinned(createFieldGroupsNamespace(this));
-    this.email = withLanguagesPinned(createEmailNamespace(this));
+    this.fieldGroups = withLanguagesPinned(
+      createFieldGroupsNamespace(this),
+      this.defaultConfig
+    );
+    this.email = withLanguagesPinned(
+      createEmailNamespace(this),
+      this.defaultConfig
+    );
     this.emailProviders = withLanguagesPinned(
-      createEmailProvidersNamespace(this)
+      createEmailProvidersNamespace(this),
+      this.defaultConfig
     );
     this.emailTemplates = withLanguagesPinned(
-      createEmailTemplatesNamespace(this)
+      createEmailTemplatesNamespace(this),
+      this.defaultConfig
     );
     this.emailDeliveries = withLanguagesPinned(
-      createEmailDeliveriesNamespace(this)
+      createEmailDeliveriesNamespace(this),
+      this.defaultConfig
     );
-    this.userFields = withLanguagesPinned(createUserFieldsNamespace(this));
-    this.roles = withLanguagesPinned(createRolesNamespace(this));
-    this.permissions = withLanguagesPinned(createPermissionsNamespace(this));
+    this.userFields = withLanguagesPinned(
+      createUserFieldsNamespace(this),
+      this.defaultConfig
+    );
+    this.roles = withLanguagesPinned(
+      createRolesNamespace(this),
+      this.defaultConfig
+    );
+    this.permissions = withLanguagesPinned(
+      createPermissionsNamespace(this),
+      this.defaultConfig
+    );
     this.access = withLanguagesPinned(createAccessNamespace(this));
-    this.apiKeys = withLanguagesPinned(createApiKeysNamespace(this));
+    this.apiKeys = withLanguagesPinned(
+      createApiKeysNamespace(this),
+      this.defaultConfig
+    );
     this.jobs = withLanguagesPinned(createJobsNamespace());
-    this.releases = withLanguagesPinned(createReleasesNamespace(this));
+    this.releases = withLanguagesPinned(
+      createReleasesNamespace(this),
+      this.defaultConfig
+    );
+    this.webhooks = withLanguagesPinned(
+      createWebhooksNamespace(this),
+      this.defaultConfig
+    );
     this.notices = withLanguagesPinned(createNoticesNamespace());
     // `onUsage` kept as it is: the pinning wraps a method's answer in a
     // promise, and this one answers with the function that stops listening.
@@ -387,12 +440,22 @@ export class Nextly implements NextlyContext {
       ...withLanguagesPinned(ai),
       onUsage: listener => ai.onUsage(listener),
     };
-    this.translations = withLanguagesPinned(createTranslationsNamespace(this));
-    this.versions = withLanguagesPinned(createVersionsNamespace(this));
-    this.contentEvents = withLanguagesPinned(
-      createContentEventsNamespace(this)
+    this.translations = withLanguagesPinned(
+      createTranslationsNamespace(this),
+      this.defaultConfig
     );
-    this.workflows = withLanguagesPinned(createWorkflowsNamespace(this));
+    this.versions = withLanguagesPinned(
+      createVersionsNamespace(this),
+      this.defaultConfig
+    );
+    this.contentEvents = withLanguagesPinned(
+      createContentEventsNamespace(this),
+      this.defaultConfig
+    );
+    this.workflows = withLanguagesPinned(
+      createWorkflowsNamespace(this),
+      this.defaultConfig
+    );
     this.principals = createNextlyPrincipals();
     this.files = withLanguagesPinned(createFilesNamespace());
 
@@ -975,8 +1038,8 @@ const globalForDirectApi = globalThis as unknown as {
 /**
  * Refuse a person named as a Direct API default. A person is named per call:
  * each operation reads `principal` off its own arguments only, so a default
- * one would be ignored, and every call would run as the server under the
- * instance's `overrideAccess: true`.
+ * one would be ignored, and every call would run as whoever the instance's
+ * other defaults name instead of as the person.
  */
 function refusePrincipalDefault(config: DirectAPIConfig | undefined): void {
   if (
@@ -991,10 +1054,46 @@ function refusePrincipalDefault(config: DirectAPIConfig | undefined): void {
   });
 }
 
+/**
+ * Refuse trust as a default of the shared instance. The first call to
+ * `requireNextly` builds the instance every caller shares, a hook's
+ * `req.nextly` and the `nextly` import among them, so a default of
+ * `overrideAccess: true` given there would skip the rules for all of them,
+ * whichever code ran first. Trust is asked for per call; an instance of
+ * one's own (`new Nextly({ overrideAccess: true })`) reaches no one else.
+ */
+function refuseSharedTrust(config: DirectAPIConfig | undefined): void {
+  if (config?.overrideAccess !== true) return;
+  throw NextlyError.invalidInput({
+    message:
+      "overrideAccess: true cannot be a default of the shared Direct API instance: pass it on each call that must skip the access rules.",
+    logContext: { reason: "shared-trust-default-refused" },
+  });
+}
+
+/**
+ * Refuse a person or a key's scope as a default of the shared instance. As
+ * with trust ({@link refuseSharedTrust}), the first call to `requireNextly`
+ * sets the defaults every caller shares, so a default `user` or `actor` there
+ * would make every call naming nobody, a hook's `req.nextly` among them, run
+ * with that person's or key's grants, whichever code ran first. A person is
+ * named per call, or on an instance of one's own, which reaches no one else.
+ */
+function refuseSharedPerson(config: DirectAPIConfig | undefined): void {
+  if (config?.user === undefined && config?.actor === undefined) return;
+  throw NextlyError.invalidInput({
+    message:
+      "user and actor cannot be defaults of the shared Direct API instance: pass user on each call made as the person, or make an instance of your own with new Nextly({ user }).",
+    logContext: { reason: "shared-person-default-refused" },
+  });
+}
+
 export function requireNextly(config?: DirectAPIConfig): Nextly {
   // Before the singleton is reused, whose construction would otherwise be
   // the only place a default person is refused.
   refusePrincipalDefault(config);
+  refuseSharedTrust(config);
+  refuseSharedPerson(config);
   // Registered is not the same as allowed to serve: a process whose boot
   // migrations refused must not serve, and a boot still migrating has not
   // answered yet. This getter is synchronous, so it cannot wait for that
@@ -1248,6 +1347,12 @@ export const nextly = {
       (await requireNextlyOnceStarted()).translations.sourceChange(args),
     keepCurrent: async args =>
       (await requireNextlyOnceStarted()).translations.keepCurrent(args),
+    units: async args =>
+      (await requireNextlyOnceStarted()).translations.units(args),
+    acceptSuggestion: async args =>
+      (await requireNextlyOnceStarted()).translations.acceptSuggestion(args),
+    dismissSuggestion: async args =>
+      (await requireNextlyOnceStarted()).translations.dismissSuggestion(args),
   } satisfies TranslationsNamespace,
 
   contentEvents: {
@@ -1473,6 +1578,15 @@ export const nextly = {
     undoUpdate: async (args: UndoEmailTemplateUpdateArgs) =>
       (await requireNextlyOnceStarted()).emailTemplates.undoUpdate(args),
   },
+
+  /** @experimental */
+  webhooks: {
+    // Optional, as the namespace declares it: `satisfies` alone would infer
+    // a required parameter that merely accepts undefined.
+    list: async (args?: ListWebhooksArgs) =>
+      (await requireNextlyOnceStarted()).webhooks.list(args),
+    get: async args => (await requireNextlyOnceStarted()).webhooks.get(args),
+  } satisfies WebhooksNamespace,
 
   /** @experimental */
   emailDeliveries: {

@@ -62,4 +62,24 @@ describe("DocumentStatusPill", () => {
     const { container } = render(<DocumentStatusPill />);
     expect(container.childElementCount).toBe(0);
   });
+
+  it("is a word the crowded top bar sets aside, where it is asked to be", () => {
+    stage = { stage: "published", label: "Published" };
+    const { container } = render(<DocumentStatusPill stepsAside />);
+    // The bar's own measure finds it by `data-topbar-word`, and hides only
+    // the element carrying it: the pill keeps its name inside.
+    const word = container.firstElementChild;
+    expect(word?.hasAttribute("data-topbar-word")).toBe(true);
+    expect(word?.contains(pill().element)).toBe(true);
+  });
+
+  it("CONTROL: is no such word elsewhere, and adds nothing without a stage", () => {
+    stage = { stage: "draft", label: "Draft" };
+    const { container, rerender } = render(<DocumentStatusPill />);
+    expect(container.querySelector("[data-topbar-word]")).toBeNull();
+    stage = null;
+    rerender(<DocumentStatusPill stepsAside />);
+    // No empty word left in the bar's row to take a gap.
+    expect(container.childElementCount).toBe(0);
+  });
 });

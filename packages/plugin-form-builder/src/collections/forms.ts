@@ -689,6 +689,7 @@ async function readRedirectTarget(
 > {
   try {
     const row = (await nextly.findByID({
+      overrideAccess: true,
       collection: reference.collection,
       id: reference.id,
     })) as RedirectTargetDocument | null;

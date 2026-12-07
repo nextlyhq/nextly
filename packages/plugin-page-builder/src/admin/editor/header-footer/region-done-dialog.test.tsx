@@ -324,7 +324,7 @@ for (const area of ["header", "footer"] as const) {
       expect(save.querySelector("svg")).not.toBeNull();
       expect(save.getAttribute("aria-disabled")).toBe("true");
       expect(save.hasAttribute("disabled")).toBe(false);
-      expect(save.className).toContain("text-muted-foreground");
+      expect(save.className).toContain("nx-pb-region-save__button--quiet");
       fireEvent.click(save);
       expect(shown.save).not.toHaveBeenCalled();
       expect(await tooltipOf(save)).toContain("Saved 2 minutes ago");
@@ -364,7 +364,7 @@ for (const area of ["header", "footer"] as const) {
       const { rerender } = render(<RegionSaveAndPublish bar={shown} />);
       const { publish } = buttons();
       expect(publish.textContent).toBe("Published");
-      expect(publish.className).toContain("text-muted-foreground");
+      expect(publish.className).toContain("nx-pb-region-save__button--quiet");
       // Quiet, not inert: a publish also writes the page's settings on the
       // region's parts and offers the parts not live yet.
       expect(publish.getAttribute("aria-disabled")).toBeNull();

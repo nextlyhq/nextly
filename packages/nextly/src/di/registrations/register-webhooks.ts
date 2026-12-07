@@ -12,12 +12,14 @@
  * expired.
  */
 
+import { registerNoticeKind } from "../../domains/notices/notice-kinds";
 import { MetaRetentionGate } from "../../domains/retention/gate";
 import {
   buildRetentionRunner,
   retentionPoliciesFrom,
 } from "../../domains/retention/passes";
 import { WebhookFastDrainScheduler } from "../../domains/webhooks/after-drain";
+import { WEBHOOK_DELIVERY_FAILED_NOTICE } from "../../domains/webhooks/delivery-failed-notice";
 import type {
   RunWebhookDrainOptions,
   WebhookDrainDatabase,
@@ -48,6 +50,10 @@ const ENDPOINT_REGISTRY_TTL_MS = 30_000;
 export function registerWebhookServices(ctx: RegistrationContext): void {
   const { adapter, logger } = ctx;
 
+  // The alert a webhook delivery that failed for good raises, declared with
+  // the webhooks it is about, so the Inbox can show and settle it.
+  registerNoticeKind(WEBHOOK_DELIVERY_FAILED_NOTICE);
+
   container.registerSingleton<WebhookEndpointRegistry>(
     "webhookEndpointRegistry",
     () =>
@@ -69,7 +75,9 @@ export function registerWebhookServices(ctx: RegistrationContext): void {
   setEndpointPresenceRefresher(() =>
     container
       .get<WebhookEndpointRegistry>("webhookEndpointRegistry")
-      .hasEnabledEndpoints()
+      // An endpoint the site switched off still counts: what it misses is
+      // read from the outbox when it is turned back on.
+      .hasEndpointsToRecordFor()
   );
   void refreshEndpointPresence();
 

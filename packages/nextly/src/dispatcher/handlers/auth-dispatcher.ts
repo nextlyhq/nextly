@@ -26,6 +26,7 @@ import {
   respondMutation,
   withSessionCacheHeaders,
 } from "../../api/response-shapes";
+import { currentRequestCaller } from "../../auth/caller-scope";
 import { NextlyError } from "../../errors/nextly-error";
 import type { ServiceContainer } from "../../services";
 import { toPaginationMeta } from "../helpers/service-envelope";
@@ -501,12 +502,15 @@ const RBAC_METHODS: Record<string, MethodHandler<RbacContainer>> = {
           ],
         });
       }
+      // Who the request authenticated as, for the change's security row;
+      // none for server code dispatching with no request.
+      const by = currentRequestCaller();
       const result = await c.userRoles.assignRoleToUser(
         p.userId,
         roleId,
         options.data.expiresAt === undefined
-          ? {}
-          : { expiresAt: options.data.expiresAt }
+          ? { by }
+          : { expiresAt: options.data.expiresAt, by }
       );
       // A result that says it failed is a refusal, not a success with a
       // message the caller never reads.
@@ -521,7 +525,12 @@ const RBAC_METHODS: Record<string, MethodHandler<RbacContainer>> = {
     execute: async (c, p) => {
       if (!p.userId || !p.roleId)
         throw new Error("UserId and roleId parameters are required");
-      await c.userRoles.unassignRoleFromUser(p.userId, p.roleId);
+      // Who the request authenticated as, for the change's security row.
+      await c.userRoles.unassignRoleFromUser(
+        p.userId,
+        p.roleId,
+        currentRequestCaller()
+      );
       return respondAction("Role unassigned from user.", {
         userId: p.userId,
         roleId: p.roleId,

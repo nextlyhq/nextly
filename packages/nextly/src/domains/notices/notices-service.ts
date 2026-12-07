@@ -851,21 +851,26 @@ export class NoticesService {
   async markUndone(input: { userId: string; ids: string[] }): Promise<number> {
     if (input.ids.length === 0) return 0;
     const ids = await this.idsCovered(input.userId, { done: true }, input.ids);
-    return this.updateByIds(ids, { doneAt: null }, [
+    // Brought back counts as recorded now: retention keeps an item 90 days
+    // from its last record, and one kept only because it was Done would
+    // otherwise be deleted on the next pass, just after its person restored
+    // it. It also lists at the top of its tab, where they are looking.
+    return this.updateByIds(ids, { doneAt: null, updatedAt: new Date() }, [
       { column: "doneAt", op: "IS NOT NULL" },
     ]);
   }
 
   /**
-   * Delete notices older than an instant, at most `limit` of them.
+   * Delete notices past the Inbox's windows at `now`, at most `limit` of
+   * them: see {@link deleteExpiredNotices}.
    *
    * Bounded so a retention pass over a large backlog takes it in turns.
    *
    * @returns how many were deleted.
    */
-  async pruneOlderThan(before: Date, limit: number): Promise<number> {
+  async pruneExpired(now: Date, limit: number): Promise<number> {
     if (!(await this.tablePresent())) return 0;
-    return deleteNoticesOlderThan(this.deps.db, before, limit);
+    return deleteExpiredNotices(this.deps.db, now, limit);
   }
 
   /**
@@ -1582,7 +1587,7 @@ export interface NoticesPruneDb {
     table: string,
     options: {
       columns: string[];
-      // Nested: retention asks "old by both times, and not an open alert".
+      // Nested: retention asks "past its window, and not an open alert".
       where: VersionsWhere;
       orderBy: { column: string; direction: "asc" | "desc" }[];
       limit: number;
@@ -1593,13 +1598,30 @@ export interface NoticesPruneDb {
   tableExists?(table: string): Promise<boolean>;
 }
 
-/** Remove up to `limit` notices created before `before`, oldest first. */
-export async function deleteNoticesOlderThan(
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * How long the Inbox keeps an item after it was last recorded: its first
+ * record, its latest replacement, or, for an alert, its fix, whichever is
+ * latest. Fixed rather than configured, so no other setting moves it.
+ */
+export const NOTICE_KEPT_MS = 90 * DAY_MS;
+
+/** How long the Inbox keeps a Done item, counted from when it was marked Done. */
+export const DONE_NOTICE_KEPT_MS = 365 * DAY_MS;
+
+/**
+ * Remove up to `limit` notices past the Inbox's windows at `now`, oldest
+ * first: an item {@link NOTICE_KEPT_MS} after it was last recorded, a Done item
+ * {@link DONE_NOTICE_KEPT_MS} after it was marked Done, and never an alert
+ * that is still open.
+ */
+export async function deleteExpiredNotices(
   db: NoticesPruneDb,
-  before: Date,
+  now: Date,
   limit: number
 ): Promise<number> {
-  const prunable = prunableBefore(before);
+  const prunable = expiredAt(now);
   const old = await db.select<{ id: string }>(NOTICES_TABLE, {
     // The ids alone: every row also carries its snapshot, which a delete
     // by id never needs to read.
@@ -1619,25 +1641,51 @@ export async function deleteNoticesOlderThan(
   });
 }
 
-/** What makes a notice prunable: old by both its times, and not an open alert. */
-function prunableBefore(
-  before: Date
-): (VersionsWhereCondition | VersionsWhere)[] {
+/**
+ * What makes a notice expired at `now`. Both cutoffs are instants computed
+ * here and passed as values, never date arithmetic in SQL, so every dialect
+ * compares the same instants.
+ */
+function expiredAt(now: Date): (VersionsWhereCondition | VersionsWhere)[] {
+  const recordedBefore = new Date(now.getTime() - NOTICE_KEPT_MS);
+  const doneBefore = new Date(now.getTime() - DONE_NOTICE_KEPT_MS);
   return [
-    { column: "createdAt", op: "<", value: before },
-    // Old by its latest report too: a changed repeat keeps its first
-    // `createdAt` but is as new as its `updatedAt`.
-    {
-      or: [
-        { column: "updatedAt", op: "IS NULL" },
-        { column: "updatedAt", op: "<", value: before },
-      ],
-    },
+    // Every expired notice was first recorded before the shorter cutoff (a
+    // Done one is marked Done after it is recorded), so this holds for both
+    // windows and lets the `createdAt` index find them, oldest first.
+    { column: "createdAt", op: "<", value: recordedBefore },
     // An alert still open stays until it is fixed, however old.
     {
       or: [
         { column: "intent", op: "=", value: "activity" },
         { column: "resolvedAt", op: "IS NOT NULL" },
+      ],
+    },
+    {
+      or: [
+        // Not Done: kept from when it was last recorded. A changed repeat
+        // keeps its first `createdAt` but is as new as its `updatedAt`, and an
+        // alert fixed today is as new as its fix, so a long-open alert is
+        // still shown fixed rather than gone at once.
+        {
+          and: [
+            { column: "doneAt", op: "IS NULL" },
+            {
+              or: [
+                { column: "updatedAt", op: "IS NULL" },
+                { column: "updatedAt", op: "<", value: recordedBefore },
+              ],
+            },
+            {
+              or: [
+                { column: "resolvedAt", op: "IS NULL" },
+                { column: "resolvedAt", op: "<", value: recordedBefore },
+              ],
+            },
+          ],
+        },
+        // Done: kept from when it was marked Done, however old the item.
+        { column: "doneAt", op: "<", value: doneBefore },
       ],
     },
   ];

@@ -13,7 +13,12 @@
  * @packageDocumentation
  */
 
-import type { PluginContext, AITaskDeclaration, AITaskShape } from "nextly";
+import type {
+  PluginContext,
+  AITaskDeclaration,
+  AITaskShape,
+  PluginAuditDeclaration,
+} from "nextly";
 
 /** @public The plugin entry point — wraps a definition for `defineConfig({ plugins })`. */
 export { definePlugin } from "nextly";
@@ -441,6 +446,29 @@ export type {
   PluginAuditDeclaration,
   PluginHookPointDeclaration,
 } from "nextly";
+
+/**
+ * @experimental One kind a plugin writes, as `contributes.audit.kinds` lists
+ * it: `{ kind, metadataKeys?, type, label }`, where `type` is the Type the
+ * kind's rows are filed under in the activity log and `label` says what the
+ * kind is in plain words; or, the older way, `{ kind, metadataKeys? }`, filed
+ * under "Data and system" by its raw name. A `type` and a `label` come
+ * together or not at all, and once one kind gives them every kind of the
+ * plugin must, or the app refuses to start. Read off `PluginAuditDeclaration`
+ * itself, so it cannot drift from what core accepts. Additive and
+ * experimental with the rest of `contributes.audit`.
+ */
+export type PluginAuditKindDeclaration =
+  PluginAuditDeclaration["kinds"][number];
+
+/**
+ * @experimental The Types a plugin's kind may be filed under: `content`,
+ * `settings`, `people` (people and access), `security` (sign-ins and
+ * security), `agents` (agents and AI access) and `data` (data and system).
+ */
+export type PluginAuditKindType = NonNullable<
+  PluginAuditKindDeclaration["type"]
+>;
 
 /**
  * Private files in a plugin's own collections.
@@ -907,6 +935,17 @@ export type {
   QueuedEmailStatus,
   PluginCollectionTransaction,
 } from "nextly";
+
+/**
+ * @experimental A dry run of `ctx.services.collections.updateEntry`
+ * (`ServiceOpts.dryRun`): the update made in full and rolled back.
+ * `PluginUpdateDryRun` is what the option takes, `PluginUpdateResult` what
+ * the update resolves to, and `DRY_RUN_CONTEXT` the hook context key a dry
+ * run's hooks are handed, `true`, so a hook whose effect a rollback cannot
+ * undo leaves it to the update that commits. See STABILITY.md.
+ */
+export type { PluginUpdateDryRun, PluginUpdateResult } from "nextly";
+export { DRY_RUN_CONTEXT } from "nextly";
 
 /**
  * A document's history for a plugin: `ctx.services.versions` (`PluginVersionsService`: reading
@@ -1549,10 +1588,12 @@ export {
 /**
  * Resized copies of stored images, for a plugin showing an image at a known
  * width: `ctx.services.media.copyOf(source, width)` answers a copy's address
- * (`MediaCopy`), or `null` when the image is to be used as it is. Copies come
- * only at `MEDIA_COPY_WIDTHS`, and any other width is served the nearest
- * (`nearestMediaCopyWidth`), so a plugin can build `srcset` from the same
- * list the server keeps.
+ * (`MediaCopy`), or `null` when the image is to be used as it is. It is a
+ * media read, checked as the call's options name it: called naming nobody on a
+ * site whose Public role may not read media, it is refused, so a plugin acting
+ * as itself passes `{ as: "system" }`. Copies come only at `MEDIA_COPY_WIDTHS`,
+ * and any other width is served the nearest (`nearestMediaCopyWidth`), so a
+ * plugin can build `srcset` from the same list the server keeps.
  * @experimental until a first-party plugin serves them on a deployed site.
  */
 export {

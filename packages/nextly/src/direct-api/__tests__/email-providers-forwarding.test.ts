@@ -18,7 +18,7 @@ function build() {
   const updateProvider = vi.fn().mockResolvedValue({ id: "ep_1" });
   const ctx = {
     emailProviderService: { createProvider, updateProvider },
-    defaultConfig: {},
+    defaultConfig: { overrideAccess: true },
   } as unknown as NextlyContext;
 
   return {

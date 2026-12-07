@@ -110,7 +110,12 @@ function pagePreviewBreakpoints(
       reader: async () => {
         const { getCachedNextly } = await import("@nextlyhq/plugin-sdk");
         const nextly = await getCachedNextly();
-        return { findSingle: args => nextly.findSingle(args) };
+        // Trusted unless the call says otherwise: the preview's sizes come
+        // from the site style for whoever is editing.
+        return {
+          findSingle: args =>
+            nextly.findSingle({ overrideAccess: true, ...args }),
+        };
       },
       // The code tier, which always holds the core blocks' looks.
       defaults: configStyle,

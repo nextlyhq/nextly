@@ -40,6 +40,7 @@ import type React from "react";
 import {
   actorPhraseParts,
   actorSubject,
+  agentDoorWord,
 } from "@admin/components/features/versions/history-story-attribution";
 import { FrameState } from "@admin/components/features/widgets/frame/card-state";
 import { useCollectionLabel } from "@admin/components/features/widgets/frame/collection-label";
@@ -105,10 +106,10 @@ function repeatText(activity: Activity): string {
 }
 
 /**
- * The width from which a row's title says the whole phrase: Tailwind's `xl`. Below it the title
- * keeps who acted and what they did ("Docs Agent saved Doc 1"), and what stood behind them
- * (for Sara, from the command line, approved on phone) moves to the meta line, so the
- * sentence's verb is not pushed past what the row shows.
+ * The width from which a person's row says the whole phrase in its title: Tailwind's `xl`. Below
+ * it the title keeps who acted and what they did ("Ana saved Doc 1"), and what stood behind them
+ * (from the command line, approved in the admin) moves to the meta line, so the sentence's verb
+ * is not pushed past what the row shows. An agent's row is split at every width (`isAgentRow`).
  */
 const WHOLE_PHRASE_QUERY = "(min-width: 80rem)";
 
@@ -118,26 +119,76 @@ function partsOf({ activity }: ActivityRow) {
 }
 
 /**
+ * Whether an agent made the row for someone. Its title leads with the agent at every width
+ * ("Docs Agent published Spring menu"), and who it acted for goes on the line under it, so agent
+ * work reads as the agent's rather than disappearing into the person's own rows.
+ */
+function isAgentRow({ activity }: ActivityRow): boolean {
+  return Boolean(activity.attribution?.agentName);
+}
+
+/**
+ * How the card lays its rows out: `narrow` stacked rows split every phrase, below the width
+ * that holds it; a `table` (the large tier) gives the split phrase its own column, which it
+ * draws only when an agent's row is among those drawn (`howColumn`), and then splits every row,
+ * so one table never says the clauses in two places.
+ */
+interface ActivityLayout {
+  narrow: boolean;
+  table: boolean;
+  howColumn: boolean;
+}
+
+/** Whether `row`'s title holds only who acted, its clauses going to the meta line or column. */
+function isSplit(row: ActivityRow, layout: ActivityLayout): boolean {
+  return layout.narrow || (layout.table && layout.howColumn) || isAgentRow(row);
+}
+
+/**
+ * The door an agent's row came through, in words ("Command line"); nothing on any other row, and
+ * nothing where the phrase's clauses already name it: "from the command line", or "with" the key
+ * the agent used.
+ */
+function doorWordOf(row: ActivityRow): string | undefined {
+  const attribution = row.activity.attribution;
+  if (!isAgentRow(row) || attribution?.actorIsKey === true) return undefined;
+  return agentDoorWord(attribution?.door);
+}
+
+/**
+ * What stood behind a split row's actor, in order: the phrase's clauses ("for Ana", "approved on
+ * phone"), then the door ("Command line").
+ */
+function howParts(row: ActivityRow): string[] {
+  const { clauses } = partsOf(row);
+  const door = doorWordOf(row);
+  return door === undefined ? clauses : [...clauses, door];
+}
+
+/**
  * The same as a screen reader hears it: the dot is a pause to the eye and is said as a comma,
- * "Ana updated Site style, 12 times". Where the title is split (`narrow`), the whole sentence,
- * clauses in place, since the meta line's clauses read badly after the title; then the
- * collection and when, which the row's hidden text would otherwise have said. Nothing for a row
+ * "Ana updated Site style, 12 times". Where a stacked row's title is split, the whole sentence,
+ * clauses in place, since the meta line's clauses read badly after the title; then the door
+ * word, the collection and when, which the row's hidden text would otherwise have said. A
+ * table's cells are read on their own, so there only the count is added. Nothing for a row
  * whose title already reads well.
  */
 function activitySpoken(
   row: ActivityRow,
-  narrow: boolean,
+  layout: ActivityLayout,
   now: number
 ): string | undefined {
   const { activity, settings } = row;
   const repeat = repeatText(activity);
-  const split = narrow && partsOf(row).clauses.length > 0;
+  const how = howParts(row);
+  const split = !layout.table && isSplit(row, layout) && how.length > 0;
   if (repeat === "" && !split) return undefined;
   const subject = activitySubject(activity, settings);
   const sentence = `${actorSubject(activity.user.name, activity.attribution ?? {})} ${activity.action} ${subject}`;
   const counted = repeat === "" ? sentence : `${sentence}, ${repeat.slice(3)}`;
   if (!split) return counted;
   const where = [
+    doorWordOf(row),
     activity.collectionLabel,
     formatRelativeTime(activity.timestamp, now),
   ].filter(part => part !== undefined && part !== "");
@@ -167,32 +218,36 @@ function activitySubject(activity: Activity, settings: boolean): string {
 }
 
 /**
- * What a row's title says: who did what to which document, and how many times. Wide, the actor
- * with who stood behind them ("Docs Agent, for Ana, approved on phone,") is the sentence's
- * subject; `narrow`, only its lead ("Docs Agent"), the clauses going to the meta line.
+ * What a row's title says: who did what to which document, and how many times. A split row says
+ * only the phrase's lead ("Docs Agent saved Doc 1"), the clauses going to the meta line; an
+ * unsplit one says the actor with what stood behind them ("Ana, from the command line,") as the
+ * sentence's subject.
  */
-function activityTitle(row: ActivityRow, narrow: boolean): string {
+function activityTitle(row: ActivityRow, layout: ActivityLayout): string {
   const { activity, settings } = row;
   const subject = activitySubject(activity, settings);
-  const actor = narrow
+  const actor = isSplit(row, layout)
     ? partsOf(row).lead
     : actorSubject(activity.user.name, activity.attribution ?? {});
   return `${actor} ${activity.action} ${subject}${repeatText(activity)}`;
 }
 
 /**
- * The meta field a narrow row's clauses go to, before the collection, each its own part of the
- * line: "for Ana · approved on phone · Posts".
+ * The meta field a split row's clauses go to, before the collection, each its own part of the
+ * line: "for Ana · approved on phone · Command line · Posts". Nothing for a row that is not
+ * split, whose title already says them.
  */
-const howField: ListField<ActivityRow> = {
-  key: "how",
-  label: "How",
-  role: "meta",
-  present: row => {
-    const { clauses } = partsOf(row);
-    return clauses.length > 0 ? clauses.join(" · ") : undefined;
-  },
-};
+function howField(layout: ActivityLayout): ListField<ActivityRow> {
+  return {
+    key: "how",
+    label: "How",
+    role: "meta",
+    present: row => {
+      const how = isSplit(row, layout) ? howParts(row) : [];
+      return how.length > 0 ? how.join(" · ") : undefined;
+    },
+  };
+}
 
 /**
  * The feed's rows as a list: the actor's avatar leads, the title says who did what, the meta
@@ -206,13 +261,15 @@ const howField: ListField<ActivityRow> = {
  */
 function activityListModel(
   now: number,
-  narrow: boolean
+  layout: ActivityLayout
 ): ListModel<ActivityRow> {
   return {
     titleLabel: "Activity",
-    titleOf: row => activityTitle(row, narrow),
-    spokenOf: row => activitySpoken(row, narrow, now),
+    titleOf: row => activityTitle(row, layout),
+    spokenOf: row => activitySpoken(row, layout, now),
     hrefOf: ({ href }) => href,
+    // The person's avatar, on an agent's row too: the agent acted as them, with their access,
+    // and the line under the title names them.
     leadingOf: ({ activity }) => (
       <Avatar className="size-full">
         <AvatarImage src={adminMediaSrc(activity.user.avatar)} alt="" />
@@ -223,8 +280,10 @@ function activityListModel(
         </AvatarFallback>
       </Avatar>
     ),
+    // A table draws a column for every field, so there the clauses' column is drawn only when
+    // a row needs it; a stacked row drops a meta field it has nothing for.
     fields: [
-      ...(narrow ? [howField] : []),
+      ...(layout.table && !layout.howColumn ? [] : [howField(layout)]),
       {
         key: "collection",
         label: "Collection",
@@ -294,9 +353,10 @@ export const TeamActivityCard: React.FC<TeamActivityCardProps> = ({
 }) => {
   // A relative time is read again as time passes: the clock ticks.
   const { tier, drawn, density, now } = useListCard(settings.limit);
-  // Split only as stacked rows: the large tier draws a table, whose title column has the room
-  // for the whole phrase and whose cells would read the clauses a second time.
-  const narrow = !useMediaQuery(WHOLE_PHRASE_QUERY) && tier !== "large";
+  // The large tier draws a table, whose title column has the room for a person's whole phrase;
+  // stacked rows split it below the width that holds it.
+  const table = tier === "large";
+  const narrow = !useMediaQuery(WHOLE_PHRASE_QUERY) && !table;
   const labelOf = useCollectionLabel();
   // Each row opens where every other link to its document opens.
   const addressOf = useDocumentAddress();
@@ -320,9 +380,10 @@ export const TeamActivityCard: React.FC<TeamActivityCardProps> = ({
     ];
   });
   if (rows.length === 0) return <EmptyState />;
+  const howColumn = rows.slice(0, drawn).some(isAgentRow);
   return (
     <ListCard
-      model={activityListModel(now, narrow)}
+      model={activityListModel(now, { narrow, table, howColumn })}
       rows={rows}
       drawn={drawn}
       total={listTotal(data)}

@@ -47,7 +47,7 @@ const NONE_VALUE = "none";
 const CREATE_VALUE = "create";
 
 /** A part of the list set apart from the one above it, as a rule would. */
-const PART_APART = "mt-1 border-t pt-1";
+const PART_APART = "nx-pb-hf-choices__part";
 
 /** More choices than this, and the menu offers a search above them. */
 const SEARCH_ABOVE = 10;
@@ -225,7 +225,7 @@ export function SetAreaPicker({
           <span className="nx-pb-hf-picture" aria-hidden="true">
             {picture(regionsOf(area, chosen?.id))}
           </span>
-          <span className="truncate font-medium">
+          <span className="nx-pb-hf__name">
             {triggerWords(value, chosen, answer === undefined)}
           </span>
         </>
@@ -235,7 +235,7 @@ export function SetAreaPicker({
         ref={listRoot}
         label={`Components to use as the ${area}`}
         defaultValue={chosen === undefined ? NONE_VALUE : rowValue(chosen)}
-        className="rounded-md"
+        className="nx-pb-hf-choices"
         // A cut list is filtered by the server; a whole one here, by name,
         // which is what each row's value says.
         shouldFilter={!cut}
@@ -253,7 +253,7 @@ export function SetAreaPicker({
         <CommandList
           id={listId}
           label={`Components to use as the ${area}`}
-          className="max-h-80 p-1"
+          className="nx-pb-hf-choices__list"
         >
           <CommandEmpty>No component matches.</CommandEmpty>
           <ChoiceGroups
@@ -301,7 +301,7 @@ function CreateRow({
           close();
           onCreate();
         }}
-        className="px-2 py-1.5 text-sm"
+        className="nx-pb-hf-choices__create"
       >
         {area === "header" ? "+ Create a header" : "+ Create a footer"}
       </CommandItem>
@@ -462,7 +462,9 @@ function ListNote({
     : listNote(area, answer, failed);
   if (note === null) return null;
   return (
-    <p className="border-t px-3 py-2 text-xs text-muted-foreground">{note}</p>
+    <p className="nx-pb-hf-choices__note nx-pb-hf-choices__note--below">
+      {note}
+    </p>
   );
 }
 

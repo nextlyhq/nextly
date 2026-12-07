@@ -574,15 +574,18 @@ describe.each(getConfiguredTestDialects())(
         expect(await tables()).toContain("fg_pscn_hero_locales");
         // The translations are written and read in each language.
         const { item } = (await nextly.create({
+          overrideAccess: true,
           collection: "pscn_pages",
           data: { title: "home", hero: { heading: "Hello" } },
         } as never)) as unknown as { item: { id: string } };
         const inEnglish = (await nextly.findByID({
+          overrideAccess: true,
           collection: "pscn_pages",
           id: String(item.id),
           depth: 1,
         } as never)) as { hero: { id: string; heading: string } };
         await nextly.update({
+          overrideAccess: true,
           collection: "pscn_pages",
           id: String(item.id),
           locale: "es",
@@ -594,6 +597,7 @@ describe.each(getConfiguredTestDialects())(
         const read = async (locale: string) =>
           (
             (await nextly.findByID({
+              overrideAccess: true,
               collection: "pscn_pages",
               id: String(item.id),
               depth: 1,

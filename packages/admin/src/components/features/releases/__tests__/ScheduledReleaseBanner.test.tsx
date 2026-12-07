@@ -24,6 +24,43 @@ const { canFor, containing, removeMember } = vi.hoisted(() => ({
 }));
 
 vi.mock("@admin/hooks/useCan", () => ({ useCan: (s: string) => canFor(s) }));
+// The capabilities as the product derives them from the grants `canFor`
+// holds, so creating or publishing releases reads them, as it does.
+vi.mock("@admin/hooks/useCurrentUserPermissions", async importOriginal => {
+  const real =
+    await importOriginal<
+      typeof import("@admin/hooks/useCurrentUserPermissions")
+    >();
+  return {
+    ...real,
+    useCurrentUserPermissions: () => ({
+      capabilities: real.buildCapabilities(
+        [
+          "read-content-releases",
+          "create-content-releases",
+          "publish-content-releases",
+        ].filter(slug => canFor(slug)),
+        false,
+        undefined
+      ),
+    }),
+  };
+});
+
+/** A role that holds none of the releases grants. */
+const NO_RELEASE_GRANT = (slug: string) => !slug.includes("content-releases");
+// The scheduled-work warning above the banner has its own read, answered
+// here: its tests are `ScheduledWorkWarnings.test.tsx`.
+const { scheduledWork } = vi.hoisted(() => ({
+  scheduledWork: vi.fn((_document: unknown, _options: unknown) => ({
+    data: undefined as unknown,
+  })),
+}));
+vi.mock("@admin/hooks/queries/useScheduledWork", async importOriginal => ({
+  ...(await importOriginal<object>()),
+  useScheduledWork: (document: unknown, options: unknown) =>
+    scheduledWork(document, options),
+}));
 vi.mock("@admin/hooks/queries/useReleases", async importOriginal => ({
   ...(await importOriginal<object>()),
   useReleasesContaining: (
@@ -74,6 +111,8 @@ beforeEach(() => {
   canFor.mockImplementation(() => true);
   containing.mockReset();
   containing.mockReturnValue({ data: undefined, isError: false });
+  scheduledWork.mockReset();
+  scheduledWork.mockReturnValue({ data: undefined });
 });
 
 describe("when the document is in a scheduled release", () => {
@@ -287,10 +326,10 @@ describe("when it should say nothing at all", () => {
     expect(container.textContent).toBe("");
   });
 
-  it("does not ask at all when the reader may not read releases", () => {
+  it("does not ask at all when the reader holds no releases grant", () => {
     // `/api/releases` is gated, so an unentitled reader would otherwise produce
     // a 403 under every document they open.
-    canFor.mockImplementation(slug => slug !== "read-content-releases");
+    canFor.mockImplementation(NO_RELEASE_GRANT);
     render(<ScheduledReleaseBanner document={DOC} onDefaultLocale />);
     expect(containing).toHaveBeenCalledWith(DOC, false);
   });
@@ -472,4 +511,70 @@ describe("its clock", () => {
       })
     ).toBe(1);
   });
+});
+
+describe("while scheduled work isn't running", () => {
+  const LATE = { data: { access: "releases", level: "late" } };
+
+  it("says so in its own strip ABOVE the banner, which stays as it is", () => {
+    showing([release()]);
+    const { container: plain } = render(
+      <ScheduledReleaseBanner document={DOC} onDefaultLocale />
+    );
+    const before = plain.innerHTML;
+    plain.remove();
+
+    scheduledWork.mockReturnValue(LATE);
+    const { container } = render(
+      <ScheduledReleaseBanner document={DOC} onDefaultLocale />
+    );
+    const [strip, banner] = Array.from(container.children);
+    expect(strip).toHaveAttribute(
+      "data-testid",
+      "scheduled-work-document-strip"
+    );
+    expect(strip).toHaveTextContent(
+      "Scheduled publishing isn’t running; this won’t go out on time."
+    );
+    // The banner below is the one drawn without the warning, unchanged.
+    expect(banner?.outerHTML).toBe(before);
+    // Asked about the site, since a scheduled release holds the document.
+    expect(scheduledWork).toHaveBeenCalledWith(DOC, { siteWide: true });
+  });
+
+  it("is not drawn for a release that stopped, which says so itself", () => {
+    showing([release({ state: "blocked" })]);
+    scheduledWork.mockReturnValue(LATE);
+    render(<ScheduledReleaseBanner document={DOC} onDefaultLocale />);
+    expect(screen.queryByTestId("scheduled-work-document-strip")).toBeNull();
+    expect(scheduledWork).toHaveBeenCalledWith(DOC, { siteWide: false });
+  });
+
+  it("is drawn for a reader who may not read releases, from the document's own answer", () => {
+    canFor.mockImplementation(NO_RELEASE_GRANT);
+    scheduledWork.mockReturnValue({
+      data: { access: "document", document: DOC, delayed: true },
+    });
+    render(<ScheduledReleaseBanner document={DOC} onDefaultLocale />);
+    expect(
+      screen.getByTestId("scheduled-work-document-strip")
+    ).toHaveTextContent("Ask an administrator to fix it.");
+    // The releases list was never asked for that reader.
+    expect(containing).toHaveBeenCalledWith(DOC, false);
+  });
+});
+
+describe("a role that may create or publish releases, with no read grant", () => {
+  it.each(["create-content-releases", "publish-content-releases"])(
+    "sees the banner on a scheduled document with only %s, as reading is implied",
+    grant => {
+      canFor.mockImplementation(
+        slug => !slug.includes("content-releases") || slug === grant
+      );
+      showing([release()]);
+      render(<ScheduledReleaseBanner document={DOC} onDefaultLocale />);
+      expect(containing).toHaveBeenCalledWith(DOC, true);
+      expect(screen.getByText(/goes live/)).toBeInTheDocument();
+    }
+  );
 });

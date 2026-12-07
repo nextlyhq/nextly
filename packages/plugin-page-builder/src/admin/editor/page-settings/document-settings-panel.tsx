@@ -109,10 +109,10 @@ export function DocumentSettingsPanel({
   return (
     <section
       aria-labelledby={headingId}
-      className="nx-pb-doc-settings"
+      className="nx-pb-setting__panel"
       data-document-settings={kind}
     >
-      <h2 id={headingId} className="nx-pb-doc-settings__heading">
+      <h2 id={headingId} className="nx-pb-setting__heading">
         {words.heading}
       </h2>
       {title === null ? null : <TitleRow field={title} fixed={fixed} />}
@@ -337,7 +337,10 @@ function CopyAddress({ path }: { path: string }): JSX.Element {
       title={copied ? "Copied" : "Copy address"}
       onClick={copy}
     >
-      <Icon aria-hidden="true" className="nx-pb-doc-settings__copy-icon" />
+      <Icon
+        aria-hidden="true"
+        className="nx-pb-setting__icon nx-pb-setting__icon--small"
+      />
     </Button>
   );
 }
