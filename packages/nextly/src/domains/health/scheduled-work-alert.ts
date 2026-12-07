@@ -13,7 +13,8 @@
  *
  * What was last recorded is remembered per install, and an unchanged answer
  * is not recorded again for five minutes; then it is, so a person given the
- * permission since receives it.
+ * permission since receives it, and the count of waiting emails is read
+ * again.
  *
  * @module domains/health/scheduled-work-alert
  */
@@ -75,16 +76,14 @@ export async function recordScheduledWorkAlert(
       });
       return;
     }
-    const data: ScheduledWorkNoticeData = {
-      level: health.level,
-      lastPassStartedAt: health.lastPassStartedAt,
-      missedReleases: health.missedReleases,
-      // Queued email waits on the same stopped queue: said here, in this
-      // one alert, rather than as a second one about email.
-      waitingEmails: await lateQueuedEmails(adapter, now),
-    };
     const incident = incidentOf(health);
-    const report = JSON.stringify({ incident, data });
+    // The answer as read, before anything more is asked of the queue: an
+    // unchanged one recorded in the last five minutes is left as it stands.
+    const report = JSON.stringify({
+      incident,
+      level: health.level,
+      missedReleases: health.missedReleases,
+    });
     const last = lastRecorded.get(notices);
     if (
       last !== undefined &&
@@ -93,6 +92,14 @@ export async function recordScheduledWorkAlert(
     ) {
       return;
     }
+    const data: ScheduledWorkNoticeData = {
+      level: health.level,
+      lastPassStartedAt: health.lastPassStartedAt,
+      missedReleases: health.missedReleases,
+      // Queued email waits on the same stopped queue: said here, in this
+      // one alert, rather than as a second one about email.
+      waitingEmails: await lateQueuedEmails(adapter, now),
+    };
     const written = await notices.recordForAudience({
       kind: SCHEDULED_WORK_NOTICE,
       subjectId: SCHEDULED_WORK_SUBJECT,
