@@ -1,0 +1,299 @@
+/**
+ * Every schema save of a Schema Builder collection or Single that names a review workflow is
+ * judged before it writes, and keeps what the workflow needs, on every road a schema save takes.
+ *
+ * On every dialect:
+ * - the standalone schema routes (`nextly/api/collections-schema-detail`,
+ *   `nextly/api/singles-schema-detail`) take no workflow but keep the stored one: saving history
+ *   on keeps its drafts and the attachment, and switching history off is refused, the row as it
+ *   was;
+ * - a save that only turns localization off is refused, before it writes, where the draft split
+ *   would then read a localized field group from a document with no language;
+ * - a save that changes nothing a workflow reads (its description) is judged all the same: where
+ *   the entity could no longer keep drafts, it is refused, and where it can, it goes through.
+ *
+ * The localized-field-group rule applies only to a database laid out as an earlier release laid
+ * it out (`setPerLanguageStorage(false)`); every installation today keeps every translatable field
+ * per language. It is the one setting a workflow's attachment depends on that a save of
+ * localization changes, so these tests stand in for that layout after the entity is made.
+ */
+// Set before the harness boots (env validation reads it once).
+process.env.NEXTLY_SECRET =
+  process.env.NEXTLY_SECRET ??
+  "test-secret-must-be-at-least-32-characters-long!!";
+
+import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { PATCH as patchCollectionRoute } from "../../../api/collections-schema-detail";
+import { PATCH as patchSingleRoute } from "../../../api/singles-schema-detail";
+import { buildClaims } from "../../../auth/jwt/claims";
+import { signAccessToken } from "../../../auth/jwt/sign";
+import { resetSessionStandingForTests } from "../../../auth/session/session-standing";
+import { defineFieldGroup, text } from "../../../config";
+import { dispatchCollections } from "../../../dispatcher/handlers/collection-dispatcher";
+import { dispatchSingles } from "../../../dispatcher/handlers/single-dispatcher";
+import {
+  createTestNextly,
+  getConfiguredTestDialects,
+  type TestDialect,
+  type TestNextly,
+} from "../../../plugins/test-nextly";
+import type { ServiceContainer } from "../../../services";
+import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
+import { setPerLanguageStorage } from "../../i18n/per-language-storage";
+import { workflowAttachedTo } from "../registry";
+
+// Runs on per-language storage, as every installation does; a test standing in for the earlier
+// layout moves the hook itself, and the harness puts it back before the next test.
+perLanguageStorageSuite();
+
+/** Slugs of this file's own, so files sharing a database never share a table. */
+const NEWS = "bws_news";
+const HOME = "bws_home";
+const SEO = "bws_seo";
+
+/** A field group translated per language, which a document with no language cannot draft. */
+const seo = defineFieldGroup({
+  slug: SEO,
+  localized: true,
+  fields: [text({ name: "caption" })],
+});
+
+const FIELDS = [
+  { name: "title", type: "text" },
+  { name: "seo", type: "component", component: SEO },
+];
+
+type Doc = Record<string, unknown>;
+type Kind = "collection" | "single";
+
+let current: TestNextly | undefined;
+
+afterEach(async () => {
+  vi.unstubAllEnvs();
+  try {
+    await current?.destroy();
+  } finally {
+    current = undefined;
+    resetSessionStandingForTests();
+  }
+});
+
+const app = (): TestNextly => {
+  if (!current) throw new Error("not booted");
+  return current;
+};
+
+async function boot(dialect: TestDialect): Promise<TestNextly> {
+  current = await createTestNextly({
+    dialect,
+    fieldGroups: [seo],
+    localization: { locales: ["en", "es"], defaultLocale: "en" },
+  });
+  expect(current.adapter.dialect).toBe(dialect);
+  // The Builder applies what it saves only in development.
+  vi.stubEnv("NODE_ENV", "development");
+  return current;
+}
+
+/** Makes `kind`'s entity through the Builder's own route, on the built-in Review. */
+async function make(kind: Kind, settings: Doc = {}): Promise<void> {
+  const shared = {
+    status: true,
+    versions: true,
+    workflow: "review",
+    fields: FIELDS,
+    ...settings,
+  };
+  if (kind === "collection") {
+    await dispatchCollections(
+      {} as ServiceContainer,
+      "createCollection",
+      {},
+      { name: NEWS, label: "News", ...shared }
+    );
+  } else {
+    await dispatchSingles(
+      "createSingle",
+      {},
+      { slug: HOME, label: "Home", ...shared }
+    );
+  }
+}
+
+/** Saves `kind`'s entity's schema through the Builder's own route. */
+async function builderSave(kind: Kind, body: Doc): Promise<unknown> {
+  return kind === "collection"
+    ? dispatchCollections(
+        {} as ServiceContainer,
+        "updateCollection",
+        { collectionName: NEWS },
+        body
+      )
+    : dispatchSingles("updateSingleSchema", { slug: HOME }, body);
+}
+
+const SLUG: Record<Kind, string> = { collection: NEWS, single: HOME };
+const TABLE: Record<Kind, string> = {
+  collection: "dynamic_collections",
+  single: "dynamic_singles",
+};
+
+/** The registry row as stored. */
+async function rowOf(kind: Kind): Promise<Doc | undefined> {
+  const rows = await (
+    app().adapter as unknown as DrizzleAdapter
+  ).executeQuery<Doc>(
+    `SELECT * FROM ${TABLE[kind]} WHERE slug = '${SLUG[kind]}'`
+  );
+  return rows[0];
+}
+
+/** Whether a registry row's history keeps drafts: its JSON as a string on SQLite. */
+function draftsKept(row: Doc | undefined): boolean {
+  const raw = row?.versions;
+  const versions = (typeof raw === "string" ? JSON.parse(raw) : raw) as {
+    drafts?: { enabled?: boolean };
+  } | null;
+  return versions?.drafts?.enabled === true;
+}
+
+/** A super-admin's session headers: the first user created is the super-admin. */
+async function superAdminSession(): Promise<Record<string, string>> {
+  const seeder = app().getService("permissionSeedService") as unknown as {
+    seedSystemPermissions: () => Promise<unknown>;
+  };
+  await seeder.seedSystemPermissions();
+  const direct = app().nextly as unknown as {
+    users: {
+      create(a: {
+        email: string;
+        password: string;
+        data: Record<string, unknown>;
+      }): Promise<{ item: { id: string } }>;
+    };
+  };
+  const userId = (
+    await direct.users.create({
+      email: "owner@example.com",
+      password: "Password123!",
+      data: { name: "Owner", isActive: true },
+    })
+  ).item.id;
+  const token = await signAccessToken(
+    buildClaims({
+      userId,
+      email: "owner@example.com",
+      name: "Owner",
+      image: null,
+      roleIds: [],
+      sessionEpoch: 0,
+    }),
+    process.env.NEXTLY_SECRET!
+  );
+  return {
+    cookie: `nextly_session=${token}`,
+    "content-type": "application/json",
+  };
+}
+
+/** Sends `body` to `kind`'s standalone schema route's PATCH, answering its status. */
+async function routeSave(kind: Kind, body: Doc): Promise<number> {
+  const path =
+    kind === "collection" ? "/api/collections/schema" : "/api/singles/schema";
+  const request = new Request(`http://localhost${path}/${SLUG[kind]}`, {
+    method: "PATCH",
+    headers: await superAdminSession(),
+    body: JSON.stringify(body),
+  });
+  const params = { params: Promise.resolve({ slug: SLUG[kind] }) };
+  const response =
+    kind === "collection"
+      ? await patchCollectionRoute(request, params)
+      : await patchSingleRoute(request, params);
+  return response.status;
+}
+
+const KINDS: readonly Kind[] = ["collection", "single"];
+
+describe.each(getConfiguredTestDialects())(
+  "every schema save of a Builder entity naming a workflow is judged (%s)",
+  dialect => {
+    it.each(KINDS)(
+      "the %s schema route keeps drafts and the workflow when history is saved on",
+      async kind => {
+        await boot(dialect);
+        await make(kind);
+
+        expect(await routeSave(kind, { versions: true })).toBe(200);
+
+        const row = await rowOf(kind);
+        expect(row?.workflow).toBe("review");
+        expect(draftsKept(row)).toBe(true);
+        expect(workflowAttachedTo(kind, SLUG[kind])?.workflow.slug).toBe(
+          "review"
+        );
+      }
+    );
+
+    it.each(KINDS)(
+      "the %s schema route refuses switching history off, and stores nothing",
+      async kind => {
+        await boot(dialect);
+        await make(kind);
+
+        expect(await routeSave(kind, { versions: false })).toBe(400);
+
+        const row = await rowOf(kind);
+        expect(row?.workflow).toBe("review");
+        expect(draftsKept(row)).toBe(true);
+        expect(workflowAttachedTo(kind, SLUG[kind])?.workflow.slug).toBe(
+          "review"
+        );
+      }
+    );
+
+    it.each(KINDS)(
+      "refuses a %s save that only turns localization off where its drafts would then mix languages, before it writes",
+      async kind => {
+        await boot(dialect);
+        await make(kind, { localized: true });
+        setPerLanguageStorage(false);
+
+        await expect(
+          builderSave(kind, { localized: false })
+        ).rejects.toMatchObject({
+          publicData: {
+            errors: [expect.objectContaining({ path: "workflow" })],
+          },
+        });
+        const row = await rowOf(kind);
+        expect(row?.localized === true || row?.localized === 1).toBe(true);
+      }
+    );
+
+    it.each(KINDS)(
+      "judges a %s save that changes nothing a workflow reads: refused where it could no longer keep drafts, through where it can",
+      async kind => {
+        await boot(dialect);
+        await make(kind);
+
+        // Its drafts are keyed by language: the save is judged and goes through.
+        await builderSave(kind, { description: "Kept" });
+        expect((await rowOf(kind))?.description).toBe("Kept");
+
+        // In the earlier layout its drafts would mix languages: the same save is refused.
+        setPerLanguageStorage(false);
+        await expect(
+          builderSave(kind, { description: "Changed" })
+        ).rejects.toMatchObject({
+          publicData: {
+            errors: [expect.objectContaining({ path: "workflow" })],
+          },
+        });
+        expect((await rowOf(kind))?.description).toBe("Kept");
+      }
+    );
+  }
+);

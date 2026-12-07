@@ -112,7 +112,10 @@ import type {
   UpdateSingleSchemaResult,
 } from "../../domains/singles/services/single-metadata-service";
 import type { SingleRegistryService } from "../../domains/singles/services/single-registry-service";
-import { resolveBuilderVersions } from "../../domains/versions/builder-versions";
+import {
+  builderVersionsOnSave,
+  resolveBuilderVersions,
+} from "../../domains/versions/builder-versions";
 import {
   draftSplitResponseFields,
   schemaDraftSplit,
@@ -304,30 +307,10 @@ function requestedSettings(
   stored: { versions?: unknown; workflow?: string | null } = {}
 ): Record<string, unknown> {
   const settings: Record<string, unknown> = {};
-  // Version history toggle. The registry column holds the resolved config
-  // every runtime reader tests, so the boolean is normalized before it is
-  // stored; off writes null. `status` is deliberately not passed to the
-  // resolver: it aliases to a versioned config for back-compat, which would
-  // stop the toggle from turning versioning off on a Draft/Published single.
-  // Retention without the on/off switch is ambiguous — the resolver needs
-  // the enabled state — so a retention-only patch is rejected rather than
-  // silently ignored. Mirrors the schema-detail routes.
-  if (b.versionsMaxPerDoc !== undefined && b.versions === undefined) {
-    throw NextlyError.validation({
-      errors: [
-        {
-          path: "versionsMaxPerDoc",
-          code: "MISSING_DEPENDENCY",
-          message: "versionsMaxPerDoc requires versions to be set.",
-        },
-      ],
-    });
-  }
   // Recomputed too when only the workflow changes: a named workflow keeps drafts within the
-  // history the switch turns on, as the definition's replay derives it.
-  if (b.versions !== undefined || b.workflow !== undefined) {
-    settings.versions = requestedVersions(b, stored);
-  }
+  // history the switch turns on, as the definition's replay derives it (`builderVersionsOnSave`).
+  const versions = builderVersionsOnSave(b, stored);
+  if (versions !== undefined) settings.versions = versions;
   // Cache-revalidation toggle, normalized to the resolved config the write
   // path reads; on writes null (standard tags), off writes the disable config.
   if (b.revalidate !== undefined) {
@@ -343,30 +326,6 @@ function requestedSettings(
     settings.workflow = b.workflow;
   }
   return settings;
-}
-
-/**
- * The history a Single's save stores: the switch and cap it sends, else the stored ones, with the
- * drafts its workflow needs, or that a workflow turned on before, kept until history is off.
- */
-function requestedVersions(
-  b: {
-    versions?: boolean;
-    versionsMaxPerDoc?: number | false;
-    workflow?: string | null;
-  },
-  stored: { versions?: unknown; workflow?: string | null }
-): ReturnType<typeof resolveBuilderVersions> {
-  const kept = stored.versions as
-    | { maxPerDoc?: number | false; drafts?: { enabled?: boolean } }
-    | null
-    | undefined;
-  return resolveBuilderVersions(
-    b.versions ?? (kept !== null && kept !== undefined),
-    b.versions !== undefined ? b.versionsMaxPerDoc : kept?.maxPerDoc,
-    b.workflow !== undefined ? b.workflow : stored.workflow,
-    kept?.drafts?.enabled === true
-  );
 }
 
 /**
@@ -2356,16 +2315,15 @@ export function dispatchSingles(
 }
 
 /**
- * Judge the workflow a Single names after an update, as a start judges it, when the update changes
- * it or what it needs (Draft/Published, history, the fields): the settings the update stores, and
- * the stored ones for what it leaves out.
+ * Judge a Single's update before it writes, by the one judge every schema save goes through
+ * (`judgeBuilderSave`): whenever the Single names a workflow before or after it, whatever it
+ * changes, with the settings the update stores and the stored ones for what it leaves out.
  */
 async function judgeUpdatedSingleWorkflow(
   slug: string,
   b: {
-    workflow?: unknown;
+    workflow?: string | null;
     status?: boolean;
-    versions?: unknown;
     localized?: boolean;
   },
   body: unknown,
@@ -2378,25 +2336,27 @@ async function judgeUpdatedSingleWorkflow(
   },
   updateData: Record<string, unknown>
 ): Promise<void> {
-  const fields = (body as { fields?: unknown[] }).fields;
-  const bears =
-    b.workflow !== undefined ||
-    b.status !== undefined ||
-    b.versions !== undefined ||
-    fields !== undefined;
-  if (!bears) return;
-  await judgeSingleWorkflow(
+  const { judgeBuilderSave } = await import(
+    "../../domains/dynamic-collections/services/builder-workflow-refresh"
+  );
+  await judgeBuilderSave(
+    "single",
     slug,
     {
-      status: b.status ?? existing.status === true,
-      versions:
-        updateData.versions !== undefined
-          ? updateData.versions
-          : existing.versions,
-      localized: b.localized ?? existing.localized === true,
+      status: existing.status === true,
+      versions: existing.versions,
+      localized: existing.localized === true,
+      fields: (existing.fields ?? []) as readonly unknown[],
+      workflow: existing.workflow,
     },
-    (fields ?? existing.fields ?? []) as readonly unknown[],
-    b.workflow !== undefined ? b.workflow : existing.workflow
+    {
+      status: b.status,
+      // The history this update stores, an explicit null (switched off) included.
+      versions: updateData.versions,
+      localized: b.localized,
+      fields: (body as { fields?: unknown[] }).fields,
+      workflow: b.workflow,
+    }
   );
 }
 

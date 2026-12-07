@@ -8,6 +8,7 @@
  * @module domains/versions/builder-versions
  */
 
+import { NextlyError } from "../../errors/nextly-error";
 import type { ResolvedVersionsConfig } from "../../schemas/versions/types";
 
 import { resolveVersionsConfig } from "./resolve-config";
@@ -70,6 +71,62 @@ export function resolveBuilderVersions(
       (typeof workflow === "string" && workflow !== "") || drafts === true,
     ...(safe !== undefined ? { maxPerDoc: safe } : {}),
   });
+}
+
+/** A stored history setting, a JSON string where the row was read raw (SQLite), as its config. */
+export function storedBuilderVersions(
+  value: unknown
+): { maxPerDoc?: number | false; drafts?: { enabled?: boolean } } | null {
+  const raw =
+    typeof value === "string" ? (JSON.parse(value) as unknown) : value;
+  return raw !== null && typeof raw === "object" ? raw : null;
+}
+
+/**
+ * The history a schema save of a Builder collection or Single stores, or `undefined` where the
+ * save leaves it as it is. The switch and cap it sends, else the stored ones; drafts where the
+ * workflow it names after the save needs them, or where a workflow turned them on before (kept
+ * until the switch turns history off). Every schema save goes through here: the Builder's own
+ * update, its Single update, and the standalone schema routes, which send no workflow and so
+ * keep the stored one.
+ */
+export function builderVersionsOnSave(
+  sent: {
+    versions?: boolean;
+    // As sent: coerced by `coerceBuilderMaxPerDoc`, and refused here without the switch.
+    versionsMaxPerDoc?: unknown;
+    workflow?: string | null;
+  },
+  stored: { versions?: unknown; workflow?: string | null }
+): ResolvedVersionsConfig | null | undefined {
+  // Retention without the on/off switch is ambiguous (the resolver needs the enabled state), so a
+  // retention-only save is refused rather than silently dropped. The switch and its retention
+  // always travel together from the Builder.
+  if (sent.versionsMaxPerDoc !== undefined && sent.versions === undefined) {
+    throw NextlyError.validation({
+      errors: [
+        {
+          path: "versionsMaxPerDoc",
+          code: "MISSING_DEPENDENCY",
+          message: "versionsMaxPerDoc requires versions to be set.",
+        },
+      ],
+    });
+  }
+  if (sent.versions === undefined && sent.workflow === undefined) {
+    return undefined;
+  }
+  const kept = storedBuilderVersions(stored.versions);
+  // `status` is deliberately not passed: it aliases to a versioned config for back-compat, which
+  // would stop the switch from turning history off on a Draft/Published entity.
+  return resolveBuilderVersions(
+    sent.versions ?? kept !== null,
+    sent.versions !== undefined
+      ? coerceBuilderMaxPerDoc(sent.versionsMaxPerDoc)
+      : kept?.maxPerDoc,
+    sent.workflow !== undefined ? sent.workflow : stored.workflow,
+    kept?.drafts?.enabled === true
+  );
 }
 
 /**

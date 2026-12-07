@@ -29,10 +29,6 @@ import { singlePreviewLinkLanguage } from "../domains/preview/single-link-langua
 import { withSchemaChangeExcluded } from "../domains/schema/services/schema-change-exclusion";
 import { calculateSchemaHash } from "../domains/schema/services/schema-hash";
 import {
-  coerceBuilderMaxPerDoc,
-  resolveBuilderVersions,
-} from "../domains/versions/builder-versions";
-import {
   draftSplitResponseFields,
   schemaDraftSplit,
 } from "../domains/versions/draft-split-eligibility";
@@ -238,28 +234,9 @@ export const PATCH = withErrorHandler(
       }
     }
 
-    // Version history toggle, normalized to the resolved config the registry
-    // column holds; off writes null. Mirrors the collection detail route.
-    // Retention without the on/off switch is ambiguous — the resolver needs to
-    // know whether history is enabled — so a retention-only patch is rejected
-    // rather than silently ignored. Mirrors the collection detail route.
-    if (body.versionsMaxPerDoc !== undefined && body.versions === undefined) {
-      throw NextlyError.validation({
-        errors: [
-          {
-            path: "versionsMaxPerDoc",
-            code: "MISSING_DEPENDENCY",
-            message: "versionsMaxPerDoc requires versions to be set.",
-          },
-        ],
-      });
-    }
-    if (body.versions !== undefined) {
-      updateData.versions = resolveBuilderVersions(
-        body.versions === true,
-        coerceBuilderMaxPerDoc(body.versionsMaxPerDoc)
-      );
-    }
+    // Version history: the switch and its retention are stored as the Builder's own update stores
+    // them, over the stored setting, once that is read under the lock below
+    // (`settleSchemaRouteSave`, which refuses a retention sent without the switch).
 
     // Cache-revalidation toggle, normalized to the resolved config the write
     // path reads; on writes null, off writes the disable config. Mirrors the
@@ -297,29 +274,34 @@ export const PATCH = withErrorHandler(
           getService("fieldGroupRegistryService"),
           async () => (await registry.getSingleForWrite(slug))?.fields
         );
-        const hasOverrides = Object.keys(adminOverrides).length > 0;
-        if (hasOverrides || body.fields !== undefined) {
-          // As stored, past the registry row cache: the overrides merge into it, so a cached row
-          // would write back an admin setting another instance changed a moment ago, and the
-          // field names are judged against the fields it holds now.
-          const existing = await registry.getSingleForWrite(slug);
-          if (!existing) {
-            throw NextlyError.notFound({
-              logContext: { entity: "Single", slug },
-            });
-          }
-          if (body.fields !== undefined) {
-            // A field name the Single already holds keeps working whatever its case; one this
-            // save creates is the Builder's own.
-            assertBuilderFieldNames(body.fields, existing.fields ?? []);
-          }
-          if (hasOverrides) {
-            updateData.admin = {
-              ...(existing.admin || {}),
-              ...adminOverrides,
-            };
-          }
+        // As stored, past the registry row cache, for every save: the overrides merge into it, so a
+        // cached row would write back an admin setting another instance changed a moment ago; the
+        // field names are judged against the fields it holds now; and the history the save stores
+        // and its workflow's judgement start from it.
+        const existing = await registry.getSingleForWrite(slug);
+        if (!existing) {
+          throw NextlyError.notFound({
+            logContext: { entity: "Single", slug },
+          });
         }
+        if (body.fields !== undefined) {
+          // A field name the Single already holds keeps working whatever its case; one this
+          // save creates is the Builder's own.
+          assertBuilderFieldNames(body.fields, existing.fields ?? []);
+        }
+        if (Object.keys(adminOverrides).length > 0) {
+          updateData.admin = {
+            ...(existing.admin || {}),
+            ...adminOverrides,
+          };
+        }
+        // The history this save stores and the judgement of the workflow it names, before the
+        // write, as the Builder's own update has them.
+        await (
+          await import(
+            "../domains/dynamic-collections/services/builder-workflow-refresh"
+          )
+        ).settleSchemaRouteSave("single", slug, body, existing, updateData);
 
         // Update Single (source: "ui" to enforce locking rules)
         return registry.updateSingle(slug, updateData, {
@@ -327,6 +309,14 @@ export const PATCH = withErrorHandler(
         });
       }
     );
+
+    // The workflow it names takes effect in this process, as after the Builder's own save. The
+    // route takes no workflow, so none is passed as sent.
+    await (
+      await import(
+        "../domains/dynamic-collections/services/builder-workflow-refresh"
+      )
+    ).refreshAfterBuilderSave({}, { kind: "single", slug });
 
     // Update endpoint: canonical mutation envelope so the admin gets a
     // server-authored toast message alongside the refreshed Single.

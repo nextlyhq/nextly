@@ -1806,6 +1806,9 @@ export class CollectionRegistryService extends BaseRegistryService<
           : webhooks
         : null,
       localized: r.localized === 1 || r.localized === true,
+      // The workflow a Builder collection names; null when none, or on a row written before the
+      // column existed.
+      workflow: typeof r.workflow === "string" ? r.workflow : null,
       configPath,
       schemaHash,
       schemaVersion,

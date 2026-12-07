@@ -87,7 +87,10 @@ import { relationshipTargetSlug } from "../../schema/services/relationship-key-t
 import { calculateSchemaHash } from "../../schema/services/schema-hash";
 import { assertNoNewSiblingClashes } from "../../schema/sibling-fields";
 import { buildCollectionMetadataUpsert } from "../../schema/ui-schema/metadata-sql";
-import { resolveBuilderVersions } from "../../versions/builder-versions";
+import {
+  builderVersionsOnSave,
+  resolveBuilderVersions,
+} from "../../versions/builder-versions";
 import { resolveBuilderWebhooks } from "../../webhooks/builder-webhooks";
 
 import {
@@ -1461,50 +1464,14 @@ export class DynamicCollectionService extends BaseService {
     // it). Mirrors `status` — only written when the caller explicitly sent it.
     if (updates.localized !== undefined)
       metadataUpdates.localized = updates.localized;
-    // Version history toggle. The column holds the resolved config every
-    // runtime reader tests, so the boolean is normalized before it is stored;
-    // off writes null. `status` is deliberately not passed to the resolver —
-    // it aliases to a versioned config for back-compat, which would stop the
-    // toggle from ever turning versioning off on a Draft/Published entity.
-    // Retention without the on/off switch is ambiguous — the resolver needs the
-    // enabled state — so a retention-only update is rejected rather than
-    // silently dropped. This is the chokepoint every collection-update caller
-    // reaches (the dispatcher forwards its raw body here).
-    if (
-      updates.versionsMaxPerDoc !== undefined &&
-      updates.versions === undefined
-    ) {
-      throw NextlyError.validation({
-        errors: [
-          {
-            path: "versionsMaxPerDoc",
-            code: "MISSING_DEPENDENCY",
-            message: "versionsMaxPerDoc requires versions to be set.",
-          },
-        ],
-      });
-    }
     // Recomputed too when only the workflow changes: a named workflow keeps drafts within the
-    // history the switch turns on, so the stored config follows both, as the definition's replay
-    // derives it (`resolveBuilderVersions`).
-    if (updates.versions !== undefined || updates.workflow !== undefined) {
-      const stored = collection.versions as
-        | { maxPerDoc?: number | false; drafts?: { enabled?: boolean } }
-        | null
-        | undefined;
-      metadataUpdates.versions = resolveBuilderVersions(
-        updates.versions ?? (stored !== null && stored !== undefined),
-        updates.versions !== undefined
-          ? updates.versionsMaxPerDoc
-          : stored?.maxPerDoc,
-        updates.workflow !== undefined
-          ? updates.workflow
-          : (collection as { workflow?: string | null }).workflow,
-        // Drafts a workflow turned on stay on, whatever the workflow does now, until the switch
-        // turns history off.
-        stored?.drafts?.enabled === true
-      );
-    }
+    // history the switch turns on, and drafts a workflow turned on stay until the switch turns
+    // history off (`builderVersionsOnSave`, as every schema save computes it).
+    const versionsOnSave = builderVersionsOnSave(updates, {
+      versions: collection.versions,
+      workflow: (collection as { workflow?: string | null }).workflow,
+    });
+    if (versionsOnSave !== undefined) metadataUpdates.versions = versionsOnSave;
     // Cache-revalidation toggle. The column holds the resolved config the write
     // path reads, so the boolean is normalized before storing; off writes the
     // disable config, on writes null.
@@ -1522,37 +1489,29 @@ export class DynamicCollectionService extends BaseService {
     if (updates.workflow !== undefined) {
       metadataUpdates.workflow = updates.workflow;
     }
-    // The workflow the collection names after this save, judged as a start judges it, whenever
-    // the save changes it or what it depends on (Draft/Published, history, the fields).
-    if (
-      updates.workflow !== undefined ||
-      updates.status !== undefined ||
-      updates.versions !== undefined ||
-      updates.fields !== undefined
-    ) {
-      await (
-        await import("./builder-workflow-refresh")
-      ).assertBuilderWorkflowSavable(
-        {
-          slug: collectionName,
-          status: updates.status ?? collection.status === true,
-          // The history this save stores, an explicit null (switched off) included; the stored
-          // one only where the save does not set it.
-          versions: ("versions" in metadataUpdates
-            ? metadataUpdates.versions
-            : collection.versions) as {
-            drafts?: { enabled?: boolean };
-          } | null,
-          localized: updates.localized ?? collection.localized === true,
-          fields: updates.fields ?? collection.fields ?? [],
-          workflow:
-            updates.workflow !== undefined
-              ? updates.workflow
-              : (collection as { workflow?: string | null }).workflow,
-        },
-        "collection"
-      );
-    }
+    // Judged as a start judges it before anything is written, whenever the collection names a
+    // workflow before this save or after it, whatever the save changes (`judgeBuilderSave`).
+    await (
+      await import("./builder-workflow-refresh")
+    ).judgeBuilderSave(
+      "collection",
+      collectionName,
+      {
+        status: collection.status === true,
+        versions: collection.versions,
+        localized: collection.localized === true,
+        fields: collection.fields ?? [],
+        workflow: (collection as { workflow?: string | null }).workflow,
+      },
+      {
+        status: updates.status,
+        // The history this save stores, an explicit null (switched off) included.
+        versions: metadataUpdates.versions,
+        localized: updates.localized,
+        fields: updates.fields,
+        workflow: updates.workflow,
+      }
+    );
 
     let migrationSQL: string | null = null;
     let besideStatements: string | null = null;
