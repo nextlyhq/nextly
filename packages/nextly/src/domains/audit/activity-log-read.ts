@@ -232,8 +232,9 @@ export interface ActivityLogActor {
   person?: { id: string | null; name: string };
   /**
    * @experimental The API key an actor acted with: a key's own row, or an
-   * agent acting through one. `name` is the name `words` shows, `null` once
-   * the key is gone. `madeBy` is the name of the person who made the key:
+   * agent acting through one, which `words` does not name, so it is given
+   * only to a reader who may read API key changes. `name` is the key's name,
+   * `null` once the key is gone. `madeBy` is the name of the person who made the key:
    * on an agent's row, as `words` names them; on a key's own row, only for a
    * reader who may read API key changes (an owner, or a reader of the API
    * keys list, by the rule those rows are read by), and `null` for anyone
@@ -923,7 +924,10 @@ function actorOf(
     source: actor.source,
     words,
     ...(named.person ? { person: named.person } : {}),
-    ...(key
+    // A key's own row names its key in the words. An agent's row through a
+    // key names only the person, so its key is given only to a reader who
+    // may read API key changes, by the rule that names a key's maker.
+    ...(key && (!actor.throughKey || readsMakers)
       ? {
           key: {
             id: key,

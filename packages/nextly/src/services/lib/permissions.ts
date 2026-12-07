@@ -887,10 +887,12 @@ export async function hasAnyPermission(
   if (!userId || !Array.isArray(checks) || checks.length === 0) return false;
   // Any one will do. A check that could not be answered refuses only itself,
   // and the next is still asked.
+  let unanswered: { error: unknown } | undefined;
   for (const { action, resource } of checks) {
     try {
       if (await heldThisRequest(userId, action, resource)) return true;
-    } catch {
+    } catch (error) {
+      unanswered ??= { error };
       getAuthLogger()?.log?.("error", {
         category: "auth",
         op: "error",
@@ -900,6 +902,9 @@ export async function hasAnyPermission(
       });
     }
   }
+  // Inside `withLookupsThatFail`, none held and one that could not be read
+  // leaves the question unanswered rather than refused.
+  if (unanswered && lookupFailureThrows("grants")) throw unanswered.error;
   return false;
 }
 
