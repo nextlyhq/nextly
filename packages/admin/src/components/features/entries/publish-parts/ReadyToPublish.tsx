@@ -10,14 +10,20 @@
  */
 
 import type { JSX } from "react";
-import { useId } from "react";
+import { useEffect, useId, useRef } from "react";
 
 import { AlertTriangle } from "@admin/components/icons";
 import { Button, Label, Textarea } from "@admin/components/ui";
+import { cn } from "@admin/lib/utils";
 import type { ReleaseDocumentRef } from "@admin/types/releases";
 
+import {
+  REREADING_LOOK,
+  REREADING_WORDS,
+  rereadingAttributes,
+} from "../review/rereading-busy";
+import { useAnnouncedStepTaker } from "../review/step-announcement";
 import { StepRefusalNote } from "../review/StepRefusalNote";
-import { useStepTaker } from "../review/useStepTaker";
 
 import type { ReadyProblem } from "./ready-to-publish";
 
@@ -40,7 +46,8 @@ export function ReadyToPublish({
   onStepTaken: () => void;
 }): JSX.Element | null {
   const headingId = useId();
-  const taker = useStepTaker(document);
+  // Each step said to assistive technology as well as in a toast.
+  const taker = useAnnouncedStepTaker(document);
   if (problems.length === 0) return null;
   return (
     <section
@@ -66,9 +73,16 @@ export function ReadyToPublish({
                   type="button"
                   size="sm"
                   variant="outline"
-                  className="h-7 px-2 text-xs"
+                  className={cn(
+                    "h-7 px-2 text-xs",
+                    taker.rereading && REREADING_LOOK
+                  )}
                   disabled={taker.pending || problem.fix.part.version === null}
+                  // Busy while the review is read again: the step is sent
+                  // with the parts as the read leaves them, never before.
+                  {...rereadingAttributes(taker.rereading)}
                   onClick={() => {
+                    if (taker.rereading) return;
                     const fix = problem.fix;
                     if (fix === undefined) return;
                     void taker.take(fix.step, [fix.part]).then(outcome => {
@@ -76,7 +90,9 @@ export function ReadyToPublish({
                     });
                   }}
                 >
-                  {problem.fix.step.label}
+                  <span className={cn(taker.rereading && REREADING_WORDS)}>
+                    {problem.fix.step.label}
+                  </span>
                 </Button>
               )}
             </div>
@@ -103,6 +119,12 @@ export function WithoutReviewReason({
   disabled: boolean;
 }): JSX.Element {
   const fieldId = useId();
+  // Asked for in place of the button that asked for it, which is gone: focus
+  // moves to the reason, so the keyboard is where the next thing to do is.
+  const field = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    field.current?.focus();
+  }, []);
   return (
     <div className="space-y-2">
       <Label htmlFor={fieldId}>Reason</Label>
@@ -111,6 +133,7 @@ export function WithoutReviewReason({
         Say why; the reason is kept with the publish.
       </p>
       <Textarea
+        ref={field}
         id={fieldId}
         value={value}
         maxLength={WITHOUT_REVIEW_REASON_MAX}

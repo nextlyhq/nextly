@@ -14,8 +14,9 @@
  */
 
 import { NextlyError } from "../errors/nextly-error";
-import { rethrowIfAnyRuleCouldNotRun } from "../errors/rule-could-not-run";
+import { ruleCouldNotRunIn } from "../errors/rule-could-not-run";
 import type { ReadCaller } from "../services/dashboard/readable-resources";
+import { isSuperAdminOrRefuse } from "../services/lib/permissions";
 
 import { isSuperAdmin } from "./access/actor";
 import { readsEntity } from "./access/entity-read";
@@ -198,6 +199,29 @@ export function callerHoldsPermission(
  * closed.
  */
 export function callerIsSuperAdmin(caller: ReadAccessCaller): Promise<boolean> {
+  return superAdminOf(caller, userIsSuperAdmin);
+}
+
+/**
+ * {@link callerIsSuperAdmin}, for a caller that must know when the answer
+ * could not be had: a session whose roles cannot be read throws, rather than
+ * answering false. An API key reads nothing, so it answers as there.
+ */
+export function callerIsSuperAdminOrRefuse(
+  caller: ReadAccessCaller
+): Promise<boolean> {
+  return superAdminOf(caller, userId => isSuperAdminOrRefuse(userId));
+}
+
+/**
+ * The one branching both super-admin questions share: no caller is none, a
+ * key by its own actor, and a session by `sessionHolds`, which says what a
+ * failed roles read answers.
+ */
+function superAdminOf(
+  caller: ReadAccessCaller,
+  sessionHolds: (userId: string) => Promise<boolean>
+): Promise<boolean> {
   if (!caller.userId) return Promise.resolve(false);
   if (caller.authMethod === "api-key") {
     const actor = actorForKey({
@@ -209,7 +233,7 @@ export function callerIsSuperAdmin(caller: ReadAccessCaller): Promise<boolean> {
     });
     return Promise.resolve(isSuperAdmin(actor));
   }
-  return userIsSuperAdmin(caller.userId);
+  return sessionHolds(caller.userId);
 }
 
 /**
@@ -319,6 +343,91 @@ export function authorizationScheduler(
 }
 
 /**
+ * One entity's read, settled: the caller may read it, may not, or the check
+ * did not answer. A rule that could not run is kept apart, with its error;
+ * any other failed check is `unanswered`, read as a refusal everywhere, with
+ * the error a caller may report.
+ */
+export type EntityReadVerdict =
+  | { readonly kind: "readable" }
+  | { readonly kind: "refused" }
+  | { readonly kind: "unanswered"; readonly error: unknown }
+  | { readonly kind: "rule-could-not-run"; readonly error: NextlyError };
+
+const READABLE: EntityReadVerdict = { kind: "readable" };
+const REFUSED: EntityReadVerdict = { kind: "refused" };
+
+/**
+ * Each of `slugs`' verdict, decided one entity at a time by
+ * {@link canReadEntity}, in {@link authorizationGroups}. With
+ * `untilRuleCouldNotRun`, no group after one where a rule could not run is
+ * asked: the caller ends the request with that rule.
+ */
+async function settleEntityReads(
+  slugs: readonly string[],
+  caller: ReadAccessCaller,
+  untilRuleCouldNotRun: boolean
+): Promise<Map<string, EntityReadVerdict>> {
+  // DEDUPLICATED, because several callers name one entity more than once — a
+  // dashboard offering two cards per collection asks about each twice — and a
+  // permission decision resolves a session caller through a per-user TTL cache,
+  // so the repeat is a second database read for an answer already in hand.
+  const distinct = [
+    ...new Set(
+      slugs.filter(
+        (slug): slug is string => typeof slug === "string" && slug !== ""
+      )
+    ),
+  ];
+
+  const verdicts = new Map<string, EntityReadVerdict>();
+  for (const group of authorizationGroups(distinct)) {
+    // 🔴 `allSettled`, not `all`. A single rejected decision used to reject the
+    // WHOLE calculation, so one unreachable RBAC lookup turned every surface
+    // built on this — the dashboard's readable resources, the widget layout,
+    // the workspace payload — into an error rather than a narrower answer. A
+    // check that threw has told us nothing, and "nothing" must not read as
+    // "allowed" either: the slug is denied and the rest of the set still
+    // answers. That is the direction `canReadEntity` itself takes when RBAC is
+    // unreachable.
+    const settled = await Promise.allSettled(
+      group.map(slug => canReadEntity(slug, caller))
+    );
+    let couldNotRun = false;
+    group.forEach((slug, index) => {
+      const outcome = settled[index];
+      if (outcome.status === "fulfilled") {
+        verdicts.set(slug, outcome.value ? READABLE : REFUSED);
+        return;
+      }
+      // A rule that could not run never answered, so it is kept apart from a
+      // refusal.
+      const error = ruleCouldNotRunIn(outcome.reason);
+      if (error === undefined) {
+        verdicts.set(slug, { kind: "unanswered", error: outcome.reason });
+        return;
+      }
+      couldNotRun = true;
+      verdicts.set(slug, { kind: "rule-could-not-run", error });
+    });
+    if (couldNotRun && untilRuleCouldNotRun) break;
+  }
+  return verdicts;
+}
+
+/**
+ * Each of `slugs`' read verdict, decided one entity at a time as
+ * {@link readableEntities} decides it, for a caller that answers a rule that
+ * could not run for that entity alone rather than for the whole request.
+ */
+export function entityReadVerdicts(
+  slugs: readonly string[],
+  caller: ReadAccessCaller
+): Promise<ReadonlyMap<string, EntityReadVerdict>> {
+  return settleEntityReads(slugs, caller, false);
+}
+
+/**
  * Which of `slugs` this caller may read, decided one entity at a time.
  *
  * The decision is {@link canReadEntity}'s, taken per entity, because that is
@@ -336,38 +445,12 @@ export async function readableEntities(
   slugs: readonly string[],
   caller: ReadAccessCaller
 ): Promise<Set<string>> {
-  // DEDUPLICATED, because several callers name one entity more than once — a
-  // dashboard offering two cards per collection asks about each twice — and a
-  // permission decision resolves a session caller through a per-user TTL cache,
-  // so the repeat is a second database read for an answer already in hand.
-  const distinct = [
-    ...new Set(
-      slugs.filter(
-        (slug): slug is string => typeof slug === "string" && slug !== ""
-      )
-    ),
-  ];
-
   const allowed = new Set<string>();
-  for (const group of authorizationGroups(distinct)) {
-    // 🔴 `allSettled`, not `all`. A single rejected decision used to reject the
-    // WHOLE calculation, so one unreachable RBAC lookup turned every surface
-    // built on this — the dashboard's readable resources, the widget layout,
-    // the workspace payload — into an error rather than a narrower answer. A
-    // check that threw has told us nothing, and "nothing" must not read as
-    // "allowed" either: the slug is denied and the rest of the set still
-    // answers. That is the direction `canReadEntity` itself takes when RBAC is
-    // unreachable.
-    const settled = await Promise.allSettled(
-      group.map(slug => canReadEntity(slug, caller))
-    );
+  for (const [slug, verdict] of await settleEntityReads(slugs, caller, true)) {
     // A rule that could not run never answered: the request ends with that,
     // not with its entity left out of the set as though refused.
-    rethrowIfAnyRuleCouldNotRun(settled);
-    group.forEach((slug, index) => {
-      const outcome = settled[index];
-      if (outcome.status === "fulfilled" && outcome.value) allowed.add(slug);
-    });
+    if (verdict.kind === "rule-could-not-run") throw verdict.error;
+    if (verdict.kind === "readable") allowed.add(slug);
   }
   return allowed;
 }

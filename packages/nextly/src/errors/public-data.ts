@@ -3,7 +3,9 @@
  *
  * `publicData` lives in HTTP response bodies and Server Action results.
  * It is safe by construction — never contains rejected values, identifiers
- * the caller didn't already provide, or operator-only context.
+ * the caller didn't already provide, or operator-only context. The one kind
+ * of identifier it may add is a name the caller may already read, offered as
+ * a suggestion (`UnknownNamePublicData`).
  */
 
 export type ValidationPublicData = {
@@ -266,8 +268,29 @@ export type RefusedPartwayPublicData = {
   refused: { code: string; errors?: ValidationPublicData["errors"] };
 };
 
+/**
+ * What a refusal of a name that does not exist says: which kind of name it was,
+ * the name as the caller gave it, and the nearest names the caller may use
+ * instead, so a person or an agent can correct a typo in one step.
+ *
+ * `choices` holds only names the caller may already read: a collection or
+ * Single only when the read filter allows it (`readableSlugAllowlist`), a field
+ * or block only of an entity the caller may read. A name the caller cannot see
+ * never appears, so the suggestions cannot be used to learn what exists.
+ *
+ * @experimental
+ */
+export type UnknownNamePublicData = {
+  unknown: {
+    kind: "field" | "collection" | "single" | "block";
+    name: string;
+    choices: string[];
+  };
+};
+
 export type PublicData =
   | ValidationPublicData
+  | UnknownNamePublicData
   | StoppedSavePublicData
   | RefusedPartwayPublicData
   | StaleVersionPublicData

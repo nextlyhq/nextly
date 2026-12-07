@@ -3288,6 +3288,28 @@ function parseWebhookRoutes(
     };
   }
 
+  // POST /api/webhooks/:id/missed-events/resend and .../decline → answer the
+  // offer to resend what an endpoint missed while the site had it switched
+  // off (session-only).
+  if (
+    id &&
+    subresource === "missed-events" &&
+    (subId === "resend" || subId === "decline") &&
+    additionalParams.length === 0
+  ) {
+    if (httpMethod !== "POST") return null;
+    routeParams.webhookId = id;
+    return {
+      service: "webhooks",
+      operation: "single",
+      method:
+        subId === "resend"
+          ? "resendMissedWebhookEvents"
+          : "declineMissedWebhookEvents",
+      routeParams,
+    };
+  }
+
   // Nothing else here nests further than one level, so any deeper path is not a
   // route. Without this, `/webhooks/:id/secret/anything` would still match the
   // secret branch and hand back active signing secrets.
@@ -3939,6 +3961,18 @@ export function parseRestRoute(
       service: "contentEvents",
       operation: "list",
       method: "listSubjectEvents",
+      routeParams,
+    };
+  }
+
+  // Whether scheduled work is running, answered by who asks
+  // (`/scheduled-work`, optionally naming one document). Its handler owns its
+  // authorization.
+  if (resource === "scheduled-work" && !id && httpMethod === "GET") {
+    return {
+      service: "scheduledWork",
+      operation: "single",
+      method: "readScheduledWork",
       routeParams,
     };
   }

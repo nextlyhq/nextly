@@ -70,8 +70,11 @@
  * @module domains/jobs/run-jobs
  */
 
+import { container } from "../../di/container";
+import type { Logger } from "../../services/shared";
 import { nextAttempt } from "./job-backoff";
 import { createJobContentApi } from "./job-content-api";
+import { jobFailureAlerts, type JobFailureAlerts } from "./job-failed-notice";
 import { DEFAULT_MAX_ATTEMPTS, type JobRegistry } from "./job-registry";
 import type { FinalizeInput, FinalizeOutcome, JobRow } from "./jobs-repository";
 import { resolveRunAs, type RunAsDeps } from "../../shared/lib/resolve-run-as";
@@ -133,6 +136,12 @@ export interface RunJobsDeps {
    */
   contentApi: Parameters<typeof createJobContentApi>[1];
   random?: () => number;
+  /**
+   * Told of a job that failed for good and of one that finished, after the
+   * write recording it landed: the failure alert's writer and closer.
+   * Defaults to the installed notices service's.
+   */
+  failureAlerts?: JobFailureAlerts;
 }
 
 export interface RunJobsResult {
@@ -179,6 +188,8 @@ export async function runJobs(deps: RunJobsDeps): Promise<RunJobsResult> {
     unrecorded: 0,
   };
 
+  const alerts = deps.failureAlerts ?? jobFailureAlerts(runnerLogger());
+
   const due = await deps.store.findDue({ now: now(), limit: batchSize });
 
   for (const candidate of due) {
@@ -198,10 +209,54 @@ export async function runJobs(deps: RunJobsDeps): Promise<RunJobsResult> {
       result.unrecorded += 1;
       continue;
     }
-    countOutcome(result, outcome.outcome, await deps.store.finalize(outcome));
+    const earlier = await earlierFailuresFixedBy(alerts, job, outcome);
+    const wrote = await deps.store.finalize(outcome);
+    countOutcome(result, outcome.outcome, wrote);
+    // Only a write that landed is reported: one the fence refused belongs to
+    // the runner that holds the job now.
+    if (wrote) await reportOutcome(alerts, job, outcome, earlier);
   }
 
   return result;
+}
+
+/** The runner's own logger, when the install has one. */
+function runnerLogger(): Pick<Logger, "warn"> | undefined {
+  return container.has("logger") ? container.get<Logger>("logger") : undefined;
+}
+
+/**
+ * The work's open failures a finishing job will fix, read while it still
+ * holds its key: once the finish is written the key is free, and another job
+ * of the same work may fail and raise an alert this finish must not fix. Only
+ * a job that finished under a key has any.
+ */
+async function earlierFailuresFixedBy(
+  alerts: JobFailureAlerts,
+  job: JobRow,
+  outcome: FinalizeInput
+): Promise<readonly string[]> {
+  if (outcome.outcome !== "done" || job.dedupeKey === null) return [];
+  return alerts.earlierFailures(job);
+}
+
+/**
+ * Tell the failure alert what a recorded attempt did: a job that failed for
+ * good raises it, and a job that finished fixes its work's earlier failures.
+ * A retry is neither. Neither call throws, so the pass goes on whatever the
+ * alert's writes do.
+ */
+async function reportOutcome(
+  alerts: JobFailureAlerts,
+  job: JobRow,
+  recorded: FinalizeInput,
+  earlier: readonly string[]
+): Promise<void> {
+  if (recorded.outcome === "failed") {
+    await alerts.failed(job, recorded.lastError ?? "");
+  } else if (recorded.outcome === "done") {
+    await alerts.finished(job, earlier);
+  }
 }
 
 /**

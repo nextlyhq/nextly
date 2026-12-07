@@ -13,7 +13,7 @@
  * @module components/features/translations/page/translation-fields
  */
 
-import type { FieldConfig } from "nextly/config";
+import { isFieldLocalized, type FieldConfig } from "nextly/config";
 import { isFieldGroupFieldType } from "nextly/field-group-type";
 
 import { fieldAdminGates } from "@admin/components/features/entries/fields/field-admin-gates";
@@ -27,6 +27,12 @@ export interface TranslationField {
   field: FieldConfig;
   name: string;
   label: string;
+  /**
+   * The unnamed groups around the field, outermost first: the form passes
+   * their gates down to it, so a read-only row makes it read-only and a row
+   * whose condition is false hides it.
+   */
+  within?: readonly FieldConfig[];
 }
 
 export interface TranslationFieldSet {
@@ -83,6 +89,30 @@ function labelOf(field: FieldConfig, name: string): string {
   });
 }
 
+/**
+ * The fields the page writes, by their declarations alone, for a page that
+ * hasn't read the document: text of their own, kept per language.
+ */
+export function fieldsWrittenPerLanguage(
+  fields: readonly FieldConfig[]
+): ReadonlySet<string> {
+  const written = addressableFieldsWithin(fields).filter(
+    ({ field, path }) =>
+      path !== "" &&
+      !isContainer(field) &&
+      !OWN_EDITOR_TYPES.has(field.type) &&
+      isFieldLocalized(
+        {
+          type: field.type,
+          name: path,
+          localized: (field as { localized?: boolean }).localized,
+        },
+        true
+      )
+  );
+  return new Set(written.map(({ path }) => path));
+}
+
 /** Where the page shows one field; undefined where the reader may not read it. */
 function placeOf(
   field: FieldConfig,
@@ -121,7 +151,12 @@ export function translationFields(
   for (const { field, path, within } of addressableFieldsWithin(fields)) {
     if (path === "") continue;
     if ([...within, field].some(each => fieldAdminGates(each).hidden)) continue;
-    const shown = { field, name: path, label: labelOf(field, path) };
+    const shown: TranslationField = {
+      field,
+      name: path,
+      label: labelOf(field, path),
+      ...(within.length === 0 ? {} : { within }),
+    };
     const place = placeOf(field, path, perLanguage, document);
     if (place === undefined) continue;
     set[place].push(shown);

@@ -225,6 +225,46 @@ describe("TranslationFieldRow", () => {
     });
   });
 
+  describe("a field inside unnamed groups, which pass their gates down", () => {
+    const inRow = (...groups: object[]): TranslationField => ({
+      ...BIO,
+      within: groups as TranslationField["within"],
+    });
+
+    it("cannot be written in where a group around it is read-only", async () => {
+      const user = userEvent.setup();
+      renderRow({
+        translated: inRow(
+          { type: "group", label: "About", fields: [] },
+          { type: "group", admin: { readOnly: true }, fields: [] }
+        ),
+      });
+      await user.type(control(), "!");
+      expect(control()).toHaveValue("Una pionera");
+    });
+
+    it("is left out with its source while a group's condition is not met", () => {
+      const group = {
+        type: "group",
+        admin: { condition: { field: "kind", equals: "person" } },
+        fields: [],
+      };
+      const { unmount } = renderRow(
+        { translated: inRow(group) },
+        { bio: "Una pionera", kind: "company" }
+      );
+      expect(
+        screen.queryByRole("group", { name: "Biography" })
+      ).not.toBeInTheDocument();
+      unmount();
+      renderRow(
+        { translated: inRow(group) },
+        { bio: "Una pionera", kind: "person" }
+      );
+      expect(row()).toBeInTheDocument();
+    });
+  });
+
   describe("a suggestion", () => {
     const choices = { onUse: vi.fn(), onEdit: vi.fn(), onDismiss: vi.fn() };
     const suggestion = { value: "Una precursora" };

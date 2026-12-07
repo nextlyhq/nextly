@@ -585,7 +585,10 @@ migrations made it; once the plugin is removed from the config, the app's next
 
 It reaches the row's id and the columns the CALLER contributed, and nothing
 else: naming the table's own columns, or a column another plugin contributed,
-is refused before anything runs. There is no insert or delete, because the
+is refused before anything runs. On `audit_log` and `activity_log` it reads
+and never sets: log rows can't be edited after they're written, so a value
+belongs on the row when it's written, and `set` there is refused whatever it
+names (see [Keeping the log append-only](/docs/audit-log/append-only)). There is no insert or delete, because the
 rows belong to the entry API, and no free-form `where`, because a predicate
 could read any column. The table itself stays unreachable through the other
 `ctx.db` methods and through a relational `with`. It works the same inside

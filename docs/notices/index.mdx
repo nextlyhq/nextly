@@ -108,6 +108,43 @@ The alert is fixed for everyone when the key is revoked. It is also fixed when t
 expires within 14 days, or no longer exists, on the next jobs run or as soon as someone opens their
 alerts. It is not critical, so it doesn't put the red mark on the Inbox button.
 
+### Who a failed job alert reaches
+
+When a background job fails for good (its attempts are spent), every super admin and everyone who
+may manage background jobs get an alert, each their own: "Job 'email:send' failed: SMTP refused",
+with the first line of the job's last error, credentials and URL queries taken out, at most 200
+characters. Failures of one kind of job group into one row, "3 'email:send' jobs failed". The alert
+links to the Background Jobs screen showing that kind's failed jobs. A failed attempt that will be
+retried tells nobody.
+
+The alert is fixed for everyone when later work under the same dedupe key finishes: the job queued
+again for the same thing ran this time. A job queued without a dedupe key is work of its own, so a
+later job finishing doesn't fix it. Either way, the alert is also fixed once the failed job is no
+longer on the Background Jobs screen: finished and failed jobs are pruned after 7 days unless the site set another window, and the
+alert is fixed as soon as someone opens their alerts after that. It is not critical.
+
+### Who a failed webhook delivery alert reaches
+
+When a webhook delivery fails for good, every super admin and everyone who may manage webhooks get
+an alert, each their own: "A webhook delivery to orders.example.com failed", saying why it will not
+be retried. A delivery fails for good when the address refuses it with a status that is never
+retried (such as a 4xx other than 429), when its retries run out, or when the webhook can't send at all (no
+signing secret, one that can't be read, or an address deliveries may not be sent to). Failures to
+one address group into one row, "3 webhook deliveries failed to orders.example.com". The alert names
+the address's host only, never its path or query, which often carry the receiver's secret, and links
+to the webhook's deliveries.
+
+A delivery ended because its webhook was turned off or deleted tells nobody, and neither does a
+failure that will be retried.
+
+The alert is fixed for everyone when a later delivery to the webhook arrives, or when the webhook is
+turned off or deleted. Asking for a failed delivery to be sent again fixes that delivery's alert, and
+if it fails again, that is a new alert. A webhook turned off some other way is found fixed as soon as
+someone opens their alerts. It is not critical.
+
+Both alerts also declare email, at most once an hour, for when notice emails follow each kind's
+settings; until then, neither is emailed.
+
 ### Done
 
 You can file a notice away as **Done**, so it leaves both tabs and every count. An alert that is
@@ -134,8 +171,14 @@ admin's browser tab, and every minute while it is open.
 A plugin that hides the admin's `notifications` control, through `hide` or `hideDefaults` in its
 `contributes.admin.header`, hides the Inbox button. The Inbox page still opens at `/admin/inbox`.
 
-Notices are kept for as long as the [activity log](/docs/audit-log) keeps its records (90 days by
-default, set by `audit.retention`), and a person's notices are deleted with their account.
+The Inbox keeps a notice for 90 days after it was last recorded: its first report, its latest
+replacement, or, for an alert, when it was fixed, whichever is latest. A notice marked Done is kept
+for a year from when it was marked Done, and an open alert is kept for as long as it is open. These
+windows are fixed. The [activity log](/docs/audit-log)'s `audit.retention` setting doesn't change
+them, so a site that keeps its activity log forever (`audit.retention: false`), or longer than 90
+days, still has its Inbox cleaned up on these windows. A notice brought back from Done counts as
+recorded at that moment, so its 90 days start again: it shows the time it was brought back and
+moves to the top of its tab. A person's notices are deleted with their account.
 
 ## Reading notices
 

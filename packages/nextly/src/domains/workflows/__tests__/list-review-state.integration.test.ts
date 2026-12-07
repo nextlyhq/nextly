@@ -1,10 +1,13 @@
 /**
  * A collection list's rows carry each one's review state when the read asks for it
  * (`reviewState: true`): each part where it stands, as the document's own review read places it
- * (stage, its label and colour, assignee, whom it waits for, when it is due, and the revision and
- * version a move names as seen), read for the whole page at once. Only a reader the list admits
- * as someone gets it: a visitor's rows carry no review key at all, and a read that does not ask
- * gets none. On every configured dialect.
+ * (stage, its label and colour, assignee, whom it waits for, when it is due, the revision and
+ * version a move names as seen, a stage the workflow no longer has, and its last move's kind,
+ * time and stage moved into), read for the whole page at once: a page's last moves cost the same
+ * statements for one row as for fifty. Only a reader the list admits as someone gets it: a
+ * visitor's rows carry no review key at all, a read that does not ask gets none, and a row or a
+ * language the reader may not read is never listed, so neither is its last move. On every
+ * configured dialect.
  */
 process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
@@ -14,6 +17,7 @@ import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { grantPublic } from "../../../__tests__/helpers/public-role";
+import { statementsOf } from "../../../database/__tests__/integration/helpers/count-statements";
 import { defineCollection, text } from "../../../config";
 import {
   getConfiguredTestDialects,
@@ -22,6 +26,7 @@ import {
 import { createDynamicHandlers } from "../../../routeHandler";
 import type { CollectionsHandler } from "../../../services/collections-handler";
 import { workflowDefinitionHash } from "../hash";
+import { takeWorkflowStep, type WorkflowCaller } from "../steps";
 
 import {
   bootSteps,
@@ -50,7 +55,11 @@ const SHARED_FIELDS = [
   "dueAt",
   "revision",
   "version",
+  "removedStage",
 ] as const;
+
+/** What a listed part names of its last move: the kind, the time and the stage moved into. */
+const LAST_MOVE_FIELDS = ["kind", "at", "to"] as const;
 
 type Doc = Record<string, unknown>;
 
@@ -71,9 +80,71 @@ const notices = defineCollection({
   fields: [text({ name: "title" })],
 });
 
-/** One part, keeping only the fields both reads name. */
+/** One part, keeping only the fields both reads name, its last move narrowed as a list names it. */
 function shared(part: Doc): Doc {
-  return Object.fromEntries(SHARED_FIELDS.map(key => [key, part[key] ?? null]));
+  const move = part.lastMove as Doc | null | undefined;
+  return {
+    ...Object.fromEntries(SHARED_FIELDS.map(key => [key, part[key] ?? null])),
+    lastMove:
+      move == null
+        ? null
+        : Object.fromEntries(LAST_MOVE_FIELDS.map(key => [key, move[key]])),
+  };
+}
+
+/** Under the editorial workflow, with a read rule that shows its readers the public rows only. */
+const circulars = defineCollection({
+  slug: "circulars",
+  status: true,
+  versions: { drafts: true },
+  workflow: editorial,
+  access: {
+    read: () => ({ team: { equals: "public" } }) as unknown as boolean,
+  },
+  fields: [text({ name: "title" }), text({ name: "team" })],
+});
+
+/**
+ * Takes `name` on one part of a document, as `caller`, seeing it as the document's review read
+ * gives it: the revision and version a caller who just read it sends.
+ */
+async function take(
+  app: TestNextly,
+  slug: string,
+  entryId: string,
+  name: string,
+  caller: WorkflowCaller,
+  options: { part?: string | null; comment?: string } = {}
+): Promise<void> {
+  const part = options.part ?? null;
+  const review = (await app.nextly.workflows.reviewState({
+    document: { collection: slug, id: entryId },
+  })) as unknown as { parts: Doc[] };
+  const read = review.parts.find(each => each.part === part);
+  await takeWorkflowStep(app.adapter, {
+    document: { scopeKind: "collection", scopeSlug: slug, entryId },
+    step: name,
+    parts: [part],
+    seen: [
+      {
+        part,
+        revision: Number(read?.revision ?? 0),
+        version: String(read?.version),
+      },
+    ],
+    comment: options.comment ?? null,
+    caller,
+  });
+}
+
+/** Each listed row's parts, by row id. */
+function partsById(items: readonly unknown[]): Map<string, Doc[]> {
+  return new Map(
+    (items as Doc[]).map(row => [
+      String(row.id),
+      ((row._review as { parts: Doc[] } | undefined)?.parts ?? []) as Doc[],
+    ])
+  );
 }
 
 describe.each(getConfiguredTestDialects())(
@@ -203,6 +274,196 @@ describe.each(getConfiguredTestDialects())(
         reviewState: true,
       } as never);
       expect(asked.items[0]).toHaveProperty("_review");
+    });
+
+    it("gives each row's parts their last move, for every kind of move, as the document's review read names it", async () => {
+      t = await bootSteps(dialect);
+      const alice = await person(t, "alice", [
+        ["read", "pages"],
+        ["update", "pages"],
+      ]);
+      const bob = await person(t, "bob", [
+        ["read", "pages"],
+        ["sign-off", "pages"],
+      ]);
+      // Each Page left by a different kind of move: submitted, approved, sent back with a request
+      // for changes, parked by a move, and one never moved.
+      const submitted = await entry(t, "pages");
+      await take(t, "pages", submitted, "send", alice);
+      const approved = await entry(t, "pages");
+      await take(t, "pages", approved, "send", alice);
+      await take(t, "pages", approved, "clear", bob);
+      const sentBack = await entry(t, "pages");
+      await take(t, "pages", sentBack, "send", alice);
+      await take(t, "pages", sentBack, "bounce", bob, {
+        comment: "Shorten the intro",
+      });
+      const parked = await entry(t, "pages");
+      await take(t, "pages", parked, "send", alice);
+      await take(t, "pages", parked, "park", alice, {
+        comment: "Waiting on photos",
+      });
+      const fresh = await entry(t, "pages");
+
+      const listed = await t.nextly.find({
+        collection: "pages",
+        status: "all",
+        overrideAccess: false,
+        user: { id: "bob" },
+        reviewState: true,
+      } as never);
+      const parts = partsById(listed.items);
+      const moveOf = (id: string) => {
+        const [only] = parts.get(id) ?? [];
+        return (only as Doc | undefined)?.lastMove;
+      };
+
+      // The kind, when and the stage moved into: enough to tell changes requested from Drafting,
+      // though both stand in Writing.
+      expect(moveOf(submitted)).toEqual({
+        kind: "workflow-submit",
+        at: expect.any(Date),
+        to: "legal",
+      });
+      expect(moveOf(approved)).toEqual({
+        kind: "workflow-approve",
+        at: expect.any(Date),
+        to: "cleared",
+      });
+      expect(moveOf(sentBack)).toEqual({
+        kind: "workflow-request-changes",
+        at: expect.any(Date),
+        to: "writing",
+      });
+      expect(moveOf(parked)).toEqual({
+        kind: "workflow-move",
+        at: expect.any(Date),
+        to: "hold",
+      });
+      expect(moveOf(fresh)).toBeNull();
+      // Only the columns the list needs: no actor, no comment.
+      expect(Object.keys(moveOf(sentBack) as Doc).sort()).toEqual([
+        "at",
+        "kind",
+        "to",
+      ]);
+      // The same move the document's own review read names, each of its fields as listed.
+      for (const id of [submitted, approved, sentBack, parked, fresh]) {
+        const review = (await t.nextly.workflows.reviewState({
+          document: { collection: "pages", id },
+        })) as unknown as { parts: Doc[] };
+        expect(shared((parts.get(id) ?? [])[0]), id).toEqual(
+          shared(review.parts[0])
+        );
+      }
+    });
+
+    it("reads a page's last moves in the same statements for one row as for fifty", async () => {
+      t = await bootSteps(dialect);
+      await person(t, "sam", [["read", "pages"]]);
+      const system: WorkflowCaller = { kind: "system" };
+      const ids: string[] = [];
+      for (let at = 0; at < 50; at += 1) {
+        const id = await entry(t, "pages");
+        // Every row moved, so each page has last moves to read whichever rows it holds.
+        await take(t, "pages", id, "send", system);
+        ids.push(id);
+      }
+      const listOf = (limit: number) =>
+        t!.nextly.find({
+          collection: "pages",
+          status: "all",
+          overrideAccess: false,
+          user: { id: "sam" },
+          reviewState: true,
+          limit,
+        } as never);
+
+      // Read once first, so the reader's roles and permissions, which a request caches, are read
+      // by neither count: what is left is what the page itself costs.
+      await listOf(1);
+      let fifty: { items: unknown[] } = { items: [] };
+      const fiftyRows = await statementsOf(dialect, async () => {
+        fifty = await listOf(50);
+      });
+      let one: { items: unknown[] } = { items: [] };
+      const oneRow = await statementsOf(dialect, async () => {
+        one = await listOf(1);
+      });
+      const eventReads = (statements: string[]) =>
+        statements.filter(statement =>
+          statement.includes("nextly_content_event")
+        );
+
+      // Both pages did read last moves: every listed row names one.
+      expect(fifty.items).toHaveLength(50);
+      expect(one.items).toHaveLength(1);
+      for (const [, parts] of partsById([...fifty.items, ...one.items])) {
+        expect(parts[0]?.lastMove).toMatchObject({ kind: "workflow-submit" });
+      }
+      // Two statements for the page: the latest event of each row's parts, then those events.
+      expect(
+        eventReads(fiftyRows),
+        eventReads(fiftyRows).join("\n")
+      ).toHaveLength(2);
+      expect(eventReads(oneRow)).toHaveLength(2);
+      // And the whole list read, review state and all, costs no more statements for fifty rows.
+      expect(
+        fiftyRows.length,
+        `1 row:\n${oneRow.join("\n")}\n\n50 rows:\n${fiftyRows.join("\n")}`
+      ).toBe(oneRow.length);
+    });
+
+    it("never lists a row or a language its reader may not read, so never its last move", async () => {
+      t = await bootSteps(dialect, undefined, { collections: [circulars] });
+      await person(t, "sam", [
+        ["read", "circulars"],
+        ["read", "letters"],
+      ]);
+      const system: WorkflowCaller = { kind: "system" };
+      const created = async (team: string) =>
+        (
+          (await t!.nextly.create({
+            collection: "circulars",
+            data: { title: team, team },
+          } as never)) as unknown as { item: { id: string } }
+        ).item.id;
+      const open = await created("public");
+      const hidden = await created("private");
+      for (const id of [open, hidden]) {
+        await take(t, "circulars", id, "send", system);
+      }
+      // A letter moved in Spanish, which Sam may not read letters in, and in English, which he may.
+      const letter = await entry(t, "letters");
+      await take(t, "letters", letter, "send", system, { part: "es" });
+      await take(t, "letters", letter, "send", system, { part: "en" });
+
+      const listed = await t.nextly.find({
+        collection: "circulars",
+        status: "all",
+        overrideAccess: false,
+        user: { id: "sam" },
+        reviewState: true,
+      } as never);
+      const rows = partsById(listed.items);
+      expect([...rows.keys()]).toEqual([open]);
+      expect(rows.get(open)?.[0]?.lastMove).toMatchObject({
+        kind: "workflow-submit",
+      });
+      expect(JSON.stringify(listed)).not.toContain(hidden);
+
+      const letters = await t.nextly.find({
+        collection: "letters",
+        status: "all",
+        overrideAccess: false,
+        user: { id: "sam" },
+        reviewState: true,
+      } as never);
+      const letterParts = partsById(letters.items).get(letter) ?? [];
+      expect(letterParts.map(part => part.part)).not.toContain("es");
+      expect(
+        letterParts.find(part => part.part === "en")?.lastMove
+      ).toMatchObject({ kind: "workflow-submit", to: "legal" });
     });
   }
 );

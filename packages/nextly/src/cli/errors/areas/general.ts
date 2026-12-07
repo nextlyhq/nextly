@@ -53,6 +53,28 @@ export const GENERAL_CODES = defineCodes({
         },
       },
       {
+        // The program built from the operation list refusing commands whose words another command
+        // already answers to: every one named, since fixing the first alone would only bring the
+        // next to light on the following run.
+        code: "INVALID_INPUT",
+        reason: "operation-words-taken",
+        describe: error => {
+          const raw = error.logContext?.problems;
+          const problems = Array.isArray(raw)
+            ? raw.filter((line): line is string => typeof line === "string")
+            : [];
+          if (problems.length === 0) return refusedInput(error);
+          return {
+            what:
+              problems.length === 1
+                ? "A command from the operation list would take words another command already answers to."
+                : `${problems.length} commands from the operation list would take words other commands already answer to.`,
+            why: `${problems.join(". ")}.`,
+            next: "Give one of each pair named other words. Where a plugin declares the command, update the plugin or remove it from `plugins` in `nextly.config.ts`; then run the command again.",
+          };
+        },
+      },
+      {
         // What is left of INVALID_INPUT once every code reading a reason or a shape has had it:
         // still a refusal of the input, never a fault in Nextly.
         code: "INVALID_INPUT",

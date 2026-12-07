@@ -37,6 +37,7 @@ import {
   checkedCaller,
   checkedRoleChange,
   createRequestContext,
+  directApiSecurityActor,
   isNotFoundError,
   mergeConfig,
   toListResult,
@@ -235,6 +236,10 @@ export function createUsersNamespace(ctx: NextlyContext): UsersNamespace {
       const { email, name, image, emailVerified, isActive, ...customFields } =
         data;
       const id = args.id;
+      // Who the update is made by, for the security rows of the roles it
+      // gives or takes: the user the call is authorized as, as a key when
+      // its scope is one. No user: trusted server code.
+      const by = directApiSecurityActor(ctx.defaultConfig, args) ?? undefined;
       const user = await checkedRoleChange(
         ctx.defaultConfig,
         args,
@@ -250,7 +255,8 @@ export function createUsersNamespace(ctx: NextlyContext): UsersNamespace {
               isActive: isActive as boolean | undefined,
               ...customFields,
             },
-            createRequestContext(args)
+            createRequestContext(args),
+            by
           )
       );
       return {
@@ -271,11 +277,13 @@ export function createUsersNamespace(ctx: NextlyContext): UsersNamespace {
       }
 
       const id = args.id;
+      // Who the deletion is made by, for its security row, as for update.
+      const by = directApiSecurityActor(ctx.defaultConfig, args) ?? undefined;
       await checkedRoleChange(
         ctx.defaultConfig,
         args,
         SYSTEM_WRITE_POLICY.users.delete,
-        () => ctx.userService.delete(id, createRequestContext(args))
+        () => ctx.userService.delete(id, createRequestContext(args), by)
       );
       // For deletes the `item` is just the deleted id so callers can still
       // chain on something concrete (matches the wire API's `{ id }` shape
