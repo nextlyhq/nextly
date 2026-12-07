@@ -18,15 +18,13 @@
  * @module cli/commands/whoami
  * @experimental
  */
+import { resolve } from "node:path";
+
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import type { Command } from "commander";
 
-import {
-  databaseTarget,
-  databaseText,
-  type DatabaseTarget,
-} from "../database-target";
-import { runDatabaseTarget } from "../environment";
+import { databaseText, type DatabaseTarget } from "../database-target";
+import { readFurtherEnvironment } from "../environment";
 import { exitWithError, printCliError } from "../errors";
 import {
   firstAdminMissing,
@@ -34,6 +32,7 @@ import {
 } from "../errors/areas/local-owner";
 import { resolveActingPerson } from "../local-owner/acting-person";
 import {
+  databaseIn,
   localOwnersFolder,
   ownerKey,
   writeOwnerChoice,
@@ -193,24 +192,22 @@ export async function whoamiAction(
 ): Promise<void> {
   const { context, options } = commandRun(cmdOptions, cmd);
   try {
+    // The project the run works in, `--cwd` included: entered, as a media command enters it, so
+    // its own environment files are read and a relative SQLite path is its file.
+    const project = resolve(options.cwd ?? process.cwd());
+    if (project !== process.cwd()) {
+      readFurtherEnvironment(project);
+      process.chdir(project);
+    }
     // A database that is not set is named as every command names it.
     databaseEnvOrThrow();
-    // The run's one reading of its database; read the same way where no environment was loaded,
-    // as when the action is called directly.
-    const database =
-      runDatabaseTarget() ??
-      databaseTarget({
-        url: process.env.DATABASE_URL,
-        dialect: process.env.DB_DIALECT,
-        env: process.env,
-        folder: process.cwd(),
-      });
     const code = await runWhoami(
       options,
       {
-        database,
-        // The folder the run works in, `--cwd` included, as the gate keys a choice.
-        projectFolder: options.cwd ?? process.cwd(),
+        // Found from the project, as the gate keys a choice; for a run in the folder it started
+        // in, the run's line's own answer.
+        database: databaseIn(project),
+        projectFolder: project,
         ownersFolder: localOwnersFolder(),
         open: () => openReadOnly(options),
         write: line => {

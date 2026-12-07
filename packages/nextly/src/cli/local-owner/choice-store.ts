@@ -28,7 +28,7 @@ import { join, resolve } from "node:path";
 import { z } from "zod";
 
 import type { DatabaseTarget } from "../database-target";
-import { databaseText } from "../database-target";
+import { databaseTarget, databaseText } from "../database-target";
 import { localOwnerSettingsUnreadable } from "../errors/areas/local-owner";
 import {
   readPrivateFile,
@@ -60,6 +60,21 @@ export function localOwnersFolder(): string {
 function choiceFile(folder: string, key: string): string {
   const name = createHash("sha256").update(key).digest("hex").slice(0, 32);
   return join(folder, `${name}.json`);
+}
+
+/**
+ * The run's database as it is found from `folder`, the project the run works in: a relative SQLite
+ * path is that project's file, as the connection made from inside it opens. Read from the
+ * environment by the one reading the run's line uses (`databaseTarget`); for a run in the folder it
+ * started in, the line's own answer.
+ */
+export function databaseIn(folder: string): DatabaseTarget {
+  return databaseTarget({
+    url: process.env.DATABASE_URL,
+    dialect: process.env.DB_DIALECT,
+    env: process.env,
+    folder,
+  });
 }
 
 /**

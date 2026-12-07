@@ -128,14 +128,15 @@ describe("nextly whoami and the setup-only rule on a new SQLite project", () => 
   );
 
   it(
-    "keys a choice by the project `--cwd` names, not the folder it was run from",
+    "reads the database and keys a choice in the project `--cwd` names, not the folder it was run from",
     async () => {
       const parent = dirname(project);
       const chosen = await runNextly(
         ["--cwd", project, "whoami", "--set", "ada@example.com"],
         parent,
         {
-          DATABASE_URL: `file:${project}/data/nextly.db`,
+          // Relative, as a project's own `.env` names it: resolved in the project `--cwd` names.
+          DATABASE_URL: "file:./data/nextly.db",
           DB_DIALECT: undefined,
           NODE_ENV: undefined,
           HOME: home,

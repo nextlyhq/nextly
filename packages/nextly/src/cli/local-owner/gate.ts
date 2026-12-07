@@ -23,7 +23,7 @@ import { reportCliError } from "../errors/report";
 import { getCachedConfig } from "../utils/config-loader";
 
 import { resolveActingPerson } from "./acting-person";
-import { localOwnersFolder } from "./choice-store";
+import { databaseIn, localOwnersFolder } from "./choice-store";
 import { COMMAND_NEEDS } from "./command-needs";
 import { entityRulesOf, unmetNeeds } from "./permitted";
 import {
@@ -51,13 +51,13 @@ function localDatabase() {
  */
 async function refusalFor(
   adapter: DrizzleAdapter,
-  run: PersonRun,
-  database: NonNullable<ReturnType<typeof localDatabase>>
+  run: PersonRun
 ): Promise<CliError | undefined> {
   const person = await resolveActingPerson(adapter, {
-    // The folder the run works in, `--cwd` included, as `nextly whoami --set` keys it.
+    // The folder the run works in, `--cwd` included, and its database as found from there, as
+    // `nextly whoami --set` keys them.
     projectFolder: run.cwd,
-    database,
+    database: databaseIn(run.cwd),
     ownersFolder: localOwnersFolder(),
     command: run.command,
   });
@@ -90,11 +90,10 @@ export async function holdToLocalPerson(
 ): Promise<void> {
   const run = runNeedingPerson();
   if (run === undefined || runActingPerson() !== undefined) return;
-  const database = localDatabase();
-  if (database === undefined) return;
+  if (localDatabase() === undefined) return;
   let refusal: CliError | undefined;
   try {
-    refusal = await refusalFor(adapter, run, database);
+    refusal = await refusalFor(adapter, run);
   } catch (error) {
     // The command's own catch reports a read that failed; it never sees this connection again.
     await adapter.disconnect().catch(() => {});

@@ -72,4 +72,4 @@ For a collection or a Single, its code-defined `access` rule counts too, as it d
 
 A command the person may not run stops with [`ACTING_PERSON_NOT_PERMITTED`](/docs/cli/errors/acting-person-not-permitted) and exit code 2, naming the permission.
 
-Use `--cwd <folder>` to run a command for a project folder other than the one you're in. The choice made with `whoami --set` is looked up for that folder.
+Use `--cwd <folder>` to run a command for a project folder other than the one you're in. The choice made with `whoami --set` is looked up for that folder and its database, a relative SQLite path being that project's file.

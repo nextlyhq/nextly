@@ -22,7 +22,11 @@ import {
   type TestNextly,
 } from "../../plugins/test-nextly";
 import { runWhoami } from "../commands/whoami";
-import { ownerKey, writeOwnerChoice } from "../local-owner/choice-store";
+import {
+  databaseIn,
+  ownerKey,
+  writeOwnerChoice,
+} from "../local-owner/choice-store";
 import { beginLocalOwnerRun, runActingPerson } from "../local-owner/setup-only";
 import { createProgram } from "../program";
 import { createLogger } from "../utils/logger";
@@ -133,7 +137,8 @@ function whoami(n: TestNextly): Promise<number> {
   return runWhoami(
     {},
     {
-      database: DATABASE,
+      // The database as found from the project, as the gate keys a choice, on this machine.
+      database: { ...databaseIn(folder), place: "local" },
       projectFolder: folder,
       ownersFolder: record.folder,
       open: async () => ({ adapter: adapterOf(n), close: async () => {} }),
@@ -154,7 +159,7 @@ describe.each(getConfiguredTestDialects())(
       await writeOwnerChoice(
         record.folder,
         // Keyed by the run's project folder, `--cwd`, not the folder the process started in.
-        await ownerKey(folder, DATABASE),
+        await ownerKey(folder, databaseIn(folder)),
         {
           userId: "ed",
           email: "ed@example.test",
@@ -204,10 +209,14 @@ describe.each(getConfiguredTestDialects())(
         person: "ada@example.test",
       });
 
-      await writeOwnerChoice(record.folder, await ownerKey(folder, DATABASE), {
-        userId: "ed",
-        email: "ed@example.test",
-      });
+      await writeOwnerChoice(
+        record.folder,
+        await ownerKey(folder, databaseIn(folder)),
+        {
+          userId: "ed",
+          email: "ed@example.test",
+        }
+      );
       const refused = await gate(n, ["events", "report"]);
       expect(refused.code).toBe(2);
       expect(refused.printed).toContain("ACTING_PERSON_NOT_PERMITTED");
