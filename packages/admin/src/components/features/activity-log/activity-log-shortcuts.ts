@@ -20,7 +20,7 @@ import {
 } from "./activity-log-address";
 
 /** The grant that opens the page, as its route and its read ask it. */
-export const ACTIVITY_LOG_PERMISSION = "read-activity-log";
+const ACTIVITY_LOG_PERMISSION = "read-activity-log";
 
 /** Filters a shortcut opens the page with; the rest are left unset. */
 export type ShortcutFilters = Partial<ActivityLogFilters>;
