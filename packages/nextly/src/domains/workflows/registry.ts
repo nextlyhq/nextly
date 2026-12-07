@@ -225,7 +225,7 @@ async function eligibilityProblem(
 function builderWords(kind: "collection" | "single"): typeof NOT_ELIGIBLE {
   const entity = kind === "collection" ? "collection" : "Single";
   const turnOn = () =>
-    `it does not keep drafts: turn on Status and Drafts for this ${entity} in the Schema Builder.`;
+    `it does not keep drafts: turn on Status and Version history for this ${entity} in the Schema Builder.`;
   return {
     ...NOT_ELIGIBLE,
     "drafts-off": turnOn,
@@ -400,6 +400,7 @@ async function judgeBuilderTargets(
 ): Promise<{
   accepted: { collections: WorkflowTarget[]; singles: WorkflowTarget[] };
   fallbacks: WorkflowFallback[];
+  codeConflicts: WorkflowFallback[];
 }> {
   const fallbacks: WorkflowFallback[] = [];
   // Every Builder entity, each with its workflow where it names a usable one: an entity without
@@ -430,7 +431,42 @@ async function judgeBuilderTargets(
     ),
     singles: acceptedOf(resolved.singles, "single", problems, fallbacks),
   };
-  return { accepted, fallbacks };
+  return {
+    accepted,
+    fallbacks,
+    codeConflicts: codeConflictsOf(code, problems),
+  };
+}
+
+/**
+ * The code's attachments the rules refuse only beside the Builder's entities (a permission a
+ * Builder entity's slug also seeds): the code's own problems refuse the configuration where it
+ * loads, so any found here is one a Builder entity brought. A start keeps such an attachment, as
+ * the code declares it; a save that would bring one is refused (`assertBuilderWorkflowNamed`).
+ */
+function codeConflictsOf(
+  code: {
+    collections?: readonly WorkflowTarget[];
+    singles?: readonly WorkflowTarget[];
+  },
+  problems: ReadonlyMap<string, string>
+): WorkflowFallback[] {
+  const conflicts: WorkflowFallback[] = [];
+  for (const [list, kind] of BUILDER_LISTS) {
+    for (const target of code[list] ?? []) {
+      if (target.workflow === undefined) continue;
+      const why = problems.get(`${list}.${target.slug}.workflow`);
+      if (why === undefined) continue;
+      conflicts.push({
+        kind,
+        slug: target.slug,
+        workflow: target.workflow.slug,
+        reason: "cannot-attach",
+        why,
+      });
+    }
+  }
+  return conflicts;
 }
 
 /** The registry's entries for the code's attachments and the Builder's accepted ones. */
@@ -524,6 +560,25 @@ export async function judgeWorkflowAttachments(
     singles?: readonly BuilderWorkflowTarget[];
   } = {}
 ): Promise<WorkflowJudgement> {
+  const { attached, offered, candidates, accepted, fallbacks } =
+    await judgedAttachments(config, source, builder);
+  return {
+    registered: registeredFrom(attached, accepted, candidates, configPath),
+    fallbacks,
+    candidates: offered,
+  };
+}
+
+/**
+ * The judgement's steps, shared by a start's registry (`judgeWorkflowAttachments`) and a save's
+ * refusal (`assertBuilderWorkflowNamed`): the configuration's own checks, the candidates, and each
+ * Builder target judged beside the code's, with the code attachments it would refuse.
+ */
+async function judgedAttachments(
+  config: Parameters<typeof judgeWorkflowAttachments>[0],
+  source: WorkflowComponentSource,
+  builder: NonNullable<Parameters<typeof judgeWorkflowAttachments>[3]>
+) {
   // The configuration's own checks first: plugins' collections never passed
   // through `defineConfig`.
   const { attached, defined } = definedWorkflowsOf(config);
@@ -535,16 +590,11 @@ export async function judgeWorkflowAttachments(
   const candidates = new Map(
     offered.map(candidate => [candidate.workflow.slug, candidate])
   );
-  const { accepted, fallbacks } = await judgeBuilderTargets(
-    config,
-    builder,
-    candidates,
-    source
-  );
   return {
-    registered: registeredFrom(attached, accepted, candidates, configPath),
-    fallbacks,
-    candidates: offered,
+    attached,
+    offered,
+    candidates,
+    ...(await judgeBuilderTargets(config, builder, candidates, source)),
   };
 }
 
@@ -663,6 +713,35 @@ export function workflowCandidates(): WorkflowCandidate[] {
       );
 }
 
+/**
+ * Every workflow a Builder collection or Single may name (`workflowCandidates`), each as registered
+ * where something attaches it, else unused: attached to no collection or Single. The one list
+ * Settings shows and the Schema Builder offers, so a workflow nothing uses yet can be named, and
+ * its stages labelled, before anything attaches it. A workflow defined in code is registered from
+ * the configuration file the others are; the built-in "Review" from none.
+ */
+export function listedWorkflows(): RegisteredWorkflow[] {
+  const registered = registeredWorkflows();
+  const configPath =
+    registered.find(entry => entry.builtIn !== true)?.configPath ?? null;
+  const listed = workflowCandidates().map(
+    candidate =>
+      registered.find(
+        entry => entry.workflow.slug === candidate.workflow.slug
+      ) ?? {
+        workflow: candidate.workflow,
+        definitionHash: workflowDefinitionHash(candidate.workflow),
+        configPath: candidate.builtIn ? null : configPath,
+        collections: [],
+        singles: [],
+        ...(candidate.builtIn ? { builtIn: true } : {}),
+      }
+  );
+  // A registered workflow is always one a Builder entity may name; kept all the same, so none
+  // attached is ever left out of the list.
+  return [...listed, ...registered.filter(entry => !listed.includes(entry))];
+}
+
 /** The judgement in force: the registry, the fallbacks and what a Builder entity may name. */
 export function currentWorkflowJudgement(): WorkflowJudgement {
   return {
@@ -761,10 +840,16 @@ export function builderWorkflowTargetsOfDefinition(
 }
 
 /**
- * Refuse a save of a Builder collection or Single whose named workflow cannot be used, by the
- * judgement a start makes (`judgeWorkflowAttachments`), at `workflow`: what the save would store,
- * judged before it stores it. A workflow that is not a slug is refused as malformed, since the
- * dispatcher forwards the body unvalidated. Naming none (absent or null) passes.
+ * Refuse a save of a Builder collection or Single that a start would answer with an attachment it
+ * cannot make, by the judgement a start makes (`judgeWorkflowAttachments`), before the save stores
+ * anything. Two things are refused:
+ * - the workflow the entity names after the save (`workflow`), where it cannot be used: a
+ *   workflow that is not a slug is refused as malformed, since the dispatcher forwards the body
+ *   unvalidated, and one the judgement falls back from is refused with its reason;
+ * - an attachment of ANY other entity, code's or the Builder's, that the judgement accepts as the
+ *   entities stand and refuses once the save lands, such as a collection whose slug seeds a
+ *   permission another's workflow also names.
+ * An entity already refused before the save does not stop it: only what the save brings is.
  */
 export async function assertBuilderWorkflowNamed(
   entity: Omit<
@@ -777,8 +862,8 @@ export async function assertBuilderWorkflowNamed(
   kind: "collection" | "single",
   /**
    * Everything a start judges the entity with: the configuration and every Schema Builder
-   * collection and Single as stored. The entity is judged as the save would leave it, in place of
-   * its stored self.
+   * collection and Single as stored, the entity's stored self among them unless the save creates
+   * it. The entity is judged as the save would leave it, in place of its stored self.
    */
   context: {
     config: Parameters<typeof judgeWorkflowAttachments>[0];
@@ -789,8 +874,11 @@ export async function assertBuilderWorkflowNamed(
     source?: WorkflowComponentSource;
   }
 ): Promise<void> {
-  if (entity.workflow === undefined || entity.workflow === null) return;
-  if (typeof entity.workflow !== "string" || entity.workflow === "") {
+  if (
+    entity.workflow !== undefined &&
+    entity.workflow !== null &&
+    (typeof entity.workflow !== "string" || entity.workflow === "")
+  ) {
     throw NextlyError.validation({
       errors: [
         {
@@ -804,33 +892,62 @@ export async function assertBuilderWorkflowNamed(
   const target = builderWorkflowTarget({
     ...entity,
     fields: entity.fields as readonly FieldConfig[],
-    workflow: entity.workflow,
+    workflow: typeof entity.workflow === "string" ? entity.workflow : null,
   });
-  // The whole judgement, as a start makes it, so a save refuses exactly what a start would fall
-  // back from: the candidates, the drafts, and the attachment rules over every entity.
+  // The whole judgement, as a start makes it, with the entities as stored and as the save leaves
+  // them: the candidates, the drafts, and the attachment rules over every entity.
   const list = kind === "collection" ? "collections" : "singles";
   const others = (context.builder[list] ?? []).filter(
     each => each.slug !== target.slug
   );
-  const { fallbacks } = await judgeWorkflowAttachments(
-    context.config,
-    null,
-    context.source ?? {},
-    { ...context.builder, [list]: [...others, target] }
+  const source = context.source ?? {};
+  const after = refusedAttachments(
+    await judgedAttachments(context.config, source, {
+      ...context.builder,
+      [list]: [...others, target],
+    })
   );
-  const why = fallbacks.find(
-    fallback => fallback.kind === kind && fallback.slug === target.slug
-  )?.why;
-  if (why === undefined) return;
+  const own = after.get(`${kind}:${target.slug}`);
+  if (own !== undefined && target.workflow !== undefined) {
+    throw NextlyError.validation({
+      errors: [
+        {
+          path: "workflow",
+          code: "workflow_cannot_attach",
+          message: `\`${own.workflow}\` cannot be chosen for \`${target.slug}\`: ${own.why}`,
+        },
+      ],
+    });
+  }
+  const before = refusedAttachments(
+    await judgedAttachments(context.config, source, context.builder)
+  );
+  const brought = [...after].find(
+    ([key]) => key !== `${kind}:${target.slug}` && !before.has(key)
+  )?.[1];
+  if (brought === undefined) return;
   throw NextlyError.validation({
     errors: [
       {
-        path: "workflow",
+        path: "slug",
         code: "workflow_cannot_attach",
-        message: `\`${target.workflow ?? ""}\` cannot be chosen for \`${target.slug}\`: ${why}`,
+        message: `Saving \`${target.slug}\` would leave \`${brought.slug}\` without its workflow \`${brought.workflow}\`: ${brought.why}`,
       },
     ],
   });
+}
+
+/** Every attachment a judgement refuses, the Builder's and the code's, by `kind:slug`. */
+function refusedAttachments(judged: {
+  fallbacks: readonly WorkflowFallback[];
+  codeConflicts: readonly WorkflowFallback[];
+}): Map<string, WorkflowFallback> {
+  return new Map(
+    [...judged.fallbacks, ...judged.codeConflicts].map(each => [
+      `${each.kind}:${each.slug}`,
+      each,
+    ])
+  );
 }
 
 /**

@@ -10,7 +10,20 @@
  * - a save that only turns localization off is refused, before it writes, where the draft split
  *   would then read a localized field group from a document with no language;
  * - a save that changes nothing a workflow reads (its description) is judged all the same: where
- *   the entity could no longer keep drafts, it is refused, and where it can, it goes through.
+ *   the entity could no longer keep drafts, it is refused, and where it can, it goes through;
+ * - a create whose slug would take another entity's workflow from it (its `publish` permission is
+ *   that entity's `publish-without-review`) is refused, and writes no row; an entity whose own
+ *   workflow is already refused stops no other save;
+ * - a Single update is settled from the row as the schema lock holds it: a save that attached
+ *   Review between the update's first read and its write is what a history-off update is judged
+ *   against, and refused by.
+ *
+ * - a workflow named through the exported collections service, with no Builder route in between,
+ *   is in force as soon as the save returns: the publish gate holds an unapproved publish.
+ *
+ * On SQLite, where a deploy boots again on the same database: a collection handed to the Schema
+ * Builder whose old code entry remains in the configuration is the Builder's, so the workflow its
+ * Builder save names is attached at once and at the next start.
  *
  * The localized-field-group rule applies only to a database laid out as an earlier release laid
  * it out (`setPerLanguageStorage(false)`); every installation today keeps every translatable field
@@ -40,7 +53,15 @@ import {
   type TestNextly,
 } from "../../../plugins/test-nextly";
 import type { ServiceContainer } from "../../../services";
+import type { CollectionsHandler } from "../../../services/collections-handler";
 import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
+import { defineCollection } from "../../../collections/config/define-collection";
+import { clearServices } from "../../../di/register";
+import { CollectionRegistryService } from "../../collections/services/collection-registry-service";
+import { clearRegistryRowCache } from "../../dynamic-collections/services/collection-row-cache";
+import { DEMOTED_FROM_CODE } from "../../schema/pipeline/demoted-from-code";
+import { SingleRegistryService } from "../../singles/services/single-registry-service";
+import { resolveBuilderVersions } from "../../versions/builder-versions";
 import { setPerLanguageStorage } from "../../i18n/per-language-storage";
 import { workflowAttachedTo } from "../registry";
 
@@ -85,11 +106,24 @@ const app = (): TestNextly => {
   return current;
 };
 
-async function boot(dialect: TestDialect): Promise<TestNextly> {
+/** A collection declared in code that a demote then hands to the Schema Builder. */
+const HANDED = "bws_handed";
+const handed = defineCollection({
+  slug: HANDED,
+  status: true,
+  fields: [text({ name: "title" })],
+});
+
+async function boot(
+  dialect: TestDialect,
+  options: { adapter?: TestNextly["adapter"]; withHanded?: boolean } = {}
+): Promise<TestNextly> {
   current = await createTestNextly({
     dialect,
     fieldGroups: [seo],
     localization: { locales: ["en", "es"], defaultLocale: "en" },
+    ...(options.withHanded === true ? { collections: [handed] } : {}),
+    ...(options.adapter ? { adapter: options.adapter } : {}),
   });
   expect(current.adapter.dialect).toBe(dialect);
   // The Builder applies what it saves only in development.
@@ -295,5 +329,223 @@ describe.each(getConfiguredTestDialects())(
         expect((await rowOf(kind))?.description).toBe("Kept");
       }
     );
+  }
+);
+
+/** The collection whose `review` a slug `without-review-<its slug>` would take, and that slug. */
+const POSTS = "bws-posts";
+const TAKER = `without-review-${POSTS}`;
+
+describe.each(getConfiguredTestDialects())(
+  "a save never takes another entity's workflow, and is settled under the schema lock (%s)",
+  dialect => {
+    it.each(KINDS)(
+      "refuses creating a %s whose publish permission is another collection's Review permission, and writes no row",
+      async kind => {
+        await boot(dialect);
+        await dispatchCollections(
+          {} as ServiceContainer,
+          "createCollection",
+          {},
+          {
+            name: POSTS,
+            label: "Posts",
+            status: true,
+            versions: true,
+            workflow: "review",
+            fields: [{ name: "title", type: "text" }],
+          }
+        );
+        expect(workflowAttachedTo("collection", POSTS)?.workflow.slug).toBe(
+          "review"
+        );
+
+        const create =
+          kind === "collection"
+            ? dispatchCollections(
+                {} as ServiceContainer,
+                "createCollection",
+                {},
+                {
+                  name: TAKER,
+                  label: "Taker",
+                  fields: [{ name: "title", type: "text" }],
+                }
+              )
+            : dispatchSingles(
+                "createSingle",
+                {},
+                {
+                  slug: TAKER,
+                  label: "Taker",
+                  fields: [{ name: "title", type: "text" }],
+                }
+              );
+        await expect(create).rejects.toMatchObject({
+          publicData: {
+            errors: [
+              expect.objectContaining({
+                path: "slug",
+                message: expect.stringContaining(
+                  `would leave \`${POSTS}\` without its workflow \`review\``
+                ),
+              }),
+            ],
+          },
+        });
+        const rows = await (
+          app().adapter as unknown as DrizzleAdapter
+        ).executeQuery<Doc>(
+          `SELECT slug FROM ${TABLE[kind]} WHERE slug = '${TAKER}'`
+        );
+        expect(rows).toEqual([]);
+        expect(workflowAttachedTo("collection", POSTS)?.workflow.slug).toBe(
+          "review"
+        );
+      }
+    );
+
+    it("lets an unrelated save through while another entity's workflow is already refused", async () => {
+      await boot(dialect);
+      // News names Review, then, in the earlier layout, can no longer keep drafts.
+      await make("collection");
+      setPerLanguageStorage(false);
+
+      await make("single", { workflow: null });
+      expect((await rowOf("single"))?.slug).toBe(HOME);
+    });
+
+    it("judges a Single update against the row the schema lock holds: Review attached since its first read refuses history off", async () => {
+      await boot(dialect);
+      await make("single", { workflow: null });
+      // The update's first read, before the lock, answers the row as it was; another save then
+      // names Review before this update takes the lock.
+      const original = SingleRegistryService.prototype.getSingleForWrite;
+      const spy = vi
+        .spyOn(SingleRegistryService.prototype, "getSingleForWrite")
+        .mockImplementationOnce(async function (
+          this: SingleRegistryService,
+          slug: string
+        ) {
+          const before = await original.call(this, slug);
+          await builderSave("single", { workflow: "review" });
+          return before;
+        });
+      try {
+        await expect(
+          builderSave("single", { versions: false })
+        ).rejects.toMatchObject({
+          publicData: {
+            errors: [expect.objectContaining({ path: "workflow" })],
+          },
+        });
+      } finally {
+        spy.mockRestore();
+      }
+      const row = await rowOf("single");
+      expect(row?.workflow).toBe("review");
+      expect(draftsKept(row)).toBe(true);
+      expect(workflowAttachedTo("single", HOME)?.workflow.slug).toBe("review");
+    });
+  }
+);
+
+describe.each(getConfiguredTestDialects())(
+  "a workflow named through the exported collections service (%s)",
+  dialect => {
+    it("is in force once the update returns: the publish gate holds an unapproved publish", async () => {
+      await boot(dialect);
+      const handler = app().getService(
+        "collectionsHandler"
+      ) as CollectionsHandler;
+      const SERVED = "bws_served";
+      await handler.createCollection({
+        name: SERVED,
+        label: "Served",
+        status: true,
+        versions: true,
+        fields: [{ name: "title", type: "text" }],
+      } as never);
+
+      await handler.updateCollection(
+        { collectionName: SERVED },
+        { workflow: "review" }
+      );
+
+      expect(workflowAttachedTo("collection", SERVED)?.workflow.slug).toBe(
+        "review"
+      );
+      const created = await handler.createEntry(
+        { collectionName: SERVED, overrideAccess: true },
+        { title: "Held" }
+      );
+      const id = (created.data as { id?: string } | undefined)?.id;
+      expect(typeof id).toBe("string");
+      let refused = false;
+      try {
+        const answer = (await app().nextly.publish({
+          collection: SERVED as never,
+          id: id as string,
+          locales: "all",
+          data: { _overwrite: true },
+        } as never)) as { success?: unknown } | null;
+        refused = answer !== null && answer.success === false;
+      } catch {
+        refused = true;
+      }
+      expect(refused).toBe(true);
+    });
+  }
+);
+
+describe.skipIf(!getConfiguredTestDialects().includes("sqlite"))(
+  "a collection handed to the Schema Builder whose code entry remains (sqlite)",
+  () => {
+    it("attaches the workflow its row names, after a save and at the next start", async () => {
+      await boot("sqlite", { withHanded: true });
+      // The hand-over `nextly db:sync --demote` makes: the Builder's, unlocked, with its mark.
+      await new CollectionRegistryService(
+        app().adapter as never,
+        console as never
+      ).updateCollection(
+        HANDED,
+        { source: "ui", locked: false, configPath: DEMOTED_FROM_CODE },
+        { handOver: "builder" }
+      );
+      // Its Builder definition names Review, as the deploy's `nextly migrate` writes the row.
+      const versions = JSON.stringify(
+        resolveBuilderVersions(true, undefined, "review")
+      );
+      await (app().adapter as unknown as DrizzleAdapter).executeQuery(
+        `UPDATE dynamic_collections SET workflow = 'review', versions = '${versions}' WHERE slug = '${HANDED}'`
+      );
+      clearRegistryRowCache();
+
+      // A save through the schema route, which keeps the workflow the row names.
+      const request = new Request(
+        `http://localhost/api/collections/schema/${HANDED}`,
+        {
+          method: "PATCH",
+          headers: await superAdminSession(),
+          body: JSON.stringify({ description: "Handed" }),
+        }
+      );
+      const response = await patchCollectionRoute(request, {
+        params: Promise.resolve({ slug: HANDED }),
+      });
+      expect(response.status).toBe(200);
+      const attached = workflowAttachedTo("collection", HANDED);
+      expect(attached?.workflow.slug).toBe("review");
+      expect(attached?.setInBuilder?.collections).toEqual([HANDED]);
+
+      // The next start, on the same database, with the old entry still in the configuration.
+      const adapter = app().adapter;
+      clearServices();
+      vi.unstubAllEnvs();
+      await boot("sqlite", { adapter, withHanded: true });
+      expect(workflowAttachedTo("collection", HANDED)?.workflow.slug).toBe(
+        "review"
+      );
+    });
   }
 );

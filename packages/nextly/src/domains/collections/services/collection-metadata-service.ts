@@ -474,7 +474,7 @@ export class CollectionMetadataService extends BaseService {
     // rename the tables this create is checked against and built beside. Refused at once, and
     // thrown rather than returned as a result, so every caller answers it as the same
     // SERVICE_UNAVAILABLE with the editor's message.
-    return withSchemaChangeExcluded(
+    const result = await withSchemaChangeExcluded(
       {
         adapter: this.adapter,
         logger: this.logger,
@@ -486,6 +486,9 @@ export class CollectionMetadataService extends BaseService {
       },
       () => this.createCollectionExcluded(data)
     );
+    // The workflow it names takes effect in this process, for every caller of this service.
+    await workflowsFollowSave(result, data, data.name.toLowerCase());
+    return result;
   }
 
   /**
@@ -1306,7 +1309,7 @@ export class CollectionMetadataService extends BaseService {
   ): Promise<MetadataServiceResult> {
     // The whole update holds the schema lock, from the registry read the update is generated from
     // to the registry write, so a storage migration cannot move the table between them.
-    return withSchemaChangeExcluded(
+    const result = await withSchemaChangeExcluded(
       {
         adapter: this.adapter,
         logger: this.logger,
@@ -1318,6 +1321,10 @@ export class CollectionMetadataService extends BaseService {
       },
       () => this.updateCollectionExcluded(params, body)
     );
+    // A change to its workflow, or to what the workflow needs, takes effect in this process, for
+    // every caller of this service.
+    await workflowsFollowSave(result, body, params.collectionName);
+    return result;
   }
 
   /** The save, once the schema lock is held. */
@@ -2453,5 +2460,30 @@ function noticingDdl<A extends object>(adapter: A, onDdl: () => void): A {
         return Reflect.apply(value, target, [statement, ...rest]);
       };
     },
+  });
+}
+
+/**
+ * After a collection save this service made, its workflow takes effect in this process
+ * (`refreshAfterBuilderSave`): the one place every collection create and update reaches, the
+ * Builder's, the exported services' and plugins' alike, so none has to ask for it and none asks
+ * twice. Nothing where the save was refused.
+ */
+async function workflowsFollowSave(
+  result: MetadataServiceResult,
+  body: { workflow?: string | null },
+  slug: string
+): Promise<void> {
+  if (!result.success) return;
+  const saved = result.data;
+  await (
+    await import("../../dynamic-collections/services/builder-workflow-refresh")
+  ).refreshAfterBuilderSave(body, {
+    kind: "collection",
+    slug,
+    workflow:
+      saved !== null && !Array.isArray(saved)
+        ? (saved as { workflow?: unknown }).workflow
+        : undefined,
   });
 }

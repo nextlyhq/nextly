@@ -1750,6 +1750,23 @@ function adoptCommittedEntities(
 }
 
 /**
+ * The reloaded configuration's workflows, put in force together: the judgement made from them
+ * published, and the workflows it lists (`defineConfig({ workflows })`) adopted into the
+ * configuration the services read, so a Schema Builder save after the reload is judged, and its
+ * workflows followed, by the definitions the reload landed rather than the start's.
+ */
+function adoptReloadedWorkflows(
+  judgement: WorkflowJudgement,
+  config: SanitizedNextlyConfig | undefined
+): void {
+  publishWorkflowJudgement(judgement);
+  if (config === undefined || !container.has("config")) return;
+  const live = container.get<NextlyServiceConfig>("config");
+  const next: NextlyServiceConfig = { ...live, workflows: config.workflows };
+  container.register<NextlyServiceConfig>("config", () => next);
+}
+
+/**
  * One kind's entities after a reload: the loaded list in its order, with each held-back entity
  * replaced by the definition held before, or left out where there was none (an entity the reload
  * added and then held back has no table or row to describe). An entity the save removed is gone,
@@ -2353,7 +2370,7 @@ async function applyReloadHolding(
     // committing it here is what makes a saved change take effect.
     publishRetentionPolicies(newConfig);
     if (stagedWorkflows !== undefined) {
-      publishWorkflowJudgement(stagedWorkflows);
+      adoptReloadedWorkflows(stagedWorkflows, loadedConfig);
     }
   };
 

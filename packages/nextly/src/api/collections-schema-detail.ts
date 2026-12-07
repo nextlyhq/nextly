@@ -371,7 +371,14 @@ export const PATCH = withErrorHandler(
       await import(
         "../domains/dynamic-collections/services/builder-workflow-refresh"
       )
-    ).refreshAfterBuilderSave({}, { kind: "collection", slug });
+    ).refreshAfterBuilderSave(
+      {},
+      {
+        kind: "collection",
+        slug,
+        workflow: (updated as { workflow?: unknown } | null)?.workflow,
+      }
+    );
 
     // Update endpoint: canonical mutation envelope so consumers receive a
     // server-authored toast message alongside the refreshed collection.

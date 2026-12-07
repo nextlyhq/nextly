@@ -422,10 +422,10 @@ import {
   readLayoutScanEntities,
 } from "./layout-scan-entities";
 import {
-  builderWorkflowTargetsOf,
   type LoadedBuilderEntity,
   loadBuilderEntities,
   loadDynamicTables,
+  workflowSidesOf,
 } from "./load-dynamic-tables";
 import { registerConfigTablesQuietly } from "./register-config-tables";
 import { forgetRegisteredLocalization } from "./registered-localization";
@@ -2401,6 +2401,8 @@ async function reconcileBuilderTargets<T>(
       builder: {
         collections: BuilderWorkflowTarget[];
         singles: BuilderWorkflowTarget[];
+        /** The configuration as code still owns it (`workflowSidesOf`). */
+        code: NextlyServiceConfig;
         /** The Builder registries this start could not read (`unreadRegistries`). */
         unread: readonly string[];
       }
@@ -2546,17 +2548,14 @@ async function reconcileBuilderTargets<T>(
   const reconciledFields =
     (reconciled: ReadonlyArray<ReconciledBuilderEntity>) => (slug: string) =>
       reconciled.find(entity => entity.slug === slug)?.fields;
+  // The code's side as code still owns it, a collection handed to the Builder left out of it.
+  const sides = workflowSidesOf(transformedConfig, builderEntities, {
+    collections: reconciledFields(entities.collections),
+    singles: reconciledFields(entities.singles),
+  });
   const judged = await args.beforeWrites(changed.components, {
-    collections: builderWorkflowTargetsOf(
-      builderEntities.collections,
-      transformedConfig.collections ?? [],
-      reconciledFields(entities.collections)
-    ),
-    singles: builderWorkflowTargetsOf(
-      builderEntities.singles,
-      transformedConfig.singles ?? [],
-      reconciledFields(entities.singles)
-    ),
+    ...sides.builder,
+    code: sides.config,
     unread: builderEntities.unreadRegistries ?? [],
   });
 
@@ -4679,6 +4678,8 @@ async function judgeWorkflows(
   builder: {
     collections: BuilderWorkflowTarget[];
     singles: BuilderWorkflowTarget[];
+    /** The configuration as code still owns it: the code's side of the judgement. */
+    code: NextlyServiceConfig;
     unread: readonly string[];
   },
   logger: Logger
@@ -4698,7 +4699,7 @@ async function judgeWorkflows(
     })
   );
   const judgement = await judgeWorkflowAttachments(
-    transformedConfig,
+    builder.code,
     await bootConfigPath(),
     {
       components: [

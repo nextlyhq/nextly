@@ -261,14 +261,14 @@ describe("a Builder entity's workflow, judged by the registry", () => {
         slug: "news",
         workflow: "review",
         reason: "cannot-attach",
-        why: "it does not keep drafts: turn on Status and Drafts for this collection in the Schema Builder.",
+        why: "it does not keep drafts: turn on Status and Version history for this collection in the Schema Builder.",
       },
       {
         kind: "single",
         slug: "home",
         workflow: "review",
         reason: "cannot-attach",
-        why: "it does not keep drafts: turn on Status and Drafts for this Single in the Schema Builder.",
+        why: "it does not keep drafts: turn on Status and Version history for this Single in the Schema Builder.",
       },
     ]);
   });
@@ -519,7 +519,7 @@ describe("the Builder's entities as its definition file records them", () => {
         slug: "notes",
         workflow: "review",
         reason: "cannot-attach",
-        why: "it does not keep drafts: turn on Status and Drafts for this collection in the Schema Builder.",
+        why: "it does not keep drafts: turn on Status and Version history for this collection in the Schema Builder.",
       },
     ]);
   });
@@ -571,7 +571,7 @@ describe("a Builder save that names a workflow", () => {
         )
       )
     ).toEqual([
-      "workflow: `review` cannot be chosen for `home`: it does not keep drafts: turn on Status and Drafts for this Single in the Schema Builder.",
+      "workflow: `review` cannot be chosen for `home`: it does not keep drafts: turn on Status and Version history for this Single in the Schema Builder.",
     ]);
   });
 
@@ -603,6 +603,61 @@ describe("a Builder save that names a workflow", () => {
     ).toEqual([
       "workflow: `review` cannot be chosen for `posts`: `publish-without-review-posts` would also be the `publish` permission of `without-review-posts`; rename the step's action or one of the two entities before attaching a workflow to `posts`.",
     ]);
+  });
+
+  it("refuses a save that would take a Builder entity's workflow from it, and names that entity", async () => {
+    // `posts` names Review as stored; a new `without-review-posts` seeds `publish-without-review-posts`
+    // as its own `publish` permission, which a start would answer by taking Review from `posts`.
+    expect(
+      await refusalOf(() =>
+        assertBuilderWorkflowNamed(
+          saved(undefined, { slug: "without-review-posts" }),
+          "collection",
+          {
+            config: {},
+            builder: { collections: [builderTarget("posts", "review")] },
+            source: NO_REGISTRY,
+          }
+        )
+      )
+    ).toEqual([
+      "slug: Saving `without-review-posts` would leave `posts` without its workflow `review`: `publish-without-review-posts` would also be the `publish` permission of `without-review-posts`; rename the step's action or one of the two entities before attaching a workflow to `posts`.",
+    ]);
+  });
+
+  it("refuses a save that would take a code attachment's workflow from it", async () => {
+    expect(
+      await refusalOf(() =>
+        assertBuilderWorkflowNamed(
+          saved(null, { slug: "without-review-posts" }),
+          "collection",
+          {
+            config: { collections: [codeTarget("posts", reviewWorkflow())] },
+            builder: {},
+            source: NO_REGISTRY,
+          }
+        )
+      )
+    ).toEqual([
+      "slug: Saving `without-review-posts` would leave `posts` without its workflow `review`: `publish-without-review-posts` would also be the `publish` permission of `without-review-posts`; rename the step's action or one of the two entities before attaching a workflow to `posts`.",
+    ]);
+  });
+
+  it("lets a save through where another entity's workflow was already refused before it", async () => {
+    // `notes` names Review without keeping drafts: refused as stored, so a save of `news` that
+    // changes nothing about it is not stopped by it.
+    await expect(
+      assertBuilderWorkflowNamed(saved(null), "collection", {
+        config: {},
+        builder: {
+          collections: [
+            builderTarget("notes", "review", { status: false }),
+            builderTarget("news"),
+          ],
+        },
+        source: NO_REGISTRY,
+      })
+    ).resolves.toBeUndefined();
   });
 
   it("judges the entity as the save leaves it, in place of its stored self", async () => {

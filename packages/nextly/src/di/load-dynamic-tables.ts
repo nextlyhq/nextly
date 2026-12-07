@@ -512,12 +512,16 @@ export interface LoadedBuilderEntities {
  * The columns a registry read keeps where the registry has them, each independent of the others.
  * A registry too old to have one still yields its entities, without it.
  */
-const OPTIONAL_REGISTRY_COLUMNS = [
-  "localized",
-  "source",
-  "config_path",
-  // The review workflow a Builder entity names: a registry `nextly migrate` has not brought up to
-  // this release yet has no such column, and its entities then name none.
+const OPTIONAL_REGISTRY_COLUMNS = ["localized", "source", "config_path"];
+
+/**
+ * The optional columns of a collection or Single registry: those every registry has, and the
+ * review workflow a Builder entity names, which a registry `nextly migrate` has not brought up to
+ * this release yet lacks (its entities then name none). A field group has none, so its registry
+ * is never asked for one, which would cost every read of it a refused statement first.
+ */
+const OPTIONAL_ENTITY_REGISTRY_COLUMNS = [
+  ...OPTIONAL_REGISTRY_COLUMNS,
   "workflow",
 ];
 
@@ -536,7 +540,7 @@ function optionalColumnTries(optional: readonly string[]): string[] {
 }
 
 /**
- * Every row of a registry table, with each optional column (`OPTIONAL_REGISTRY_COLUMNS`) where the
+ * Every row of a registry table, with each of its optional columns (`optional`) where the
  * registry has it. Each is dropped only when the registry has no such column, so an older registry
  * still yields its entities rather than none; any other failure is not a missing column and is
  * thrown.
@@ -545,18 +549,19 @@ async function readRegistryRows(
   adapter: DrizzleAdapter,
   table: string,
   columns: string,
-  registry: StartRegistry | undefined
+  registry: StartRegistry | undefined,
+  optional: readonly string[] = OPTIONAL_REGISTRY_COLUMNS
 ): Promise<DynamicTableRow[]> {
   // Each optional column kept where the registry has it, as the tries below settle on.
   const shared = registry
     ? await startRegistryRows(registry, table, has => {
         const required = columns.split(",").map(column => column.trim());
         if (!required.every(has)) return undefined;
-        return [...required, ...OPTIONAL_REGISTRY_COLUMNS.filter(has)];
+        return [...required, ...optional.filter(has)];
       })
     : undefined;
   if (shared !== undefined) return shared;
-  const tries = optionalColumnTries(OPTIONAL_REGISTRY_COLUMNS);
+  const tries = optionalColumnTries(optional);
   for (const [at, extra] of tries.entries()) {
     try {
       return await adapter.executeQuery<DynamicTableRow>(
@@ -609,7 +614,15 @@ export async function loadBuilderEntities(
       ? "slug, table_name, fields, status, versions"
       : "slug, table_name, fields";
     try {
-      const rows = await readRegistryRows(adapter, table, columns, registry);
+      const rows = await readRegistryRows(
+        adapter,
+        table,
+        columns,
+        registry,
+        hasStatusColumn
+          ? OPTIONAL_ENTITY_REGISTRY_COLUMNS
+          : OPTIONAL_REGISTRY_COLUMNS
+      );
       return rows.flatMap(row => builderEntityOfRow(row, hasStatusColumn));
     } catch (error) {
       // A table not there yet (a fresh database) has no entities. Any other failure leaves a
@@ -676,28 +689,72 @@ function storedVersions(
 }
 
 /**
- * The Schema Builder's own collections or Singles among `rows`, as the workflows registry judges
- * their workflow: each with its fields (as `fieldsOf` gives them, plugin extensions included, else
- * as stored) and the workflow its row names. A row the configuration declares, or whose source is
- * code or a plugin, is left out: its workflow is the code's to attach.
+ * The two sides the workflows registry judges, from the configuration and the registry's rows:
+ * `config` as code still owns it (`configTheCodeOwns`), so a collection a demote handed to the
+ * Schema Builder (`isHandedToBuilder`) is no longer judged as code's even while its old entry
+ * remains; and the Builder's own collections and Singles, each row made in the Builder (or handed
+ * to it) that the code does not own, with its fields (as `fieldsOf` gives them, plugin extensions
+ * included, else as stored) and the workflow it names. A row whose source is code or a plugin is
+ * the code's, and so is a Builder row whose slug a code entry has since taken.
  */
-export function builderWorkflowTargetsOf(
-  rows: readonly LoadedBuilderEntity[],
-  declared: ReadonlyArray<{ slug: string }>,
-  fieldsOf: (slug: string) => FieldConfig[] | undefined = () => undefined
-): BuilderWorkflowTarget[] {
-  return rows
-    .filter(
-      row =>
-        (row.source === undefined || row.source === "ui") &&
-        !declared.some(entry => entry.slug === row.slug)
-    )
-    .map(row =>
-      builderWorkflowTarget({
-        ...row,
-        fields: fieldsOf(row.slug) ?? row.fields,
-      })
+export function workflowSidesOf<
+  C extends Parameters<typeof configTheCodeOwns>[0] & {
+    singles?: ReadonlyArray<{ slug: string }>;
+  },
+>(
+  config: C,
+  rows: Pick<LoadedBuilderEntities, "collections" | "singles">,
+  fieldsOf: {
+    collections?: (slug: string) => FieldConfig[] | undefined;
+    singles?: (slug: string) => FieldConfig[] | undefined;
+  } = {}
+): {
+  config: C;
+  builder: {
+    collections: BuilderWorkflowTarget[];
+    singles: BuilderWorkflowTarget[];
+  };
+} {
+  const code = configTheCodeOwns(config, rows.collections);
+  const owned = (entries: readonly unknown[] | undefined) =>
+    new Set(
+      (entries ?? []).flatMap(entry =>
+        typeof entry === "object" &&
+        entry !== null &&
+        "slug" in entry &&
+        typeof entry.slug === "string"
+          ? [entry.slug]
+          : []
+      )
     );
+  const targets = (
+    list: readonly LoadedBuilderEntity[],
+    codeOwns: ReadonlySet<string>,
+    fields: ((slug: string) => FieldConfig[] | undefined) | undefined
+  ) =>
+    list
+      .filter(
+        row =>
+          (row.source === undefined || row.source === "ui") &&
+          !codeOwns.has(row.slug)
+      )
+      .map(row =>
+        builderWorkflowTarget({
+          ...row,
+          fields: fields?.(row.slug) ?? row.fields,
+        })
+      );
+  return {
+    config: code,
+    builder: {
+      collections: targets(
+        rows.collections,
+        owned(code.collections),
+        fieldsOf.collections
+      ),
+      singles: targets(rows.singles, owned(code.singles), fieldsOf.singles),
+    },
+  };
 }
 
 /**
@@ -716,13 +773,13 @@ export async function judgeWorkflowsWithBuilderRows(
   // A strict read: these judgements are followed by work that removes the review state of every
   // entity they leave out, so an unreadable registry must stop it, never read as no entities.
   const rows = await loadBuilderEntities(adapter, undefined, { strict: true });
-  return judgeWorkflowAttachments(config, configPath, source, {
-    collections: builderWorkflowTargetsOf(
-      rows.collections,
-      config.collections ?? []
-    ),
-    singles: builderWorkflowTargetsOf(rows.singles, config.singles ?? []),
-  });
+  const sides = workflowSidesOf(config, rows);
+  return judgeWorkflowAttachments(
+    sides.config,
+    configPath,
+    source,
+    sides.builder
+  );
 }
 
 /**

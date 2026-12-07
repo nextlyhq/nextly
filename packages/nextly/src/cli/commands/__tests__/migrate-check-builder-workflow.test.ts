@@ -169,7 +169,7 @@ describe("migrate:check and a Builder collection's workflow", () => {
     expect(code).toBeUndefined();
     expect(said).toContainEqual(
       expect.stringContaining(
-        "turn on Status and Drafts for this collection in the Schema Builder"
+        "turn on Status and Version history for this collection in the Schema Builder"
       )
     );
   });

@@ -467,7 +467,9 @@ The catch-all dispatches every URL under `/admin/api/` to one of these endpoint 
 | `POST`          | `/admin/api/workflows/assignments`                     | Assign parts, all or nothing.                                                                                                                                                                        | Cookie / API key                                                |
 | `POST`          | `/admin/api/workflows/assignments/bulk`                | Assign parts on several documents, each refusal named.                                                                                                                                               | Cookie / API key                                                |
 | `GET`           | `/admin/api/workflows/waiting?page=…&limit=…&before=…` | What waits for the caller, a page at a time.                                                                                                                                                         | Cookie / API key                                                |
-| `GET`           | `/admin/api/workflows`                                 | The registered workflows and what each is attached to.                                                                                                                                               | `read-settings` or `update-settings`                            |
+| `GET`           | `/admin/api/workflows`                                 | Every workflow a collection or Single may use, with what each is attached to (none, for one nothing uses yet).                                                                                       | `read-settings` or `update-settings`                            |
+| `GET`           | `/admin/api/workflows/candidates`                      | The workflows a Schema Builder collection or Single may name, each with its stages as shown.                                                                                                         | `create-settings`, `update-settings` and `delete-settings`      |
+| `GET`           | `/admin/api/workflows/fallbacks`                       | The Schema Builder collections and Singles whose workflow this start could not use, and why.                                                                                                         | `read-settings` or `update-settings`                            |
 | `GET`           | `/admin/api/workflows/{slug}/settings`                 | A workflow's settings.                                                                                                                                                                               | `read-settings` or `update-settings`                            |
 | `PATCH`         | `/admin/api/workflows/{slug}/settings`                 | Change a workflow's settings; changing `grants` also needs `update-roles`.                                                                                                                           | `update-settings`                                               |
 
@@ -1089,11 +1091,40 @@ Every page that has a next one also carries `meta.nextBefore`: an opaque positio
 
 #### Settings
 
-`GET /admin/api/workflows` lists the registered workflows: each one's stages, steps (with whether each is `grantable`), and the collections and Singles it is attached to.
+`GET /admin/api/workflows` lists every workflow a collection or Single may use: each one's stages, steps (with whether each is `grantable`), and the collections and Singles it is attached to. A workflow nothing attaches yet, such as the built-in Review before a Schema Builder collection names it, is listed too, with no collections or Singles and nothing counted, so its stages can be labelled in Settings before it is used.
 
 - **`configPath`:** the configuration file that registers it, relative to the project root, or `null` when none was found or it lies outside the root.
 - **Diagram:** each step's `permission` (its own, or the collection's `update`, or `publish` into a stage that allows publishing) and `commentRequired`; each stage's `primaryStep`, whether it is a `review` stage, and how it is shown (`shownLabel` and `colour`, saved in Settings, else the code's `label` and `null`); and the workflow's `onEdit` (`to`, `exemptFields`) and `afterPublish`.
 - **`stageCounts`:** how many documents are recorded in each stage, a document with several parts there counted once. A part in a stage the workflow no longer has counts in the first stage; a document that has never moved has no record and is not counted.
+
+`GET /admin/api/workflows/candidates` lists the workflows a [Schema Builder](/docs/schema-builder) collection or Single may name, as a [list envelope](#list): the same workflows, each with its `slug`, `label`, whether it is the `builtIn` Review, and its `stages`, each with its `name`, `shownLabel` and `colour` as the list above shows them. It asks what the Schema Builder's own saves ask (`create-settings`, `update-settings` and `delete-settings`), not `read-settings`, so whoever may change a collection's schema can choose its workflow.
+
+```json
+{
+  "items": [
+    {
+      "slug": "review",
+      "label": "Review",
+      "builtIn": true,
+      "stages": [
+        { "name": "drafting", "shownLabel": "Drafting", "colour": null },
+        { "name": "inReview", "shownLabel": "In review", "colour": "#3366ff" },
+        { "name": "approved", "shownLabel": "Approved", "colour": null }
+      ]
+    }
+  ],
+  "meta": {
+    "total": 1,
+    "page": 1,
+    "limit": 1,
+    "totalPages": 1,
+    "hasNext": false,
+    "hasPrev": false
+  }
+}
+```
+
+`GET /admin/api/workflows/fallbacks` lists, as a [list envelope](#list), the Schema Builder collections and Singles whose workflow this start could not use, so they run with none: each with its `kind` (`collection` or `single`), `slug`, the `workflow` it names, the `reason` (`missing`, where the site defines no such workflow, or `cannot-attach`) and `why`, in words. It asks what `GET /admin/api/workflows` asks.
 
 `GET /admin/api/workflows/{slug}/settings` returns:
 

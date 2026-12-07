@@ -32,4 +32,6 @@
 
 A collection or Single made in the Schema Builder can use a review workflow: the built-in "Review", any workflow your code attaches, or one listed under the new `workflows` option of `defineConfig`. The choice is saved in `ui-schema.json`, beside `status` and `versions`, and reaches production with the schema. Once attached it gets everything a workflow attached in code gets. If its workflow is later removed from code, or it stops keeping drafts, the site still starts, the collection has no workflow (its review state is removed and recorded), and `nextly build`, `nextly migrate:check` and the start-up log warn of it.
 
+Settings now lists every workflow a collection or Single may use, one nothing attaches yet included, so its stages can be labelled before it is used. Two new routes serve the Schema Builder: `GET /admin/api/workflows/candidates` (the workflows it may name, for whoever may change a schema) and `GET /admin/api/workflows/fallbacks` (the collections and Singles whose workflow could not be used), also on the Direct API as `nextly.workflows.candidates` and `nextly.workflows.fallbacks`.
+
 Nothing changes for existing sites: no collection gets a workflow it did not choose. The registry gains a nullable `workflow` column on every database, which `nextly migrate` adds.

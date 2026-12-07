@@ -2980,6 +2980,20 @@ const WORKFLOW_ROUTES: readonly {
   operation: OperationType;
   method: string;
 }[] = [
+  // The workflows a Schema Builder collection or Single may name, for the Builder's picker.
+  {
+    path: ["candidates", null],
+    verb: "GET",
+    operation: "list",
+    method: "listWorkflowCandidates",
+  },
+  // The Builder collections and Singles whose workflow this start could not use.
+  {
+    path: ["fallbacks", null],
+    verb: "GET",
+    operation: "list",
+    method: "listWorkflowFallbacks",
+  },
   {
     path: ["review-state", null],
     verb: "GET",
