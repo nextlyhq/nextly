@@ -243,8 +243,8 @@ describe("the connection string", () => {
     expect(maskConnectionString(typed)).toBe(
       "postgresql://•••••••••:••@db.example.com:5432/app?••••••••••"
     );
-    // A host and port with no login, once a "/" ends them, show as typed.
-    expect(maskConnectionString("postgres://localhost:5432/app", true)).toBe(
+    // A host and port with no login show once submitted.
+    expect(maskConnectionString("postgres://localhost:5432/app")).toBe(
       "postgres://localhost:5432/app"
     );
   });
@@ -327,8 +327,8 @@ describe("the connection string", () => {
       const end = text.includes("@") ? at : text.length;
       expect(shown.slice("postgres://".length, end), text).toMatch(/^[•:]+$/);
     }
-    // A host, a port and a database name, with no login, still show.
-    expect(maskConnectionString("postgres://localhost:5432/app", true)).toBe(
+    // A host, a port and a database name, with no login, show once submitted.
+    expect(maskConnectionString("postgres://localhost:5432/app")).toBe(
       "postgres://localhost:5432/app"
     );
   });
@@ -354,6 +354,17 @@ describe("the connection string", () => {
       expect(after, typed.slice(0, length)).not.toMatch(/[a-z]/);
     }
     // Submitted, the host and database show again.
+    expect(maskConnectionString(typed).endsWith("@localhost/app")).toBe(true);
+  });
+
+  it("masks a login whose password starts like a port, in every frame while it is typed", () => {
+    const typed = "postgres://alice:123/sec@localhost/app";
+    for (let length = "postgres://a".length; length <= typed.length; length++) {
+      const shown = maskConnectionString(typed.slice(0, length), true);
+      expect(shown.slice("postgres://".length), typed.slice(0, length)).toMatch(
+        /^[•:]*$/
+      );
+    }
     expect(maskConnectionString(typed).endsWith("@localhost/app")).toBe(true);
   });
 

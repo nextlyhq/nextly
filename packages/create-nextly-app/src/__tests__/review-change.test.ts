@@ -10,6 +10,8 @@ import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { maskConnectionString } from "../prompts/connection-question";
+
 import { KEYS, ui } from "./clack-recorder";
 import { run } from "./flags-harness";
 import {
@@ -443,7 +445,9 @@ describe("Esc at a failed connection test", () => {
       ]
     );
     expect(result.code, result.stderr).toBe(0);
-    expect(screens[4]).toContain("  postgres://unreachable:5432/app");
+    expect(screens[4]).toContain(
+      `  ${maskConnectionString("postgres://unreachable:5432/app", true)}`
+    );
     expect(ui.asked).toEqual([]);
     expect(connection.calls.at(-1)).toBe("postgres://localhost:5432/app");
   });
@@ -469,7 +473,9 @@ describe("Esc at a failed connection test", () => {
       ]
     );
     expect(result.code, result.stderr).toBe(0);
-    expect(screens[5]).toContain("  postgres://unreachable:5432/app");
+    expect(screens[5]).toContain(
+      `  ${maskConnectionString("postgres://unreachable:5432/app", true)}`
+    );
   });
 });
 
