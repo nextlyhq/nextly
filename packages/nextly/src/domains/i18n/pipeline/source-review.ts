@@ -28,6 +28,7 @@ import {
 import { reviewTexts } from "../provenance/container-review";
 import { translationProvenancePresent } from "../provenance/record-provenance";
 import {
+  fieldOfPath,
   sourceReaderOf,
   translationSourcesPresent,
   type SourceDocument,
@@ -50,6 +51,7 @@ import {
 } from "../runtime/companion-io";
 import { isCompanionReady } from "../runtime/companion-readiness";
 import { withComponentShapesOf } from "../runtime/component-shapes";
+import type { SharedStructureShape } from "../shared-structure";
 
 import {
   assertFieldsEditable,
@@ -58,16 +60,25 @@ import {
   readDocumentIn,
   showsHeldDraft,
   type DocumentCaller,
+  type FieldPath,
   type TranslatedDocument,
 } from "./document-access";
-import { shownTextPaths, shownTextValues } from "./document-texts";
+import {
+  shownTextPaths,
+  shownTextUnits,
+  shownTextValues,
+} from "./document-texts";
 import { translationSuggestionsPresent } from "./suggestion-rows";
+import { fieldUnit, isTextPath, type UnitAddress } from "./unit-address";
 
-/** One translated field, as a caller names it. */
+/** One translated field, or one text inside one, as a caller names it. */
 export interface FieldInLanguage {
   /** The translation's language. */
   locale: string;
-  /** The field's name. */
+  /**
+   * The field's name, or the path of one text inside a translated container, as its record of
+   * where it came from is kept (`sections#<row>.caption`, `seo#.metaTitle`).
+   */
   field: string;
 }
 
@@ -116,6 +127,8 @@ interface TranslationStore {
   mainTable: string;
   companion: CompanionSchema;
   field: TranslatedField;
+  /** The shape of the field the text is in, where it is a container. */
+  shape: SharedStructureShape | undefined;
   /** Whether a hook may change the field as it is read. */
   readThroughHook: boolean;
 }
@@ -239,7 +252,16 @@ async function translationStore(
   const companion = await withComponentShapesOf(
     await translationTableOf(adapter, record)
   );
-  if (!companion?.localizedFields.some(ref => ref.name === named.field)) {
+  const top = fieldOfPath(named.field);
+  const ref = companion?.localizedFields.find(each => each.name === top);
+  // A text inside a field is one of a container the translation table keeps;
+  // a row's own path names no text.
+  const inside = top !== named.field;
+  if (
+    !companion ||
+    ref === undefined ||
+    (inside && (!isTextPath(named.field) || ref.sharedStructure === undefined))
+  ) {
     refuse("field", "FIELD_NOT_TRANSLATED", "That field is not translated.");
   }
   const source: SourceDocument = {
@@ -259,7 +281,8 @@ async function translationStore(
       defaultLocale: localization.defaultLocale,
       fieldPath: named.field,
     },
-    readThroughHook: readThroughHook(document, record, named.field),
+    shape: ref.sharedStructure,
+    readThroughHook: readThroughHook(document, record, top),
   };
 }
 
@@ -272,10 +295,30 @@ async function readableField(
   draft: boolean
 ): Promise<Record<string, unknown>> {
   const read = await readDocumentIn(document, caller, locale, { draft });
-  if (read === null || !Object.hasOwn(read, named.field)) {
+  if (read === null || !Object.hasOwn(read, fieldOfPath(named.field))) {
     throw notFound(document, named);
   }
   return read;
+}
+
+/**
+ * What `named` is in `read`: the field's own value, or the one text inside it its path names, each
+ * with its address. A text the read does not hold, a row that is gone or a text it withheld, is
+ * one the caller is told nothing of.
+ */
+function textIn(
+  document: TranslatedDocument,
+  read: Record<string, unknown>,
+  named: FieldInLanguage,
+  shape: SharedStructureShape | undefined
+): { value: unknown; address: UnitAddress } {
+  const top = fieldOfPath(named.field);
+  if (top === named.field) {
+    return { value: read[top], address: fieldUnit(top) };
+  }
+  const text = shownTextUnits(top, read[top], shape).get(named.field);
+  if (text === undefined) throw notFound(document, named);
+  return text;
 }
 
 /** The translation as the caller is shown it, and whether that is the held draft's value. */
@@ -283,11 +326,12 @@ async function shownTranslation(
   document: TranslatedDocument,
   caller: DocumentCaller,
   named: FieldInLanguage,
-  locale: string
+  locale: string,
+  shape: SharedStructureShape | undefined
 ): Promise<{ value: unknown; heldDraft: boolean }> {
   const read = await readableField(document, caller, named, locale, true);
   return {
-    value: read[named.field],
+    value: textIn(document, read, named, shape).value,
     heldDraft: await showsHeldDraft(document, caller, locale, read),
   };
 }
@@ -297,7 +341,8 @@ async function readableSource(
   document: TranslatedDocument,
   caller: DocumentCaller,
   named: FieldInLanguage,
-  sourceLocale: string
+  sourceLocale: string,
+  shape: SharedStructureShape | undefined
 ): Promise<unknown> {
   const read = await readableField(
     document,
@@ -306,7 +351,7 @@ async function readableSource(
     sourceLocale,
     false
   );
-  return read[named.field];
+  return textIn(document, read, named, shape).value;
 }
 
 /**
@@ -418,7 +463,7 @@ export async function sourceChange(
   const { adapter, field } = store;
   const recorded = await translationProvenancePresent(adapter, store.logger);
   const { record, fingerprint } = await translationNow(store, recorded, () =>
-    shownTranslation(document, caller, named, locale)
+    shownTranslation(document, caller, named, locale, store.shape)
   );
   const source = await fieldSource(
     adapter,
@@ -444,7 +489,7 @@ export async function sourceChange(
     store,
     recorded,
     sourceLocale,
-    () => readableSource(document, caller, named, sourceLocale)
+    () => readableSource(document, caller, named, sourceLocale, store.shape)
   );
   if (now !== undefined) shown.sourceFingerprint = now;
   if (!source.available) return { ...shown, ...source, after };
@@ -496,21 +541,20 @@ export async function keepCurrent(
 ): Promise<void> {
   assertSignedInPerson(caller, "mark a translation as reviewed");
   const locale = translationLanguage(appLocalization(), input.locale);
-  const { value, heldDraft } = await shownTranslation(
-    document,
-    caller,
-    input,
-    locale
-  );
+  // Asked first: the store answers more of the field than one who may not read it is told.
+  const read = await readableField(document, caller, input, locale, true);
+  const store = await translationStore(document, input);
+  const { adapter, field } = store;
+  const top = fieldOfPath(input.field);
+  const { value, address } = textIn(document, read, input, store.shape);
+  const heldDraft = await showsHeldDraft(document, caller, locale, read);
   const assertStillEditable = await assertFieldsEditable(
     document,
     caller,
     locale,
-    { [input.field]: value },
-    [[{ field: input.field }]]
+    { [top]: read[top] },
+    [editPathOf(address)]
   );
-  const store = await translationStore(document, input);
-  const { adapter, field } = store;
   if (!(await translationProvenancePresent(adapter, store.logger))) {
     throw NextlyError.conflict({
       reason: "state",
@@ -541,25 +585,18 @@ export async function keepCurrent(
         "The language this translation was made from is no longer one of the site's languages."
       );
     }
-    await readableSource(document, caller, input, sourceLocale);
+    await readableSource(document, caller, input, sourceLocale, store.shape);
   }
-  // The source is named as the person read it: a text their read of the
-  // source withheld says nothing to them, so its record is not moved. Read
-  // before the transaction opens: a read here would run on another connection
-  // while the transaction holds the row.
-  const shape = store.companion.localizedFields.find(
-    ref => ref.name === input.field
-  )?.sharedStructure;
-  const shown = shownTextPaths(input.field, value, shape);
-  const sourceRead =
-    sourceLocale === undefined
-      ? null
-      : await readDocumentIn(document, caller, sourceLocale);
-  const sourceShown = new Map(
-    [...shownTextValues(input.field, sourceRead?.[input.field], shape)].map(
-      ([path, text]) => [path, valueFingerprint(text)]
-    )
-  );
+  // A text inside a container is the one text reviewed; a field reviews the
+  // texts inside it too.
+  const texts =
+    top === input.field
+      ? await shownTexts(document, caller, input.field, {
+          value,
+          shape: store.shape,
+          sourceLocale,
+        })
+      : undefined;
 
   await adapter.transaction(async tx => {
     // Held as a save holds it, so the records cannot move between their read and their write.
@@ -592,11 +629,51 @@ export async function keepCurrent(
       sources,
       now
     );
-    await reviewTexts(
-      tx,
-      { ...field, heldDraft, sourceLocale, shown, sourceShown },
-      sources,
-      now
-    );
+    if (texts !== undefined) {
+      await reviewTexts(
+        tx,
+        { ...field, heldDraft, sourceLocale, ...texts },
+        sources,
+        now
+      );
+    }
   });
+}
+
+/** A text's address as a change of it is judged by: a field's, and a row's of a list, down to it. */
+function editPathOf(address: UnitAddress): FieldPath {
+  return address.flatMap(segment => ("node" in segment ? [] : [segment]));
+}
+
+/**
+ * The texts inside a reviewed field the person was shown, and each source text's fingerprint as
+ * they read it. The source is named as the person read it: a text their read of the source withheld
+ * says nothing to them, so its record is not moved. Read before the transaction opens: a read there
+ * would run on another connection while the transaction holds the row.
+ */
+async function shownTexts(
+  document: TranslatedDocument,
+  caller: DocumentCaller,
+  fieldName: string,
+  shown: {
+    value: unknown;
+    shape: SharedStructureShape | undefined;
+    sourceLocale: string | undefined;
+  }
+): Promise<{
+  shown: ReadonlySet<string>;
+  sourceShown: ReadonlyMap<string, string>;
+}> {
+  const sourceRead =
+    shown.sourceLocale === undefined
+      ? null
+      : await readDocumentIn(document, caller, shown.sourceLocale);
+  return {
+    shown: shownTextPaths(fieldName, shown.value, shown.shape),
+    sourceShown: new Map(
+      [...shownTextValues(fieldName, sourceRead?.[fieldName], shown.shape)].map(
+        ([path, text]) => [path, valueFingerprint(text)]
+      )
+    ),
+  };
 }

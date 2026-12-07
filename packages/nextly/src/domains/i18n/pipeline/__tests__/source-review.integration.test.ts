@@ -21,6 +21,7 @@ import { resetSessionStandingForTests } from "../../../../auth/session/session-s
 import {
   defineCollection,
   defineSingle,
+  group,
   repeater,
   text,
 } from "../../../../config";
@@ -39,6 +40,7 @@ import type { CollectionsHandler } from "../../../../services/collections-handle
 import { valueFingerprint } from "../../provenance/value-fingerprint";
 import type { DocumentCaller, TranslatedDocument } from "../document-access";
 import { keepCurrent, sourceChange } from "../source-review";
+import { unitProvenancePath } from "../unit-address";
 import { translationUnits } from "../units";
 
 let t: TestNextly | undefined;
@@ -105,7 +107,7 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
         fields: [text({ name: "title", localized: true })],
       }),
       // A repeater one of whose texts a reader may not see, and one whose
-      // drafts hold its rows.
+      // drafts hold its rows. A group's text beside it.
       defineCollection({
         slug: "pages",
         localized: true,
@@ -118,6 +120,7 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
               text({ name: "secret", access: { read: () => false } }),
             ],
           }),
+          group({ name: "seo", fields: [text({ name: "metaTitle" })] }),
         ],
       }),
       defineCollection({
@@ -399,6 +402,50 @@ async function agesOf(
 ): Promise<Record<string, boolean | undefined>> {
   const { units } = await translationUnits(document, TRUSTED, { locale: "es" });
   return Object.fromEntries(units.map(unit => [unit.path, unit.outOfDate]));
+}
+
+/** The path of one row's caption. */
+const captionOf = (row: string) =>
+  unitProvenancePath([{ field: "sections" }, { row }, { field: "caption" }]);
+
+/** The path of the group's text. */
+const META_TITLE = unitProvenancePath([
+  { field: "seo" },
+  { field: "metaTitle" },
+]);
+
+/** The code of the issue a refusal names, or its own where it names none. */
+async function issueOf(work: Promise<unknown>): Promise<string> {
+  try {
+    await work;
+  } catch (error) {
+    if (!NextlyError.is(error)) throw error;
+    const issues = (
+      error.publicData as { errors?: { code: string }[] } | undefined
+    )?.errors;
+    return issues?.map(issue => issue.code).join() ?? error.code;
+  }
+  return "not refused";
+}
+
+/** A page of two rows, translated into Spanish from English, and the rows' ids. */
+async function translatedPage(): Promise<{
+  page: TranslatedDocument & { kind: "collection" };
+  first: string;
+  second: string;
+}> {
+  const page = await entry("pages", {
+    title: "Hi",
+    sections: [{ caption: "one" }, { caption: "two" }],
+  });
+  const [first, second] = (await rowsOf(page)).map(row => row.id);
+  await save(page, "es", {
+    sections: [
+      { id: first, caption: "uno" },
+      { id: second, caption: "dos" },
+    ],
+  });
+  return { page, first, second };
 }
 
 /** A "Keep current" of what `sourceChange` shows `caller` of the field. */
@@ -1246,6 +1293,102 @@ describe.each(getConfiguredTestDialects())(
         await refusalOf(keepCurrent(post, ANN, asked("sourceHidden")))
       ).toBe("NOT_FOUND");
       expect(await allRecords()).toEqual(recorded);
+    });
+  }
+);
+
+describe.each(getConfiguredTestDialects())(
+  "a text inside a container (%s)",
+  dialect => {
+    // Broken by refusing every path inside a field, and by answering of the whole container.
+    it("is what changed in that one text's source", async () => {
+      await boot(dialect);
+      const { page, first, second } = await translatedPage();
+      await save(page, "en", {
+        sections: [
+          { id: first, caption: "ONE" },
+          { id: second, caption: "two" },
+        ],
+      });
+      expect(
+        await sourceChange(page, ANN, inSpanish(captionOf(first)))
+      ).toEqual({
+        available: true,
+        sourceLocale: "en",
+        before: "one",
+        after: "ONE",
+        valueFingerprint: valueFingerprint("uno"),
+        sourceFingerprint: valueFingerprint("ONE"),
+      });
+    });
+
+    // Broken by moving every record of the container, or the container's own alone.
+    it("is kept as it is alone, leaving the text beside it out of date", async () => {
+      await boot(dialect);
+      const { page, first, second } = await translatedPage();
+      await save(page, "en", {
+        sections: [
+          { id: first, caption: "ONE" },
+          { id: second, caption: "TWO" },
+        ],
+      });
+      expect(await agesOf(page)).toMatchObject({
+        [captionOf(first)]: true,
+        [captionOf(second)]: true,
+      });
+
+      await keepShown(page, ANN, captionOf(first));
+
+      expect(await agesOf(page)).toMatchObject({
+        [captionOf(first)]: false,
+        [captionOf(second)]: true,
+      });
+      expect((await recordsOf(captionOf(first)))[0]?.sourceFingerprint).toBe(
+        valueFingerprint("ONE")
+      );
+      expect((await recordsOf(captionOf(second)))[0]?.sourceFingerprint).toBe(
+        valueFingerprint("two")
+      );
+    });
+
+    it("is reviewed and kept in a group", async () => {
+      await boot(dialect);
+      const page = await entry("pages", {
+        title: "Hi",
+        seo: { metaTitle: "Hi" },
+      });
+      await save(page, "es", { seo: { metaTitle: "Hola" } });
+      await save(page, "en", { seo: { metaTitle: "Hello" } });
+      expect(await sourceChange(page, ANN, inSpanish(META_TITLE))).toEqual({
+        available: true,
+        sourceLocale: "en",
+        before: "Hi",
+        after: "Hello",
+        valueFingerprint: valueFingerprint("Hola"),
+        sourceFingerprint: valueFingerprint("Hello"),
+      });
+      expect((await agesOf(page))[META_TITLE]).toBe(true);
+
+      await keepShown(page, ANN, META_TITLE);
+
+      expect((await agesOf(page))[META_TITLE]).toBe(false);
+      expect((await recordsOf(META_TITLE))[0]?.sourceFingerprint).toBe(
+        valueFingerprint("Hello")
+      );
+    });
+
+    it("answers not found for a row the document does not hold, and refuses one inside a field not translated", async () => {
+      await boot(dialect);
+      const { page } = await translatedPage();
+      const elsewhere = captionOf("00000000-0000-4000-8000-000000000000");
+      expect(
+        await refusalOf(sourceChange(page, ANN, inSpanish(elsewhere)))
+      ).toBe("NOT_FOUND");
+
+      const post = await entry("posts", { title: "Hi", code: "c1" });
+      expect(
+        await issueOf(sourceChange(post, ANN, inSpanish("code#.text")))
+      ).toBe("FIELD_NOT_TRANSLATED");
     });
   }
 );
