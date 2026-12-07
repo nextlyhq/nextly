@@ -74,6 +74,7 @@ export const FIRST_LINE_ARGUMENTS: Readonly<Record<string, readonly string[]>> =
     "users:clear-plaintext-passwords": [],
     "users:create-admin": [],
     "webhooks:prune": [],
+    whoami: [],
     "workflow:move-stranded": [
       "--to",
       "draft",

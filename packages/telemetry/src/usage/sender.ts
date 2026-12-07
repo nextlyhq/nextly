@@ -20,6 +20,12 @@ import { TRANSPORT_PROPERTIES } from "./catalog.js";
 // A flush given its own `timeoutMs` waits at most that (capped at the same 2
 // seconds) and neither reads nor spends the run's shared time, so a run can
 // send as it goes without using up the time its closing event needs.
+//
+// A flush given `until` is never cut off by a timer of its own: it waits until
+// the answer comes or that signal aborts, which also abandons the request. It
+// neither reads nor spends the run's shared time either. A caller that sends
+// this way owns the wait, and must abort the signal before the run ends, or
+// an unanswered request could keep the process open.
 
 /** One event as PostHog's batch endpoint reads it. */
 export interface WireEvent {
@@ -52,6 +58,13 @@ export interface FlushOptions {
    * instead of from the run's shared 2 seconds, which it leaves untouched.
    */
   timeoutMs?: number;
+  /**
+   * Wait until the answer comes or this signal aborts, which abandons the
+   * request, with no timer unless `timeoutMs` is given too. Like `timeoutMs`,
+   * it leaves the run's shared 2 seconds untouched. Already aborted, nothing
+   * is sent.
+   */
+  until?: AbortSignal;
 }
 
 export interface Sender {
@@ -81,6 +94,23 @@ function batchBody(project: UsageProject, events: WireEvent[]): string {
   });
 }
 
+/**
+ * How long one flush may wait, and whether that comes out of the run's
+ * shared time: only a flush with neither its own timeout nor a signal uses
+ * it, and one given only a signal has no timer at all.
+ */
+function waitOf(
+  options: FlushOptions,
+  remaining: number
+): { wait: number | undefined; shared: boolean } {
+  const own =
+    options.timeoutMs === undefined
+      ? undefined
+      : Math.min(Math.max(0, options.timeoutMs), SEND_BUDGET_MS);
+  const shared = own === undefined && options.until === undefined;
+  return { wait: shared ? remaining : own, shared };
+}
+
 export function createSender(opts: SenderOptions): Sender {
   const endpoint = opts.endpoint ?? TELEMETRY_ENDPOINT;
   const doFetch = opts.fetch ?? globalThis.fetch;
@@ -92,24 +122,25 @@ export function createSender(opts: SenderOptions): Sender {
     if (queue.length === 0) return;
     const events = queue;
     queue = [];
-    const own =
-      options.timeoutMs === undefined
-        ? undefined
-        : Math.min(Math.max(0, options.timeoutMs), SEND_BUDGET_MS);
-    const wait = own ?? remaining;
-    if (wait <= 0) return;
+    const { until } = options;
+    const { wait, shared } = waitOf(options, remaining);
+    if ((wait !== undefined && wait <= 0) || until?.aborted) return;
 
     const started = performance.now();
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let stopWaiting = () => {};
     const outOfTime = new Promise<void>(resolve => {
-      timer = setTimeout(() => {
+      stopWaiting = () => {
         controller.abort();
         resolve();
-      }, wait);
+      };
+      if (wait === undefined) return;
+      timer = setTimeout(stopWaiting, wait);
       // A pending send must never keep the process alive on its own.
       timer.unref?.();
     });
+    until?.addEventListener("abort", stopWaiting, { once: true });
 
     let request: Promise<void>;
     try {
@@ -132,8 +163,9 @@ export function createSender(opts: SenderOptions): Sender {
       await Promise.race([request, outOfTime]);
     } finally {
       clearTimeout(timer);
+      until?.removeEventListener("abort", stopWaiting);
       // Only a flush on the shared time spends it.
-      if (own === undefined) remaining -= performance.now() - started;
+      if (shared) remaining -= performance.now() - started;
     }
   }
 

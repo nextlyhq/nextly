@@ -175,6 +175,10 @@ export interface WaitingItem {
   stageLabel: string;
   /** The stage's colour as saved in Settings, a hex value; null where none is. */
   stageColour: string | null;
+  /** Whether its stage allows publishing. */
+  publishable: boolean;
+  /** Whether its stage is a review stage: one an approval leaves. */
+  reviewStage: boolean;
   /** Who it is assigned to; null for unassigned work, which waits for every holder. */
   assignee: ReviewAssignee | null;
   /** Whom it waits for, named as the document's own review read names it. */
@@ -183,6 +187,8 @@ export interface WaitingItem {
   title: string | null;
   enteredAt: string;
   dueAt: string | null;
+  /** Its last move, narrowed as a list row's is: its kind, when, and the stage it moved into. */
+  lastMove: Pick<ReviewLastMove, "kind" | "at" | "to"> | null;
 }
 
 /** One document of `POST /api/workflows/steps/bulk`, with the parts it moves as the caller saw them. */

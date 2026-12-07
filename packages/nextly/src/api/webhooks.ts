@@ -33,7 +33,11 @@ import { isErrorResponse, requireAnyPermission } from "../auth/middleware";
 import { toNextlyAuthError } from "../auth/middleware/to-nextly-error";
 import { container } from "../di";
 import { offsetPaginationToMeta } from "../dispatcher/helpers/service-envelope";
-import { SYSTEM_READ_POLICY } from "../domains/auth/system-write-policy";
+import {
+  SYSTEM_READ_POLICY,
+  WEBHOOK_DRAIN_GRANT,
+  webhookGrant,
+} from "../domains/auth/system-write-policy";
 import type { WebhookFastDrainScheduler } from "../domains/webhooks/after-drain";
 import { DRAIN_REQUEST_TIMEOUT_MS } from "../domains/webhooks/deliver";
 import {
@@ -115,18 +119,14 @@ const ListDeliveriesQuerySchema = z.object({
 });
 
 /**
- * `update` is accepted for every action, matching how `api-keys` treats its
- * update permission as the de-facto umbrella now that the explicit `manage-*`
- * entry has been removed.
+ * The grant a webhook action asks (`webhookGrant`): its own permission, or
+ * `update-webhooks`, which every webhook action accepts.
  */
 async function requireWebhookPermission(
   req: Request,
   action: "create" | "read" | "update" | "delete"
 ) {
-  return requireAnyPermission(req, [
-    { action, resource: "webhooks" },
-    { action: "update", resource: "webhooks" },
-  ]);
+  return requireAnyPermission(req, [...webhookGrant(action).anyOf]);
 }
 
 /**
@@ -189,7 +189,8 @@ function denySessionOnly(
  */
 async function authorizeDrain(request: Request): Promise<void> {
   await authorizeTrigger(request, {
-    requirePermission: req => requireWebhookPermission(req, "update"),
+    requirePermission: req =>
+      requireAnyPermission(req, [...WEBHOOK_DRAIN_GRANT.anyOf]),
     reason: "drain",
   });
 }

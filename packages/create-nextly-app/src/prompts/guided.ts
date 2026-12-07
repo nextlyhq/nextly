@@ -20,6 +20,7 @@ import type {
 } from "../connection-test/prompt";
 import type { ServerDialect } from "../connection-test/types";
 import {
+  presetExists,
   presetNameFor,
   presetSavedMessage,
   savePreset,
@@ -61,10 +62,12 @@ import type {
 } from "./flow/types";
 import {
   askFolderConflict,
+  askReplacePreset,
   connectionIO,
   type AskedAt,
   type FolderAnswer,
 } from "./guided-prompts";
+import { holdKeys } from "./held-keys";
 import { guidedQuestions, planAnswersOf } from "./questions";
 
 /** The project's folder and what its folder question answered. */
@@ -552,7 +555,7 @@ class GuidedSession {
       case "create":
         return { status: "end", result: this.created(answers, plan) };
       case "save":
-        await this.save(plan);
+        if ((await this.save(plan)) === "cancel") return this.cancelled();
         return { status: "again", answers };
       case "back":
         return { status: "flow", result: await this.backToLast(answers) };
@@ -579,20 +582,30 @@ class GuidedSession {
     };
   }
 
-  /** Saves the preset, saying so above the review, which opens again. */
-  private async save(plan: SetupPlan): Promise<void> {
+  /**
+   * Saves the preset, saying so above the review, which opens again. One of
+   * the same name is replaced only once the person says so; Go back or Esc
+   * writes nothing, and Ctrl+C cancels the run.
+   */
+  private async save(plan: SetupPlan): Promise<"done" | "cancel"> {
     const name = presetNameFor((this.folder as FolderChoice).projectName);
+    const where =
+      this.options.settingsFolder === undefined
+        ? {}
+        : { settingsFolder: this.options.settingsFolder };
     try {
+      if (await presetExists(name, where)) {
+        this.fresh();
+        const answer = await askReplacePreset(this.segment, name);
+        this.fresh();
+        if (answer === "interrupt") return "cancel";
+        if (answer === "back") return "done";
+      }
       // The package manager and git only where the person chose them.
       const chosen = (["packageManager", "git"] as const).filter(
         key => this.chosen[key] !== undefined
       );
-      await savePreset(name, plan, {
-        chosen,
-        ...(this.options.settingsFolder === undefined
-          ? {}
-          : { settingsFolder: this.options.settingsFolder }),
-      });
+      await savePreset(name, plan, { chosen, ...where });
       this.options.terminal.output.write(
         `${pc.green("◇")} ${presetSavedMessage(name)}\n`
       );
@@ -601,6 +614,7 @@ class GuidedSession {
     } catch (error) {
       this.message = `The preset could not be saved: ${(error as Error).message}`;
     }
+    return "done";
   }
 
   /** The usage row's "change": usage data off for the rest of the run, said once. */
@@ -734,14 +748,22 @@ class GuidedSession {
 export async function runGuidedSetup(
   options: GuidedSetupOptions
 ): Promise<GuidedSetupResult> {
-  const named = options.named;
-  const env = await options.environmentFor(
-    named === undefined || named.installInCwd
-      ? options.cwd
-      : path.join(options.cwd, named.projectName),
-    false
-  );
-  return new GuidedSession(options, env).run();
+  // Every prompt reads the keys held for the whole setup, so a key pressed
+  // while one prompt closes and the next opens reaches the next.
+  const keys = holdKeys(options.terminal.input);
+  try {
+    const named = options.named;
+    const env = await options.environmentFor(
+      named === undefined || named.installInCwd
+        ? options.cwd
+        : path.join(options.cwd, named.projectName),
+      false
+    );
+    const terminal = { ...options.terminal, input: keys.input };
+    return await new GuidedSession({ ...options, terminal }, env).run();
+  } finally {
+    keys.release();
+  }
 }
 
 /** The values that are set, so a spread never clears an answer. */

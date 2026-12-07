@@ -68,6 +68,7 @@ import {
 import type { DocumentPanelMode } from "./document-panel-mode";
 import { DOCUMENT_PANEL_TOGGLE_ATTRIBUTE } from "./DocumentSidePanel";
 import { HeldPublishPanel, type HeldPanelEscape } from "./HeldPublishPanel";
+import { InPhoneActionBar, usePhoneActionBar } from "./PhoneActionBar";
 
 /** What a host wires an action to, and why it might not run right now. */
 export interface ActionBinding {
@@ -358,10 +359,15 @@ export function DocumentActionBar({
 }: DocumentActionBarProps): JSX.Element {
   const inTopBar = useInTopBar();
   const { available, primary } = wiredActions(actions, bindings);
+  // On a phone the editor draws a bar at its foot, and the main action and
+  // the step beside it are drawn there instead of in this row.
+  const phoneBar = usePhoneActionBar();
+  const inPhoneBar = panelMode === "sheet" && phoneBar !== undefined;
   const { beside: toolbar, inMenu: folded } = besideOrInMenu(
     bound(actionsAt(available, "toolbar"), bindings),
     panelMode,
-    primary !== undefined
+    primary !== undefined,
+    inPhoneBar
   );
   const groups = menuGroups(available);
   const publishItems = bound(actionsAt(available, "publish-menu"), bindings);
@@ -379,6 +385,9 @@ export function DocumentActionBar({
     primary === undefined
       ? [...everyday, ...escape, ...bound(groups.document, bindings)]
       : bound(groups.document, bindings);
+  // The bar's own rows (the preview, the document's views) hang off the main
+  // button wherever it is drawn, the phone bar included; with nothing leading
+  // they lead More instead.
   const moreRows =
     primary === undefined ? [...mainMenuItems, ...narrowItems] : narrowItems;
   const dangerItems = bound(groups.danger, bindings);
@@ -402,56 +411,16 @@ export function DocumentActionBar({
         className
       )}
     >
-      {/*
-        The supporting action comes FIRST in the DOM and reads first left to
-        right, so the leading one sits at the end of the cluster where a
-        confirming action is looked for.
-      */}
-      {toolbar.map(({ action, binding }) => (
-        <Button
-          key={action.id}
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={reasonFor(action, binding) !== undefined}
-          title={reasonFor(action, binding) ?? action.label}
-          onClick={action.busy === true ? undefined : binding.onSelect}
-          data-action={action.id}
-          {...rereadingProps(action.busy === true)}
-        >
-          {pending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-          {/* Its words at every width: the button draws no icon, so a label
-            that collapsed would leave it empty. */}
-          <span className={cn(action.busy === true && REREADING_WORDS)}>
-            {action.label}
-          </span>
-        </Button>
-      ))}
-
-      {primary === undefined ? null : (
-        <PrimaryAction
-          primary={primary}
-          options={everyday}
-          rows={mainMenuItems}
-          apartOptions={escape}
-          // Named for what it holds: the ways to publish where Publish or a
-          // workflow step leads, or where the menu holds a way to publish
-          // (Schedule… on a clean live document, where Save leads); the
-          // document's other actions where it holds none (a collection with
-          // no publish lifecycle: the preview and the document's views).
-          optionsLabel={
-            primary.action.id !== SAVE_ACTION_ID ||
-            [...everyday, ...escape].some(
-              entry => entry.action.id !== SAVE_ACTION_ID
-            )
-              ? PUBLISH_OPTIONS_LABEL
-              : DOCUMENT_OPTIONS_LABEL
-          }
-          pending={pending}
-          explainsHold
-          panelMode={panelMode}
-        />
-      )}
+      <LeadingCluster
+        toolbar={toolbar}
+        primary={primary}
+        options={everyday}
+        apartOptions={escape}
+        rows={mainMenuItems}
+        pending={pending}
+        panelMode={panelMode}
+        phoneBar={inPhoneBar ? phoneBar : undefined}
+      />
 
       {hasMenu ? (
         <DocumentMenu
@@ -466,18 +435,121 @@ export function DocumentActionBar({
 }
 
 /**
+ * The supporting step and the main action with its arrow, drawn in the
+ * header's row or, given the editor's phone bar, in that bar instead. One
+ * drawing for both places, so the main action has one implementation.
+ */
+function LeadingCluster({
+  toolbar,
+  primary,
+  options,
+  apartOptions,
+  rows,
+  pending,
+  panelMode,
+  phoneBar,
+}: {
+  toolbar: Bound[];
+  primary: Bound | undefined;
+  options: Bound[];
+  apartOptions: Bound[];
+  rows: readonly NarrowMenuItem[];
+  pending: boolean;
+  panelMode: DocumentPanelMode;
+  /** The editor's phone bar, where the cluster is drawn there; undefined otherwise. */
+  phoneBar: HTMLElement | null | undefined;
+}): JSX.Element {
+  const cluster = (
+    <>
+      {/*
+        The supporting action comes FIRST in the DOM and reads first left to
+        right, so the leading one sits at the end of the cluster where a
+        confirming action is looked for.
+      */}
+      {toolbar.map(entry => (
+        <ToolbarAction key={entry.action.id} entry={entry} pending={pending} />
+      ))}
+      {primary === undefined ? null : (
+        <PrimaryAction
+          primary={primary}
+          options={options}
+          rows={rows}
+          apartOptions={apartOptions}
+          optionsLabel={optionsLabelFor(primary, [...options, ...apartOptions])}
+          pending={pending}
+          explainsHold
+          panelMode={panelMode}
+          stretch={phoneBar !== undefined}
+        />
+      )}
+    </>
+  );
+  return phoneBar === undefined ? (
+    cluster
+  ) : (
+    <InPhoneActionBar bar={phoneBar}>{cluster}</InPhoneActionBar>
+  );
+}
+
+/** A step drawn as a button beside the main action (Request changes…). */
+function ToolbarAction({
+  entry: { action, binding },
+  pending,
+}: {
+  entry: Bound;
+  pending: boolean;
+}): JSX.Element {
+  const reason = reasonFor(action, binding);
+  const busy = action.busy === true;
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      disabled={reason !== undefined}
+      title={reason ?? action.label}
+      onClick={busy ? undefined : binding.onSelect}
+      data-action={action.id}
+      {...rereadingProps(busy)}
+    >
+      {pending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+      {/* Its words at every width: the button draws no icon, so a label
+        that collapsed would leave it empty. */}
+      <span className={cn(busy && REREADING_WORDS)}>{action.label}</span>
+    </Button>
+  );
+}
+
+/**
+ * What the main button's arrow is called, for what it holds: the ways to
+ * publish where Publish or a workflow step leads, or where the menu holds a
+ * way to publish (Schedule… on a clean live document, where Save leads); the
+ * document's other actions where it holds none (a collection with no publish
+ * lifecycle: the preview and the document's views).
+ */
+function optionsLabelFor(primary: Bound, options: readonly Bound[]): string {
+  return primary.action.id !== SAVE_ACTION_ID ||
+    options.some(entry => entry.action.id !== SAVE_ACTION_ID)
+    ? PUBLISH_OPTIONS_LABEL
+    : DOCUMENT_OPTIONS_LABEL;
+}
+
+/**
  * The actions drawn as buttons beside the main one, and those drawn as rows of
  * its menu instead. On a phone the bar has room for the way back, History, the
  * main action with its arrow, and ⋯: a step beside the main action (Request
  * changes…) would lie over the others, so there it is the first row of the
- * main action's menu. Anywhere else, and where nothing leads, it stays beside.
+ * main action's menu. Where the editor draws the main action in its phone bar
+ * instead, anywhere else, and where nothing leads, it stays beside.
  */
 function besideOrInMenu(
   toolbar: Bound[],
   panelMode: DocumentPanelMode,
-  hasPrimary: boolean
+  hasPrimary: boolean,
+  inPhoneBar: boolean
 ): { beside: Bound[]; inMenu: Bound[] } {
-  return panelMode === "sheet" && hasPrimary
+  // The phone bar has the room the top row lacks, so there it stays beside.
+  return panelMode === "sheet" && hasPrimary && !inPhoneBar
     ? { beside: [], inMenu: toolbar }
     : { beside: toolbar, inMenu: [] };
 }
@@ -511,8 +583,14 @@ function PrimaryAction({
   menuClassName,
   explainsHold = false,
   panelMode = "docked",
+  stretch = false,
 }: {
   primary: Bound;
+  /**
+   * Whether it takes the room its row leaves, as the phone bar draws it: the
+   * press grows, its arrow keeps its size.
+   */
+  stretch?: boolean;
   /** Where a held Publish's "Ready to publish?" opens; see `DocumentActionBarProps`. */
   panelMode?: DocumentPanelMode;
   options: Bound[];
@@ -545,14 +623,20 @@ function PrimaryAction({
       reason={reason}
       explainsHold={explainsHold}
       pending={pending}
-      className={cn(rowCount > 0 && "rounded-r-none")}
+      className={cn(
+        rowCount > 0 && "rounded-r-none",
+        stretch && "min-w-0 flex-1"
+      )}
       panelMode={panelMode}
       escape={heldEscape(apartOptions)}
     />
   );
   if (rowCount === 0) return press;
   return (
-    <div className="flex items-center" data-publish-split="">
+    <div
+      className={cn("flex items-center", stretch && "min-w-0 flex-1")}
+      data-publish-split=""
+    >
       {press}
       <ActionOptionsMenu
         options={options}

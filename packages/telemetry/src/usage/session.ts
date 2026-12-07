@@ -46,7 +46,8 @@ export interface UsageSession<E extends string, D> {
   /**
    * Sends what was captured. At most 2 seconds across the run's flushes, or,
    * given `timeoutMs`, at most that for this flush alone, which leaves the
-   * run's 2 seconds untouched. Never rejects.
+   * run's 2 seconds untouched. Given `until`, it waits until that signal
+   * aborts, with no timer of its own (see `FlushOptions`). Never rejects.
    */
   flush(options?: FlushOptions): Promise<void>;
 }

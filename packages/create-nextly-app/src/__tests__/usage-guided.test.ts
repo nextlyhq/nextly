@@ -266,7 +266,16 @@ describe("the review's usage row", () => {
     expect(readMachineUsage({ cwd: settings }).enabled).toBe(false);
     const env = await readFile(path.join(work, "my-site", ".env"), "utf8");
     expect(env).toContain("NEXTLY_USAGE_DATA_START=off");
-    expect(env).not.toContain("NEXTLY_INSTALL_ID");
+    // The install ID is kept all the same: the one the events before the
+    // "no" carried, and sent with nothing after it.
+    const kept = env.match(/^NEXTLY_INSTALL_ID=([0-9a-f]{32})$/m)?.[1];
+    expect(kept).toBeDefined();
+    expect(new Set(events.map(sent => sent.properties.install_id))).toEqual(
+      new Set([kept])
+    );
+    expect(
+      await readFile(path.join(work, "my-site", ".env.example"), "utf8")
+    ).not.toContain(kept as string);
     // The done screen names no off switch: it is off already.
     expect(ui.out.join("\n")).not.toContain("telemetry disable");
   });
@@ -285,6 +294,85 @@ describe("the review's usage row", () => {
       "Anonymous usage data is on. Turn it off: npx nextly telemetry disable"
     );
   });
+});
+
+describe("keys pressed as the last question closes reach the review", () => {
+  /**
+   * A fetch that answers each request 1.5 s late, so a send is in flight
+   * while the review opens, and records each one.
+   */
+  function slowSend(): typeof fetch {
+    return (async (url: URL | RequestInfo, init?: RequestInit) => {
+      await new Promise(resolve => setTimeout(resolve, 1500));
+      return network.fetch(url, init);
+    }) as typeof fetch;
+  }
+  const LAST = "◆ Where will the site run?";
+  const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+  /** Fails, rather than hanging the suite, when the review never reads a key. */
+  const within = <T>(running: Promise<T>) =>
+    Promise.race([
+      running,
+      new Promise<never>((_resolve, reject) =>
+        setTimeout(
+          () =>
+            reject(new Error(`no key reached the review:\n${term.screen()}`)),
+          8000
+        )
+      ),
+    ]);
+
+  // A terminal hands over keys pressed while the process was busy in one
+  // read: the answer and the next key arrive together.
+  it("Ctrl+C in the same read as the last answer cancels at the review", async () => {
+    const { result } = await within(
+      guidedRun(
+        ["my-site", "--start", "blank", ...HERMETIC],
+        [{ on: LAST, keys: [KEYS.tab + KEYS.ctrlC] }],
+        slowSend()
+      )
+    );
+    expect(result.code).toBe(130);
+    expect(names(network.events()).at(-1)).toBe("install_failed");
+    expect(network.events().at(-1)?.properties).toMatchObject({
+      step: "review",
+      error_code: "cancelled",
+    });
+  }, 15_000);
+
+  it("Enter in the same read as the last answer creates the project from the review", async () => {
+    const { result } = await within(
+      guidedRun(
+        ["my-site", "--start", "blank", ...HERMETIC],
+        [{ on: LAST, keys: [KEYS.tab + KEYS.enter] }],
+        slowSend()
+      )
+    );
+    expect(result.code, result.stderr).toBe(0);
+    expect(names(network.events()).at(-1)).toBe("install_completed");
+  }, 15_000);
+
+  it("Ctrl+C pressed a moment after the last answer, not on the screen, cancels at the review", async () => {
+    const running = guidedRun(
+      ["my-site", "--start", "blank", ...HERMETIC],
+      [{ on: LAST, keys: [KEYS.tab] }],
+      slowSend()
+    );
+    // Pressed 150 ms after the question showed, while the first sends are
+    // still in flight, whatever the screen shows by then.
+    const pressed = (async () => {
+      while (!term.screen().includes(LAST)) await pause(5);
+      await pause(150);
+      term.input.write(KEYS.ctrlC);
+    })();
+    const { result } = await within(running);
+    await pressed;
+    expect(result.code).toBe(130);
+    expect(network.events().at(-1)?.properties).toMatchObject({
+      step: "review",
+      error_code: "cancelled",
+    });
+  }, 15_000);
 });
 
 describe("an address that can't be reached", () => {
