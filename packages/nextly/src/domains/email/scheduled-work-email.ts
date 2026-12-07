@@ -25,9 +25,7 @@ import {
 
 import type { EmailService } from "./services/email-service";
 import { escapeHtml } from "./services/template-engine";
-
-/** Ids per statement: SQLite's lowest per-statement parameter limit is 999. */
-const ID_CHUNK = 500;
+import { activeStaffAddresses } from "./staff-addresses";
 
 /** Background Jobs in the admin, as a path. */
 const BACKGROUND_JOBS_PATH = "/admin/settings/background-jobs";
@@ -77,31 +75,6 @@ export function scheduledWorkMessage(
   return { subject, html, plainText };
 }
 
-/** The active accounts among `ids`, with their address. */
-async function addressesOf(
-  db: Pick<DrizzleAdapter, "select">,
-  ids: readonly string[]
-): Promise<Array<{ id: string; email: string }>> {
-  const found: Array<{ id: string; email: string }> = [];
-  for (let at = 0; at < ids.length; at += ID_CHUNK) {
-    const rows = await db.select<{ id: unknown; email: unknown }>("users", {
-      columns: ["id", "email"],
-      where: {
-        and: [
-          { column: "id", op: "IN", value: ids.slice(at, at + ID_CHUNK) },
-          { column: "isActive", op: "=", value: true },
-        ],
-      },
-    });
-    for (const row of rows) {
-      if (typeof row.email === "string" && row.email !== "") {
-        found.push({ id: String(row.id), email: row.email });
-      }
-    }
-  }
-  return found;
-}
-
 /** What the email is sent through. */
 export interface ScheduledWorkEmailDeps {
   db: Pick<DrizzleAdapter, "select">;
@@ -123,7 +96,7 @@ export async function sendScheduledWorkEmail(
   try {
     if (!(await deps.email.isConfigured())) return;
     const message = scheduledWorkMessage(data, getPublicOrigin());
-    for (const person of await addressesOf(deps.db, people)) {
+    for (const person of await activeStaffAddresses(deps.db, people)) {
       const outcome = await deps.email
         .send({
           to: person.email,

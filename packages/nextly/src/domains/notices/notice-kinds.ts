@@ -427,29 +427,47 @@ function declarationProblem<TData>(kind: NoticeKind<TData>): string | null {
   if (critical === true && kind.siteEmail !== undefined) {
     return "a critical alert always reaches people, so it has no site email switch.";
   }
+  return emailRuleProblem(kind) ?? alertOnlyProblem(kind, intent, critical);
+}
+
+/** What is wrong with a kind's email that always goes, or `null`. */
+function emailRuleProblem<TData>(kind: NoticeKind<TData>): string | null {
+  const always = kind.channels?.email === "always";
+  const reason = kind.channels?.emailAlwaysReason;
+  if (reason !== undefined && !always) {
+    return "only a kind whose email always goes says why it does.";
+  }
+  if (always && reason === undefined) {
+    return "a kind whose email always goes must say why, in emailAlwaysReason.";
+  }
+  return null;
+}
+
+/**
+ * What is wrong with the fields only an alert may have, or `null`: being
+ * critical, fixed, critical for some items, repeating quietly, or checked.
+ */
+function alertOnlyProblem<TData>(
+  kind: NoticeKind<TData>,
+  intent: unknown,
+  critical: unknown
+): string | null {
   // Read as values: an activity kind's type has none of these.
   const alertOnly: {
+    resolve?: unknown;
     criticalWhen?: unknown;
     quietRepeat?: unknown;
     check?: unknown;
   } = kind;
-  const email: unknown = kind.channels?.email;
-  if (kind.channels?.emailAlwaysReason !== undefined && email !== "always") {
-    return "only a kind whose email always goes says why it does.";
-  }
-  if (email === "always" && kind.channels?.emailAlwaysReason === undefined) {
-    return "a kind whose email always goes must say why, in emailAlwaysReason.";
-  }
   if (intent !== "operational") {
     if (critical === true) return "only an alert can be critical.";
-    if ((kind as { resolve?: unknown }).resolve !== undefined) {
+    if (alertOnly.resolve !== undefined) {
       return "only an alert is fixed, so only an operational kind has resolve.";
     }
-    for (const field of ["criticalWhen", "quietRepeat", "check"] as const) {
-      if (alertOnly[field] !== undefined) {
-        return `only an alert has ${field}.`;
-      }
-    }
+    const field = (["criticalWhen", "quietRepeat", "check"] as const).find(
+      each => alertOnly[each] !== undefined
+    );
+    if (field !== undefined) return `only an alert has ${field}.`;
   }
   if (alertOnly.criticalWhen !== undefined && critical !== true) {
     return "criticalWhen says which items of a critical kind are critical, so the kind must be critical.";

@@ -114,10 +114,10 @@ describe("a kind's declared intent", () => {
     // Which items are critical is asked only of a critical kind.
     [
       "criticalWhen on an alert that is not critical",
-      { intent: "operational", criticalWhen: () => true },
+      { intent: "operational", criticalWhen: (): boolean => true },
     ],
-    ["criticalWhen on an activity kind", { criticalWhen: () => true }],
-    ["quietRepeat on an activity kind", { quietRepeat: () => true }],
+    ["criticalWhen on an activity kind", { criticalWhen: (): boolean => true }],
+    ["quietRepeat on an activity kind", { quietRepeat: (): boolean => true }],
     ["check on an activity kind", { check: async () => {} }],
     // A switch nobody can turn off says why.
     [

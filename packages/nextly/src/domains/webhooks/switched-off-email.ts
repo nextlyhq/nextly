@@ -35,6 +35,7 @@ import { thrownAttemptFailure } from "../email/queued-send";
 import type { EmailService } from "../email/services/email-service";
 import { notAcceptedFailure } from "../email/services/send-failures";
 import { escapeHtml } from "../email/services/template-engine";
+import { activeStaffAddresses } from "../email/staff-addresses";
 import { defineJob, type JobDefinition } from "../jobs/job-registry";
 import { audienceHolders } from "../notices/notice-audience";
 
@@ -46,9 +47,6 @@ import {
 
 /** Who may manage webhooks: the permission the webhook routes ask for. */
 const WEBHOOK_MANAGERS = { action: "update", resource: "webhooks" } as const;
-
-/** Ids per statement: SQLite's lowest per-statement parameter limit is 999. */
-const ID_CHUNK = 500;
 
 /** An endpoint's page in the admin, as a path. */
 function webhookEndpointPath(webhookId: string): string {
@@ -160,31 +158,6 @@ function switchedOffEmailKey(
   return `webhook-disabled:${switchedOff.webhookId}:${new Date(switchedOff.at).getTime()}:${userId}`;
 }
 
-/** The active accounts among `ids`, with their address. */
-async function addressesOf(
-  db: Pick<DrizzleAdapter, "select">,
-  ids: readonly string[]
-): Promise<Array<{ id: string; email: string }>> {
-  const found: Array<{ id: string; email: string }> = [];
-  for (let at = 0; at < ids.length; at += ID_CHUNK) {
-    const rows = await db.select<{ id: unknown; email: unknown }>("users", {
-      columns: ["id", "email"],
-      where: {
-        and: [
-          { column: "id", op: "IN", value: ids.slice(at, at + ID_CHUNK) },
-          { column: "isActive", op: "=", value: true },
-        ],
-      },
-    });
-    for (const row of rows) {
-      if (typeof row.email === "string" && row.email !== "") {
-        found.push({ id: String(row.id), email: row.email });
-      }
-    }
-  }
-  return found;
-}
-
 /** What the email job reads and sends through, resolved on each run. */
 export interface SwitchedOffEmailDeps {
   /** The database the recipients are read from. */
@@ -257,7 +230,7 @@ export function createSwitchedOffEmailJob(
       const message = switchedOffMessage(input);
       const holders = await audienceHolders(db, WEBHOOK_MANAGERS);
       let retry = false;
-      for (const person of await addressesOf(db, holders)) {
+      for (const person of await activeStaffAddresses(db, holders)) {
         const failure = await sendOne(email, input, message, person);
         if (failure === undefined) continue;
         if (failure.retryable) {

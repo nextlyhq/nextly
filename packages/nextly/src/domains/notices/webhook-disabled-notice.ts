@@ -172,7 +172,7 @@ function stillDisabled(endpoint: WebhookEndpointSummary): boolean {
  * the endpoint's own read, so the alert and the endpoint's page never
  * disagree about whether it is failing or disabled.
  */
-export function webhookProblem(
+function webhookProblem(
   endpoint: WebhookEndpointSummary
 ): { occurrence: string; data: WebhookDisabledNoticeData } | null {
   const host = webhookHost(endpoint.url);

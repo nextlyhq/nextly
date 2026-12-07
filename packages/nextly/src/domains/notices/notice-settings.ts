@@ -133,13 +133,10 @@ function channelDefaults(kind: NoticeKind<unknown>): {
 } {
   const channels = kind.channels ?? {};
   const never = channels.email === "never";
-  // Compared inline so the type narrows to a boolean.
-  const email =
-    channels.email === "never"
-      ? false
-      : channels.email === "always"
-        ? true
-        : (channels.email ?? true);
+  const email = emailUnderRule(
+    kind,
+    typeof channels.email === "boolean" ? channels.email : true
+  );
   return {
     // The declared defaults under the same rules a choice is held to, so a
     // kind declared both off and critical starts, and resets, in the app.
@@ -149,6 +146,17 @@ function channelDefaults(kind: NoticeKind<unknown>): {
     },
     emailTiming: never ? null : (channels.emailTiming ?? "ifUnread"),
   };
+}
+
+/**
+ * Email as a kind's own rule leaves `chosen`: off for a kind never emailed,
+ * on for one always emailed, and as chosen for any other.
+ */
+function emailUnderRule(kind: NoticeKind<unknown>, chosen: boolean): boolean {
+  const rule = kind.channels?.email;
+  if (rule === "never") return false;
+  if (rule === "always") return true;
+  return chosen;
 }
 
 /**
@@ -166,10 +174,7 @@ function effective(
     inApp: stored?.inApp ?? defaults.inApp,
     email: stored?.email ?? defaults.email,
   };
-  // A kind's own rule over a stored choice: never emailed, or always.
-  const rule = kind.channels?.email;
-  const email =
-    rule === "never" ? false : rule === "always" ? true : choice.email;
+  const email = emailUnderRule(kind, choice.email);
   // Never both off for a critical kind: in the app is the one kept.
   const inApp = isCriticalKind(kind) && !email ? true : choice.inApp;
   return { inApp, email };

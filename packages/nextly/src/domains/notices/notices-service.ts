@@ -1004,31 +1004,26 @@ export class NoticesService {
         limit: 1,
       });
       if (current === undefined) return false;
-      const fixed =
-        current.resolvedAt !== null && current.resolvedAt !== undefined;
-      const same = sameSnapshot(current.data, next.data);
-      if (same && !(repeat.reopen && fixed)) return false;
-      // The same problem still open, only its words moved: rewritten in
-      // place, read state, time and place kept.
-      const quiet =
-        !same && !fixed && repeatsQuietly(repeat.kind, current.data, next.data);
+      const how = repeatOf(current, next.data, repeat);
+      if (how === "unchanged") return false;
+      const quiet = how === "quiet";
       const changed = await writer.updateCount(
         NOTICES_TABLE,
-        quiet
-          ? {
-              data: next.data,
-              groupKey: next.groupKey,
-              critical: next.critical,
-            }
-          : {
-              data: next.data,
-              groupKey: next.groupKey,
-              critical: next.critical,
-              updatedAt: next.updatedAt,
-              readAt: null,
-              doneAt: null,
-              resolvedAt: null,
-            },
+        {
+          data: next.data,
+          groupKey: next.groupKey,
+          critical: next.critical,
+          // Reported anew: back on top, unread, not Done, open again. A
+          // quiet repeat keeps all four.
+          ...(quiet
+            ? {}
+            : {
+                updatedAt: next.updatedAt,
+                readAt: null,
+                doneAt: null,
+                resolvedAt: null,
+              }),
+        },
         {
           and: [
             { column: "id", op: "=", value: id },
@@ -1583,6 +1578,27 @@ function stateOf(
  * keys in one order, since a database may hand a stored object back with its
  * keys reordered (MySQL and PostgreSQL's `jsonb` both do), or as text.
  */
+/**
+ * What a repeat does to the notice standing: nothing when it says the same
+ * (unless it opens a fixed alert again, with `reopen`), a quiet rewrite when
+ * its kind finds it the same problem still open, and otherwise a report
+ * anew.
+ */
+function repeatOf<TData>(
+  current: { data: unknown; resolvedAt: Date | null },
+  next: unknown,
+  repeat: { kind: NoticeKind<TData>; reopen: boolean }
+): "unchanged" | "quiet" | "anew" {
+  const fixed = current.resolvedAt !== null && current.resolvedAt !== undefined;
+  if (sameSnapshot(current.data, next)) {
+    return repeat.reopen && fixed ? "anew" : "unchanged";
+  }
+  // The same problem still open, only its words moved.
+  return !fixed && repeatsQuietly(repeat.kind, current.data, next)
+    ? "quiet"
+    : "anew";
+}
+
 /**
  * Whether a changed repeat is the same problem by its kind's own rule
  * ({@link OperationalNoticeKind.quietRepeat}): both snapshots read through

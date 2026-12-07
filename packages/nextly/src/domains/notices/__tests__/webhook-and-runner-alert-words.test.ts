@@ -5,7 +5,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { scheduledWorkMessage } from "../../email/scheduled-work-email";
-import { clearNoticeKindsForTests, registerNoticeKind } from "../notice-kinds";
+import {
+  clearNoticeKindsForTests,
+  registeredNoticeKind,
+  registerNoticeKind,
+} from "../notice-kinds";
 import { NoticeSettings, type NoticeSettingsDb } from "../notice-settings";
 import { scheduledWorkWords } from "../scheduled-work-notice";
 import {
@@ -125,6 +129,9 @@ describe("the scheduled work alert's words", () => {
 describe("a kind whose email always goes", () => {
   it("reads Email on and locked, with its reason, over a stored choice to turn it off", async () => {
     registerNoticeKind(WEBHOOK_DISABLED_NOTICE);
+    // As the settings are handed it: the kind as registered.
+    const registered = registeredNoticeKind(WEBHOOK_DISABLED_NOTICE.key);
+    expect(registered).toBeDefined();
     const db: NoticeSettingsDb = {
       tableExists: async () => true,
       select: async <T>() =>
@@ -133,9 +140,10 @@ describe("a kind whose email always goes", () => {
       updateCount: async () => 0,
       delete: async () => 0,
     };
-    const [row] = await new NoticeSettings(db).list("person", [
-      WEBHOOK_DISABLED_NOTICE,
-    ]);
+    const [row] = await new NoticeSettings(db).list(
+      "person",
+      registered === undefined ? [] : [registered]
+    );
     expect(row).toMatchObject({
       email: true,
       locked: { inApp: false, email: true },
