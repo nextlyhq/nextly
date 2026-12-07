@@ -27,6 +27,7 @@
  */
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
+import { dataLossConsentHonoured } from "../../domains/schema/migrate/data-loss-consent-check";
 import { isSuperAdminOrRefuse } from "../../services/lib/permissions";
 import { runDatabaseTarget } from "../environment";
 import {
@@ -114,12 +115,28 @@ async function personRefusal(
   if (unmet.length > 0) {
     return actingPersonNotPermitted(person.name, run.command, unmet);
   }
-  settleRunPerson(person);
-  // Only a super-admin may consent to deleting data: asked where any consent is honoured, flag,
-  // variable or a yes at the terminal, which throws the refusal before anything is deleted.
-  if (!superAdmin) {
-    refuseDataLossConsent(localOwnerMayNotDeleteData(person.name, run.command));
+  return settleHoldingConsent(run, person, superAdmin);
+}
+
+/**
+ * Settles `person` for `run`, holding its consent to deleting data to the super-admin role: one
+ * who is not a super-admin is refused here where the command honoured a consent before it
+ * connected (`dataLossConsentHonoured`), before its first query, and from here wherever it honours
+ * one, flag, variable or a yes at the terminal, before anything is deleted.
+ */
+function settleHoldingConsent(
+  run: HeldRun,
+  person: Extract<ActingPerson, { kind: "person" }>,
+  superAdmin: boolean
+): CliError | undefined {
+  if (superAdmin) {
+    settleRunPerson(person);
+    return undefined;
   }
+  const refusal = localOwnerMayNotDeleteData(person.name, run.command);
+  if (dataLossConsentHonoured()) return refusal;
+  settleRunPerson(person);
+  refuseDataLossConsent(refusal);
   return undefined;
 }
 

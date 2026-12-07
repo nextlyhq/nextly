@@ -72,9 +72,12 @@ function choiceFile(folder: string, key: string): string {
  * The run's database as it is found from `folder`, the project the run works in: a relative SQLite
  * path is that project's file, as the connection made from inside it opens. Read from the
  * environment by the one reading the run's line uses (`databaseTarget`); for a run in the folder it
- * started in, the line's own answer.
+ * started in, the line's own answer. `identity` is the database a choice is kept for
+ * (`databaseIdentity`).
  */
-export function databaseIn(folder: string): DatabaseTarget {
+export function databaseIn(
+  folder: string
+): DatabaseTarget & { identity: string } {
   let real = folder;
   try {
     // The folder's real path, as the key's project part is, so a link to the project finds the
@@ -83,12 +86,37 @@ export function databaseIn(folder: string): DatabaseTarget {
   } catch {
     // A folder that cannot be resolved (removed under the run) is read as given.
   }
-  return databaseTarget({
+  const target = databaseTarget({
     url: process.env.DATABASE_URL,
     dialect: process.env.DB_DIALECT,
     env: process.env,
     folder: real,
   });
+  return {
+    ...target,
+    identity: databaseIdentity(target, process.env.DATABASE_URL, real),
+  };
+}
+
+/**
+ * The database a choice is kept for, as its driver opens it: for SQLite the file the adapter opens,
+ * its URL without `file:` taken literally against `folder` (as the driver takes it, `@` and `?`
+ * included), so two files are never one key; for a server the address the run's line names. The
+ * line withholds a SQLite path it cannot read plainly, and two such files would otherwise share
+ * its text. For any file the line does print, the two are the same, so a key kept already stands.
+ */
+function databaseIdentity(
+  target: DatabaseTarget,
+  url: string | undefined,
+  folder: string
+): string {
+  if (target.kind !== "sqlite" || url === undefined) {
+    return databaseText(target);
+  }
+  const path = url.replace(/^file:/, "");
+  const file =
+    path === "" || path === ":memory:" ? ":memory:" : resolve(folder, path);
+  return databaseText({ target: file, dialect: target.dialect });
 }
 
 /** A SQLite URL that reaches its database over a network, by its scheme. */
@@ -113,13 +141,13 @@ export function heldOnThisMachine(
 }
 
 /**
- * The key a choice is kept under: the project folder's real path, then the database as the run's
- * line names it. A folder that cannot be resolved (it was removed under the run) keys by its
- * absolute path.
+ * The key a choice is kept under: the project folder's real path, then the database it is for, by
+ * its `identity` where given (`databaseIn`), else as the run's line names it. A folder that cannot
+ * be resolved (it was removed under the run) keys by its absolute path.
  */
 export async function ownerKey(
   projectFolder: string,
-  database: Pick<DatabaseTarget, "target" | "dialect">
+  database: Pick<DatabaseTarget, "target" | "dialect"> & { identity?: string }
 ): Promise<string> {
   const absolute = resolve(projectFolder);
   const real = await realpath(absolute).catch(() => absolute);
@@ -132,7 +160,7 @@ export async function ownerKey(
     schema === undefined || schema === DEFAULT_POSTGRES_SCHEMA
       ? ""
       : ` · schema ${schema}`;
-  return `${real} · ${databaseText(database)}${inSchema}`;
+  return `${real} · ${database.identity ?? databaseText(database)}${inSchema}`;
 }
 
 /** The version a parsed file states, if it states one. */

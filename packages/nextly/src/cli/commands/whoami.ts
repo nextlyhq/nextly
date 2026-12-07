@@ -62,8 +62,10 @@ interface OpenDatabase {
 
 /** What the command reads from outside, so it can be driven without a terminal. */
 export interface WhoamiIo {
-  /** The database the run uses, as its line names it. */
-  database: Pick<DatabaseTarget, "target" | "dialect" | "place">;
+  /** The database the run uses, as its line names it, and the one a choice is kept for. */
+  database: Pick<DatabaseTarget, "target" | "dialect" | "place"> & {
+    identity?: string;
+  };
   /** The project folder the command runs in. */
   projectFolder: string;
   /** The record of choices (`localOwnersFolder()`). */
@@ -180,7 +182,7 @@ export async function runWhoami(
  * `database`, on this machine exactly where the gate holds a command to a person
  * (`heldOnThisMachine`), so `whoami` names who every other command acts as.
  */
-function heldHere(database: DatabaseTarget): DatabaseTarget {
+function heldHere<T extends DatabaseTarget>(database: T): T {
   return {
     ...database,
     place: heldOnThisMachine(database, process.env.DATABASE_URL)

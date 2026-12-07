@@ -707,15 +707,17 @@ export type DataLossVerdict =
  * false for a run that writes the deletions into a file rather than making
  * them; the run that makes them is judged again.
  *
- * Where the host holds who may consent (`assertMayConsentToDataLoss`), a run
- * that would delete anything is asked first, before any consent is read or
- * any question asked.
+ * Where the host holds who may consent (`assertMayConsentToDataLoss`), it is
+ * asked before a consent given by flag or variable is read, and before a
+ * question is asked; a run with neither honours no consent.
  */
 export async function judgeDataLoss(
   args: JudgeDataLossArgs
 ): Promise<DataLossVerdict> {
   if (args.deletions.length === 0) return { kind: "proceed" };
-  if (args.deletesNow !== false) assertMayConsentToDataLoss();
+  if (args.deletesNow !== false && args.consent.given !== null) {
+    assertMayConsentToDataLoss();
+  }
   return judgeDeletions(args);
 }
 
@@ -797,13 +799,7 @@ async function judgeDeletions(
   }
 
   if (args.interactive) {
-    args.print(
-      `This deletes ${plural(deletions.length, "item", "items")}, which cannot be undone:`
-    );
-    for (const line of lines(deletions)) args.print(line);
-    return (await args.ask("Delete this data?"))
-      ? { kind: "proceed" }
-      : { kind: "declined" };
+    return askToDelete(args, deletions.length, lines(deletions));
   }
 
   return {
@@ -815,6 +811,26 @@ async function judgeDeletions(
       `${lines(uncovered).join("\n")}\n` +
       `Nothing was changed. To consent: ${consentHint(uncovered, consent, flag)}.`,
   };
+}
+
+/**
+ * Lists `listing`, the run's `count` deletions, at the terminal and asks whether to delete them,
+ * defaulting to no. A yes would consent, so whoever may not (`assertMayConsentToDataLoss`) is
+ * refused first.
+ */
+async function askToDelete(
+  args: JudgeDataLossArgs,
+  count: number,
+  listing: readonly string[]
+): Promise<DataLossVerdict> {
+  if (args.deletesNow !== false) assertMayConsentToDataLoss();
+  args.print(
+    `This deletes ${plural(count, "item", "items")}, which cannot be undone:`
+  );
+  for (const line of listing) args.print(line);
+  return (await args.ask("Delete this data?"))
+    ? { kind: "proceed" }
+    : { kind: "declined" };
 }
 
 /**

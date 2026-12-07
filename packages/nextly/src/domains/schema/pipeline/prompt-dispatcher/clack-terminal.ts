@@ -309,12 +309,13 @@ export class ClackTerminalPromptDispatcher implements PromptDispatcher {
   ): Promise<string[] | null> {
     const lossy = events.filter(isLossyTypeChange);
     if (lossy.length === 0) return [];
-    // Clearing values is deleting data: whoever may not consent to that is refused first.
-    assertMayConsentToDataLoss();
     const consent = resolveDataLossConsent({
       env: process.env,
       honours: ["NEXTLY_ALLOW_CODE_FIRST_DROPS"],
     });
+    // Clearing values is deleting data: a consent given, or a question about to be asked, is
+    // honoured only for whoever may consent to that.
+    if (consent.given !== null || interactive) assertMayConsentToDataLoss();
     const judged = lossy.map(event => ({
       event,
       consent: consentForColumn(

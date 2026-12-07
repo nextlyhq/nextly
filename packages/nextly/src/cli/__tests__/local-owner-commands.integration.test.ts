@@ -5,7 +5,8 @@
  * - `workflow:move-stranded` is refused, exit 2, moving nothing, where the editor may not update a
  *   collection in its scope, and where `--as` names someone else;
  * - a consent to delete data is refused, exit 2, deleting nothing, from anyone but a super-admin,
- *   whether given by `--accept-data-loss` or by a yes at the terminal, which is never asked;
+ *   whether given by `--accept-data-loss` or by a yes at the terminal, which is never asked, and
+ *   whether the command judges it before it connects or after;
  * - `i18n:restore` is refused, exit 2, restoring nothing, where its archive holds a language the
  *   editor's rule does not allow, though the site no longer configures it, rows an older archive
  *   holds of no recorded kind among them, where the restore gives them to the collection.
@@ -13,6 +14,7 @@
  * Each is run through its command action, the gate included, so a check left out of the action is
  * found here. The configuration the commands load is the test's own; the database is the harness's.
  */
+import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,6 +26,8 @@ import { defineCollection, text } from "../../config";
 import { createAdapter } from "../../database/factory";
 import { ensureI18nArchive } from "../../domains/i18n/migration/ensure-archive";
 import { companionHasColumn } from "../../domains/i18n/runtime/companion-io";
+import { buildEnvelope } from "../../domains/webhooks/envelope";
+import { recordEvent } from "../../domains/webhooks/record-event";
 import { defineWorkflow } from "../../domains/workflows/define-workflow";
 import { workflowDefinitionHash } from "../../domains/workflows/hash";
 import {
@@ -264,7 +268,11 @@ async function nextly(args: string[]): Promise<{ code: number; out: string }> {
     keep(chunk);
     return true;
   });
+  // The first exit ends a real process, whatever a command's own catch would do with the throw
+  // that stands in for it here.
+  const exits: (number | undefined)[] = [];
   vi.spyOn(process, "exit").mockImplementation(code => {
+    exits.push(typeof code === "number" ? code : undefined);
     throw new Exited(typeof code === "number" ? code : undefined);
   });
   const program = createProgram({
@@ -277,7 +285,7 @@ async function nextly(args: string[]): Promise<{ code: number; out: string }> {
     code = typeof process.exitCode === "number" ? process.exitCode : 0;
   } catch (error) {
     if (!(error instanceof Exited)) throw error;
-    code = error.code ?? 0;
+    code = exits[0] ?? 0;
   } finally {
     process.exitCode = undefined;
     vi.restoreAllMocks();
@@ -333,6 +341,94 @@ describe.each(getConfiguredTestDialects())(
       expect(refused.out).toContain("LOCAL_OWNER_NOT_SUPER_ADMIN");
       expect(terminal.asked).toEqual([]);
       expect(await summaryStands(n)).toBe(true);
+    });
+
+    it("i18n:restore --purge --accept-data-loss is refused for an editor who may update the posts, deleting nothing", async () => {
+      // Judged before the command connects, so the refusal comes at its first connection.
+      const localization = { locales: ["en", "fr", "de"], defaultLocale: "en" };
+      loaded.config = defineConfig({
+        collections: [NO_FRENCH_POSTS],
+        localization,
+      });
+      const n = await boot(dialect, {
+        collections: [NO_FRENCH_POSTS],
+        localization,
+      });
+      await people(n, [
+        ["read", "posts"],
+        ["update", "posts"],
+      ]);
+      const post = await entry(n, "posts");
+      const adapter = adapterOf(n);
+      const { dialect: own } = adapter.getCapabilities();
+      await ensureI18nArchive(adapter, own);
+      const { nextlyI18nArchive } = nextlyI18nArchiveTables(own);
+      const db = adapter.getDrizzle() as {
+        insert(table: unknown): { values(rows: unknown[]): Promise<unknown> };
+        select(): { from(table: unknown): Promise<unknown[]> };
+      };
+      await db.insert(nextlyI18nArchive).values([
+        {
+          collection: "posts",
+          entityKind: "collection",
+          entryId: post,
+          locale: "de",
+          field: "title",
+          value: "Hallo",
+        },
+      ]);
+
+      const refused = await nextly([
+        "i18n:restore",
+        "--collection",
+        "posts",
+        "--purge",
+        "--accept-data-loss",
+      ]);
+
+      expect(refused.code, refused.out).toBe(2);
+      expect(refused.out).toContain("LOCAL_OWNER_NOT_SUPER_ADMIN");
+      expect(await db.select().from(nextlyI18nArchive)).toHaveLength(1);
+    });
+
+    it("webhooks:prune --accept-data-loss is refused for an editor who may update webhooks, deleting nothing", async () => {
+      loaded.config = defineConfig({ collections: [] });
+      const n = await boot(dialect, { collections: [] });
+      await people(n, [["update", "webhooks"]]);
+      await n.adapter.insert("nextly_webhooks", {
+        id: "wh-retention",
+        name: "endpoint",
+        url: "https://example.test/hook",
+        enabled: true,
+        event_types: ["entry.updated"],
+        secret_hash: [],
+        secret_prefix: "whsec_r",
+      });
+      // An event fanned out long ago, which a pass removes.
+      const id = randomUUID();
+      const envelope = buildEnvelope({
+        id,
+        type: "entry.updated",
+        timestamp: new Date(),
+        resource: { kind: "entry", collection: "posts", id: "p1" },
+        data: { id: "p1", title: "Hello" },
+      });
+      await n.adapter.transaction(async tx => recordEvent(tx, { envelope }));
+      const longAgo = new Date(Date.now() - 400 * 24 * 60 * 60 * 1000);
+      await n.adapter.update(
+        "nextly_events",
+        { created_at: longAgo, fanned_out_at: longAgo },
+        { and: [{ column: "id", op: "=", value: id }] }
+      );
+      const events = async () =>
+        (await n.adapter.select("nextly_events", {})).length;
+      expect(await events()).toBe(1);
+
+      const refused = await nextly(["webhooks:prune", "--accept-data-loss"]);
+
+      expect(refused.code, refused.out).toBe(2);
+      expect(refused.out).toContain("LOCAL_OWNER_NOT_SUPER_ADMIN");
+      expect(await events()).toBe(1);
     });
 
     it("db:sync --accept-data-loss drops the column for a super-admin", async () => {

@@ -25,7 +25,10 @@
  */
 import type { Command } from "commander";
 
-import { holdDataLossConsentTo } from "../../domains/schema/migrate/data-loss-consent-check";
+import {
+  forgetDataLossConsent,
+  holdDataLossConsentTo,
+} from "../../domains/schema/migrate/data-loss-consent-check";
 import type { CliError } from "../errors/cli-error";
 
 import type { ActingPerson } from "./person";
@@ -160,8 +163,8 @@ export function beginLocalOwnerRun(
   settled = undefined;
   held = false;
   consentRefused = undefined;
-  // A new run holds no consent to anyone until its gate says who it acts as.
-  holdDataLossConsentTo(undefined);
+  // A new run holds no consent to anyone until its gate says who it acts as, and has honoured none.
+  forgetDataLossConsent();
 }
 
 /** An entity a command works on, as it chose it: the archive's spelling of its kind. */
