@@ -4,8 +4,9 @@
  * from `import { nextly } from "nextly"` until it is delegated too. This holds
  * the delegate to every call the namespace makes.
  */
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
+import { container } from "../../di/container";
 import { createNoticesNamespace } from "../namespaces/notices";
 import { nextly } from "../nextly";
 
@@ -26,5 +27,30 @@ describe("the exported nextly.notices delegate", () => {
     expect(calls).toContain("markRead");
     expect(calls).toContain("settings.update");
     expect(callsOf(nextly.notices).sort()).toEqual([...calls].sort());
+  });
+});
+
+describe("the notices settings read", () => {
+  afterEach(() => container.clear());
+
+  it("answers in the list envelope every Direct API list uses", async () => {
+    const row = { kind: "test.assigned", inApp: true, email: false };
+    container.registerSingleton("noticesService", () => ({
+      settingsOf: async () => [row],
+    }));
+    const answer = await createNoticesNamespace().settings.get({
+      userId: "alice",
+    });
+    expect(answer).toEqual({
+      items: [row],
+      meta: {
+        total: 1,
+        page: 1,
+        limit: 1,
+        totalPages: 1,
+        hasNext: false,
+        hasPrev: false,
+      },
+    });
   });
 });

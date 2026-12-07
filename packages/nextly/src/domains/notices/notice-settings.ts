@@ -336,14 +336,11 @@ export class NoticeSettings {
 
   private async tablePresent(): Promise<boolean> {
     if (this.tableKnownPresent) return true;
-    let present: boolean;
-    try {
-      present = await this.db.tableExists(NOTICE_SETTINGS_TABLE);
-    } catch {
-      // An unanswerable probe reads as absent: the defaults then stand,
-      // which is what a person who changed nothing sees anyway.
-      present = false;
-    }
+    // Only an answered "no" is absence. A probe that fails is passed on, so
+    // the caller fails and retries: read as absent, the kind's defaults
+    // would stand in for the person's choices, and the email job would send
+    // an email they turned off.
+    const present = await this.db.tableExists(NOTICE_SETTINGS_TABLE);
     if (present) this.tableKnownPresent = true;
     return present;
   }

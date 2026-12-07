@@ -254,7 +254,8 @@ const doneOfOneKind = await nextly.notices.find({
 });
 
 // Experimental: the person's notification settings.
-const settings = await nextly.notices.settings.get({ userId });
+// `items`: one row per kind the person may receive, all on one page.
+const { items: settings } = await nextly.notices.settings.get({ userId });
 await nextly.notices.settings.update({
   userId,
   kind: "workflows.approved",

@@ -33,6 +33,7 @@
 import { z } from "zod";
 
 import { container } from "../di";
+import { wholeListMeta } from "../dispatcher/helpers/service-envelope";
 import { NOTICE_NAME_MAX } from "../domains/notices/notice-kinds";
 import {
   NOTICE_TABS,
@@ -333,18 +334,9 @@ const settingChangeBody = z
 export const getNoticeSettings = withErrorHandler(async (req: Request) => {
   const auth = await signedInPerson(req, "have notices");
   const settings = await service().settingsOf(auth.userId);
-  return respondList(
-    settings,
-    {
-      total: settings.length,
-      page: 1,
-      limit: Math.max(settings.length, 1),
-      totalPages: 1,
-      hasNext: false,
-      hasPrev: false,
-    },
-    { headers: PRIVATE_NO_STORE_HEADERS }
-  );
+  return respondList(settings, wholeListMeta(settings.length), {
+    headers: PRIVATE_NO_STORE_HEADERS,
+  });
 });
 
 /**

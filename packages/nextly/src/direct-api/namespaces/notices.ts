@@ -13,7 +13,10 @@
  * @module direct-api/namespaces/notices
  */
 import { container } from "../../di/container";
-import { toPaginationMeta } from "../../dispatcher/helpers/service-envelope";
+import {
+  toPaginationMeta,
+  wholeListMeta,
+} from "../../dispatcher/helpers/service-envelope";
 import type {
   NoticeSetting,
   NoticeSettingChange,
@@ -75,8 +78,11 @@ export interface NoticesNamespace {
    * @experimental
    */
   settings: {
-    /** One row per kind they may receive, with their two switches. */
-    get(args: { userId: string }): Promise<NoticeSetting[]>;
+    /**
+     * One row per kind they may receive, with their two switches, in the
+     * list envelope, on one page.
+     */
+    get(args: { userId: string }): Promise<ListResult<NoticeSetting>>;
     /**
      * Change one kind's switches. Refused for a kind they may not receive,
      * Email on a kind that can't be emailed, and both off on a critical kind.
@@ -161,7 +167,10 @@ export function createNoticesNamespace(): NoticesNamespace {
     count: args => service().count(args),
     kinds: args => service().kinds(args.userId),
     settings: {
-      get: args => service().settingsOf(args.userId),
+      get: async args => {
+        const items = await service().settingsOf(args.userId);
+        return { items, meta: wholeListMeta(items.length) };
+      },
       update: async ({ userId, kind, ...change }) => ({
         message: "Notification setting saved.",
         item: await service().updateSetting(userId, kind, change),
