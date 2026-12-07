@@ -175,3 +175,45 @@ describe("the language overview of a document translated only in a top-level com
     }
   );
 });
+
+/** A collection entry's id. */
+const idOf = (document: Document): string | undefined =>
+  document.kind === "collection" ? document.id : undefined;
+
+/** The ids of the collection's entries the list's language filter keeps for `state` in Spanish. */
+async function listedInSpanish(
+  state: "translated" | "missing"
+): Promise<string[]> {
+  const answer = await handler().listEntries({
+    collectionName: "clo_pages",
+    where: { _translated: { locale: "es", state } },
+    overrideAccess: true,
+    limit: 50,
+  } as never);
+  expect(answer.success, JSON.stringify(answer)).toBe(true);
+  return (answer.data as { docs: { id: string }[] }).docs
+    .map(doc => doc.id)
+    .sort();
+}
+
+describe.each(getConfiguredTestDialects())(
+  "the language filter of a collection translated only in a top-level component (%s)",
+  dialect => {
+    // Broken by the filter reading the entry's own translation rows alone, as it did: the entry
+    // whose Spanish is only its component's text was listed as not translated, while its overview
+    // read it as translated.
+    it("lists an entry whose only Spanish text is its component's as translated, as its overview reads it", async () => {
+      await boot(dialect);
+      const inComponent = await made("collection");
+      // Spanish holds the component's text alone; the entry's own translation row holds no title.
+      await save(inComponent, "es", { seo: { metaTitle: "Meta es" } });
+      // CONTROL: an entry with no Spanish anywhere.
+      const untouched = await made("collection");
+      expect((await overviewOf(inComponent)).es.translated).toBe(true);
+      expect((await overviewOf(untouched)).es.translated).toBe(false);
+
+      expect(await listedInSpanish("translated")).toEqual([idOf(inComponent)]);
+      expect(await listedInSpanish("missing")).toEqual([idOf(untouched)]);
+    });
+  }
+);

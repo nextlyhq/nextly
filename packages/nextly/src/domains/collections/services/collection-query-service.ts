@@ -163,6 +163,7 @@ import {
   buildLocalizedOrderExpr,
   buildTranslationStatusCondition,
   fillCompanionFields,
+  placedComponentTranslations,
   populateCompanionFields,
   populateCompanionFieldsAllLocales,
   populateTranslationStatus,
@@ -1961,7 +1962,36 @@ export class CollectionQueryService extends BaseService {
   ): Promise<ReturnType<typeof buildTranslationStatusCondition>> {
     const { filter } = args;
     if (!this.localization) return undefined;
+    // A language whose only text is in a top-level component has content, as the overview
+    // reports it (`readComponentLanguages`, resolved from the same tables), so the content states
+    // read those components too. Resolved only where the answer can turn on them: not for
+    // `stale`, which reads the entity's rows alone, nor for `translated` / `missing` in the
+    // default language, which are fixed.
+    const contentState = filter.state !== "stale";
+    const fixed =
+      (filter.state === "translated" || filter.state === "missing") &&
+      filter.locale === this.localization.defaultLocale;
+    const collection =
+      contentState && !fixed
+        ? await this.collectionService.getCollection(args.collectionName)
+        : undefined;
+    const components =
+      collection === undefined
+        ? undefined
+        : await placedComponentTranslations(
+            this.adapter,
+            collectionFieldsFor(collection)
+          );
     return buildTranslationStatusCondition({
+      ...(collection !== undefined && components !== undefined
+        ? {
+            parentTableName: collectionTableName(
+              collection,
+              args.collectionName
+            ),
+            components,
+          }
+        : {}),
       companionTableName: companion.companionTableName,
       mainIdColumn,
       localizedColumns: companion.localizedFields.map(f => f.column),

@@ -1041,6 +1041,18 @@ export function buildTranslationStatusCondition(args: {
    * named `published`.
    */
   publicStates?: readonly string[];
+  /**
+   * The entity's own table, which its component instances name (`_parent_table`): needed with
+   * `components`.
+   */
+  parentTableName?: string;
+  /**
+   * The components placed at the entity's top level (`placedComponentTranslations`): a language
+   * whose only text is in one of them has content, as the overview (`buildLocaleMeta`'s
+   * `componentContent`) reports it, so `translated`, `missing`, `draft` and `published` read it
+   * too. Absent or empty, the entity's own rows alone, as before. `stale` does not read them.
+   */
+  components?: readonly PlacedComponentTranslations[];
 }): SQL | undefined {
   const {
     companionTableName,
@@ -1071,13 +1083,35 @@ export function buildTranslationStatusCondition(args: {
   const rowFor = (cond: SQL) =>
     sql`SELECT 1 FROM ${t} WHERE ${t}.${sql.identifier("_parent")} = ${mainIdColumn} AND ${t}.${sql.identifier("_locale")} = ${locale} AND (${cond})`;
 
+  // The language's text in the entity's top-level components, as the overview counts it
+  // (`componentContent`): one EXISTS per placed component, ORed. Correlated with the document
+  // alone, never with the entity's own row, so a language with no row of its own still has it.
+  const parentTableName = args.parentTableName;
+  const inComponents =
+    parentTableName === undefined
+      ? []
+      : (args.components ?? []).map(component =>
+          componentTextExists({
+            component,
+            mainIdColumn,
+            parentTableName,
+            locale,
+          })
+        );
+  // "The language has content": its own row's text, or a component's. Exactly the entity-only
+  // condition where it has no component, so such an entity's SQL is unchanged.
+  const hasContent =
+    inComponents.length === 0
+      ? sql`EXISTS (${rowFor(nonBlank)})`
+      : sql`(EXISTS (${rowFor(nonBlank)}) OR ${sql.join(inComponents, sql` OR `)})`;
+
   switch (state) {
     case "translated":
       // Default locale is always translated (fallback source) → no restriction.
-      return isDefault ? undefined : sql`EXISTS (${rowFor(nonBlank)})`;
+      return isDefault ? undefined : hasContent;
     case "missing":
       // Nothing is missing in the default locale.
-      return isDefault ? sql`1=0` : sql`NOT EXISTS (${rowFor(nonBlank)})`;
+      return isDefault ? sql`1=0` : sql`NOT ${hasContent}`;
     case "draft":
     case "published":
       if (!hasStatus) return undefined;
@@ -1093,7 +1127,12 @@ export function buildTranslationStatusCondition(args: {
       // with non-blank content (spec §8's blank=untranslated rule), so a
       // status with nothing written is untranslated with a status attached,
       // not a draft translation.
-      return sql`EXISTS (${rowFor(sql`${statusIn(sql`${t}.${sql.identifier("_status")}`, state === "published" && args.publicStates ? args.publicStates : [state])} AND (${nonBlank})`)})`;
+      //
+      // A component's translation table carries no `_status`: the language's status is its own
+      // row's, as the overview reports it, and the content beside it may be that row's text or a
+      // component's (`inComponents`), as the overview's `translated` counts either. A language
+      // with component text and no row of its own has no status, and is in neither tab.
+      return sql`EXISTS (${rowFor(sql`${statusIn(sql`${t}.${sql.identifier("_status")}`, state === "published" && args.publicStates ? args.publicStates : [state])} AND (${inComponents.length === 0 ? nonBlank : sql`${nonBlank} OR ${sql.join(inComponents, sql` OR `)}`})`)})`;
     case "stale":
       // Translated, but the source moved afterwards.
       //
@@ -1117,6 +1156,49 @@ export function buildTranslationStatusCondition(args: {
     default:
       return undefined;
   }
+}
+
+/**
+ * Whether the document holds non-blank text in `locale` in one placed top-level component: an
+ * instance of it (`_parent_id` / `_parent_table` / `_parent_field` naming the document and the
+ * field) with a translation row in the language holding a value, by the same non-blank rule as
+ * the entity's own row ({@link nonBlankColumnSql}). The SQL twin of what `readComponentLanguages`
+ * reports as `content`.
+ *
+ * Ids are compared as stored: a document's id, `_parent_id` and the translation row's `_parent`
+ * are text on every dialect, as the component-field filter and the instance read compare them.
+ * Both tables are aliased, with prefixed names, so neither can shadow a table of the enclosing
+ * query.
+ */
+function componentTextExists(args: {
+  component: PlacedComponentTranslations;
+  mainIdColumn: unknown;
+  parentTableName: string;
+  locale: string;
+}): SQL {
+  const { component, mainIdColumn, parentTableName, locale } = args;
+  const instance = sql.identifier("nx_component_instance");
+  const text = sql.identifier("nx_component_text");
+  const nonText = new Set(component.nonTextColumns);
+  const nonBlank =
+    component.columns.length > 0
+      ? sql.join(
+          component.columns.map(c =>
+            nonBlankColumnSql(text, c, nonText.has(c))
+          ),
+          sql` OR `
+        )
+      : sql`1=0`;
+  return sql`EXISTS (
+    SELECT 1 FROM ${sql.identifier(component.mainTable)} ${instance}
+    JOIN ${sql.identifier(component.companionTable)} ${text}
+    ON ${text}.${sql.identifier("_parent")} = ${instance}.${sql.identifier("id")}
+    WHERE ${instance}.${sql.identifier(STORAGE_FORMAT.columns.parentId)} = ${mainIdColumn}
+    AND ${instance}.${sql.identifier(STORAGE_FORMAT.columns.parentTable)} = ${parentTableName}
+    AND ${instance}.${sql.identifier(STORAGE_FORMAT.columns.parentField)} = ${component.field}
+    AND ${text}.${sql.identifier("_locale")} = ${locale}
+    AND (${nonBlank})
+  )`;
 }
 
 /**
@@ -1425,6 +1507,84 @@ function laterStamp(
 }
 
 /**
+ * A component placed at an entity's top level whose text some language keeps its own of: its
+ * instances are rows of `mainTable` (`_parent_id` / `_parent_table` / `_parent_field` naming the
+ * document and the field), and each language's text of an instance a row of `companionTable`,
+ * keyed `_parent` = the instance's id.
+ */
+interface PlacedComponentTranslations {
+  /** The component's own table, whose rows are the documents' instances. */
+  mainTable: string;
+  /** The component's translation table, read only where it is there. */
+  companionTable: string;
+  /** The entity's field the component is placed on (`_parent_field`). */
+  field: string;
+  /** The translation table's localized columns (snake_case). */
+  columns: string[];
+  /** Those of `columns` that do not store text (`LocalizedFieldRef.nonText`). */
+  nonTextColumns: string[];
+}
+
+/**
+ * The components placed at the top level of an entity with `fields` whose text a language keeps
+ * its own of, and whose translation table is there. One resolution for the overview
+ * (`readComponentLanguages`) and the list's language filter
+ * (`buildTranslationStatusCondition`'s `components`), so the two read a language's component
+ * text from the same tables. Empty for an entity with no such component.
+ */
+export async function placedComponentTranslations(
+  adapter: DrizzleAdapter,
+  fields: readonly unknown[]
+): Promise<PlacedComponentTranslations[]> {
+  const out: PlacedComponentTranslations[] = [];
+  const shapes = await componentFieldShapesOf(fields);
+  if (shapes.size === 0) return out;
+  const { buildCompanionSchema } = await import("./runtime/companion-io");
+  for (const field of shapes.keys()) {
+    const def = fields.find(
+      (each): each is StructuredField =>
+        typeof each === "object" &&
+        each !== null &&
+        (each as { name?: unknown }).name === field
+    );
+    if (def === undefined) continue;
+    const { single, many } = extractFieldGroupReferences(def);
+    const slugs = many ?? (single === undefined ? [] : [single]);
+    for (const slug of slugs) {
+      const meta = await getService(
+        "fieldGroupRegistryService"
+      ).getComponentBySlug(slug);
+      if (meta === null) continue;
+      const companion = buildCompanionSchema({
+        slug: meta.slug,
+        tableName: meta.tableName,
+        fields: meta.fields as Parameters<
+          typeof buildCompanionSchema
+        >[0]["fields"],
+        dialect: adapter.dialect,
+        status: false,
+      });
+      if (companion === null) continue;
+      const name = companion.companionTableName;
+      const ready =
+        cachedCompanionReadiness(adapter, name) === "ready" ||
+        (await isCompanionReady(adapter, name));
+      if (!ready) continue;
+      out.push({
+        mainTable: meta.tableName,
+        companionTable: name,
+        field,
+        columns: companion.localizedFields.map(ref => ref.column),
+        nonTextColumns: companion.localizedFields
+          .filter(ref => ref.nonText === true)
+          .map(ref => ref.column),
+      });
+    }
+  }
+  return out;
+}
+
+/**
  * Each page document's languages' text in its top-level components — a component placed at the
  * document's top level keeps its instances as rows of their own tables, and each language's text
  * of an instance on that component's translation table, keyed `_parent` = the instance's id —
@@ -1447,9 +1607,8 @@ export async function readComponentLanguages(args: {
 }): Promise<Map<string, ComponentLanguage>> {
   const out = new Map<string, ComponentLanguage>();
   if (args.ids.length === 0 || args.locales.length === 0) return out;
-  const shapes = await componentFieldShapesOf(args.fields);
-  if (shapes.size === 0) return out;
-  const { buildCompanionSchema } = await import("./runtime/companion-io");
+  const placed = await placedComponentTranslations(args.adapter, args.fields);
+  if (placed.length === 0) return out;
   const parentIds = args.ids.map(String);
   const entryOf = (key: string): ComponentLanguage => {
     let entry = out.get(key);
@@ -1459,136 +1618,98 @@ export async function readComponentLanguages(args: {
     }
     return entry;
   };
-  for (const field of shapes.keys()) {
-    const def = args.fields.find(
-      (each): each is StructuredField =>
-        typeof each === "object" &&
-        each !== null &&
-        (each as { name?: unknown }).name === field
-    );
-    if (def === undefined) continue;
-    const { single, many } = extractFieldGroupReferences(def);
-    const slugs = many ?? (single === undefined ? [] : [single]);
-    for (const slug of slugs) {
-      const meta = await getService(
-        "fieldGroupRegistryService"
-      ).getComponentBySlug(slug);
-      if (meta === null) continue;
-      const companion = buildCompanionSchema({
-        slug: meta.slug,
-        tableName: meta.tableName,
-        fields: meta.fields as Parameters<
-          typeof buildCompanionSchema
-        >[0]["fields"],
-        dialect: args.adapter.dialect,
-        status: false,
-      });
-      if (companion === null) continue;
-      const name = companion.companionTableName;
-      const ready =
-        cachedCompanionReadiness(args.adapter, name) === "ready" ||
-        (await isCompanionReady(args.adapter, name));
-      if (!ready) continue;
-      const instances = await args.adapter.select<Record<string, unknown>>(
-        meta.tableName,
-        {
-          columns: ["id", STORAGE_FORMAT.columns.parentId],
-          where: {
-            and: [
-              {
-                column: STORAGE_FORMAT.columns.parentId,
-                op: "IN",
-                value: parentIds,
-              },
-              {
-                column: STORAGE_FORMAT.columns.parentTable,
-                op: "=",
-                value: args.parentTable,
-              },
-              {
-                column: STORAGE_FORMAT.columns.parentField,
-                op: "=",
-                value: field,
-              },
-            ],
-          },
-        }
-      );
-      // Each instance's document, by the instance's id as its translation rows name it.
-      const documentOf = new Map<string, string>();
-      for (const instance of instances) {
-        const id = instance.id;
-        const parent = instance[STORAGE_FORMAT.columns.parentId];
-        if (typeof id !== "string" && typeof id !== "number") continue;
-        if (typeof parent !== "string" && typeof parent !== "number") continue;
-        documentOf.set(String(id), String(parent));
-      }
-      if (documentOf.size === 0) continue;
-      const instanceIds = instances
-        .map(instance => instance.id)
-        .filter(
-          (id): id is string | number =>
-            typeof id === "string" || typeof id === "number"
-        );
-      const columns = companion.localizedFields.map(ref => ref.column);
-      const rows = await args.adapter.select<Record<string, unknown>>(name, {
-        columns: ["_parent", "_locale", ...columns],
+  for (const { mainTable, companionTable: name, field, columns } of placed) {
+    const instances = await args.adapter.select<Record<string, unknown>>(
+      mainTable,
+      {
+        columns: ["id", STORAGE_FORMAT.columns.parentId],
         where: {
           and: [
-            { column: "_parent", op: "IN", value: instanceIds },
-            { column: "_locale", op: "IN", value: [...args.locales] },
+            {
+              column: STORAGE_FORMAT.columns.parentId,
+              op: "IN",
+              value: parentIds,
+            },
+            {
+              column: STORAGE_FORMAT.columns.parentTable,
+              op: "=",
+              value: args.parentTable,
+            },
+            {
+              column: STORAGE_FORMAT.columns.parentField,
+              op: "=",
+              value: field,
+            },
           ],
         },
-      });
-      for (const row of rows) {
-        const document = documentOf.get(String(row._parent));
-        if (document === undefined) continue;
-        const entry = entryOf(
-          documentLanguageKey(document, String(row._locale))
-        );
-        if (columns.some(column => !isBlank(row[column]))) {
-          entry.content = true;
-        }
       }
-      // The stamps through their own narrow handle, as the entity's are, and only where the
-      // translation table physically carries the column: one that predates it has none to give,
-      // and its languages are then judged by the entity's own rows alone.
-      if (
-        !args.stamps ||
-        !(await resolveCompanionColumn(
-          args.adapter,
-          name,
-          COMPANION_UPDATED_AT_COLUMN
-        ))
-      ) {
-        continue;
+    );
+    // Each instance's document, by the instance's id as its translation rows name it.
+    const documentOf = new Map<string, string>();
+    for (const instance of instances) {
+      const id = instance.id;
+      const parent = instance[STORAGE_FORMAT.columns.parentId];
+      if (typeof id !== "string" && typeof id !== "number") continue;
+      if (typeof parent !== "string" && typeof parent !== "number") continue;
+      documentOf.set(String(id), String(parent));
+    }
+    if (documentOf.size === 0) continue;
+    const instanceIds = instances
+      .map(instance => instance.id)
+      .filter(
+        (id): id is string | number =>
+          typeof id === "string" || typeof id === "number"
+      );
+    const rows = await args.adapter.select<Record<string, unknown>>(name, {
+      columns: ["_parent", "_locale", ...columns],
+      where: {
+        and: [
+          { column: "_parent", op: "IN", value: instanceIds },
+          { column: "_locale", op: "IN", value: [...args.locales] },
+        ],
+      },
+    });
+    for (const row of rows) {
+      const document = documentOf.get(String(row._parent));
+      if (document === undefined) continue;
+      const entry = entryOf(documentLanguageKey(document, String(row._locale)));
+      if (columns.some(column => !isBlank(row[column]))) {
+        entry.content = true;
       }
-      const stamp = buildCompanionStampTable(name, args.adapter.dialect);
-      const db = args.adapter.getDrizzle() as SelectableDb;
-      const stamped = await db
-        .select({
-          _parent: stamp.parent,
-          _locale: stamp.locale,
-          updatedAt: stamp.updatedAt,
-        })
-        .from(stamp.table)
-        .where(
-          and(
-            inArray(stamp.parent as never, instanceIds.map(String)),
-            inArray(stamp.locale as never, [...args.locales])
-          )
-        );
-      for (const row of stamped) {
-        const document = documentOf.get(String(row._parent));
-        if (document === undefined) continue;
-        const entry = entryOf(
-          documentLanguageKey(document, String(row._locale))
-        );
-        entry.updatedAt = laterStamp(
-          entry.updatedAt,
-          stampMillis(row.updatedAt)
-        );
-      }
+    }
+    // The stamps through their own narrow handle, as the entity's are, and only where the
+    // translation table physically carries the column: one that predates it has none to give,
+    // and its languages are then judged by the entity's own rows alone.
+    if (
+      !args.stamps ||
+      !(await resolveCompanionColumn(
+        args.adapter,
+        name,
+        COMPANION_UPDATED_AT_COLUMN
+      ))
+    ) {
+      continue;
+    }
+    const stamp = buildCompanionStampTable(name, args.adapter.dialect);
+    const db = args.adapter.getDrizzle() as SelectableDb;
+    const stamped = await db
+      .select({
+        _parent: stamp.parent,
+        _locale: stamp.locale,
+        updatedAt: stamp.updatedAt,
+      })
+      .from(stamp.table)
+      .where(
+        and(
+          inArray(stamp.parent as never, instanceIds.map(String)),
+          inArray(stamp.locale as never, [...args.locales])
+        )
+      );
+    for (const row of stamped) {
+      const document = documentOf.get(String(row._parent));
+      if (document === undefined) continue;
+      const entry = entryOf(documentLanguageKey(document, String(row._locale)));
+      entry.updatedAt = laterStamp(entry.updatedAt, stampMillis(row.updatedAt));
     }
   }
   return out;
