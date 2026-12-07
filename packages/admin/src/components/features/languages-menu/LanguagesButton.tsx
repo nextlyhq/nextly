@@ -349,6 +349,92 @@ function MenuActions({
   );
 }
 
+/**
+ * What the button that opens the menu shows: its word, or only its icon where
+ * room is short. The button itself stays the trigger's own child, which hands
+ * it the menu's handlers and ref.
+ */
+function TriggerContent({
+  needWork,
+  iconOnly,
+}: {
+  needWork: number;
+  iconOnly: boolean;
+}): JSX.Element {
+  return (
+    <>
+      <Globe className="h-4 w-4" aria-hidden="true" />
+      {iconOnly ? (
+        <span className="sr-only">Languages</span>
+      ) : (
+        // With History's word beside it, as one cluster.
+        <ToolbarLabel priority="cluster-with-languages">Languages</ToolbarLabel>
+      )}
+      <NeedWorkCount count={needWork} />
+      {iconOnly ? null : <ChevronDown className="h-4 w-4" aria-hidden="true" />}
+    </>
+  );
+}
+
+/** The languages the filter keeps, or what is said where it keeps none. */
+function LanguageRows({
+  rows,
+  filter,
+  rowsRef,
+  reasonId,
+  heldReason,
+  stages,
+  editHref,
+  translateHref,
+  scopeSlug,
+  currentLanguage,
+  canEdit,
+}: Pick<
+  LanguagesButtonProps,
+  | "heldReason"
+  | "stages"
+  | "editHref"
+  | "translateHref"
+  | "scopeSlug"
+  | "currentLanguage"
+> & {
+  rows: LanguageRow[];
+  filter: string;
+  rowsRef: RefObject<HTMLDivElement | null>;
+  reasonId: string;
+  canEdit: boolean;
+}): JSX.Element {
+  const heldBy = heldReason === undefined ? undefined : reasonId;
+  return (
+    // Described by the reason, which the keyboard does not stop on by itself.
+    <DropdownMenuGroup
+      ref={rowsRef}
+      aria-label="Languages"
+      {...(heldBy === undefined ? {} : { "aria-describedby": heldBy })}
+    >
+      {rows.map(row => (
+        <LanguageMenuRow
+          key={row.code}
+          row={row}
+          stage={stages?.[row.code]}
+          href={row.isDefault ? editHref : translateHref(row.code)}
+          scopeSlug={scopeSlug}
+          current={row.code === currentLanguage}
+          canEdit={canEdit}
+          heldBy={heldBy}
+        />
+      ))}
+      {rows.length === 0 ? (
+        // Said where the languages are, so a filter that kept nothing is
+        // heard, and not read as the menu having failed.
+        <DropdownMenuLabel className="px-2.5 py-2 text-xs font-normal text-muted-foreground">
+          {`No language matches "${filter}".`}
+        </DropdownMenuLabel>
+      ) : null}
+    </DropdownMenuGroup>
+  );
+}
+
 /** The document's Languages button and its menu. */
 export function LanguagesButton({
   model,
@@ -387,19 +473,7 @@ export function LanguagesButton({
           // Named for a pointer once its word has stepped aside for the icon.
           title="Languages"
         >
-          <Globe className="h-4 w-4" aria-hidden="true" />
-          {iconOnly ? (
-            <span className="sr-only">Languages</span>
-          ) : (
-            // With History's word beside it, as one cluster.
-            <ToolbarLabel priority="cluster-with-languages">
-              Languages
-            </ToolbarLabel>
-          )}
-          <NeedWorkCount count={model.needWork} />
-          {iconOnly ? null : (
-            <ChevronDown className="h-4 w-4" aria-hidden="true" />
-          )}
+          <TriggerContent needWork={model.needWork} iconOnly={iconOnly} />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent
@@ -427,34 +501,19 @@ export function LanguagesButton({
             rowsRef={rowsRef}
           />
         ) : null}
-        {/* Described by the reason, which the keyboard does not stop on by itself. */}
-        <DropdownMenuGroup
-          ref={rowsRef}
-          aria-label="Languages"
-          {...(heldReason === undefined
-            ? {}
-            : { "aria-describedby": reasonId })}
-        >
-          {rows.map(row => (
-            <LanguageMenuRow
-              key={row.code}
-              row={row}
-              stage={stages?.[row.code]}
-              href={row.isDefault ? editHref : translateHref(row.code)}
-              scopeSlug={scopeSlug}
-              current={row.code === currentLanguage}
-              canEdit={canEdit}
-              heldBy={heldReason === undefined ? undefined : reasonId}
-            />
-          ))}
-          {rows.length === 0 ? (
-            // Said where the languages are, so a filter that kept nothing is
-            // heard, and not read as the menu having failed.
-            <DropdownMenuLabel className="px-2.5 py-2 text-xs font-normal text-muted-foreground">
-              {`No language matches "${filter}".`}
-            </DropdownMenuLabel>
-          ) : null}
-        </DropdownMenuGroup>
+        <LanguageRows
+          rows={rows}
+          filter={filter}
+          rowsRef={rowsRef}
+          reasonId={reasonId}
+          heldReason={heldReason}
+          stages={stages}
+          editHref={editHref}
+          translateHref={translateHref}
+          scopeSlug={scopeSlug}
+          currentLanguage={currentLanguage}
+          canEdit={canEdit}
+        />
         <MenuActions
           onPublishOthers={onPublishOthers}
           canManageLanguages={canManageLanguages}
