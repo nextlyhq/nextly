@@ -230,13 +230,7 @@ async function singleWriteSources(
     fields: readonly unknown[];
   }
 ): Promise<WriteSources | undefined> {
-  if (
-    write.locale === deps.defaultLocale ||
-    write.companionTable === undefined ||
-    write.languagesTable === undefined
-  ) {
-    return undefined;
-  }
+  if (write.locale === deps.defaultLocale) return undefined;
   // A top-level component's text is read from the components' own tables, keyed by the
   // instance's id: its readiness is the one this write resolved for each component, as the
   // Single's companion's is.
@@ -254,6 +248,21 @@ async function singleWriteSources(
           readiness: name => cachedCompanionReadiness(deps.adapter, name),
         })
       : undefined;
+  // A Single whose only text is its components' has no translation table: its components' text
+  // is the whole of what it is made from.
+  if (
+    write.companionTable === undefined ||
+    write.languagesTable === undefined
+  ) {
+    return componentReader === undefined
+      ? undefined
+      : {
+          db: tx,
+          kept: await singleSourceTextKept(deps, tx),
+          suggestionsKept: await singleSuggestionsKept(deps, tx),
+          read: componentReader,
+        };
+  }
   return {
     db: tx,
     kept: await singleSourceTextKept(deps, tx),

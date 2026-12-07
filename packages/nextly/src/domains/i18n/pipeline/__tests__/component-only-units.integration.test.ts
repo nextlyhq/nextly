@@ -30,6 +30,7 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../../../../plugins/test-nextly";
+import { TRANSLATION_SOURCES_TABLE } from "../../../../schemas/translation-sources";
 import type { CollectionsHandler } from "../../../../services/collections-handler";
 import type { SingleEntryService } from "../../../../services/singles/single-entry-service";
 import { valueFingerprint } from "../../provenance/value-fingerprint";
@@ -46,6 +47,7 @@ import { translationUnits } from "../units";
 vi.setConfig({ testTimeout: 90_000, hookTimeout: 90_000 });
 
 const SUGGESTIONS = "nextly_translation_suggestions";
+const PROVENANCE = "nextly_translation_provenance";
 
 let t: TestNextly | undefined;
 
@@ -277,3 +279,57 @@ describe("translation units of a document whose only text is a component's", () 
     }
   );
 });
+
+describe.each(getConfiguredTestDialects())(
+  "a Single whose only text is a top-level component (%s)",
+  dialect => {
+    it("records a component text saved in Spanish, and keeps the source text it was made from", async () => {
+      await boot(dialect);
+      await made("single", { code: "a-1", seo: { metaTitle: "Meta" } });
+      const saved = await singles().update(
+        "landing",
+        {
+          seo: { metaTitle: "Meta es" },
+          _provenance: {
+            "seo#.metaTitle": {
+              origin: "translated",
+              sourceLocale: "en",
+              sourceFingerprint: valueFingerprint("Meta"),
+            },
+          },
+          _overwrite: true,
+        },
+        { overrideAccess: true, locale: "es", user: { id: "ann" } }
+      );
+      expect(saved).toMatchObject({ success: true });
+      // The Single has no translation table, yet the Spanish save of its
+      // component's text is recorded in Spanish, as made from the English.
+      const records = await t!.adapter.select<{
+        scopeSlug: string;
+        locale: string;
+        fieldPath: string;
+        sourceLocale: string | null;
+      }>(PROVENANCE);
+      expect(records).toContainEqual(
+        expect.objectContaining({
+          scopeSlug: "landing",
+          locale: "es",
+          fieldPath: "seo#.metaTitle",
+          sourceLocale: "en",
+        })
+      );
+      const kept = await t!.adapter.select<{
+        scopeSlug: string;
+        fieldPath: string;
+        sourceLocale: string;
+      }>(TRANSLATION_SOURCES_TABLE);
+      expect(kept).toContainEqual(
+        expect.objectContaining({
+          scopeSlug: "landing",
+          fieldPath: "seo#.metaTitle",
+          sourceLocale: "en",
+        })
+      );
+    });
+  }
+);
