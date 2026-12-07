@@ -13,6 +13,7 @@
  * exclusive from the start: a shared lock upgraded to write the row
  * deadlocks against the same change made at the same moment.
  */
+import { AsyncResource } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 
 import { eq } from "drizzle-orm";
@@ -28,6 +29,15 @@ import { getDialectTables } from "../../../database/index";
 import { ServiceContainer } from "../../../services/index";
 
 import { makeRole, makeUser, securityRows } from "./security-rows-fixture";
+
+/**
+ * Another request: a scope made outside the edit's transaction, so what runs
+ * in it has that request's async context and not the edit's.
+ */
+function anotherRequest() {
+  const scope = new AsyncResource("another-request");
+  return <T>(work: () => T): T => scope.runInAsyncScope(work);
+}
 
 /**
  * Every row lock taken, by its use, passed through; `beforeExclusive` runs
@@ -205,20 +215,24 @@ describe.each(getConfiguredTestDialects())(
       // lock. This one then sets it back to "Person": a real change.
       await services.users.updateCurrentUser(i.person, { name: "Person" });
       const before = await securityRows(i.t, ["user-updated"]);
-      locks.beforeExclusive = async () => {
-        await (
-          i.t.adapter.getDrizzle() as unknown as {
-            update: (table: unknown) => {
-              set: (data: unknown) => {
-                where: (condition: unknown) => Promise<unknown>;
+      // The other request runs in a context of its own, made here outside
+      // this edit's transaction, as one arriving on another connection does.
+      const elsewhere = anotherRequest();
+      locks.beforeExclusive = () =>
+        elsewhere(async () => {
+          await (
+            i.t.adapter.getDrizzle() as unknown as {
+              update: (table: unknown) => {
+                set: (data: unknown) => {
+                  where: (condition: unknown) => Promise<unknown>;
+                };
               };
-            };
-          }
-        )
-          .update(users)
-          .set({ name: "Changed" })
-          .where(eq(users.id, i.person));
-      };
+            }
+          )
+            .update(users)
+            .set({ name: "Changed" })
+            .where(eq(users.id, i.person));
+        });
       await services.users.updateCurrentUser(i.person, { name: "Person" });
       const rows = (await securityRows(i.t, ["user-updated"])).filter(
         row => !before.some(seen => seen.raw.id === row.raw.id)
