@@ -476,10 +476,17 @@ describe("a filter the read refused", () => {
     api.listActivityLog
       .mockRejectedValueOnce(refusal("who"))
       .mockReturnValueOnce(new Promise(() => undefined));
+    // Any error drawn, even for one paint, is caught as it is added.
+    let alerted = false;
+    const watch = new MutationObserver(() => {
+      if (document.querySelector("[role=alert]")) alerted = true;
+    });
+    watch.observe(document.body, { childList: true, subtree: true });
     renderScreen("?who=user:gone&type=content");
     await waitFor(() => expect(window.location.search).toBe("?type=content"));
     expect(screen.getByLabelText("Loading activity")).toBeTruthy();
-    expect(screen.queryByRole("alert")).toBeNull();
+    watch.disconnect();
+    expect(alerted).toBe(false);
   });
 
   it("shows a second refusal as the error it is", async () => {
