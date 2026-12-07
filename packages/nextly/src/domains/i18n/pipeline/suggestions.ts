@@ -30,6 +30,7 @@ import {
   pruneSources,
   sourceReaderOf,
   translationSourcesPresent,
+  type SourceReader,
 } from "../provenance/source-text";
 import {
   cachedCompanionReadiness,
@@ -167,16 +168,16 @@ async function wholeDocument(
   // keeps what they may not read beside the change. A component field's text
   // is taken from the components' own tables the same way.
   const record = await registeredEntity(origin);
-  const companion =
-    record === null ? null : await translationTableOf(adapter, record);
-  if (companion === null || record === null) return whole;
+  if (record === null) return whole;
+  // An entity whose only text is a top-level component's has no translation
+  // table: its texts are read from the components' tables alone.
+  const companion = await translationTableOf(adapter, record);
   const shaped = await withComponentShapesOf(companion);
-  if (shaped === null) return whole;
   const componentShapes = await componentFieldShapesOf(record.fields ?? []);
   // A top-level component's companion is read the way the units page read it:
   // this reading runs outside any transaction, so each companion's readiness
   // is resolved here, as the read asks for it.
-  let shape = shaped.localizedFields.find(
+  let shape = shaped?.localizedFields.find(
     each => each.name === field
   )?.sharedStructure;
   if (shape === undefined) shape = componentShapes.get(field);
@@ -194,20 +195,24 @@ async function wholeDocument(
           ((await isCompanionReady(adapter, name)) ? "ready" : undefined),
       })
     : undefined;
+  const documentReader: SourceReader =
+    companion === null || shaped === null
+      ? () => Promise.resolve(new Map())
+      : sourceReaderOf({
+          db: adapter.getDrizzle(),
+          companion,
+          readiness: "ready",
+          entryId: rows.entryId,
+          shapes: new Map(
+            shaped.localizedFields.flatMap(each =>
+              each.sharedStructure === undefined
+                ? []
+                : [[each.name, each.sharedStructure] as const]
+            )
+          ),
+        });
   const storedValues = await composedSourceReaderOf(
-    sourceReaderOf({
-      db: adapter.getDrizzle(),
-      companion,
-      readiness: "ready",
-      entryId: rows.entryId,
-      shapes: new Map(
-        shaped.localizedFields.flatMap(each =>
-          each.sharedStructure === undefined
-            ? []
-            : [[each.name, each.sharedStructure] as const]
-        )
-      ),
-    }),
+    documentReader,
     componentReader
   )(languages.target);
   // A text whose language holds a pending change keeps that change: storage
