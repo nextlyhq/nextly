@@ -218,6 +218,27 @@ export const SECURITY_KINDS = {
     label: "User deleted",
     facts: ["apiKeyId"],
   },
+  /**
+   * The site started with retention windows other than the ones it last
+   * started with, so the retention pass now deletes on the new ones. Written
+   * by the start itself, as the System (`retention-window-check`). Facts: each
+   * window before and after, as a number of days or `"forever"`, for the
+   * activity log (`activity…`), the security log (`auth…`) and agents' read
+   * rows (`agentReads…`). The `…Before` facts are absent on the first start
+   * that records windows at all.
+   */
+  "audit-retention-changed": {
+    type: "data",
+    label: "Log retention changed",
+    facts: [
+      "activityBefore",
+      "activityAfter",
+      "authBefore",
+      "authAfter",
+      "agentReadsBefore",
+      "agentReadsAfter",
+    ],
+  },
 } as const satisfies Record<string, ActivityKindDeclaration>;
 
 /** A kind of row core writes to the security log. */
