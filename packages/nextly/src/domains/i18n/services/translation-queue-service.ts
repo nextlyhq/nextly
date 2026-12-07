@@ -134,17 +134,21 @@ export function standsAfter(
  * classifies by the SAME populate the translation page and the language badges read —
  * one implementation, and none of it re-derived here.
  *
- * - `missing`: the default language holds a value and this one holds none. A field the
- *   caller cannot read in a language is absent from `_allLocales` for THAT language
- *   while the fields beside it carry it, and is never listed; a language nobody wrote
- *   has its key absent from every field, and its fields are missing work. The queue
- *   names no field its caller may not see, and a blank source is not missing work.
+ * - `missing`: the default language holds a value and this one holds none. A blank
+ *   source is not missing work.
  * - `outOfDate`: the recorded provenance says the source moved since the value was made
  *   from it.
  * - `mayBeOutOfDate`: the document's language is out of date by its language-level
  *   answer, but the field has no recorded origin to tell it by — a translation from
  *   before origins were recorded. Claimed, because the document needs review; hedged,
  *   because which of its fields moved cannot be told.
+ *
+ * Every state is held to one reading rule. A field the caller cannot read in a language
+ * is absent from `_allLocales` for THAT language while the fields beside it carry it,
+ * and it is listed under no work when it is withheld in this language, in the default
+ * one, or, for a value with a recorded origin, in the language it was made from. A
+ * language nobody wrote has its key absent from every field, which withholds nothing:
+ * its fields are still work. The queue names no field its caller may not see.
  *
  * A document left with no field in the answer has no work here: the caller drops it from
  * the page.
@@ -201,12 +205,10 @@ export function classifyQueueFields(args: {
   // mean opposite things -- "no value anywhere" is missing work, "withheld
   // here" is work the caller may not see -- and key presence alone cannot
   // tell them apart. The fields beside the one in question are what does.
-  const targetRead = Object.values(perLanguage).some(values =>
-    Object.hasOwn(values, locale)
-  );
-  const defaultRead = Object.values(perLanguage).some(values =>
-    Object.hasOwn(values, defaultLocale)
-  );
+  const reached = (code: string): boolean =>
+    Object.values(perLanguage).some(values => Object.hasOwn(values, code));
+  const targetRead = reached(locale);
+  const defaultRead = reached(defaultLocale);
   const fields: QueueField[] = [];
   for (const [name, values] of Object.entries(perLanguage)) {
     if (name === "id") continue;
@@ -214,19 +216,30 @@ export function classifyQueueFields(args: {
     const target = values[locale];
     const readableHere = !targetRead || Object.hasOwn(values, locale);
     const readableThere = !defaultRead || Object.hasOwn(values, defaultLocale);
+    // Every state names the field, so every state needs it readable in the
+    // language worked on and in the default one; a record says nothing
+    // about what the caller may see.
+    const readable = readableHere && readableThere;
     const recorded = drafted?.[name] ?? provenance?.[name];
+    // A value made from another language has that language for its source,
+    // and the field is held to the same test there.
+    const madeFrom = recorded?.sourceLocale;
+    const readableAtOrigin =
+      typeof madeFrom !== "string" ||
+      !reached(madeFrom) ||
+      Object.hasOwn(values, madeFrom);
     const draftedHere = Object.hasOwn(drafted ?? {}, name);
     const missing =
-      readableHere &&
-      readableThere &&
+      readable &&
       !draftedHere &&
       !isBlank(source) &&
       (target === undefined || isBlank(target));
-    const told = recorded?.outOfDate === true;
+    const told = readable && readableAtOrigin && recorded?.outOfDate === true;
     // A document out of date by its language-level answer names its
     // TRANSLATED fields as maybe behind: a field this language holds no
     // value of is missing work or nothing, never "may be out of date".
     const mayBe =
+      readable &&
       !missing &&
       !told &&
       documentOutOfDate &&

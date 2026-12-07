@@ -269,6 +269,103 @@ describe("the queue's field classification", () => {
     ).toEqual(["missing", "told"]);
   });
 
+  it("lists no out-of-date field whose source a rule withholds", () => {
+    // English stands beside `summary`, so its absence from `title` and
+    // `legacy` is a read rule refusing them there, not a language nobody
+    // wrote. A record does not make a field the caller's to see.
+    const withheld = {
+      ...base,
+      documentOutOfDate: true,
+      perLanguage: {
+        title: { de: "Alt" },
+        legacy: { de: "Alt" },
+        summary: { en: "A summary", de: "Zusammenfassung" },
+      },
+      provenance: {
+        title: { origin: "person", sourceLocale: "en", outOfDate: true },
+        summary: { origin: "person", sourceLocale: "en", outOfDate: false },
+      },
+    };
+    for (const work of ["outOfDate", "all"] as const) {
+      expect(classifyQueueFields({ ...withheld, work })).toEqual([]);
+    }
+
+    // The same fields with their source readable are listed.
+    const readable = {
+      ...withheld,
+      perLanguage: {
+        ...withheld.perLanguage,
+        title: { en: "New", de: "Alt" },
+        legacy: { en: "New", de: "Alt" },
+      },
+    };
+    for (const work of ["outOfDate", "all"] as const) {
+      expect(
+        classifyQueueFields({ ...readable, work }).map(f => [f.name, f.state])
+      ).toEqual([
+        ["title", "outOfDate"],
+        ["legacy", "mayBeOutOfDate"],
+      ]);
+    }
+  });
+
+  it("lists no out-of-date field a rule withholds in the language worked on", () => {
+    const fields = classifyQueueFields({
+      ...base,
+      work: "all",
+      perLanguage: {
+        title: { en: "New" },
+        summary: { en: "A summary", de: "Zusammenfassung" },
+      },
+      provenance: {
+        title: { origin: "person", sourceLocale: "en", outOfDate: true },
+      },
+    });
+    expect(fields).toEqual([]);
+  });
+
+  it("holds a value made from another language to that language's reading", () => {
+    const madeFromFrench = {
+      ...base,
+      work: "outOfDate" as const,
+      provenance: {
+        title: { origin: "person", sourceLocale: "fr", outOfDate: true },
+      },
+    };
+    // French stands beside `summary` but not `title`: withheld there.
+    expect(
+      classifyQueueFields({
+        ...madeFromFrench,
+        perLanguage: {
+          title: { en: "New", de: "Alt" },
+          summary: { en: "A summary", de: "Zusammenfassung", fr: "Un résumé" },
+        },
+      })
+    ).toEqual([]);
+    expect(
+      classifyQueueFields({
+        ...madeFromFrench,
+        perLanguage: {
+          title: { en: "New", de: "Alt", fr: "Nouveau" },
+          summary: { en: "A summary", de: "Zusammenfassung", fr: "Un résumé" },
+        },
+      }).map(f => f.name)
+    ).toEqual(["title"]);
+  });
+
+  it("still lists a field whose default language nobody wrote", () => {
+    // No field carries English, so its absence withholds nothing.
+    const fields = classifyQueueFields({
+      ...base,
+      work: "outOfDate",
+      perLanguage: { title: { de: "Alt" } },
+      provenance: {
+        title: { origin: "person", sourceLocale: "en", outOfDate: true },
+      },
+    });
+    expect(fields.map(f => f.state)).toEqual(["outOfDate"]);
+  });
+
   it("labels a field as its schema does", () => {
     const fields = classifyQueueFields({
       ...base,
