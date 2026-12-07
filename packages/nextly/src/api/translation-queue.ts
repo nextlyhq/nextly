@@ -213,6 +213,42 @@ function labelOfField(
 }
 
 /**
+ * One document's fields that are the work asked for, judged from what its read
+ * carried: every language's values and the overview beside them, and this
+ * language's held-draft records where they were read. The one place a
+ * collection's row and a Single's document are classified, so neither drifts
+ * from the other.
+ */
+function fieldsOfDocument(args: {
+  work: TranslationQueueWork;
+  locale: string;
+  defaultLocale: string;
+  /** The document, as the read carried it. */
+  doc: Record<string, unknown>;
+  /** The held drafts of `locale` in the document, by field, where they were read. */
+  drafted: Record<string, FieldAnswer> | undefined;
+  /** Each field's label, by name, from its schema. */
+  labelOf: (name: string) => string;
+}): ReturnType<typeof classifyQueueFields> {
+  const { work, locale, defaultLocale, doc, drafted, labelOf } = args;
+  const overview = overviewOf(doc, locale);
+  const perLanguage = perLanguageOf(doc);
+  return classifyQueueFields({
+    work,
+    locale,
+    defaultLocale,
+    perLanguage,
+    // The read's own verdict on each field in each language, made on this
+    // row: what it kept beside the row is what the caller may read.
+    mayRead: readableInRead(perLanguage),
+    provenance: overview?.fields,
+    drafted,
+    documentOutOfDate: overview?.stale === true,
+    labelOf,
+  });
+}
+
+/**
  * Whether a collection's own count of its queue work may be shown to its caller.
  *
  * The count is the queue condition's answer, and the condition compares every
@@ -464,19 +500,12 @@ export const getTranslationQueue = withErrorHandler(async (req: Request) => {
       const documents: QueueDocument[] = [];
       for (const doc of docs) {
         const id = worklistId(doc);
-        const overview = overviewOf(doc, locale);
-        const perLanguage = perLanguageOf(doc);
-        const fields = classifyQueueFields({
+        const fields = fieldsOfDocument({
           work,
           locale,
           defaultLocale,
-          perLanguage,
-          // The read's own verdict on each field in each language, made on
-          // this row: what it kept beside the row is what the caller may read.
-          mayRead: readableInRead(perLanguage),
-          provenance: overview?.fields,
+          doc,
           drafted: drafted.get(`${id}::${locale}`),
-          documentOutOfDate: overview?.stale === true,
           labelOf: name => labelOfField(record?.fields, name),
         });
         // A document whose only work is in fields the caller may not read has
@@ -835,7 +864,6 @@ async function singleWork(args: {
         }
       }
       const doc = (result.data ?? {}) as Record<string, unknown>;
-      const overview = overviewOf(doc, locale);
       const companion =
         adapter !== undefined && drizzle !== undefined
           ? companionFor(
@@ -868,16 +896,12 @@ async function singleWork(args: {
         failed.push(single.slug);
         return "failed";
       }
-      const perLanguage = perLanguageOf(doc);
-      const fields = classifyQueueFields({
+      const fields = fieldsOfDocument({
         work,
         locale,
         defaultLocale,
-        perLanguage,
-        mayRead: readableInRead(perLanguage),
-        provenance: overview?.fields,
+        doc,
         drafted: drafted.get(`${id}::${locale}`),
-        documentOutOfDate: overview?.stale === true,
         labelOf: name => labelOfField(single.fields, name),
       });
       if (fields.length === 0) return null;
