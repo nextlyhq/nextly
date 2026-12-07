@@ -27,6 +27,7 @@ import {
   ReleaseBodyOutline,
   ReleaseList,
 } from "@admin/components/features/releases/ReleaseList";
+import { ScheduledWorkReleasesStrip } from "@admin/components/features/releases/ScheduledWorkWarnings";
 import { Plus } from "@admin/components/icons";
 import { PageContainer } from "@admin/components/layout/page-container";
 import { Breadcrumbs } from "@admin/components/shared/breadcrumbs";
@@ -34,12 +35,24 @@ import { PageErrorFallback } from "@admin/components/shared/error-fallbacks";
 import { QueryErrorBoundary } from "@admin/components/shared/query-error-boundary";
 import { Button } from "@admin/components/ui";
 import { buildRoute, ROUTES } from "@admin/constants/routes";
+import { useScheduledWorkKnown } from "@admin/hooks/queries/useScheduledWork";
 import { useCan } from "@admin/hooks/useCan";
 import { navigateTo, setSearchParams } from "@admin/lib/navigation";
 import type { ReleaseListTab } from "@admin/types/releases";
 
 /** The page's views of one set of releases, in the switch's order. */
 const RELEASE_VIEWS = ["list", "calendar", "board"] as const;
+
+/**
+ * Whether both strips above the views are known: the scheduled-work warning
+ * sits above the attention strip, so the page waits for its read too before
+ * drawing what stands under both.
+ */
+function useStripsKnown(): boolean {
+  const scheduledWorkKnown = useScheduledWorkKnown();
+  const attentionKnown = useAttentionStripKnown();
+  return scheduledWorkKnown && attentionKnown;
+}
 
 export default function ReleasesPage(): JSX.Element {
   // The same authority the server checks, asked here so the button is not
@@ -76,7 +89,7 @@ export default function ReleasesPage(): JSX.Element {
   // the tabs and the list are drawn together in its place: drawn at once and
   // then pushed down by a strip arriving above them, every part would move.
   // The list stays mounted meanwhile, hidden, so its own reads leave now.
-  const stripKnown = useAttentionStripKnown();
+  const stripKnown = useStripsKnown();
 
   return (
     <QueryErrorBoundary fallback={<PageErrorFallback />}>
@@ -142,6 +155,9 @@ export default function ReleasesPage(): JSX.Element {
             list's Needs attention tab, so it turns the page to the list. */}
         {stripKnown ? null : <ReleaseBodyOutline />}
         <div hidden={!stripKnown}>
+          {/* While scheduled work is late or not running: no release here
+              goes out on time until it runs again. */}
+          <ScheduledWorkReleasesStrip />
           <ReleaseAttentionStrip
             onShowAll={() => setView("list")}
             zoneChoice={zoneChoice}

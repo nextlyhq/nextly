@@ -482,6 +482,7 @@ function DocumentBarActions({
           pending={pending}
           mainMenuItems={mainMenuItemsFor({ viewsToOpenIn, previewProps })}
           narrowItems={narrowItemsFor({ folded, panel })}
+          panelMode={props.panelMode}
         />
       )}
       {panel && !folded ? (
@@ -757,11 +758,14 @@ function DocumentVerbs({
   pending,
   mainMenuItems,
   narrowItems,
+  panelMode,
 }: {
   documentActions: HostedActions;
   pending: boolean;
   mainMenuItems: NarrowMenuItem[];
   narrowItems: NarrowMenuItem[];
+  /** Where a held Publish's "Ready to publish?" opens, by the editor's width. */
+  panelMode: DocumentPanelMode | undefined;
 }) {
   return (
     <DocumentActionBar
@@ -770,6 +774,7 @@ function DocumentVerbs({
       pending={pending}
       mainMenuItems={mainMenuItems}
       narrowItems={narrowItems}
+      {...(panelMode === undefined ? {} : { panelMode })}
     />
   );
 }

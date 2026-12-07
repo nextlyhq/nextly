@@ -11,10 +11,15 @@
  */
 import { and, like, notInArray, type Column, type SQL } from "drizzle-orm";
 
-/** Core audit kinds containing a dot. */
-export const CORE_DOTTED_AUDIT_KINDS: ReadonlySet<string> = new Set([
-  "file.downloaded",
-]);
+import { SECURITY_KINDS } from "./security-kinds";
+
+/**
+ * Core audit kinds containing a dot: read from the security kinds' own
+ * declaration, so a dotted kind core adds there is reserved here with it.
+ */
+export const CORE_DOTTED_AUDIT_KINDS: ReadonlySet<string> = new Set(
+  Object.keys(SECURITY_KINDS).filter(kind => kind.includes("."))
+);
 
 /**
  * The rows of a plugin's kinds, as a filter on the audit log's `kind`

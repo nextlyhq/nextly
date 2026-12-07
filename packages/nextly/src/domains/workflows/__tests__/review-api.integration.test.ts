@@ -2781,6 +2781,53 @@ describe.each(getConfiguredTestDialects())(
         expect(moveOf("es")).toBeNull();
         expect(moveOf(null)).toBeNull();
       });
+
+      it("names a part's removed stage: the stage it is stored in, by its last known label, while it reads as the first stage", async () => {
+        current = await bootSteps(dialect);
+        await people();
+        // Two Pages sit in stages the workflow's code no longer has, one of them labelled in
+        // Settings before it was removed; a third sits in a stage the workflow still has.
+        const shelved = await entry(app(), PAGES);
+        const checked = await entry(app(), PAGES);
+        const inLegal = await entry(app(), PAGES);
+        const fresh = await entry(app(), PAGES);
+        await seedState(app(), partOf(PAGES, shelved, null), "archive", {
+          definitionHash: HASH,
+        });
+        await seedState(app(), partOf(PAGES, checked, null), "factcheck", {
+          definitionHash: HASH,
+        });
+        await seedState(app(), partOf(PAGES, inLegal, null), "legal", {
+          definitionHash: HASH,
+        });
+        await writeWorkflowSettings(
+          stateDb(app()),
+          "editorial",
+          { stages: { factcheck: { label: "Fact check" } } },
+          null,
+          null
+        );
+
+        // Still read as the first stage, as every step reads it: only the new field says more.
+        expect(await onlyPart(door, shelved)).toMatchObject({
+          stage: "writing",
+          stageLabel: "Writing",
+          removedStage: { name: "archive", label: "archive" },
+        });
+        expect((await onlyPart(door, checked)).removedStage).toEqual({
+          name: "factcheck",
+          label: "Fact check",
+        });
+        expect(await onlyPart(door, inLegal)).toMatchObject({
+          stage: "legal",
+          removedStage: null,
+        });
+        // A part never moved has no review state, so no stage of one to have been removed.
+        expect(await onlyPart(door, fresh)).toMatchObject({
+          stage: "writing",
+          removedStage: null,
+        });
+      });
     });
     describe("trusted code naming a document or a part that does not exist", () => {
       const MISSING = "00000000-0000-4000-8000-000000000000";

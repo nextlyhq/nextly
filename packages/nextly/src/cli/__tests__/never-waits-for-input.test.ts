@@ -52,7 +52,9 @@ import { runDemote } from "../commands/db-sync-demote";
 import { runPromote } from "../commands/db-sync-promote";
 import { i18nConvertZonedDatesAction } from "../commands/i18n-convert-zoned-dates";
 import type { CommandContext } from "../program";
+import { agentDetectedIn, promptsOff } from "../render/terminal";
 
+import { withoutAgentMarkers } from "./helpers/agent-markers";
 import { NEXTLY_RUN_TIMEOUT, runNextly } from "./helpers/run-nextly";
 
 // ── in process: the prompts, recorded rather than shown ─────────────────────
@@ -258,13 +260,35 @@ function restoreTty(
   else delete (stream as { isTTY?: boolean }).isTTY;
 }
 
-describe("--non-interactive at a terminal", () => {
+/**
+ * The two ways a run asks nothing at a terminal: `--non-interactive`, and a detected coding agent
+ * with no flag. Each goes through the decision the program makes (`promptsOff` over
+ * `agentDetectedIn`), with every other agent marker cleared, so the agent case asks nothing because
+ * of `AI_AGENT` alone.
+ */
+const NO_PROMPT_RUNS = [
+  { name: "--non-interactive at a terminal", nonInteractive: true, env: {} },
+  {
+    name: "AI_AGENT at a terminal",
+    nonInteractive: false,
+    env: { AI_AGENT: "claude" },
+  },
+] as const;
+
+describe.each(NO_PROMPT_RUNS)("$name", ({ nonInteractive, env }) => {
   let errors: Mock;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.stubEnv("CI", undefined);
+    withoutAgentMarkers();
+    for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
     atATerminal();
-    setNonInteractive(true);
+    setNonInteractive(
+      promptsOff({
+        nonInteractive,
+        agentDetected: await agentDetectedIn(process.env),
+      })
+    );
     seen.printed.length = 0;
     // The error shape is printed with `console.error`; kept here for its wording.
     errors = vi.fn();

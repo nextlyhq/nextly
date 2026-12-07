@@ -829,6 +829,8 @@ exports[`plugin-sdk public export surface > \`.\` (index) surface is unchanged 1
   "PluginAdminPlaceDeclaration (type)",
   "PluginAuditApi (type)",
   "PluginAuditDeclaration (type)",
+  "PluginAuditKindDeclaration (type)",
+  "PluginAuditKindType (type)",
   "PluginAuthApi (type)",
   "PluginCacheApi (type)",
   "PluginCapabilities (type)",

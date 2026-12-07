@@ -33,6 +33,7 @@ import { isErrorResponse, requireAnyPermission } from "../auth/middleware";
 import { toNextlyAuthError } from "../auth/middleware/to-nextly-error";
 import { container } from "../di";
 import { offsetPaginationToMeta } from "../dispatcher/helpers/service-envelope";
+import { SYSTEM_READ_POLICY } from "../domains/auth/system-write-policy";
 import type { WebhookFastDrainScheduler } from "../domains/webhooks/after-drain";
 import { DRAIN_REQUEST_TIMEOUT_MS } from "../domains/webhooks/deliver";
 import {
@@ -129,6 +130,14 @@ async function requireWebhookPermission(
 }
 
 /**
+ * The grant reading endpoints asks, the one `nextly.webhooks.*` asks too, so a
+ * caller gets one answer through either door.
+ */
+function requireWebhookRead(req: Request) {
+  return requireAnyPermission(req, [...SYSTEM_READ_POLICY.webhooks.read.anyOf]);
+}
+
+/**
  * Refuse a session-only operation asked by an API key: only a signed-in
  * person may manage webhooks. The refusal is about what kind of caller asked,
  * not its permissions, so it says so; §13.8 keeps refusals for want of
@@ -144,6 +153,8 @@ function denySessionOnly(
     | "redeliver"
     | "rotate"
     | "expire-secrets"
+    | "resend-missed"
+    | "decline-missed"
 ): never {
   throw NextlyError.personOnly({
     doing: "manage webhooks",
@@ -245,7 +256,7 @@ export const drainWebhooks = withErrorHandler(
  */
 export const listWebhooks = withErrorHandler(
   async (req: Request): Promise<Response> => {
-    const authResult = await requireWebhookPermission(req, "read");
+    const authResult = await requireWebhookRead(req);
     if (isErrorResponse(authResult)) throw toNextlyAuthError(authResult);
 
     const service = await getWebhookService();
@@ -309,7 +320,7 @@ export const listWebhookEventTypes = withErrorHandler(
  */
 export function getWebhookById(req: Request, id: string): Promise<Response> {
   return withErrorHandler(async (request: Request) => {
-    const authResult = await requireWebhookPermission(request, "read");
+    const authResult = await requireWebhookRead(request);
     if (isErrorResponse(authResult)) throw toNextlyAuthError(authResult);
 
     const service = await getWebhookService();
@@ -493,6 +504,68 @@ export function redeliverWebhookDelivery(
     return respondMutation("Redelivery queued.", delivery, {
       headers: { [SKIP_TIMEZONE_FORMAT_HEADER]: "1" },
     });
+  })(req);
+}
+
+/**
+ * @experimental Resend the events an endpoint missed while the site had it
+ * switched off after a day of failing, once, as new deliveries; offered after
+ * a person turned it back on, and ended by this answer.
+ *
+ * Auth: **session only** + `update-webhooks`.
+ *
+ * Response: `{ message, item: { resent } }` via `respondMutation`, where
+ * `resent` is how many deliveries were queued.
+ */
+export function resendMissedWebhookEvents(
+  req: Request,
+  id: string
+): Promise<Response> {
+  return answerMissedEvents(req, "resend-missed", async () => {
+    const result = await (await getWebhookService()).resendMissedEvents(id);
+    // Offer the post-response fast drain so the new deliveries go out
+    // promptly; the scheduled drain is the backstop.
+    if (result.resent > 0 && container.has("webhookFastDrainScheduler")) {
+      container
+        .get<WebhookFastDrainScheduler>("webhookFastDrainScheduler")
+        .offer();
+    }
+    return respondMutation("Missed events queued.", result);
+  });
+}
+
+/**
+ * @experimental Decline to resend an endpoint's missed events: the offer made
+ * after it was turned back on ends, and nothing is sent.
+ *
+ * Auth: **session only** + `update-webhooks`.
+ *
+ * Response: `{ message, id }` via `respondAction`.
+ */
+export function declineMissedWebhookEvents(
+  req: Request,
+  id: string
+): Promise<Response> {
+  return answerMissedEvents(req, "decline-missed", async () => {
+    await (await getWebhookService()).declineMissedEvents(id);
+    return respondAction("Missed events will not be resent.", { id });
+  });
+}
+
+/**
+ * The one gate both answers to the missed-events offer pass: a signed-in
+ * person who may manage webhooks, then `answer`.
+ */
+function answerMissedEvents(
+  req: Request,
+  action: "resend-missed" | "decline-missed",
+  answer: () => Promise<Response>
+): Promise<Response> {
+  return withErrorHandler(async (request: Request) => {
+    const authResult = await requireWebhookPermission(request, "update");
+    if (isErrorResponse(authResult)) throw toNextlyAuthError(authResult);
+    if (authResult.authMethod !== "session") denySessionOnly(action);
+    return answer();
   })(req);
 }
 
