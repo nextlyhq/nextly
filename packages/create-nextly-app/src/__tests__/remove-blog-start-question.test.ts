@@ -10,8 +10,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { getTemplatePromptOptions } from "../prompts/template";
 
-import { ui } from "./clack-recorder";
+import { KEYS, ui } from "./clack-recorder";
 import { PINNED, run } from "./flags-harness";
+import { REVIEW, drive, freshTerminal, withDriver } from "./questions-harness";
 import { makeWorkdir, removeWorkdir } from "./scaffold-harness";
 
 /** Every select the run asked, with the options it offered. */
@@ -33,6 +34,10 @@ vi.mock("@clack/prompts", async () => {
 });
 vi.mock("@nextlyhq/telemetry", async () =>
   (await import("./clack-recorder")).telemetry()
+);
+// The guided setup draws on a terminal of the test's own.
+vi.mock("../prompts/guided-terminal", async () =>
+  (await import("./questions-harness")).guidedTerminalModule()
 );
 
 let dir: string;
@@ -69,22 +74,42 @@ describe("the start question", () => {
     `);
   });
 
-  it("is asked with those choices on a terminal, and no approach question follows", async () => {
-    ui.answers.select = "blank";
-    const result = await run(
-      ["my-site", "--db", "sqlite", "--agents", "none", ...PINNED, "--dry-run"],
-      { cwd: work, tty: true }
+  it("is asked on a terminal as the guided start question, and no approach question follows", async () => {
+    freshTerminal();
+    const driver = drive([
+      { on: "◆ How do you want to start?", keys: [KEYS.down, KEYS.enter] },
+      { on: "◆ Where will the site run?", keys: [KEYS.tab] },
+      { on: REVIEW, keys: [KEYS.enter] },
+    ]);
+    const result = await withDriver(
+      run(
+        [
+          "my-site",
+          "--db",
+          "sqlite",
+          "--agents",
+          "none",
+          ...PINNED,
+          "--dry-run",
+        ],
+        { cwd: work, tty: true }
+      ),
+      driver
     );
 
     expect(result.code, result.stderr).toBe(0);
-    const start = selects.find(q => q.message === "Pick a starting template:");
-    expect(start?.options.map(option => option.value)).toEqual([
-      "blank",
-      "plugin",
-    ]);
-    // The only question asked: the database and the coding tools were given.
-    expect(ui.asked).toEqual(["select: Pick a starting template:"]);
-    const shown = `${result.shown}\n${JSON.stringify(selects)}`;
+    const start = driver.screens[0] ?? "";
+    const offered = start
+      .slice(start.lastIndexOf("◆ How do you want to start?"))
+      .split("\n")
+      .filter(line => /[●○]/.test(line));
+    expect(offered.map(line => line.replace(/^. [●○] (\w+).*$/, "$1"))).toEqual(
+      ["Website", "Blank", "Plugin"]
+    );
+    // No other prompt of any kind: the database and the coding tools were given.
+    expect(ui.asked).toEqual([]);
+    expect(result.shown).toContain("start: blank");
+    const shown = `${result.shown}\n${driver.screens.join("\n")}`;
     expect(shown).not.toMatch(/blog/i);
     expect(shown).not.toContain("coming soon");
     expect(shown).not.toContain("content schema");

@@ -107,7 +107,9 @@ export interface DocumentReadOptions {
   draft?: boolean;
   /**
    * Every language's own values (`_allLocales`), each judged in its own language, and each
-   * language's status and fields' origins (`_translations`).
+   * language's status and fields' origins (`_translations`). The document is admitted as a read in
+   * `locale` is; each other language its read rule refuses is left out of both, so a rule limiting
+   * the caller to `locale` reads it rather than refusing it whole.
    */
   everyLanguage?: boolean;
 }
@@ -137,7 +139,11 @@ export async function readDocumentIn(
     status: "all" as const,
     includeWorkingDraft: options.draft === true,
     ...(options.everyLanguage === true
-      ? { translations: "all" as const, translationStatus: true }
+      ? {
+          translations: "all" as const,
+          translationStatus: true,
+          otherLanguagesAskedAlone: true,
+        }
       : {}),
     // Relations stay ids: a value is compared and shown as it is stored.
     depth: 0,

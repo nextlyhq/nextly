@@ -27,6 +27,7 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
 import { getService } from "../di";
 import { container } from "../di/container";
+import type { NextlyServiceConfig } from "../di/register";
 import {
   activityExportStream,
   recordActivityExport,
@@ -106,7 +107,15 @@ const listRoute = async (request: Request): Promise<Response> => {
 /** GET /api/activity-log/filters */
 const filtersRoute = async (request: Request): Promise<Response> => {
   const { adapter, reader } = await readerOf(request);
-  return respondData({ ...(await activityLogFilterChoices(adapter, reader)) });
+  const config = container.get<NextlyServiceConfig>("config");
+  return respondData({
+    ...(await activityLogFilterChoices(adapter, reader, {
+      auditRetention: config?.auditRetention,
+      // The one zone every answer is rendered in, so a reader without the
+      // settings permission groups days as the rest of the admin does.
+      timezone: await configuredTimezone(),
+    })),
+  });
 };
 
 /** The paging parameters an export refuses: it always walks from the top. */

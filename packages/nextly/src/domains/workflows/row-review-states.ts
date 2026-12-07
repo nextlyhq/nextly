@@ -40,6 +40,7 @@ import {
 } from "../versions/part-liveness";
 import { VersionsRepository } from "../versions/versions-repository";
 
+import { isReviewStage } from "./define-workflow";
 import { entityOf, partPlacement, pendingPartsOf } from "./implicit-stage";
 import { rowLastMovesOf, type RowLastMove } from "./last-moves";
 import { documentTableOn } from "./part-versions";
@@ -75,6 +76,10 @@ export interface RowPartReview {
   stageColour: string | null;
   /** Whether its stage allows publishing. */
   publishable: boolean;
+  /**
+   * Whether its stage is a review stage, as the document's review read says it (`isReviewStage`).
+   */
+  reviewStage: boolean;
   enteredAt: Date | null;
   assignee: ReviewAssignee | null;
   dueAt: Date | null;
@@ -276,6 +281,7 @@ function partReview(
     stageLabel: presented?.label ?? null,
     stageColour: presented?.colour ?? null,
     publishable: stage !== null && allowsPublish(workflow, stage),
+    reviewStage: stage !== null && isReviewStage(workflow, stage),
     ...stateFields(state),
     waitingFor: null,
     version,

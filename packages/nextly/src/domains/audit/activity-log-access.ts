@@ -27,7 +27,7 @@
 
 import { superAdminRefusedOn } from "../../auth/access/closed-to-super-admin-refusal";
 import { declaresRule } from "../../auth/access/decide";
-import { withLookupsThatFail } from "../../auth/access/resolve-actor";
+import { withLookupsThatFail } from "../../auth/access/lookup-failures";
 import {
   registeredReadLanguagesFor,
   withRuleLanguage,
@@ -168,16 +168,22 @@ export async function resolveActivityViewer(
   if (!samePerson(auth, caller)) return REFUSED;
   try {
     const access = readAccessCaller(caller);
-    const [owner, lists, areas, documents] = await Promise.all([
+    const [owner, documents] = await Promise.all([
       ownerOf(access),
-      readableLists(auth),
-      readableAreas(access),
       resolveDocumentVisibilityScope(),
     ]);
     // A registry that could not be listed is a floor, not the registry: a
     // live collection would read as gone, and its rows as nothing anyone can
     // judge. So no row is judged against it.
     if (documents.degraded) return UNRESOLVED;
+    // The lists and areas are asked with lookups that fail rather than
+    // refuse, as the verdicts are (`logEntityVerdicts`), so a check that
+    // could not be answered fails the reader, who is then told the answer is
+    // incomplete, rather than reading as a list or area they may not open.
+    const [lists, areas] = await withLookupsThatFail(
+      () => Promise.all([readableLists(auth), readableAreas(access)]),
+      owner.holds ? "roles" : "every"
+    );
     return {
       kind: "resolved",
       owner: owner.holds,
@@ -237,8 +243,9 @@ function samePerson(auth: AuthContext, caller: ReadCaller): boolean {
 /**
  * The settings areas whose activity a reader may read, each asked of the one
  * entity read decision. Unlike a list of what is readable, a check that fails
- * is not read as a refusal of that area alone: it fails the whole reader, so a
- * reader whose access was only partly worked out is shown no rows.
+ * is not read as a refusal of that area alone: run with lookups that fail, it
+ * fails the whole reader, so a reader whose access was only partly worked out
+ * is shown no rows and told so.
  */
 async function readableAreas(
   access: ReturnType<typeof readAccessCaller>
@@ -409,6 +416,19 @@ function securityKindRule(kind: string): SecurityKindRule | undefined {
   if (DOCUMENT_AUDIT_KINDS.has(kind)) return { rule: "document" };
   if (OWNER_AUDIT_KINDS.has(kind)) return { rule: "owner" };
   return undefined;
+}
+
+/**
+ * Whether `viewer` may be told who made an API key: whether they would be
+ * shown a key's own security row (`api-key-created`, which names its maker),
+ * asked of the need and the check that row is read by, not a second one.
+ */
+export function readsKeyMakers(viewer: ActivityViewer): boolean {
+  if (viewer.kind !== "resolved") return false;
+  return meetsWithoutContent(
+    auditNeed({ kind: "api-key-created" }, viewer.documents),
+    viewer
+  );
 }
 
 /**
@@ -782,17 +802,20 @@ async function entityVerdicts(
  * rows are kept by the narrowing, withheld by the rules, and the answer says
  * it is incomplete. The dashboard's card keeps the entity reader's answer.
  *
- * An owner keeps it too: an owner's answer rests on the roles that make them
- * one, which the entity reader keeps when only their grants cannot be read,
- * so a failed grant lookup must not withhold from an owner what their roles
- * already answer.
+ * An owner's answer rests on the roles that make them one, so only their
+ * roles must answer: roles that cannot be read leave the check unanswered,
+ * while grants that cannot be read are left out, as the entity reader leaves
+ * them, since they must not withhold from an owner what the roles already
+ * answer.
  */
 function logEntityVerdicts(
   asked: readonly { slug: string; locale: string | null }[],
   viewer: ResolvedViewer
 ): Promise<EntityVerdicts> {
-  if (viewer.owner) return entityVerdicts(asked, viewer.caller);
-  return withLookupsThatFail(() => entityVerdicts(asked, viewer.caller));
+  return withLookupsThatFail(
+    () => entityVerdicts(asked, viewer.caller),
+    viewer.owner ? "roles" : "every"
+  );
 }
 
 /** One slug's verdict in one language, added to `verdicts`. */
@@ -931,11 +954,13 @@ async function contentVerdicts<T extends ActivityLogRow>(
       )
     : new Set<T>();
   // Closure is a collection's: a Single's rows never take a closure mark,
-  // even one a removed collection of the same name left behind.
+  // even one a removed collection of the same name left behind. A check that
+  // could not be answered refused nothing, so its closure is not asked.
   const refusedCollections = slugs.filter(
     slug =>
       !readableSlugs.has(slug) &&
       !failed.has(slug) &&
+      !unanswered.has(slug) &&
       viewer.documents.kinds.get(slug) === "collection"
   );
   return {
@@ -1116,7 +1141,12 @@ function refusedContent<T extends ActivityLogRow>(
   slug: string,
   content: ContentVerdicts<T>
 ): T[] {
-  if (content.goneToOwner.has(entry)) return [withoutDocumentFor(entry)];
+  if (content.goneToOwner.has(entry)) {
+    // Marked as gone, as a deleted entry's activity row is
+    // (`keptHistoryOfRemovedDocuments`), so its target says so.
+    const gone = withoutDocumentFor(entry);
+    return [{ ...gone, row: { ...gone.row, documentGone: true } }];
+  }
   const kept = content.redacted.get(entry.row);
   if (kept) return [{ ...entry, row: kept }];
   return content.closedToOwner.has(slug) ? [asClosedToOwners(entry)] : [];

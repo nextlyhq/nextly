@@ -175,6 +175,47 @@ describe("readLanguagesFor and writeLanguagesFor", () => {
     ).toEqual({ locale: "fr", locales: ["fr"] });
   });
 
+  // Broken by telling the translation page's read every language, which a rule limiting a
+  // translator to one language refuses whole, and by narrowing a read nothing asks again.
+  it("tell a read of every translation that asks each other language alone its own language only", () => {
+    expect(
+      readLanguagesFor(LOCALISED, "fr", false, {
+        translations: "all",
+        translationStatus: true,
+        otherLanguagesAskedAlone: true,
+      })
+    ).toEqual({ locale: "fr", locales: ["fr"] });
+    const every = { locale: "fr", locales: ["en", "fr", "de"] };
+    // Without it, as a public read of every translation is told.
+    expect(
+      readLanguagesFor(LOCALISED, "fr", false, {
+        translations: "all",
+        translationStatus: true,
+      })
+    ).toEqual(every);
+    // A read of states alone asks no other language, nor does a filter by state.
+    expect(
+      readLanguagesFor(LOCALISED, "fr", false, {
+        translationStatus: true,
+        otherLanguagesAskedAlone: true,
+      })
+    ).toEqual(every);
+    expect(
+      readLanguagesFor(LOCALISED, "fr", false, {
+        translations: "all",
+        otherLanguagesAskedAlone: true,
+        where: { _translated: { locale: "de", state: "missing" } },
+      })
+    ).toEqual(every);
+    // A read of every translation by its selector is still told every language.
+    expect(
+      readLanguagesFor(LOCALISED, "all", false, {
+        translations: "all",
+        otherLanguagesAskedAlone: true,
+      })
+    ).toEqual({ locales: ["en", "fr", "de"] });
+  });
+
   it("tell a write that keeps the language as named every language where the site does not configure it", () => {
     expect(writeAsNamedLanguagesFor(LOCALISED, "xx")).toEqual({
       locales: ["en", "fr", "de"],
