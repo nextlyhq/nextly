@@ -91,12 +91,12 @@ test("a collection created with Review asks for review on a new entry, and Setti
   try {
     await createWithReview(page, slug, plural);
 
-    // Stored as chosen: the registry row names the workflow.
+    // Attached as chosen: the collection's read names the workflow that holds its publishing.
     const stored = await api.get(`/admin/api/collections/${slug}`);
     expect(stored.ok(), await stored.text()).toBe(true);
-    expect(((await stored.json()) as { workflow?: unknown }).workflow).toBe(
-      "review"
-    );
+    expect(
+      ((await stored.json()) as { workflow?: unknown }).workflow
+    ).toMatchObject({ slug: "review" });
 
     // A new entry can't be published past review: Save draft leads, Publish isn't offered.
     await gotoAdmin(page, `/collections/${slug}/create`);
