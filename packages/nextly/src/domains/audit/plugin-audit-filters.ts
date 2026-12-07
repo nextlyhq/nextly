@@ -170,7 +170,40 @@ let published: readonly PublishedPluginAuditFilter[] = [];
 export function publishPluginAuditFilters(
   filters: readonly PublishedPluginAuditFilter[]
 ): void {
+  if (filterStage !== null) {
+    filterStage.filters = [...filters];
+    return;
+  }
   published = [...filters];
+}
+
+/**
+ * Where publication goes while a dev reload holds it: the reload's own stage,
+ * or nowhere when no reload is running.
+ */
+let filterStage: { filters?: readonly PublishedPluginAuditFilter[] } | null =
+  null;
+
+/**
+ * Hold publication for the length of a dev reload, as the plugins' audit
+ * kinds are held (`stagePluginAuditKinds`): the filters in force stay until
+ * `commit` installs the reload's, and `abandon` drops them. Each settles
+ * once; whichever comes second does nothing.
+ */
+export function stagePluginAuditFilters(): {
+  commit: () => void;
+  abandon: () => void;
+} {
+  const held: { filters?: readonly PublishedPluginAuditFilter[] } = {};
+  filterStage = held;
+  let settled = false;
+  const settle = (installing: boolean): void => {
+    if (settled) return;
+    settled = true;
+    if (filterStage === held) filterStage = null;
+    if (installing && held.filters !== undefined) published = held.filters;
+  };
+  return { commit: () => settle(true), abandon: () => settle(false) };
 }
 
 /** The running plugins' filters. */

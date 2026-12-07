@@ -326,12 +326,56 @@ let publishedReadings: ReadonlyMap<string, ActivityKindReading> = new Map();
 export function publishPluginAuditKinds(
   kinds: ReadonlyMap<string, PublishedPluginAuditKind>
 ): void {
+  if (kindStage !== null) {
+    kindStage.kinds = new Map(kinds);
+    return;
+  }
+  install(kinds);
+}
+
+/** Puts `kinds` in force, with their readings derived from them. */
+function install(kinds: ReadonlyMap<string, PublishedPluginAuditKind>): void {
   published = new Map(kinds);
   const readings = new Map<string, ActivityKindReading>();
   for (const [kind, { reading }] of published) {
     if (reading) readings.set(kind, reading);
   }
   publishedReadings = readings;
+}
+
+/**
+ * Where publication goes while a dev reload holds it: the reload's own stage,
+ * or nowhere when no reload is running.
+ */
+let kindStage: {
+  kinds?: ReadonlyMap<string, PublishedPluginAuditKind>;
+} | null = null;
+
+/**
+ * Hold publication for the length of a dev reload, as the kinds of signed-in
+ * person and webhook event types are held.
+ *
+ * Resolving the reloaded config publishes its kinds long before the reload
+ * knows whether it will land, and the log is read meanwhile. Held, they wait
+ * on the stage: rows go on being filed and found by the kinds in force until
+ * `commit` installs the new ones, and `abandon` drops them, so a refused
+ * configuration never decides what the log reads. Each settles once;
+ * whichever comes second does nothing.
+ */
+export function stagePluginAuditKinds(): {
+  commit: () => void;
+  abandon: () => void;
+} {
+  const held: { kinds?: ReadonlyMap<string, PublishedPluginAuditKind> } = {};
+  kindStage = held;
+  let settled = false;
+  const settle = (installing: boolean): void => {
+    if (settled) return;
+    settled = true;
+    if (kindStage === held) kindStage = null;
+    if (installing && held.kinds !== undefined) install(held.kinds);
+  };
+  return { commit: () => settle(true), abandon: () => settle(false) };
 }
 
 /** What a running plugin declared about `kind`, or `undefined`. */
