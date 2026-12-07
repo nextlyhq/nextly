@@ -112,6 +112,7 @@ export const DIRECT_NAMESPACES: ReadonlySet<string> = new Set([
   "userFields",
   "users",
   "versions",
+  "webhooks",
   "workflows",
 ]);
 

@@ -50,6 +50,28 @@ const { can, fetchReleases, identity } = vi.hoisted(() => ({
 vi.mock("@admin/hooks/useCan", () => ({
   useCan: (permission: string) => can(permission),
 }));
+// The capabilities as the product derives them from the grants this test
+// gives, so creating or publishing releases reads them, as it does.
+vi.mock("@admin/hooks/useCurrentUserPermissions", async importOriginal => {
+  const real =
+    await importOriginal<
+      typeof import("@admin/hooks/useCurrentUserPermissions")
+    >();
+  return {
+    ...real,
+    useCurrentUserPermissions: () => ({
+      capabilities: real.buildCapabilities(
+        [
+          "read-content-releases",
+          "create-content-releases",
+          "publish-content-releases",
+        ].filter(slug => can(slug)),
+        false,
+        undefined
+      ),
+    }),
+  };
+});
 vi.mock("@admin/services/releaseApi", async importOriginal => ({
   ...(await importOriginal<object>()),
   fetchReleases,
@@ -706,15 +728,35 @@ describe("Scheduled", () => {
     });
   });
 
-  it("asks nothing where the reader may not read releases", async () => {
+  it("asks nothing where the reader holds no releases grant", async () => {
     identity.current = { kind: "collection", slug: "pages", documentId: "p1" };
     can.mockImplementation(
-      permission => permission !== "read-content-releases"
+      permission => !permission.includes("content-releases")
     );
     drawn();
     await act(async () => {});
     expect(fetchReleases).not.toHaveBeenCalled();
     expect(publishButton()?.textContent).toBe("Published");
+  });
+
+  it("asks for a role that may only create releases, as reading is implied", async () => {
+    identity.current = { kind: "collection", slug: "pages", documentId: "p1" };
+    can.mockImplementation(
+      permission =>
+        !permission.includes("content-releases") ||
+        permission === "create-content-releases"
+    );
+    fetchReleases.mockResolvedValue({ items: [release({})], meta: {} });
+    drawn({ entry: draftPage });
+    await waitFor(() => expect(publishButton()?.textContent).toBe("Scheduled"));
+    expect(fetchReleases).toHaveBeenCalledWith({
+      containing: {
+        scopeKind: "collection",
+        scopeSlug: "pages",
+        entryId: "p1",
+      },
+      limit: 200,
+    });
   });
 
   it("counts only a scheduled release that publishes the page, the soonest first", () => {

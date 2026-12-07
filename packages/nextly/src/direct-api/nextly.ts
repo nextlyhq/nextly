@@ -124,6 +124,7 @@ import {
   createRolesNamespace,
   createUserFieldsNamespace,
   createUsersNamespace,
+  createWebhooksNamespace,
   type AINamespace,
   type AccessNamespace,
   type ApiKeysNamespace,
@@ -135,6 +136,7 @@ import {
   type VersionsNamespace,
   type WorkflowsNamespace,
   type ReleasesNamespace,
+  type WebhooksNamespace,
   type FieldGroupsNamespace,
   type EmailDeliveriesNamespace,
   type EmailNamespace,
@@ -275,6 +277,7 @@ import type {
   UploadMediaArgs,
 } from "./types/index";
 import type { JobSlug, QueueJobArgs } from "./types/jobs";
+import type { ListWebhooksArgs } from "./types/webhooks";
 
 /**
  * Nextly Direct API class.
@@ -332,6 +335,8 @@ export class Nextly implements NextlyContext {
   public readonly apiKeys: ApiKeysNamespace;
   public readonly jobs: JobsNamespace;
   public readonly releases: ReleasesNamespace;
+  /** @experimental The webhook endpoints, read as REST reads them. */
+  public readonly webhooks: WebhooksNamespace;
   /** A person's own notices. */
   public readonly notices: NoticesNamespace;
   /** @experimental AI: run, stream, embed, status, and the usage hook. */
@@ -421,6 +426,10 @@ export class Nextly implements NextlyContext {
     this.jobs = withLanguagesPinned(createJobsNamespace());
     this.releases = withLanguagesPinned(
       createReleasesNamespace(this),
+      this.defaultConfig
+    );
+    this.webhooks = withLanguagesPinned(
+      createWebhooksNamespace(this),
       this.defaultConfig
     );
     this.notices = withLanguagesPinned(createNoticesNamespace());
@@ -1569,6 +1578,15 @@ export const nextly = {
     undoUpdate: async (args: UndoEmailTemplateUpdateArgs) =>
       (await requireNextlyOnceStarted()).emailTemplates.undoUpdate(args),
   },
+
+  /** @experimental */
+  webhooks: {
+    // Optional, as the namespace declares it: `satisfies` alone would infer
+    // a required parameter that merely accepts undefined.
+    list: async (args?: ListWebhooksArgs) =>
+      (await requireNextlyOnceStarted()).webhooks.list(args),
+    get: async args => (await requireNextlyOnceStarted()).webhooks.get(args),
+  } satisfies WebhooksNamespace,
 
   /** @experimental */
   emailDeliveries: {

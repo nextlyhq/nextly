@@ -73,6 +73,7 @@ const HEALTHY: SystemHealthData = {
   storage: { status: "ok" },
   email: { provider: null },
   jobs: { queued: 0, running: 0, failed: 0 },
+  scheduledWork: { level: "none", lastPassStartedAt: null, missedReleases: 0 },
   runtime: { node: "24.0.0" },
   plugins: [],
 };
@@ -168,9 +169,13 @@ describe("only a super-admin is told System health exists", () => {
     const signal = new AbortController().signal;
     for (const reader of readers) {
       expect(reader.kind).toBe("system");
-      // Critical, but for a connection whose encryption could not be read.
+      // Critical, but for a connection whose encryption could not be read
+      // and scheduled work that is late, each a warning.
       expect(reader.severity).toBe(
-        reader.id === "core/system-connection-unchecked"
+        [
+          "core/system-connection-unchecked",
+          "core/system-scheduled-work-late",
+        ].includes(reader.id)
           ? "warning"
           : "critical"
       );

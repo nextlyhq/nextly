@@ -27,6 +27,7 @@ import type {
 } from "../direct-api/namespaces/rbac";
 import type { ReleasesNamespace } from "../direct-api/namespaces/releases";
 import type { TranslationsNamespace } from "../direct-api/namespaces/translations";
+import type { WebhooksNamespace } from "../direct-api/namespaces/webhooks";
 import type { WorkflowsNamespace } from "../direct-api/namespaces/workflows";
 import type {
   AuthResult,
@@ -1137,6 +1138,13 @@ export interface Nextly {
    * Activity reads them.
    */
   emailDeliveries: EmailDeliveriesNamespace;
+
+  /**
+   * @experimental The webhook endpoints, read only, as REST reads them: each
+   * with its failing mark and the site's switch-off record. Declared as the
+   * namespace's own type, as `jobs` is.
+   */
+  webhooks: WebhooksNamespace;
 
   /**
    * A subject's content events — a document's or a release's — newest first,

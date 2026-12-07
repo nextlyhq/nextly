@@ -58,6 +58,8 @@ import { createContext, type CommandContext } from "./context";
 import { CLI_MODES, setModeLineWriter } from "./environment";
 import { addExitCodesHelp } from "./exit-codes";
 import { declareFirstLine, ownLine, printFirstLine } from "./first-line";
+import { outputModeOf } from "./render/output-mode";
+import { agentDetectedIn, jsonHintFor, promptsOff } from "./render/terminal";
 import { refuseHelpForUnknownCommands } from "./unknown-command-help";
 
 export {
@@ -192,10 +194,6 @@ ${pc.bold("Documentation:")}
     // First, before anything a command loads: only an action reaches this
     // hook, so `--help`, `--version` and an unknown command never run it.
     await options.beforeAction?.(thisCommand);
-    // The run's `--non-interactive`, for every prompt the command may reach.
-    setNonInteractive(
-      thisCommand.opts<{ nonInteractive?: boolean }>().nonInteractive === true
-    );
     // A cancel at any prompt a command reaches ends the run with exit 130.
     setCancelEndsRun(true);
     // The line naming the database goes to stderr, so a command's `--json` output stays one
@@ -208,6 +206,7 @@ ${pc.bold("Documentation:")}
     // The command's first line, before any of its code is imported: loading it takes
     // seconds, and the run should say at once what it is doing.
     printFirstLine(actionCommand);
+    await applyRunDefaults(thisCommand, actionCommand);
     currentCommand = thisCommand.name();
     // A telemetry command handles its own init, and its dry run must open no
     // consent store at all.
@@ -235,6 +234,35 @@ ${pc.bold("Documentation:")}
   });
 
   return program;
+}
+
+/**
+ * The defaults a run's caller decides: no prompt for `--non-interactive` or for a detected coding
+ * agent, which has no one at the keyboard even at a terminal; and for an agent running a command
+ * that takes `--json` as text, one line on standard error saying so. Detection chooses only these
+ * (`render/terminal.ts`): the output stays text until `--json` or `NEXTLY_OUTPUT=json` asks for
+ * JSON, and nothing a run may do changes with it.
+ */
+async function applyRunDefaults(
+  program: Command,
+  actionCommand: Command
+): Promise<void> {
+  const globals = program.opts<{ nonInteractive?: boolean; quiet?: boolean }>();
+  const agentDetected = await agentDetectedIn(process.env);
+  setNonInteractive(
+    promptsOff({
+      nonInteractive: globals.nonInteractive === true,
+      agentDetected,
+    })
+  );
+  const hint = jsonHintFor({
+    mode: outputModeOf(actionCommand.opts<{ json?: boolean }>(), process.env),
+    conditions: { agentDetected },
+    takesJson: actionCommand.options.some(option => option.long === "--json"),
+  });
+  if (hint !== undefined && globals.quiet !== true) {
+    process.stderr.write(`${hint}\n`);
+  }
 }
 
 // ============================================================================

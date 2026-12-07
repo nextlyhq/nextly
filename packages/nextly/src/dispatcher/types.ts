@@ -49,7 +49,10 @@ export type ServiceType =
   | "identities"
   // What the roles screen shows for each collection and Single; its handler
   // owns its auth.
-  | "rolesScreen";
+  | "rolesScreen"
+  // Whether scheduled work is running, answered by who asks; its handler owns
+  // its auth (@experimental).
+  | "scheduledWork";
 
 export type OperationType =
   | "single"

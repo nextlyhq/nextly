@@ -12,23 +12,26 @@
  *     whose failure ended that transaction (a MySQL deadlock, say): it
  *     escapes, so the change fails rather than report success for work the
  *     database already undid.
- *   - **Append-only by application convention.** This writer never offers an
- *     update path, but the application holds two privileges an operator
- *     hardening the table must allow for: a column-scoped UPDATE that erases a
- *     deleted account's request identifiers, and DELETE, which retention needs
- *     to prune rows past their window. A blanket UPDATE revoke stops
+ *   - **Append-only.** This writer never offers an update path. Rows are
+ *     deleted only by the retention pass and edited only by erasure, which a
+ *     source test holds (`__tests__/append-only.test.ts`), and
+ *     `docs/audit-log/append-only.mdx` gives the database permissions that
+ *     hold the site's database user to the same: a column-scoped UPDATE for
+ *     erasure, and DELETE for retention. A blanket UPDATE revoke stops
  *     `eraseActorPersonalData`, which runs inside the user-deletion
  *     transaction, and so stops account deletion outright; revoking DELETE
  *     stops retention silently, since a pass must never fail the request that
- *     offered it. See the dialect schema definitions for the exact grants.
+ *     offered it.
  *   - **Metadata is opaque JSON.** The `metadata` field stays generic
  *     so we can extend coverage without a migration each time. Callers
  *     pass dialect-portable JSON-serialisable values only.
  *
- * Hash-chained tamper-evidence (each row signs (prev_hash, this_row))
- * is intentionally deferred — under concurrent auth events the chain
- * needs a lock-around-write that complicates the hot path. Operators
- * who need cryptographic integrity right now should rely on DB-level
+ * There is no hash chain (each row signing the one before it): under
+ * concurrent auth events a chain needs a lock around every write on the hot
+ * path, and it would only show a rewrite after the fact. The database
+ * permissions above stop the site rewriting rows, and a copy nobody on the
+ * site can edit comes from keeping one outside it, which the same page
+ * describes.
  *
  * @module domains/audit/audit-log-writer
  * @since 1.0.0
@@ -52,6 +55,7 @@ import type { SerializingAdapter } from "../../shared/lib/run-adapter-transactio
 import { isValidUUID } from "../auth/services/role/utils";
 import { pluginSettingsSecrets } from "../plugins/settings-service";
 
+import { keepDeclaredFacts } from "./activity-types";
 import { storedAttribution, type ActorAttribution } from "./attribution";
 import { isAuditReason } from "./audit-reasons";
 import { CORE_DOTTED_AUDIT_KINDS } from "./core-dotted-kinds";
@@ -70,95 +74,19 @@ import {
   type PrincipalDigestDb,
   type PrincipalDigestTables,
 } from "./principal-digest";
-
-export type AuditEventKind =
-  | "csrf-failed"
-  | "login-failed"
-  | "login-succeeded"
-  | "password-changed"
-  /**
-   * A preview link was signed, handing its holder draft read access to one
-   * document under the MINTER's permissions.
-   *
-   * A security event rather than a content one, which is why it belongs here
-   * and not in the activity log beside creates and updates: nothing about the
-   * document changed, and what was produced is a bearer credential that works
-   * for anyone holding it until it expires or the generation moves.
-   */
-  | "preview-link-minted"
-  /**
-   * One preview link was revoked, by id, ending it on its next opening and on
-   * every page of a session it already opened.
-   */
-  | "preview-link-revoked"
-  /**
-   * Preview links were invalidated, including live sessions: every link of
-   * one document when the row names one, otherwise every link ever issued.
-   */
-  | "preview-links-revoked"
-  /**
-   * A role was given to a person. Names who gave it and the person, with the
-   * role in metadata: `roleId`, `role` (its slug) and `expiresAt` where the
-   * assignment ends, plus `apiKeyId` when a key made the change.
-   */
-  | "role-assigned"
-  /**
-   * A role was taken from a person, with the same parties and metadata as
-   * `role-assigned`, less the expiry.
-   */
-  | "role-revoked"
-  /**
-   * An API key was created. Metadata: `apiKeyId`, `name`, `tokenType` (its
-   * access), `roleId` for a role-based key, and `expiresAt` (null for a key
-   * that never expires). Never the key, its hash or its prefix.
-   */
-  | "api-key-created"
-  /**
-   * An API key's name or description was changed. The same metadata as
-   * `api-key-created`, with `name` as it is now and `changed`, the names of
-   * the fields the request set. Never a description's text.
-   */
-  | "api-key-updated"
-  /** An API key was revoked, with the same metadata as `api-key-created`. */
-  | "api-key-revoked"
-  /**
-   * A collection was closed to super-admin, or opened to it again: from the
-   * admin, by the super-admin who re-entered their password, or from the
-   * configuration, recorded by the `nextly migrate` or development start
-   * that first applied it. Metadata: `collection`, `before` and `after`
-   * (`"closed"` or `"open"`), and `source` (`"admin"` or `"code"`).
-   */
-  | "collection-super-admin-access-changed"
-  /**
-   * A private file was handed to a caller through the checked download, by
-   * stream or by a short link. Names who (staff, an API key's maker with
-   * `actorKind: "apiKey"`, or a signed-in person) and, in metadata,
-   * `collection`, `id` and `delivery` (`"stream"` or `"redirect"`), plus
-   * `apiKeyId` for a key. Never the link or where the file is stored.
-   */
-  | "file.downloaded"
-  | "user-deleted";
+import {
+  AUDIT_METADATA_KEYS,
+  isSecurityKind,
+  securityKindDeclaration,
+  type SecurityKind,
+} from "./security-kinds";
 
 /**
- * The only `logContext` keys an audit row may carry.
- *
- * A `NextlyError`'s `logContext` is an open channel written for operator triage,
- * and the auth failures put an attempted email address and a user id in it. Both
- * identify a person, and a failure event is recorded with NO actor precisely so
- * it cannot say which account was reached — so nothing links such a row to
- * anyone, and the deletion that erases a person's other rows cannot find it.
- * Storing the identifier and then trying to erase it later is the wrong order:
- * it never enters.
- *
- * Default-deny, mirroring how webhook payloads are projected. The keys kept are
- * the ones that describe WHAT happened rather than TO WHOM.
+ * A kind of row core writes to the security log. Declared, with its Type, its
+ * label and the facts its rows may carry, in `security-kinds.ts`; this name is
+ * kept for every caller that already imports it from here.
  */
-const AUDIT_METADATA_KEYS = [
-  "reason",
-  "originalCode",
-  "legacyCode",
-  "strategy",
-] as const;
+export type AuditEventKind = SecurityKind;
 
 /**
  * Whether a retained value is one this package controls.
@@ -389,12 +317,22 @@ export function auditFailureMetadata(
  * API key, core itself, nobody identified, or a plugin's kind of signed-in
  * person (`<plugin>:<name>`, which no other value can be, as it alone holds a
  * colon).
+ *
+ * Four more name the machinery that acts on its own: an `automation` (a job
+ * or a schedule, for the person who set it up), a `release` (a scheduled
+ * publish), a `plugin` acting for itself, and a `deployment`. `system` is
+ * read as `core` is. How a reader words each is `actor-kinds.ts`.
  */
 export type AuditActorKind =
   | "staff"
   | "apiKey"
   | "core"
+  | "system"
   | "anonymous"
+  | "automation"
+  | "release"
+  | "plugin"
+  | "deployment"
   | `${string}:${string}`;
 
 /** The kind of caller a request actor is, as an audit row records it. */
@@ -456,6 +394,15 @@ export interface AuditWriteOptions {
    * sign-in that fails keeps its row although its request fails.
    */
   tx?: unknown;
+  /**
+   * Let a row that cannot be stored fail the write rather than be logged and
+   * absorbed, for a caller whose own record of the change must not outlive a
+   * missing row: written with `tx`, the failure rolls back the caller's
+   * transaction with it, so the caller can try again later. Also refuses a
+   * write with nowhere to go (no adapter dialect, no `audit_log` table in the
+   * schema bundle), which is otherwise skipped with a warning.
+   */
+  strict?: boolean;
 }
 
 export interface AuditLogWriter {
@@ -626,7 +573,7 @@ function auditRowInput(
   table: unknown,
   usersTable: unknown
 ): ErasureAwareInsert {
-  const metadata = encodeMetadata(table, event.metadata);
+  const metadata = encodeMetadata(table, storedFacts(event));
   const pluginRow = isPluginKind(event.kind);
   const actorUserId = event.actorUserId ?? null;
   const targetUserId = event.targetUserId ?? null;
@@ -664,6 +611,23 @@ function auditRowInput(
     actorUserId,
     targetUserId,
   };
+}
+
+/**
+ * The metadata a row keeps. A core row keeps the facts its kind declares,
+ * the rest dropped and reported, naming the kind. A plugin's row is kept as
+ * given: it was held to the plugin's own declaration before it reached the
+ * writer (`projectPluginAuditEvent`). A kind core does not declare, which
+ * only a caller past the types can pass, keeps no facts at all.
+ */
+function storedFacts(event: AuditEvent): Record<string, unknown> | undefined {
+  if (isPluginKind(event.kind)) return event.metadata;
+  const kind: unknown = event.kind;
+  const facts = isSecurityKind(kind) ? securityKindDeclaration(kind).facts : [];
+  return keepDeclaredFacts(event.metadata, facts, {
+    trail: "audit",
+    kind: String(kind),
+  });
 }
 
 /**
@@ -1093,7 +1057,17 @@ export function buildAuditLogWriter(
     ): Promise<void> {
       try {
         const target = auditTargetOf(getService("adapter"), event);
-        if (!target) return;
+        if (!target) {
+          if (options.strict) {
+            throw NextlyError.internal({
+              logContext: {
+                reason: "audit-write-has-no-target",
+                eventKind: event.kind,
+              },
+            });
+          }
+          return;
+        }
         const outcome = await writeRow(target, event, options.tx, secrets);
         if (outcome.targetAbsent) reportTargetAbsent(event);
 
@@ -1107,8 +1081,9 @@ export function buildAuditLogWriter(
         // must not fail because housekeeping could not run.
         await offerRetentionPass(getService);
       } catch (err) {
-        // The one failure that escapes: the caller's transaction is gone.
-        if (escapesWriter(err)) throw err;
+        // The one failure that escapes: the caller's transaction is gone. A
+        // strict write lets every failure escape (`AuditWriteOptions.strict`).
+        if (escapesWriter(err) || options.strict) throw err;
         reportWriteFailure(event, err);
       }
     },

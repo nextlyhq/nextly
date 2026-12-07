@@ -940,7 +940,7 @@ The permission reaches every key, the caller's or anyone else's. `update-api-key
 
 ### Workflows (experimental)
 
-These routes read and move review state for collections and Singles that have a workflow attached. The routes and their shapes may change while the review screens that use them are finished.
+These routes read and move review state for collections and Singles that have a workflow attached; the [Workflows](/docs/workflows) guide covers defining and attaching one. The routes and their shapes may change while the review screens that use them are finished.
 
 **Naming the document.** Each route names its document as `{ collection, id }` or `{ single }`: in the query for a read, in the body for a write. One route serves collections and Singles alike.
 
@@ -1005,7 +1005,8 @@ These routes read and move review state for collections and Singles that have a 
         "from": "writing",
         "to": "legal",
         "comment": "Ready for legal"
-      }
+      },
+      "removedStage": null
     }
   ],
   "mayPublishWithoutReview": false
@@ -1026,6 +1027,7 @@ What the fields mean:
   - **`commentRequired`:** whether the step is taken only with a comment: always for a request for changes, and for any other step whose definition asks for one.
 - **`waitingFor`:** in order, the part's assignee; else its stage's default reviewer, where they may take the stage's primary step; else the roles that may take it (`{ "kind": "roles", "roles": [{ "id", "name" }] }`). It is `null` in a stage with no step out of it.
 - **`lastMove`:** the part's latest workflow event other than an assignment; `null` for a part that never moved.
+- **`removedStage`** (experimental): where the part's review state holds a stage its workflow no longer has, that stage as `{ "name", "label" }`: the name it was stored under, and its last known label, the one saved for it in Settings, else its name. The part still reads as being in the workflow's first stage (`stage`), and moves from there. `null` for a part in a stage the workflow has, or with no review state.
 - **`mayPublishWithoutReview`:** whether the caller may publish the document without review, judged as a publish that asks to is: `true` for a person holding `publish-without-review-<slug>` and for trusted server code, never for an API key, whatever it holds.
 
 A document whose collection or Single has no workflow attached answers `200` with `{ "workflow": null, "parts": [], "mayPublishWithoutReview": false }`. The read check runs first, so a missing document, or one the caller may not read, is still `404 NOT_FOUND` whether or not a workflow is attached. Taking a step or assigning on such a document is refused with `WORKFLOW_NOT_ATTACHED`.
@@ -1239,7 +1241,9 @@ On a collection a workflow holds, four more reserved conditions keep entries by 
 
 #### Each row's review state (experimental)
 
-`?reviewState=true` (the Direct API's `reviewState: true`) gives each row of a collection a workflow holds its review state under `_review`: `{ parts: [...] }`, each part with its `stage`, `stageLabel`, `stageColour`, `publishable`, `enteredAt`, `assignee`, `dueAt`, `waitingFor`, and the `revision` and `version` a step names as `seen`. Each part is placed as `GET /workflows/review-state` places it, read for the whole page at once, among the parts the read may see. A visitor's rows, and the rows of a collection no workflow holds, carry no `_review` key.
+`?reviewState=true` (the Direct API's `reviewState: true`) gives each row of a collection a workflow holds its review state under `_review`: `{ parts: [...] }`, each part with its `stage`, `stageLabel`, `stageColour`, `publishable`, `enteredAt`, `assignee`, `dueAt`, `waitingFor`, the `revision` and `version` a step names as `seen`, and `removedStage`, as the review state names it. Each part is placed as `GET /workflows/review-state` places it, read for the whole page at once, among the parts the read may see. A visitor's rows, and the rows of a collection no workflow holds, carry no `_review` key.
+
+Each part's `lastMove` (experimental) is the review state's last move, narrowed to what a list needs to tell its stages apart: `{ "kind", "at", "to" }`, the kind it was recorded as (`workflow-submit`, `workflow-approve`, `workflow-request-changes`, `workflow-move`, and the moves a deploy, a discard or a publish records), when, and the stage it moved into. `null` for a part that never moved. A part sent back for changes stands in a writing stage like one never submitted; its `lastMove` is what tells them apart. A page's last moves are read together, in two statements for up to 500 rows.
 
 ### sort
 

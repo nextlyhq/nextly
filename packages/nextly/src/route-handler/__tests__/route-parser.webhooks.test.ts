@@ -270,4 +270,33 @@ describe("webhook routes", () => {
       )
     ).toEqual({});
   });
+
+  it("parses the answers to the missed-events offer on POST", () => {
+    for (const [answer, method] of [
+      ["resend", "resendMissedWebhookEvents"],
+      ["decline", "declineMissedWebhookEvents"],
+    ] as const) {
+      expect(
+        parseRestRoute(["webhooks", "wh_1", "missed-events", answer], "POST")
+      ).toMatchObject({
+        service: "webhooks",
+        method,
+        routeParams: { webhookId: "wh_1" },
+      });
+    }
+  });
+
+  it("routes nothing else under missed-events, nor another method", () => {
+    expect(
+      parseRestRoute(["webhooks", "wh_1", "missed-events", "bogus"], "POST")
+    ).toEqual({});
+    expect(
+      parseRestRoute(["webhooks", "wh_1", "missed-events"], "POST")
+    ).toEqual({});
+    for (const method of ["GET", "PATCH", "DELETE"] as const) {
+      expect(
+        parseRestRoute(["webhooks", "wh_1", "missed-events", "resend"], method)
+      ).toEqual({});
+    }
+  });
 });
