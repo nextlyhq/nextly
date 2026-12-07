@@ -33,6 +33,7 @@ import {
 import { TRANSLATION_SOURCES_TABLE } from "../../../../schemas/translation-sources";
 import type { CollectionsHandler } from "../../../../services/collections-handler";
 import type { SingleEntryService } from "../../../../services/singles/single-entry-service";
+import type { LocaleTranslationMeta } from "../../companion-join";
 import { valueFingerprint } from "../../provenance/value-fingerprint";
 import type { DocumentCaller, TranslatedDocument } from "../document-access";
 import {
@@ -330,6 +331,95 @@ describe.each(getConfiguredTestDialects())(
           sourceLocale: "en",
         })
       );
+    });
+  }
+);
+
+describe.each(getConfiguredTestDialects())(
+  "a Single without the localized flag, its text kept per language (%s)",
+  dialect => {
+    // Broken by the overview asking for the Single's own flag, as it did: a site that keeps every
+    // translatable value per language stores such a Single's component text in each language, and
+    // its read carried no overview at all.
+    it("gives it an overview of its component text", async () => {
+      t = await createTestNextly({
+        dialect,
+        perLanguageStorage: true,
+        localization: { locales: ["en", "es", "fr"], defaultLocale: "en" },
+        fieldGroups: [
+          defineFieldGroup({
+            slug: "co_unflagged_feature",
+            localized: true,
+            fields: [text({ name: "label" })],
+          }),
+        ],
+        singles: [
+          defineSingle({
+            slug: "co_unflagged",
+            fields: [
+              fieldGroup({
+                name: "features",
+                component: "co_unflagged_feature",
+                repeatable: true,
+              }),
+            ],
+          }),
+        ],
+      });
+      const as = { overrideAccess: true, user: { id: "ann" } };
+      const write = async (
+        locale: string,
+        data: Record<string, unknown>
+      ): Promise<void> => {
+        const saved = await singles().update(
+          "co_unflagged",
+          { ...data, _overwrite: true },
+          { ...as, locale }
+        );
+        expect(saved, JSON.stringify(saved)).toMatchObject({ success: true });
+      };
+      const overviewOf = async (): Promise<
+        Record<string, LocaleTranslationMeta>
+      > => {
+        const read = await singles().get("co_unflagged", {
+          overrideAccess: true,
+          translationStatus: true,
+        });
+        expect(read.success, JSON.stringify(read)).toBe(true);
+        const overview = (read.data as Record<string, unknown>)
+          ._translations as Record<string, LocaleTranslationMeta> | undefined;
+        expect(overview, "the read carries a language overview").toBeDefined();
+        return overview!;
+      };
+
+      await write("en", { features: [{ label: "Fast" }] });
+      const made_ = await singles().get("co_unflagged", {
+        overrideAccess: true,
+        locale: "en",
+      });
+      const [id] = (
+        made_.data as unknown as { features: { id: string }[] }
+      ).features.map(row => row.id);
+      // Spanish holds the component's text alone.
+      await write("es", { features: [{ id, label: "rápido" }] });
+
+      const translated = await overviewOf();
+      expect(translated.en.translated).toBe(true);
+      expect(translated.es.translated).toBe(true);
+      // CONTROL: French holds nothing anywhere.
+      expect(translated.fr.translated).toBe(false);
+      // Written after the English: not out of date.
+      expect(translated.es.stale).toBeUndefined();
+
+      // A second later, so the English change is written after the Spanish on a dialect whose
+      // timestamps keep whole seconds.
+      await new Promise(resolve => setTimeout(resolve, 1100));
+      await write("en", { features: [{ id, label: "Quick" }] });
+      const moved = await overviewOf();
+      expect(moved.es.translated).toBe(true);
+      expect(moved.es.stale).toBe(true);
+      expect(moved.fr.stale).toBeUndefined();
+      expect(moved.en.stale).toBeUndefined();
     });
   }
 );

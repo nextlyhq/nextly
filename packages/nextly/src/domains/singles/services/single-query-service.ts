@@ -2414,8 +2414,8 @@ export class SingleQueryService extends BaseService {
   /**
    * Attach a per-locale `_translations` map (which languages are translated + each
    * one's draft/published status) to the document, for the admin editor's per-language status
-   * pills. No-op when localization is off or the single isn't localized. Mirrors the collection
-   * read path's `populateTranslationMeta`.
+   * pills. No-op when localization is off or the Single keeps no translatable value per
+   * language. Mirrors the collection read path's `populateTranslationMeta`.
    */
   /**
    * Attach the per-locale overview, converting a strict failure into the
@@ -2465,9 +2465,12 @@ export class SingleQueryService extends BaseService {
     /** The Single ids a due release reveals to this read. */
     revealed: ReadonlySet<unknown>
   ): Promise<void> {
-    // Gate on THIS single's flag, not just app-level localization — a non-localized single has
-    // no companion, so there is no per-locale translation status to attach.
-    if (!this.localization || singleMeta.localized !== true) return;
+    // Gate on where the Single's translatable values live, as the write and the other translation
+    // paths in this file do, not on the product's own flag: a site that keeps every translatable
+    // value per language stores a Single's text there whether it is marked translatable or not,
+    // and its top-level components' text with it. One that keeps nothing per language has no
+    // per-locale translation status to attach.
+    if (!this.localization || !storesPerLanguage(singleMeta)) return;
     const companion = buildCompanionSchema({
       slug,
       tableName: singleMeta.tableName,
