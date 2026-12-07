@@ -10,6 +10,10 @@ import type { Command } from "commander";
 
 import { REPAIR_COLUMNS_EXIT_HELP } from "../domains/schema/repair-columns/exit-code";
 
+import {
+  endsWithOperationExitCodes,
+  exitCodesBlock,
+} from "./render/exit-codes";
 import { STARTUP_PROBE_ENV, STARTUP_PROBE_EXIT } from "./startup-probe";
 
 /**
@@ -38,25 +42,25 @@ export const COMMAND_EXIT_CODES: Readonly<Record<string, readonly string[]>> = {
 
 /** The block that ends a help: the shared codes, then `own`. */
 function exitCodesHelp(own: readonly string[]): string {
-  return [
-    "",
-    "Exit codes:",
-    `  ${SHARED_EXIT_CODES}`,
-    ...own.map(line => `  ${line}`),
-  ].join("\n");
+  return exitCodesBlock(SHARED_EXIT_CODES, own);
 }
 
-/** Ends the help of every command under `parent`, at any depth, with its exit codes. */
+/**
+ * Ends the help of every command under `parent`, at any depth, with its exit codes; a command
+ * built from the operation list already ends with its operation's, and takes no second block.
+ */
 function addCommandsExitCodesHelp(
   parent: Command,
   prefix: readonly string[]
 ): void {
   for (const command of parent.commands) {
     const path = [...prefix, command.name()];
-    command.addHelpText(
-      "after",
-      exitCodesHelp(COMMAND_EXIT_CODES[path.join(" ")] ?? [])
-    );
+    if (!endsWithOperationExitCodes(command)) {
+      command.addHelpText(
+        "after",
+        exitCodesHelp(COMMAND_EXIT_CODES[path.join(" ")] ?? [])
+      );
+    }
     addCommandsExitCodesHelp(command, path);
   }
 }

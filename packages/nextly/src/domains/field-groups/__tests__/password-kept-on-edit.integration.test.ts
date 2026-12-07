@@ -161,7 +161,7 @@ describe.each(getConfiguredTestDialects())(
           }),
         ],
       } as never);
-      trusted = new Nextly();
+      trusted = new Nextly({ overrideAccess: true });
     }, 180_000);
 
     afterAll(async () => {

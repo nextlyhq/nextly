@@ -45,19 +45,22 @@ export interface ComponentHistoryRef {
 
 /**
  * The two history reads the derivation makes, as `ctx.services.versions`
- * offers them: they run as the system, so every version is read whoever
- * asks, and nothing read here is handed to a caller beyond the ids.
+ * offers them: they run as the system, asked for in so many words, so every
+ * version is read whoever asks, and nothing read here is handed to a caller
+ * beyond the ids.
  */
 export interface ComponentHistory {
   /** One page of durable versions, newest first, without snapshots. */
   list(
     ref: ComponentHistoryRef,
-    options: { limit: number; cursor?: number }
+    options: { limit: number; cursor?: number },
+    opts?: { as: "system" }
   ): Promise<readonly { versionNo: number | null; status: string }[]>;
   /** One version, with its snapshot. */
   get(
     ref: ComponentHistoryRef,
-    versionNo: number
+    versionNo: number,
+    opts?: { as: "system" }
   ): Promise<{ snapshot: unknown }>;
 }
 
@@ -211,10 +214,14 @@ async function walkHistory(
     done: false,
   };
   for (let page = 0; page < MAX_PAGES && !walk.done; page += 1) {
-    const rows = await args.history.list(ref, {
-      limit: VERSIONS_PER_PAGE,
-      ...(walk.cursor === undefined ? {} : { cursor: walk.cursor }),
-    });
+    const rows = await args.history.list(
+      ref,
+      {
+        limit: VERSIONS_PER_PAGE,
+        ...(walk.cursor === undefined ? {} : { cursor: walk.cursor }),
+      },
+      { as: "system" }
+    );
     const load = toLoad(args, known, rows, walk);
     walk.served.push(...(await loadAll(args, ref, load)));
     if (!walk.done && rows.length < VERSIONS_PER_PAGE) {
@@ -267,7 +274,7 @@ async function loadAll(
     const versions = await Promise.all(
       versionNos
         .slice(at, at + SNAPSHOTS_AT_ONCE)
-        .map(versionNo => args.history.get(ref, versionNo))
+        .map(versionNo => args.history.get(ref, versionNo, { as: "system" }))
     );
     for (const version of versions) {
       loaded.push(exposedIn(version.snapshot, args.componentField));

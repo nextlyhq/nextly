@@ -7,7 +7,7 @@
  * @module components/features/translations/page/LanguageActionButtons
  */
 
-import { useRef, type JSX, type RefObject } from "react";
+import { useRef, type JSX, type ReactNode, type RefObject } from "react";
 
 import { ChevronDown } from "@admin/components/icons";
 import {
@@ -185,18 +185,18 @@ function MoreActions({
 }
 
 export function LanguageActionButtons(
-  props: LanguageActionButtonsProps & { readOnly: boolean }
+  props: LanguageActionButtonsProps & {
+    readOnly: boolean;
+    /** Drawn in place of these, where a workflow's step leads. */
+    reviewed: ReactNode;
+    /** What is drawn around the actions: History, and a version's own. */
+    around: (actions: ReactNode) => ReactNode;
+  }
 ): JSX.Element {
-  const { language, can, actions, readOnly } = props;
+  const { language, can, actions, readOnly, reviewed, around } = props;
   const { main, offersOffline } = can;
-  return (
-    <div
-      ref={actions}
-      role="group"
-      aria-label={`${language} actions`}
-      tabIndex={-1}
-      className="flex min-w-0 flex-wrap items-center justify-end gap-2"
-    >
+  const own = (
+    <>
       {/* Save beside the main button, where it is not it. */}
       {main === "publish" && !readOnly ? (
         <SaveButton {...props} main={false} />
@@ -205,6 +205,17 @@ export function LanguageActionButtons(
         <MainButton {...props} />
         {main === "open" && !offersOffline ? null : <MoreActions {...props} />}
       </div>
+    </>
+  );
+  return (
+    <div
+      ref={actions}
+      role="group"
+      aria-label={`${language} actions`}
+      tabIndex={-1}
+      className="flex min-w-0 flex-wrap items-center justify-end gap-2"
+    >
+      {around(reviewed ?? own)}
     </div>
   );
 }

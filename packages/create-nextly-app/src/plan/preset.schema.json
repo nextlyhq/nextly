@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "create-nextly-app preset",
+  "description": "A project's answers, kept to start the next one from: `create-nextly-app --preset <name|file>`. It never holds the project name or a connection string, and a key it doesn't know is refused. Experimental: the format may change until the guided installer is finished; \"version\" says which format a preset has, and earlier versions keep reading.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "version": { "const": 1 },
+    "answers": {
+      "description": "Each answer optional: what is left out takes its default, or is asked.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "start": { "enum": ["website", "blank", "plugin"] },
+        "host": { "enum": ["unsure", "vercel", "server"] },
+        "db": { "enum": ["sqlite", "postgres", "mysql"] },
+        "features": {
+          "type": "array",
+          "items": { "enum": ["page-builder", "seo", "forms", "languages"] },
+          "uniqueItems": true
+        },
+        "languages": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$"
+          },
+          "uniqueItems": true
+        },
+        "images": {
+          "enum": ["local", "vercel-blob", "s3", "uploadthing", "later"]
+        },
+        "agents": {
+          "type": "array",
+          "items": { "enum": ["claude-code", "cursor", "codex"] },
+          "uniqueItems": true
+        },
+        "agentRules": { "enum": ["yes", "no"] },
+        "packageManager": { "enum": ["npm", "pnpm", "yarn", "bun"] },
+        "git": { "type": "boolean" }
+      }
+    }
+  }
+}

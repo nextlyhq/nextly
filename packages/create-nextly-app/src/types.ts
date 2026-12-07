@@ -1,5 +1,6 @@
 import type { GeneratedFiles } from "./generators/generated-files";
-import type { PackageManager } from "./plan";
+import type { PackageManager, PlanAnswers } from "./plan";
+import type { PlanFindings } from "./plan/warnings";
 
 /**
  * Project type / template selection.
@@ -105,8 +106,8 @@ export interface CreateNextlyOptions {
   branch?: string;
   /**
    * Whether to add the Nextly skills for coding agents to the project.
-   * False skips them without asking; otherwise the developer is asked, and
-   * defaults mode adds them.
+   * True adds them and false skips them, without asking; left out, the
+   * developer is asked, and defaults mode adds them.
    */
   skills?: boolean;
   /**
@@ -135,6 +136,43 @@ export interface CreateNextlyOptions {
    * pass. Left out, prompts are allowed, as for a direct call.
    */
   interactive?: boolean;
+  /**
+   * The setup plan's answers this run was given, by flags or a preset; the
+   * questions ask the rest, and without a terminal the missing ones are
+   * named. Each fills `projectType`, `database` or `skills` where that is
+   * left out; left out, they are read from those options.
+   *
+   * @experimental
+   */
+  planAnswers?: PlanAnswers;
+  /**
+   * Stop once every answer is in and checked, the connection test among the
+   * checks, before anything is written or installed.
+   *
+   * @experimental
+   */
+  dryRun?: boolean;
+  /**
+   * Called once every answer is in and checked, before anything is written,
+   * with the answers the questions gave (none for a run that asked none),
+   * what the connection test found in the database, and the package manager
+   * a new project installs with, read from the folder chosen once its
+   * conflict is answered.
+   *
+   * @experimental
+   */
+  onAnswered?: (
+    asked: PlanAnswers,
+    findings: PlanFindings,
+    folder: { packageManager?: PackageManager }
+  ) => void;
+  /**
+   * Called when the project is made, or a dry run has checked everything:
+   * the project's folder, and the next steps one line each.
+   *
+   * @experimental
+   */
+  onFinished?: (finished: { path: string; next: string[] }) => void;
 }
 
 /**

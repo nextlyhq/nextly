@@ -1010,10 +1010,9 @@ describe.each(getConfiguredTestDialects())(
         const byLabel = new Map(
           shown.map(entry => [f.labelOf(entry), entry.row])
         );
-        // No row of the Single takes the mark or loses its link to it. The
-        // shared read check refuses the slug to a super admin while the mark
-        // stands, so the Single's preview-link rows are left out rather than
-        // shown as a closed collection's.
+        // No row of the Single takes the mark or loses its link to it: the
+        // shared read check applies a mark to a collection alone, so the
+        // owner reads the Single, and its preview-link rows, whole.
         for (const [label, row] of byLabel) {
           if (label !== "home" && !label.startsWith("preview-home")) continue;
           expect(row, label).not.toHaveProperty("closedToOwners");
@@ -1023,8 +1022,11 @@ describe.each(getConfiguredTestDialects())(
           "preview-home-revoked",
           "preview-home-all-revoked",
         ]) {
-          expect(byLabel.has(label), label).toBe(false);
+          expect(byLabel.has(label), label).toBe(true);
         }
+        expect(
+          activityMetadataOf(byLabel.get("preview-home")?.metadata)
+        ).toHaveProperty("linkId", "pl-home");
         // The control: the closed collection's own rows keep their mark.
         expect(byLabel.get("closed")).toHaveProperty("closedToOwners", true);
       } finally {

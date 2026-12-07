@@ -25,6 +25,7 @@ import { count as countAll, eq, getColumns, inArray, sql } from "drizzle-orm";
 
 import { isMissingNamedColumnError } from "../../database/missing-column";
 import type { SupportedDialect } from "../../database/schema-registry";
+import { LOG_TABLES } from "../../domains/audit/log-tables";
 import type { EntityOwner } from "../../domains/schema/extension/build-extension-schema";
 import { toDrizzleTable } from "../../domains/schema/extension/compile";
 import type {
@@ -1586,6 +1587,18 @@ export function createPluginDatabase(deps: PluginDatabaseDeps): PluginDatabase {
         id: Parameters<ContributedColumns<typeof columns>["set"]>[0],
         values: Parameters<ContributedColumns<typeof columns>["set"]>[1]
       ): Promise<number> => {
+        // A log row is written once: a value a plugin keeps on it is set when
+        // the row is written, never after. Refused before anything is judged
+        // or sent, whatever the write names.
+        if (LOG_TABLES.has(tableName)) {
+          throw NextlyError.invalidInput({
+            message: `"${tableName}" is a log, and log rows can't be edited after they're written, so a plugin's value belongs on the row when it's written. ctx.db.contributed("${tableName}", …) can read the columns you contributed, but not set them.`,
+            logContext: {
+              reason: "contributed-set-on-log-table",
+              table: tableName,
+            },
+          });
+        }
         const named = Object.entries(values as Record<string, unknown>)
           .filter(([, value]) => value !== undefined)
           .map(([key]) => key);

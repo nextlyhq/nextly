@@ -16,15 +16,13 @@ import { useState, type ReactNode } from "react";
 
 import { toast } from "@admin/components/ui";
 import {
+  isReviewRereading,
+  REVIEW_REREADING,
   useReviewState,
   useTakeStep,
 } from "@admin/hooks/queries/useReviewState";
 import type { ReleaseDocumentRef } from "@admin/types/releases";
-import type {
-  PartReview,
-  ReviewStateAnswer,
-  ReviewStep,
-} from "@admin/types/workflows";
+import type { PartReview, ReviewStep } from "@admin/types/workflows";
 
 import type { DocumentActionOutcome } from "../EntryForm/useDocumentActionBindings";
 
@@ -36,6 +34,17 @@ export const STEP_NOT_OFFERED: DocumentActionOutcome = {
   ok: false,
   reason: "refused",
   message: "This step isn't offered for this document.",
+};
+
+/**
+ * What a step pressed while the review state is read again comes to: nothing is sent, since the
+ * parts it would name may already have moved, and an approval must be of the version the person
+ * saw. Pressed again once the read lands, it is sent with the parts as they now stand.
+ */
+const REREADING: DocumentActionOutcome = {
+  ok: false,
+  reason: "busy",
+  message: REVIEW_REREADING,
 };
 
 const CANCELLED: DocumentActionOutcome = {
@@ -64,6 +73,11 @@ export interface StepTaker {
   /** Whether a step is on its way. */
   pending: boolean;
   /**
+   * Whether the review state is being read again (`isReviewRereading`): every step waits for it,
+   * shown busy where it is offered, and one taken meanwhile is not sent.
+   */
+  rereading: boolean;
+  /**
    * Why the last step was refused, in words, until it is dismissed or the
    * next step is taken; null otherwise. Drawn where the step was taken.
    */
@@ -74,28 +88,12 @@ export interface StepTaker {
   dialog: ReactNode;
 }
 
-/**
- * `parts` as the review state now reads them: a step refused as stale reads the state again, so
- * a retry from the comment dialog is sent with each part's revision and version as they stand,
- * not those of when it was asked. A part the state no longer names is sent as it was.
- */
-function freshParts(
-  parts: readonly PartReview[],
-  answer: ReviewStateAnswer | undefined
-): readonly PartReview[] {
-  if (answer?.attached !== true) return parts;
-  const now = answer.review.parts;
-  return parts.map(
-    each => now.find(candidate => candidate.part === each.part) ?? each
-  );
-}
-
 export function useStepTaker(
   document: ReleaseDocumentRef | undefined
 ): StepTaker {
   const mutation = useTakeStep(document);
   // The same query, under the same key, every surface reads the review from.
-  const { data: answer } = useReviewState(document);
+  const rereading = isReviewRereading(useReviewState(document));
   const [asking, setAsking] = useState<Asking | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
 
@@ -112,6 +110,9 @@ export function useStepTaker(
     if (parts.length === 0 || seen.length !== parts.length) {
       return STEP_NOT_OFFERED;
     }
+    // Checked at the moment it is sent as well as where it is offered: a
+    // comment asked before the save is answered after it.
+    if (rereading) return REREADING;
     setRefusal(null);
     try {
       await mutation.mutateAsync({
@@ -136,6 +137,8 @@ export function useStepTaker(
     step: ReviewStep,
     parts: readonly PartReview[]
   ): Promise<DocumentActionOutcome> => {
+    // Nothing is sent, or asked, on parts a newer read may have moved.
+    if (rereading) return Promise.resolve(REREADING);
     // A new step starts without the last one's refusal.
     setRefusal(null);
     // A request for changes always needs a comment; any other step, where its
@@ -153,6 +156,7 @@ export function useStepTaker(
       label={asking?.step.label ?? ""}
       asksForChanges={asking?.step.kind === "request-changes"}
       pending={mutation.isPending}
+      rereading={rereading}
       refusal={refusal}
       onCancel={() => {
         asking?.resolve(CANCELLED);
@@ -160,14 +164,15 @@ export function useStepTaker(
       }}
       onSend={comment => {
         if (asking === null) return;
-        void send(asking.step, freshParts(asking.parts, answer), comment).then(
-          outcome => {
-            // A refused step keeps the dialog, and the comment, for a retry.
-            if (!outcome.ok) return;
-            asking.resolve(outcome);
-            setAsking(null);
-          }
-        );
+        // Sent with the parts as they were when the step was asked: an
+        // approval or a request is of the version the person looked at, so
+        // a retry after a stale refusal is never re-stamped to a newer one.
+        void send(asking.step, asking.parts, comment).then(outcome => {
+          // A refused step keeps the dialog, and the comment, for a retry.
+          if (!outcome.ok) return;
+          asking.resolve(outcome);
+          setAsking(null);
+        });
       }}
     />
   );
@@ -175,6 +180,7 @@ export function useStepTaker(
   return {
     take,
     pending: mutation.isPending,
+    rereading,
     refusal,
     clearRefusal: () => setRefusal(null),
     dialog,
