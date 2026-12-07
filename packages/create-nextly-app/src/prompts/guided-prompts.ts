@@ -60,7 +60,7 @@ export async function askFolderConflict(
         { value: "ignore", label: "Ignore files and continue" },
       ],
     },
-    { ...at, before: [], answers: {}, value: "cancel" }
+    { ...at, skippable: false, before: [], answers: {}, value: "cancel" }
   );
   const chosen = chosenOf(outcome);
   if ("left" in chosen) return chosen.left === "esc" ? "back" : "interrupt";
@@ -98,7 +98,13 @@ export function connectionIO(
           default: first,
           options: offered,
         },
-        { ...options.at, before: [], answers: {}, value: first }
+        {
+          ...options.at,
+          skippable: false,
+          before: [],
+          answers: {},
+          value: first,
+        }
       );
       return answered(outcome) as (typeof offered)[number]["value"] | undefined;
     },
@@ -113,7 +119,7 @@ export function connectionIO(
           mask: value => maskConnectionString(value, true),
           answerText: value => maskConnectionString(value),
         },
-        { ...options.at, before: [], answers: {}, value: "" }
+        { ...options.at, skippable: false, before: [], answers: {}, value: "" }
       );
       return answered(outcome);
     },

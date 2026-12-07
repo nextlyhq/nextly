@@ -488,7 +488,13 @@ export async function createNextly(
       ...(isFreshProject && projectName
         ? { named: { projectName, installInCwd } }
         : {}),
-      given: options.planAnswers ?? answersOfOptions(options),
+      // An explicit package manager is an answer too, as the install uses it.
+      given: {
+        ...(options.planAnswers ?? answersOfOptions(options)),
+        ...(options.packageManager === undefined
+          ? {}
+          : { packageManager: options.packageManager }),
+      },
       ...(options.databaseUrl !== undefined
         ? { connectionString: options.databaseUrl }
         : {}),

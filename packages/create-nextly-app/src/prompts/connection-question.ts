@@ -32,6 +32,13 @@ export function localConnectionString(
     : `postgres://localhost:5432/${name}`;
 }
 
+/** Whether a string is a starting local address, as `localConnectionString` writes one. */
+export function isLocalConnectionString(text: string): boolean {
+  return /^(postgres:\/\/localhost:5432|mysql:\/\/root@localhost:3306)\/[a-z0-9_]+$/.test(
+    text
+  );
+}
+
 /** The database's own name, for the question's title and its messages. */
 export function serverDatabaseLabel(
   db: Exclude<PlanDatabase, "sqlite">
@@ -45,9 +52,10 @@ export function serverDatabaseLabel(
  * (`connectionSecrets`) says is, wherever it stands, so the two can't
  * disagree on where a login ends: a password holding "/", "@" or "?", or a
  * login whose "@" was deleted, reads as secret there. While the string is
- * typed, all of the part after "://" is masked until a "/" follows its last
- * "@": until the host is complete, what reads as a host may be a login, or
- * the rest of a password holding "@".
+ * typed, all of the part after "://" is masked once it holds an "@", and
+ * until a "/" ends a host with no login: what reads as a host may still be
+ * a login, or the rest of a password holding "@" or "/". Submitted, the
+ * host and database show again.
  */
 export function maskConnectionString(text: string, typing = false): string {
   const scheme = text.indexOf("://");
@@ -79,10 +87,11 @@ export function maskConnectionString(text: string, typing = false): string {
       secret =>
         secret !== text && secret.length > 0 && text.startsWith(secret, start)
     );
-  // While typing, an "@" may still be part of a password: until a "/" follows
-  // the last "@", ending the host, all of the part after "://" is masked.
-  const hostEnded = rest.slice(rest.lastIndexOf("@") + 1).includes("/");
-  if (loginSoFar || (typing && !hostEnded)) hide(start, text.length);
+  // While typing, where the login ends can't be known: an "@" or a "/" may
+  // still be part of the password. So once an "@" is typed, or until a "/"
+  // ends a host with no login, all of the part after "://" is masked.
+  const typingLogin = typing && (rest.includes("@") || !rest.includes("/"));
+  if (loginSoFar || typingLogin) hide(start, text.length);
   return shown.join("");
 }
 

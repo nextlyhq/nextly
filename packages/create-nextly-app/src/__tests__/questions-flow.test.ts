@@ -382,3 +382,29 @@ describe("a SQLite connection string given by flag", () => {
     expect(env).not.toContain("file:./data/nextly.db");
   });
 });
+
+describe("a direct createNextly call on a terminal", () => {
+  it("shows and plans the package manager it was given", async () => {
+    vi.stubEnv("npm_config_user_agent", "npm/10.9.0 node/v24.21.0 linux x64");
+    const { createNextly } = await import("../create-nextly");
+    let asked: Record<string, unknown> = {};
+    const driver = drive([
+      { on: "◆ Project name", keys: [KEYS.tab] },
+      { on: REVIEW, keys: [KEYS.enter] },
+    ]);
+    await withDriver(
+      createNextly({
+        cwd: work,
+        interactive: true,
+        packageManager: "pnpm",
+        dryRun: true,
+        onAnswered: answers => {
+          asked = { ...answers };
+        },
+      }),
+      driver
+    );
+    expect(driver.screens[1]).toMatch(/Package manager +pnpm +Change/);
+    expect(asked.packageManager).toBe("pnpm");
+  });
+});

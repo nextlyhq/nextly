@@ -270,7 +270,7 @@ describe("the connection string", () => {
         typing
       );
       expect(slash).not.toMatch(/alice|pa\/ss/);
-      expect(slash).toContain("@db/app");
+      if (!typing) expect(slash).toContain("@db/app");
       const unfinished = maskConnectionString("postgres://user:secret", typing);
       expect(unfinished).not.toMatch(/user|secret/);
       // Its "@" deleted mid-edit, the login runs into the host.
@@ -307,7 +307,7 @@ describe("the connection string", () => {
       // Everything between "://" and the host's "@" is masked.
       const login = shown.slice("postgres://".length, shown.lastIndexOf("@"));
       expect(login).toMatch(/^[•:]+$/);
-      expect(shown.endsWith("@localhost/app")).toBe(true);
+      if (!typing) expect(shown.endsWith("@localhost/app")).toBe(true);
     }
   });
 
@@ -342,9 +342,19 @@ describe("the connection string", () => {
       expect(masked, typed.slice(0, length)).toMatch(/^[•:@]*$/);
       expect(masked, typed.slice(0, length)).not.toMatch(/[a-z]/);
     }
-    expect(maskConnectionString(typed, true).endsWith("@localhost/app")).toBe(
-      true
-    );
+    expect(maskConnectionString(typed).endsWith("@localhost/app")).toBe(true);
+  });
+
+  it("masks a password holding both @ and / in every frame while it is typed", () => {
+    const typed = "postgres://alice:sec@re/t@localhost/app";
+    for (let length = "postgres://a".length; length <= typed.length; length++) {
+      const shown = maskConnectionString(typed.slice(0, length), true);
+      // Once an "@" is typed, nothing after "://" shows while typing.
+      const after = shown.slice("postgres://".length);
+      expect(after, typed.slice(0, length)).not.toMatch(/[a-z]/);
+    }
+    // Submitted, the host and database show again.
+    expect(maskConnectionString(typed).endsWith("@localhost/app")).toBe(true);
   });
 
   it("is never asked for SQLite", () => {

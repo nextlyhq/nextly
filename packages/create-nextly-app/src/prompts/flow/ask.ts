@@ -119,6 +119,7 @@ function askQuestion(
     return questionFrame(question, {
       progress: context.progressFor?.(value) ?? context.progress,
       first: context.first,
+      skippable: context.skippable !== false,
       answers: context.answers,
       state,
     });
@@ -135,6 +136,7 @@ function askQuestion(
     // name comes off; Ctrl+C still cancels, by its character.
     key.name = undefined;
     if (wanted === "back" && context.first && !BACK_ON_FIRST_QUESTION) return;
+    if (wanted === "skip" && context.skippable === false) return;
     const problem = wanted === "skip" ? canLeave() : undefined;
     if (problem) {
       prompt.error = problem;

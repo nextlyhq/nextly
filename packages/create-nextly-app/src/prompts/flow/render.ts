@@ -105,13 +105,16 @@ export function answeredLine(
   return `${pc.green(SYMBOL_ANSWERED)} ${pc.dim(title)} · ${answer}`;
 }
 
-/** The actions named under each question; Back is left off the first. */
-function actionsLine(first: boolean): string {
+/**
+ * The actions named under each question; Back is left off the first, and
+ * Skip to review off a question that is not one of the list's own.
+ */
+function actionsLine(first: boolean, skippable: boolean): string {
   const actions = [`${FLOW_KEYS.continue.label} Continue`];
   if (!first || BACK_ON_FIRST_QUESTION) {
     actions.push(`${FLOW_KEYS.back.label} Back`);
   }
-  actions.push(`${FLOW_KEYS.skip.label} Skip to review`);
+  if (skippable) actions.push(`${FLOW_KEYS.skip.label} Skip to review`);
   return pc.dim(actions.join(" · "));
 }
 
@@ -174,6 +177,8 @@ export function questionFrame(
   context: {
     progress: string;
     first: boolean;
+    /** Whether Skip to review is offered; it is unless said otherwise. */
+    skippable?: boolean;
     answers: FlowAnswers;
     state: FrameState;
   }
@@ -191,7 +196,7 @@ export function questionFrame(
       : [...noteLines, ...body]),
   ];
   if (state.error) lines.push(`  ${pc.yellow(`▲ ${state.error}`)}`);
-  lines.push(actionsLine(first));
+  lines.push(actionsLine(first, context.skippable !== false));
   return lines.join("\n");
 }
 

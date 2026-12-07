@@ -21,6 +21,7 @@ import {
 
 import {
   connectionProblem,
+  isLocalConnectionString,
   localConnectionString,
   maskConnectionString,
   serverDatabaseLabel,
@@ -164,7 +165,10 @@ export function guidedQuestions(context: QuestionsContext): FlowQuestion[] {
       default: answers =>
         localConnectionString(serverDatabaseOf(answers), projectName(answers)),
       note: "Continue tests the connection before anything is created.",
-      mask: value => maskConnectionString(value, true),
+      // The local address it starts on holds no secret, so it reads as
+      // submitted; anything typed is masked as a login may be.
+      mask: value =>
+        maskConnectionString(value, !isLocalConnectionString(value)),
       answerText: value => maskConnectionString(value),
       validate: (value, answers) =>
         connectionProblem(

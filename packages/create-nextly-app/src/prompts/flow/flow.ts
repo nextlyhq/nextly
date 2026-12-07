@@ -33,6 +33,12 @@ export interface AskContext {
   progressFor?: (value: FlowValue) => string;
   /** Whether it is the first question shown, which has no Back. */
   first: boolean;
+  /**
+   * Whether Skip to review is offered. A question asked after an answer
+   * rather than in the list (what to do with a folder, or a failed
+   * connection) leaves it out: there Tab does nothing.
+   */
+  skippable?: boolean;
   /** The ids of the shown questions before it, in order. */
   before: readonly string[];
   /** The answers so far, defaults filled in. */
