@@ -282,7 +282,40 @@ export function pluginAuditKindReadings(
   return readings;
 }
 
+/** What a running plugin declared about one of its kinds. */
+export interface PublishedPluginAuditKind {
+  /** Its Type and label, where the plugin gives them; absent the older way. */
+  reading?: ActivityKindReading;
+  /**
+   * The metadata keys its rows may carry, or absent where the plugin lists
+   * none: then nothing says which facts its rows hold.
+   */
+  facts?: ReadonlySet<string>;
+}
+
+/**
+ * What a plugin's declaration publishes about each kind, after it has been
+ * checked by {@link collectPluginAuditKinds}: its reading, and the facts its
+ * rows may carry.
+ */
+export function pluginAuditKindsPublished(
+  declared: readonly PluginAuditKind[]
+): Map<string, PublishedPluginAuditKind> {
+  const readings = pluginAuditKindReadings(declared);
+  const kinds = new Map<string, PublishedPluginAuditKind>();
+  for (const entry of declared) {
+    const reading = readings.get(entry.kind);
+    kinds.set(entry.kind, {
+      ...(reading ? { reading } : {}),
+      ...(entry.metadataKeys ? { facts: new Set(entry.metadataKeys) } : {}),
+    });
+  }
+  return kinds;
+}
+
 /** The plugins' declared kinds, as the running app resolved them. */
+let published: ReadonlyMap<string, PublishedPluginAuditKind> = new Map();
+/** Their readings, derived from `published` when it is published. */
 let publishedReadings: ReadonlyMap<string, ActivityKindReading> = new Map();
 
 /**
@@ -290,10 +323,15 @@ let publishedReadings: ReadonlyMap<string, ActivityKindReading> = new Map();
  * an earlier resolution published, so a plugin removed by a reload leaves its
  * kinds undeclared again rather than filed where it last said.
  */
-export function publishPluginAuditKindReadings(
-  readings: ReadonlyMap<string, ActivityKindReading>
+export function publishPluginAuditKinds(
+  kinds: ReadonlyMap<string, PublishedPluginAuditKind>
 ): void {
-  publishedReadings = new Map(readings);
+  published = new Map(kinds);
+  const readings = new Map<string, ActivityKindReading>();
+  for (const [kind, { reading }] of published) {
+    if (reading) readings.set(kind, reading);
+  }
+  publishedReadings = readings;
 }
 
 /** What a running plugin declared about `kind`, or `undefined`. */
@@ -301,6 +339,14 @@ export function publishedPluginAuditKindReading(
   kind: string
 ): ActivityKindReading | undefined {
   return publishedReadings.get(kind);
+}
+
+/** Every kind the running plugins declared, with its reading and facts. */
+export function publishedPluginAuditKinds(): ReadonlyMap<
+  string,
+  PublishedPluginAuditKind
+> {
+  return published;
 }
 
 /**

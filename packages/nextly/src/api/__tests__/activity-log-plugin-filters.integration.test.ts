@@ -32,6 +32,7 @@ import {
   emptyTheLog,
   get,
   insertActivity,
+  insertSecurity,
   walk,
 } from "./activity-log-requests";
 
@@ -53,6 +54,29 @@ const AI_APPS = {
           ],
         },
         { name: "app", label: "AI app", column: "agentName" },
+      ],
+    },
+  },
+} as unknown as PluginDefinition;
+
+/**
+ * A page-building plugin's kinds: one naming a document in its facts, as the
+ * page builder's code and CSS saves do; one declared the older way, listing
+ * no facts; and one whose facts name no document, the control.
+ */
+const PAGES = {
+  name: "@acme/pages",
+  version: "1.0.0",
+  nextly: "*",
+  contributes: {
+    audit: {
+      kinds: [
+        {
+          kind: "acme-pages.page-code-saved",
+          metadataKeys: ["collection", "entryId", "field"],
+        },
+        { kind: "acme-pages.older" },
+        { kind: "acme-pages.site-code-saved", metadataKeys: ["sha256"] },
       ],
     },
   },
@@ -153,6 +177,63 @@ describe.each(getConfiguredTestDialects())(
         "activity:chatgpt-2",
         "activity:claude",
       ]);
+    });
+
+    it("find a plugin's rows about a document by the target filter, from the facts its kinds declare", async () => {
+      const { t, owner } = await boot(dialect, [PAGES]);
+      const security = (
+        id: string,
+        kind: string,
+        metadata: Record<string, string>,
+        second: number
+      ) => ({
+        id,
+        kind,
+        createdAt: at(10 + second),
+        actorKind: "staff",
+        actorUserId: owner,
+        metadata,
+      });
+      await insertSecurity(t, [
+        security(
+          "code-p1",
+          "acme-pages.page-code-saved",
+          { collection: "posts", entryId: "p1", field: "code" },
+          0
+        ),
+        security(
+          "code-p2",
+          "acme-pages.page-code-saved",
+          { collection: "posts", entryId: "p2", field: "code" },
+          1
+        ),
+        // Written while the plugin still listed its facts; it lists none now.
+        security(
+          "older-p1",
+          "acme-pages.older",
+          { collection: "posts", entryId: "p1" },
+          2
+        ),
+        security(
+          "site",
+          "acme-pages.site-code-saved",
+          { sha256: "3f2a1c9" },
+          3
+        ),
+      ]);
+      expect(await idsOf(owner, { target: "entry:posts:p1" })).toEqual([
+        "security:code-p1",
+        "security:older-p1",
+      ]);
+      expect(await idsOf(owner, { target: "collection:posts" })).toEqual([
+        "security:code-p1",
+        "security:code-p2",
+        "security:older-p1",
+      ]);
+      // The control: every row is listed with no target asked for.
+      expect(await idsOf(owner, { type: "data" })).toEqual(
+        expect.arrayContaining(["security:site", "security:code-p1"])
+      );
     });
 
     it("stop the app from starting when one names a column no filter may match", async () => {

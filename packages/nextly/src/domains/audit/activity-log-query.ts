@@ -63,6 +63,7 @@ import {
   storedId,
   storedName,
 } from "./attribution";
+import { publishedPluginAuditKinds } from "./plugin-audit-kinds";
 import { SECURITY_KINDS, type SecurityKind } from "./security-kinds";
 import {
   SETTINGS_ACTIVITY_NAMESPACES,
@@ -466,25 +467,38 @@ const TARGET_FACTS = {
   entry: [["collection"], ["entryId", "id"]],
 } as const satisfies Record<string, readonly (readonly string[])[]>;
 
-/**
- * The security kinds that can name a target of `kind`: those whose declared
- * facts hold one of each group of `TARGET_FACTS`. Derived from the kinds'
- * declarations, so a kind declared later with those facts is a candidate too.
- */
 /** A condition on `kind` holding one of `kinds`; none when there are none. */
 function candidatesOf(kinds: readonly string[]): Condition {
   return kinds.length === 0 ? null : allOf(kindIn(kinds));
 }
 
+/** Whether `facts` hold one of each group of `TARGET_FACTS[kind]`. */
+function namesTarget(
+  kind: keyof typeof TARGET_FACTS,
+  facts: ReadonlySet<string>
+): boolean {
+  return TARGET_FACTS[kind].every(group => group.some(fact => facts.has(fact)));
+}
+
+/**
+ * The security kinds that can name a target of `kind`: core's and the
+ * running plugins' whose declared facts hold one of each group of
+ * `TARGET_FACTS`, read from their declarations, so a kind declared later
+ * with those facts is a candidate too. A plugin kind that lists no facts is
+ * a candidate as well: nothing says what its rows hold, so they are left to
+ * the refinement in memory, and the database narrows no row the filter could
+ * match.
+ */
 function kindsNaming(kind: keyof typeof TARGET_FACTS): string[] {
-  return Object.entries(SECURITY_KINDS)
-    .filter(([, declared]) => {
-      const facts = declared.facts as readonly string[];
-      return TARGET_FACTS[kind].every(group =>
-        group.some(fact => facts.includes(fact))
-      );
-    })
+  const named = Object.entries(SECURITY_KINDS)
+    .filter(([, declared]) =>
+      namesTarget(kind, new Set<string>(declared.facts))
+    )
     .map(([name]) => name);
+  for (const [name, declared] of publishedPluginAuditKinds()) {
+    if (!declared.facts || namesTarget(kind, declared.facts)) named.push(name);
+  }
+  return named;
 }
 
 const ROLE_TARGET_KINDS: readonly SecurityKind[] = [

@@ -23,7 +23,7 @@ import { sourceCondition, typeCondition } from "../activity-log-predicates";
 import { ACTIVITY_TYPES } from "../activity-types";
 import { ACTIVITY_SOURCES, rowActor } from "../actor-kinds";
 import { activityRowKindReading, auditKindReading } from "../kind-readings";
-import { publishPluginAuditKindReadings } from "../plugin-audit-kinds";
+import { publishPluginAuditKinds } from "../plugin-audit-kinds";
 import { SECURITY_KINDS } from "../security-kinds";
 import { SETTINGS_ACTIVITY_NAMESPACES } from "../settings-activity-namespaces";
 
@@ -128,13 +128,15 @@ const ACTOR_VALUES = [
 const PLUGIN_KIND = "acme.member-joined";
 
 beforeAll(() => {
-  publishPluginAuditKindReadings(
-    new Map([[PLUGIN_KIND, { type: "people", label: "Member joined" }]])
+  publishPluginAuditKinds(
+    new Map([
+      [PLUGIN_KIND, { reading: { type: "people", label: "Member joined" } }],
+    ])
   );
 });
 
 afterAll(() => {
-  publishPluginAuditKindReadings(new Map());
+  publishPluginAuditKinds(new Map());
 });
 
 describe("a Source in the database agrees with rowActor", () => {
