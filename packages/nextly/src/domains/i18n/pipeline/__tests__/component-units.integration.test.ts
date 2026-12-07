@@ -173,9 +173,12 @@ async function made(
   return { kind: "collection", slug: "pages", id: created.item.id };
 }
 
-/** The saved ids of the document's feature instances, in order. */
-async function featureIds(document: TranslatedDocument): Promise<string[]> {
-  const as = { overrideAccess: true, locale: "en" };
+/** The saved ids of the document's feature instances, in order, as read in `locale`. */
+async function featureIds(
+  document: TranslatedDocument,
+  locale = "en"
+): Promise<string[]> {
+  const as = { overrideAccess: true, locale };
   const read =
     document.kind === "single"
       ? await singles().get(document.slug, as)
@@ -470,6 +473,44 @@ describe("translation units of a top-level component", () => {
       expect(
         units.find(each => each.path === `features#${id}.label`)?.suggestion
       ).toBeNull();
+    }
+  );
+
+  it.each(SITES)(
+    "$kind: records the text of an instance a save adds, by the id it is saved with",
+    async ({ dialect, kind }) => {
+      await boot(dialect);
+      const document = await made(kind, {
+        title: "A page",
+        features: [{ label: "Fast" }],
+      });
+      const [first] = await featureIds(document);
+      // A Spanish save adds an instance the write gives its id.
+      const as = { overrideAccess: true, locale: "es", user: { id: "ann" } };
+      const body = {
+        features: [{ id: first, label: "rápido" }, { label: "nuevo" }],
+        _overwrite: true,
+      };
+      const saved =
+        document.kind === "single"
+          ? await singles().update(document.slug, body, as)
+          : await handler().updateEntry(
+              { collectionName: document.slug, entryId: document.id, ...as },
+              body
+            );
+      expect(saved).toMatchObject({ success: true });
+      const ids = await featureIds(document, "es");
+      const added = ids.find(each => each !== first);
+      expect(added).toBeDefined();
+      expect(
+        (await recordsOf(document, "es")).map(row => row.fieldPath)
+      ).toContain(
+        unitProvenancePath([
+          { field: "features" },
+          { row: added as string },
+          { field: "label" },
+        ])
+      );
     }
   );
 

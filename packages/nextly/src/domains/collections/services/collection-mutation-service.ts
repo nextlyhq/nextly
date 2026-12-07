@@ -10163,7 +10163,6 @@ export class CollectionMutationService extends BaseService {
               {
                 collectionName: params.collectionName,
                 claims: provenance.claims,
-                componentWrite: { data: componentFieldData, fields },
                 tableName,
               }
             );
@@ -10221,6 +10220,28 @@ export class CollectionMutationService extends BaseService {
                 ),
               }
             );
+            // The components' text is recorded once their save gave each
+            // instance its id, written into `componentFieldData` in place, in
+            // the language they were saved in.
+            const componentLocale =
+              localizedWrite?.writeLocale ??
+              this.componentSnapshotLocale(params.locale);
+            if (componentLocale !== null) {
+              await this.recordComponentProvenance(tx, {
+                entryId: String(entry.id),
+                locale: componentLocale,
+                companionTableName: localizedWrite?.companionTableName,
+                saved: componentFieldData,
+                fields,
+                parentTable: tableName,
+                savedBy: actorForWrite(params.actor, params.user),
+                provenance: {
+                  collectionName: params.collectionName,
+                  claims: provenance.claims,
+                  promotesDraft: false,
+                },
+              });
+            }
           }
 
           // Write many-to-many junction rows inside the transaction so a junction
@@ -16016,10 +16037,11 @@ export class CollectionMutationService extends BaseService {
        */
       write: EntryWriteContext;
     }
-  ): Promise<void> {
+  ): Promise<Record<string, unknown>> {
     // Cloned here, so each attempt of a retried transaction starts from the
     // caller's own values: the save mutates its input in place, hashing
-    // password fields and assigning row ids.
+    // password fields and assigning row ids. The clone, as the save left it,
+    // is answered: each instance it holds names the row it is stored as.
     const componentData = structuredClone(args.componentFieldData);
     if (this.fieldGroupDataService && Object.keys(componentData).length > 0) {
       await this.fieldGroupDataService.saveComponentDataInTransaction(tx, {
@@ -16061,6 +16083,47 @@ export class CollectionMutationService extends BaseService {
         );
       }
     }
+    return componentData;
+  }
+
+  /**
+   * Records the text of the document's top-level components a write saved, on `tx`, once their
+   * own save gave each instance it added its id: the id its text's path is kept under. `saved` is
+   * the component data as that save left it; nothing is recorded where it holds no field.
+   */
+  private async recordComponentProvenance(
+    tx: TransactionContext,
+    args: {
+      entryId: string;
+      /** The language the components were saved in. */
+      locale: string;
+      /** The document's translation table, where it has one, for a copy's claim. */
+      companionTableName?: string;
+      saved: Record<string, unknown>;
+      fields: readonly unknown[];
+      parentTable: string;
+      savedBy: RequestActor;
+      provenance: {
+        collectionName: string;
+        claims?: ProvenanceClaims;
+        promotesDraft: boolean;
+      };
+    }
+  ): Promise<void> {
+    if (Object.keys(args.saved).length === 0) return;
+    await this.recordWrittenProvenance(tx, {
+      entryId: args.entryId,
+      translation: {
+        writeLocale: args.locale,
+        ...(args.companionTableName === undefined
+          ? {}
+          : { companionTableName: args.companionTableName }),
+      },
+      savedBy: args.savedBy,
+      componentWrite: { data: args.saved, fields: args.fields },
+      parentTable: args.parentTable,
+      provenance: args.provenance,
+    });
   }
 
   /**
@@ -20086,14 +20149,6 @@ export class CollectionMutationService extends BaseService {
                   ? localizedUpdate
                   : null,
               structuresFrom: localizedUpdate,
-              componentWrite: { data: componentFieldData, fields },
-              // The language the components are saved in: the translation's
-              // where there is one, else the one the request names, as the
-              // component save resolves it (`componentLocale` below).
-              componentWriteLocale:
-                localizedUpdate?.writeLocale ??
-                this.componentSnapshotLocale(params.locale) ??
-                undefined,
             });
           }
 
@@ -20140,7 +20195,7 @@ export class CollectionMutationService extends BaseService {
           // threaded through, so an embedded localized component writes its
           // translatable fields to its companion.
           if (!storeAsWorkingDraft) {
-            await this.writeRelations(tx, {
+            const savedComponents = await this.writeRelations(tx, {
               collectionName: params.collectionName,
               entryId: params.entryId,
               tableName,
@@ -20165,6 +20220,29 @@ export class CollectionMutationService extends BaseService {
                 )
               ),
             });
+            // The components' text is recorded once their save gave each
+            // instance it added its id, in the language they were saved in:
+            // the translation's where there is one, else the one the request
+            // names, as the component save resolves it.
+            const componentLocale =
+              localizedUpdate?.writeLocale ??
+              this.componentSnapshotLocale(params.locale);
+            if (componentLocale !== null) {
+              await this.recordComponentProvenance(tx, {
+                entryId: params.entryId,
+                locale: componentLocale,
+                companionTableName: localizedUpdate?.companionTableName,
+                saved: savedComponents,
+                fields,
+                parentTable: tableName,
+                savedBy: actorForWrite(params.actor, params.user),
+                provenance: {
+                  collectionName: params.collectionName,
+                  claims: provenanceClaims,
+                  promotesDraft: Boolean(promotedDraft),
+                },
+              });
+            }
           }
 
           // The write may not move the entry out of a filter that judged it:
