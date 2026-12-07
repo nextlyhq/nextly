@@ -32,7 +32,7 @@ type DrawCard = (viewAllHref: string | undefined) => ReactNode;
  * The View all filters once the AI status is known: with the agents unless AI
  * is turned off; People alone if the status failed; none while it's asked.
  */
-export function viewAllFiltersOf(
+function viewAllFiltersOf(
   status: Pick<UseQueryResult<AIStatus, Error>, "data" | "isError">
 ): ShortcutFilters | undefined {
   if (status.data) {
