@@ -1072,8 +1072,10 @@ A document whose collection or Single has no workflow attached answers `200` wit
 
 - **`title`:** the document's title as the caller reads it. A title a rule withholds from the caller reads `"Untitled"`, never the title itself.
 - **`waitingFor`:** whom the part waits for, named as the document's review state names it: a person (`{ kind: "user", id, name }`) or the roles that may take the step (`{ kind: "roles", roles: [{ id, name }] }`).
+- **`publishable` and `reviewStage`:** whether the part's stage allows publishing, and whether it is a review stage, one a step of kind `approve` leaves, as the review state says them.
+- **`lastMove`:** the review state's last move, narrowed as a list row's is: `{ "kind", "at", "to" }`, or `null` for a part that never moved. A part sent back for changes waits in a writing stage like one never submitted; its `lastMove` (`workflow-request-changes`, into the stage it stands in) is what tells them apart.
 
-A page's titles and names are each read once for the page, however many items it holds. A part waits for the caller in a stage whose primary step they may take (its permission, and who may take it: an approval is never a key's, nor that of the person who brought the part into a stage that refuses self-approval), when it is:
+A page's titles and names are each read once for the page, however many items it holds, and its last moves once for each collection and each Single it holds: two statements for up to 500 items of each. A part left in a stage its workflow no longer has never waits here; it waits as stranded, in Needs attention. A part waits for the caller in a stage whose primary step they may take (its permission, and who may take it: an approval is never a key's, nor that of the person who brought the part into a stage that refuses self-approval), when it is:
 
 - assigned to them, or to a role they hold;
 - assigned to someone who can't take that step on this part, because they lost it or brought the part into a stage that refuses self-approval: such work waits for everyone who can;
