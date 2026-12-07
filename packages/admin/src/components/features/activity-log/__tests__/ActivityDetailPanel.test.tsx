@@ -297,6 +297,15 @@ describe("what happened", () => {
       Browser: expect.stringContaining("Safari 19 on macOS"),
     });
     cleanup();
+    // An owner's row that recorded no IP address says so, rather than
+    // reading like a row the owner's details were withheld from.
+    const blank = open(signIn({ ipAddress: null }));
+    expect(
+      terms(
+        within(blank.dialog).getByRole("region", { name: "Sign-in details" })
+      )["IP address"]
+    ).toBe("Not recorded");
+    cleanup();
     const other = open(signIn({ ipAddress: undefined, userAgent: undefined }));
     expect(
       within(other.dialog).queryByRole("region", { name: "Sign-in details" })

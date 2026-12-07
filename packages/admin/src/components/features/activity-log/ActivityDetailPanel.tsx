@@ -318,37 +318,40 @@ function RowDetails({
       )}
       {ownerOnly && (
         <Section title="Sign-in details" tag="owners only">
-          <DetailList
-            lines={[
-              ...(item.ipAddress
-                ? [
-                    {
-                      term: "IP address",
-                      value: (
-                        <code className="font-mono text-xs">
-                          {item.ipAddress}
-                        </code>
-                      ),
-                    },
-                  ]
-                : []),
-              ...(item.userAgent
-                ? [
-                    {
-                      term: "Browser",
-                      value: browserWords(item.userAgent) ?? item.userAgent,
-                      ...(browserWords(item.userAgent)
-                        ? { note: item.userAgent }
-                        : {}),
-                    },
-                  ]
-                : []),
-            ]}
-          />
+          <DetailList lines={signInLines(item)} />
         </Section>
       )}
     </>
   );
+}
+
+/** What an owner reads where the row recorded nothing. */
+const NOT_RECORDED = (
+  <span className="text-muted-foreground">Not recorded</span>
+);
+
+/**
+ * An owner's sign-in details: the IP address and the browser, each said to
+ * be not recorded where the row holds none, so an owner can tell a blank
+ * from a value withheld.
+ */
+function signInLines(item: ActivityLogItem): DetailLine[] {
+  const browser = item.userAgent ? browserWords(item.userAgent) : undefined;
+  return [
+    {
+      term: "IP address",
+      value: item.ipAddress ? (
+        <code className="font-mono text-xs">{item.ipAddress}</code>
+      ) : (
+        NOT_RECORDED
+      ),
+    },
+    {
+      term: "Browser",
+      value: browser ?? item.userAgent ?? NOT_RECORDED,
+      ...(browser && item.userAgent ? { note: item.userAgent } : {}),
+    },
+  ];
 }
 
 /**

@@ -119,10 +119,22 @@ test("lists the owner's changes newest first, each with its Type", async ({
   });
   const order = await sentences(page);
   const at = (pattern: RegExp) => order.findIndex(each => pattern.test(each));
-  expect(at(revoked)).toBeGreaterThanOrEqual(0);
-  expect(at(revoked)).toBeLessThan(at(created));
-  expect(at(created)).toBeLessThan(at(saved));
-  expect(at(saved)).toBeLessThan(at(signedIn));
+  for (const pattern of [revoked, created, saved, signedIn]) {
+    expect(at(pattern), String(pattern)).toBeGreaterThanOrEqual(0);
+  }
+  // Newest first: each row's instant is no later than the one above it.
+  // Changes made within one second share an instant, and their order is
+  // the read's own tie-break, so the rows are compared by time, not name.
+  const instants = await page
+    .locator("main li")
+    .evaluateAll(rows =>
+      rows.map(each => each.querySelector("time")?.getAttribute("datetime"))
+    );
+  const times = instants.flatMap(each => (each ? [Date.parse(each)] : []));
+  expect(times.length).toBe(order.length);
+  expect([...times].sort((x, y) => y - x)).toEqual(times);
+  // The sign-in that made this file's account came before its changes.
+  expect(at(signedIn)).toBeGreaterThan(at(saved));
   await expect(row(page, saved)).toContainText("Content");
   await expect(row(page, created)).toContainText("People and access");
   await expect(row(page, signedIn).first()).toContainText(
@@ -144,9 +156,16 @@ test("Type keeps sign-ins alone, in the address across a reload, with an owner's
   await expect(
     page.getByRole("button", { name: /^Details: / }).first()
   ).toBeVisible();
-  for (const each of await sentences(page)) {
-    expect(each).toMatch(/signed in|tried to sign in/);
+  // Every row shown is a sign-in or security row, the file's own sign-in
+  // among them, and nothing of another Type.
+  const rows = page.locator("main li");
+  await expect(rows.first()).toBeVisible();
+  for (const each of await rows.all()) {
+    await expect(each).toContainText("Sign-ins and security");
   }
+  expect((await sentences(page)).some(each => /signed in/.test(each))).toBe(
+    true
+  );
 
   await page.reload();
   await expect(page.getByRole("combobox", { name: "Type" })).toHaveText(
