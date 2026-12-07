@@ -1,6 +1,6 @@
 /**
  * One plan from every way in, through the real program: a run that asks
- * today's questions and is answered on a terminal, the same project given
+ * the guided questions and is answered on a terminal, the same project given
  * as flags, and the same project read from a preset file all print the same
  * plan.
  */
@@ -9,8 +9,9 @@ import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ui } from "./clack-recorder";
+import { KEYS, ui } from "./clack-recorder";
 import { documentOf, dryRunPlan, run } from "./flags-harness";
+import { drive, freshTerminal } from "./questions-harness";
 import { makeWorkdir, removeWorkdir } from "./scaffold-harness";
 
 vi.mock("@clack/prompts", async () =>
@@ -19,8 +20,14 @@ vi.mock("@clack/prompts", async () =>
 vi.mock("@nextlyhq/telemetry", async () =>
   (await import("./clack-recorder")).telemetry()
 );
-vi.mock("../connection-test", async importOriginal => ({
-  ...(await importOriginal<typeof import("../connection-test")>()),
+// The guided setup draws on a terminal of the test's own.
+vi.mock("../prompts/guided-terminal", async () =>
+  (await import("./questions-harness")).guidedTerminalModule()
+);
+vi.mock("../connection-test/test-connection", async importOriginal => ({
+  ...(await importOriginal<
+    typeof import("../connection-test/test-connection")
+  >()),
   testConnection: async () => ({
     ok: true,
     server: "PostgreSQL 17.2",
@@ -71,37 +78,48 @@ function printedPlan(shown: string): string {
   return plan.join("\n");
 }
 
-/**
- * Answers each select question in turn, as a person would: clack-recorder
- * answers every question of a kind with one value, so this hands out the
- * next one from `values` each time the select answer is read.
- */
-function selectInTurn(values: string[]): void {
-  Object.defineProperty(ui.answers, "select", {
-    get: () => values.shift(),
-    enumerable: true,
-    configurable: true,
-  });
-}
-
 describe("one plan from every way in", () => {
   it("the questions, the flags and a preset file make the same plan", async () => {
     // On a terminal: the start, the database, the connection string and the
-    // coding agents are asked, and answered as a person would.
-    selectInTurn(["blank", "mysql"]);
-    ui.answers.password = URL;
-    ui.answers.confirm = false;
+    // coding tools are asked, and answered as a person would; the rest come
+    // from the flags and are not asked.
+    freshTerminal();
+    const driver = drive([
+      { on: "◆ How do you want to start?", keys: [KEYS.down, KEYS.enter] },
+      // PostgreSQL is pre-selected on Vercel; MySQL is one down.
+      { on: "◆ Database", keys: [KEYS.down, KEYS.enter] },
+      {
+        on: "◆ MySQL connection string",
+        keys: [
+          ...Array.from({ length: 60 }, () => KEYS.backspace),
+          ...URL,
+          KEYS.enter,
+        ],
+      },
+      {
+        on: "◆ Set up coding tools?",
+        keys: [
+          KEYS.space,
+          KEYS.down,
+          KEYS.space,
+          KEYS.down,
+          KEYS.space,
+          KEYS.enter,
+        ],
+      },
+      {
+        on: "◆ Check your answers before anything is created",
+        keys: [KEYS.enter],
+      },
+    ]);
     const asked = await run(["my-app", ...NOT_ASKED, "--dry-run"], {
       cwd: work,
       tty: true,
     });
+    await driver.done;
     expect(asked.code, asked.stderr).toBe(0);
-    expect(ui.asked.map(question => question.split(":")[0])).toEqual([
-      "select",
-      "select",
-      "password",
-      "confirm",
-    ]);
+    // Only the guided questions asked; no other prompt.
+    expect(ui.asked).toEqual([]);
     const fromQuestions = printedPlan(asked.shown);
 
     // The same answers as flags, without a terminal.

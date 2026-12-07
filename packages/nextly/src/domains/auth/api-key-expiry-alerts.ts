@@ -132,7 +132,7 @@ async function activeAccounts(
  * access check asks, so a role assignment no longer in force counts for
  * nothing.
  */
-async function superAdmins(adapter: DrizzleAdapter): Promise<string[]> {
+export async function superAdmins(adapter: DrizzleAdapter): Promise<string[]> {
   const log = container.has("logger")
     ? container.get<Logger>("logger")
     : consoleLogger;

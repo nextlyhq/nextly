@@ -59,7 +59,10 @@ export function firstUnusable(
 ): { index: number; error: string } | undefined {
   for (const [index, question] of shown.entries()) {
     if (question.kind !== "text" || !question.validate) continue;
-    const error = question.validate((answers[question.id] as string) ?? "");
+    const error = question.validate(
+      (answers[question.id] as string) ?? "",
+      answers
+    );
     if (error) return { index, error };
   }
   return undefined;

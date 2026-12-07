@@ -158,6 +158,35 @@ export function keepDeclaredFacts(
   at: FactsAt
 ): Record<string, unknown> | undefined {
   if (metadata === undefined) return undefined;
+  const { kept, undeclared, credentials } = splitFacts(metadata, facts);
+  reportDroppedFacts(at, undeclared, "undeclared");
+  reportDroppedFacts(at, credentials, "credential");
+  return kept;
+}
+
+/**
+ * The part of a stored row's `metadata` its kind declares, as
+ * {@link keepDeclaredFacts} keeps it when the row is written: for a reader,
+ * so a row written before that projection, or by a writer that went around
+ * it, is shown no key its kind does not declare. Nothing is reported: the
+ * row was written long before this read.
+ */
+export function declaredFactsOf(
+  metadata: Record<string, unknown>,
+  facts: readonly string[]
+): Record<string, unknown> {
+  return splitFacts(metadata, facts).kept;
+}
+
+/** `metadata` split into the facts kept and the keys dropped, and why. */
+function splitFacts(
+  metadata: Record<string, unknown>,
+  facts: readonly string[]
+): {
+  kept: Record<string, unknown>;
+  undeclared: string[];
+  credentials: string[];
+} {
   const kept: Record<string, unknown> = {};
   const undeclared: string[] = [];
   const credentials: string[] = [];
@@ -173,7 +202,5 @@ export function keepDeclaredFacts(
     }
     kept[key] = value;
   }
-  reportDroppedFacts(at, undeclared, "undeclared");
-  reportDroppedFacts(at, credentials, "credential");
-  return kept;
+  return { kept, undeclared, credentials };
 }

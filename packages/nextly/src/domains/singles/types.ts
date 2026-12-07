@@ -117,6 +117,15 @@ export interface GetSingleOptions {
   revisionLocale?: string;
 
   /**
+   * A read of every translation (`translations: "all"`) judged in `locale`
+   * alone, as each other language is asked alone and withheld where its rule
+   * refuses it (`readLanguagesFor`). The translation page's read only.
+   *
+   * @internal
+   */
+  otherLanguagesAskedAlone?: boolean;
+
+  /**
    * The fields to answer with, as a collection read selects them
    * (`shared/lib/field-selection`): a field named `true` is included, a `false`
    * entry is ignored, and a selection that includes nothing answers the whole

@@ -1049,6 +1049,8 @@ export class CollectionsHandler {
     wholeDocumentFallback?: boolean;
     /** Attach `_details`; see `CollectionQueryService.getEntry`. */
     details?: boolean;
+    /** See `CollectionEntryService.getEntry`. @internal */
+    otherLanguagesAskedAlone?: boolean;
   }) {
     return this.entryService.getEntry(params);
   }

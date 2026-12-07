@@ -211,6 +211,20 @@ describe("the box the table scrolls across in", () => {
     expect(region).toHaveAttribute("tabindex", "0");
   });
 
+  it("lays its focus ring over the rows only while the box has keyboard focus", () => {
+    // The ring is a layer the size of the box. Left in place while unfocused,
+    // it lay over every cell, and axe could not tell any cell's background
+    // ("overlapped by another element"), so no row's contrast was checked.
+    restoreWidths = setScrollBoxWidths(1200, 600);
+    render(<DataTableView columns={columns} rows={rows} ariaLabel="Posts" />);
+
+    const ring = scrollBox().nextElementSibling;
+    expect(ring).toHaveAttribute("aria-hidden", "true");
+    // Out of the layout until the box takes keyboard focus, then drawn.
+    expect(ring).toHaveClass("hidden", "peer-focus-visible:block");
+    expect(ring).toHaveClass("peer-focus-visible:outline-ring");
+  });
+
   it("is no stop and no region while the table fits", () => {
     restoreWidths = setScrollBoxWidths(600, 600);
     render(<DataTableView columns={columns} rows={rows} ariaLabel="Posts" />);

@@ -36,12 +36,18 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   grantTo,
   superAdminUser,
+  userWhoMay,
 } from "../../__tests__/fixtures/permission-holders";
 import { defineCollection, defineSingle, text } from "../../config";
 import { getDialectTables } from "../../database/index";
 import { POOL_WAIT_TIMEOUT_CODE } from "../../database/pool-wait-code";
 import { forgetAILock, recordAILock } from "../../domains/ai/ai-switch";
 import { presetHolder } from "../../domains/audit/__tests__/activity-log-viewers";
+import {
+  DEFAULT_AUTH_MAX_AGE_MS,
+  resolveAuditRetentionConfig,
+  setAuditRetention,
+} from "../../domains/audit/retention-config";
 import { SECURITY_KINDS } from "../../domains/audit/security-kinds";
 import {
   createTestNextly,
@@ -98,6 +104,7 @@ let current: TestNextly | undefined;
 afterEach(async () => {
   forgetAILock();
   ruleFailure.on = false;
+  setAuditRetention(undefined);
   await current?.destroy();
   current = undefined;
 });
@@ -198,6 +205,27 @@ async function boot(
     });
   await emptyTheLog(t);
   return { t, owner, admin, editor, outsider, post, post2, hidden };
+}
+
+/** The display names the people of a case are given, apart from their ids. */
+const NAMES = {
+  owner: "Olivia Owner",
+  admin: "Adam Admin",
+  editor: "Edith Editor",
+} as const;
+
+/**
+ * Gives the fixture's people display names that differ from their ids, so an
+ * answer that gives an id where a name belongs, or the reverse, is told apart.
+ */
+async function nameThePeople(t: TestNextly, people: People): Promise<void> {
+  for (const who of ["owner", "admin", "editor"] as const) {
+    await t.adapter.update(
+      "users",
+      { name: NAMES[who] },
+      { and: [{ column: "id", op: "=", value: people[who] }] }
+    );
+  }
 }
 
 /** What a fixture row is filed under, stated by hand. */
@@ -1327,6 +1355,530 @@ describe.each(getConfiguredTestDialects())(
       for (const answer of answers) {
         expect(answer).toEqual({ items: [], hasNext: false });
       }
+    });
+
+    it("names the person and the key a row is by, only where its words already name them", async () => {
+      const f = await boot(dialect);
+      await nameThePeople(f.t, f);
+      const keysReader = await userWhoMay(f.t, "al-keys-reader", "read", [
+        "activity-log",
+        POSTS,
+        "api-keys",
+      ]);
+      const onPost = {
+        collection: POSTS,
+        subjectKind: "collection",
+        entryId: f.post,
+      };
+      await insertActivity(f.t, [
+        {
+          id: "by-editor",
+          createdAt: at(9),
+          actorType: "user",
+          userId: f.editor,
+          userName: NAMES.editor,
+          ...onPost,
+        },
+        {
+          id: "agent-for-admin",
+          createdAt: at(8),
+          actorType: "user",
+          userId: f.admin,
+          userName: NAMES.admin,
+          agentName: "Claude Code",
+          door: "command",
+          ...onPost,
+        },
+        {
+          id: "agent-through-key",
+          createdAt: at(7),
+          actorType: "apiKey",
+          userId: KEY_ID,
+          agentName: "Claude Code",
+          door: "command",
+          ...onPost,
+        },
+        {
+          id: "by-key",
+          createdAt: at(6),
+          actorType: "apiKey",
+          userId: KEY_ID,
+          ...onPost,
+        },
+        {
+          id: "by-deleted-person",
+          createdAt: at(5),
+          actorType: "user",
+          userId: "al-no-such-person",
+          ...onPost,
+        },
+      ]);
+      const customer = (principalId: string) => ({
+        kind: "shop.order-placed",
+        actorKind: "shop:customer",
+        actorPrincipalKind: "shop:customer",
+        actorPrincipalId: principalId,
+      });
+      await insertSecurity(f.t, [
+        { id: "customer", createdAt: at(4), ...customer("ana@example.com") },
+        {
+          id: "erased-customer",
+          createdAt: at(3),
+          ...customer("digest-of-an-erased-customer"),
+          identityErasedAt: at(1),
+        },
+      ]);
+
+      // Every reader: a person or key named is one the words already name.
+      const byReader = new Map<string, Map<string, Item>>();
+      for (const reader of [f.owner, f.admin, f.editor, keysReader]) {
+        const read = await page(reader, { limit: "100" });
+        const items = new Map(
+          read.items.map(item => [item.id.replace(/^[a-z]+:/, ""), item])
+        );
+        byReader.set(reader, items);
+        for (const item of read.items) {
+          const actor = item.actor as Item["actor"] & {
+            person?: { id: string | null; name: string };
+            key?: { id: string; name: string | null; madeBy: string | null };
+          };
+          if (actor.person) {
+            expect(actor.words, item.id).toContain(actor.person.name);
+          }
+          // A key the words do not name goes only to a reader of API key
+          // changes, which the Editor is not.
+          if (reader === f.editor && actor.key) {
+            expect(actor.words, item.id).toContain(actor.key.name);
+          }
+        }
+      }
+
+      const owner = byReader.get(f.owner) as Map<string, Item>;
+      const actorOf = (id: string) =>
+        (owner.get(id) as Item).actor as Item["actor"] & {
+          person?: { id: string | null; name: string };
+        };
+      expect(actorOf("by-editor")).toMatchObject({
+        person: { id: f.editor, name: NAMES.editor },
+      });
+      expect(actorOf("by-editor")).not.toHaveProperty("key");
+      // An agent's person is the one it acted for.
+      expect(actorOf("agent-for-admin")).toMatchObject({
+        person: { id: f.admin, name: NAMES.admin },
+      });
+      // Through a key, the key's maker, as the words name them.
+      expect(actorOf("agent-through-key")).toMatchObject({
+        person: { id: f.owner, name: NAMES.owner },
+        key: { id: KEY_ID, name: "Till sync", madeBy: NAMES.owner },
+      });
+      // A key's own row names no person.
+      expect(actorOf("by-key")).not.toHaveProperty("person");
+      expect(actorOf("by-key")).toMatchObject({
+        key: { id: KEY_ID, name: "Till sync" },
+      });
+      // A person whose account is gone is named by no one.
+      expect(actorOf("by-deleted-person").words).toBe("Deleted user");
+      expect(actorOf("by-deleted-person")).not.toHaveProperty("person");
+      // A plugin-defined person by the words they are shown, never an id.
+      expect(actorOf("customer").person).toEqual({
+        id: null,
+        name: actorOf("customer").words,
+      });
+      expect(actorOf("erased-customer").words).toBe("Deleted user");
+      expect(actorOf("erased-customer")).not.toHaveProperty("person");
+      // The Editor reads the agent's row through the key, without the key.
+      const editorRow = byReader
+        .get(f.editor)
+        ?.get("agent-through-key") as Item;
+      expect(editorRow.actor.words).toBe(actorOf("agent-through-key").words);
+      expect(editorRow.actor).not.toHaveProperty("key");
+      expect(
+        (byReader.get(keysReader)?.get("agent-through-key") as Item).actor
+      ).toMatchObject({ key: { id: KEY_ID, name: "Till sync" } });
+    });
+
+    it("says who made a key on its own row only to a reader who may read API key changes", async () => {
+      const f = await boot(dialect);
+      await nameThePeople(f.t, f);
+      const keysReader = await userWhoMay(f.t, "al-keys-reader", "read", [
+        "activity-log",
+        POSTS,
+        "api-keys",
+      ]);
+      await insertActivity(f.t, [
+        {
+          id: "by-key",
+          createdAt: at(6),
+          actorType: "apiKey",
+          userId: KEY_ID,
+          collection: POSTS,
+          subjectKind: "collection",
+          entryId: f.post,
+        },
+      ]);
+      await insertSecurity(f.t, [
+        {
+          id: "key-made",
+          kind: "api-key-created",
+          createdAt: at(5),
+          actorKind: "staff",
+          actorUserId: f.owner,
+          metadata: { apiKeyId: KEY_ID, name: "Till sync" },
+        },
+      ]);
+      const keyRowOf = async (reader: string) => {
+        const read = await page(reader, { limit: "100" });
+        return {
+          ids: read.items.map(item => item.id),
+          actor: read.items.find(item => item.id === "activity:by-key")
+            ?.actor as Item["actor"] & {
+            key?: { id: string; name: string | null; madeBy: string | null };
+          },
+        };
+      };
+      const lister = await keyRowOf(keysReader);
+      const editor = await keyRowOf(f.editor);
+      const owner = await keyRowOf(f.owner);
+      // The control: the same rule shows the key's change to the reader of
+      // the API keys list and the owner, and not to the Editor.
+      expect(lister.ids).toContain("security:key-made");
+      expect(owner.ids).toContain("security:key-made");
+      expect(editor.ids).not.toContain("security:key-made");
+      // Both read the key's own row, worded alike.
+      expect(editor.actor.words).toBe(lister.actor.words);
+      expect(lister.actor.key).toEqual({
+        id: KEY_ID,
+        name: "Till sync",
+        madeBy: NAMES.owner,
+      });
+      expect(owner.actor.key?.madeBy).toBe(NAMES.owner);
+      expect(editor.actor.key).toEqual({
+        id: KEY_ID,
+        name: "Till sync",
+        madeBy: null,
+      });
+    });
+
+    it("says a deleted entry's target is gone, with no id or title, and a live one's is not", async () => {
+      const f = await boot(dialect);
+      const gone = String(
+        (
+          await f.t.nextly.create({
+            collection: POSTS,
+            data: { title: "Gone" },
+          })
+        ).item.id
+      );
+      await f.t.nextly.delete({ collection: POSTS, id: gone });
+      await insertActivity(f.t, [
+        {
+          id: "gone-saved",
+          createdAt: at(9),
+          actorType: "user",
+          userId: f.owner,
+          collection: POSTS,
+          subjectKind: "collection",
+          entryId: gone,
+          entryTitle: "Gone",
+        },
+        {
+          id: "live-saved",
+          createdAt: at(8),
+          actorType: "user",
+          userId: f.owner,
+          collection: POSTS,
+          subjectKind: "collection",
+          entryId: f.post,
+          entryTitle: "Gift cards are back",
+        },
+      ]);
+      await insertSecurity(f.t, [
+        {
+          id: "gone-previewed",
+          kind: "preview-link-minted",
+          createdAt: at(7),
+          actorKind: "staff",
+          actorUserId: f.owner,
+          metadata: {
+            scope: "collection",
+            collection: POSTS,
+            entryId: gone,
+            linkId: "pl-gone",
+            generation: 1,
+            expiresAt: "2026-12-31T00:00:00.000Z",
+          },
+        },
+      ]);
+      const goneTarget = { kind: "entry", slug: POSTS, exists: false };
+      for (const reader of [f.owner, f.editor]) {
+        const read = await page(reader, { limit: "100" });
+        const targetOf = (id: string) =>
+          read.items.find(item => item.id === id)?.target;
+        expect(targetOf("activity:gone-saved"), reader).toEqual(goneTarget);
+        expect(targetOf("activity:live-saved"), reader).toEqual({
+          kind: "entry",
+          slug: POSTS,
+          id: f.post,
+          label: "Gift cards are back",
+          exists: true,
+        });
+      }
+      // The owner is shown the deleted entry's preview link too, as gone.
+      const owner = await page(f.owner, { limit: "100" });
+      expect(
+        owner.items.find(item => item.id === "security:gone-previewed")?.target
+      ).toEqual(goneTarget);
+    });
+
+    it("offers the retention windows the site prunes with: its configured ones, else a reloaded one", async () => {
+      const f = await boot(dialect);
+      const retentionOf = async () =>
+        (
+          (await (await get(f.editor, ["activity-log", "filters"])).json()) as {
+            retention: unknown;
+          }
+        ).retention;
+      const DAY = 24 * 60 * 60 * 1000;
+      // This test app configures no retention, so nothing is pruned: kept
+      // forever, the agents' reads' built-in window aside.
+      // Agents' reads are content activity, kept as long as it is: no pass
+      // prunes them apart, so no window of their own is claimed.
+      expect(await retentionOf()).toEqual({
+        activityMaxAgeMs: false,
+        securityMaxAgeMs: false,
+        agentReadsMaxAgeMs: false,
+      });
+      // The windows the site was configured with, defaults included.
+      const config = f.t.getService("config");
+      config.auditRetention = resolveAuditRetentionConfig({
+        activityMaxAgeMs: 30 * DAY,
+      });
+      expect(await retentionOf()).toEqual({
+        activityMaxAgeMs: 30 * DAY,
+        securityMaxAgeMs: DEFAULT_AUTH_MAX_AGE_MS,
+        agentReadsMaxAgeMs: 30 * DAY,
+      });
+      // A configuration saved since boot is the one the passes prune with.
+      setAuditRetention(
+        resolveAuditRetentionConfig({
+          activityMaxAgeMs: 365 * DAY,
+          authMaxAgeMs: false,
+        })
+      );
+      expect(await retentionOf()).toEqual({
+        activityMaxAgeMs: 365 * DAY,
+        securityMaxAgeMs: false,
+        agentReadsMaxAgeMs: 365 * DAY,
+      });
+    });
+
+    it("says the agent choices are incomplete when there are more agents than it offers", async () => {
+      const f = await boot(dialect);
+      const agentRows = (from: number, count: number) =>
+        Array.from({ length: count }, (_, i) => ({
+          createdAt: at(from + i),
+          actorType: "user",
+          userId: f.admin,
+          agentName: `Agent ${String(from + i).padStart(4, "0")}`,
+          collection: POSTS,
+          subjectKind: "collection",
+        }));
+      type Choices = { agents?: string[]; incomplete: boolean };
+      const choicesOf = async (userId: string) =>
+        (await (
+          await get(userId, ["activity-log", "filters"])
+        ).json()) as Choices;
+      // The control: as many agents as are offered, every one offered, and
+      // the answer whole, to an owner and to a reader of people alike.
+      await insertActivity(f.t, agentRows(0, 500));
+      for (const reader of [f.owner, f.admin]) {
+        const whole = await choicesOf(reader);
+        expect(whole.agents, reader).toHaveLength(500);
+        expect(whole.incomplete, reader).toBe(false);
+      }
+      // One more: still five hundred offered, and the answer says some are
+      // missing.
+      await insertActivity(f.t, agentRows(500, 1));
+      for (const reader of [f.owner, f.admin]) {
+        const cut = await choicesOf(reader);
+        expect(cut.agents, reader).toHaveLength(500);
+        expect(cut.incomplete, reader).toBe(true);
+      }
+    });
+
+    it("says whether each row names who acted, by structure rather than words", async () => {
+      const f = await boot(dialect);
+      await insertActivity(f.t, [
+        {
+          id: "by-editor",
+          createdAt: at(9),
+          actorType: "user",
+          userId: f.editor,
+          userName: f.editor,
+          collection: POSTS,
+          subjectKind: "collection",
+        },
+        {
+          id: "by-system",
+          createdAt: at(8),
+          actorType: "system",
+          userId: "system",
+          collection: POSTS,
+          subjectKind: "collection",
+        },
+      ]);
+      await insertSecurity(f.t, [
+        {
+          id: "failed-sign-in",
+          kind: "login-failed",
+          createdAt: at(7),
+          actorKind: "anonymous",
+        },
+        { id: "unrecorded", kind: "csrf-failed", createdAt: at(6) },
+      ]);
+      const read = await page(f.owner, { limit: "100" });
+      const actorOf = (id: string) =>
+        read.items.find(item => item.id === id)?.actor as Item["actor"] & {
+          variant?: string;
+        };
+      expect(actorOf("activity:by-editor")).toMatchObject({
+        kind: "person",
+        variant: "named",
+      });
+      expect(actorOf("activity:by-system")).toMatchObject({
+        kind: "system",
+        variant: "named",
+      });
+      expect(actorOf("security:failed-sign-in")).toMatchObject({
+        kind: "person",
+        variant: "anonymous",
+      });
+      expect(actorOf("security:unrecorded")).toMatchObject({
+        kind: "system",
+        variant: "unrecorded",
+      });
+    });
+
+    it("offers a reader without the settings permission the site's time zone, or none where none is set", async () => {
+      const f = await boot(dialect);
+      const timezoneOf = async () =>
+        (
+          (await (await get(f.editor, ["activity-log", "filters"])).json()) as {
+            timezone: unknown;
+          }
+        ).timezone;
+      // The control: the Editor may not read the settings.
+      expect(
+        (await get(f.editor, ["general-settings"])).status
+      ).toBeGreaterThanOrEqual(400);
+      // None set: none, so days group in the reader's own zone.
+      expect(await timezoneOf()).toBeNull();
+      await f.t
+        .getService("generalSettingsService")
+        .updateSettings({ timezone: "Asia/Karachi" });
+      expect(await timezoneOf()).toBe("Asia/Karachi");
+    });
+
+    it("narrows the Editor to a colleague's rows they could already see, and no others", async () => {
+      const f = await boot(dialect);
+      // The Admin acted on a collection the Editor reads, and on one whose
+      // rule refuses the Editor; the owner acted on the first.
+      await insertActivity(f.t, [
+        {
+          id: "a-admin-post",
+          createdAt: at(9),
+          actorType: "user",
+          userId: f.admin,
+          collection: POSTS,
+          subjectKind: "collection",
+        },
+        {
+          id: "a-admin-locked",
+          createdAt: at(8),
+          actorType: "user",
+          userId: f.admin,
+          collection: LOCKED,
+          subjectKind: "collection",
+        },
+        {
+          id: "a-owner-post",
+          createdAt: at(7),
+          actorType: "user",
+          userId: f.owner,
+          collection: POSTS,
+          subjectKind: "collection",
+        },
+      ]);
+      const seenAll = await seen(f.editor);
+      // The control: the Editor sees the colleagues' rows on posts, and not
+      // the Admin's on the locked collection.
+      expect(seenAll).toEqual(
+        expect.arrayContaining(["admin-post", "owner-post"])
+      );
+      expect(seenAll).not.toContain("admin-locked");
+      // By the Admin's id, as an item gives it: only the Admin's rows the
+      // Editor could already see.
+      const byAdmin = await seen(f.editor, { who: `user:${f.admin}` });
+      expect(byAdmin).toEqual(["admin-post"]);
+      for (const label of byAdmin) expect(seenAll).toContain(label);
+    });
+
+    it("shows an entry's row, a Single's row and an agent's read only the facts their kinds declare", async () => {
+      const f = await boot(dialect);
+      // Raw rows, each with a key its kind does not declare beside ones it
+      // does, as a row written around the projection would hold them.
+      const planted = { planted: "a value nobody reviewed" };
+      // A Single's row names its document, as its writer records it.
+      const single = await f.t.nextly.updateSingle({
+        slug: OPEN_SINGLE,
+        data: { headline: "Open on Sunday", _overwrite: true },
+      });
+      await insertActivity(f.t, [
+        {
+          id: "entry-saved",
+          createdAt: at(9),
+          actorType: "user",
+          userId: f.owner,
+          collection: POSTS,
+          subjectKind: "collection",
+          entryId: f.post,
+          metadata: { published: true, changedFields: ["title"], ...planted },
+        },
+        {
+          id: "single-saved",
+          createdAt: at(8),
+          actorType: "user",
+          userId: f.owner,
+          collection: OPEN_SINGLE,
+          subjectKind: "single",
+          entryId: String(single.item.id),
+          metadata: { locales: ["en"], ...planted },
+        },
+        {
+          id: "agent-read",
+          createdAt: at(7),
+          actorType: "user",
+          userId: f.owner,
+          action: "read",
+          agentName: "Cursor",
+          door: "command",
+          collection: POSTS,
+          subjectKind: "collection",
+          entryId: f.post,
+          metadata: { shared: true, ...planted },
+        },
+      ]);
+      const read = await page(f.owner, { limit: "100" });
+      const factsOf = (id: string) =>
+        read.items.find(item => item.id === `activity:${id}`)?.facts;
+      // The control: the agent's read is one, filed under its own kind.
+      expect(
+        read.items.find(item => item.id === "activity:agent-read")?.kind.id
+      ).toBe("agent-read");
+      expect(factsOf("entry-saved")).toEqual({ published: true });
+      expect(factsOf("single-saved")).toEqual({ locales: ["en"] });
+      expect(factsOf("agent-read")).toEqual({ shared: true });
+      expect(JSON.stringify(read.items)).not.toContain("a value nobody");
     });
   }
 );
