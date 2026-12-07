@@ -478,8 +478,17 @@ describe("a filter the read refused", () => {
       .mockReturnValueOnce(new Promise(() => undefined));
     // Any error drawn, even for one paint, is caught as it is added.
     let alerted = false;
-    const watch = new MutationObserver(() => {
-      if (document.querySelector("[role=alert]")) alerted = true;
+    const watch = new MutationObserver(records => {
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          if (
+            node instanceof Element &&
+            (node.matches("[role=alert]") || node.querySelector("[role=alert]"))
+          ) {
+            alerted = true;
+          }
+        }
+      }
     });
     watch.observe(document.body, { childList: true, subtree: true });
     renderScreen("?who=user:gone&type=content");

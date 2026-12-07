@@ -254,6 +254,18 @@ describe("what a sentence names", () => {
     });
   });
 
+  it("names a content row the read gave only a collection by that collection, unlinked and never as deleted", () => {
+    const sentence = sentenceOf(
+      item({ target: { kind: "collection", slug: "posts" } }),
+      names
+    );
+    expect(sentence.kind === "phrase" && sentence.target).toEqual({
+      text: "an entry in Blog posts",
+      quoted: false,
+      gone: false,
+    });
+  });
+
   it("links an entry that exists, quoted by its title", () => {
     const sentence = sentenceOf(item(), names);
     expect(sentence.kind === "phrase" && sentence.target).toEqual({
