@@ -17,24 +17,44 @@ import { CardTierContext } from "@admin/components/features/widgets/frame/tier";
 
 import { TeamActivityCard, type TeamActivityCardProps } from "./TeamActivity";
 
-// The grants the reader holds, and whether AI is turned off for the site, set
-// per case: no grant and AI on by default.
+// The grants the reader holds, and the AI status, set per case: no grant, and
+// the status answered with AI on, by default. `asked` counts the status asks.
 const reader = vi.hoisted(() => ({
   held: [] as string[],
-  aiReason: undefined as string | undefined,
+  ai: { kind: "answered" } as
+    | { kind: "pending" }
+    | { kind: "answered"; reason?: string }
+    | { kind: "failed" },
+  asked: 0,
 }));
-vi.mock("@admin/hooks/useHasPermission", () => ({
-  useHasPermission: () => (slug: string) => reader.held.includes(slug),
-}));
+// Only the grant check is the case's; the rest of the reader's access is the real hook's.
+vi.mock("@admin/hooks/useCurrentUserPermissions", async importOriginal => {
+  const actual =
+    await importOriginal<
+      typeof import("@admin/hooks/useCurrentUserPermissions")
+    >();
+  return {
+    ...actual,
+    useCurrentUserPermissions: () => ({
+      ...actual.useCurrentUserPermissions(),
+      hasPermission: (slug: string) => reader.held.includes(slug),
+    }),
+  };
+});
 vi.mock("@admin/hooks/queries/useAIStatus", () => ({
-  useAIStatus: () => ({
-    data:
-      reader.aiReason === undefined ? undefined : { reason: reader.aiReason },
-  }),
+  useAIStatus: () => {
+    reader.asked += 1;
+    const { ai } = reader;
+    return {
+      data: ai.kind === "answered" ? { reason: ai.reason } : undefined,
+      isError: ai.kind === "failed",
+    };
+  },
 }));
 afterEach(() => {
   reader.held = [];
-  reader.aiReason = undefined;
+  reader.ai = { kind: "answered" };
+  reader.asked = 0;
 });
 
 /** One row of the card's data, as JSON carries it. */
@@ -164,6 +184,8 @@ describe("the Team activity card", () => {
     );
     expect(titles()).toEqual(["Doc 1", "Doc 2", "Doc 3"]);
     expect(screen.queryByTestId("list-card-footer")).not.toBeInTheDocument();
+    // Nor is it asked whether AI is on, which only View all needs.
+    expect(reader.asked).toBe(0);
     unmount();
 
     // And an answer no longer than the rows drawn draws them all, and no footer either.
@@ -194,7 +216,7 @@ describe("the Team activity card", () => {
 
   it("opens Source People alone from View all while AI is turned off for the site", () => {
     reader.held = ["read-activity-log"];
-    reader.aiReason = "turned-off";
+    reader.ai = { kind: "answered", reason: "turned-off" };
     draw([1, 2].map(n => row(n)));
     const opened = new URL(
       screen.getByTestId("list-card-footer").getAttribute("href") ?? "",
@@ -204,6 +226,27 @@ describe("the Team activity card", () => {
       types: ["content", "settings"],
       sources: ["people"],
     });
+  });
+
+  it("draws no View all until the AI status has answered, the rows already there", () => {
+    reader.held = ["read-activity-log"];
+    reader.ai = { kind: "pending" };
+    draw([1, 2].map(n => row(n)));
+    expect(titles()).toEqual(["Doc 1", "Doc 2"]);
+    expect(screen.queryByTestId("list-card-footer")).not.toBeInTheDocument();
+  });
+
+  it("opens Source People alone from View all when the AI status can't be read", () => {
+    reader.held = ["read-activity-log"];
+    reader.ai = { kind: "failed" };
+    draw([1, 2].map(n => row(n)));
+    const opened = new URL(
+      screen.getByTestId("list-card-footer").getAttribute("href") ?? "",
+      "http://x"
+    );
+    expect(parseActivityLogAddress(opened.searchParams).sources).toEqual([
+      "people",
+    ]);
   });
 
   it("links each row to the entry or Single it is about, and a deletion to nothing", () => {

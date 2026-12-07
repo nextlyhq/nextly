@@ -6,7 +6,7 @@
  *
  * @module components/features/activity-log/__tests__/activity-log-shortcuts.test
  */
-import { renderHook } from "@testing-library/react";
+import { render, renderHook, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { parseActivityLogAddress } from "../activity-log-address";
@@ -16,28 +16,51 @@ import {
   personFilters,
   teamActivityFilters,
   useActivityLogShortcut,
-  useTeamActivityShortcut,
   type ShortcutFilters,
 } from "../activity-log-shortcuts";
+import { TeamActivityViewAll } from "../TeamActivityViewAll";
 
-// The grants the reader holds and the AI status, set per case.
+// The grants the reader holds and the AI status, set per case: the status
+// is asked for (`asked`), answered with a reason, or failed.
 const reader = vi.hoisted(() => ({
   held: [] as string[],
-  aiReason: undefined as string | undefined,
+  ai: { kind: "pending" } as
+    | { kind: "pending" }
+    | { kind: "answered"; reason?: string }
+    | { kind: "failed" },
+  asked: 0,
 }));
-vi.mock("@admin/hooks/useHasPermission", () => ({
-  useHasPermission: () => (slug: string) => reader.held.includes(slug),
+vi.mock("@admin/hooks/useCurrentUserPermissions", () => ({
+  useCurrentUserPermissions: () => ({
+    hasPermission: (slug: string) => reader.held.includes(slug),
+  }),
 }));
 vi.mock("@admin/hooks/queries/useAIStatus", () => ({
-  useAIStatus: () => ({
-    data:
-      reader.aiReason === undefined ? undefined : { reason: reader.aiReason },
-  }),
+  useAIStatus: () => {
+    reader.asked += 1;
+    const { ai } = reader;
+    return {
+      data: ai.kind === "answered" ? { reason: ai.reason } : undefined,
+      isError: ai.kind === "failed",
+    };
+  },
 }));
 beforeEach(() => {
   reader.held = [];
-  reader.aiReason = undefined;
+  reader.ai = { kind: "pending" };
+  reader.asked = 0;
 });
+
+/** The card's View all as `TeamActivityViewAll` hands it over. */
+function viewAll(): string | undefined {
+  render(
+    <TeamActivityViewAll>
+      {href => <span data-testid="view-all">{href ?? "none"}</span>}
+    </TeamActivityViewAll>
+  );
+  const href = screen.getByTestId("view-all").textContent;
+  return href === "none" ? undefined : (href ?? undefined);
+}
 
 /** What the page opens with at `href`, read as the page reads its address. */
 function opened(href: string | undefined) {
@@ -104,20 +127,46 @@ describe("who is offered a shortcut", () => {
         .current
     ).toBeDefined();
   });
+});
 
-  it("View all asks whether AI is off, and leaves the agents out when it is", () => {
+describe("the Team activity card's View all", () => {
+  it("asks for the AI status only for a reader who may open the log, and offers them nothing", () => {
+    reader.held = ["read-posts"];
+    reader.ai = { kind: "answered" };
+    expect(viewAll()).toBeUndefined();
+    expect(reader.asked).toBe(0);
+  });
+
+  it("offers nothing until the AI status has answered, so it never names the agents early", () => {
     reader.held = ["read-activity-log"];
-    expect(
-      opened(renderHook(() => useTeamActivityShortcut()).result.current).sources
-    ).toEqual(["people", "agents"]);
-    reader.aiReason = "turned-off";
-    expect(
-      opened(renderHook(() => useTeamActivityShortcut()).result.current).sources
-    ).toEqual(["people"]);
-    // AI that isn't installed is not AI turned off: agents may still act.
-    reader.aiReason = "no-ai-package";
-    expect(
-      opened(renderHook(() => useTeamActivityShortcut()).result.current).sources
-    ).toEqual(["people", "agents"]);
+    expect(viewAll()).toBeUndefined();
+    expect(reader.asked).toBeGreaterThan(0);
+  });
+
+  it("names people and their agents once AI is known to be on, or not installed", () => {
+    reader.held = ["read-activity-log"];
+    reader.ai = { kind: "answered" };
+    expect(opened(viewAll()).sources).toEqual(["people", "agents"]);
+  });
+
+  it("names people alone while AI is turned off", () => {
+    reader.held = ["read-activity-log"];
+    reader.ai = { kind: "answered", reason: "turned-off" };
+    expect(opened(viewAll())).toMatchObject({
+      types: ["content", "settings"],
+      sources: ["people"],
+    });
+  });
+
+  it("names people alone when the AI status can't be read, the side that is right either way", () => {
+    reader.held = ["read-activity-log"];
+    reader.ai = { kind: "failed" };
+    expect(opened(viewAll()).sources).toEqual(["people"]);
+  });
+
+  it("keeps the agents where AI isn't installed, which is not AI turned off", () => {
+    reader.held = ["read-activity-log"];
+    reader.ai = { kind: "answered", reason: "no-ai-package" };
+    expect(opened(viewAll()).sources).toEqual(["people", "agents"]);
   });
 });

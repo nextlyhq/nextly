@@ -10,8 +10,7 @@
  * @module components/features/activity-log/activity-log-shortcuts
  */
 
-import { useAIStatus } from "@admin/hooks/queries/useAIStatus";
-import { useHasPermission } from "@admin/hooks/useHasPermission";
+import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
 
 import {
   activityLogHref,
@@ -66,15 +65,15 @@ export function documentFilters(document: HistoryDocument): ShortcutFilters {
  * and undefined for anyone else, so no shortcut is drawn. A list with a
  * shortcut on every row asks once and builds each row's address from it.
  *
- * Asked of the signed-in reader's permissions answer, the one the page's own
- * route reads, through the light hook rather than the router-bound one: a
- * shortcut sits inside other screens, the History panel among them, and needs
- * the grant alone. Super admins hold it, as they hold every grant.
+ * Asked as the page's own route guard asks it, of the same hook: an answer a
+ * change has invalidated, or one from before a timed role ended, doesn't
+ * count, and super admins hold the grant. The hook keeps its answer for the
+ * screen, so a shortcut mounted late asks the server nothing.
  */
 export function useActivityLogHrefs():
   | ((filters: ShortcutFilters) => string)
   | undefined {
-  const hasPermission = useHasPermission();
+  const { hasPermission } = useCurrentUserPermissions();
   return hasPermission(ACTIVITY_LOG_PERMISSION) ? activityLogHref : undefined;
 }
 
@@ -86,16 +85,4 @@ export function useActivityLogShortcut(
   filters: ShortcutFilters
 ): string | undefined {
   return useActivityLogHrefs()?.(filters);
-}
-
-/**
- * The Team activity card's "View all". Whether AI is turned off is asked as
- * every AI control asks it; until the answer arrives the agents are offered,
- * and the page drops the choice itself if the read refuses it.
- */
-export function useTeamActivityShortcut(): string | undefined {
-  const status = useAIStatus();
-  return useActivityLogShortcut(
-    teamActivityFilters(status.data?.reason === "turned-off")
-  );
 }

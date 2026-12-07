@@ -6,7 +6,7 @@
  * Lists API keys with client-side search, pagination, and column visibility.
  * Clicking a row opens the edit dialog for active keys; per-row actions cover
  * the key's activity (where the page offers it), edit and revoke. Revoked keys
- * are read-only (no row click, no actions).
+ * are read-only: no row click, and only their activity among the actions.
  */
 
 import { Skeleton, Badge } from "@nextlyhq/ui";
@@ -293,11 +293,9 @@ export const ApiKeyTable: React.FC<ApiKeyTableProps> = ({
 
   const rowActions = useCallback(
     (key: ApiKeyMeta): RowAction<ApiKeyMeta>[] => {
-      if (!key.isActive) return [];
-      // Offered only where the endpoint behind them would agree. Editing
-      // answers to `update-api-keys`; revoking accepts `delete-api-keys` or
-      // that same umbrella.
       const actions: RowAction<ApiKeyMeta>[] = [];
+      // A key's activity is offered whether or not it is still active: what
+      // a revoked key did is the likeliest reason to look it up.
       if (activityHrefOf) {
         const href = activityHrefOf(key);
         actions.push({
@@ -312,6 +310,11 @@ export const ApiKeyTable: React.FC<ApiKeyTableProps> = ({
           onSelect: () => navigateTo(href),
         });
       }
+      // A revoked key is read-only: nothing to edit or revoke. The rest is
+      // offered only where the endpoint behind it would agree. Editing answers
+      // to `update-api-keys`; revoking accepts `delete-api-keys` or that same
+      // umbrella.
+      if (!key.isActive) return actions;
       if (canEdit) {
         actions.push({
           id: "edit",

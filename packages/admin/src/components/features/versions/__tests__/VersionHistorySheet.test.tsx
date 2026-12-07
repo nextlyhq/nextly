@@ -86,10 +86,19 @@ import { VersionHistorySheet } from "../VersionHistorySheet";
 // The grants the reader holds, set per case: none by default. Only the grant
 // check is the case's; the rest of the reader's access is the real hook's.
 const reader = vi.hoisted(() => ({ held: [] as string[] }));
-// The grants the reader holds, set per case: none by default.
-vi.mock("@admin/hooks/useHasPermission", () => ({
-  useHasPermission: () => (slug: string) => reader.held.includes(slug),
-}));
+vi.mock("@admin/hooks/useCurrentUserPermissions", async importOriginal => {
+  const actual =
+    await importOriginal<
+      typeof import("@admin/hooks/useCurrentUserPermissions")
+    >();
+  return {
+    ...actual,
+    useCurrentUserPermissions: () => ({
+      ...actual.useCurrentUserPermissions(),
+      hasPermission: (slug: string) => reader.held.includes(slug),
+    }),
+  };
+});
 beforeEach(() => {
   reader.held = [];
 });

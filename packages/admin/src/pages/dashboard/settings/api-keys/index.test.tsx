@@ -44,9 +44,6 @@ vi.mock("@admin/hooks/useCurrentUserPermissions", async importOriginal => {
     }),
   };
 });
-vi.mock("@admin/hooks/useHasPermission", () => ({
-  useHasPermission: () => (slug: string) => access.held.includes(slug),
-}));
 vi.mock("@admin/hooks/queries/useApiKeys", async importOriginal => ({
   ...(await importOriginal<typeof import("@admin/hooks/queries/useApiKeys")>()),
   useApiKeys: () => ({

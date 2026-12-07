@@ -42,7 +42,7 @@ import type {
 } from "nextly/widget-result";
 import type React from "react";
 
-import { useTeamActivityShortcut } from "@admin/components/features/activity-log/activity-log-shortcuts";
+import { TeamActivityViewAll } from "@admin/components/features/activity-log/TeamActivityViewAll";
 import {
   actorPhraseParts,
   actorSubject,
@@ -365,9 +365,6 @@ export const TeamActivityCard: React.FC<TeamActivityCardProps> = ({
   const table = tier === "large";
   const narrow = !useMediaQuery(WHOLE_PHRASE_QUERY) && !table;
   const labelOf = useCollectionLabel();
-  // The Activity log, filtered to what the card shows; undefined for a reader
-  // who may not open it, who then gets no footer.
-  const viewAllHref = useTeamActivityShortcut();
   // Each row opens where every other link to its document opens.
   const addressOf = useDocumentAddress();
   // A row this build cannot read is left out rather than drawn from guesses.
@@ -391,16 +388,22 @@ export const TeamActivityCard: React.FC<TeamActivityCardProps> = ({
   });
   if (rows.length === 0) return <EmptyState />;
   const howColumn = rows.slice(0, drawn).some(isAgentRow);
+  // The Activity log, filtered to what the card shows: undefined for a reader
+  // who may not open it, who then gets no footer.
   return (
-    <ListCard
-      model={activityListModel(now, { narrow, table, howColumn })}
-      rows={rows}
-      drawn={drawn}
-      total={listTotal(data)}
-      {...(viewAllHref === undefined ? {} : { viewAllHref })}
-      tier={tier}
-      density={density}
-    />
+    <TeamActivityViewAll>
+      {viewAllHref => (
+        <ListCard
+          model={activityListModel(now, { narrow, table, howColumn })}
+          rows={rows}
+          drawn={drawn}
+          total={listTotal(data)}
+          {...(viewAllHref === undefined ? {} : { viewAllHref })}
+          tier={tier}
+          density={density}
+        />
+      )}
+    </TeamActivityViewAll>
   );
 };
 

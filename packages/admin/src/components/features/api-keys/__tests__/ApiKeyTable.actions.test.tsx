@@ -161,4 +161,25 @@ describe("ApiKeyTable row actions", () => {
     await waitFor(() => expect(screen.getByText("Edit")).toBeInTheDocument());
     expect(screen.queryByRole("menuitem", { name: /^Activity/ })).toBeNull();
   });
+
+  it("offers a revoked key its activity alone, nothing to edit or revoke", async () => {
+    render(
+      <ApiKeyTable
+        data={[{ ...KEY, isActive: false }]}
+        onEdit={onEditSpy}
+        onRevoke={vi.fn()}
+        canEdit
+        canRevoke
+        ownersVisible
+        activityHrefOf={key =>
+          `/admin/settings/activity-log?who=key%3A${key.id}`
+        }
+      />
+    );
+    expect(await openRowMenu()).toBe(true);
+    const items = (await screen.findAllByRole("menuitem")).map(
+      item => item.textContent
+    );
+    expect(items).toEqual(["Activity of CI Deploy"]);
+  });
 });
