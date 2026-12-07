@@ -38,7 +38,7 @@ import {
 } from "@admin/services/activityLogApi";
 
 /** How many rows a page asks for: the read's own default. */
-export const ACTIVITY_LOG_PAGE_SIZE = 50;
+const ACTIVITY_LOG_PAGE_SIZE = 50;
 
 /**
  * How many more pages a first page that came back empty, with more to read,
@@ -52,7 +52,7 @@ const ONWARD_READS = 2;
 /** How long the filter choices are kept before they are read again. */
 const FILTERS_STALE_MS = 5 * 60 * 1000;
 
-export const activityLogKeys = {
+const activityLogKeys = {
   all: () => ["activityLog"] as const,
   list: (address: string, timeZone: string) =>
     [...activityLogKeys.all(), "list", address, timeZone] as const,

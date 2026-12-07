@@ -109,7 +109,7 @@ function initialsOf(name: string): string {
 }
 
 /** Who acted in `item`, split into its lead and the clauses under it. */
-export function actorViewOf(item: ActivityLogItem): ActorView {
+function actorViewOf(item: ActivityLogItem): ActorView {
   const { actor } = item;
   const person = personOf(item);
   switch (actor.kind) {
@@ -231,7 +231,7 @@ function placeOf(
  * counts, time and result, a status word, the place, and an owner's IP
  * address and browser.
  */
-export function metaPartsOf(
+function metaPartsOf(
   item: ActivityLogItem,
   actor: ActorView,
   names: SentenceNames
@@ -275,7 +275,7 @@ export function metaPartsOf(
  * The whole sentence in plain words: "Claude Code published “Spring menu”",
  * or "Sara Malik · Roles changed" for a kind with no phrase.
  */
-export function plainSentence(actor: ActorView, sentence: Sentence): string {
+function plainSentence(actor: ActorView, sentence: Sentence): string {
   return `${actor.lead} ${sentenceText(sentence)}`;
 }
 

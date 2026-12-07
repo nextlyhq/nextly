@@ -196,7 +196,7 @@ export function runSummaryOf(
 }
 
 /** A run's kind by name, or undefined for one this build has no name for. */
-export function runName(run: unknown): string | undefined {
+function runName(run: unknown): string | undefined {
   return typeof run === "string" && Object.hasOwn(RUN_NAMES, run)
     ? RUN_NAMES[run]
     : undefined;

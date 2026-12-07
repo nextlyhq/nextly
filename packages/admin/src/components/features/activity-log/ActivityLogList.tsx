@@ -113,7 +113,7 @@ export function TargetText({ target, hrefOf }: TargetLinkProps): JSX.Element {
 }
 
 /** A row's sentence: who in bold, then what happened. */
-export function RowSentence({
+function RowSentence({
   row,
   hrefOf,
 }: {

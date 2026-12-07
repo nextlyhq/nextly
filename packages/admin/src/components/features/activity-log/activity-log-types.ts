@@ -127,30 +127,45 @@ export interface ActivityLogTarget {
   exists?: boolean;
 }
 
-/** One row of the Activity log, from either record. */
-export interface ActivityLogItem {
+/** A row's choice, by its id and label: its Type, or its kind. */
+export interface ActivityLogLabelled {
+  id: string;
+  label: string;
+}
+
+/**
+ * What only an owner is sent: the sign-in's IP address and browser. The read
+ * leaves both out for anyone else, so their presence says the reader is an
+ * owner, and nothing is ever drawn from their absence.
+ */
+export interface ActivityLogOwnerDetails {
+  ipAddress?: string | null;
+  userAgent?: string | null;
+}
+
+/**
+ * One row of the Activity log, from either record, in the order the screen
+ * reads it: who, what happened and to what, when, then what it kept.
+ */
+export interface ActivityLogItem extends ActivityLogOwnerDetails {
+  actor: ActivityLogActor;
+  /** What happened: the stored action or security kind, and the event it was. */
+  what: { action: string; event?: string };
+  /** The kind of row: a security kind, a settings area, `collection`, `single`. */
+  kind: ActivityLogLabelled;
+  target: ActivityLogTarget | null;
+  /** When it happened, ISO 8601. */
+  at: string;
+  type: ActivityLogLabelled;
   /** `<record>:<row id>`. */
   id: string;
   record: ActivityLogRecord;
-  /** When it happened, ISO 8601. */
-  at: string;
-  type: { id: string; label: string };
-  /** The kind of row: a security kind, a settings area, `collection`, `single`. */
-  kind: { id: string; label: string };
-  /** What happened: the stored action or security kind, and the event it was. */
-  what: { action: string; event?: string };
-  actor: ActivityLogActor;
-  target: ActivityLogTarget | null;
   /** The names of the fields a change touched, never their values. */
   changedFields?: string[];
   /** The row's declared facts. */
   facts?: Record<string, unknown>;
-  locale?: string;
   /** Shown to an owner without the entry: its collection is closed to them. */
   closedToOwners?: true;
-  /** An owner's alone. */
-  ipAddress?: string | null;
-  userAgent?: string | null;
 }
 
 /** A page's meta: a cursor walk, and whether rows were left out. */
@@ -193,24 +208,34 @@ export interface ActivityLogRetention {
   agentReadsMaxAgeMs: number;
 }
 
+/** Whom a row can be narrowed to: a person, or an API key. */
+export interface ActivityLogWhoChoices {
+  people: ActivityLogChoice[];
+  keys: ActivityLogChoice[];
+}
+
+/**
+ * What a row can be about: collections and Singles by slug, the rest by id
+ * and label.
+ */
+export interface ActivityLogTargetChoices extends ActivityLogWhoChoices {
+  collections: string[];
+  singles: string[];
+  settings: ActivityLogChoice[];
+  roles: ActivityLogChoice[];
+}
+
 /** The filters a reader may use and the choices each offers. */
 export interface ActivityLogFilterChoices {
+  who: ActivityLogWhoChoices;
+  targets: ActivityLogTargetChoices;
   types: ActivityLogChoice[];
   sources: ActivityLogChoice[];
   actions: ActivityLogChoice[];
   /** Absent while AI is turned off for the site. */
-  doors?: string[];
-  /** Absent while AI is turned off for the site. */
   agents?: string[];
-  who: { people: ActivityLogChoice[]; keys: ActivityLogChoice[] };
-  targets: {
-    collections: string[];
-    singles: string[];
-    settings: ActivityLogChoice[];
-    people: ActivityLogChoice[];
-    roles: ActivityLogChoice[];
-    keys: ActivityLogChoice[];
-  };
+  /** Absent while AI is turned off for the site. */
+  doors?: string[];
   /** The running plugins' filters. Absent while AI is turned off. */
   plugins?: ActivityLogPluginFilter[];
   /** Not sent by the read yet. */

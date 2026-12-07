@@ -98,19 +98,6 @@ export const ROW_PARAM = "row";
 /** The Agents box's own address keys, the plugins' apart. */
 const AGENT_KEYS = ["agent", "for", "door", "session"] as const;
 
-/** Every address key a filter is kept under, the plugins' apart. */
-export const FILTER_KEYS: readonly string[] = [
-  "type",
-  "source",
-  "date",
-  "from",
-  "to",
-  "who",
-  "target",
-  "action",
-  ...AGENT_KEYS,
-];
-
 /** The two lists the Type and Source filters offer by name. */
 export const NAMED_TYPE_LISTS: readonly {
   ids: readonly ActivityLogType[];
@@ -323,9 +310,7 @@ export function withSources(
 }
 
 /** The filters without the Agents box's choices. */
-export function withoutAgentFields(
-  filters: ActivityLogFilters
-): ActivityLogFilters {
+function withoutAgentFields(filters: ActivityLogFilters): ActivityLogFilters {
   const {
     agent: _agent,
     for: _for,
@@ -431,7 +416,7 @@ export function listSummary(
  * The name a comma list of Types or Sources is shown by: a named list's
  * label, one value's own label, or the count and labels of any other list.
  */
-export function listLabel<T extends string>(
+function listLabel<T extends string>(
   ids: readonly T[],
   named: readonly { ids: readonly T[]; label: string }[],
   labelOf: (id: T) => string,

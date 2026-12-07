@@ -166,7 +166,7 @@ function after(prefix: string, words: string): string {
 }
 
 /** The "Who" lines: the actor in full, and whoever stood behind it. */
-export function whoLines(
+function whoLines(
   row: RowView,
   context: Pick<
     DetailContext,
@@ -390,13 +390,13 @@ function whatLines(row: RowView, context: DetailContext): DetailLine[] {
  * an object so the before and after of an approved short list of settings can
  * join the names without changing its callers.
  */
-export interface ChangedFieldsProps {
+interface ChangedFieldsProps {
   fields: readonly string[];
   /** Whether the entry's own History holds the before and after. */
   historyHolds: boolean;
 }
 
-export function ChangedFields({
+function ChangedFields({
   fields,
   historyHolds,
 }: ChangedFieldsProps): JSX.Element {

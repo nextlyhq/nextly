@@ -124,7 +124,7 @@ function textFact(
  * content row whose entry the read left out, reads "an entry in <collection>"
  * and is never linked: the read keeps no title for a document that is gone.
  */
-export function sentenceTarget(
+function sentenceTarget(
   item: ActivityLogItem,
   names: SentenceNames
 ): SentenceTarget | undefined {
