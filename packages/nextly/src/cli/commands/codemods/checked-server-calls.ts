@@ -126,6 +126,16 @@ const UNJUDGED_NAMESPACES: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * The keys a Direct API namespace is read by: each judged namespace, and
+ * `folders` and `settings`, the namespaces inside `media` and `workflows`.
+ */
+const NAMESPACE_KEYS: ReadonlySet<string> = new Set([
+  ...DIRECT_NAMESPACES,
+  "folders",
+  "settings",
+]);
+
+/**
  * The Direct API methods no other common object has: a call of one is listed
  * whatever it is made on.
  */
@@ -397,6 +407,8 @@ interface FileFacts {
   mayHoldNextly: ReadonlySet<string>;
   /** Names that may hold a plugin's context, its services, or one of them. */
   mayHoldServices: ReadonlySet<string>;
+  /** Names that may hold one of the Direct API's namespaces: `media` of `const media = nextly.media`. */
+  mayHoldNamespace: ReadonlySet<string>;
 }
 
 /** The {@link FileFacts} of the file `root`. */
@@ -442,6 +454,8 @@ function importedAs(specifier: SyntaxNode): string {
 /** A value given to names: `const { a, b } = from`, `a = from`, `for (const a of from)`. */
 interface Flow {
   names: string[];
+  /** The pattern the names are written in, for what each key is taken out as. */
+  pattern: unknown;
   from: unknown;
 }
 
@@ -449,6 +463,7 @@ interface Flow {
 interface Held {
   mayHoldNextly: Set<string>;
   mayHoldServices: Set<string>;
+  mayHoldNamespace: Set<string>;
 }
 
 /**
@@ -466,6 +481,7 @@ function mayHold(
   const held: Held = {
     mayHoldNextly: new Set<string>(),
     mayHoldServices: new Set<string>(),
+    mayHoldNamespace: new Set<string>(),
   };
   const flows: Flow[] = [];
   walk(root, node => {
@@ -519,10 +535,10 @@ function holdByHook(node: SyntaxNode, held: Held): void {
 /** The value `node` gives names: a declaration's, an assignment's, or a loop's. */
 function flowOf(node: SyntaxNode): Flow | undefined {
   if (node.type === "VariableDeclarator" && node.init != null) {
-    return { names: namesOf(node.id), from: node.init };
+    return { names: namesOf(node.id), pattern: node.id, from: node.init };
   }
   if (node.type === "AssignmentExpression") {
-    return { names: namesOf(node.left), from: node.right };
+    return { names: namesOf(node.left), pattern: node.left, from: node.right };
   }
   if (node.type === "ForOfStatement" || node.type === "ForInStatement") {
     const left = node.left;
@@ -532,7 +548,7 @@ function flowOf(node: SyntaxNode): Flow | undefined {
             isNode(declarator) ? namesOf(declarator.id) : []
           )
         : namesOf(left);
-    return { names, from: node.right };
+    return { names, pattern: left, from: node.right };
   }
   return undefined;
 }
@@ -551,13 +567,63 @@ function spread(
   nextlyImports: ReadonlyMap<string, string>
 ): boolean {
   let grew = false;
-  for (const { names, from } of flows) {
+  for (const flow of flows) {
+    const { names, from } = flow;
     const nextly = mentionsNextly(from, nextlyImports, held.mayHoldNextly);
     const services = mentionsServices(from, held.mayHoldServices);
     if (nextly && addAll(held.mayHoldNextly, names)) grew = true;
     if (services && addAll(held.mayHoldServices, names)) grew = true;
+    const namespaces = namespaceNames(flow, held, nextlyImports);
+    if (addAll(held.mayHoldNamespace, namespaces)) grew = true;
   }
   return grew;
+}
+
+/**
+ * The names a flow gives a Direct API namespace: every name, where the value
+ * is a namespace read off what may be the instance (`nextly.media`,
+ * `media.folders`) or a name that may already hold one; and where it is taken
+ * out of what may be the instance (`const { media: m } = nextly`), the names
+ * its namespace keys are taken out as.
+ */
+function namespaceNames(
+  flow: Flow,
+  held: Held,
+  nextlyImports: ReadonlyMap<string, string>
+): string[] {
+  const from = unwrapped(flow.from);
+  const key = memberName(from);
+  const name = identifierName(from);
+  const offInstance = (value: unknown): boolean =>
+    mentionsNextly(value, nextlyImports, held.mayHoldNextly);
+  if (
+    (key !== undefined &&
+      NAMESPACE_KEYS.has(key) &&
+      offInstance(memberObject(from))) ||
+    (name !== undefined && held.mayHoldNamespace.has(name))
+  ) {
+    return flow.names;
+  }
+  return offInstance(from) ? namespaceKeyNames(flow.pattern) : [];
+}
+
+/**
+ * The names an object pattern takes its namespace keys out as: `m` of
+ * `{ media: m }`, and those of a quoted or computed key, which may be one.
+ */
+function namespaceKeyNames(pattern: unknown): string[] {
+  if (!isNode(pattern) || pattern.type !== "ObjectPattern") return [];
+  return ((pattern.properties as unknown[]) ?? []).flatMap(property => {
+    if (!isNode(property) || property.type !== "ObjectProperty") return [];
+    const key = property.key;
+    const name =
+      property.computed === true
+        ? undefined
+        : (identifierName(key) ?? (isNode(key) ? String(key.value) : ""));
+    return name === undefined || NAMESPACE_KEYS.has(name)
+      ? namesOf(property.value)
+      : [];
+  });
 }
 
 /**
@@ -635,6 +701,21 @@ function directInstance(
   }
   return DIRECT_METHODS.has(method)
     ? { instance: owner, ofNamespace: false }
+    : undefined;
+}
+
+/**
+ * A call on a name that may hold a Direct API namespace (`media` of
+ * `const media = nextly.media`): any of its methods, made on the instance
+ * the name was taken from.
+ */
+function heldNamespace(
+  owner: unknown,
+  facts: FileFacts
+): { instance: unknown; ofNamespace: boolean } | undefined {
+  const name = identifierName(owner);
+  return name !== undefined && facts.mayHoldNamespace.has(name)
+    ? { instance: owner, ofNamespace: true }
     : undefined;
 }
 
@@ -922,7 +1003,7 @@ function editFor(call: SyntaxNode, facts: FileFacts): string | undefined {
       : undefined;
   }
   if (method === undefined) return undefined;
-  const route = directInstance(owner, method);
+  const route = directInstance(owner, method) ?? heldNamespace(owner, facts);
   if (route && mayBeDirect(call, method, route, facts)) return DIRECT_EDIT;
   return mayBeService(call, owner, method, facts) ? SERVICE_EDIT : undefined;
 }

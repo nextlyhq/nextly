@@ -139,6 +139,29 @@ describe("a Direct API call that may rely on the trusted default", () => {
       expect.stringContaining("chosen at run time"),
     ]);
   });
+
+  it("is reported on a namespace given a name of its own, by every way it is taken out", () => {
+    for (const source of [
+      "const media = nextly.media;\nawait media.upload({ file });",
+      "const { media } = nextly;\nawait media.upload({ file });",
+      "const { media: files } = nextly;\nawait files.upload({ file });",
+      'const { "media": files } = nextly;\nawait files.upload({ file });',
+      "const media = nextly.media;\nconst again = media;\nawait again.upload({ file });",
+      "const folders = nextly.media.folders;\nawait folders.create({ name });",
+      "const { folders } = nextly.media;\nawait folders.create({ name });",
+      "const media = nextly.media;\nconst { folders } = media;\nawait folders.create({ name });",
+      "let media;\nmedia = nextly.media;\nawait media.upload({ file });",
+    ]) {
+      expect(edits(NEXTLY + source), source).toEqual([DIRECT_EDIT]);
+    }
+    // A name for a namespace the default does not judge is still left out,
+    // where the method is no Direct API method.
+    expect(
+      found(
+        `${NEXTLY}const jobs = nextly.jobs;\nawait jobs.queue({ slug: "x" });`
+      )
+    ).toEqual([]);
+  });
 });
 
 describe("a plugin service call that may rely on the trusted default", () => {
