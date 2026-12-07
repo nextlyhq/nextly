@@ -118,7 +118,9 @@ async function selectField(
     const more = page.getByRole("button", { name: "Load more" });
     if ((await more.count()) === 0) break;
     await more.click();
-    await page.waitForTimeout(300);
+    // The button reads "Loading…" while the next page is on its way; looking
+    // again before it is back would find neither the field nor Load more.
+    await expect(page.getByRole("button", { name: "Loading…" })).toHaveCount(0);
   }
   throw new Error(`the queue never listed ${field} of ${title}`);
 }
@@ -248,23 +250,31 @@ test.describe("the translation queue", () => {
 
   test("the run is walked by keyboard alone", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
-    const first = await createAuthor(page, { bio: "Keyboard first." });
-    await createAuthor(page, { bio: "Keyboard second." });
+    // A second apart, so the newer one is listed first on every database,
+    // and Save and next moves on from it to the older one.
+    const older = await createAuthor(page, { bio: "Keyboard second." });
+    await page.waitForTimeout(1100);
+    const newer = await createAuthor(page, { bio: "Keyboard first." });
+    const formOf = (title: string) =>
+      page.getByRole("form", { name: `${title}, Spanish translation` });
 
     await openQueue(page);
-    // Into the list's first field, then into the text.
-    const selected = fieldButton(page, first.title, "Biography");
-    await selected.focus();
+    // Into the newer author's field, then into its text.
+    await fieldButton(page, newer.title, "Biography").focus();
     await page.keyboard.press("Enter");
-    const box = targetBox(page, "Biography");
+    const box = formOf(newer.title).getByRole("textbox", { name: "Biography" });
     await expect(box).toBeFocused();
     await box.fill("Escrito a teclas");
     await page.keyboard.press("Tab");
     await page.getByRole("button", { name: "Save and next" }).focus();
     await page.keyboard.press("Enter");
-    // The next field's control is where the keyboard lands, announced.
-    await expect(targetBox(page, "Biography")).toBeFocused();
-    const stored = await storedIn(page, first.id, "es");
+    // The saved field leaves the list, and the keyboard lands in the older
+    // author's field, which the run moved on to.
+    await expect(fieldButton(page, newer.title, "Biography")).toHaveCount(0);
+    await expect(
+      formOf(older.title).getByRole("textbox", { name: "Biography" })
+    ).toBeFocused();
+    const stored = await storedIn(page, newer.id, "es");
     expect(stored.bio).toBe("Escrito a teclas");
   });
 
