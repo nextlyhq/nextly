@@ -127,6 +127,29 @@ export function standsAfter(
 }
 
 /**
+ * The read's own answer to "may the caller read field `name` in language `code`", for
+ * one row of a read of every language (`translations: "all"`).
+ *
+ * That read puts every language it reads on every translatable field it keeps, `null`
+ * where the language holds no value (`populateCompanionFieldsAllLocales`), then judges
+ * each language's values as a read in that language and keeps only what the judgement
+ * keeps (`judgeEachLanguage`): a value a field read rule refuses there is removed from
+ * that field alone, and a language the collection's read rule refuses for the row is
+ * removed from every field (`withholdLanguages`). What a field still holds is that
+ * decision, made on the row itself, so a rule that reads the row's values is answered
+ * as the read answered it. A language a field does not hold is one the caller may not
+ * read it in, whatever the fields beside it hold.
+ */
+export function readableInRead(
+  perLanguage: Readonly<Record<string, Readonly<Record<string, unknown>>>>
+): (name: string, code: string) => boolean {
+  return (name, code) => {
+    const values = perLanguage[name];
+    return values !== undefined && Object.hasOwn(values, code);
+  };
+}
+
+/**
  * Which fields of one document are the work asked for.
  *
  * Read off the values every language's read carried (`_allLocales`) and the per-field
@@ -143,12 +166,12 @@ export function standsAfter(
  *   before origins were recorded. Claimed, because the document needs review; hedged,
  *   because which of its fields moved cannot be told.
  *
- * Every state is held to one reading rule. A field the caller cannot read in a language
- * is absent from `_allLocales` for THAT language while the fields beside it carry it,
- * and it is listed under no work when it is withheld in this language, in the default
- * one, or, for a value with a recorded origin, in the language it was made from. A
- * language nobody wrote has its key absent from every field, which withholds nothing:
- * its fields are still work. The queue names no field its caller may not see.
+ * Every state is held to one reading rule, the read's own (`mayRead`): a field is
+ * listed under no work when the read withheld it in this language, in the default one,
+ * or, for a value with a recorded origin, in the language it was made from. Each field
+ * is judged on its own verdict, never on the fields beside it, so a language withheld
+ * from every field withholds every field. The queue names no field its caller may not
+ * see.
  *
  * A document left with no field in the answer has no work here: the caller drops it from
  * the page.
@@ -160,6 +183,11 @@ export function classifyQueueFields(args: {
   defaultLocale: string;
   /** Each translatable field's values by language, as the read kept them. */
   perLanguage: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+  /**
+   * Whether the caller may read field `name` in language `code`, as the read
+   * that produced `perLanguage` decided it ({@link readableInRead}).
+   */
+  mayRead: (name: string, code: string) => boolean;
   /** The per-field provenance the overview recorded for `locale`, where it did. */
   provenance:
     | Readonly<
@@ -193,41 +221,27 @@ export function classifyQueueFields(args: {
     locale,
     defaultLocale,
     perLanguage,
+    mayRead,
     provenance,
     drafted,
     documentOutOfDate,
     labelOf,
   } = args;
-  // Whether the read reached each language at all. A language never written
-  // has no companion row, so its key is absent from EVERY field; a field a
-  // read rule refuses in one language has its key absent from THAT FIELD
-  // alone, while the fields beside it carry the language. The two absences
-  // mean opposite things -- "no value anywhere" is missing work, "withheld
-  // here" is work the caller may not see -- and key presence alone cannot
-  // tell them apart. The fields beside the one in question are what does.
-  const reached = (code: string): boolean =>
-    Object.values(perLanguage).some(values => Object.hasOwn(values, code));
-  const targetRead = reached(locale);
-  const defaultRead = reached(defaultLocale);
   const fields: QueueField[] = [];
   for (const [name, values] of Object.entries(perLanguage)) {
     if (name === "id") continue;
     const source = values[defaultLocale];
     const target = values[locale];
-    const readableHere = !targetRead || Object.hasOwn(values, locale);
-    const readableThere = !defaultRead || Object.hasOwn(values, defaultLocale);
     // Every state names the field, so every state needs it readable in the
     // language worked on and in the default one; a record says nothing
     // about what the caller may see.
-    const readable = readableHere && readableThere;
+    const readable = mayRead(name, locale) && mayRead(name, defaultLocale);
     const recorded = drafted?.[name] ?? provenance?.[name];
     // A value made from another language has that language for its source,
     // and the field is held to the same test there.
     const madeFrom = recorded?.sourceLocale;
     const readableAtOrigin =
-      typeof madeFrom !== "string" ||
-      !reached(madeFrom) ||
-      Object.hasOwn(values, madeFrom);
+      typeof madeFrom !== "string" || mayRead(name, madeFrom);
     const draftedHere = Object.hasOwn(drafted ?? {}, name);
     const missing =
       readable &&

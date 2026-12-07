@@ -39,6 +39,7 @@ import {
   classifyQueueFields,
   decodeQueueCursor,
   encodeQueueCursor,
+  readableInRead,
   type QueueCursor,
 } from "../domains/i18n/services/translation-queue-service";
 import {
@@ -442,11 +443,15 @@ export const getTranslationQueue = withErrorHandler(async (req: Request) => {
       for (const doc of docs) {
         const id = worklistId(doc);
         const overview = overviewOf(doc, locale);
+        const perLanguage = perLanguageOf(doc);
         const fields = classifyQueueFields({
           work,
           locale,
           defaultLocale,
-          perLanguage: perLanguageOf(doc),
+          perLanguage,
+          // The read's own verdict on each field in each language, made on
+          // this row: what it kept beside the row is what the caller may read.
+          mayRead: readableInRead(perLanguage),
           provenance: overview?.fields,
           drafted: drafted.get(`${id}::${locale}`),
           documentOutOfDate: overview?.stale === true,
@@ -822,11 +827,13 @@ async function singleWork(args: {
         failed.push(single.slug);
         return "failed";
       }
+      const perLanguage = perLanguageOf(doc);
       const fields = classifyQueueFields({
         work,
         locale,
         defaultLocale,
-        perLanguage: perLanguageOf(doc),
+        perLanguage,
+        mayRead: readableInRead(perLanguage),
         provenance: overview?.fields,
         drafted: drafted.get(`${id}::${locale}`),
         documentOutOfDate: overview?.stale === true,

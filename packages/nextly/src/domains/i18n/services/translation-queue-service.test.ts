@@ -5,6 +5,7 @@ import {
   classifyQueueFields,
   decodeQueueCursor,
   encodeQueueCursor,
+  readableInRead,
   standsAfter,
   type QueueCursor,
 } from "./translation-queue-service";
@@ -167,8 +168,80 @@ describe("the queue's field classification", () => {
     labelOf: (name: string) => name,
   };
 
+  /**
+   * The classification as the endpoint asks it: each field judged by the
+   * languages the read kept on it.
+   */
+  const classify = (
+    args: Omit<Parameters<typeof classifyQueueFields>[0], "mayRead">
+  ) =>
+    classifyQueueFields({
+      ...args,
+      mayRead: readableInRead(args.perLanguage),
+    });
+
+  it("takes the read's verdict off the languages each field kept", () => {
+    const mayRead = readableInRead({
+      title: { en: "Hello", de: null },
+      secret: { en: "Hidden" },
+    });
+    // A language nobody wrote is kept as null: readable, holding no value.
+    expect(mayRead("title", "de")).toBe(true);
+    // A language the read removed from a field is withheld there.
+    expect(mayRead("secret", "de")).toBe(false);
+    expect(mayRead("secret", "en")).toBe(true);
+    // A field the read did not keep is readable in no language.
+    expect(mayRead("internal", "en")).toBe(false);
+  });
+
+  it("lists no field the read withheld the language worked on from, though no field holds it", () => {
+    // One translatable field, its read rule refusing German: German is gone
+    // from every field because the read withheld it, not because nobody
+    // wrote it.
+    const args = {
+      ...base,
+      perLanguage: { body: { en: "Hello" } },
+      provenance: {
+        body: { origin: "person", sourceLocale: "en", outOfDate: true },
+      },
+      documentOutOfDate: true,
+    };
+    const refusesGerman = (_name: string, code: string) => code !== "de";
+    for (const work of ["missing", "outOfDate", "all"] as const) {
+      expect(
+        classifyQueueFields({ ...args, work, mayRead: refusesGerman })
+      ).toEqual([]);
+    }
+    // The same values with German admitted: the field is missing work.
+    expect(
+      classifyQueueFields({ ...args, work: "missing", mayRead: () => true })
+    ).toEqual([{ name: "body", label: "body", state: "missing" }]);
+  });
+
+  it("lists no field the read withheld the default language from, though no field holds it", () => {
+    const args = {
+      ...base,
+      work: "outOfDate" as const,
+      documentOutOfDate: true,
+      perLanguage: { body: { de: "Alt" } },
+      provenance: {
+        body: { origin: "person", sourceLocale: "en", outOfDate: true },
+      },
+    };
+    expect(
+      classifyQueueFields({
+        ...args,
+        mayRead: (_name: string, code: string) => code !== "en",
+      })
+    ).toEqual([]);
+    // English admitted: the field is out of date.
+    expect(
+      classifyQueueFields({ ...args, mayRead: () => true }).map(f => f.state)
+    ).toEqual(["outOfDate"]);
+  });
+
   it("reads a missing field off the two languages' values", () => {
-    const fields = classifyQueueFields({
+    const fields = classify({
       ...base,
       work: "missing",
       perLanguage: {
@@ -182,12 +255,11 @@ describe("the queue's field classification", () => {
   });
 
   it("tells a language nobody wrote from a field a rule refused", () => {
-    const fields = classifyQueueFields({
+    const fields = classify({
       ...base,
       work: "missing",
-      // German holds no value anywhere -- no key of it on any field -- so
-      // the title is missing work. `secret` has no German key EITHER, but
-      // German stands beside it on the title: secret's read refused it
+      // The title holds a blank German value: nobody wrote it, and it is
+      // missing work. `secret` holds no German key: the read refused it
       // there, and the queue names no field its caller cannot see.
       perLanguage: {
         title: { en: "Hello", de: "" },
@@ -201,7 +273,7 @@ describe("the queue's field classification", () => {
   });
 
   it("tells an out-of-date field by its record, and a legacy one by the document", () => {
-    const recorded = classifyQueueFields({
+    const recorded = classify({
       ...base,
       work: "outOfDate",
       documentOutOfDate: true,
@@ -226,7 +298,7 @@ describe("the queue's field classification", () => {
   it("leaves a drafted field out of missing, and judges it by its draft", () => {
     const perLanguage = { title: { en: "Hello", de: "" } };
     expect(
-      classifyQueueFields({
+      classify({
         ...base,
         work: "missing",
         perLanguage,
@@ -234,7 +306,7 @@ describe("the queue's field classification", () => {
       })
     ).toEqual([]);
     expect(
-      classifyQueueFields({
+      classify({
         ...base,
         work: "outOfDate",
         documentOutOfDate: true,
@@ -258,21 +330,21 @@ describe("the queue's field classification", () => {
         told: { origin: "person", sourceLocale: "en", outOfDate: true },
       } as never,
     };
-    expect(
-      classifyQueueFields({ ...args, work: "missing" }).map(f => f.name)
-    ).toEqual(["missing"]);
-    expect(
-      classifyQueueFields({ ...args, work: "outOfDate" }).map(f => f.name)
-    ).toEqual(["told"]);
-    expect(
-      classifyQueueFields({ ...args, work: "all" }).map(f => f.name)
-    ).toEqual(["missing", "told"]);
+    expect(classify({ ...args, work: "missing" }).map(f => f.name)).toEqual([
+      "missing",
+    ]);
+    expect(classify({ ...args, work: "outOfDate" }).map(f => f.name)).toEqual([
+      "told",
+    ]);
+    expect(classify({ ...args, work: "all" }).map(f => f.name)).toEqual([
+      "missing",
+      "told",
+    ]);
   });
 
   it("lists no out-of-date field whose source a rule withholds", () => {
-    // English stands beside `summary`, so its absence from `title` and
-    // `legacy` is a read rule refusing them there, not a language nobody
-    // wrote. A record does not make a field the caller's to see.
+    // The read withheld English from `title` and `legacy`. A record does
+    // not make a field the caller's to see.
     const withheld = {
       ...base,
       documentOutOfDate: true,
@@ -287,7 +359,7 @@ describe("the queue's field classification", () => {
       },
     };
     for (const work of ["outOfDate", "all"] as const) {
-      expect(classifyQueueFields({ ...withheld, work })).toEqual([]);
+      expect(classify({ ...withheld, work })).toEqual([]);
     }
 
     // The same fields with their source readable are listed.
@@ -301,7 +373,7 @@ describe("the queue's field classification", () => {
     };
     for (const work of ["outOfDate", "all"] as const) {
       expect(
-        classifyQueueFields({ ...readable, work }).map(f => [f.name, f.state])
+        classify({ ...readable, work }).map(f => [f.name, f.state])
       ).toEqual([
         ["title", "outOfDate"],
         ["legacy", "mayBeOutOfDate"],
@@ -310,7 +382,7 @@ describe("the queue's field classification", () => {
   });
 
   it("lists no out-of-date field a rule withholds in the language worked on", () => {
-    const fields = classifyQueueFields({
+    const fields = classify({
       ...base,
       work: "all",
       perLanguage: {
@@ -332,9 +404,9 @@ describe("the queue's field classification", () => {
         title: { origin: "person", sourceLocale: "fr", outOfDate: true },
       },
     };
-    // French stands beside `summary` but not `title`: withheld there.
+    // The read withheld French from `title`.
     expect(
-      classifyQueueFields({
+      classify({
         ...madeFromFrench,
         perLanguage: {
           title: { en: "New", de: "Alt" },
@@ -343,7 +415,7 @@ describe("the queue's field classification", () => {
       })
     ).toEqual([]);
     expect(
-      classifyQueueFields({
+      classify({
         ...madeFromFrench,
         perLanguage: {
           title: { en: "New", de: "Alt", fr: "Nouveau" },
@@ -354,11 +426,12 @@ describe("the queue's field classification", () => {
   });
 
   it("still lists a field whose default language nobody wrote", () => {
-    // No field carries English, so its absence withholds nothing.
-    const fields = classifyQueueFields({
+    // Nobody wrote English: the read keeps it as null, which withholds
+    // nothing.
+    const fields = classify({
       ...base,
       work: "outOfDate",
-      perLanguage: { title: { de: "Alt" } },
+      perLanguage: { title: { en: null, de: "Alt" } },
       provenance: {
         title: { origin: "person", sourceLocale: "en", outOfDate: true },
       },
@@ -367,7 +440,7 @@ describe("the queue's field classification", () => {
   });
 
   it("labels a field as its schema does", () => {
-    const fields = classifyQueueFields({
+    const fields = classify({
       ...base,
       work: "missing",
       perLanguage: { metaTitle: { en: "A", de: "" } },

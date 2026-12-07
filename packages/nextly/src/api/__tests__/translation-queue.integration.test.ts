@@ -572,6 +572,57 @@ describe("the translation queue, per field", () => {
     ]);
   });
 
+  it("lists no field whose read rule withholds the language worked on, though it is the collection's only one", async () => {
+    current = await createTestNextly({
+      collections: [
+        defineCollection({
+          slug: "memos",
+          localized: true,
+          access: { read: () => true },
+          fields: [
+            // The only translatable field, refused in German: German is
+            // withheld from every field the read keeps beside the row.
+            text({
+              name: "body",
+              localized: true,
+              access: { read: ({ locale }) => locale !== "de" },
+            }),
+          ],
+        }),
+        defineCollection({
+          slug: "notes",
+          localized: true,
+          access: { read: () => true },
+          fields: [text({ name: "body", localized: true })],
+        }),
+      ],
+      localization: { locales: ["en", "de"], defaultLocale: "en" },
+    });
+    const t = current;
+    await userWhoMay(t, "u1", "read", ["memos", "notes"]);
+    await t.nextly.create({
+      collection: "memos",
+      locale: "en",
+      data: { body: "Hidden in German" },
+    });
+    // The control: the same shape with no rule on its field is work.
+    const note = (await t.nextly.create({
+      collection: "notes",
+      locale: "en",
+      data: { body: "Shown" },
+    })) as unknown as { item: { id: string } };
+
+    for (const state of ["missing", "all"]) {
+      const { items } = await queue(`locale=de&state=${state}`);
+      expect(items.map(d => `${d.collection}:${d.id}`)).toEqual([
+        `notes:${note.item.id}`,
+      ]);
+      expect(items[0].fields).toEqual([
+        { name: "body", label: "body", state: "missing" },
+      ]);
+    }
+  });
+
   it("leaves a field a held draft stands in out of the missing work", async () => {
     const t = await boot(true);
     const { entry } = writerOf(t);
