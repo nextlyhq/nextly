@@ -1,0 +1,188 @@
+/**
+ * A Builder collection's review workflow on its page: the one its registry row names opens in
+ * its settings, a change is reviewed with what happens to the entries and saved with the
+ * settings, and a collection whose workflow fell back at this start shows the warning, whose
+ * "Choose a workflow" opens its settings on Advanced. The plausible broken page: a loaded
+ * workflow that reads as none (so the next save removes it), a save that drops the choice, or a
+ * warning with nowhere to choose.
+ */
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { render, screen, waitFor, within } from "@admin/__tests__/utils";
+import { RestartProvider } from "@admin/context/RestartContext";
+import type { Collection } from "@admin/types/collection";
+
+import { candidatesAnswer } from "@admin/components/features/schema-builder/builder-settings-modal/__tests__/workflow-fixtures";
+
+import CollectionBuilderEditPage from "../[slug]";
+
+/** As the registry row reads: the slug it names, history with the drafts the workflow keeps. */
+const MENU_ITEMS = {
+  id: "col_menu",
+  name: "menu-items",
+  slug: "menu-items",
+  label: "Menu items",
+  labels: { singular: "Menu item", plural: "Menu items" },
+  tableName: "dc_menu_items",
+  source: "ui",
+  status: true,
+  versions: { enabled: true, drafts: { enabled: true }, maxPerDoc: 50 },
+  workflow: "review",
+  workflowFallback: null,
+  fields: [
+    {
+      name: "price",
+      label: "Price",
+      type: "number",
+      required: false,
+      unique: false,
+      index: false,
+    },
+  ],
+} as unknown as Collection;
+
+let loaded: Collection = MENU_ITEMS;
+const updateCollection = vi.fn();
+
+vi.mock("@admin/hooks/queries", async importOriginal => ({
+  ...(await importOriginal<typeof import("@admin/hooks/queries")>()),
+  useCollection: () => ({ data: loaded, isLoading: false, error: null }),
+  useUpdateCollection: () => ({ mutate: updateCollection, isPending: false }),
+  useFieldGroups: () => ({ data: { items: [], meta: {} }, isLoading: false }),
+}));
+vi.mock("@admin/hooks/queries/useAuthSession", () => ({
+  useAuthSession: () => ({ data: { isAuthenticated: true } }),
+}));
+vi.mock("@admin/services/workflowApi", () => ({
+  listWorkflowCandidates: async () => candidatesAnswer(),
+}));
+
+/** The preview of a save that changes no field: nothing to migrate. */
+const NO_FIELD_CHANGE = {
+  hasChanges: false,
+  hasDestructiveChanges: false,
+  classification: "safe",
+  changes: { added: [], removed: [], changed: [], unchanged: [] },
+  warnings: [],
+  interactiveFields: [],
+  ddlPreview: [],
+  schemaVersion: 4,
+  renamed: [],
+};
+
+beforeEach(() => {
+  loaded = MENU_ITEMS;
+  updateCollection.mockClear();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((input: RequestInfo | URL) =>
+      Promise.resolve(
+        String(input).endsWith("/collections/schema/menu-items/preview")
+          ? new Response(JSON.stringify(NO_FIELD_CHANGE), {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            })
+          : new Response(
+              JSON.stringify({
+                error: {
+                  code: "NOT_FOUND",
+                  message: "no stub",
+                  requestId: "s",
+                },
+              }),
+              { status: 404, headers: { "Content-Type": "application/json" } }
+            )
+      )
+    )
+  );
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+function renderPage() {
+  render(
+    <RestartProvider>
+      <CollectionBuilderEditPage params={{ slug: "menu-items" }} />
+    </RestartProvider>
+  );
+  return userEvent.setup();
+}
+
+async function openAdvanced(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole("button", { name: "Settings" }));
+  const dialog = await screen.findByRole("dialog");
+  await user.click(within(dialog).getByRole("tab", { name: /advanced/i }));
+  return dialog;
+}
+
+describe("a Builder collection's review workflow on its page", () => {
+  it("opens with the workflow its row names, and saves a change of it after the review says what happens", async () => {
+    const user = renderPage();
+    await screen.findByTestId("field-row-price");
+    const dialog = await openAdvanced(user);
+    const select = within(dialog).getByRole("combobox", {
+      name: "Review workflow",
+    });
+    await waitFor(() => expect(select).toHaveValue("review"));
+
+    await user.selectOptions(select, "menu-signoff");
+    await user.click(within(dialog).getByRole("button", { name: /^save$/i }));
+    await user.click(screen.getByRole("button", { name: /^save/i }));
+
+    const review = await screen.findByRole("alertdialog");
+    expect(
+      within(review).getByText("Review workflow: Review → Menu sign-off")
+    ).toBeInTheDocument();
+    expect(
+      within(review).getByRole("note", { name: "What happens to the entries" })
+    ).toHaveTextContent("Where they stood in Review, and its approvals");
+    await user.click(within(review).getByRole("button", { name: /^save$/i }));
+
+    await waitFor(() => expect(updateCollection).toHaveBeenCalledTimes(1));
+    expect(updateCollection.mock.calls[0]?.[0]).toMatchObject({
+      collectionName: "menu-items",
+      updates: { workflow: "menu-signoff", status: true, versions: true },
+    });
+  });
+
+  it("warns of a workflow that fell back, naming it, and Choose a workflow opens Advanced", async () => {
+    loaded = {
+      ...MENU_ITEMS,
+      workflow: null,
+      workflowFallback: {
+        kind: "collection",
+        slug: "menu-items",
+        workflow: "seasonal-review",
+        reason: "missing",
+        why: "`seasonal-review` is not defined.",
+      },
+    } as unknown as Collection;
+    const user = renderPage();
+    const warning = await screen.findByText(
+      "Menu items has no review workflow right now"
+    );
+    expect(warning.closest("[role=status]")).toHaveTextContent(
+      "It names seasonal-review, which this site no longer defines in code."
+    );
+
+    await user.click(screen.getByRole("button", { name: "Choose a workflow" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      within(dialog).getByRole("tab", { name: /advanced/i })
+    ).toHaveAttribute("aria-selected", "true");
+    // Still naming the missing one until a person picks another.
+    await waitFor(() =>
+      expect(
+        within(dialog).getByRole("combobox", { name: "Review workflow" })
+      ).toHaveValue("seasonal-review")
+    );
+    expect(
+      within(dialog).getByRole("option", {
+        name: "seasonal-review (no longer defined)",
+      })
+    ).toBeInTheDocument();
+  });
+});

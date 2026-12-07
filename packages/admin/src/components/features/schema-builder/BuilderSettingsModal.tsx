@@ -23,7 +23,7 @@ import {
   TabsTrigger,
 } from "@nextlyhq/ui";
 import type { JSX } from "react";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 
 import type { PendingAddress } from "@admin/services/addressCheckApi";
 import type { StoredHookConfig } from "@admin/types/collection";
@@ -41,6 +41,7 @@ import {
   BasicsTab,
   descriptionTooLong,
 } from "./builder-settings-modal/BasicsTab";
+import { workflowHoldsSave } from "./builder-settings-modal/workflow-choice";
 import { StoredHooksView } from "./HooksEditor/StoredHooksView";
 import {
   type AddressCheckState,
@@ -109,6 +110,17 @@ export type BuilderSettingsValues = {
   // entity's writes out of the outbox entirely, for content that carries
   // personal data.
   webhooks?: boolean;
+  /**
+   * The review workflow it names, by slug; null or undefined for none. A workflow needs Status
+   * and Version history on, since it keeps its drafts within the history.
+   */
+  workflow?: string | null;
+  /**
+   * Whether its history keeps drafts, as loaded: a workflow turned them on, and they stay on once
+   * it is removed, until Version history is turned off. Read, never edited here; the definition
+   * file says it so a replay keeps them.
+   */
+  draftsKept?: boolean;
 };
 
 type Props = {
@@ -136,6 +148,8 @@ type Props = {
    * its used-by view counts them, said beside its fixed address.
    */
   usedByCount?: number;
+  /** The tab it opens on: Basics, unless something asks for another, as a fallback's warning does. */
+  initialTab?: "basics" | "advanced";
   onCancel: () => void;
   onSubmit: (values: BuilderSettingsValues) => void;
 };
@@ -321,6 +335,59 @@ function dialogWording(
   };
 }
 
+/**
+ * Close for a read-only entity; else Cancel and the primary action, held while something holds
+ * it. A workflow kept while a switch it needs is off holds it too, and says why beside it.
+ */
+function SettingsFooter({
+  readOnly,
+  primaryLabel,
+  held,
+  workflowHeld,
+  onCancel,
+  onSubmit,
+}: {
+  readOnly: boolean;
+  primaryLabel: string;
+  held: boolean;
+  workflowHeld: string | null;
+  onCancel: () => void;
+  onSubmit: () => void;
+}): JSX.Element {
+  const whyId = useId();
+  if (readOnly) {
+    return (
+      <DialogFooter>
+        <Button variant="outline" onClick={onCancel}>
+          Close
+        </Button>
+      </DialogFooter>
+    );
+  }
+  return (
+    <DialogFooter>
+      {workflowHeld !== null && (
+        <p
+          id={whyId}
+          className="text-xs text-muted-foreground sm:mr-auto sm:self-center"
+        >
+          {workflowHeld}
+        </p>
+      )}
+      <Button variant="outline" onClick={onCancel}>
+        Cancel
+      </Button>
+      <Button
+        disabled={held || workflowHeld !== null}
+        aria-describedby={workflowHeld !== null ? whyId : undefined}
+        onClick={onSubmit}
+      >
+        {primaryLabel}
+      </Button>
+    </DialogFooter>
+  );
+}
+
 export function BuilderSettingsModal({
   open,
   mode,
@@ -330,6 +397,7 @@ export function BuilderSettingsModal({
   storedHooks,
   unsavedAddress,
   usedByCount,
+  initialTab = "basics",
   onCancel,
   onSubmit,
 }: Props): JSX.Element {
@@ -348,7 +416,7 @@ export function BuilderSettingsModal({
     addressCheck,
     usedByCount
   );
-  const [tab, setTab] = useState<"basics" | "advanced" | "hooks">("basics");
+  const [tab, setTab] = useState<"basics" | "advanced" | "hooks">(initialTab);
   const hookCount = storedHooks?.length ?? 0;
 
   const { title, description, primaryLabel } = dialogWording(
@@ -413,6 +481,7 @@ export function BuilderSettingsModal({
                 kind={config.kind}
                 values={values}
                 onChange={setValues}
+                mode={mode}
               />
             </fieldset>
           </TabsContent>
@@ -423,29 +492,16 @@ export function BuilderSettingsModal({
           )}
         </Tabs>
 
-        <DialogFooter>
-          {readOnly ? (
-            <Button variant="outline" onClick={onCancel}>
-              Close
-            </Button>
-          ) : (
-            <>
-              <Button variant="outline" onClick={onCancel}>
-                Cancel
-              </Button>
-              <Button
-                // Held past the description limit too: the field says so
-                // beneath itself, and nothing over it is cut on its way out.
-                disabled={
-                  address.held || descriptionTooLong(values.description)
-                }
-                onClick={() => onSubmit(normalizedSettings(values))}
-              >
-                {primaryLabel}
-              </Button>
-            </>
-          )}
-        </DialogFooter>
+        <SettingsFooter
+          readOnly={readOnly}
+          primaryLabel={primaryLabel}
+          // Held past the description limit too: the field says so beneath itself, and nothing
+          // over it is cut on its way out.
+          held={address.held || descriptionTooLong(values.description)}
+          workflowHeld={workflowHoldsSave(values)}
+          onCancel={onCancel}
+          onSubmit={() => onSubmit(normalizedSettings(values))}
+        />
       </DialogContent>
     </Dialog>
   );

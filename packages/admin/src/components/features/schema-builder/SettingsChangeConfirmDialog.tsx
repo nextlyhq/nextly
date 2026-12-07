@@ -52,6 +52,10 @@ export function SettingsChangeConfirmDialog({
 }: SettingsChangeConfirmDialogProps): JSX.Element {
   // A save that changes no setting and only creates the field groups its fields use.
   const onlyCreates = settingChanges.length === 0;
+  // A workflow change moves review state, which the review says below the settings.
+  const changesWorkflow = settingChanges.some(
+    change => change.key === "workflow"
+  );
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
       <AlertDialogContent className="max-w-md">
@@ -64,7 +68,9 @@ export function SettingsChangeConfirmDialog({
           <AlertDialogDescription>
             {onlyCreates
               ? "Only these field groups are created. No stored value changes."
-              : "Only these settings change. No field or stored value does."}
+              : changesWorkflow
+                ? "Only these settings change. No field does; review state changes as below."
+                : "Only these settings change. No field or stored value does."}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <FieldGroupCreatesList groups={fieldGroupCreates} />

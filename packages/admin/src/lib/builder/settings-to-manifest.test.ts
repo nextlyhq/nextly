@@ -32,6 +32,8 @@ const EVERY_SETTING = {
   versionsMaxPerDoc: 10 as number | false,
   revalidate: false,
   webhooks: false,
+  workflow: "review",
+  draftsKept: true,
   startingFieldType: "text",
 };
 
@@ -46,7 +48,10 @@ describe("the projection carries every setting the manifest declares", () => {
       const projected = manifestSettingsFrom(EVERY_SETTING, kind);
       const emitted = Object.entries(projected)
         .filter(([, v]) => v !== undefined)
-        .map(([k]) => (k === "localized" ? "i18n" : k))
+        // The two settings the manifest spells its own way.
+        .map(([k]) =>
+          k === "localized" ? "i18n" : k === "drafts" ? "draftsKept" : k
+        )
         .sort();
       expect(emitted).toEqual(manifestSettingKeys(kind));
     }
@@ -75,6 +80,45 @@ describe("the projection carries every setting the manifest declares", () => {
     expect(collection.versionsMaxPerDoc).toBe(10);
     expect(collection.revalidate).toBe(false);
     expect(collection.webhooks).toBe(false);
+  });
+
+  it("names the review workflow and the drafts it keeps, as the server's own save records them", () => {
+    // The dev-schema endpoint full-replaces the entity, so a projection that dropped either would
+    // erase what the server's save wrote: the workflow, or drafts a replay then turns off.
+    const named = collectionEntityFromSettings(
+      "posts",
+      { ...EVERY_SETTING, draftsKept: false },
+      FIELDS
+    );
+    expect(named.workflow).toBe("review");
+    expect(named.drafts).toBe(true);
+    // Removed: no workflow, and the drafts it turned on stay while history is on.
+    const removed = singleEntityFromSettings(
+      "home",
+      { ...EVERY_SETTING, workflow: null },
+      FIELDS
+    );
+    expect(removed.workflow).toBeUndefined();
+    expect(removed.drafts).toBe(true);
+    // History off takes the drafts with it; never kept, none are said.
+    expect(
+      collectionEntityFromSettings(
+        "posts",
+        { ...EVERY_SETTING, workflow: null, versions: false },
+        FIELDS
+      ).drafts
+    ).toBeUndefined();
+    expect(
+      collectionEntityFromSettings(
+        "posts",
+        { ...EVERY_SETTING, workflow: null, draftsKept: false },
+        FIELDS
+      ).drafts
+    ).toBeUndefined();
+    // A component has no entries to review: the manifest refuses both keys on one.
+    const group = fieldGroupEntityFromSettings("seo", EVERY_SETTING, FIELDS);
+    expect(group.workflow).toBeUndefined();
+    expect(group.drafts).toBeUndefined();
   });
 
   it("keeps version retention through an EDIT, not only a create", () => {

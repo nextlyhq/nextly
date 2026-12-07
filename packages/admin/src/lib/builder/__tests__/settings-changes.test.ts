@@ -31,8 +31,9 @@ describe("settingChanges", () => {
 
   // Every setting a person can change, named in the Builder's words. The
   // starting field is chosen once, at create, and is no setting after it.
+  // The drafts a workflow kept are read from the stored history, never changed here.
   const changed: Record<
-    Exclude<keyof BuilderSettingsValues, "startingFieldType">,
+    Exclude<keyof BuilderSettingsValues, "startingFieldType" | "draftsKept">,
     [BuilderSettingsValues, string, string, string]
   > = {
     singularName: [
@@ -72,6 +73,13 @@ describe("settingChanges", () => {
       "off",
     ],
     webhooks: [{ ...base, webhooks: false }, "webhook recording", "on", "off"],
+    // By slug, none empty: the review names each by its label.
+    workflow: [
+      { ...base, workflow: "review" },
+      "review workflow",
+      "",
+      "review",
+    ],
   };
 
   for (const [key, [next, label, from, to]] of Object.entries(changed)) {
@@ -100,6 +108,28 @@ describe("settingChanges", () => {
     expect(
       settingChanges(base, { ...base, startingFieldType: "blocks" })
     ).toEqual([]);
+  });
+
+  it("names a change of the review workflow right after drafts and publishing, as the settings draw it", () => {
+    expect(
+      settingChanges(
+        { ...base, workflow: "review" },
+        { ...base, status: false, versions: true, workflow: null }
+      ).map(change => change.key)
+    ).toEqual(["status", "workflow", "versions"]);
+  });
+
+  it("counts no change between no workflow left unset and one chosen as none", () => {
+    expect(
+      settingChanges(
+        { ...base, workflow: undefined },
+        { ...base, workflow: null }
+      )
+    ).toEqual([]);
+  });
+
+  it("counts no change of the drafts a workflow kept, which no one edits here", () => {
+    expect(settingChanges(base, { ...base, draftsKept: true })).toEqual([]);
   });
 
   it("names a retention of no limit", () => {

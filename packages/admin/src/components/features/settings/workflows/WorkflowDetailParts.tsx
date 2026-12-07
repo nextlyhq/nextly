@@ -18,7 +18,7 @@ import type { WorkflowSummary } from "@admin/types/workflows";
 
 import type { WorkflowSettingsAccess } from "./workflow-permissions";
 import { attachmentsPhrase } from "./workflow-settings-model";
-import { DefinedInCodeBadge } from "./WorkflowList";
+import { WorkflowSourceBadge } from "./WorkflowList";
 
 /** A titled card of the page, named by its heading. */
 export function Section({
@@ -73,7 +73,10 @@ function CopyPathButton({ path }: { path: string }): React.JSX.Element {
   );
 }
 
-/** Under the page's title: defined in code, where it is registered, and who uses it. */
+/**
+ * Under the page's title: built in or defined in code, where it is registered (the built-in one
+ * is registered by no file), and who uses it, or that nothing does yet.
+ */
 export function WorkflowHeaderDescription({
   workflow,
 }: {
@@ -81,7 +84,7 @@ export function WorkflowHeaderDescription({
 }): React.JSX.Element {
   return (
     <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-      <DefinedInCodeBadge />
+      <WorkflowSourceBadge builtIn={workflow.builtIn} />
       {workflow.configPath !== null && (
         <span className="inline-flex flex-wrap items-center gap-1">
           Registered in{" "}
@@ -91,7 +94,11 @@ export function WorkflowHeaderDescription({
           <CopyPathButton path={workflow.configPath} />
         </span>
       )}
-      <span>Used by {attachmentsPhrase(workflow)}</span>
+      <span>
+        {workflow.collections.length + workflow.singles.length === 0
+          ? "Not used yet"
+          : `Used by ${attachmentsPhrase(workflow)}`}
+      </span>
     </span>
   );
 }

@@ -32,6 +32,11 @@ import {
   type ActiveOverlay,
   type BuilderSettingsValues,
 } from "@admin/components/features/schema-builder";
+import {
+  draftsKeptOf,
+  namedWorkflowOf,
+} from "@admin/components/features/schema-builder/builder-settings-modal/workflow-choice";
+import { WorkflowFallbackNotice } from "@admin/components/features/schema-builder/builder-settings-modal/WorkflowFallbackNotice";
 import { checkAddressAgain } from "@admin/components/features/schema-builder/new-entity/useAddressCheck";
 import { toast } from "@admin/components/ui";
 import { ROUTES, buildRoute } from "@admin/constants/routes";
@@ -67,6 +72,7 @@ import {
   type UnsavedEntity,
   useUnsavedEntity,
 } from "@admin/lib/builder/unsaved-entities";
+import { collectionSettingsUpdate } from "@admin/lib/builder/update-request";
 import { COLLECTION_BUILDER_CONFIG } from "@admin/pages/dashboard/collections/builder/builder-config";
 import { schemaApi } from "@admin/services/schemaApi";
 import { schemaFileApi } from "@admin/services/schemaFileApi";
@@ -141,6 +147,10 @@ function collectionSettings(
     ).versions?.maxPerDoc,
     revalidate: collection.revalidate?.disable !== true,
     webhooks: collection.webhooks?.record !== false,
+    // The review workflow its definition names, kept while it falls back, and the drafts a
+    // workflow turned on, which stay until Version history is turned off.
+    workflow: namedWorkflowOf(collection),
+    draftsKept: draftsKeptOf((collection as { versions?: unknown }).versions),
   };
 }
 
@@ -277,26 +287,13 @@ export default function CollectionBuilderEditPage({
       pinFields();
       if (!settings) return;
 
+      // Wired as each kind's Builder page wires its settings write after an apply, to its own
+      // service: the calls read alike by design, as the pages do.
+      // fallow-ignore-next-line code-duplication
       updateCollection(
         {
           collectionName: slug,
-          updates: {
-            labels: {
-              singular: settings.singularName,
-              plural: settings.pluralName,
-            },
-            description: settings.description,
-            icon: settings.icon,
-            status: settings.status === true,
-            localized: settings.i18n === true,
-            versions: settings.versions === true,
-            // Retention forwarded with the switch; the server resolves it.
-            versionsMaxPerDoc: settings.versionsMaxPerDoc,
-            // Cache revalidation and webhook recording: on unless explicitly
-            // turned off; the server normalizes each boolean into what it stores.
-            revalidate: settings.revalidate !== false,
-            webhooks: settings.webhooks !== false,
-          },
+          updates: collectionSettingsUpdate(settings),
         },
         {
           // The baseline moves only once the write lands. Clearing it first
@@ -333,33 +330,10 @@ export default function CollectionBuilderEditPage({
       updateCollection(
         {
           collectionName: slug,
+          // The settings as both saves send them, with the fields. Stored hooks are not sent
+          // (see above), and group and order never are.
           updates: {
-            labels: {
-              singular: settings.singularName,
-              plural: settings.pluralName,
-            },
-            description: settings.description,
-            icon: settings.icon,
-            // Advanced tab. We deliberately don't write group/order from
-            // here so existing values set via code-first config aren't
-            // wiped by a settings save.
-            status: settings.status === true,
-            // i18n: the collection-level Internationalization toggle. Toggling on
-            // (migration-gated) provisions the companion `_locales` table.
-            localized: settings.i18n === true,
-            // Version history: the server normalizes this into the resolved
-            // config the registry column holds.
-            versions: settings.versions === true,
-            // Retention forwarded with the switch; resolved into the config.
-            versionsMaxPerDoc: settings.versionsMaxPerDoc,
-            // Cache revalidation: on unless explicitly turned off.
-            revalidate: settings.revalidate !== false,
-            // Webhook recording: on unless explicitly turned off.
-            webhooks: settings.webhooks !== false,
-            // Why: useAsTitle + timestamps were removed from the modal in
-            // PR B (system title is always the display; timestamps always
-            // emitted). Backend defaults take over -- code-first config can
-            // still override.
+            ...collectionSettingsUpdate(settings),
             fields: fieldDefinitions,
           },
         },
@@ -556,12 +530,23 @@ export default function CollectionBuilderEditPage({
       onActiveChange={setActive}
       onDuplicateField={handleDuplicateField}
       beforeFieldList={
-        <SchemaBuilderSlots
-          fields={builder.fields}
-          setFields={builder.setFields}
-          disabled={isLocked}
-          context="collection"
-        />
+        <>
+          {/* Its workflow can't be used at this start: said on it, with a way to choose another. */}
+          {!unsaved && collection.workflowFallback && (
+            <WorkflowFallbackNotice
+              where="builder"
+              fallback={collection.workflowFallback}
+              name={listedAs?.plural || slug}
+              onChoose={() => setActive({ kind: "settings", tab: "advanced" })}
+            />
+          )}
+          <SchemaBuilderSlots
+            fields={builder.fields}
+            setFields={builder.setFields}
+            disabled={isLocked}
+            context="collection"
+          />
+        </>
       }
       isSaving={isSaving || confirmation.isBusy}
       // Save waits while an unsaved entity's new address is checked.

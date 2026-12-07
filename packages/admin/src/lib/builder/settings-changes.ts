@@ -15,6 +15,7 @@ import {
   type AdvancedSwitchKey,
   isSwitchOn,
 } from "@admin/components/features/schema-builder/builder-settings-modal/advanced-switches";
+import { namedWorkflow } from "@admin/components/features/schema-builder/builder-settings-modal/workflow-choice";
 import type { BuilderSettingsValues } from "@admin/components/features/schema-builder/BuilderSettingsModal";
 
 /** One setting that differs, how it is named, and what it was and is. */
@@ -55,7 +56,10 @@ type ComparedKey =
   | (typeof TYPED_SETTINGS)[number][0]
   | AdvancedSwitchKey
   | "versionsMaxPerDoc"
-  | "startingFieldType";
+  | "workflow"
+  | "startingFieldType"
+  // Read from the stored history, never edited: it changes only with the switches compared above.
+  | "draftsKept";
 type UncomparedKey = Exclude<keyof BuilderSettingsValues, ComparedKey>;
 const _everySettingIsCompared: [UncomparedKey] extends [never] ? true : never =
   true;
@@ -65,6 +69,41 @@ void _everySettingIsCompared;
 function keptWords(kept: number | false | undefined): string {
   if (kept === undefined) return "the default";
   return kept === false ? "no limit" : String(kept);
+}
+
+/** A switch's change, if it changed, compared as it is drawn (unset reads as its default). */
+function switchChange(
+  entry: (typeof ADVANCED_SWITCHES)[number],
+  before: BuilderSettingsValues,
+  after: BuilderSettingsValues
+): SettingChange[] {
+  const was = isSwitchOn(before, entry.key);
+  const is = isSwitchOn(after, entry.key);
+  return was === is
+    ? []
+    : [
+        {
+          key: entry.key,
+          label: entry.summary,
+          from: was ? "on" : "off",
+          to: is ? "on" : "off",
+        },
+      ];
+}
+
+/**
+ * The review workflow's change, if it changed: by slug, none empty, so the review says each by
+ * the label the site gives it.
+ */
+function workflowChange(
+  before: BuilderSettingsValues,
+  after: BuilderSettingsValues
+): SettingChange[] {
+  const from = namedWorkflow(before) ?? "";
+  const to = namedWorkflow(after) ?? "";
+  return from === to
+    ? []
+    : [{ key: "workflow", label: "review workflow", from, to }];
 }
 
 /** Each setting that differs from `before` in `after`, in the order shown. */
@@ -80,16 +119,9 @@ export function settingChanges(
     if (from !== to) changes.push({ key, label, from, to });
   }
   for (const entry of ADVANCED_SWITCHES) {
-    const was = isSwitchOn(before, entry.key);
-    const is = isSwitchOn(after, entry.key);
-    if (was !== is) {
-      changes.push({
-        key: entry.key,
-        label: entry.summary,
-        from: was ? "on" : "off",
-        to: is ? "on" : "off",
-      });
-    }
+    changes.push(...switchChange(entry, before, after));
+    // The review workflow, right after Status, as the settings draw it.
+    if (entry.key === "status") changes.push(...workflowChange(before, after));
   }
   if (before.versionsMaxPerDoc !== after.versionsMaxPerDoc) {
     changes.push({
