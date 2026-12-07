@@ -30,4 +30,6 @@
 "@nextlyhq/plugin-commerce": patch
 ---
 
-The workflows registry can judge a workflow named by a collection or Single made in the Schema Builder, by the same rules as a workflow attached in code: the built-in "Review" is always available to name, a workflow the site defines as `review` takes its place, and one that cannot be used leaves that collection or Single without a workflow, recorded with a warning, instead of stopping the site. Settings › Workflows' list says which attachments were set in the Schema Builder and whether a workflow is the built-in one. Nothing changes for existing sites: no collection or Single gets a workflow it did not name.
+A collection or Single made in the Schema Builder can use a review workflow: the built-in "Review", any workflow your code attaches, or one listed under the new `workflows` option of `defineConfig`. The choice is saved in `ui-schema.json`, beside `status` and `versions`, and reaches production with the schema. Once attached it gets everything a workflow attached in code gets. If its workflow is later removed from code, or it stops keeping drafts, the site still starts, the collection has no workflow (its review state is removed and recorded), and `nextly build`, `nextly migrate:check` and the start-up log warn of it.
+
+Nothing changes for existing sites: no collection gets a workflow it did not choose. The registry gains a nullable `workflow` column on every database, which `nextly migrate` adds.
