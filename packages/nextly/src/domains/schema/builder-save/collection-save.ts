@@ -653,24 +653,8 @@ async function writeCollectionSaveHeld(
             hold
           )
         );
-      } else if (options.appliedAfter !== undefined) {
-        // The counts the person confirmed, compared just before the change is made here, as before
-        // a push, and held the same way on MySQL (`comparedThenApplied`).
-        const { appliedAfter } = options;
-        const applied = await comparedThenApplied(
-          deps,
-          save,
-          written.table,
-          () => appliedAfter(),
-          scope
-        );
-        pushed = true;
-        if (applied === "partly-applied") written.started.left();
-        else await recordSchemaSave(deps.adapter, save);
       } else {
-        // The files are written for the deploy's `nextly migrate` to apply:
-        // the save is made, with no transaction of its own to record it in.
-        await recordSchemaSave(deps.adapter, save);
+        pushed = await applyAfterWrite(deps, save, written, scope, options);
       }
       return finishedResult(deps, written);
     } catch (error) {
@@ -686,6 +670,40 @@ async function writeCollectionSaveHeld(
       throw error;
     }
   }, deps.logger);
+}
+
+/**
+ * Outside development, once the save's files are written: the caller's own
+ * change made where it makes one (`appliedAfter`), with the counts the person
+ * confirmed compared just before it, as before a push, and held the same way
+ * on MySQL (`comparedThenApplied`); otherwise the files wait for the deploy's
+ * `nextly migrate`. Either way the save is made, with no transaction of its
+ * own to record it in, so its activity row is written once it has
+ * (`schema-activity`); one whose change failed part way is not recorded.
+ * Answers whether the database was changed outside the files.
+ */
+async function applyAfterWrite(
+  deps: CollectionSaveDeps,
+  save: CollectionSave,
+  written: WrittenSave,
+  scope: SaveHoldScope,
+  options: NonNullable<Parameters<typeof writeCollectionSave>[2]>
+): Promise<boolean> {
+  const { appliedAfter } = options;
+  if (appliedAfter === undefined) {
+    await recordSchemaSave(deps.adapter, save);
+    return false;
+  }
+  const applied = await comparedThenApplied(
+    deps,
+    save,
+    written.table,
+    () => appliedAfter(),
+    scope
+  );
+  if (applied === "partly-applied") written.started.left();
+  else await recordSchemaSave(deps.adapter, save);
+  return true;
 }
 
 /** What `writeSave` wrote, as the settle of a stopped save reads it. */

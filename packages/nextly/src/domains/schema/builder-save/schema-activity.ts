@@ -21,9 +21,13 @@
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
 import { currentRequestCaller } from "../../../auth/caller-scope";
+import type { RequestActor } from "../../../auth/request-actor";
 import { getNextlyLogger } from "../../../observability/logger";
 import type { UiSchemaEntity } from "../../../schemas/_zod/ui-schema";
-import { recordSettingsActivity } from "../../audit/record-settings-activity";
+import {
+  recordSettingsActivity,
+  type SettingsActivityInput,
+} from "../../audit/record-settings-activity";
 
 import type { CollectionSave } from "./collection-save";
 
@@ -66,7 +70,7 @@ function fieldsByName(fields: FieldList | undefined): Map<string, unknown> {
  * type's own settings it changed. Compared, never kept: a field's options,
  * defaults and rules stay in the definition.
  */
-export function schemaSaveChanges(save: CollectionSave): {
+function schemaSaveChanges(save: CollectionSave): {
   fieldsAdded: string[];
   fieldsRemoved: string[];
   fieldsChanged: string[];
@@ -104,6 +108,48 @@ export function schemaSaveChanges(save: CollectionSave): {
   };
 }
 
+/** The settings row a save records, made by `actor`. */
+function schemaSaveRow(
+  save: CollectionSave,
+  actor: RequestActor
+): SettingsActivityInput {
+  const changes = schemaSaveChanges(save);
+  const action =
+    save.entity === null
+      ? "delete"
+      : save.previous === null
+        ? "create"
+        : "update";
+  const fieldsMoved =
+    changes.fieldsAdded.length +
+      changes.fieldsRemoved.length +
+      changes.fieldsChanged.length >
+    0;
+  const named = (key: string, names: string[]) =>
+    names.length > 0 ? { [key]: names } : {};
+  return {
+    action,
+    collection: SCHEMA_ACTIVITY_COLLECTION,
+    entityId: save.slug,
+    entityTitle: (save.entity ?? save.previous)?.labels?.singular ?? save.slug,
+    ...(action === "update"
+      ? {
+          changedFields: [
+            ...(fieldsMoved ? ["fields"] : []),
+            ...changes.settingsChanged,
+          ],
+        }
+      : {}),
+    metadata: {
+      kind: KIND_OF[save.kind ?? "collection"],
+      ...named("fieldsAdded", changes.fieldsAdded),
+      ...named("fieldsRemoved", changes.fieldsRemoved),
+      ...named("fieldsChanged", changes.fieldsChanged),
+    },
+    actor,
+  };
+}
+
 /**
  * Record `save` once it has landed: in the transaction the calling flow has
  * open on `adapter` (the files' own), joined through the adapter as their
@@ -116,43 +162,7 @@ export async function recordSchemaSave(
 ): Promise<void> {
   const actor = currentRequestCaller()?.actor;
   if (actor === undefined) return;
-  const changes = schemaSaveChanges(save);
-  const action =
-    save.entity === null
-      ? "delete"
-      : save.previous === null
-        ? "create"
-        : "update";
-  const changedFields = [
-    ...(changes.fieldsAdded.length +
-      changes.fieldsRemoved.length +
-      changes.fieldsChanged.length >
-    0
-      ? ["fields"]
-      : []),
-    ...changes.settingsChanged,
-  ];
-  const entity = save.entity ?? save.previous;
-  const input = {
-    action,
-    collection: SCHEMA_ACTIVITY_COLLECTION,
-    entityId: save.slug,
-    entityTitle: entity?.labels?.singular ?? save.slug,
-    ...(action === "update" ? { changedFields } : {}),
-    metadata: {
-      kind: KIND_OF[save.kind ?? "collection"],
-      ...(changes.fieldsAdded.length > 0
-        ? { fieldsAdded: changes.fieldsAdded }
-        : {}),
-      ...(changes.fieldsRemoved.length > 0
-        ? { fieldsRemoved: changes.fieldsRemoved }
-        : {}),
-      ...(changes.fieldsChanged.length > 0
-        ? { fieldsChanged: changes.fieldsChanged }
-        : {}),
-    },
-    actor,
-  } as const;
+  const input = schemaSaveRow(save, actor);
   if (adapter.inTransaction()) {
     await adapter.transaction(tx =>
       recordSettingsActivity(input, { tx: tx.getDrizzle() })

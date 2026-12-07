@@ -292,6 +292,64 @@ function movedFields(
 }
 
 /**
+ * The columns an update writes: the fields the patch names, and, for an
+ * endpoint turned back on, its failure run started again from nothing. One
+ * the site switched off keeps its record, now with when it was turned back
+ * on, so the missed events can be offered once.
+ */
+function updateColumns(
+  row: WebhookRow,
+  patch: UpdateWebhookEndpointInput,
+  now: Date
+): Record<string, unknown> {
+  const changes: Record<string, unknown> = { updated_at: now };
+  if (patch.name !== undefined) changes.name = patch.name;
+  if (patch.url !== undefined) changes.url = patch.url;
+  if (patch.eventTypes !== undefined) changes.event_types = patch.eventTypes;
+  if (patch.enabled !== undefined) changes.enabled = patch.enabled;
+  if (patch.headers !== undefined) changes.headers = patch.headers;
+  // Truthiness, not a strict compare: SQLite stores the flag as 0/1.
+  if (patch.enabled === true && !row.enabled) {
+    changes.failure_count = null;
+    changes.failing_since = null;
+    const window = missedWindowOf(row);
+    if (window !== null && window.until === null) {
+      changes.switched_off_until = now;
+    }
+  }
+  return changes;
+}
+
+/**
+ * The row an update records in `tx`, naming the fields it moved on `row` and
+ * whether it switched the endpoint off or on. An update that moved nothing
+ * (every field resent as it stands) records nothing.
+ */
+async function recordUpdate(
+  tx: TransactionContext,
+  id: string,
+  row: WebhookRow,
+  patch: UpdateWebhookEndpointInput,
+  actor: RequestActor | null | undefined
+): Promise<void> {
+  const moved = movedFields(row, patch);
+  if (moved.length === 0) return;
+  const switched = moved.includes("enabled")
+    ? patch.enabled
+      ? ("switched-on" as const)
+      : ("switched-off" as const)
+    : undefined;
+  await recordWebhookChange(tx, {
+    action: "update",
+    webhookId: id,
+    name: patch.name ?? row.name,
+    changedFields: moved,
+    ...(switched ? { operation: switched } : {}),
+    actor,
+  });
+}
+
+/**
  * The subset of the Drizzle fluent API a write needs, so a `BaseService`
  * transaction handle (typed `unknown`) can be narrowed without pulling in a
  * dialect-specific driver type. Matches the `DrizzleTransactionLike` shape used
@@ -711,26 +769,7 @@ export class WebhookEndpointService extends BaseService {
         const row = await lockedLiveRow<WebhookRow>(tx, id);
         if (row === null) return false;
         const now = new Date();
-        const changes: Record<string, unknown> = { updated_at: now };
-        if (patch.name !== undefined) changes.name = patch.name;
-        if (patch.url !== undefined) changes.url = patch.url;
-        if (patch.eventTypes !== undefined) {
-          changes.event_types = patch.eventTypes;
-        }
-        if (patch.enabled !== undefined) changes.enabled = patch.enabled;
-        if (patch.headers !== undefined) changes.headers = patch.headers;
-        // Truthiness, not a strict compare: SQLite stores the flag as 0/1.
-        if (patch.enabled === true && !row.enabled) {
-          // Turned back on: the failure run starts again from nothing. One
-          // the site switched off keeps its record, now with when it was
-          // turned back on, so the missed events can be offered once.
-          changes.failure_count = null;
-          changes.failing_since = null;
-          const window = missedWindowOf(row);
-          if (window !== null && window.until === null) {
-            changes.switched_off_until = now;
-          }
-        }
+        const changes = updateColumns(row, patch, now);
         await tx.update("nextly_webhooks", changes, {
           and: [{ column: "id", op: "=", value: id }],
         });
@@ -741,24 +780,7 @@ export class WebhookEndpointService extends BaseService {
         // In the same transaction, under the row's lock, judged against the
         // row as it stood: a switch-off the site committed first is read as
         // off, so turning it on is recorded as turning it on.
-        const moved = movedFields(row, patch);
-        const switched = moved.includes("enabled")
-          ? patch.enabled
-            ? ("switched-on" as const)
-            : ("switched-off" as const)
-          : undefined;
-        // An update that moved nothing (every field resent as it stands)
-        // records nothing.
-        if (moved.length > 0) {
-          await recordWebhookChange(tx, {
-            action: "update",
-            webhookId: id,
-            name: patch.name ?? row.name,
-            changedFields: moved,
-            ...(switched ? { operation: switched } : {}),
-            actor,
-          });
-        }
+        await recordUpdate(tx, id, row, patch, actor);
         return true;
       })
     );
