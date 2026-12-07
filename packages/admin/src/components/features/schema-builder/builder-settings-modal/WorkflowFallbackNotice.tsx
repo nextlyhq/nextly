@@ -54,7 +54,8 @@ export function WorkflowFallbackNotice(
   const missing = fallback.reason === "missing";
   return (
     <Alert variant="warning" role="status">
-      <TriangleAlert aria-hidden="true" className="size-4" />
+      {/* Held at its size beside text that wraps on a phone. */}
+      <TriangleAlert aria-hidden="true" className="size-4 shrink-0" />
       <div className="min-w-0 space-y-2">
         <AlertTitle>
           {props.where === "builder"
