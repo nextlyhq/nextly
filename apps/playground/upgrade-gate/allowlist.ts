@@ -118,6 +118,13 @@ const INBOX_INDEX_ADDED =
   "Two indexes on the notices table back reading one person's open alerts and one tab of their Inbox, newest first. Building an index changes no row; the table's existing indexes stay.";
 
 /**
+ * Why the jobs table gains a person's marks: a running job's cancel mark and
+ * the list of who retried or cancelled it.
+ */
+const JOB_PERSON_MARKS_ADDED =
+  "The jobs table gains three nullable columns: when a person cancelled a running job, who retried or cancelled a job and when, and the dedupe key a failed job released, which a retry gives back. Each is new and NULL on every job an installation already holds, so nothing it held changes.";
+
+/**
  * Why the form builder's private files table is created, and its uploads
  * gain a file column (#5553): a visitor's file is kept as a private file of
  * the plugin's own collection rather than a media library item.
@@ -154,6 +161,44 @@ const WEBHOOK_SWITCH_OFF_COLUMN_ADDED =
   "The webhooks table gains nullable columns keeping an endpoint's run of failed deliveries and the record of the site disabling it. Each is new and NULL on every row an installation holds, which reads as no failures and never disabled, so nothing it held changes.";
 
 export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
+  {
+    operation:
+      "add column nextly_jobs.cancel_requested_at: timestamp with time zone null",
+    dialects: ["postgresql"],
+    reason: JOB_PERSON_MARKS_ADDED,
+  },
+  {
+    operation: "add column nextly_jobs.cancel_requested_at: datetime(3) null",
+    dialects: ["mysql"],
+    reason: JOB_PERSON_MARKS_ADDED,
+  },
+  {
+    operation: "add column nextly_jobs.cancel_requested_at: integer null",
+    dialects: ["sqlite"],
+    reason: JOB_PERSON_MARKS_ADDED,
+  },
+  {
+    operation: "add column nextly_jobs.person_actions: text null",
+    dialects: ["postgresql", "sqlite"],
+    reason: JOB_PERSON_MARKS_ADDED,
+  },
+  {
+    operation: "add column nextly_jobs.released_dedupe_key: text null",
+    dialects: ["postgresql", "sqlite"],
+    reason: JOB_PERSON_MARKS_ADDED,
+  },
+  {
+    operation:
+      "add column nextly_jobs.released_dedupe_key: varchar(191) null collate utf8mb4_0900_ai_ci",
+    dialects: ["mysql"],
+    reason: JOB_PERSON_MARKS_ADDED,
+  },
+  {
+    operation:
+      "add column nextly_jobs.person_actions: text null collate utf8mb4_0900_ai_ci",
+    dialects: ["mysql"],
+    reason: JOB_PERSON_MARKS_ADDED,
+  },
   {
     operation: "add column nextly_webhooks.failure_count: integer null",
     dialects: ["postgresql", "sqlite"],

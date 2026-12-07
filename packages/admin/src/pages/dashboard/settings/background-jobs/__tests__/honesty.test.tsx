@@ -38,6 +38,9 @@ function job(overrides: Partial<JobListItem> = {}): JobListItem {
     lastError: null,
     runAt: null,
     nextAttemptAt: null,
+    sweep: false,
+    cancelRequestedAt: null,
+    personActions: [],
     createdAt: "2026-09-02T11:00:00.000Z",
     updatedAt: "2026-09-02T11:30:00.000Z",
     ...overrides,
@@ -168,6 +171,7 @@ describe("what the background jobs screen admits to", () => {
       "running",
       "done",
       "failed",
+      "cancelled",
     ]);
   });
 

@@ -8,6 +8,8 @@
  * a suggestion (`UnknownNamePublicData`).
  */
 
+import type { JobActionRefusalReason } from "../domains/jobs/job-action-refusal";
+
 export type ValidationPublicData = {
   errors: Array<{
     /** Dotted/bracketed path: "user.email", "items[2].quantity" */
@@ -269,6 +271,16 @@ export type RefusedPartwayPublicData = {
 };
 
 /**
+ * Why a person's Retry or Cancel of a background job was refused, beside the
+ * refusal's words. The reasons are the jobs rule's own list.
+ *
+ * @experimental
+ */
+export type JobActionRefusalPublicData = {
+  reason: JobActionRefusalReason;
+};
+
+/**
  * What a refusal of a name that does not exist says: which kind of name it was,
  * the name as the caller gave it, and the nearest names the caller may use
  * instead, so a person or an agent can correct a typo in one step.
@@ -290,6 +302,7 @@ export type UnknownNamePublicData = {
 
 export type PublicData =
   | ValidationPublicData
+  | JobActionRefusalPublicData
   | UnknownNamePublicData
   | StoppedSavePublicData
   | RefusedPartwayPublicData

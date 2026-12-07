@@ -34,7 +34,11 @@ import { NOTICES_TABLE } from "../../../schemas/notices/table-name";
 import { isSuperAdmin } from "../../../services/lib/permissions";
 import type { NoticesService } from "../../notices/notices-service";
 import { seedLiveAuthor } from "../../releases/__tests__/helpers/live-author";
-import { JOB_FAILED_NOTICE, failedJobsPath } from "../job-failed-notice";
+import {
+  JOB_FAILED_NOTICE,
+  failedJobsPath,
+  jobOfOccurrence,
+} from "../job-failed-notice";
 import { JobRegistry, defineJob } from "../job-registry";
 import { JobsRepository } from "../jobs-repository";
 import { runJobNow } from "../jobs-runner";
@@ -171,7 +175,7 @@ async function stored(t: TestNextly) {
   });
   return rows.map(row => ({
     userId: String(row.userId),
-    jobId: String(row.occurrence),
+    jobId: jobOfOccurrence(String(row.occurrence)),
     data: parsed(row.data) as { slug: string; error: string },
     open: row.resolvedAt === null || row.resolvedAt === undefined,
   }));
