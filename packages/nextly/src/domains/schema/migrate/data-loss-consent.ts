@@ -40,6 +40,8 @@ import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 import { NextlyError } from "../../../errors/nextly-error";
 import { countNonEmpty, countRows } from "../pipeline/classifier/count-helpers";
 
+import { assertMayConsentToDataLoss } from "./data-loss-consent-check";
+
 /** The consent's command-line spelling, which a command naming the consent that would cover a change reads. */
 export const ACCEPT_DATA_LOSS_FLAG = "--accept-data-loss";
 
@@ -701,9 +703,24 @@ export type DataLossVerdict =
  * `flag` says whether the command takes `--accept-data-loss`, so the hint
  * names only a spelling that reaches it. `sourceOf` names the file a
  * deletion comes from, so one listing, and one question, can cover a run of
- * several files: each file is named above what it deletes.
+ * several files: each file is named above what it deletes. `deletesNow` is
+ * false for a run that writes the deletions into a file rather than making
+ * them; the run that makes them is judged again.
+ *
+ * Where the host holds who may consent (`assertMayConsentToDataLoss`), a run
+ * that would delete anything is asked first, before any consent is read or
+ * any question asked.
  */
-export async function judgeDataLoss(args: {
+export async function judgeDataLoss(
+  args: JudgeDataLossArgs
+): Promise<DataLossVerdict> {
+  if (args.deletions.length === 0) return { kind: "proceed" };
+  if (args.deletesNow !== false) assertMayConsentToDataLoss();
+  return judgeDeletions(args);
+}
+
+/** What `judgeDataLoss` judges, and how it may ask. */
+interface JudgeDataLossArgs {
   deletions: readonly Deletion[];
   consent: DataLossConsent;
   interactive: boolean;
@@ -712,9 +729,14 @@ export async function judgeDataLoss(args: {
   flag?: boolean;
   approved?: readonly Deletion[];
   sourceOf?: (deletion: Deletion) => string | undefined;
-}): Promise<DataLossVerdict> {
+  deletesNow?: boolean;
+}
+
+/** `judgeDataLoss` for a run with something to delete, once it may consent to it. */
+async function judgeDeletions(
+  args: JudgeDataLossArgs
+): Promise<DataLossVerdict> {
   const { consent } = args;
-  if (args.deletions.length === 0) return { kind: "proceed" };
   // Listed, and refused, with each translations table beside the table it translates.
   const deletions = translationsBesideTheirTables(
     args.deletions,

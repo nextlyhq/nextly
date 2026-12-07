@@ -4,7 +4,8 @@ description: Who the nextly command line acts as on your local database, how to 
 ---
 
 <Callout type="warn">
-  Experimental. The command, its output and the settings file it writes may change in a later release.
+  Experimental. The command, its output and the settings file it writes may
+  change in a later release.
 </Callout>
 
 On a database on your machine, the `nextly` command line acts as a real person of that database, not with trusted access. A command that works on the site's data is held to that person's permissions, as a request of theirs in the admin would be.
@@ -38,11 +39,11 @@ The person must be an active account of the database. The choice applies to this
 
 It is kept in the `local-owners` folder of your own Nextly settings folder, one file per project and database, never in the project, so `git status` stays clean and each teammate acts as themselves:
 
-| System  | Folder                                       |
-| ------- | -------------------------------------------- |
-| macOS   | `~/Library/Preferences/nextly-nodejs`        |
+| System  | Folder                                                               |
+| ------- | -------------------------------------------------------------------- |
+| macOS   | `~/Library/Preferences/nextly-nodejs`                                |
 | Linux   | `$XDG_CONFIG_HOME/nextly-nodejs` (default `~/.config/nextly-nodejs`) |
-| Windows | `%APPDATA%\nextly-nodejs\Config`             |
+| Windows | `%APPDATA%\nextly-nodejs\Config`                                     |
 
 Each file holds the person's id and email, the project folder and the database's host, port and name (or SQLite file), and no database password or URL.
 
@@ -58,21 +59,21 @@ The commands that work on the site's data stop with [`FIRST_ADMIN_MISSING`](/doc
 
 Every command acts as the person `whoami` names, setup work included. If the chosen person is deactivated, deleted or never finished signing up, or the record of choices can't be read, every command that reaches the database stops with exit code 2; none falls back to someone else.
 
-The commands that drop or rewrite data or accounts run only as a super-admin: `migrate:fresh`, `migrate:down`, `prune`, `users:clear-plaintext-passwords`, `i18n:convert-zoned-dates` and `permissions:cleanup`. As anyone else they stop with [`LOCAL_OWNER_NOT_SUPER_ADMIN`](/docs/cli/errors/local-owner-not-super-admin) and exit code 2. A migration records the person on the activity it writes, such as the deletion of each document a removed collection held.
+The commands that drop or rewrite data or accounts run only as a super-admin: `migrate:fresh`, `migrate:down`, `prune`, `users:clear-plaintext-passwords`, `i18n:convert-zoned-dates` and `permissions:cleanup`. As anyone else they stop with [`LOCAL_OWNER_NOT_SUPER_ADMIN`](/docs/cli/errors/local-owner-not-super-admin) and exit code 2. Any other command that would delete data, such as `db:sync` dropping a column or `plugins uninstall` dropping a plugin's tables, needs a consent to it, and only a super-admin may give one. For anyone else, `--accept-data-loss`, `NEXTLY_ACCEPT_DATA_LOSS` and the question at the terminal all end in the same refusal, before anything is deleted. A migration records the person who ran it on the activity it writes, such as the deletion of each document a removed collection held, even when a later run finishes recording it.
 
 ## Permissions
 
 Each command that works on the site's data is held to what the admin would let the person do. The check runs before the command reads or writes anything:
 
-| Command                                          | Needs                                                                 |
-| ------------------------------------------------ | --------------------------------------------------------------------- |
-| `media orphans`, `media remove-sizes`            | `delete-media`                                                        |
-| `media reindex-usage`                            | `update-media`                                                        |
-| `webhooks:prune`                                 | `update-webhooks`, as the admin's webhook drain asks                  |
-| `events report`, `events abandon`                | `manage-background-jobs`                                              |
-| `i18n:restore --collection <slug>`               | `update-<slug>` on that collection or Single; `update-settings` for a field group |
-| `workflow:stranded`                              | lists only the collections and Singles the person may read            |
-| `workflow:move-stranded`                         | `update` on every collection and Single in its scope                  |
+| Command                               | Needs                                                                             |
+| ------------------------------------- | --------------------------------------------------------------------------------- |
+| `media orphans`, `media remove-sizes` | `delete-media`                                                                    |
+| `media reindex-usage`                 | `update-media`                                                                    |
+| `webhooks:prune`                      | `update-webhooks`, as the admin's webhook drain asks                              |
+| `events report`, `events abandon`     | `manage-background-jobs`                                                          |
+| `i18n:restore --collection <slug>`    | `update-<slug>` on that collection or Single; `update-settings` for a field group |
+| `workflow:stranded`                   | lists only the collections and Singles the person may read                        |
+| `workflow:move-stranded`              | `update` on every collection and Single in its scope                              |
 
 For a collection or a Single, its code-defined `access` rule counts too, as it does in the admin, told the languages the command writes (`i18n:restore --locale fr` is judged as a write in French). A collection closed to super-admin is closed here too. A rule that allows only some entries counts as a refusal here, because a command can't narrow its work to those entries. `workflow:move-stranded` records each move as the person; `--as` is optional here and may only name the same person.
 

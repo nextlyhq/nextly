@@ -4,8 +4,11 @@
  * - `workflow:stranded` lists only the parts of the collections the editor may read;
  * - `workflow:move-stranded` is refused, exit 2, moving nothing, where the editor may not update a
  *   collection in its scope, and where `--as` names someone else;
+ * - a consent to delete data is refused, exit 2, deleting nothing, from anyone but a super-admin,
+ *   whether given by `--accept-data-loss` or by a yes at the terminal, which is never asked;
  * - `i18n:restore` is refused, exit 2, restoring nothing, where its archive holds a language the
- *   editor's rule does not allow, though the site no longer configures it.
+ *   editor's rule does not allow, though the site no longer configures it, rows an older archive
+ *   holds of no recorded kind among them, where the restore gives them to the collection.
  *
  * Each is run through its command action, the gate included, so a check left out of the action is
  * found here. The configuration the commands load is the test's own; the database is the harness's.
@@ -20,6 +23,7 @@ import { defineConfig } from "../../collections/config/define-config";
 import { defineCollection, text } from "../../config";
 import { createAdapter } from "../../database/factory";
 import { ensureI18nArchive } from "../../domains/i18n/migration/ensure-archive";
+import { companionHasColumn } from "../../domains/i18n/runtime/companion-io";
 import { defineWorkflow } from "../../domains/workflows/define-workflow";
 import { workflowDefinitionHash } from "../../domains/workflows/hash";
 import {
@@ -37,6 +41,7 @@ import {
   type TestNextly,
 } from "../../plugins/test-nextly";
 import { nextlyI18nArchiveTables } from "../../schemas/nextly-i18n-archive";
+import { UNKNOWN_ARCHIVE_KIND } from "../../schemas/nextly-i18n-archive/ddl";
 import { _resetEnvCache } from "../../shared/lib/env";
 import { loadCliEnvironment } from "../environment";
 import {
@@ -67,6 +72,25 @@ vi.mock("../utils/config-loader", async importOriginal => ({
     dependencies: [],
   }),
   getCachedConfig: () => ({ config: loaded.config }),
+}));
+
+/** Whether the run has a terminal to ask at, and what was asked there. */
+const terminal = vi.hoisted(() => ({ present: false, asked: [] as string[] }));
+
+vi.mock("../../domains/schema/migrate/can-prompt", async importOriginal => ({
+  ...(await importOriginal<
+    typeof import("../../domains/schema/migrate/can-prompt")
+  >()),
+  canPrompt: () => terminal.present,
+}));
+
+// A question at the terminal is answered yes, and kept, so a test can say none was asked.
+vi.mock("@clack/prompts", async importOriginal => ({
+  ...(await importOriginal<typeof import("@clack/prompts")>()),
+  confirm: async ({ message }: { message: string }) => {
+    terminal.asked.push(message);
+    return true;
+  },
 }));
 
 vi.mock("../local-owner/choice-store", async importOriginal => ({
@@ -125,6 +149,18 @@ const ENGLISH_ONLY_POSTS = defineCollection({
   fields: [text({ name: "title", localized: true })],
 });
 
+/** Posts with a summary; the next configuration leaves it out, so a sync drops its column. */
+const WITH_SUMMARY = defineCollection({
+  slug: "posts",
+  dbName: `${TABLE_PREFIX}dlposts`,
+  fields: [text({ name: "title" }), text({ name: "summary" })],
+});
+const WITHOUT_SUMMARY = defineCollection({
+  slug: "posts",
+  dbName: `${TABLE_PREFIX}dlposts`,
+  fields: [text({ name: "title" })],
+});
+
 /** A localized collection whose rule lets an editor update any language but French. */
 const NO_FRENCH_POSTS = defineCollection({
   slug: "posts",
@@ -147,6 +183,8 @@ let previousUrl: string | undefined;
 let previousDialect: string | undefined;
 
 beforeEach(() => {
+  terminal.present = false;
+  terminal.asked = [];
   home = mkdtempSync(join(tmpdir(), "nextly-local-owner-commands-"));
   record.folder = join(home, "settings", "local-owners");
   previousUrl = process.env.DATABASE_URL;
@@ -250,6 +288,62 @@ async function nextly(args: string[]): Promise<{ code: number; out: string }> {
 describe.each(getConfiguredTestDialects())(
   "commands acting as a chosen editor (%s)",
   (dialect: TestDialect) => {
+    /**
+     * The site booted with posts' summary, Ada and Ed in it, `chosen` acted as, and the
+     * configuration the commands load leaving the summary out: a sync drops its column.
+     */
+    async function summaryDropped(chosen: "ada" | "ed"): Promise<TestNextly> {
+      const n = await boot(dialect, { collections: [WITH_SUMMARY] });
+      await people(n, [
+        ["read", "posts"],
+        ["update", "posts"],
+      ]);
+      if (chosen === "ada") {
+        const folder = process.cwd();
+        await writeOwnerChoice(
+          record.folder,
+          await ownerKey(folder, databaseIn(folder)),
+          { userId: "ada", email: "ada@example.test" }
+        );
+      }
+      loaded.config = defineConfig({ collections: [WITHOUT_SUMMARY] });
+      return n;
+    }
+
+    const summaryStands = (n: TestNextly) =>
+      companionHasColumn(adapterOf(n), `dc_${TABLE_PREFIX}dlposts`, "summary");
+
+    it("db:sync --accept-data-loss is refused for the editor, deleting nothing", async () => {
+      const n = await summaryDropped("ed");
+
+      const refused = await nextly(["db:sync", "--accept-data-loss"]);
+
+      expect(refused.code, refused.out).toBe(2);
+      expect(refused.out).toContain("LOCAL_OWNER_NOT_SUPER_ADMIN");
+      expect(await summaryStands(n)).toBe(true);
+    });
+
+    it("a yes at the terminal is never asked of the editor, and nothing is deleted", async () => {
+      const n = await summaryDropped("ed");
+      terminal.present = true;
+
+      const refused = await nextly(["db:sync"]);
+
+      expect(refused.code, refused.out).toBe(2);
+      expect(refused.out).toContain("LOCAL_OWNER_NOT_SUPER_ADMIN");
+      expect(terminal.asked).toEqual([]);
+      expect(await summaryStands(n)).toBe(true);
+    });
+
+    it("db:sync --accept-data-loss drops the column for a super-admin", async () => {
+      const n = await summaryDropped("ada");
+
+      const synced = await nextly(["db:sync", "--accept-data-loss"]);
+
+      expect(synced.code, synced.out).toBe(0);
+      expect(await summaryStands(n)).toBe(false);
+    });
+
     it("workflow:stranded lists only the collections the editor may read", async () => {
       loaded.config = defineConfig({ collections: WORKFLOW_COLLECTIONS });
       const n = await boot(dialect, { collections: WORKFLOW_COLLECTIONS });
@@ -359,6 +453,75 @@ describe.each(getConfiguredTestDialects())(
         "Ed may not run `nextly i18n:restore` here: it needs `update-posts`."
       );
     });
+
+    it.each([
+      { archive: "from before the kind column", withoutKind: true },
+      { archive: "whose row is of no recorded kind", withoutKind: false },
+    ])(
+      "i18n:restore judges the editor on an older archive's rows the restore gives the collection, $archive",
+      async ({ withoutKind }) => {
+        const localization = { locales: ["en"], defaultLocale: "en" };
+        loaded.config = defineConfig({
+          collections: [ENGLISH_ONLY_POSTS],
+          localization,
+        });
+        const n = await boot(dialect, {
+          collections: [ENGLISH_ONLY_POSTS],
+          localization,
+        });
+        await people(n, [
+          ["read", "posts"],
+          ["update", "posts"],
+        ]);
+        const post = await entry(n, "posts");
+        const adapter = adapterOf(n);
+        const { dialect: own } = adapter.getCapabilities();
+        await ensureI18nArchive(adapter, own);
+        const q = (name: string) =>
+          dialect === "mysql" ? `\`${name}\`` : `"${name}"`;
+        const run = (statement: string) =>
+          (
+            adapter as unknown as {
+              executeQuery(sql: string): Promise<unknown>;
+            }
+          ).executeQuery(statement);
+        // The collection created long before its French was archived, so the restore's labelling
+        // gives that row to it.
+        await run(
+          `UPDATE ${q("dynamic_collections")} SET ${q("created_at")} = ${
+            dialect === "sqlite" ? "915148800" : "'1999-01-01 00:00:00'"
+          } WHERE ${q("slug")} = 'posts'`
+        );
+        const columns = ["collection", "entry_id", "locale", "field", "value"];
+        const values = ["'posts'", `'${post}'`, "'fr'", "'title'", "'Bonjour'"];
+        if (withoutKind) {
+          await run(
+            `ALTER TABLE ${q("nextly_i18n_archive")} DROP COLUMN ${q("entity_kind")}`
+          );
+        } else {
+          columns.push("entity_kind");
+          values.push(`'${UNKNOWN_ARCHIVE_KIND}'`);
+        }
+        await run(
+          `INSERT INTO ${q("nextly_i18n_archive")} (${columns.map(q).join(", ")}) VALUES (${values.join(", ")})`
+        );
+
+        // Its dry run names the refusal, read from the archive as the restore would label it.
+        const preview = await nextly([
+          "i18n:restore",
+          "--collection",
+          "posts",
+          "--dry-run",
+        ]);
+        expect(preview.out).toContain(
+          "Ed may not run `nextly i18n:restore` here: it needs `update-posts`."
+        );
+        const refused = await nextly(["i18n:restore", "--collection", "posts"]);
+        expect(refused.code, refused.out).toBe(2);
+        expect(refused.out).toContain("ACTING_PERSON_NOT_PERMITTED");
+        expect(refused.out).not.toContain("Restored");
+      }
+    );
 
     it("i18n:restore goes on where every language its archive holds is one the editor may write", async () => {
       // The site has French too, which the editor's rule refuses; the archive holds German alone,

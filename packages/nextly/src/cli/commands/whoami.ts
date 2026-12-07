@@ -34,6 +34,7 @@ import {
 import { resolveActingPerson } from "../local-owner/acting-person";
 import {
   databaseIn,
+  heldOnThisMachine,
   localOwnersFolder,
   ownerKey,
   writeOwnerChoice,
@@ -175,6 +176,19 @@ export async function runWhoami(
  * Opens the run's database read-only, after the configuration that names its PostgreSQL schema:
  * asking who the command line acts as changes nothing, and creates no database.
  */
+/**
+ * `database`, on this machine exactly where the gate holds a command to a person
+ * (`heldOnThisMachine`), so `whoami` names who every other command acts as.
+ */
+function heldHere(database: DatabaseTarget): DatabaseTarget {
+  return {
+    ...database,
+    place: heldOnThisMachine(database, process.env.DATABASE_URL)
+      ? "local"
+      : "live",
+  };
+}
+
 async function openReadOnly(options: {
   config?: string;
   cwd?: string;
@@ -213,7 +227,7 @@ export async function whoamiAction(
       {
         // Found from the project, as the gate keys a choice; for a run in the folder it started
         // in, the run's line's own answer.
-        database: databaseIn(project),
+        database: heldHere(databaseIn(project)),
         projectFolder: project,
         ownersFolder: localOwnersFolder(),
         // The configuration found from the project already entered, `--config` read against it.

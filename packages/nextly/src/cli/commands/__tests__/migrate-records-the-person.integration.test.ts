@@ -9,7 +9,9 @@
  */
 import { afterEach, expect, it, vi } from "vitest";
 
+import { withStopPoints } from "../../../domains/schema/migrate/stop-points";
 import { describeEachDialect } from "../../../plugins/__tests__/helpers/dialect-matrix";
+import type { ActingPerson } from "../../local-owner/person";
 import { settleRunPerson } from "../../local-owner/setup-only";
 
 import {
@@ -33,6 +35,23 @@ afterEach(() => {
   settleRunPerson(undefined);
 });
 
+/** A person the command line acts as, by name. */
+const person = (name: string): ActingPerson => ({
+  kind: "person",
+  userId: name.toLowerCase(),
+  email: `${name.toLowerCase()}@example.test`,
+  name,
+  role: "Super Admin",
+  chosen: false,
+});
+
+/** Each of the two documents' deletion events, naming `actor`. */
+const bothNaming = (actor: {
+  actorKind: string;
+  actorId: string | null;
+  actorName: string | null;
+}) => [actor, actor];
+
 describeEachDialect("a removal in code, run as a person", dialect => {
   it("names the person the command line acts as on each document's deletion event", async () => {
     const gone = await removalWritten(dialect);
@@ -51,6 +70,41 @@ describeEachDialect("a removal in code, run as a person", dialect => {
       { actorKind: "person", actorId: "ada", actorName: "Ada" },
     ]);
   });
+
+  it.each([
+    {
+      first: "Ada",
+      then: "Bob",
+      named: { actorKind: "person", actorId: "ada", actorName: "Ada" },
+    },
+    {
+      first: undefined,
+      then: "Ada",
+      named: { actorKind: "system", actorId: null, actorName: null },
+    },
+  ])(
+    "names whoever ran the drop ($first), not whoever finishes recording it ($then)",
+    async ({ first, then, named }) => {
+      const gone = await removalWritten(dialect);
+      settleRunPerson(first === undefined ? undefined : person(first));
+
+      // The drop runs; its deletion events are rolled back before they land, so the capture waits.
+      const stopped = await withStopPoints(
+        point => {
+          if (point === "collection gt_posts: recorded deletion events") {
+            throw new Error(`stopped at ${point}`);
+          }
+        },
+        () => migrate(gone)
+      );
+      expect(stopped).toMatch(/stopped/);
+      expect(await deletionActors()).toEqual([]);
+
+      settleRunPerson(person(then));
+      expect(await migrate(gone)).toBeUndefined();
+      expect(await deletionActors()).toEqual(bothNaming(named));
+    }
+  );
 
   it("names the system where no person is acted as", async () => {
     const gone = await removalWritten(dialect);

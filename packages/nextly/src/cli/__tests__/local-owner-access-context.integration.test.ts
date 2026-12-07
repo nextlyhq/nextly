@@ -180,7 +180,8 @@ describe.each(getConfiguredTestDialects())(
         locale: string,
         field: string,
         collection = "posts",
-        entityKind: string = "collection"
+        entityKind: string = "collection",
+        archivedAt?: Date
       ) => ({
         collection,
         entityKind,
@@ -188,6 +189,7 @@ describe.each(getConfiguredTestDialects())(
         locale,
         field,
         value: "x",
+        ...(archivedAt === undefined ? {} : { archivedAt }),
       });
       await (
         adapter.getDrizzle() as {
@@ -202,8 +204,15 @@ describe.each(getConfiguredTestDialects())(
           row("es", "title", "pages"),
           // A Single of the same slug: its rows are never this collection's to restore.
           row("it", "title", "posts", "single"),
-          // Of no recorded kind: taken only where the restore names its kind.
-          row("pt", "title", "posts", UNKNOWN_ARCHIVE_KIND),
+          // Of no recorded kind, archived before the collection was created, so the labelling
+          // cannot give it to the collection: taken only where the restore names its kind.
+          row(
+            "pt",
+            "title",
+            "posts",
+            UNKNOWN_ARCHIVE_KIND,
+            new Date("2000-01-01T00:00:00Z")
+          ),
         ]);
 
       const languages = (
@@ -223,8 +232,23 @@ describe.each(getConfiguredTestDialects())(
       expect(await languages("collection", { field: "summary" })).toEqual([
         "de",
       ]);
-      // A named language is the one written, read from nothing.
+      // A named language is judged where the archive holds it, and there is nothing to write
+      // where it does not.
       expect(await languages("collection", { locale: "fr" })).toEqual(["fr"]);
+      expect(await languages("collection", { locale: "nl" })).toEqual([]);
+
+      // Once the collection is known to have been created before that row was archived, the
+      // labelling gives the row to it, and the restore takes it without its kind named.
+      const q = (name: string) =>
+        dialect === "mysql" ? `\`${name}\`` : `"${name}"`;
+      await (
+        adapter as unknown as { executeQuery(sql: string): Promise<unknown> }
+      ).executeQuery(
+        `UPDATE ${q("dynamic_collections")} SET ${q("created_at")} = ${
+          dialect === "sqlite" ? "915148800" : "'1999-01-01 00:00:00'"
+        } WHERE ${q("slug")} = 'posts'`
+      );
+      expect(await languages("collection")).toEqual(["de", "fr", "pt"]);
     });
   }
 );

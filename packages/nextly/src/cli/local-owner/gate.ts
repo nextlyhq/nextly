@@ -31,6 +31,7 @@ import { isSuperAdminOrRefuse } from "../../services/lib/permissions";
 import { runDatabaseTarget } from "../environment";
 import {
   actingPersonNotPermitted,
+  localOwnerMayNotDeleteData,
   localOwnerNotSuperAdmin,
 } from "../errors/areas/local-owner";
 import type { CliError } from "../errors/cli-error";
@@ -38,22 +39,26 @@ import { reportCliError } from "../errors/report";
 import { getCachedConfig } from "../utils/config-loader";
 
 import { resolveActingPerson } from "./acting-person";
-import { databaseIn, localOwnersFolder } from "./choice-store";
+import {
+  databaseIn,
+  heldOnThisMachine,
+  localOwnersFolder,
+} from "./choice-store";
 import { COMMAND_NEEDS } from "./command-needs";
 import { unmetNeeds } from "./permitted";
-import { runToHold, settleRunPerson } from "./setup-only";
+import type { ActingPerson } from "./person";
+import {
+  refuseDataLossConsent,
+  runToHold,
+  settleRunPerson,
+} from "./setup-only";
 
 /** The run, as the program began it, while its gate has yet to pass. */
 type HeldRun = NonNullable<ReturnType<typeof runToHold>>;
 
 /** Whether the run's database is one on this machine the gate holds a command to. */
 function onThisMachine(): boolean {
-  const database = runDatabaseTarget();
-  return (
-    database !== undefined &&
-    database.place === "local" &&
-    (database.kind === "sqlite" || database.kind === "server")
-  );
+  return heldOnThisMachine(runDatabaseTarget(), process.env.DATABASE_URL);
 }
 
 /**
@@ -80,10 +85,23 @@ async function refusalFor(
     }
     return person.error;
   }
-  if (
-    run.kind === "super-admin" &&
-    !(await isSuperAdminOrRefuse(person.userId, adapter.getDrizzle()))
-  ) {
+  return personRefusal(adapter, run, person);
+}
+
+/**
+ * The refusal that stops `run` acting as `person`, or undefined once it may, the person settled:
+ * the super-admin role where the command needs it, then what a data command needs.
+ */
+async function personRefusal(
+  adapter: DrizzleAdapter,
+  run: HeldRun,
+  person: Extract<ActingPerson, { kind: "person" }>
+): Promise<CliError | undefined> {
+  const superAdmin = await isSuperAdminOrRefuse(
+    person.userId,
+    adapter.getDrizzle()
+  );
+  if (run.kind === "super-admin" && !superAdmin) {
     return localOwnerNotSuperAdmin(person.name, run.command);
   }
   // What a data command needs, from its options and the entity it chose before connecting; the
@@ -97,6 +115,11 @@ async function refusalFor(
     return actingPersonNotPermitted(person.name, run.command, unmet);
   }
   settleRunPerson(person);
+  // Only a super-admin may consent to deleting data: asked where any consent is honoured, flag,
+  // variable or a yes at the terminal, which throws the refusal before anything is deleted.
+  if (!superAdmin) {
+    refuseDataLossConsent(localOwnerMayNotDeleteData(person.name, run.command));
+  }
   return undefined;
 }
 

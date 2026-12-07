@@ -142,6 +142,21 @@ export function localOwnerNotSuperAdmin(
   });
 }
 
+/**
+ * A consent to delete data, by `--accept-data-loss`, `NEXTLY_ACCEPT_DATA_LOSS` or a yes at the
+ * terminal, from a person who is not a super-admin: refused before anything is asked or deleted.
+ */
+export function localOwnerMayNotDeleteData(
+  person: string,
+  command: string
+): CliError {
+  return new CliError("LOCAL_OWNER_NOT_SUPER_ADMIN", {
+    what: `${person} may not consent to deleting data with \`nextly ${command}\` here: that needs the super-admin role. Nothing was deleted.`,
+    why: "On a database on this machine the command line acts as the person `nextly whoami` names, and only a super-admin may consent to deleting data, by --accept-data-loss, NEXTLY_ACCEPT_DATA_LOSS or a yes at the terminal.",
+    next: `Act as a super-admin with \`${CHOOSE_OWNER_COMMAND_LINE}\`, or give this person the super-admin role in the admin.`,
+  });
+}
+
 /** `--as` named someone other than the person the command line acts as. */
 export function moverNotLocalOwner(given: string, owner: string): CliError {
   return new CliError("MOVER_NOT_LOCAL_OWNER", {

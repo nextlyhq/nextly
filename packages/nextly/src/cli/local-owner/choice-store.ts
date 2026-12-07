@@ -91,6 +91,27 @@ export function databaseIn(folder: string): DatabaseTarget {
   });
 }
 
+/** A SQLite URL that reaches its database over a network, by its scheme. */
+const NETWORK_SQLITE = /^(?:libsql|https?|wss?):/i;
+
+/**
+ * Whether the gate holds a run on `database`, reached by `url`, to a person: a server where its
+ * place is this machine; a SQLite database unless its URL names a network scheme (`libsql:`,
+ * `http:`, `https:`, `ws:`, `wss:`), since the driver opens a file here otherwise. The run's line
+ * calls a SQLite path it cannot read plainly (one holding `@`, or a `?mode=` parameter) live, to
+ * warn safely; read here as somewhere else, it would let such a path skip the gate.
+ *
+ * @experimental
+ */
+export function heldOnThisMachine(
+  database: Pick<DatabaseTarget, "kind" | "place"> | undefined,
+  url: string | undefined
+): boolean {
+  if (database?.kind === "server") return database.place === "local";
+  if (database?.kind === "sqlite") return !NETWORK_SQLITE.test(url ?? "");
+  return false;
+}
+
 /**
  * The key a choice is kept under: the project folder's real path, then the database as the run's
  * line names it. A folder that cannot be resolved (it was removed under the run) keys by its
