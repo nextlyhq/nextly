@@ -231,7 +231,8 @@ function pageSummaryOf(
   list: ActivityLogResult,
   rows: number,
   dropping: boolean,
-  choices: ActivityLogFilterChoices | undefined
+  choices: ActivityLogFilterChoices | undefined,
+  shownIn: { filtered: boolean; zone: string }
 ) {
   // Only a first page that failed with nothing loaded is the list failing;
   // a refused filter being dropped is the list being read again.
@@ -242,11 +243,17 @@ function pageSummaryOf(
     rows,
     hasNext: list.hasNext,
   });
+  const shown = `${rows}${list.hasNext ? "+" : ""}`;
+  const settled = state !== "loading" && state !== "failed";
+  const filtered = shownIn.filtered ? " · filtered" : "";
   return {
     failedFirst,
     state,
-    shown: `${rows}${list.hasNext ? "+" : ""}`,
-    settled: state !== "loading" && state !== "failed",
+    settled,
+    count: settled
+      ? `${shown} shown, newest first${filtered} · times in ${shownIn.zone}`
+      : null,
+    showRowsLabel: settled ? `Show ${shown} rows` : "Show rows",
     // Rows left out by the list or by the choices.
     incomplete: list.incomplete || choices?.incomplete === true,
   };
@@ -316,12 +323,11 @@ export function ActivityLogScreen({
     onSession: session => filterFromPanel(sessionOf(filters, session)),
   });
 
-  const { failedFirst, state, shown, settled, incomplete } = pageSummaryOf(
-    list,
-    rows.length,
-    refused.dropping,
-    choices
-  );
+  const summary = pageSummaryOf(list, rows.length, refused.dropping, choices, {
+    filtered,
+    zone,
+  });
+  const { failedFirst, state, settled } = summary;
   const view: ActivityLogView = {
     filters,
     readParams: () => readParamsOf(filters, clock.timeZone, new Date()),
@@ -364,21 +370,17 @@ export function ActivityLogScreen({
           chipNames={names}
           wide={wide}
           zone={zone}
-          showRowsLabel={settled ? `Show ${shown} rows` : "Show rows"}
+          showRowsLabel={summary.showRowsLabel}
         />
         <div className="grid gap-2.5">
           <CountLine
-            count={
-              settled
-                ? `${shown} shown, newest first${filtered ? " · filtered" : ""} · times in ${zone}`
-                : null
-            }
+            count={summary.count}
             onClear={filtered && wide ? clear : undefined}
           />
           <ListNotes
             loaded={more.loaded}
             notice={refused.notice}
-            incomplete={incomplete}
+            incomplete={summary.incomplete}
             loadMoreFailed={list.loadMoreFailed}
             refreshFailed={list.refreshFailed}
             privacy={settled}
