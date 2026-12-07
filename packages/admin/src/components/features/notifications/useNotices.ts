@@ -33,7 +33,7 @@ import {
 } from "./notices-api";
 
 /** Every Inbox read, so a mark refreshes them all at once. */
-const NOTICES_KEY = ["notices"] as const;
+export const NOTICES_KEY = ["notices"] as const;
 
 /** How often the count is asked again while the admin is visible. */
 const INBOX_REFRESH_MS = 60_000;

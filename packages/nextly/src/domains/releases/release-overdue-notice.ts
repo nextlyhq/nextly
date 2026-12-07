@@ -52,6 +52,8 @@ export const RELEASE_OVERDUE_NOTICE =
     // critical, so the Inbox button is marked while it is open.
     intent: "operational",
     critical: true,
+    // In the app and by email, at once: a critical alert does not wait.
+    channels: { inApp: true, email: true, emailTiming: "immediate" },
     label: "Release missed its time",
     subjectType: "release",
     data: overdueData,

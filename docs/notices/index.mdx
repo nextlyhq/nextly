@@ -55,6 +55,38 @@ each of them. Showing the page marks nothing read.
 On a phone (narrower than 768px), the Inbox in the menu drawer opens this page rather than a list
 over the drawer.
 
+### Notification settings
+
+In **Account settings › Notifications** (also reached from the Inbox's **Settings** and the Inbox
+page's **Notification settings**), each person chooses, for every kind of notice they may receive,
+whether it reaches them **In the app** and by **Email**. The kinds are listed under For you and
+Alerts. Under Email, the section says how that kind's email is sent: "at once", "if unread after 1
+hour", "at most hourly" or "daily summary". When it is sent is set by the kind, not by the person.
+
+Each switch starts at the kind's default and saves at once, for that person only, on the server. A switch the person never changed keeps following the kind's default, even when a later release changes it.
+**Reset to defaults** puts every kind back.
+
+| Kind                                                | In the app | Email by default     |
+| --------------------------------------------------- | ---------- | -------------------- |
+| Assigned to you, Approved, Changes requested        | on         | on, at once          |
+| Release stopped, Release missed its time (critical) | on         | on, at once          |
+| API key expiring                                    | on         | can't email this one |
+
+- **In the app off** hides that kind's notices from your Inbox and its counts. They are still kept,
+  and come back, read or unread as they were, when you turn it on again. Their email still goes if
+  Email is on.
+- **Email off** stops that kind's email to you, including one already waiting to be sent.
+- **A critical alert always reaches you one way.** Turn one of its switches off and the other is
+  locked on, with the reason. A kind that can never be emailed shows "can't email this one"; if it
+  is also critical, In the app is always on.
+- **A workflow email also follows the site's own switch** in that workflow's settings. It is sent
+  only when both are on. Where the site has turned it off in every workflow, the row says "Turned
+  off for this site"; where in some, "Turned off for some workflows".
+
+You are offered only the kinds you may receive. A choice you made for a kind you can no longer
+receive is kept out of the list and ignored, and is used again if you can receive it again. Your
+settings are deleted with your account.
+
 ### Alerts stay until they are fixed
 
 An alert is not over when you read it: it stays in Alerts, marked "stays until fixed", until the
@@ -213,7 +245,10 @@ someone else. API keys are refused, since a notice belongs to a person's own inb
 | `GET /api/notices?tab=alerts&open=true&page=1&limit=20`                                                   | The standard list envelope, most recently written first. `limit` is at most 100  |
 | `GET /api/notices?tab=done&kind=workflows.assigned&unread=true`                                           | The same envelope: one view, one kind, unread only. Its `meta.total` is filtered |
 | `GET /api/notices/count`                                                                                  | `{ "total": 3, "forYou": 2, "alerts": 1, "critical": 1 }`                        |
-| `GET /api/notices/kinds`                                                                                  | The kinds you may receive, each `{ key, label, tab }`, in the list envelope      |
+| `GET /api/notices/kinds`                                                                                  | The kinds you may receive and show in the app, each `{ key, label, tab }`        |
+| `GET /api/notices/settings`                                                                               | Your notification settings, one row per kind you may receive                     |
+| `PATCH /api/notices/settings` with `{ "kind": "…", "inApp": false }` or `"email"`                         | The kind's row as it now stands. Refused for a critical kind with both off       |
+| `DELETE /api/notices/settings`                                                                            | Every kind back at its defaults                                                  |
 | `POST /api/notices/read` with `{ "ids": ["…"] }`, `{ "all": true }` or `{ "all": true, "tab": "alerts" }` | How many were marked. Ids that are not yours are ignored                         |
 | `POST /api/notices/unread` with `{ "ids": ["…"] }`                                                        | How many were made unread again. Ids that are not yours are ignored              |
 | `POST /api/notices/done` with `{ "ids": ["…"] }`                                                          | How many were marked Done. Refused if one of them is an alert still open         |
@@ -227,8 +262,12 @@ kind's notices: a kind you may not receive lists nothing, as a kind with no noti
 `total` is your unread notices in both tabs and `forYou` the unread ones in For you; `alerts` is the
 open alerts and `critical` the open alerts of a critical kind. A group counts once in each.
 
-`tab`, `open`, `done`, `kind`, `group`, the count's fields, `/kinds`, `/unread`, `/done` and
-`/undone`, and the fields below
+A settings row has the kind's `kind`, `label` and `tab`, `critical`, your `inApp` and `email`, its
+`defaults`, `overridden` (whether you set either switch yourself, which "Reset to defaults" undoes), its `emailTiming` (`immediate`, `ifUnread`, `hourly` or `daily`, or `null` for a kind that
+is never emailed), what is `locked`, and `siteEmail` (`on`, `off` or `partly-off`).
+
+`tab`, `open`, `done`, `kind`, `group`, the count's fields, `/kinds`, `/settings`, `/unread`, `/done`
+and `/undone`, and the fields below
 other than `title`, `body`, `kind`, `subject`, `createdAt` and `readAt` are experimental: they may
 change until the Inbox is complete.
 
@@ -279,6 +318,17 @@ const doneOfOneKind = await nextly.notices.find({
   done: true,
   kind: kinds[0].key,
 });
+
+// Experimental: the person's notification settings.
+// `items`: one row per kind the person may receive, all on one page.
+const { items: settings } = await nextly.notices.settings.get({ userId });
+// `inApp`, `email` or both, as booleans: a change naming neither is refused.
+await nextly.notices.settings.update({
+  userId,
+  kind: "workflows.approved",
+  email: false,
+});
+await nextly.notices.settings.reset({ userId });
 ```
 
 ## Before `nextly migrate`
