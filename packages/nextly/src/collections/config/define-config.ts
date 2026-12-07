@@ -244,6 +244,11 @@ function findLocalizedEntitySlug(config: NextlyConfig): string | null {
  * - `plugins`: `[]`
  * - `rateLimit`: enabled with defaults (100 read / 30 write per minute)
  *
+ * **The result is final.** Change what you pass to `defineConfig`, not what it
+ * returns: a config it returned, given to it again (as the CLI's config
+ * loader does), comes back as it is, and an edit made to it after it was
+ * returned is neither validated nor resolved, here or by the app's start.
+ *
  * @param config - The Nextly configuration object
  * @returns Normalized configuration with all defaults applied
  * @throws Error if a rule it judges fails (e.g., an invalid users block)

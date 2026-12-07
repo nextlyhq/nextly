@@ -11,7 +11,8 @@
  *
  * Run in a process of its own: the bundler loads the compiled file with a
  * dynamic `import()` that Vitest's module runner does not serve, so the
- * loader is run by `tsx` from source, as it is outside the test runner.
+ * loader is run from source under the `tsx` loader, as it is outside the test
+ * runner.
  */
 import { execFileSync } from "node:child_process";
 import {
@@ -21,8 +22,9 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { afterAll, describe, expect, it } from "vitest";
 
@@ -44,6 +46,19 @@ const DEFINE_CONFIG = join(
   "define-config.ts"
 );
 const LOADER = join(PACKAGE, "src", "cli", "utils", "config-loader.ts");
+
+/**
+ * The TypeScript loader, by its file, handed to this process's own Node with
+ * `--import`, as `cli/__tests__/helpers/run-nextly` runs the CLI: the
+ * `node_modules/.bin` shim is a shell script on one platform and a `.cmd` on
+ * another, and neither runs without a shell.
+ */
+const TSX = pathToFileURL(
+  join(
+    dirname(createRequire(import.meta.url).resolve("tsx/package.json")),
+    "dist/loader.mjs"
+  )
+).href;
 const SANITIZE = join(PACKAGE, "src", "shared", "types", "config.ts");
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -101,7 +116,7 @@ function loadEach(): Record<keyof typeof CONFIGS, Record<string, unknown>> {
   const script = join(ROOT, "load.mts");
   writeFileSync(
     script,
-    `import { clearConfigCache, loadConfig } from ${JSON.stringify(LOADER)};\n` +
+    `import { clearConfigCache, loadConfig } from ${JSON.stringify(pathToFileURL(LOADER).href)};\n` +
       "const out = {};\n" +
       `for (const name of ${JSON.stringify(Object.keys(CONFIGS))}) {\n` +
       "  clearConfigCache();\n" +
@@ -114,11 +129,11 @@ function loadEach(): Record<keyof typeof CONFIGS, Record<string, unknown>> {
       "}\n" +
       'process.stdout.write("RESULT " + JSON.stringify(out) + "\\n");\n'
   );
-  const output = execFileSync(
-    join(PACKAGE, "node_modules", ".bin", "tsx"),
-    [script],
-    { cwd: PACKAGE, encoding: "utf8", timeout: 120_000 }
-  );
+  const output = execFileSync(process.execPath, ["--import", TSX, script], {
+    cwd: PACKAGE,
+    encoding: "utf8",
+    timeout: 120_000,
+  });
   const line = output.split("\n").find(each => each.startsWith("RESULT "));
   if (!line) throw new Error(`the loader printed no result:\n${output}`);
   return JSON.parse(line.slice("RESULT ".length));
