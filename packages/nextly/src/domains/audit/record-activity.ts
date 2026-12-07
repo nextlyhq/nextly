@@ -335,7 +335,8 @@ async function settleSystemWrite(
   await recordSystemWriteOnce(
     `${write.subject}:${write.collection}:${verb}`,
     { verb, collection: write.collection },
-    row => service.logActivityInTx(db(), row)
+    row => service.logActivityInTx(db(), row),
+    { inCallersTransaction: true }
   );
   return true;
 }

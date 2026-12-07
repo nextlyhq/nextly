@@ -111,12 +111,14 @@ Runs that change nothing get no record: a database upgrade that found nothing to
 that refused to start before changing anything (its own output says why), a bootstrap seed
 that found everything there, and a plugin whose start-up wrote nothing. A database upgrade
 whose work after the migrations fails (a plugin's `onMigrate`, the steps over data an earlier
-release stored) is recorded as `failed`, even when no migration file applied.
+release stored) is recorded as `failed`, even when no migration file applied. What that work
+writes is counted into the upgrade's record, not recorded beside it.
 
 Nothing is written while a run is going on. A run whose process dies before it ends is
 recorded as `stopped` by the next start of the site, once, with the time it started. This
-covers a schema sync and a seed from their start, an upgrade once it has begun applying
-migration files, and a plugin's start-up once it has written something. While it runs, a run
+covers a schema sync and a seed from their start, an upgrade once it has begun applying a
+plugin's migration module or a migration file, and a plugin's start-up once it has written
+something. While it runs, a run
 keeps a marker that it renews every few minutes, so a run another server is still running is
 left alone. A run that can't renew its marker for five minutes (its database unreachable, or
 its process stalled) is taken for a stopped one, and then also records how it ended.

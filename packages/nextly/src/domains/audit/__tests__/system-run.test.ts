@@ -112,7 +112,8 @@ describe("a system write outside any run", () => {
       { verb, collection: "posts" },
       async row => {
         written = row;
-      }
+      },
+      { inCallersTransaction: false }
     );
     return written;
   }
@@ -147,10 +148,26 @@ describe("a system write outside any run", () => {
         { verb: "created", collection: "posts" },
         async () => {
           throw new Error("activity_log unavailable");
-        }
+        },
+        { inCallersTransaction: false }
       )
     ).rejects.toThrow("activity_log unavailable");
     expect(await once("collection:posts:created", "created")).toBeDefined();
+  });
+});
+
+describe("a run ended in the caller's transaction", () => {
+  it("is refused for a run that keeps a marker, which stays open to be ended on its own", async () => {
+    const run = await openSystemRun(
+      { kind: "seed", title: "Seed", actor: { kind: "system" } },
+      UNREACHABLE,
+      // A marker from its first write: none written yet, so nothing is reached.
+      { marker: "first-write" }
+    );
+    await expect(
+      finishSystemRun(run, "finished", { tx: {} as never })
+    ).rejects.toMatchObject({ code: "INTERNAL_ERROR" });
+    expect(run.ended).toBe(false);
   });
 });
 

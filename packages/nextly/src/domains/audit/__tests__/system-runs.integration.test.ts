@@ -46,6 +46,7 @@ import {
 } from "../../../plugins/test-nextly";
 import { ActivityLogService } from "../../../services/dashboard/activity-log-service";
 import { MetaService } from "../../meta/services/meta-service";
+import { sqliteSchemaTransaction } from "../../schema/migrate/sqlite-foreign-keys";
 import { recordSettingsActivity } from "../record-settings-activity";
 import {
   finishSystemRun,
@@ -540,6 +541,155 @@ describe.each(getConfiguredTestDialects())("system runs (%s)", dialect => {
     },
     120_000
   );
+
+  // SQLite only: a renewal on the one connection must not hold a
+  // transaction open that an upgrade's unqueued statements fall into.
+  it.skipIf(dialect !== "sqlite")(
+    "lets an upgrade's foreign-key switch take effect while a renewal waits its turn",
+    async () => {
+      const t = await boot(dialect);
+      const renew = MetaService.prototype.compareAndSet;
+      let started: () => void = () => undefined;
+      const renewalStarted = new Promise<void>(resolve => {
+        started = resolve;
+      });
+      let release: () => void = () => undefined;
+      const held = new Promise<void>(resolve => {
+        release = resolve;
+      });
+      // The renewal has its turn on the connection, and holds it.
+      vi.spyOn(MetaService.prototype, "compareAndSet").mockImplementationOnce(
+        async function (this: MetaService, ...args) {
+          started();
+          await held;
+          return renew.apply(this, args);
+        }
+      );
+      const run = await openSystemRun(
+        {
+          kind: "schema-sync",
+          title: "Schema sync",
+          actor: { kind: "system" },
+        },
+        targetOf(t),
+        { leaseMs: 300 }
+      );
+      await renewalStarted;
+      const foreignKeysOn = async () =>
+        Number(
+          (
+            await t.adapter.executeQuery<{ foreign_keys: number }>(
+              "PRAGMA foreign_keys"
+            )
+          )[0]?.foreign_keys
+        ) !== 0;
+      expect(await foreignKeysOn()).toBe(true);
+
+      // An upgrade's schema change meanwhile: the switch runs now, outside
+      // the queue, and the change waits for the renewal's turn to end.
+      const change = sqliteSchemaTransaction(t.adapter, async () => "changed", {
+        subject: "this migration",
+        dangling: count => `${count} dangling`,
+      });
+      await new Promise(resolve => setTimeout(resolve, 50));
+      release();
+
+      // The switch took effect, so the change is not refused, and the
+      // setting is restored after it.
+      await expect(change).resolves.toBe("changed");
+      expect(await foreignKeysOn()).toBe(true);
+      await finishSystemRun(run, "finished", { record: "never" });
+    },
+    120_000
+  );
+
+  it("ends a run without a marker in the caller's transaction, with it or not at all", async () => {
+    const t = await boot(dialect);
+    const end = async (outcome: "finished" | "failed", rollBack: boolean) => {
+      const run = await openSystemRun(
+        {
+          kind: "job",
+          title: "Import posts",
+          actor: { kind: "automation", userId: PERSON.id },
+        },
+        targetOf(t),
+        { marker: "none" }
+      );
+      await t.adapter
+        .transaction(async tx => {
+          await finishSystemRun(run, outcome, {
+            tx: tx.getDrizzle() as never,
+            facts: { attempts: 1 },
+          });
+          if (rollBack) throw new Error("the caller's transaction refuses");
+        })
+        .catch(() => undefined);
+    };
+    await end("failed", true);
+    await end("finished", false);
+
+    const recorded = runRows(await rows(t));
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0]).toMatchObject({
+      collection: "background-jobs",
+      actorType: "automation",
+      userId: PERSON.id,
+    });
+    expect(factsOf(recorded[0])).toMatchObject({
+      outcome: "finished",
+      attempts: 1,
+    });
+  }, 120_000);
+
+  it("records a settings place once when the transaction around its change rolls back", async () => {
+    const t = await boot(dialect);
+    const bySite = { ...SETTINGS_CHANGE, actor: { type: "system" as const } };
+    // The site's settings change, made while a transaction around it is open,
+    // which then rolls back. Its row's own transaction joined that one and
+    // went back with it, so its place is handed back.
+    await t.adapter
+      .transaction(async () => {
+        await recordSettingsActivity(bySite);
+        throw new Error("the transaction around the change refuses");
+      })
+      .catch(() => undefined);
+    await recordSettingsActivity(bySite);
+
+    // One row for the place: the second change's.
+    const recorded = runRows(await rows(t));
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0]).toMatchObject({
+      entryId: "settings:email-providers:updated",
+    });
+  }, 120_000);
+
+  it("keeps a settings place taken when its change runs after a transaction rolled back", async () => {
+    const t = await boot(dialect);
+    const bySite = { ...SETTINGS_CHANGE, actor: { type: "system" as const } };
+    // Work a transaction started and left running past its rollback: the
+    // change's row is written once the transaction has ended, outside it,
+    // and stands.
+    let leftRunning: Promise<void> = Promise.resolve();
+    let ended: () => void = () => undefined;
+    const transactionEnded = new Promise<void>(resolve => {
+      ended = resolve;
+    });
+    await t.adapter
+      .transaction(async () => {
+        leftRunning = (async () => {
+          await transactionEnded;
+          await recordSettingsActivity(bySite);
+        })();
+        throw new Error("the transaction refuses");
+      })
+      .catch(() => undefined);
+    ended();
+    await leftRunning;
+    expect(runRows(await rows(t))).toHaveLength(1);
+    // A second change from the place adds no row.
+    await recordSettingsActivity(bySite);
+    expect(runRows(await rows(t))).toHaveLength(1);
+  }, 120_000);
 
   it("records a dead run once when two starts sweep at the same moment", async () => {
     const t = await boot(dialect);

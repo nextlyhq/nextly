@@ -377,18 +377,25 @@ async function openMarker(run: OpenRun): Promise<void> {
 }
 
 /**
- * A marker's write on its own: on PostgreSQL and MySQL a pooled connection of
- * its own, and on SQLite the adapter's own transaction, which queues behind
- * another flow's open one on the single connection rather than running inside
- * it. A marker written inside someone else's transaction would go when that
- * transaction rolled back, leaving the run without the lease it believes it
- * holds (`serializeOnSqlite`).
+ * A marker's write on its own.
+ *
+ * On PostgreSQL and MySQL that is a pooled connection of its own. On SQLite,
+ * the one connection, it is a session (`withSession`): a turn that waits for
+ * any other flow's transaction to end, so the write never joins one and goes
+ * back with its rollback, and that opens no transaction itself. Opening one
+ * would hold a span that an upgrade's own unqueued statements could fall
+ * into: the foreign-key switch, which SQLite ignores inside a transaction, or
+ * a migration file run outside one. A run whose flow is inside a transaction
+ * writes inside it, nested, as the flow's other writes do.
  */
 function onItsOwn<T>(
   target: SystemRunTarget,
   work: () => Promise<T>
 ): Promise<T> {
-  return serializeOnSqlite(target.adapter, work);
+  const adapter = target.adapter;
+  if (adapter.getCapabilities().dialect !== "sqlite") return work();
+  if (adapter.inTransaction()) return serializeOnSqlite(adapter, work);
+  return adapter.withSession(() => work());
 }
 
 /** Move a live run's lease on, from the value it last stored. */
@@ -533,6 +540,18 @@ export async function finishSystemRun(
   } = {}
 ): Promise<void> {
   if (!(run instanceof OpenRun) || run.ended) return;
+  if (options.tx !== undefined && run.markerMode !== "none") {
+    // A marker's renewal waits its turn behind the caller's transaction on
+    // SQLite, so waiting for it there stalls, and a marker the caller's
+    // transaction does not remove is later taken for a stopped run. Refused
+    // before the run ends, so its caller can still end it on its own.
+    throw NextlyError.internal({
+      logContext: {
+        reason: "system run with a marker ended in the caller's transaction",
+        run: run.kind,
+      },
+    });
+  }
   run.ended = true;
   if (run.heartbeat !== undefined) clearInterval(run.heartbeat);
   // A marker still being written, or a renewal already sent, lands first, so
@@ -550,7 +569,9 @@ export async function finishSystemRun(
       ...options.facts,
     });
 
-  // In the caller's transaction a failure is the caller's to handle.
+  // In the caller's transaction a failure is the caller's to handle. Only a
+  // run that keeps no marker is ended there (a job's, whose own row says it
+  // is unfinished): the guard at the top refuses the others before they end.
   if (options.tx !== undefined) {
     if (writes) {
       await (
@@ -691,11 +712,19 @@ export interface DatabaseUpgradeRun {
    */
   beforeFirstFile(): Promise<void>;
   /**
+   * Run the upgrade's deploy work (a plugin's `onMigrate`, the steps over
+   * data an earlier release stored) inside its run, so the content that work
+   * writes is counted into the upgrade's one row rather than recorded beside
+   * it. An upgrade whose files began is that run; one that applied none
+   * gets a run for the work, kept without a marker.
+   */
+  within<T>(work: () => Promise<T>): Promise<T>;
+  /**
    * End it, with one row when it changed the database or failed once it
    * could have:
    *
-   * - it applied files (the app's, or a plugin's modules) or changed
-   *   Nextly's own tables: `finished`;
+   * - it applied files (the app's, or a plugin's modules), changed Nextly's
+   *   own tables, or its deploy work wrote something: `finished`;
    * - it failed once its files had begun, or after the migration run had
    *   returned (`afterRun`: a plugin's `onMigrate`, the data steps, the
    *   work after the files): `failed`, with the error's code.
@@ -742,34 +771,49 @@ export function databaseUpgradeRun(
     title: "Database upgrade",
     actor: { kind: "system" },
   };
+  /** The upgrade's run, once its files or its deploy work began one. */
   let begun: Promise<SystemRun> | undefined;
+  /** Whether its files began it: such a run is recorded however it ends. */
+  let byFiles = false;
   let finished = false;
   return {
     async beforeFirstFile() {
-      if (target === undefined) return;
-      await (begun ??= openSystemRun(spec, target));
+      if (target === undefined || begun !== undefined) return;
+      byFiles = true;
+      await (begun = openSystemRun(spec, target));
+    },
+    async within(work) {
+      if (target === undefined) return work();
+      begun ??= openSystemRun(spec, target, { marker: "none" });
+      return runInSystemRun(await begun, work);
     },
     async finish(ended) {
       if (target === undefined || finished) return;
       finished = true;
       try {
-        const run = await upgradeRunToEnd(begun, ended, () =>
-          openSystemRun(spec, target, { marker: "none" })
-        );
-        if (run === undefined) return;
+        const run = begun === undefined ? undefined : await begun;
         const failed = ended.error !== undefined;
-        await finishSystemRun(run, failed ? "failed" : "finished", {
-          facts: {
-            ...(ended.files === undefined ? {} : { files: ended.files }),
-            ...(failed ? { failedReason: failureCode(ended.error) } : {}),
-          },
-        });
+        if (!upgradeRecorded(ended, byFiles, run?.changed === true)) {
+          // Nothing to record; a run the deploy work opened just ends.
+          if (run !== undefined) {
+            await finishSystemRun(run, "finished", { record: "never" });
+          }
+          return;
+        }
+        await finishSystemRun(
+          run ?? (await openSystemRun(spec, target, { marker: "none" })),
+          failed ? "failed" : "finished",
+          {
+            facts: {
+              ...(ended.files === undefined ? {} : { files: ended.files }),
+              ...(failed ? { failedReason: failureCode(ended.error) } : {}),
+            },
+          }
+        );
       } catch (error) {
         loggerOf(target).error(
           "A database upgrade's row could not be written.",
-          {
-            error: errorText(error),
-          }
+          { error: errorText(error) }
         );
       }
     },
@@ -777,21 +821,19 @@ export function databaseUpgradeRun(
 }
 
 /**
- * The run an ending upgrade is recorded in: the one its first file began,
- * or, for an upgrade that changed the database with no app file to begin one
- * (a plugin's modules, Nextly's own tables) or failed after its migration run
- * returned, one opened now for the row alone; `undefined` for none.
+ * Whether an ending upgrade gets a row: one its files began, however it
+ * ended; one that failed after its migration run returned; one that
+ * finished having changed the database (files, Nextly's own tables, or what
+ * its deploy work wrote). Never one refused before it changed anything.
  */
-async function upgradeRunToEnd(
-  begun: Promise<SystemRun> | undefined,
+function upgradeRecorded(
   ended: Parameters<DatabaseUpgradeRun["finish"]>[0],
-  open: () => Promise<SystemRun>
-): Promise<SystemRun | undefined> {
-  if (begun !== undefined) return begun;
-  const failed = ended.error !== undefined;
-  const changed = (ended.files ?? 0) > 0 || ended.coreChanged === true;
-  if (failed ? ended.afterRun === true : changed) return open();
-  return undefined;
+  byFiles: boolean,
+  deployWrote: boolean
+): boolean {
+  if (byFiles) return true;
+  if (ended.error !== undefined) return ended.afterRun === true;
+  return (ended.files ?? 0) > 0 || ended.coreChanged === true || deployWrote;
 }
 
 /**
@@ -936,14 +978,24 @@ function systemWriteRowOnce(
  * row `callSite` gets this start, the first time it writes; nothing after.
  *
  * The place is handed back when the row does not last: when `insert` throws,
- * and when the transaction it was written in rolls back afterwards (a plugin's
- * transaction that writes and then throws), so the next write from the place
- * is recorded rather than dropped for the rest of the start.
+ * and, for a row written in the caller's transaction, when that transaction
+ * rolls back afterwards (a plugin's transaction that writes and then throws),
+ * so the next write from the place is recorded rather than dropped for the
+ * rest of the start.
  */
 export async function recordSystemWriteOnce(
   callSite: string,
   write: { verb: RunWriteVerb; collection: string },
-  insert: (row: LogActivityInput) => Promise<void>
+  insert: (row: LogActivityInput) => Promise<void>,
+  options: {
+    /**
+     * Whether `insert` writes inside the caller's transaction (a content
+     * write's row), which can roll back after it: only then is the place
+     * handed back on that rollback. A row written on its own (a settings
+     * change's) stands once written.
+     */
+    inCallersTransaction: boolean;
+  }
 ): Promise<void> {
   const row = systemWriteRowOnce(callSite, write);
   if (row === undefined) return;
@@ -956,7 +1008,9 @@ export async function recordSystemWriteOnce(
     release();
     throw error;
   }
-  await heldEffects()?.afterRollback(release);
+  if (options.inCallersTransaction) {
+    await heldEffects()?.afterRollback(release);
+  }
 }
 
 /**
@@ -976,6 +1030,27 @@ export async function countRunWrite(
     return;
   }
   await effects.afterCommit(() => run.count(verb, collection));
+}
+
+/**
+ * Whether this flow is inside a transaction it holds open, which a write it
+ * makes now joins, through the adapter, on every dialect: a row written then
+ * goes back with that transaction's rollback. Outside one (and in an effect
+ * a transaction left behind once it ended) a row stands once written.
+ */
+export function flowInTransaction(): boolean {
+  try {
+    const adapter: unknown = container.get("adapter");
+    return (
+      adapter !== null &&
+      typeof adapter === "object" &&
+      "inTransaction" in adapter &&
+      typeof adapter.inTransaction === "function" &&
+      adapter.inTransaction() === true
+    );
+  } catch {
+    return false;
+  }
 }
 
 /** The part of the adapter that holds an effect until its transaction ends. */

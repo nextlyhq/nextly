@@ -1272,23 +1272,29 @@ export async function runMigrate(
         // What applied before the steps, which a refusal they make then names as kept: the move of
         // an earlier release's records, this run's migrations, and the deploy work after them,
         // which can change the database where no migration file applied.
-        await storedData.takeAfterSchemaChanges(
-          appliedBeforeDataSteps({
-            recordsMoved: earlierRecords.moved,
-            migrationsApplied: appliedThisRun,
-          })
+        // In the upgrade's run, so what the steps and the hooks below write is
+        // counted into its one row.
+        await upgrade.within(() =>
+          storedData.takeAfterSchemaChanges(
+            appliedBeforeDataSteps({
+              recordsMoved: earlierRecords.moved,
+              migrationsApplied: appliedThisRun,
+            })
+          )
         );
         // The plugins' own deploy work, last, once every step above has
         // left the schema in step (`migrate-hooks`). Not where migrations
         // are still pending, as none of the steps above are.
-        hooksFailed = await pluginsOnMigrateStep({
-          configResult,
-          adapter: adapter as unknown as DrizzleAdapter,
-          db,
-          dialect,
-          logger,
-          applied: appliedThisRun,
-        });
+        hooksFailed = await upgrade.within(() =>
+          pluginsOnMigrateStep({
+            configResult,
+            adapter: adapter as unknown as DrizzleAdapter,
+            db,
+            dialect,
+            logger,
+            applied: appliedThisRun,
+          })
+        );
       }
     } catch (err) {
       // After the migration run returned: the steps that follow it can change
@@ -1550,11 +1556,12 @@ export interface MigrateCoreDeps {
    */
   stopAt?: StopPointHook;
   /**
-   * Called once, before the first app migration file applies, every refusal
-   * of it passed: where the upgrade starts changing the database through its
-   * files. The upgrade's activity run keeps its marker from here, so a run that
-   * dies part-way is recorded as stopped, and a run refused earlier, or with
-   * no file to apply, writes nothing for it.
+   * Called before the first plugin migration module or app migration file
+   * applies, every refusal of it passed: where the upgrade starts changing the
+   * database through its files. The upgrade's activity run keeps its marker
+   * from here, so a run that dies part-way is recorded as stopped, and a run
+   * refused earlier, or with nothing to apply, writes nothing for it. Called
+   * again before each later one; only the first call does anything.
    */
   beforeFirstFile?: () => Promise<void>;
   /**
@@ -2626,6 +2633,9 @@ export async function runPluginPhase(
     unit,
     after
   ) => {
+    // The upgrade's first change: a module whose statements run, its checks
+    // passed. An adoption runs none.
+    if (sqlText.trim() !== "") await deps.beforeFirstFile?.();
     const ran = await executeModule(sqlText, unit, after);
     // An adoption runs no statements and records a run of modules under its first one's name,
     // so only a module whose statements ran is named.
