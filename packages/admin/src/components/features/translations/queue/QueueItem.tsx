@@ -417,6 +417,16 @@ function LoadedItem(props: LoadedItemProps): JSX.Element {
     }
   };
 
+  // Save anyway makes the refused save over the newer version, so a write
+  // that took moves on as Save and next does. One that failed throws, and the
+  // dialog says why; words typed since the refusal are still unsaved, and the
+  // item stays for them.
+  const saveAnywayAndNext = async () => {
+    await editing.saveAnyway();
+    if (rows.some(({ name }) => form.getFieldState(name).isDirty)) return;
+    onSaved();
+  };
+
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
     if (!readOnly && !editing.isSaving) void saveAndNext();
@@ -542,7 +552,7 @@ function LoadedItem(props: LoadedItemProps): JSX.Element {
           keepsRecoveryPoints={false}
           compareHref={null}
           onLoadCurrent={editing.loadCurrent}
-          onSaveAnyway={editing.saveAnyway}
+          onSaveAnyway={saveAnywayAndNext}
         />
       </div>
     </UnsavedChangesGuard>

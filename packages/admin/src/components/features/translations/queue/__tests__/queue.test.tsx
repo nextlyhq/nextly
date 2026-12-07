@@ -658,6 +658,57 @@ describe("the queue's item", () => {
     expect(onSaved).not.toHaveBeenCalled();
   });
 
+  it("moves on where Save anyway's save takes", async () => {
+    const { parseApiError } = await import("@admin/lib/api/parseApiError");
+    const { QueueItem } = await import("../QueueItem");
+    const onSaved = vi.fn();
+    // Someone saved the document after it was read: the first save is
+    // refused, and the one made over theirs is stored.
+    api.update.mockRejectedValueOnce(
+      parseApiError(
+        {
+          error: {
+            code: "STALE_VERSION",
+            message: "The document changed.",
+            data: { currentVersion: "3.es:2" },
+          },
+        },
+        409
+      )
+    );
+    renderWithProviders(
+      <QueueItem
+        item={ITEM}
+        target={{ code: "es", label: "Spanish", rtl: false }}
+        defaultLocale="en"
+        onSaved={onSaved}
+        onSkipped={() => {}}
+        onDirtyChange={() => {}}
+      />
+    );
+    const group = await screen.findByRole("group", { name: "Title" });
+    const input = within(group).getByRole("textbox", { name: "Title" });
+    await userEvent.clear(input);
+    await userEvent.type(input, "Acerca");
+    await userEvent.click(
+      screen.getByRole("button", { name: "Save and next" })
+    );
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Save anyway" })
+    );
+    // Refused, and nothing chosen yet: the run waits.
+    expect(onSaved).not.toHaveBeenCalled();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Replace their changes" })
+    );
+    await waitFor(() => expect(api.update).toHaveBeenCalledTimes(2));
+    expect(api.update.mock.calls[1]?.[2]).toMatchObject({
+      title: "Acerca",
+      _overwrite: true,
+    });
+    await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
+  });
+
   it("offers no save to a reader who may only look, and says so", async () => {
     reader.update = "refused";
     const { QueueItem } = await import("../QueueItem");
