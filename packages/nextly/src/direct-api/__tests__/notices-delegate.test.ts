@@ -54,3 +54,24 @@ describe("the notices settings read", () => {
     });
   });
 });
+
+describe("the notices settings change", () => {
+  afterEach(() => container.clear());
+
+  it("refuses a change naming no switch, as REST does, and saves nothing", async () => {
+    const saved: unknown[] = [];
+    container.registerSingleton("noticesService", () => ({
+      updateSetting: async (...args: unknown[]) => {
+        saved.push(args);
+        return {};
+      },
+    }));
+    await expect(
+      createNoticesNamespace().settings.update({
+        userId: "alice",
+        kind: "test.assigned",
+      })
+    ).rejects.toMatchObject({ code: "INVALID_INPUT" });
+    expect(saved).toEqual([]);
+  });
+});

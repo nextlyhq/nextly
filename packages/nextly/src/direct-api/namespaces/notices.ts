@@ -28,6 +28,7 @@ import type {
   NoticeView,
   ReceivableNoticeKind,
 } from "../../domains/notices/notices-service";
+import { NextlyError } from "../../errors/nextly-error";
 import type { ListResult, MutationResult } from "../types/shared";
 
 export interface NoticesNamespace {
@@ -171,10 +172,24 @@ export function createNoticesNamespace(): NoticesNamespace {
         const items = await service().settingsOf(args.userId);
         return { items, meta: wholeListMeta(items.length) };
       },
-      update: async ({ userId, kind, ...change }) => ({
-        message: "Notification setting saved.",
-        item: await service().updateSetting(userId, kind, change),
-      }),
+      update: async ({ userId, kind, ...change }) => {
+        // A change naming neither switch as a boolean saves nothing, so it
+        // is refused, as REST refuses the same body, not answered as saved.
+        if (
+          typeof change.inApp !== "boolean" &&
+          typeof change.email !== "boolean"
+        ) {
+          throw NextlyError.invalidInput({
+            message:
+              "A notification setting change needs inApp or email, true or false.",
+            logContext: { kind },
+          });
+        }
+        return {
+          message: "Notification setting saved.",
+          item: await service().updateSetting(userId, kind, change),
+        };
+      },
       reset: async args => ({
         message: "Notification settings reset to defaults.",
         item: { reset: await service().resetSettings(args.userId) },

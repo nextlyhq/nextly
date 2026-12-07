@@ -104,13 +104,15 @@ const postsReady = defineNoticeKind({
 
 /**
  * Every kind of this file, registered one by one so each keeps its own data
- * type; `assignedAs` stands in for `assigned`, as a later release would.
+ * type; `assignedAs` and `stoppedAs` stand in for theirs, as a later release
+ * would.
  */
 function registerKinds(
-  assignedAs: NoticeKind<{ title: string }> = assigned
+  assignedAs: NoticeKind<{ title: string }> = assigned,
+  stoppedAs: NoticeKind<{ title: string }> = stopped
 ): void {
   registerNoticeKind(assignedAs);
-  registerNoticeKind(stopped);
+  registerNoticeKind(stoppedAs);
   registerNoticeKind(silent);
   registerNoticeKind(quiet);
   registerNoticeKind(postsReady);
@@ -366,6 +368,37 @@ describe.each(getConfiguredTestDialects())(
         false,
         false,
       ]);
+    });
+
+    it("keeps a switch as the rules showed it when the person changes the other", async () => {
+      const { notices, people } = await boot(dialect);
+      const alice = people.alice!;
+      await notices.updateSetting(alice, "test.stopped", { inApp: false });
+      // A later release turns the critical kind's email off by default, so
+      // In the app shows on, and locked, over the off still stored.
+      clearNoticeKindsForTests();
+      registerKinds(
+        assigned,
+        defineNoticeKind({
+          ...stopped,
+          channels: { inApp: true, email: false, emailTiming: "immediate" },
+        })
+      );
+      expect((await rowsOf(notices, alice))["test.stopped"]).toEqual([
+        true,
+        false,
+      ]);
+      // Email on leaves In the app as the person saw it, not the stored off.
+      const saved = await notices.updateSetting(alice, "test.stopped", {
+        email: true,
+      });
+      expect([saved.inApp, saved.email]).toEqual([true, true]);
+      expect((await rowsOf(secondSession(), alice))["test.stopped"]).toEqual([
+        true,
+        true,
+      ]);
+      // In the app shown at its default follows it again.
+      expect(await storedSwitches()).toEqual([[null, true]]);
     });
 
     it("keeps both of two quick changes to one kind's two switches", async () => {

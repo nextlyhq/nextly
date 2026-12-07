@@ -4,7 +4,8 @@
  *
  * A kind declares its defaults (`channels`); a person's own choice is stored
  * only where it differs from them, one row per person and kind, and within
- * it only the switch they changed: the other is null and follows the kind's
+ * it only the switch they changed (and the other where a rule below showed
+ * it otherwise than stored): the other is null and follows the kind's
  * default, so a default that changes later moves everyone who did not choose
  * that switch themselves. A switch set back to its default is null again, and
  * a row with both null is removed, not kept. A stored choice for a kind no
@@ -285,20 +286,24 @@ export class NoticeSettings {
     const named: Partial<NoticeChoice> = {};
     if (typeof change.inApp === "boolean") named.inApp = change.inApp;
     if (typeof change.email === "boolean") named.email = change.email;
-    const stored = await this.stored(userId);
-    const next: NoticeChoice = {
-      ...effective(kind, stored.get(kind.key)),
-      ...named,
-    };
+    const stored = (await this.stored(userId)).get(kind.key);
+    const shown = effective(kind, stored);
+    const next: NoticeChoice = { ...shown, ...named };
     refuseForbidden(kind, next);
-    // Only the named switches are written, so two quick changes to one
-    // kind's two switches both hold, whichever lands last. A switch set to
-    // the kind's default is stored as null, following the default from then
-    // on; a new row leaves the switch not named null too.
+    // The named switches are written, and the other only where the rules
+    // show it otherwise than it stands stored (a critical kind keeping In
+    // the app on over a stored off), so the person keeps what they saw
+    // rather than a stored value coming back once the rule no longer holds.
+    // A switch the rules leave alone is not written, so two quick changes
+    // to one kind's two switches both hold, whichever lands last. A switch
+    // at the kind's default is stored as null, following the default from
+    // then on; a new row leaves a switch not written null too.
     const { defaults } = channelDefaults(kind);
     const written: Partial<StoredChoice> = {};
-    for (const key of Object.keys(named) as (keyof NoticeChoice)[]) {
-      written[key] = named[key] === defaults[key] ? null : named[key];
+    for (const key of ["inApp", "email"] as const) {
+      const standing = stored?.[key] ?? defaults[key];
+      if (!(key in named) && shown[key] === standing) continue;
+      written[key] = next[key] === defaults[key] ? null : next[key];
     }
     await this.db.upsert(
       NOTICE_SETTINGS_TABLE,

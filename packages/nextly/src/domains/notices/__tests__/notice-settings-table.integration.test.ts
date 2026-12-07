@@ -4,7 +4,8 @@
  *
  * The existing database is the current core schema without the table. The
  * migrate creates it, unique on the person and the kind (the one choice a
- * save replaces) and held to an account, and a second run changes nothing.
+ * save replaces), held to an account and with each switch nullable, and a
+ * second run changes nothing.
  *
  * Runs on every dialect with a database in this run, since the push that
  * creates the table is a different implementation per dialect.
@@ -67,9 +68,14 @@ describe.each(availableDialects())(
             "INSERT INTO users (id, email, is_active, failed_login_attempts, created_at, updated_at) " +
               `VALUES ('u1', 'u1@example.com', ${yes}, 0, ${at}, ${at})`
           );
-          const row = (id: string, userId: string, kind: string) =>
+          const row = (
+            id: string,
+            userId: string,
+            kind: string,
+            [inApp, email] = [yes, no]
+          ) =>
             `INSERT INTO ${NOTICE_SETTINGS_TABLE} (id, user_id, kind, in_app, email, updated_at) ` +
-            `VALUES ('${id}', '${userId}', '${kind}', ${yes}, ${no}, ${at})`;
+            `VALUES ('${id}', '${userId}', '${kind}', ${inApp}, ${email}, ${at})`;
           await fresh.exec(row("a", "u1", "test.kind"));
           // One choice per person and kind: a second is refused by the
           // database itself, while another kind is not.
@@ -77,6 +83,10 @@ describe.each(availableDialects())(
             fresh.exec(row("b", "u1", "test.kind"))
           ).rejects.toThrow();
           await fresh.exec(row("c", "u1", "test.other"));
+          // Each switch takes a null, the person following the kind's
+          // default on it, so the upgrade brought the columns nullable.
+          await fresh.exec(row("e", "u1", "test.in-app", ["NULL", no]));
+          await fresh.exec(row("f", "u1", "test.email", [yes, "NULL"]));
           // And held to an account: a choice for nobody is refused, so the
           // upgrade brought the foreign key with the table.
           await expect(
