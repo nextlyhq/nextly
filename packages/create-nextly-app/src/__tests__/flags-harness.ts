@@ -163,6 +163,8 @@ export function runChild(
     env?: Record<string, string>;
     /** Called with each chunk either stream writes, and the process. */
     onOutput?: (text: string, child: ChildProcess) => void;
+    /** A module run in the child before the CLI loads, as its source. */
+    preload?: string;
   }
 ): Promise<{ code: number; stdout: string; stderr: string }> {
   const ranges = `import { frameworkRanges } from ${JSON.stringify(RANGES)};\nglobalThis.__NEXTLY_FRAMEWORK_RANGES__ = frameworkRanges();`;
@@ -173,6 +175,12 @@ export function runChild(
       tsx(),
       "--import",
       `data:text/javascript,${encodeURIComponent(ranges)}`,
+      ...(options.preload
+        ? [
+            "--import",
+            `data:text/javascript,${encodeURIComponent(options.preload)}`,
+          ]
+        : []),
       CLI,
       ...args,
     ],

@@ -59,21 +59,31 @@ export interface Receiver {
   connections(): number;
   /** Every event received, in order. */
   events(): SentEvent[];
+  /** Each event's name and when its request arrived whole (`Date.now()`). */
+  arrivals(): { event: string; at: number }[];
   close(): Promise<void>;
 }
 
-/** A receiver on this machine; `silent` accepts and never answers. */
+/**
+ * A receiver on this machine; `silent` accepts and never answers, and
+ * `delayMs` answers each request that long after it arrived (an event counts
+ * as received once its request has arrived whole).
+ */
 export async function startReceiver(
-  options: { silent?: boolean } = {}
+  options: { silent?: boolean; delayMs?: number } = {}
 ): Promise<Receiver> {
   const bodies: string[] = [];
+  const times: number[] = [];
   let connections = 0;
   const server: Server = createServer((req, res) => {
     let raw = "";
     req.on("data", (chunk: Buffer) => (raw += chunk.toString("utf8")));
     req.on("end", () => {
       bodies.push(raw);
-      if (!options.silent) res.end("{}");
+      times.push(Date.now());
+      if (options.silent) return;
+      if (options.delayMs) setTimeout(() => res.end("{}"), options.delayMs);
+      else res.end("{}");
     });
   });
   server.on("connection", () => {
@@ -85,6 +95,10 @@ export async function startReceiver(
     endpoint: `http://127.0.0.1:${port}/`,
     connections: () => connections,
     events: () => bodies.flatMap(eventsOf),
+    arrivals: () =>
+      bodies.flatMap((body, index) =>
+        eventsOf(body).map(({ event }) => ({ event, at: times[index] ?? 0 }))
+      ),
     close: () =>
       new Promise<void>(resolve => {
         server.closeAllConnections();

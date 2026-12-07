@@ -702,7 +702,7 @@ Exit codes: 0 made (or a dry run found nothing wrong) · 1 could not run
         stopListening();
         output.finish(Number(process.exitCode ?? 0));
         output.end();
-        // At most what is left of the run's 2 seconds; never an error.
+        // The closing event, waited for at most 2 seconds; never an error.
         await usage?.end();
       }
     });

@@ -83,8 +83,7 @@ import type {
 } from "./types";
 import { stopInstall } from "./usage-data/exit";
 import { guidedUsage } from "./usage-data/guided";
-import { DONE_LINE } from "./usage-data/notice";
-import { activeInstall } from "./usage-data/run";
+import { activeInstall, usageDoneLine } from "./usage-data/run";
 import {
   detectAppPackageManager,
   detectPackageManager,
@@ -1189,9 +1188,10 @@ export async function createNextly(
   }
 
   // Once the project exists, its own command turns usage data off.
-  if (activeInstall()?.state.on) {
+  const usageLine = usageDoneLine();
+  if (usageLine) {
     lines.push("");
-    lines.push(`  ${pc.dim(DONE_LINE)}`);
+    lines.push(`  ${pc.dim(usageLine)}`);
   }
 
   p.note(lines.join("\n"), "Next steps");

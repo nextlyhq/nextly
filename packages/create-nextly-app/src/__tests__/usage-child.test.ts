@@ -19,6 +19,7 @@ import {
   makeWorkdir,
   removeWorkdir,
 } from "./scaffold-harness";
+import { startReceiver } from "./usage-harness";
 
 let dir: string;
 let work: string;
@@ -128,5 +129,72 @@ describe("Ctrl+C while the dependencies install", () => {
     expect(failed).toContain('"step":"install_dependencies"');
     expect(failed).toContain('"error_code":"cancelled"');
     expect(printedEvents(result.stderr)).not.toContain("install_completed");
+  }, 60_000);
+});
+
+/**
+ * Every request the child makes to Nextly's ingest address goes to the
+ * receiver this names instead, through the child's own global fetch, which
+ * the sender calls: no usage data leaves the machine. Anything else the run
+ * fetches goes where it was going.
+ */
+const TO_RECEIVER = `
+const receiver = new URL(process.env.NEXTLY_TEST_RECEIVER);
+const send = globalThis.fetch;
+globalThis.fetch = (url, init) => {
+  const to = new URL(String(url instanceof Request ? url.url : url));
+  if (to.host !== "telemetry.nextlyhq.com") return send(url, init);
+  to.protocol = receiver.protocol;
+  to.host = receiver.host;
+  return send(to, init);
+};
+`;
+
+describe("Ctrl+C while the dependencies install, sending for real", () => {
+  it("the cancel reaches the address before the process exits with 130", async () => {
+    const receiver = await startReceiver();
+    try {
+      let interrupted = false;
+      const { NEXTLY_TELEMETRY_DEBUG: _debug, ...sending } = env;
+      const result = await runChild(
+        ["my-site", "--yes", "--start", "blank", ...HERMETIC],
+        {
+          cwd: work,
+          env: {
+            ...sending,
+            NEXTLY_TELEMETRY_DEBUG: "",
+            NEXTLY_TEST_RECEIVER: receiver.endpoint,
+            FAKE_PM_HANG_MS: "8000",
+          },
+          preload: TO_RECEIVER,
+          onOutput: (text, child) => {
+            if (!interrupted && text.includes("Installing dependencies")) {
+              interrupted = true;
+              child.kill("SIGINT");
+            }
+          },
+        }
+      );
+      const exitedAt = Date.now();
+      expect(interrupted).toBe(true);
+      expect(result.code).toBe(130);
+      expect(result.stderr).not.toContain(DEBUG);
+      const failed = receiver
+        .arrivals()
+        .find(({ event }) => event === "install_failed");
+      expect(failed?.at).toBeLessThanOrEqual(exitedAt);
+      expect(
+        receiver.events().find(sent => sent.event === "install_failed")
+          ?.properties
+      ).toMatchObject({
+        step: "install_dependencies",
+        error_code: "cancelled",
+      });
+      expect(receiver.events().map(sent => sent.event)).not.toContain(
+        "install_completed"
+      );
+    } finally {
+      await receiver.close();
+    }
   }, 60_000);
 });

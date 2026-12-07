@@ -146,6 +146,10 @@ const USAGE_COMMENT = `# Anonymous usage data: this install's random ID, which t
 # data" switch starts. It only sets where the switch starts, never locks it.
 # Kept here, out of git, so a copy of the project never carries them.`;
 
+/** Said when `.env` could reach git, so the install ID was left out of it. */
+const INSTALL_ID_WITHHELD =
+  "NEXTLY_INSTALL_ID was not added to .env, so this install's random ID for usage data stays out of git (see above).";
+
 /** The usage-data lines, keyed. */
 function usageLines(usage: UsageEnvLines): [string, string][] {
   return [
@@ -233,8 +237,18 @@ export async function generateEnv(
     ))
   );
   if (exposure) warnings.push(await withheldWarning(cwd, exposure, withheld));
-  // The install ID never reaches git: withheld from a `.env` that could.
-  if (usage && !exposure) await addUsageLines(cwd, usage, files);
+  if (usage) {
+    // The install ID never reaches git: withheld from a `.env` that could,
+    // and said so. A person's "no" holds no ID and no secret, so it is
+    // written whatever happens, and never lost.
+    const idWithheld = exposure !== undefined && usage.installId !== undefined;
+    await addUsageLines(
+      cwd,
+      idWithheld ? { startOff: usage.startOff } : usage,
+      files
+    );
+    if (idWithheld) warnings.push(INSTALL_ID_WITHHELD);
+  }
   return { files, warnings };
 }
 

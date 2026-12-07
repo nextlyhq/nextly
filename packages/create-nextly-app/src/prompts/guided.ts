@@ -20,7 +20,6 @@ import type {
 } from "../connection-test/prompt";
 import type { ServerDialect } from "../connection-test/types";
 import {
-  presetExists,
   presetNameFor,
   presetSavedMessage,
   savePreset,
@@ -553,9 +552,8 @@ class GuidedSession {
       case "create":
         return { status: "end", result: this.created(answers, plan) };
       case "save":
-        return (await this.save(plan)) === "cancel"
-          ? this.cancelled()
-          : { status: "again", answers };
+        await this.save(plan);
+        return { status: "again", answers };
       case "back":
         return { status: "flow", result: await this.backToLast(answers) };
     }
@@ -581,25 +579,9 @@ class GuidedSession {
     };
   }
 
-  /**
-   * Saves the preset, saying so above the review, which opens again. One of
-   * the same name is replaced only once the person says so; No, the
-   * default, goes back to the review with it as it was.
-   */
-  private async save(plan: SetupPlan): Promise<"cancel" | undefined> {
+  /** Saves the preset, saying so above the review, which opens again. */
+  private async save(plan: SetupPlan): Promise<void> {
     const name = presetNameFor((this.folder as FolderChoice).projectName);
-    const folder = this.options.settingsFolder;
-    if (
-      await presetExists(
-        name,
-        folder === undefined ? {} : { settingsFolder: folder }
-      )
-    ) {
-      const replace = await askReplacePreset(name, this.ask);
-      this.fresh();
-      if (replace === "cancel") return "cancel";
-      if (replace !== "yes") return undefined;
-    }
     try {
       // The package manager and git only where the person chose them.
       const chosen = (["packageManager", "git"] as const).filter(
@@ -619,7 +601,6 @@ class GuidedSession {
     } catch (error) {
       this.message = `The preset could not be saved: ${(error as Error).message}`;
     }
-    return undefined;
   }
 
   /** The usage row's "change": usage data off for the rest of the run, said once. */
@@ -808,40 +789,6 @@ function gitQuestion(plan: SetupPlan, env: PlanEnvironment): SelectQuestion {
       { value: "no", label: gitRowText(false, env) },
     ],
   };
-}
-
-/**
- * Whether to replace the preset of the same name: No, back to the review,
- * is first and pre-selected, so a stray Enter replaces nothing. Esc is No.
- */
-async function askReplacePreset(
-  name: string,
-  ask: Asker
-): Promise<"yes" | "no" | "cancel"> {
-  const outcome = await ask(
-    {
-      id: "replacePreset",
-      section: "Project",
-      kind: "select",
-      title: `A preset named "${name}" already exists. Replace it?`,
-      default: "no",
-      options: [
-        { value: "no", label: "No, go back to the review" },
-        { value: "yes", label: "Yes, replace it" },
-      ],
-    },
-    {
-      progress: "REVIEW",
-      first: false,
-      skippable: false,
-      before: [],
-      answers: {},
-      value: "no",
-    }
-  );
-  if (outcome.action === "cancel") return "cancel";
-  if (outcome.action === "back") return "no";
-  return outcome.value === "yes" ? "yes" : "no";
 }
 
 /** The package manager or git, asked as a one-question select from the review. */

@@ -1,8 +1,8 @@
 /**
  * The installer's one way out of the process. Every stop part-way goes
  * through `stopInstall`, which records why the install stopped, waits for
- * what is still being sent (at most what is left of the run's 2 seconds,
- * never an error, never a word about it), and only then exits with the
+ * it and what is still being sent (at most 2 seconds, never an error,
+ * never a word about it), and only then exits with the
  * run's own code. `process.exit` appears nowhere else in the installer's
  * source, which `one-exit-path.test.ts` holds.
  *

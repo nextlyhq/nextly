@@ -4,7 +4,7 @@
  * message, no project name in it, no part of a connection string with a
  * password, and `--preset` making the same plan from it.
  */
-import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -233,70 +233,5 @@ describe("the package manager and git on a preset", () => {
     const saved = JSON.parse(await readFile(presetFile(), "utf8"));
     expect(saved.answers.git).toBe(false);
     expect(saved.answers).not.toHaveProperty("packageManager");
-  });
-});
-
-describe("Save as preset when one of the same name is saved", () => {
-  const OLD = { version: 1, answers: { start: "plugin" } };
-  const ASKED = '◆ A preset named "my-nextly-site" already exists. Replace it?';
-
-  beforeEach(async () => {
-    await mkdir(path.dirname(presetFile()), { recursive: true });
-    await writeFile(presetFile(), `${JSON.stringify(OLD, null, 2)}\n`);
-  });
-
-  it("asks first; No, the default, goes back to the review and keeps it", async () => {
-    const { result, screens } = await guidedRun(
-      [],
-      [
-        { on: "◆ Project name", keys: [KEYS.tab] },
-        save,
-        { on: ASKED, keys: [KEYS.enter] },
-        { on: REVIEW, keys: [KEYS.enter] },
-      ]
-    );
-    expect(result.code, result.stderr).toBe(0);
-    // No comes first and is the one chosen by Enter.
-    const asked = screens[2]?.split("\n") ?? [];
-    const no = asked.findIndex(line =>
-      line.includes("No, go back to the review")
-    );
-    const yes = asked.findIndex(line => line.includes("Yes, replace it"));
-    expect(no).toBeGreaterThan(-1);
-    expect(yes).toBeGreaterThan(no);
-    expect(asked[no]).toMatch(/●/);
-    expect(screens[3]).not.toContain(MESSAGE);
-    expect(JSON.parse(await readFile(presetFile(), "utf8"))).toEqual(OLD);
-  });
-
-  it("Esc is No as well", async () => {
-    const { result } = await guidedRun(
-      [],
-      [
-        { on: "◆ Project name", keys: [KEYS.tab] },
-        save,
-        { on: ASKED, keys: [KEYS.esc] },
-        { on: REVIEW, keys: [KEYS.enter] },
-      ]
-    );
-    expect(result.code, result.stderr).toBe(0);
-    expect(JSON.parse(await readFile(presetFile(), "utf8"))).toEqual(OLD);
-  });
-
-  it("Yes replaces it and says so", async () => {
-    const { result } = await guidedRun(
-      [],
-      [
-        { on: "◆ Project name", keys: [KEYS.tab] },
-        save,
-        { on: ASKED, keys: [KEYS.down, KEYS.enter] },
-        { on: MESSAGE, keys: [KEYS.enter] },
-      ]
-    );
-    expect(result.code, result.stderr).toBe(0);
-    const saved = JSON.parse(await readFile(presetFile(), "utf8")) as {
-      answers: { start: string };
-    };
-    expect(saved.answers.start).toBe("website");
   });
 });

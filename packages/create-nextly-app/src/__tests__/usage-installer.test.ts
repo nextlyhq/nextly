@@ -14,6 +14,8 @@ import path from "node:path";
 import * as telemetry from "@nextlyhq/telemetry";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { debugMode } from "../usage-data/run";
+
 import { ui } from "./clack-recorder";
 import { documentOf, run } from "./flags-harness";
 import {
@@ -39,6 +41,8 @@ vi.mock("@clack/prompts", async () =>
 const fail = vi.hoisted(() => ({
   install: undefined as Error | undefined,
   env: undefined as Error | undefined,
+  /** How long the dependency install takes, failing or not. */
+  installMs: 0,
 }));
 vi.mock("../installers/dependencies", async importOriginal => {
   const real =
@@ -48,9 +52,11 @@ vi.mock("../installers/dependencies", async importOriginal => {
     installDependencies: (
       ...args: Parameters<typeof real.installDependencies>
     ) =>
-      fail.install
-        ? Promise.reject(fail.install)
-        : real.installDependencies(...args),
+      new Promise(resolve => setTimeout(resolve, fail.installMs)).then(() =>
+        fail.install
+          ? Promise.reject(fail.install)
+          : real.installDependencies(...args)
+      ),
   };
 });
 vi.mock("../generators/env", async importOriginal => {
@@ -70,6 +76,7 @@ let network: RecordingFetch;
 beforeEach(async () => {
   ui.reset();
   fail.install = undefined;
+  fail.installMs = 0;
   fail.env = undefined;
   dir = await makeWorkdir("nextly-usage-installer-");
   work = path.join(dir, "work");
@@ -471,6 +478,42 @@ describe("each rule that turns usage data off opens no connection", () => {
   });
 });
 
+describe("debug mode prints and sends nothing, all the way", () => {
+  it("keeps no install ID in .env, and the done screen says nothing was sent", async () => {
+    const result = await runWith([...YES, "--json"], {
+      env: { NEXTLY_TELEMETRY_DEBUG: "1" },
+    });
+    expect(result.code, result.stderr).toBe(0);
+    expect(network.bodies).toEqual([]);
+    const env = await readFile(path.join(work, "my-site", ".env"), "utf8");
+    expect(env).not.toContain("NEXTLY_INSTALL_ID");
+    const next = documentOf(result).result?.next ?? [];
+    expect(next).toContain(
+      "Usage data was printed, not sent (NEXTLY_TELEMETRY_DEBUG is set)."
+    );
+    expect(next.join("\n")).not.toContain("Anonymous usage data is on");
+  });
+
+  it("is read as the session reads it: on for 1 and true, off for anything else", () => {
+    for (const value of ["1", "true", "TRUE", " 1 ", "0", "false", "yes", ""]) {
+      const lines: string[] = [];
+      const session = telemetry.openToolsUsage({
+        source: "installer",
+        nextlyVersion: "0.0.2-alpha.84",
+        distinctId: "a".repeat(64),
+        machineEnabled: true,
+        env: { NEXTLY_TELEMETRY_DEBUG: value },
+        fetch: network.fetch,
+        debugWrite: line => lines.push(line),
+      });
+      session.capture("install_started", { from: "none", terminal: false });
+      expect(debugMode({ NEXTLY_TELEMETRY_DEBUG: value }), value).toBe(
+        lines.length === 1
+      );
+    }
+  });
+});
+
 describe("--no-telemetry", () => {
   it("sends nothing, saves off on this machine, says so once, and the project starts off", async () => {
     const result = await runWith([...YES, "--no-telemetry", "--json"]);
@@ -491,36 +534,54 @@ describe("--no-telemetry", () => {
     expect(env).not.toContain("NEXTLY_TELEMETRY_DISABLED");
   });
 
-  it("keeps the next `nextly` command off on the same machine, old and new clients alike", async () => {
+  it("keeps the next `nextly` command off on the same machine: neither client makes a request", async () => {
     await runWith([...YES, "--no-telemetry"]);
     const machine = telemetry.readMachineUsage({ cwd: settings });
     expect(machine.enabled).toBe(false);
-    // The CLI's own session, as it opens one.
-    const cli = telemetry.openToolsUsage({
-      source: "cli",
-      nextlyVersion: "0.0.2-alpha.84",
-      distinctId: machine.anonymousId,
-      machineEnabled: machine.enabled,
-      env: {},
-      fetch: network.fetch,
-    });
-    cli.capture("command_run", { command: "dev", alias: false, role: "none" });
-    await cli.flush();
-    expect(cli.decision).toMatchObject({
-      on: false,
-      reason: "machine-setting",
-    });
-    // The client today's `nextly` releases use reads the same store.
+    // Every request either client could make goes through the global fetch
+    // (posthog-node, which today's `nextly` sends through, calls it too),
+    // answered here so nothing leaves the machine.
+    const requests = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () => new Response("{}"));
     vi.spyOn(process.stderr, "write").mockImplementation(() => true);
-    await telemetry.init({
-      cliName: "nextly",
-      cliVersion: "0.0.2-alpha.84",
-      env: {},
-      isTty: true,
-      cwdOverride: settings,
-    });
-    expect(telemetry.getStatus()).toMatchObject({ disabled: true });
-    expect(network.bodies).toEqual([]);
+
+    /** One `nextly` command's usage data, as each client sends it. */
+    async function nextlyCommand(folder: string): Promise<void> {
+      const stored = telemetry.readMachineUsage({ cwd: folder });
+      const cli = telemetry.openToolsUsage({
+        source: "cli",
+        nextlyVersion: "0.0.2-alpha.84",
+        distinctId: stored.anonymousId,
+        machineEnabled: stored.enabled,
+        env: {},
+      });
+      cli.capture("command_run", {
+        command: "dev",
+        alias: false,
+        role: "none",
+      });
+      await cli.flush();
+      await telemetry.init({
+        cliName: "nextly",
+        cliVersion: "0.0.2-alpha.84",
+        env: {},
+        isTty: true,
+        cwdOverride: folder,
+      });
+      telemetry.capture("command_started", { command: "dev", flags_count: 0 });
+      await telemetry.shutdown();
+    }
+
+    await nextlyCommand(settings);
+    expect(requests).not.toHaveBeenCalled();
+
+    // The control: the same command on a machine left on reaches the network
+    // through both clients, so the zero above is the setting's doing.
+    await nextlyCommand(await settingsIn(path.join(dir, "elsewhere")));
+    const hosts = requests.mock.calls.map(([url]) => new URL(String(url)).host);
+    // One request from each client at least.
+    expect(hosts.length).toBeGreaterThanOrEqual(2);
   });
 });
 
@@ -559,6 +620,47 @@ describe("after `nextly telemetry disable` on this machine", () => {
     expect(on.code, on.stderr).toBe(0);
     expect(names(network.events())).toContain("install_completed");
   });
+});
+
+describe("a slow address", () => {
+  /** How long the same run takes with usage data off. */
+  async function baselineMs(args: string[]): Promise<number> {
+    const started = performance.now();
+    await runWith(args, { env: { DO_NOT_TRACK: "1" } });
+    return performance.now() - started;
+  }
+
+  for (const delayMs of [150, 450, 700]) {
+    for (const ending of ["finishes", "fails at the install"] as const) {
+      it(`answering in ${delayMs} ms: a run that ${ending} still sends its closing event, adding at most 2 s`, async () => {
+        const failing = ending !== "finishes";
+        if (failing) fail.install = new Error("install failed");
+        // A long install: the sends made as the run went have all been
+        // answered, and charged whatever they charge, before the end.
+        fail.installMs = 2500;
+        const off = await baselineMs(YES);
+        await removeWorkdir(path.join(work, "my-site"));
+        const receiver = await startReceiver({ delayMs });
+        try {
+          const started = performance.now();
+          const result = await runWith(YES, { endpoint: receiver.endpoint });
+          const added = performance.now() - started - off;
+          expect(result.code).toBe(failing ? 1 : 0);
+          const received = names(receiver.events());
+          expect(received[0]).toBe("install_started");
+          expect(received).toContain(
+            failing ? "install_failed" : "install_completed"
+          );
+          expect(received.filter(name => name === "install_step")).toHaveLength(
+            4
+          );
+          expect(added).toBeLessThan(2000);
+        } finally {
+          await receiver.close();
+        }
+      }, 30_000);
+    }
+  }
 });
 
 describe("an address that can't be reached", () => {

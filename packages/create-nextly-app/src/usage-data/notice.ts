@@ -38,6 +38,10 @@ const REVIEW_SENTENCE: string = `Anonymous: never your name, code, file paths or
 /** The review's row while usage data is on. */
 const REVIEW_ROW_ON = "Usage data: on · change";
 
+/** The done screen's line for a debug run, which printed its events instead. */
+export const DONE_LINE_DEBUG =
+  "Usage data was printed, not sent (NEXTLY_TELEMETRY_DEBUG is set).";
+
 /** The done screen's line, for a run that sent usage data. */
 export const DONE_LINE =
   "Anonymous usage data is on. Turn it off: npx nextly telemetry disable";

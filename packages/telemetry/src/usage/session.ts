@@ -16,6 +16,7 @@ import { resolveSiteUsage, type SiteDecision } from "./guard-site.js";
 import { resolveToolsUsage, type ToolsDecision } from "./guard-tools.js";
 import {
   createSender,
+  type FlushOptions,
   type Sender,
   type UsageProject,
   type WireEvent,
@@ -42,8 +43,12 @@ export interface UsageSession<E extends string, D> {
     event: K,
     properties: UsageEventProperties<K>
   ): void;
-  /** Sends what was captured. At most 2 seconds; never rejects. */
-  flush(): Promise<void>;
+  /**
+   * Sends what was captured. At most 2 seconds across the run's flushes, or,
+   * given `timeoutMs`, at most that for this flush alone, which leaves the
+   * run's 2 seconds untouched. Never rejects.
+   */
+  flush(options?: FlushOptions): Promise<void>;
 }
 
 interface CommonOptions {
@@ -187,7 +192,7 @@ function liveSession<E extends string, D>(
       };
       sender.enqueue(wire);
     },
-    flush: () => (sender ? sender.flush() : Promise.resolve()),
+    flush: options => (sender ? sender.flush(options) : Promise.resolve()),
   };
 }
 
