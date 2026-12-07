@@ -1000,4 +1000,81 @@ describe("the queue's item", () => {
     expect(await screen.findByDisplayValue("Qui sommes-nous")).toBeTruthy();
     expect(screen.queryByDisplayValue("Acerca")).toBeNull();
   });
+
+  it("keeps the field being written when a refresh takes it off the list, then goes on at the list's first item", async ({
+    onTestFinished,
+  }) => {
+    const queuePage = (id: string, title: string) => ({
+      items: [
+        {
+          kind: "collection",
+          collection: "pages",
+          collectionLabel: "Pages",
+          id,
+          title,
+          updatedAt: "2026-12-06T10:00:00.000Z",
+          fields: [{ name: "title", label: "Title", state: "outOfDate" }],
+        },
+      ],
+      meta: { total: 1, limit: 50 },
+    });
+    // The server's answer, until someone else saves the field being written.
+    let answer = queuePage("a1", "About");
+    const { protectedApi } = await import("@admin/lib/api/protectedApi");
+    const realGet = protectedApi.get;
+    const get = vi
+      .spyOn(protectedApi, "get")
+      .mockImplementation(
+        <T,>(path: string): Promise<T> =>
+          path.startsWith("/translations/fields")
+            ? Promise.resolve(answer as T)
+            : realGet<T>(path)
+      );
+    onTestFinished(() => get.mockRestore());
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const { TranslationQueue } = await import("../TranslationQueue");
+    renderWithProviders(
+      <TranslationQueue
+        localeParam="es"
+        work="outOfDate"
+        documentParam={{ kind: "collection", slug: "pages", id: "a1" }}
+        fieldParam="title"
+      />,
+      { queryClient }
+    );
+    const group = await screen.findByRole("group", { name: "Title" });
+    const input = within(group).getByRole("textbox", { name: "Title" });
+    await userEvent.clear(input);
+    await userEvent.type(input, "Acerca");
+
+    // Someone else saved the field, and a refresh in the background brings
+    // the list without it.
+    answer = queuePage("a2", "Contact");
+    void queryClient.invalidateQueries({ queryKey: ["translations", "queue"] });
+    await screen.findByRole("button", {
+      name: "Title, Out of date, Contact, in Pages",
+    });
+    expect(
+      screen.queryByRole("button", {
+        name: "Title, Out of date, About, in Pages",
+      })
+    ).toBeNull();
+    // The words typed are still there, unsaved.
+    expect(screen.getByDisplayValue("Acerca")).toBeTruthy();
+
+    // Saved, the run goes on at the list's first item: the field just saved
+    // has no place left in the list's order to go forward from.
+    await userEvent.click(
+      screen.getByRole("button", { name: "Save and next" })
+    );
+    await waitFor(() =>
+      expect(navigation.setSearchParams).toHaveBeenCalledWith({
+        document: "collection:pages:a2",
+        field: "title",
+      })
+    );
+    expect(api.update).toHaveBeenCalledOnce();
+  });
 });

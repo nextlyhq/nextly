@@ -80,6 +80,10 @@ export function flattenQueueItems(
  * save removes its own item, and "next" is judged on the list the save leaves
  * behind, so a just-saved field is never the next thing offered.
  *
+ * A `current` no longer on the list -- a refresh took it out while it was
+ * being written -- has no place in the order to go forward from, so the item
+ * after it is the list's first.
+ *
  * `undefined` when nothing follows: the caller says "Nothing left" rather than
  * wrapping around, because a queue that loops silently reads as one that never
  * ends.
@@ -95,7 +99,6 @@ export function nextItemAfter(
   // (`gone`) is passed over, and unsaved items before the one just saved
   // wait where they are -- the refetched list brings them back to the top.
   const at = items.findIndex(i => itemKeyOf(i) === itemKeyOf(current));
-  if (at === -1) return undefined;
   for (let i = at + 1; i < items.length; i += 1) {
     if (gone === undefined || itemKeyOf(items[i]) !== gone) return items[i];
   }

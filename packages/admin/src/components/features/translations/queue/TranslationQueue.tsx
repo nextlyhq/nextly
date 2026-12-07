@@ -252,19 +252,53 @@ export function TranslationQueue({
     [pages, removedKeys]
   );
 
-  // The selected item, as the URL names it, matched against the list — the
-  // list is the run's order, and a selection not on it (saved since, or
-  // hand-edited into the URL) has nothing to advance from.
-  const selected = useMemo(() => {
-    if (documentParam === undefined || fieldParam === undefined) {
-      return undefined;
-    }
-    const asked = queueDocumentParam(documentParam);
-    return items.find(
-      item =>
-        item.field === fieldParam && queueDocumentParam(item.document) === asked
-    );
-  }, [items, documentParam, fieldParam]);
+  // Whether the URL names `item` as the selection.
+  const addressNames = useCallback(
+    (item: QueueItemKey) =>
+      documentParam !== undefined &&
+      fieldParam !== undefined &&
+      item.field === fieldParam &&
+      queueDocumentParam(item.document) === queueDocumentParam(documentParam),
+    [documentParam, fieldParam]
+  );
+
+  // The item the URL names, matched against the list — the list is the run's
+  // order, and a selection not on it (saved since, or hand-edited into the
+  // URL) is not offered from it.
+  const matched = useMemo(
+    () => items.find(addressNames),
+    [items, addressNames]
+  );
+
+  // The item last matched, and in which language. A refresh can take the
+  // selected item off the list while the translator is writing it — another
+  // person saved it, or the work shown changed — and the words typed would go
+  // with it. Remembered during render, so no frame draws the item gone.
+  const [lastMatched, setLastMatched] = useState<
+    { item: QueueItemKey; language: string } | undefined
+  >(undefined);
+  if (
+    matched !== undefined &&
+    active !== undefined &&
+    (lastMatched === undefined ||
+      lastMatched.item !== matched ||
+      lastMatched.language !== active)
+  ) {
+    setLastMatched({ item: matched, language: active });
+  }
+
+  // The selection: the item on the list, or, while it holds unsaved words and
+  // the URL still names it, the item last matched. It stays until it is saved,
+  // skipped or discarded; Save and next and Skip then go on at the list's
+  // first item, since an item off the list has no place in its order.
+  const selected =
+    matched ??
+    (itemDirty &&
+    lastMatched !== undefined &&
+    lastMatched.language === active &&
+    addressNames(lastMatched.item)
+      ? lastMatched.item
+      : undefined);
 
   const clearSelection = () => {
     setSearchParams({
