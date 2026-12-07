@@ -344,6 +344,46 @@ describe("the translation queue, per field", () => {
     expect(pages.flatMap(p => p.items).map(d => d.id)).toEqual([visible]);
   });
 
+  it("resumes a source whose read failed on a later page where it stood", async () => {
+    const t = await boot();
+    for (const body of ["Older note", "Old note"]) {
+      await t.nextly.create({
+        collection: "notes",
+        locale: "en",
+        data: { body },
+      });
+    }
+    // A second later, so the pages sort first and the first page is theirs.
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    const ids = [
+      await createPage(t, { title: "A" }),
+      await createPage(t, { title: "B" }),
+    ];
+
+    const query = "locale=de&state=missing&limit=1";
+    const first = await queue(query);
+    expect(first.items.map(d => d.collection)).toEqual(["pages"]);
+    // The pages' read fails on the second page, after one of them was served,
+    // while the notes keep the walk going.
+    draftRead.fails.add("pages");
+    const second = await queue(`${query}&cursor=${first.meta.nextCursor}`);
+    expect(second.meta.notConsulted).toEqual(["pages"]);
+    draftRead.fails.clear();
+
+    const served = [...first.items, ...second.items];
+    let next = second.meta.nextCursor;
+    for (let guard = 0; next !== undefined && guard < 20; guard += 1) {
+      const page = await queue(`${query}&cursor=${next}`);
+      served.push(...page.items);
+      next = page.meta.nextCursor;
+    }
+    // Every page document served exactly once: the recovered source resumed
+    // after the one it had served, rather than serving it again from its
+    // start.
+    const pageIds = served.filter(d => d.collection === "pages").map(d => d.id);
+    expect(pageIds.sort()).toEqual([...ids].sort());
+  });
+
   it("answers in the canonical list envelope, its paging flags agreeing with the cursor", async () => {
     const t = await boot();
     for (const title of ["A", "B", "C"]) {

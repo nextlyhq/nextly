@@ -539,7 +539,17 @@ export const getTranslationQueue = withErrorHandler(async (req: Request) => {
   const nextCollections: QueueCursor["collections"] = {};
   let anyActive = false;
   for (const answer of perCollection) {
-    if (answer.failed) continue;
+    if (answer.failed) {
+      // A source whose read failed this page keeps the position it was read
+      // from, so a later page resumes it there rather than from its start.
+      // It is named as not consulted for this page, and does not by itself
+      // keep the walk going.
+      const position = positionOf(cursor, answer.slug);
+      if (position !== undefined) {
+        nextCollections[answer.slug] = position as [string, string];
+      }
+      continue;
+    }
     const served = answer.documents.filter(d =>
       includedKeys.has(`${d.collection}:${d.id}`)
     );
