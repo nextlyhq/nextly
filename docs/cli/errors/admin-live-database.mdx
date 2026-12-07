@@ -1,0 +1,24 @@
+---
+title: ADMIN_LIVE_DATABASE
+description: "`nextly users create --role admin` was pointed at a live database, where a site's first administrator is made on its setup page with its setup token."
+---
+
+## Cause
+
+`nextly users create --role admin` was pointed at a live database, where a site's first administrator is made on its setup page with its setup token.
+
+The command makes the first administrator only on a database on this machine: a SQLite file, a socket, `localhost` or another loopback address. Any other address is a live database, whatever the mode, and the command stops before it connects, making nothing. The same holds for `nextly users create-admin` and `nextly users:create-admin`. The database is named as the first line of every command names it.
+
+## Fix
+
+- Open `/admin/setup` on the live site and enter its setup token. `nextly setup-token` prints or replaces the token.
+- If you meant a database on this machine, point `DATABASE_URL` at it and run the command again.
+
+## Example
+
+```text
+✗ Nothing was created: db.example.com:5432/shop · PostgreSQL is a live database, not one on this machine.
+  Why:  A live site's first administrator is made on the site's setup page, with its setup token, as before.
+  Next: Open /admin/setup on the site and enter its setup token; `nextly setup-token` replaces a lost one.
+  Docs: https://nextlyhq.com/docs/cli/errors/admin-live-database  (ADMIN_LIVE_DATABASE)
+```

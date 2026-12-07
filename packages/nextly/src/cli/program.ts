@@ -52,6 +52,7 @@ import { registerRepairColumnsCommand } from "./commands/repair-columns.command"
 import { registerSetupTokenCommand } from "./commands/setup-token.command";
 import { registerTelemetryCommand } from "./commands/telemetry.command";
 import { registerUpgradeCommand } from "./commands/upgrade.command";
+import { createUsersCommand } from "./commands/users-create.command";
 import { registerWebhooksPruneCommand } from "./commands/webhooks-prune.command";
 import { registerWhoamiCommand } from "./commands/whoami.command";
 import { registerWorkflowStrandedCommands } from "./commands/workflow-stranded.command";
@@ -334,6 +335,9 @@ function registerCommands(program: Command): void {
   // Permissions commands
   attachCommand(program, createPermissionsCleanupCommand());
   attachCommand(program, createMediaCommand());
+  // `users create --role admin` and its alias `users create-admin`: the first
+  // administrator from the terminal, as `users:create-admin` makes it (experimental).
+  attachCommand(program, createUsersCommand(createContext));
 
   // Plugin introspection (D48) — `nextly plugins list` / `info`.
   registerPluginsCommand(program);

@@ -75,6 +75,9 @@ const RATE_LIMITED_AUTH_PATHS = new Set([
   // Consumes a single-purpose pending token and sets a password — same
   // grind/replay surface as the other token-consuming paths.
   "set-initial-password",
+  // Spends a first administrator's one-time sign-in link and sets a password:
+  // the same grind surface as reset-password, for an attacker holding no link.
+  "first-admin-link",
 ]);
 
 /**
@@ -354,6 +357,17 @@ export interface AuthRouterDeps {
     passwordUpdatedAt: Date | null;
     sessionEpoch: number;
   }>;
+  /**
+   * @experimental Spends a first administrator's one-time sign-in link: the
+   * account it was made for, or `null` when the link cannot be used.
+   */
+  spendFirstAdminLink: (token: string) => Promise<string | null>;
+  /**
+   * @experimental Each of the install's password rules `password` breaks; none
+   * when it meets them. Asked before a link is spent, so a refused password
+   * leaves the link usable.
+   */
+  passwordRuleBreaks: (password: string) => readonly string[];
   changePassword: (
     userId: string,
     currentPassword: string,
@@ -484,6 +498,12 @@ function handleAuthPost(
         return handleAcceptInvite(request, deps);
       case "set-initial-password":
         return handleSetInitialPassword(request, deps);
+      case "first-admin-link":
+        // Loaded when asked: a site redeems this once, so every other request's
+        // module graph stays as it was.
+        return import("./first-admin-link").then(module =>
+          module.handleFirstAdminLink(request, deps)
+        );
       case "verify-email":
         return handleVerifyEmail(request, deps);
       case "verify-email/resend":

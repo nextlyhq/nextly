@@ -22,15 +22,30 @@ import { getCsrfToken } from "@admin/lib/api/csrf";
 import { apiErrorMessage } from "@admin/lib/api/parseApiError";
 import { resetPassword } from "@admin/services/authApi";
 
+import {
+  useFirstAdminLink,
+  type SetPasswordCopy,
+} from "./use-first-admin-link";
+
 interface ResetPasswordProps {
   searchParams?: Record<string, string | string[] | undefined>;
 }
+
+/** The screen's words for an ordinary reset. */
+const RESET_COPY: SetPasswordCopy = {
+  title: "Reset Password",
+  description: "Enter your new password below",
+  submit: "Reset Password",
+};
 
 export function ResetPassword({
   searchParams,
 }: ResetPasswordProps): JSX.Element {
   const token =
     typeof searchParams?.token === "string" ? searchParams.token : null;
+  // A first administrator's one-time link lands here too, in a mode of its own.
+  const firstAdmin = useFirstAdminLink(searchParams);
+  const copy = firstAdmin.copy ?? RESET_COPY;
 
   const [isLoading, setIsLoading] = useState(false);
   // A refused submission is shown in the form, where it stays while the
@@ -48,10 +63,14 @@ export function ResetPassword({
 
     try {
       const csrfToken = await getCsrfToken();
+      if (firstAdmin.active) {
+        await firstAdmin.setPassword(token, values.newPassword, csrfToken);
+        return;
+      }
       await resetPassword(token, values.newPassword, csrfToken);
       setIsSuccess(true);
     } catch (error: unknown) {
-      if (authRefusal.take(error)) return;
+      if (firstAdmin.takeRefusal(error) || authRefusal.take(error)) return;
       toast.error("Password reset failed", {
         description: apiErrorMessage(
           error,
@@ -61,6 +80,16 @@ export function ResetPassword({
     } finally {
       setIsLoading(false);
     }
+  }
+
+  // A first administrator's link with no token, or one the site refused: only a new link helps.
+  if (firstAdmin.active && (!token || firstAdmin.refused)) {
+    return (
+      <AuthStatusCard
+        title="This link can't be used"
+        description="It was used already, has expired, or is incomplete. Run the same nextly users create command again for a new link."
+      />
+    );
   }
 
   // No token in URL show error state
@@ -105,10 +134,7 @@ export function ResetPassword({
 
   // Form state
   return (
-    <AuthFormCard
-      title="Reset Password"
-      description="Enter your new password below"
-    >
+    <AuthFormCard title={copy.title} description={copy.description}>
       <AuthRefusalNotice refusal={authRefusal.refusal} />
       <FormProvider {...form}>
         <form
@@ -117,7 +143,7 @@ export function ResetPassword({
           }}
           className="space-y-6"
         >
-          <AuthNewPasswordFields />
+          <AuthNewPasswordFields passwordLabel={copy.passwordLabel} />
 
           <Button
             size="md"
@@ -129,7 +155,7 @@ export function ResetPassword({
               <Loader2 className="h-4 w-4 animate-spin ml-2" />
             ) : (
               <>
-                Reset Password
+                {copy.submit}
                 <ArrowRight className="h-4 w-4 ml-2" />
               </>
             )}
@@ -137,19 +163,22 @@ export function ResetPassword({
         </form>
       </FormProvider>
 
-      <div className="mt-8 text-left">
-        <p className="text-muted-foreground">
-          Remember your password?{" "}
-          <Link
-            href={ROUTES.LOGIN}
-            // In the text colour, underlined: a brand's primary is a fill and
-            // can fall under AA as small text.
-            className="text-foreground underline underline-offset-2 cursor-pointer font-medium transition-colors"
-          >
-            Sign in
-          </Link>
-        </p>
-      </div>
+      {/* Signing in is what the first administrator's form does itself. */}
+      {!firstAdmin.active && (
+        <div className="mt-8 text-left">
+          <p className="text-muted-foreground">
+            Remember your password?{" "}
+            <Link
+              href={ROUTES.LOGIN}
+              // In the text colour, underlined: a brand's primary is a fill and
+              // can fall under AA as small text.
+              className="text-foreground underline underline-offset-2 cursor-pointer font-medium transition-colors"
+            >
+              Sign in
+            </Link>
+          </p>
+        </div>
+      )}
     </AuthFormCard>
   );
 }

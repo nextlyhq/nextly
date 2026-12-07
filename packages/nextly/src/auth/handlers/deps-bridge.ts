@@ -16,6 +16,7 @@ import type { eq as drizzleEq } from "drizzle-orm";
 import { getDialectTables } from "../../database/index";
 import { resolveRelations } from "../../database/resolve-relations";
 import { container } from "../../di/container";
+import { appPasswordRule } from "../../di/password-digester";
 import type { NextlyServiceConfig } from "../../di/register";
 import {
   buildAuditLogWriter,
@@ -50,6 +51,7 @@ import type { AuthUser } from "../../types/auth";
 import { readProxyTrustSettings } from "../../utils/proxy-trust";
 import { passwordCredentialDeps } from "../credentials/credential-deps";
 import { verifyCredentials } from "../credentials/verify-credentials";
+import { validatePasswordStrength } from "../password";
 import { ChallengeRegistry } from "../pipeline/challenge";
 import { AuthHookRegistry } from "../pipeline/hooks";
 import { createPasswordStrategy } from "../pipeline/password-strategy";
@@ -400,6 +402,32 @@ export function buildAuthRouterDeps(
     setInitialPassword: async (userId, newPassword) => {
       const authService = getService("authService");
       return await authService.setInitialPassword(userId, newPassword);
+    },
+
+    // Core's one-purpose secrets over the app's adapter and secrets, as the
+    // command that printed the link minted it with. Loaded when a link is
+    // redeemed, so no other request's module graph grows for it.
+    spendFirstAdminLink: async token => {
+      const { firstAdminLinkSecrets, spendFirstAdminLink } = await import(
+        "../first-admin-link/first-admin-link"
+      );
+      return spendFirstAdminLink(
+        firstAdminLinkSecrets({
+          adapter: () => getService("adapter"),
+          // Read through the validated environment, as a plugin's secrets are.
+          env: {
+            NEXTLY_SECRET: env.NEXTLY_SECRET,
+            NEXTLY_SECRET_PREVIOUS: env.NEXTLY_SECRET_PREVIOUS,
+          },
+        }),
+        token
+      );
+    },
+
+    // The rule every password the app sets is judged by: its hasher's.
+    passwordRuleBreaks: password => {
+      const judged = validatePasswordStrength(password, appPasswordRule());
+      return judged.ok ? [] : judged.errors;
     },
 
     changePassword: async (userId, currentPassword, newPassword) => {

@@ -125,96 +125,16 @@ export async function handleSetInitialPassword(
       });
     }
 
-    // Before the password changes, not only at the session after it: an
-    // account disabled or unverified since its pending token was issued must
-    // not complete a change to its credentials. The session gate still runs
-    // afterwards, for a change of state in between.
-    await gateAccountForSession(deps, pending.userId, pending.strategy);
-
-    let written;
-    try {
-      written = await deps.setInitialPassword(pending.userId, newPassword);
-    } catch (err) {
-      // Only a stale/replayed flow (the account is no longer in the must-change
-      // state) collapses to the generic invalid-credentials response. A
-      // validation error (weak or reused password) is actionable and passes
-      // through; a database or unexpected error keeps its real status and
-      // operator context rather than being masked as a 401.
-      if (NextlyError.is(err) && err.code === "INVALID_INPUT") {
-        throw NextlyError.invalidCredentials({
-          logContext: {
-            userId: pending.userId,
-            reason: auditReason("not-in-must-change-state"),
-          },
-        });
-      }
-      throw err;
-    }
-
-    // Kept alongside the gate inside `issueSession` for the same reason as the
-    // challenge path: this refusal has its own audit reason and response
-    // timing, which the shared gate does not reproduce.
-    const u = await deps.findUserById(pending.userId);
-    if (!u || !u.isActive) {
-      throw NextlyError.invalidCredentials({
-        logContext: {
-          userId: pending.userId,
-          reason: auditReason("user-missing"),
-        },
-      });
-    }
-    const user: AuthUser = {
-      id: u.id as AuthUser["id"],
-      email: u.email,
-      name: u.name,
-      image: u.image,
-    };
-
-    await deps.auditLog.write({
-      kind: "password-changed",
-      actorUserId: u.id,
-      targetUserId: u.id,
-      ipAddress: getTrustedClientIp(request, {
-        trustProxy: deps.trustProxy,
-        trustedProxyIps: deps.trustedProxyIps,
-      }),
-      userAgent: request.headers.get("user-agent"),
-    });
-
-    // The epoch this request's write left is what the session is judged
-    // against, as its password time is. A later read may already hold the
-    // epoch of a reset made in the same second, which would pass, so a write
-    // that does not say is not signed in from.
-    if (
-      !Number.isSafeInteger(written.sessionEpoch) ||
-      written.sessionEpoch < 0
-    ) {
-      throw NextlyError.internal({
-        logContext: {
-          userId: pending.userId,
-          reason: "initial-password-write-without-session-epoch",
-          remedy:
-            "setInitialPassword must return the sessionEpoch its write left, " +
-            "read back in the same transaction as passwordUpdatedAt",
-        },
-      });
-    }
-
-    return await finishResumedSignIn(
-      user,
-      deps,
+    return await setPasswordAndSignIn(
       request,
-      requestId,
-      // The version this request wrote, not one read afterwards: a reset
-      // committed between the change and the session would otherwise be the
-      // version the session is judged against, and the session would
-      // outlive it.
+      deps,
       {
+        userId: pending.userId,
         strategy: pending.strategy,
         next: pending.next,
-        passwordUpdatedAt: written.passwordUpdatedAt?.getTime() ?? null,
-        sessionEpoch: written.sessionEpoch,
+        newPassword,
       },
+      requestId,
       startTime
     );
   } catch (err) {
@@ -222,4 +142,121 @@ export async function handleSetInitialPassword(
     await recordLoginFailure(deps, request, err, requestId, strategy);
     return loginFailureResponse(err, requestId);
   }
+}
+
+/** The password change a verified one-purpose credential authorizes, and where it lands. */
+export interface InitialPasswordChange {
+  /** The account the credential was issued for. */
+  userId: string;
+  /** The sign-in method the account is signing in with, recorded on the session. */
+  strategy?: string;
+  /** Where the client lands once signed in, as the credential carried it. */
+  next?: string;
+  newPassword: string;
+}
+
+/**
+ * Sets the account's first chosen password and signs it in, once a one-purpose credential has
+ * been verified for it: the forced first-sign-in change and the first administrator's sign-in
+ * link both end here, so the gate, the conditional write, the audit row and the session are one
+ * implementation. The write takes effect only while the account must still change its password,
+ * so of two requests for one account only one sets it. Throws as the handlers' catch expects.
+ */
+export async function setPasswordAndSignIn(
+  request: Request,
+  deps: SetInitialPasswordDeps,
+  change: InitialPasswordChange,
+  requestId: string,
+  startTime: number
+): Promise<Response> {
+  const newPassword = change.newPassword;
+  // Before the password changes, not only at the session after it: an
+  // account disabled or unverified since its credential was issued must
+  // not complete a change to its credentials. The session gate still runs
+  // afterwards, for a change of state in between.
+  await gateAccountForSession(deps, change.userId, change.strategy);
+
+  let written;
+  try {
+    written = await deps.setInitialPassword(change.userId, newPassword);
+  } catch (err) {
+    // Only a stale/replayed flow (the account is no longer in the must-change
+    // state) collapses to the generic invalid-credentials response. A
+    // validation error (weak or reused password) is actionable and passes
+    // through; a database or unexpected error keeps its real status and
+    // operator context rather than being masked as a 401.
+    if (NextlyError.is(err) && err.code === "INVALID_INPUT") {
+      throw NextlyError.invalidCredentials({
+        logContext: {
+          userId: change.userId,
+          reason: auditReason("not-in-must-change-state"),
+        },
+      });
+    }
+    throw err;
+  }
+
+  // Kept alongside the gate inside `issueSession` for the same reason as the
+  // challenge path: this refusal has its own audit reason and response
+  // timing, which the shared gate does not reproduce.
+  const u = await deps.findUserById(change.userId);
+  if (!u || !u.isActive) {
+    throw NextlyError.invalidCredentials({
+      logContext: {
+        userId: change.userId,
+        reason: auditReason("user-missing"),
+      },
+    });
+  }
+  const user: AuthUser = {
+    id: u.id as AuthUser["id"],
+    email: u.email,
+    name: u.name,
+    image: u.image,
+  };
+
+  await deps.auditLog.write({
+    kind: "password-changed",
+    actorUserId: u.id,
+    targetUserId: u.id,
+    ipAddress: getTrustedClientIp(request, {
+      trustProxy: deps.trustProxy,
+      trustedProxyIps: deps.trustedProxyIps,
+    }),
+    userAgent: request.headers.get("user-agent"),
+  });
+
+  // The epoch this request's write left is what the session is judged
+  // against, as its password time is. A later read may already hold the
+  // epoch of a reset made in the same second, which would pass, so a write
+  // that does not say is not signed in from.
+  if (!Number.isSafeInteger(written.sessionEpoch) || written.sessionEpoch < 0) {
+    throw NextlyError.internal({
+      logContext: {
+        userId: change.userId,
+        reason: "initial-password-write-without-session-epoch",
+        remedy:
+          "setInitialPassword must return the sessionEpoch its write left, " +
+          "read back in the same transaction as passwordUpdatedAt",
+      },
+    });
+  }
+
+  return await finishResumedSignIn(
+    user,
+    deps,
+    request,
+    requestId,
+    // The version this request wrote, not one read afterwards: a reset
+    // committed between the change and the session would otherwise be the
+    // version the session is judged against, and the session would
+    // outlive it.
+    {
+      strategy: change.strategy,
+      next: change.next,
+      passwordUpdatedAt: written.passwordUpdatedAt?.getTime() ?? null,
+      sessionEpoch: written.sessionEpoch,
+    },
+    startTime
+  );
 }
