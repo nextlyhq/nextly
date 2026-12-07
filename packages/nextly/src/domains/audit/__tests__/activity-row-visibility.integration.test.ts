@@ -2016,6 +2016,13 @@ describe.each(getConfiguredTestDialects())(
           f.labelOf(rows[0])
         ).toEqual({ rows: [], incomplete: true });
       }
+      // The whole log, the collection closed to super-admin's rows among
+      // them, answers rather than failing: a check left unanswered refused
+      // nothing, so whether its collection is closed is not asked of the
+      // roles that cannot be read.
+      expect(await visibleActivityRows(f.rows, viewer)).toMatchObject({
+        incomplete: true,
+      });
     });
 
     it("says a page is incomplete when the owner check cannot be answered, even with nothing left to read", async () => {
