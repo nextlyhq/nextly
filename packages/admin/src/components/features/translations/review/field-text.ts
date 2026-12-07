@@ -22,14 +22,18 @@ function parsedDocument(value: string): unknown {
   }
 }
 
-/** The value in words; nothing held is no words. */
-export function fieldText(value: unknown): string {
+/**
+ * The value in words; nothing held is no words. Read as a document only for a
+ * rich text field: any other text is shown as written, whatever it looks like.
+ */
+export function fieldText(value: unknown, type?: string): string {
   if (value === null || value === undefined) return "";
+  const richText = type === "richText";
   if (typeof value === "string") {
-    const document = parsedDocument(value);
+    const document = richText ? parsedDocument(value) : undefined;
     return document === undefined ? value : richTextToText(document);
   }
-  if (isLexicalDocument(value)) return richTextToText(value);
+  if (richText && isLexicalDocument(value)) return richTextToText(value);
   if (typeof value === "number" || typeof value === "boolean") {
     return String(value);
   }

@@ -29,16 +29,30 @@ describe("fieldText", () => {
   });
 
   it("reads a rich text one line per block, however it is stored", () => {
-    expect(fieldText(DOCUMENT)).toBe("First line\nSecond line");
-    expect(fieldText(JSON.stringify(DOCUMENT))).toBe("First line\nSecond line");
+    expect(fieldText(DOCUMENT, "richText")).toBe("First line\nSecond line");
+    expect(fieldText(JSON.stringify(DOCUMENT), "richText")).toBe(
+      "First line\nSecond line"
+    );
   });
 
   it.each(["{ not json", '{"a":1}', "{}"])(
-    "keeps a text that only looks like a document: %s",
+    "keeps a rich text that only looks like a document: %s",
     value => {
-      expect(fieldText(value)).toBe(value);
+      expect(fieldText(value, "richText")).toBe(value);
     }
   );
+
+  it.each(["text", "textarea", "code", undefined])(
+    "keeps a %s field's text as written, even shaped like a document",
+    type => {
+      const written = JSON.stringify(DOCUMENT);
+      expect(fieldText(written, type)).toBe(written);
+    }
+  );
+
+  it("shows a document held by a field that is not rich text as stored", () => {
+    expect(fieldText(DOCUMENT, "json")).toBe(JSON.stringify(DOCUMENT, null, 2));
+  });
 
   it.each([
     [7, "7"],

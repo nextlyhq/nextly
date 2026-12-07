@@ -26,8 +26,8 @@ import { useSourceReview, type SourceReview } from "./useSourceReview";
 
 export interface FieldSourceReviewProps {
   document: TranslatedDocument;
-  /** The field, by its name in the form and by its label. */
-  field: { name: string; label: string };
+  /** The field, by its name in the form and by its label, and its kind. */
+  field: { name: string; label: string; field?: { type: string } };
   /** The language being written. */
   target: ReviewLanguage;
   /** Any of the site's languages, or one no longer among them by its code. */
@@ -92,6 +92,8 @@ function Comparison({
   shown: FieldSourceReviewProps;
 }): JSX.Element {
   const { name, label } = shown.field;
+  // Read as a document only where the field is rich text.
+  const type = shown.field.field?.type;
   const { control, getFieldState } = useFormContext();
   const formState = useFormState({ control, name, exact: true });
   const value: unknown = useWatch({ control, name });
@@ -105,12 +107,12 @@ function Comparison({
         fieldLabel={label}
         source={{
           language: shown.languageOf(change.sourceLocale),
-          before: change.available ? fieldText(change.before) : null,
-          after: fieldText(change.after),
+          before: change.available ? fieldText(change.before, type) : null,
+          after: fieldText(change.after, type),
         }}
         translation={{
           language: shown.target,
-          text: fieldText(changed ? stored : value),
+          text: fieldText(changed ? stored : value, type),
           origin: shown.origin,
         }}
         onKeepCurrent={review.keep}
