@@ -155,20 +155,42 @@ function Meta({ part }: { part: MetaPart }): JSX.Element {
   );
 }
 
-/** The quiet line's parts, a dot between each. */
-function MetaLine({ parts }: { parts: ReactNode[] }): JSX.Element {
+/**
+ * One part of the quiet line: words, or a tag or a link that stands apart on
+ * its own (`boxed`) and so takes no dot beside it.
+ */
+interface LinePart {
+  key: string;
+  node: ReactNode;
+  boxed?: boolean;
+  /** Classes for the part's own wrapper: the phone-only time hides at width. */
+  className?: string;
+}
+
+/**
+ * The quiet line's parts, a dot between two parts of words: a tag or a link
+ * is set apart by its own box or underline, as the prototype draws them.
+ */
+function MetaLine({ parts }: { parts: LinePart[] }): JSX.Element {
   return (
     <>
-      {parts.map((part, index) => (
-        <span key={index} className="inline-flex items-center gap-2">
-          {index > 0 && (
-            <span aria-hidden className="text-muted-foreground">
-              ·
-            </span>
-          )}
-          {part}
-        </span>
-      ))}
+      {parts.map((part, index) => {
+        const before = parts[index - 1];
+        const dot = before !== undefined && !before.boxed && !part.boxed;
+        return (
+          <span
+            key={part.key}
+            className={`inline-flex items-center gap-2 ${part.className ?? ""}`}
+          >
+            {dot && (
+              <span aria-hidden className="text-muted-foreground">
+                ·
+              </span>
+            )}
+            {part.node}
+          </span>
+        );
+      })}
     </>
   );
 }
@@ -215,31 +237,39 @@ export function ActivityLogList({
           </h2>
           <ul>
             {group.rows.map(row => {
-              const parts: ReactNode[] = row.meta.map(part => (
-                <Meta key={part.key} part={part} />
-              ));
-              parts.push(<TypeTag key="type" label={row.item.type.label} />);
+              const parts: LinePart[] = row.meta.map(part => ({
+                key: part.key,
+                node: <Meta part={part} />,
+              }));
+              parts.push({
+                key: "type",
+                node: <TypeTag label={row.item.type.label} />,
+                boxed: true,
+              });
               if (sessionsOffered && row.session && row.session !== session) {
                 const id = row.session;
-                parts.push(
-                  <button
-                    key="session"
-                    type="button"
-                    className="whitespace-nowrap underline underline-offset-2 hover:text-foreground"
-                    onClick={event => {
-                      event.stopPropagation();
-                      onSession(id);
-                    }}
-                  >
-                    This session
-                  </button>
-                );
+                parts.push({
+                  key: "session",
+                  boxed: true,
+                  node: (
+                    <button
+                      type="button"
+                      className="whitespace-nowrap underline underline-offset-2 hover:text-foreground"
+                      onClick={event => {
+                        event.stopPropagation();
+                        onSession(id);
+                      }}
+                    >
+                      This session
+                    </button>
+                  ),
+                });
               }
-              parts.push(
-                <time key="time" dateTime={row.item.at} className="lg:hidden">
-                  {row.time}
-                </time>
-              );
+              parts.push({
+                key: "time",
+                className: "lg:hidden",
+                node: <time dateTime={row.item.at}>{row.time}</time>,
+              });
               return (
                 <li
                   key={row.item.id}

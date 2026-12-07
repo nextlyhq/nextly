@@ -463,7 +463,7 @@ function RowDetails({
         {historyHref && (
           <div>
             <Button asChild variant="outline" size="sm">
-              <Link href={historyHref}>
+              <Link href={historyHref} className="gap-1.5">
                 <History className="size-4" aria-hidden />
                 Open its History
               </Link>
@@ -588,6 +588,7 @@ export function ActivityDetailPanel({
         <div className="grid flex-1 content-start gap-[22px] overflow-y-auto px-5 pb-7 pt-[18px]">
           {state?.kind === "loading" && (
             <div
+              role="status"
               className="space-y-3"
               aria-busy="true"
               aria-label="Loading the row"

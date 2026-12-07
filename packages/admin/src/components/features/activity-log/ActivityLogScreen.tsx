@@ -214,6 +214,7 @@ function LoadingRows(): JSX.Element {
   const lines = [34, 40, 28, 38, 30, 36];
   return (
     <div
+      role="status"
       aria-busy="true"
       aria-label="Loading activity"
       className="overflow-hidden rounded-lg border border-border bg-card"
@@ -568,7 +569,10 @@ export function ActivityLogScreen({
       actions={actions?.(view)}
     >
       <div className="grid gap-3.5">
-        <RetentionLine retention={choices?.retention} />
+        {/* Close under the intro it qualifies, as the prototype sets it. */}
+        <div className="-mt-4">
+          <RetentionLine retention={choices?.retention} />
+        </div>
         <ActivityLogFilters
           filters={filters}
           onChange={setFilters}

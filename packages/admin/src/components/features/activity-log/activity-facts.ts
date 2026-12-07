@@ -127,6 +127,9 @@ const UNDRAWN_FACTS: ReadonlySet<string> = new Set([
   "entryId",
   "id",
   "generation",
+  // A content row's sentence already says it published.
+  "published",
+  "publishedWithEdits",
   "collections",
 ]);
 
