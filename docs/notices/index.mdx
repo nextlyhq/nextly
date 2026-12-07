@@ -150,16 +150,18 @@ settings; until then, neither is emailed.
 When core gives up delivering a plugin's durable event (the subscriber failed every attempt, so it
 won't be tried again), every super admin gets an alert, each their own: "An event to the SEO plugin
 was abandoned". The plugin is named the way the admin's sidebar names it: its label, or the site's
-own label for it, else its name. Events given up on for one plugin group into one row, "2 events to
-the SEO plugin were abandoned". The alert links to the plugin's page, and never repeats what the
-subscriber threw. Only super admins get it, not people who may change settings. A failed attempt
+own label for it, else its name, as the sidebar names it now. Events given up on for one plugin
+group into one row, "2 events to the SEO plugin were abandoned". The alert links to the plugin's
+page, and never repeats what the subscriber threw. Only super admins get it and can read it: not
+people who may change settings, and not anyone granted a `manage-plugin-events` permission a site or
+plugin declares. Someone who stops being a super admin keeps their rows, withheld. A failed attempt
 that will be retried tells nobody. It goes to the Inbox only, never by email.
 
 The alert is fixed for everyone when a later delivery to any of that plugin's subscribers succeeds,
-or when an operator abandons the delivery themselves with `nextly events abandon`. It is also fixed
-once the site starts without the plugin, or with it turned off, as soon as someone opens their alerts
-after that start. It
-is not critical.
+or when an operator abandons the delivery themselves with `nextly events abandon`. It is also fixed,
+as soon as someone opens their alerts, once none of the plugin's deliveries is still given up on, or
+once the site starts without the plugin or with it turned off. Turning the plugin back on doesn't
+reopen it. It is not critical.
 
 ### Done
 
