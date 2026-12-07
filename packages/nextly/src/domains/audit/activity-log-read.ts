@@ -1043,8 +1043,8 @@ function activityTargetOf(row: Record<string, unknown>): ActivityLogTarget {
   // A Single is replaced rather than removed, so only an entry is ever gone.
   if (documentGone(row)) return { kind: "entry", slug, exists: false };
   const id = textOf(row.entryId);
-  // A row whose entry the rules took out (deleted since, or closed to the
-  // reader) names its collection alone.
+  // A row whose entry the rules took out for another reason (closed to the
+  // reader, or one nothing can judge) names its collection alone.
   return id === null
     ? { kind: "collection", slug }
     : { kind: "entry", slug, id, label: textOf(row.entryTitle), exists: true };
