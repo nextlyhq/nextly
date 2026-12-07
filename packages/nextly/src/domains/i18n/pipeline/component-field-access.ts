@@ -1,9 +1,8 @@
 /**
- * The field update rules of the components a document holds inline, in a row of a repeater or in a
- * group: each declared on the component, and registered under it, so the document's own rules never
- * reach them. Asked of the body a save would send, as that save asks them.
- *
- * A component on the document itself has a table of its own, and is judged by the save of its row.
+ * The field update rules of the components a document holds — inline, in a row of a repeater or
+ * in a group, and each one the document holds at its top level: each declared on the component,
+ * and registered under it, so the document's own rules never reach them. Asked of the body a
+ * save would send, as that save asks them.
  *
  * @experimental
  *
@@ -43,6 +42,10 @@ async function declaredFields({
 /**
  * Removes from `data`, in place, each field of a component held inline that the caller may not
  * change. `data` holds containers as values. Nothing is read where no component has such a rule.
+ * An instance of a component the document holds at its top level is judged here too, as the
+ * component's own save judges the values it writes: the body is given as what is stored, so an
+ * instance sent with its id is judged as the update of that row, which is what a save of the
+ * document's text in one language writes.
  */
 export async function applyComponentUpdateRules(
   document: DocumentKind,
@@ -60,5 +63,7 @@ export async function applyComponentUpdateRules(
       user: caller.user,
       authenticatedScope: caller.authenticatedScope,
     },
+    stored: data,
+    inlineOnly: false,
   });
 }

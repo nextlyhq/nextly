@@ -9,8 +9,13 @@
  *
  * @module domains/i18n/runtime/component-shapes
  */
+import { getService } from "../../../di";
+import { extractFieldGroupReferences } from "../../field-groups/storage/field-group-field-type";
 import type { LocalizedFieldRef } from "../companion-join";
+import { storesPerLanguage } from "../per-language-storage";
 import {
+  componentStructureShape,
+  hasTranslationColumn,
   type ComponentFieldsOf,
   placesComponent,
   shapeBeforeComponents,
@@ -74,6 +79,98 @@ export async function withComponentShapesOf<
       executor
     ),
   };
+}
+
+/**
+ * The shape of each component field of `fields` that is one itself — placed at the top level of
+ * the document, where its instances are rows of their own tables — by field name: what it
+ * translates inside, read through each component's own fields as the registry holds them (read on
+ * `executor`), as {@link withComponentShapes} reads a ref's. A component whose text no language
+ * keeps its own of (its values are one for every language) is read as one that translates nothing,
+ * so no unit lists its text; so is one whose fields cannot be read. A field placing components
+ * that translate nothing at all has no shape here. A component field placed INSIDE a container is
+ * no answer of this: its text is the container's own, and the container's shape holds it
+ * (`containerShapesOf`).
+ */
+export async function componentFieldShapesOf(
+  fields: readonly unknown[],
+  executor?: unknown
+): Promise<Map<string, SharedStructureShape>> {
+  const named = fields.filter(
+    (field): field is StructuredField & { name: string; type: string } =>
+      typeof field === "object" &&
+      field !== null &&
+      typeof (field as { name?: unknown }).name === "string" &&
+      typeof (field as { type?: unknown }).type === "string"
+  );
+  const placing = named.filter(field => {
+    const { single, many } = extractFieldGroupReferences(field);
+    return many !== undefined || single !== undefined;
+  });
+  if (placing.length === 0) return new Map();
+  const { resolveComponentSchemas } = await import(
+    "../../versions/restore-version"
+  );
+  const schemas = await resolveComponentSchemas(
+    placing as unknown as Parameters<typeof resolveComponentSchemas>[0],
+    executor
+  );
+  // Each component the shapes reach, the placing fields' slugs and, through their fields, each
+  // one they place in turn: a component whose text no language keeps its own of contributes no
+  // text, wherever it sits, so its fields are read as none at every depth.
+  const keptPerLanguage = new Map<string, boolean>();
+  const gateOf = async (slug: string): Promise<boolean> => {
+    const known = keptPerLanguage.get(slug);
+    if (known !== undefined) return known;
+    const meta = await getService(
+      "fieldGroupRegistryService"
+    ).getComponentBySlug(slug);
+    const kept =
+      meta !== null &&
+      storesPerLanguage(meta) &&
+      (meta.fields ?? []).some(
+        field =>
+          typeof field.name === "string" &&
+          hasTranslationColumn(
+            field as StructuredField & { name: string },
+            true
+          )
+      );
+    keptPerLanguage.set(slug, kept);
+    return kept;
+  };
+  const pending = [...new Set(schemas.keys())];
+  while (pending.length > 0) {
+    const slug = pending.shift() as string;
+    await gateOf(slug);
+    const schema = schemas.get(slug);
+    const own = schema?.resolved === false ? undefined : schema?.fields;
+    for (const field of own ?? []) {
+      for (const placed of placedComponentSlugsOf(field)) {
+        if (!keptPerLanguage.has(placed) && !pending.includes(placed)) {
+          pending.push(placed);
+        }
+      }
+    }
+  }
+  const fieldsOf = (slug: string): readonly StructuredField[] | undefined => {
+    const schema = schemas.get(slug);
+    const own = schema?.resolved === false ? undefined : schema?.fields;
+    if (own === undefined) return undefined;
+    return keptPerLanguage.get(slug) === true ? own : undefined;
+  };
+  const shapes = new Map<string, SharedStructureShape>();
+  for (const field of placing) {
+    const shape = componentStructureShape(field, fieldsOf);
+    if (shape !== null) shapes.set(field.name, shape);
+  }
+  return shapes;
+}
+
+/** The slugs of the components one field places: one, a zone's several, or none. */
+function placedComponentSlugsOf(field: StructuredField): readonly string[] {
+  const { single, many } = extractFieldGroupReferences(field);
+  return many ?? (single === undefined ? [] : [single]);
 }
 
 /**

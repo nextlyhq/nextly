@@ -23,7 +23,11 @@ import { appLocalization } from "../configured-locales";
 import type { ProvenanceClaims } from "../provenance/provenance-claims";
 import { translationProvenancePresent } from "../provenance/record-provenance";
 import { valueFingerprint } from "../provenance/value-fingerprint";
-import { withComponentShapesOf } from "../runtime/component-shapes";
+import {
+  componentFieldShapesOf,
+  withComponentShapesOf,
+} from "../runtime/component-shapes";
+import type { SharedStructureShape } from "../shared-structure";
 
 import {
   documentIdOf,
@@ -105,14 +109,31 @@ async function translatableFields(
   );
   if (!companion) return undefined;
   const refs = companion.localizedFields;
-  return {
-    names: refs.map(ref => ref.name),
-    shapes: new Map(
-      refs.flatMap(ref =>
-        ref.sharedStructure ? [[ref.name, ref.sharedStructure] as const] : []
-      )
-    ),
-  };
+  // A component placed at the top level keeps its text in its own tables, which no ref here
+  // names; its shape is read beside the refs', each field where the entity declares it. The
+  // shapes leave out a component whose text no language keeps its own of, as no unit lists it.
+  const fields = (record.fields ?? []) as unknown[];
+  const componentShapes = await componentFieldShapesOf(fields);
+  const byRef = new Map(refs.map(ref => [ref.name, ref]));
+  const names: string[] = [];
+  const shapes = new Map<string, SharedStructureShape>();
+  for (const field of fields) {
+    const name =
+      typeof field === "object" && field !== null
+        ? (field as { name?: unknown }).name
+        : undefined;
+    if (typeof name !== "string") continue;
+    const ref = byRef.get(name);
+    const shape = componentShapes.get(name);
+    if (ref === undefined && shape === undefined) continue;
+    names.push(name);
+    if (ref?.sharedStructure !== undefined) {
+      shapes.set(name, ref.sharedStructure);
+    } else if (shape !== undefined) {
+      shapes.set(name, shape);
+    }
+  }
+  return { names, shapes };
 }
 
 /**

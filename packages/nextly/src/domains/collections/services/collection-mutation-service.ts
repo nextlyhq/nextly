@@ -295,6 +295,7 @@ import {
   forgetRemovedRowsSuggestions,
   translationSuggestionsPresent,
 } from "../../i18n/pipeline/suggestion-rows";
+import { componentSourceReaderOf } from "../../i18n/provenance/component-source-text";
 import {
   assertClaimsAllowed,
   assertCopySources,
@@ -310,6 +311,7 @@ import {
   translationProvenancePresent,
 } from "../../i18n/provenance/record-provenance";
 import {
+  composedSourceReaderOf,
   forgetDocumentSources,
   sourceReaderOf,
   translationSourcesPresent,
@@ -346,7 +348,10 @@ import {
   resolveCompanionReadiness,
   resolveCompanionSchemaReadiness,
 } from "../../i18n/runtime/companion-readiness";
-import { withComponentShapes } from "../../i18n/runtime/component-shapes";
+import {
+  componentFieldShapesOf,
+  withComponentShapes,
+} from "../../i18n/runtime/component-shapes";
 import {
   sameSharedStructure,
   type SharedStructureShape,
@@ -4036,7 +4041,16 @@ export class CollectionMutationService extends BaseService {
     parentId: unknown,
     savedBy: RequestActor,
     /** The collection and the create's claims, its values recorded by. */
-    provenance: { collectionName: string; claims?: ProvenanceClaims }
+    provenance: {
+      collectionName: string;
+      claims?: ProvenanceClaims;
+      /** The create's component fields and the collection's fields, its text recorded by. */
+      componentWrite?: {
+        data: Record<string, unknown>;
+        fields: readonly unknown[];
+      };
+      tableName?: string;
+    }
   ): Promise<void> {
     await tx.insert(
       localizedWrite.companionTableName,
@@ -4071,6 +4085,12 @@ export class CollectionMutationService extends BaseService {
       entryId: String(parentId),
       translation: localizedWrite,
       savedBy,
+      ...(provenance.componentWrite === undefined
+        ? {}
+        : { componentWrite: provenance.componentWrite }),
+      ...(provenance.tableName === undefined
+        ? {}
+        : { parentTable: provenance.tableName }),
       provenance: { ...provenance, promotesDraft: false },
     });
   }
@@ -10143,6 +10163,8 @@ export class CollectionMutationService extends BaseService {
               {
                 collectionName: params.collectionName,
                 claims: provenance.claims,
+                componentWrite: { data: componentFieldData, fields },
+                tableName,
               }
             );
             // The localized values were split out of the main insert, so the
@@ -12572,6 +12594,14 @@ export class CollectionMutationService extends BaseService {
                     collectionName: params.collectionName,
                     promotesDraft: true,
                   },
+                  componentWrite: {
+                    data: promoted.componentFieldData,
+                    fields: promotion?.context.fields ?? fields,
+                  },
+                  componentWriteLocale:
+                    promoted.translation?.writeLocale ??
+                    promoted.locale ??
+                    undefined,
                 });
                 await this.writeRelations(tx, {
                   collectionName: params.collectionName,
@@ -15664,6 +15694,19 @@ export class CollectionMutationService extends BaseService {
         promotesDraft: boolean;
       };
       /**
+       * The write's component fields and the collection's fields, whose text
+       * is recorded by its own path with the same write.
+       */
+      componentWrite?: {
+        data: Record<string, unknown>;
+        fields: readonly unknown[];
+      };
+      /**
+       * The language a write of component fields alone was made in, where no
+       * translation row names it: its provenance is recorded in this one.
+       */
+      componentWriteLocale?: string;
+      /**
        * Who the write is made as: recorded on the translation row, whose
        * counter the upsert moves with it.
        */
@@ -15731,7 +15774,25 @@ export class CollectionMutationService extends BaseService {
         undefined,
         { savedBy: args.savedBy, revisionClaimed: claim?.claimed === true }
       );
-      await this.recordWrittenProvenance(tx, args);
+      await this.recordWrittenProvenance(tx, {
+        ...args,
+        parentTable: args.tableName,
+      });
+    } else if (args.componentWrite && args.provenance) {
+      // A write of a top-level component's text alone puts nothing on the
+      // translation row, so its provenance would otherwise go unrecorded:
+      // it is recorded here, in the language the write was made in.
+      await this.recordWrittenProvenance(tx, {
+        entryId: args.entryId,
+        translation: {
+          writeLocale:
+            args.componentWriteLocale ?? this.localization?.defaultLocale ?? "",
+        },
+        savedBy: args.savedBy,
+        componentWrite: args.componentWrite,
+        parentTable: args.tableName,
+        provenance: args.provenance,
+      });
     }
     // A repeater's rows removed from its one structure take their
     // translations with them, in every language, on this transaction.
@@ -15830,6 +15891,17 @@ export class CollectionMutationService extends BaseService {
         /** The containers among the values, each with its shape. */
         sharedStructures?: readonly SharedStructureWritten[];
       } | null;
+      /**
+       * The document's own component fields the write lifts off its patch, keyed by name, and
+       * the patch's fields: their text is recorded by its own path like a container's is, though
+       * it is kept in the components' own tables, with each field's shape read here.
+       */
+      componentWrite?: {
+        data: Record<string, unknown>;
+        fields: readonly unknown[];
+      };
+      /** The entity's own table, which a top-level component's instances name. */
+      parentTable?: string;
       savedBy: RequestActor;
       provenance?: {
         collectionName: string;
@@ -15854,10 +15926,28 @@ export class CollectionMutationService extends BaseService {
         ({ field, shape }) => [field, shape] as const
       )
     );
+    // A component field the write sent is recorded as a container is: each text inside its
+    // instances by its own path. The shapes are read here, on the write's own connection, as
+    // the container shapes beside them are; a field with no text to translate has none.
+    const componentValues: Record<string, unknown> = {};
+    if (args.componentWrite !== undefined) {
+      const componentShapes = await componentFieldShapesOf(
+        args.componentWrite.fields,
+        tx.getDrizzle()
+      );
+      for (const [field, shape] of componentShapes) {
+        if (args.componentWrite.data[field] === undefined) continue;
+        shapes.set(field, shape);
+        componentValues[field] = args.componentWrite.data[field];
+      }
+    }
     await recordWrittenValues(tx, {
       ...document,
       partState: provenance.partState ?? "live",
-      values: translation.localizedFieldValues ?? {},
+      values: {
+        ...(translation.localizedFieldValues ?? {}),
+        ...componentValues,
+      },
       jsonFields: new Set(translation.jsonFields ?? []),
       shapes,
       // Each language's counter as it stands, for a copy to be judged against the version of its
@@ -15880,7 +15970,15 @@ export class CollectionMutationService extends BaseService {
         provenance.collectionName,
         args.entryId,
         translation.writeLocale,
-        shapes
+        shapes,
+        args.parentTable,
+        Object.keys(componentValues).length > 0
+          ? {
+              values: componentValues,
+              shapes,
+              fields: args.componentWrite?.fields ?? [],
+            }
+          : undefined
       ),
     });
   }
@@ -17452,7 +17550,15 @@ export class CollectionMutationService extends BaseService {
     entryId: string,
     locale: string,
     /** The shapes of the containers written, their components read. */
-    shapes: ReadonlyMap<string, SharedStructureShape>
+    shapes: ReadonlyMap<string, SharedStructureShape>,
+    /** The document's own table, which a top-level component's instances name. */
+    parentTable: string | undefined,
+    /** The component fields the write sent, with the shape each translates by. */
+    componentFields?: {
+      values: Record<string, unknown>;
+      shapes: ReadonlyMap<string, SharedStructureShape>;
+      fields: readonly unknown[];
+    }
   ): Promise<WriteSources | undefined> {
     if (!this.localization || locale === this.localization.defaultLocale) {
       return undefined;
@@ -17463,22 +17569,41 @@ export class CollectionMutationService extends BaseService {
       db
     );
     if (!companion) return undefined;
+    // A top-level component's text is read from the components' own tables, keyed by the
+    // instance's id, where the write sent the field: its readiness is the one this write
+    // resolved for each component, as the document companion's is.
+    const componentReader =
+      parentTable !== undefined &&
+      componentFields !== undefined &&
+      Object.keys(componentFields.values).length > 0
+        ? componentSourceReaderOf({
+            adapter: this.adapter,
+            entryId,
+            parentTable,
+            fields: componentFields.fields,
+            shapes: componentFields.shapes,
+            readiness: name => cachedCompanionReadiness(this.adapter, name),
+          })
+        : undefined;
     return {
       db: tx,
       kept: await this.sourceTextKept(tx),
       suggestionsKept: await this.suggestionsKept(tx),
-      read: sourceReaderOf({
-        db,
-        companion,
-        // Remembered, never resolved here: the write resolved it, and a probe
-        // of a missing table aborts a PostgreSQL transaction.
-        readiness: cachedCompanionReadiness(
-          this.adapter,
-          companion.companionTableName
-        ),
-        entryId,
-        shapes,
-      }),
+      read: composedSourceReaderOf(
+        sourceReaderOf({
+          db,
+          companion,
+          // Remembered, never resolved here: the write resolved it, and a probe
+          // of a missing table aborts a PostgreSQL transaction.
+          readiness: cachedCompanionReadiness(
+            this.adapter,
+            companion.companionTableName
+          ),
+          entryId,
+          shapes,
+        }),
+        componentReader
+      ),
     };
   }
 
@@ -19948,6 +20073,8 @@ export class CollectionMutationService extends BaseService {
                   ? localizedUpdate
                   : null,
               structuresFrom: localizedUpdate,
+              componentWrite: { data: componentFieldData, fields },
+              componentWriteLocale: localizedUpdate?.writeLocale,
             });
           }
 
@@ -20378,6 +20505,8 @@ export class CollectionMutationService extends BaseService {
                   entryId: params.entryId,
                   translation: localizedUpdate,
                   savedBy: actorForWrite(params.actor, params.user),
+                  componentWrite: { data: componentFieldData, fields },
+                  parentTable: tableName,
                   provenance: {
                     collectionName: params.collectionName,
                     claims: provenanceClaims,

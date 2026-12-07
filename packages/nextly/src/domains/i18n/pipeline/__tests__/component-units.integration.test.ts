@@ -1,0 +1,517 @@
+/**
+ * The text of a component placed at the top level of a document, as units of translation work:
+ * each text listed and addressable by the instance's saved id, its origin recorded when it is
+ * saved in another language and read out of date when its source moves, the source text kept
+ * beside it, and the same permission checks beside it as beside any other unit.
+ */
+// Set before the harness boots (env validation reads it once).
+process.env.NEXTLY_SECRET =
+  process.env.NEXTLY_SECRET ??
+  "test-secret-must-be-at-least-32-characters-long!!";
+
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import {
+  grantTo,
+  userWhoMay,
+} from "../../../../__tests__/fixtures/permission-holders";
+import { resetSessionStandingForTests } from "../../../../auth/session/session-standing";
+import {
+  defineCollection,
+  defineFieldGroup,
+  defineSingle,
+  fieldGroup,
+  text,
+} from "../../../../config";
+import { container } from "../../../../di/container";
+import {
+  createTestNextly,
+  getConfiguredTestDialects,
+  type TestDialect,
+  type TestNextly,
+} from "../../../../plugins/test-nextly";
+import type { CollectionsHandler } from "../../../../services/collections-handler";
+import type { SingleEntryService } from "../../../../services/singles/single-entry-service";
+import { TRANSLATION_SOURCES_TABLE } from "../../../../schemas/translation-sources";
+import { valueFingerprint } from "../../provenance/value-fingerprint";
+import type { DocumentCaller, TranslatedDocument } from "../document-access";
+import {
+  acceptSuggestion,
+  dismissSuggestion,
+  submitSuggestion,
+} from "../suggestions";
+import { unitProvenancePath, type UnitAddress } from "../unit-address";
+import { translationUnits } from "../units";
+
+// Each test boots its own site, which on MySQL alone takes most of the default 30 seconds.
+vi.setConfig({ testTimeout: 90_000, hookTimeout: 90_000 });
+
+const PROVENANCE = "nextly_translation_provenance";
+
+let t: TestNextly | undefined;
+
+afterEach(async () => {
+  vi.restoreAllMocks();
+  resetSessionStandingForTests();
+  await t?.destroy();
+  t = undefined;
+});
+
+const notSpanish = ({ locale }: { locale?: string }) => locale !== "es";
+
+async function boot(dialect: TestDialect): Promise<void> {
+  t = await createTestNextly({
+    dialect,
+    localization: { locales: ["en", "es", "fr"], defaultLocale: "en" },
+    fieldGroups: [
+      // A single component holding one text.
+      defineFieldGroup({
+        slug: "cu_seo",
+        localized: true,
+        fields: [text({ name: "metaTitle" })],
+      }),
+      // A repeatable one, whose instances each hold a text of their own.
+      defineFieldGroup({
+        slug: "cu_feature",
+        localized: true,
+        fields: [
+          text({ name: "label" }),
+          // Each rule told the language the field is read or written in.
+          text({ name: "guarded", access: { update: notSpanish } }),
+        ],
+      }),
+      // A component whose text is one for every language: no unit lists it.
+      defineFieldGroup({
+        slug: "cu_plain",
+        fields: [text({ name: "label", localized: false })],
+      }),
+    ],
+    collections: [
+      defineCollection({
+        slug: "pages",
+        localized: true,
+        fields: [
+          text({ name: "title", localized: true }),
+          fieldGroup({ name: "seo", component: "cu_seo" }),
+          fieldGroup({
+            name: "features",
+            component: "cu_feature",
+            repeatable: true,
+          }),
+          fieldGroup({ name: "plain", component: "cu_plain" }),
+        ],
+      }),
+    ],
+    singles: [
+      defineSingle({
+        slug: "home",
+        localized: true,
+        fields: [
+          text({ name: "title", localized: true }),
+          fieldGroup({ name: "seo", component: "cu_seo" }),
+          fieldGroup({
+            name: "features",
+            component: "cu_feature",
+            repeatable: true,
+          }),
+        ],
+      }),
+    ],
+  });
+  await userWhoMay(t, "ann", "read", ["pages", "home"]);
+  await grantTo(t, "ann", "update", ["pages", "home"]);
+  // May read, and change nothing.
+  await userWhoMay(t, "ben", "read", ["pages", "home"]);
+}
+
+const ANN: DocumentCaller = {
+  user: { id: "ann", email: "ann@x.test", roles: [] },
+};
+const BEN: DocumentCaller = {
+  user: { id: "ben", email: "ben@x.test", roles: [] },
+};
+const TRUSTED: DocumentCaller = { overrideAccess: true };
+
+const handler = () => container.get<CollectionsHandler>("collectionsHandler");
+const singles = () => container.get<SingleEntryService>("singleEntryService");
+
+/** Every dialect, with a collection entry and with a Single. */
+const SITES = getConfiguredTestDialects().flatMap(dialect =>
+  (["collection", "single"] as const).map(kind => ({ dialect, kind }))
+);
+
+/** The document of one site kind, written in English. */
+async function made(
+  kind: "collection" | "single",
+  data: Record<string, unknown>
+): Promise<TranslatedDocument> {
+  // The Single declares no `plain` field, so what both kinds share is what
+  // either holds, and each kind's own fields travel with it alone.
+  const { plain, ...shared } = data;
+  if (kind === "single") {
+    const as = { overrideAccess: true, locale: "en" };
+    const saved = await singles().update(
+      "home",
+      { ...shared, _overwrite: true },
+      as
+    );
+    expect(saved).toMatchObject({ success: true });
+    return { kind, slug: "home" };
+  }
+  const created = (await t!.nextly.create({
+    collection: "pages",
+    locale: "en",
+    data,
+  } as never)) as unknown as { item: { id: string } };
+  return { kind: "collection", slug: "pages", id: created.item.id };
+}
+
+/** The saved ids of the document's feature instances, in order. */
+async function featureIds(document: TranslatedDocument): Promise<string[]> {
+  const as = { overrideAccess: true, locale: "en" };
+  const read =
+    document.kind === "single"
+      ? await singles().get(document.slug, as)
+      : await handler().getEntry({
+          collectionName: document.slug,
+          entryId: document.id,
+          ...as,
+        });
+  const rows = read.data as unknown as { features: { id: string }[] };
+  return rows.features.map(row => row.id);
+}
+
+/** The document's unit paths, in the order they are listed. */
+async function pathsOf(
+  document: TranslatedDocument,
+  caller: DocumentCaller = TRUSTED
+): Promise<string[]> {
+  const { units } = await translationUnits(document, caller, { locale: "es" });
+  return units.map(unit => unit.path);
+}
+
+/** The unit at `path`. */
+async function unitAt(
+  document: TranslatedDocument,
+  path: string,
+  caller: DocumentCaller = TRUSTED
+) {
+  const { units } = await translationUnits(document, caller, { locale: "es" });
+  const unit = units.find(each => each.path === path);
+  expect(unit).toBeDefined();
+  return unit as NonNullable<typeof unit>;
+}
+
+/** The records of the document's language, live before draft. */
+async function recordsOf(
+  document: TranslatedDocument,
+  locale: string
+): Promise<
+  {
+    fieldPath: string;
+    partState: string;
+    origin: string;
+    sourceLocale: string | null;
+  }[]
+> {
+  const rows = await t!.adapter.select<{
+    scopeSlug: string;
+    entryId: string;
+    locale: string;
+    fieldPath: string;
+    partState: string;
+    origin: string;
+    sourceLocale: string | null;
+  }>(PROVENANCE);
+  return rows
+    .filter(
+      row =>
+        row.scopeSlug === document.slug &&
+        row.locale === locale &&
+        (document.kind === "single" || row.entryId === document.id)
+    )
+    .sort((a, b) => b.partState.localeCompare(a.partState));
+}
+
+/** A suggestion for one text of the document, made from its English value. */
+function suggested(
+  address: UnitAddress,
+  value: string,
+  from: string
+): Parameters<typeof submitSuggestion>[2] {
+  return {
+    locale: "es",
+    address,
+    value,
+    origin: "machine" as const,
+    engine: "e1",
+    sourceLocale: "en",
+    sourceFingerprint: valueFingerprint(from),
+  };
+}
+
+/**
+ * The fingerprint the units list offers for `path`'s English text, as a translation page would
+ * name it: what the text is stored as, which a component's own write may have tidied.
+ */
+async function offeredFingerprint(
+  document: TranslatedDocument,
+  path: string
+): Promise<string> {
+  const { units } = await translationUnits(document, TRUSTED, { locale: "es" });
+  const fingerprint = units
+    .find(each => each.path === path)
+    ?.sources?.find(each => each.locale === "en")?.fingerprint;
+  if (fingerprint === undefined) {
+    throw new Error(`The unit ${path} offers no English source.`);
+  }
+  return fingerprint;
+}
+
+describe("translation units of a top-level component", () => {
+  it.each(SITES)(
+    "$kind: lists each text by the instance's id, in the order the fields stand in",
+    async ({ dialect, kind }) => {
+      await boot(dialect);
+      const document = await made(kind, {
+        title: "A page",
+        seo: { metaTitle: " meta " },
+        features: [{ label: "Fast" }, { label: "Small" }],
+        plain: { label: "Shared" },
+      });
+      const ids = await featureIds(document);
+      expect(await pathsOf(document)).toEqual([
+        "title",
+        // A text one step inside a component is spelled with the separator,
+        // as a group's text beside the document's fields is (`seo#.metaTitle`).
+        "seo#.metaTitle",
+        `features#${ids[0]}.label`,
+        `features#${ids[0]}.guarded`,
+        `features#${ids[1]}.label`,
+        `features#${ids[1]}.guarded`,
+      ]);
+      // The shared component's text is no unit: one value for every language.
+      expect(await pathsOf(document)).not.toContain("plain#.label");
+    }
+  );
+
+  it.each(SITES)(
+    "$kind: records where a saved text came from, and reads it out of date once its source moves",
+    async ({ dialect, kind }) => {
+      await boot(dialect);
+      const document = await made(kind, {
+        title: "A page",
+        seo: { metaTitle: " meta " },
+        features: [{ label: "Fast" }],
+      });
+      const [id] = await featureIds(document);
+      // The component's texts are saved in Spanish, made from their English ones.
+      const seoId = await submitSuggestion(
+        document,
+        TRUSTED,
+        suggested(
+          [{ field: "seo" }, { field: "metaTitle" }],
+          "título",
+          " meta "
+        )
+      );
+      await acceptSuggestion(document, ANN, { locale: "es", id: seoId });
+      const open = await submitSuggestion(
+        document,
+        TRUSTED,
+        suggested(
+          [{ field: "features" }, { row: id }, { field: "label" }],
+          "rápido",
+          "Fast"
+        )
+      );
+      await acceptSuggestion(document, ANN, { locale: "es", id: open });
+      const saved = (await recordsOf(document, "es")).find(
+        row =>
+          row.fieldPath ===
+          unitProvenancePath([
+            { field: "features" },
+            { row: id },
+            { field: "label" },
+          ])
+      );
+      expect(saved).toMatchObject({
+        partState: "live",
+        origin: "machine",
+        sourceLocale: "en",
+      });
+      const unit = await unitAt(document, `features#${id}.label`);
+      expect(unit.origin).toBe("machine");
+      expect(unit.outOfDate).toBe(false);
+      // The English source moves; the Spanish text reads out of date.
+      await (document.kind === "single"
+        ? singles().update(
+            document.slug,
+            {
+              features: [{ id, label: "Quick" }],
+              _overwrite: true,
+            },
+            { overrideAccess: true, locale: "en" }
+          )
+        : handler().updateEntry(
+            {
+              collectionName: document.slug,
+              entryId: document.id,
+              overrideAccess: true,
+              locale: "en",
+            },
+            { features: [{ id, label: "Quick" }], _overwrite: true }
+          ));
+      const moved = await unitAt(document, `features#${id}.label`);
+      expect(moved.outOfDate).toBe(true);
+    }
+  );
+
+  it.each(SITES)(
+    "$kind: keeps the source text a component translation was made from",
+    async ({ dialect, kind }) => {
+      await boot(dialect);
+      const document = await made(kind, {
+        title: "A page",
+        seo: { metaTitle: " meta " },
+      });
+      // Made from the text as the page offers it, which the component's own
+      // write may have tidied of its padding.
+      const fingerprint = await offeredFingerprint(document, "seo#.metaTitle");
+      const id = await submitSuggestion(document, TRUSTED, {
+        locale: "es",
+        address: [{ field: "seo" }, { field: "metaTitle" }],
+        value: "título",
+        origin: "machine",
+        engine: "e1",
+        sourceLocale: "en",
+        sourceFingerprint: fingerprint,
+      });
+      await acceptSuggestion(document, ANN, { locale: "es", id });
+      const kept = await t!.adapter.select<{
+        fieldPath: string;
+        sourceLocale: string;
+      }>(TRANSLATION_SOURCES_TABLE);
+      expect(kept).toContainEqual(
+        expect.objectContaining({
+          scopeSlug: document.slug,
+          fieldPath: "seo#.metaTitle",
+          sourceLocale: "en",
+        })
+      );
+    }
+  );
+
+  it.each(SITES)(
+    "$kind: refuses a person the checks refuse, and tells the rest what they may do",
+    async ({ dialect, kind }) => {
+      await boot(dialect);
+      const document = await made(kind, {
+        title: "A page",
+        seo: { metaTitle: " meta " },
+        features: [{ label: "Fast", guarded: "held" }],
+      });
+      const [id] = await featureIds(document);
+      // A reader who may change nothing is told canEdit false, and is refused.
+      for (const path of ["seo#.metaTitle", `features#${id}.label`]) {
+        expect((await unitAt(document, path, BEN)).canEdit).toBe(false);
+      }
+      const refusals = await Promise.allSettled([
+        acceptSuggestion(document, BEN, { locale: "es", id: "any" }),
+        dismissSuggestion(document, BEN, { locale: "es", id: "any" }),
+      ]);
+      for (const refusal of refusals) {
+        expect(refusal.status).toBe("rejected");
+      }
+      // The field rule that refuses Spanish refuses the text in Spanish alone,
+      // asked of the person it refuses, while the field beside it stays theirs.
+      expect(
+        (await unitAt(document, `features#${id}.guarded`, ANN)).canEdit
+      ).toBe(false);
+      expect(
+        (await unitAt(document, `features#${id}.label`, ANN)).canEdit
+      ).toBe(true);
+    }
+  );
+
+  it.each(SITES)(
+    "$kind: dismisses a suggestion for a component text",
+    async ({ dialect, kind }) => {
+      await boot(dialect);
+      const document = await made(kind, {
+        title: "A page",
+        features: [{ label: "Fast" }],
+      });
+      const [id] = await featureIds(document);
+      const open = await submitSuggestion(
+        document,
+        TRUSTED,
+        suggested(
+          [{ field: "features" }, { row: id }, { field: "label" }],
+          "rápido",
+          "Fast"
+        )
+      );
+      await dismissSuggestion(document, ANN, { locale: "es", id: open });
+      const left = await t!.adapter.select<{ id: string }>(
+        "nextly_translation_suggestions"
+      );
+      expect(left).toHaveLength(0);
+      const { units } = await translationUnits(document, TRUSTED, {
+        locale: "es",
+      });
+      expect(
+        units.find(each => each.path === `features#${id}.label`)?.suggestion
+      ).toBeNull();
+    }
+  );
+
+  it.each(SITES)(
+    "$kind: records a component text saved with a claim of its own",
+    async ({ dialect, kind }) => {
+      await boot(dialect);
+      const document = await made(kind, {
+        title: "A page",
+        seo: { metaTitle: " meta " },
+      });
+      // Claimed against the text as the page offers it, which the component's
+      // own write may have tidied of its padding.
+      const fingerprint = await offeredFingerprint(document, "seo#.metaTitle");
+      const as = {
+        overrideAccess: true,
+        locale: "es",
+        user: { id: "ann" },
+      };
+      const body = {
+        seo: { metaTitle: "título" },
+        _provenance: {
+          "seo#.metaTitle": {
+            origin: "translated",
+            sourceLocale: "en",
+            ...(fingerprint === undefined
+              ? {}
+              : { sourceFingerprint: fingerprint }),
+          },
+        },
+        _overwrite: true,
+      };
+      const saved_ =
+        document.kind === "single"
+          ? await singles().update(document.slug, body, as)
+          : await handler().updateEntry(
+              { collectionName: document.slug, entryId: document.id, ...as },
+              body
+            );
+      expect(saved_).toMatchObject({ success: true });
+      const record = (await recordsOf(document, "es")).find(
+        row => row.fieldPath === "seo#.metaTitle"
+      );
+      expect(record).toMatchObject({
+        partState: "live",
+        sourceLocale: "en",
+      });
+      expect(record?.origin).not.toBe("original");
+      expect((await unitAt(document, "seo#.metaTitle")).outOfDate).toBe(false);
+    }
+  );
+});

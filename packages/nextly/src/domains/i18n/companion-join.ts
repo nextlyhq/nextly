@@ -1744,7 +1744,17 @@ function buildLocaleMeta(args: {
   // none can while both hold.
   // Only beside a row this read may see: a language's provenance tells what its values are, so a
   // row a status-scoped read hides (a draft on a published read) hides its provenance too.
-  if (args.fields !== undefined && companionRow) entry.fields = args.fields;
+  // Beside a row this read may see, as the provenance tells what its values
+  // are, so a row a status-scoped read hides hides its provenance too. A read
+  // that bounds no status shows a language's records whatever its row: one
+  // whose only content is a top-level component's text has no companion row
+  // of its own, and its records are the component's.
+  if (
+    args.fields !== undefined &&
+    (companionRow || args.statusValues === undefined)
+  ) {
+    entry.fields = args.fields;
+  }
   if (code !== defaultLocale && hasContent && args.isStale(code)) {
     entry.stale = true;
   }

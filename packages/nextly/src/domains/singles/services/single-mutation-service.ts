@@ -5540,7 +5540,12 @@ export class SingleMutationService extends BaseService {
             companionPhysicallyExists &&
             writeLocale !== undefined &&
             (Object.keys(companionData).length > 0 ||
-              companionStatus !== undefined)
+              companionStatus !== undefined ||
+              // A write of a top-level component's text alone puts nothing on
+              // the translation row, but where its values came from is still
+              // recorded, in this language.
+              (attemptComponentData !== undefined &&
+                Object.keys(attemptComponentData).length > 0))
           ) {
             // The language's version, judged by the save's first write of
             // its row: a refusal here rolls the whole save back.
@@ -5587,6 +5592,13 @@ export class SingleMutationService extends BaseService {
               savedBy,
               claims: provenanceClaims,
               promotesDraft: promotedDraft,
+              // The component data as the component write left it: instances
+              // it created carry the ids their text's paths are kept under.
+              componentWrite: {
+                data: attemptComponentData,
+                fields: fieldConfigs,
+              },
+              parentTable: singleMeta.tableName,
             });
             const row = rows[0] as Record<string, unknown>;
             for (const f of shapedRefs) {
@@ -5738,6 +5750,13 @@ export class SingleMutationService extends BaseService {
                 savedBy,
                 claims: provenanceClaims,
                 partState: "draft",
+                // The held edit writes no component rows, so the values are
+                // as they were sent; the draft's records move live on publish.
+                componentWrite: {
+                  data: attemptComponentData,
+                  fields: fieldConfigs,
+                },
+                parentTable: singleMeta.tableName,
               });
             }
             const draftRepo = new VersionsRepository(tx);
