@@ -1,0 +1,97 @@
+---
+title: What is recorded
+description: Every kind of record the Activity log keeps, by Type, and what it leaves out.
+---
+
+The Activity log records changes as they happen. A change to content or settings is recorded in
+the same transaction as the change, so a change rolled back leaves no record; a failed sign-in is
+recorded although its request fails. Each record keeps who acted, what it was about, when, and the names
+of the fields a change touched, never what they held. Who may see each record is on
+[Who reads what](/docs/audit-log#who-reads-what).
+
+## Content
+
+| Record | When |
+|---|---|
+| An entry created, saved, published, unpublished or deleted | A change by a person, an API key or an agent, through the admin, the REST API, or the Direct API on someone's behalf |
+| A Single saved, published or unpublished | Any change to a Single |
+| A release renamed or deleted | In the admin or through the API |
+
+A record about an entry deleted since is kept, without the entry's title or id (see
+[Who reads what](/docs/audit-log#who-reads-what)).
+
+## Settings
+
+| Record | Facts it keeps |
+|---|---|
+| Email providers changed | The provider's type, and the names of the fields changed |
+| Email templates changed | The template's kind and what was done to it |
+| Plugin and workflow settings changed | The plugin or workflow, and the names of the fields changed |
+
+## People and access
+
+| Record | Facts it keeps |
+|---|---|
+| Role given | The role, and when the assignment ends |
+| Role taken away | The role |
+| API key created, changed or revoked | The key by id and name, its access, its role and when it expires; for a change, which details changed. Never the key itself |
+| User deleted | Nothing that identifies the person |
+| Owners' access to a collection changed | The collection, before and after, and whether it was changed in the admin or in your configuration |
+
+## Sign-ins and security
+
+| Record | Facts it keeps |
+|---|---|
+| Signed in | The sign-in method |
+| Failed sign-in | Why it failed, by code. No actor: the record can't say which account was tried |
+| Password changed | None |
+| Cross-site request blocked | The path and method asked. No actor |
+| Preview link created, revoked, or all of a document's revoked | What the link opens and when it expires. Never the link |
+| Private file downloaded | The collection, the entry and how the file was handed over. Never the file's address |
+
+These records keep the request's IP address and browser, which only owners see.
+
+## Data and system
+
+| Record | Facts it keeps |
+|---|---|
+| The email delivery log searched by address | Whether anything was found. Never the address |
+| A queued email retried or cancelled | Which was done |
+| Log retention changed | Each window before and after (see [Retention](/docs/audit-log#retention)) |
+| Activity log exported | The format and the filters (see [Exporting the log](/docs/audit-log/export)) |
+
+## Agents
+
+When an agent acts for a person, its change is recorded like any other, as the person's, and the
+record names the agent, the door it came through, its session and the approval behind the call
+(see [Agents, doors and approvals](/docs/audit-log#agents-doors-and-approvals)).
+
+What agents read is not recorded yet. The Type **Agents and AI access** is where those records
+will be filed, kept 30 days.
+
+## Plugins
+
+A plugin records its own events through `ctx.audit`, as kinds it declares, each with a Type, a
+label and the facts it keeps (see [`ctx.audit`](/docs/plugins/api-reference#ctxaudit)). Its
+records are read under the settings read. A person a plugin signs in, such as a shop's customer,
+appears in the security records, never as the actor of a content or settings change.
+
+## What is not recorded
+
+<Callout type="warn">
+**Work done by Nextly itself is not recorded.** A seed, a migration or database upgrade, a plugin's
+own start-up writes and a background job's run produce no activity record. If you rely on this
+log, that gap is the thing to know: the absence of a record does not mean nothing happened.
+</Callout>
+
+The log also leaves out:
+
+- **Some changes to people and settings**: an account created, invited, changed, switched off or
+  on; a role created, changed or deleted, and changes to what a role grants; webhooks; Schema
+  Builder saves; plugins installed or removed.
+- **What anyone reads.** Opening an entry, a list or a setting writes nothing, and neither does
+  reading the log.
+- **Values.** A record keeps the names of the fields a change touched, never what they held, and
+  never content, a password, a token or a key. An entry's or a Single's
+  [History](/docs/versions) holds its versions.
+- **Changes made outside Nextly**, straight in the database.
