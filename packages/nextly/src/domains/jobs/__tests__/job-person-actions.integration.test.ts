@@ -201,19 +201,23 @@ async function openAlertsFor(t: TestNextly, jobId: string): Promise<number> {
 async function failureItemsOf(
   t: TestNextly,
   jobId: string
-): Promise<{ occurrence: string; open: boolean; error: unknown }[]> {
+): Promise<
+  { subjectId: string; occurrence: string; open: boolean; error: unknown }[]
+> {
   const rows = await t.adapter.select<{
+    subjectId: unknown;
     occurrence: unknown;
     resolvedAt: unknown;
     data: unknown;
   }>(NOTICES_TABLE, {
-    columns: ["occurrence", "resolvedAt", "data"],
+    columns: ["subjectId", "occurrence", "resolvedAt", "data"],
     where: {
       and: [{ column: "kind", op: "=", value: JOB_FAILED_NOTICE.key }],
     },
   });
   return rows
     .map(row => ({
+      subjectId: String(row.subjectId),
       occurrence: String(row.occurrence),
       open: row.resolvedAt === null,
       // The snapshot: JSON text on SQLite, a value elsewhere.
@@ -1286,6 +1290,30 @@ describe.each(getConfiguredTestDialects())(
         control.fail = false;
         await run(t, id);
         expect(await openAlertsFor(t, id)).toBe(0);
+      });
+
+      it("records a retried job's new failure under its first failure's subject when it holds no key", async () => {
+        const t = await boot(dialect);
+        const { operator } = await people(t);
+        const key = `order-${seq}`;
+        const { slug } = kind();
+        const id = await queue(t, slug, { dedupeKey: key });
+        await run(t, id);
+        // A failure from before the released key was kept: the retried job
+        // has no key to take back.
+        await t.adapter.update(
+          "nextly_jobs",
+          { released_dedupe_key: null },
+          { and: [{ column: "id", op: "=", value: id }] }
+        );
+        await t.nextly.jobs.retry({ id, ...as(operator) });
+        expect((await stored(t, id)).dedupeKey).toBeNull();
+        await run(t, id);
+
+        const work = failedWorkSubject({ id, slug, dedupeKey: key });
+        const items = await failureItemsOf(t, id);
+        expect(items).toHaveLength(2);
+        expect(items.map(item => item.subjectId)).toEqual([work, work]);
       });
 
       it("ends a marked job whose lease ran out as cancelled on a second Cancel, recording no second entry", async () => {
