@@ -30,7 +30,17 @@ export function useLanguageReviewStages(
   for (const part of data.review.parts) {
     const shape = stageShapeOf(part);
     if (part.part === null || part.stage === null || shape === null) continue;
-    stages[part.part] = { label: part.stageLabel ?? part.stage, shape };
+    const label = part.stageLabel ?? part.stage;
+    // A language left in a stage the workflow no longer has names that stage,
+    // then the word "removed", as the entry list does, and the stage it is
+    // treated as meanwhile.
+    stages[part.part] = {
+      label:
+        part.removedStage === null
+          ? label
+          : `${part.removedStage.label} removed · treated as ${label}`,
+      shape,
+    };
   }
   return stages;
 }

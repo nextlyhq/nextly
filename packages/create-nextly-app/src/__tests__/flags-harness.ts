@@ -5,7 +5,7 @@
  * beside it. The prompts and telemetry are mocked by each test file itself
  * (vi.mock is per file).
  */
-import { execFileSync, spawn } from "node:child_process";
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -14,7 +14,7 @@ import { vi } from "vitest";
 import type { SetupPlan } from "../plan";
 
 import { ui } from "./clack-recorder";
-import { printed, runCli } from "./scaffold-harness";
+import { type CliOptions, printed, runCli } from "./scaffold-harness";
 
 /** The envelope the installer's `--json` document has, as far as tests read it. */
 export interface JsonResult {
@@ -32,6 +32,7 @@ export interface JsonResult {
     recreate: string | null;
     created: unknown;
     next: string[];
+    usageData: "on" | "off";
   } | null;
   plan: unknown;
   approval: unknown;
@@ -52,10 +53,7 @@ export interface Run {
 }
 
 /** Runs `create-nextly-app <args>`, keeping the two streams apart. */
-export async function run(
-  args: string[],
-  options: { cwd: string; stdin?: string; tty?: boolean }
-): Promise<Run> {
+export async function run(args: string[], options: CliOptions): Promise<Run> {
   // What was shown and asked starts empty; the answers the test set stay.
   ui.out.length = 0;
   ui.asked.length = 0;
@@ -160,7 +158,14 @@ function tsx(): string {
  */
 export function runChild(
   args: string[],
-  options: { cwd: string; env?: Record<string, string> }
+  options: {
+    cwd: string;
+    env?: Record<string, string>;
+    /** Called with each chunk either stream writes, and the process. */
+    onOutput?: (text: string, child: ChildProcess) => void;
+    /** A module run in the child before the CLI loads, as its source. */
+    preload?: string;
+  }
 ): Promise<{ code: number; stdout: string; stderr: string }> {
   const ranges = `import { frameworkRanges } from ${JSON.stringify(RANGES)};\nglobalThis.__NEXTLY_FRAMEWORK_RANGES__ = frameworkRanges();`;
   const child = spawn(
@@ -170,6 +175,12 @@ export function runChild(
       tsx(),
       "--import",
       `data:text/javascript,${encodeURIComponent(ranges)}`,
+      ...(options.preload
+        ? [
+            "--import",
+            `data:text/javascript,${encodeURIComponent(options.preload)}`,
+          ]
+        : []),
       CLI,
       ...args,
     ],
@@ -186,8 +197,14 @@ export function runChild(
   );
   const out: Buffer[] = [];
   const err: Buffer[] = [];
-  child.stdout.on("data", (chunk: Buffer) => out.push(chunk));
-  child.stderr.on("data", (chunk: Buffer) => err.push(chunk));
+  child.stdout.on("data", (chunk: Buffer) => {
+    out.push(chunk);
+    options.onOutput?.(chunk.toString("utf8"), child);
+  });
+  child.stderr.on("data", (chunk: Buffer) => {
+    err.push(chunk);
+    options.onOutput?.(chunk.toString("utf8"), child);
+  });
   return new Promise((resolve, reject) => {
     child.on("error", reject);
     child.on("close", code =>

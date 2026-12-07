@@ -1,10 +1,10 @@
 import path from "path";
 
-import * as telemetry from "@nextlyhq/telemetry";
-import { classifyError } from "@nextlyhq/telemetry";
+import { installErrorCode } from "@nextlyhq/telemetry";
 import fs from "fs-extra";
 
 import { connectedLine, testConnection } from "./connection-test";
+import { connectInteractively } from "./connection-test/prompt";
 import {
   type BundledSkill,
   bundledSkillsVersion,
@@ -55,6 +55,7 @@ import {
   answersOfOptions,
   databaseTypeFor,
   planDatabaseOf,
+  planEnvironment,
   projectTypeFor,
 } from "./plan/from-flags";
 import {
@@ -63,6 +64,8 @@ import {
   formatPlanWarning,
 } from "./plan/warnings";
 import { DATABASE_CONFIGS, DATABASE_LABELS } from "./prompts/database";
+import { runGuidedSetup } from "./prompts/guided";
+import { guidedTerminal } from "./prompts/guided-terminal";
 import {
   DEFAULT_PROJECT_NAME,
   isExistingNextProject,
@@ -78,6 +81,9 @@ import type {
   PackageManager,
   StartTemplate,
 } from "./types";
+import { stopInstall } from "./usage-data/exit";
+import { guidedUsage } from "./usage-data/guided";
+import { activeInstall, usageDoneLine } from "./usage-data/run";
 import {
   detectAppPackageManager,
   detectPackageManager,
@@ -109,28 +115,26 @@ function cwdProjectName(cwd: string): string {
 }
 
 /**
- * Stop a run that failed while setting up the app's files: record where it
- * failed, say why, and exit. One place for it, since both the check of the
- * templates before anything is written and the writing itself end this way.
+ * Stop a run that failed while setting up the app's files: say why, and end
+ * the run, recording where it failed. One place for it, since both the check
+ * of the templates before anything is written and the writing itself end
+ * this way.
  */
 function stopAtConfig(
   error: unknown,
-  startedAt: number,
   databaseUrl: string | undefined,
   commandArguments: readonly string[]
-): never {
-  telemetry.capture("scaffold_failed", {
-    stage: "config",
-    error_code: classifyError(error, "config"),
-    duration_ms: Date.now() - startedAt,
-  });
+): Promise<never> {
   p.cancel(
     scrubbed(
       redactConnection((error as Error).message, databaseUrl),
       commandArguments
     )
   );
-  process.exit(1);
+  return stopInstall(1, {
+    step: "create_files",
+    error_code: installErrorCode(error, "config"),
+  });
 }
 
 /**
@@ -143,15 +147,10 @@ function stopAtConfig(
 async function refuseMixedManagers(
   appDir: string,
   selected: PackageManager,
-  startedAt: number
+  folder: { emptied?: boolean } = {}
 ): Promise<void> {
-  const signals = await packageManagerSignals(appDir);
+  const signals = await packageManagerSignals(appDir, folder);
   if (signals.every(signal => signal.manager === selected)) return;
-  telemetry.capture("scaffold_failed", {
-    stage: "detect",
-    error_code: "unknown",
-    duration_ms: Date.now() - startedAt,
-  });
   const setUp = signals
     .map(signal => `${signal.manager} (${signal.what})`)
     .join(" and ");
@@ -164,7 +163,7 @@ async function refuseMixedManagers(
     `This project is set up for ${setUp}; installing it with ${selected} ` +
       `would mix package managers. ${remedy} Nothing was written.`
   );
-  process.exit(1);
+  return stopInstall(1, { step: "review", error_code: "unknown" });
 }
 
 /**
@@ -205,7 +204,7 @@ export async function createNextly(
   // read, asked or written, as the command line refuses `-t blog`.
   if ((options.projectType as string | undefined) === REMOVED_BLOG_TEMPLATE) {
     p.cancel(BLOG_REMOVED_MESSAGE, "removed-choice");
-    process.exit(2);
+    return stopInstall(2, { step: "project", error_code: "unknown" });
   }
   const { defaults = false, skipInstall = false, useYalc = false } = options;
   // Masked in every message: an error can echo back any of them.
@@ -226,9 +225,6 @@ export async function createNextly(
   let isFreshProject = false;
   let projectName: string | undefined;
 
-  // Track end-to-end scaffold duration for telemetry. Captured on success and failure.
-  const overallStartedAt = Date.now();
-
   // --- Header ---
 
   p.intro(
@@ -244,6 +240,11 @@ export async function createNextly(
   options = withPlanAnswers(options);
   const existingProject =
     options.projectType !== "plugin" && (await isExistingNextProject(cwd));
+  // A new project on a terminal is set up by the guided questions and their
+  // review. A run that asks nothing (--yes, no terminal), an existing app,
+  // and a direct call that doesn't say a terminal is there keep the
+  // questions below.
+  const guided = options.interactive === true && !defaults && !existingProject;
 
   // --- PostgreSQL or MySQL with no string given reads DATABASE_URL ---
   //
@@ -284,7 +285,7 @@ export async function createNextly(
     const mismatch = connectionMismatch(options.database, options.databaseUrl);
     if (mismatch) {
       p.cancel(mismatch);
-      process.exit(1);
+      return stopInstall(1, { step: "review", error_code: "unknown" });
     }
   }
 
@@ -316,13 +317,8 @@ export async function createNextly(
       databaseUrl: options.databaseUrl,
     });
     if (missing.length > 0) {
-      telemetry.capture("scaffold_failed", {
-        stage: "detect",
-        error_code: "unknown",
-        duration_ms: Date.now() - overallStartedAt,
-      });
       p.cancel(missingAnswersMessage(missing), "missing-answers");
-      process.exit(1);
+      return stopInstall(1, { step: "review", error_code: "unknown" });
     }
   }
 
@@ -336,18 +332,13 @@ export async function createNextly(
     // left exactly as it was and the person answers nothing first.
     const frameworkProblems = await frameworkVersionProblems(cwd);
     if (frameworkProblems.length > 0) {
-      telemetry.capture("scaffold_failed", {
-        stage: "detect",
-        error_code: "unknown",
-        duration_ms: Date.now() - overallStartedAt,
-      });
       p.cancel(
         frameworkVersionMessage(
           frameworkProblems,
           await detectAppPackageManager(cwd)
         )
       );
-      process.exit(1);
+      return stopInstall(1, { step: "review", error_code: "unknown" });
     }
 
     if (!defaults) {
@@ -369,6 +360,9 @@ export async function createNextly(
     // Interactive or defaults: get project name
     if (options.projectNameFromArg) {
       projectName = options.projectNameFromArg;
+    } else if (guided) {
+      // The guided setup's first question asks it.
+      projectName = undefined;
     } else if (!defaults) {
       // Single source of truth for the project-name prompt. The helper
       // funnels the user's answer through the same resolver as the
@@ -404,11 +398,7 @@ export async function createNextly(
           ? path.join(cwd, projectName)
           : undefined;
     if (appDir) {
-      await refuseMixedManagers(
-        appDir,
-        options.packageManager,
-        overallStartedAt
-      );
+      await refuseMixedManagers(appDir, options.packageManager);
     }
   }
 
@@ -428,7 +418,8 @@ export async function createNextly(
   // Asked now, done later: the directory is emptied only after every check
   // that can still refuse the scaffold, so a refusal leaves it as it was.
   let clearTargetDir: string | undefined;
-  if (isFreshProject && projectName) {
+  // The guided setup asks this itself, through its own prompts.
+  if (isFreshProject && projectName && !guided) {
     const conflictTargetDir = installInCwd ? cwd : path.join(cwd, projectName);
     if (await isDirectoryNotEmpty(conflictTargetDir)) {
       const targetLabel = installInCwd
@@ -454,11 +445,103 @@ export async function createNextly(
     }
   }
 
-  // --- Step 2: Template selection ---
-
-  // The setup plan's answers today's questions give, for the plan the run
+  // The setup plan's answers the questions give, for the plan the run
   // reports; none for a run that asks nothing.
   const asked: PlanAnswers = {};
+  // What the guided setup's connection test found, when it ran one.
+  const guidedFindings: PlanFindings = {};
+  let testedByGuide = false;
+
+  // --- The guided questions and their review ---
+  //
+  // Every answer is asked, or shown on the review, before anything is
+  // written; the answers then take today's creation path below, as the
+  // flags do.
+  if (guided) {
+    const guidedResult = await runGuidedSetup({
+      cwd,
+      // Its folder question is asked by the guided setup, with its keys.
+      ...(isFreshProject && projectName
+        ? { named: { projectName, installInCwd } }
+        : {}),
+      // An explicit package manager is an answer too, as the install uses it.
+      given: {
+        ...(options.planAnswers ?? answersOfOptions(options)),
+        ...(options.packageManager === undefined
+          ? {}
+          : { packageManager: options.packageManager }),
+      },
+      ...(options.databaseUrl !== undefined
+        ? { connectionString: options.databaseUrl }
+        : {}),
+      databaseUrl: environmentUrl || undefined,
+      currentFolderName: cwdProjectName(cwd),
+      environmentFor: async (dir, emptied) => {
+        const env = await planEnvironment(dir);
+        return emptied
+          ? {
+              ...env,
+              detectedPackageManager: await newProjectPackageManager(dir, {
+                emptied,
+              }),
+            }
+          : env;
+      },
+      isNotEmpty: isDirectoryNotEmpty,
+      connect: (dialect, url, io) => connectInteractively(dialect, url, { io }),
+      // A dry run changes nothing, so it never offers to create a database.
+      dryRun: Boolean(options.dryRun),
+      usage: guidedUsage(Boolean(options.dryRun)),
+      terminal: guidedTerminal(),
+    });
+    if (guidedResult.status === "cancelled") {
+      // A preset saved on the review is a change the person asked for.
+      p.cancel(
+        guidedResult.savedPreset === undefined
+          ? "Cancelled. No changes were made."
+          : `Cancelled. Nothing was created; the preset "${guidedResult.savedPreset}" stays saved.`
+      );
+      return;
+    }
+    const { folder, answers, plan } = guidedResult;
+    projectName = folder.projectName;
+    installInCwd = folder.installInCwd;
+    allowExistingTarget = folder.allowExistingTarget;
+    clearTargetDir = folder.clearTargetDir;
+    Object.assign(asked, answers);
+    Object.assign(guidedFindings, guidedResult.findings);
+    testedByGuide = guidedResult.connectionString !== undefined;
+    options = {
+      ...options,
+      projectType: projectTypeFor(plan.start),
+      database: databaseTypeFor(plan.db),
+      // The server string the questions tested, or a SQLite file given by
+      // flag, kept while the database is still SQLite.
+      databaseUrl:
+        guidedResult.connectionString ??
+        (plan.db === "sqlite" &&
+        options.databaseUrl !== undefined &&
+        connectionMismatch("sqlite", options.databaseUrl) === undefined
+          ? options.databaseUrl
+          : undefined),
+      skills: plan.agents.length > 0,
+      packageManager:
+        guidedResult.chosen.packageManager ?? options.packageManager,
+      git: plan.git,
+    };
+    // A package manager chosen on the review is held to the folder's own.
+    if (options.packageManager) {
+      // A folder whose files are to be removed holds no manager to them.
+      await refuseMixedManagers(
+        installInCwd ? cwd : path.join(cwd, projectName),
+        options.packageManager,
+        { emptied: clearTargetDir !== undefined }
+      );
+    }
+  }
+
+  // --- Step 2: Template selection ---
+
   let projectType: StartTemplate;
 
   if (options.projectType) {
@@ -492,16 +575,9 @@ export async function createNextly(
     const refusal = pluginNodeRefusal(process.versions.node);
     if (refusal) {
       p.cancel(refusal);
-      process.exit(1);
+      return stopInstall(1, { step: "review", error_code: "unknown" });
     }
   }
-
-  // Telemetry: the template selected (no project name). The schema
-  // approach question was retired, so no approach is ever chosen.
-  telemetry.capture("template_selected", {
-    template: projectType,
-    approach: null,
-  });
 
   // --- Step 4 (removed): demo-content prompt ---
   // SeedDemoContentCard prompts the user instead. The --demo-data
@@ -548,9 +624,6 @@ export async function createNextly(
     type: databaseType,
     ...DATABASE_CONFIGS[databaseType],
   };
-
-  // Telemetry: database choice (no connection string).
-  telemetry.capture("database_selected", { database: databaseType });
 
   // --- Step 6: Database connection string (only for PostgreSQL/MySQL) ---
 
@@ -607,7 +680,7 @@ export async function createNextly(
   // --- The connection is tested before anything is written ---
 
   // What the test finds in the database, for the plan's warnings.
-  const findings: PlanFindings = {};
+  const findings: PlanFindings = { ...guidedFindings };
   //
   // For a run that asked no connection question: without a terminal, or
   // with --yes; and for every dry run, which reports the connection as
@@ -617,15 +690,11 @@ export async function createNextly(
     projectType !== "plugin" &&
     databaseType !== "sqlite" &&
     urlGiven &&
+    !testedByGuide &&
     (options.interactive === false || defaults || options.dryRun)
   ) {
     const tested = await testConnection(databaseType, databaseUrl);
     if (!tested.ok) {
-      telemetry.capture("scaffold_failed", {
-        stage: "detect",
-        error_code: "unknown",
-        duration_ms: Date.now() - overallStartedAt,
-      });
       // Masked as every other message about the string is, should a part of
       // it read as the host or the database's name.
       p.cancel(
@@ -639,7 +708,10 @@ export async function createNextly(
           commandArguments
         )
       );
-      process.exit(1);
+      return stopInstall(1, {
+        step: "set_up_database",
+        error_code: "db_connection_failed",
+      });
     }
     p.log.success(
       scrubbed(
@@ -696,7 +768,7 @@ export async function createNextly(
             commandArguments
           )
         );
-        process.exit(1);
+        return stopInstall(1, { step: "review", error_code: "unknown" });
       }
     }
   }
@@ -749,6 +821,7 @@ export async function createNextly(
     const targetDir = installInCwd ? cwd : path.join(cwd, projectName);
 
     const s = p.spinner();
+    activeInstall()?.reach("create_files");
 
     try {
       s.start("Scaffolding project...");
@@ -813,19 +886,17 @@ export async function createNextly(
           await fs.remove(targetDir);
         }
       }
-      // Telemetry: scaffolding failed (no message; error_code only).
-      telemetry.capture("scaffold_failed", {
-        stage: "scaffold",
-        error_code: classifyError(error, "other"),
-        duration_ms: Date.now() - overallStartedAt,
-      });
       p.cancel(
         scrubbed(
           redactConnection((error as Error).message, databaseUrl),
           commandArguments
         )
       );
-      process.exit(1);
+      // No message leaves the machine: the error's fixed code only.
+      return stopInstall(1, {
+        step: "create_files",
+        error_code: installErrorCode(error, "other"),
+      });
     }
   }
 
@@ -850,18 +921,16 @@ export async function createNextly(
       }
     } catch (error) {
       s.stop("Detection failed");
-      telemetry.capture("scaffold_failed", {
-        stage: "detect",
-        error_code: classifyError(error, "config"),
-        duration_ms: Date.now() - overallStartedAt,
-      });
       p.cancel(
         scrubbed(
           redactConnection((error as Error).message, databaseUrl),
           commandArguments
         )
       );
-      process.exit(1);
+      return stopInstall(1, {
+        step: "create_files",
+        error_code: installErrorCode(error, "config"),
+      });
     }
   }
 
@@ -878,11 +947,6 @@ export async function createNextly(
       nextlyPackagesToInstall(database)
     );
     if (conflicts.length > 0) {
-      telemetry.capture("scaffold_failed", {
-        stage: "detect",
-        error_code: "unknown",
-        duration_ms: Date.now() - overallStartedAt,
-      });
       p.cancel(
         nextlyVersionConflictMessage(
           conflicts,
@@ -890,7 +954,7 @@ export async function createNextly(
           projectInfo.packageManager
         )
       );
-      process.exit(1);
+      return stopInstall(1, { step: "review", error_code: "unknown" });
     }
   }
 
@@ -907,7 +971,7 @@ export async function createNextly(
         resolveTemplatePath(options.localTemplatePath)
       );
     } catch (error) {
-      stopAtConfig(error, overallStartedAt, databaseUrl, commandArguments);
+      return stopAtConfig(error, databaseUrl, commandArguments);
     }
   }
 
@@ -938,8 +1002,7 @@ export async function createNextly(
   } else {
     const s = p.spinner();
     s.start("Installing dependencies...");
-    const installStartedAt = Date.now();
-    telemetry.capture("install_started", {});
+    activeInstall()?.reach("install_dependencies");
     try {
       const settingsChanged = await installDependencies(
         cwd,
@@ -954,22 +1017,18 @@ export async function createNextly(
       // What the install changed in the project's own settings files, said
       // after the spinner so each line stays on screen.
       for (const note of settingsChanged) p.log.info(note);
-      telemetry.capture("install_completed", {
-        duration_ms: Date.now() - installStartedAt,
-      });
     } catch (error) {
       s.stop("Failed to install dependencies");
-      telemetry.capture("install_failed", {
-        duration_ms: Date.now() - installStartedAt,
-        error_code: classifyError(error, "install"),
-      });
       p.cancel(
         scrubbed(
           redactConnection((error as Error).message, databaseUrl),
           commandArguments
         )
       );
-      process.exit(1);
+      return stopInstall(1, {
+        step: "install_dependencies",
+        error_code: installErrorCode(error, "install"),
+      });
     }
   }
 
@@ -980,6 +1039,7 @@ export async function createNextly(
   {
     const s = p.spinner();
     s.start("Setting up environment...");
+    activeInstall()?.reach("create_files");
     // What the existing-app steps did, for the one report printed below.
     const reported: GeneratedFiles[] = [];
     // Said once the spinner stops, after what was written and left alone.
@@ -1011,7 +1071,12 @@ export async function createNextly(
         const envDatabase = databaseUrl
           ? { ...database, connectionUrl: databaseUrl }
           : database;
-        envResult = await generateEnv(cwd, envDatabase);
+        // With this install's usage-data lines, which stay out of git.
+        envResult = await generateEnv(
+          cwd,
+          envDatabase,
+          activeInstall()?.envLines()
+        );
       }
       if (agentSkills.length > 0) {
         // Written only into a project on the release the skills were checked
@@ -1044,7 +1109,7 @@ export async function createNextly(
       );
     } catch (error) {
       s.stop("Failed to generate configuration");
-      stopAtConfig(error, overallStartedAt, databaseUrl, commandArguments);
+      return stopAtConfig(error, databaseUrl, commandArguments);
     }
   }
 
@@ -1122,6 +1187,13 @@ export async function createNextly(
     lines.push("  See docs to configure S3, Vercel Blob, or other providers.");
   }
 
+  // Once the project exists, its own command turns usage data off.
+  const usageLine = usageDoneLine();
+  if (usageLine) {
+    lines.push("");
+    lines.push(`  ${pc.dim(usageLine)}`);
+  }
+
   p.note(lines.join("\n"), "Next steps");
   options.onFinished?.({
     path: cwd,
@@ -1141,14 +1213,6 @@ export async function createNextly(
         "Next time, pass the URL on standard input: printf '%s' \"$DATABASE_URL\" | create-nextly-app ... --database-url -"
     );
   }
-
-  // Telemetry: full successful scaffold (after install + config + env).
-  telemetry.capture("scaffold_completed", {
-    total_duration_ms: Date.now() - overallStartedAt,
-    template: projectType,
-    database: databaseType,
-    approach: null,
-  });
 
   p.outro(`Docs: ${pc.cyan("https://nextlyhq.com/docs")}`);
 }

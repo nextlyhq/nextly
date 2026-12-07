@@ -121,6 +121,7 @@ import { PreviewPanes } from "@admin/components/features/entries/PreviewMode/Pre
 import { smartPublishHandler } from "@admin/components/features/entries/publish-parts/smart-publish-handler";
 import type { SmartPublish } from "@admin/components/features/entries/publish-parts/useSmartPublish";
 import { isRemovedFromCode } from "@admin/components/features/entries/removed-from-code-notice";
+import { RemovedStageNote } from "@admin/components/features/entries/review/RemovedStageNote";
 import { storedStampOf } from "@admin/components/features/entries/review/review-words";
 import { ReviewChanges } from "@admin/components/features/entries/review/ReviewChanges";
 import { ReviewStatusLine } from "@admin/components/features/entries/review/ReviewStatusLine";
@@ -2167,6 +2168,18 @@ export function SingleForm({
                                     <StepRefusalNote
                                       refusal={review.refusal}
                                       onDismiss={review.clearRefusal}
+                                      className={DOCUMENT_COLUMN_INSET}
+                                    />
+                                    {/* A part left in a stage the workflow
+                                    no longer has: said above the form, with
+                                    its leading step. */}
+                                    <RemovedStageNote
+                                      part={review.part}
+                                      status={editedStatus.status}
+                                      singular={schema.label}
+                                      workflowSlug={
+                                        review.workflow?.slug ?? null
+                                      }
                                       className={DOCUMENT_COLUMN_INSET}
                                     />
                                     <ReviewChanges

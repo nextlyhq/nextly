@@ -178,6 +178,9 @@ export const ROUTES = {
   // Languages: the languages content is written in, their order and the
   // default, changed here unless the configuration declares them.
   SETTINGS_LANGUAGES: "/admin/settings/languages",
+  // Activity log: every row of the activity and security records the reader
+  // may see, newest first, with its filters kept in the address.
+  SETTINGS_ACTIVITY_LOG: "/admin/settings/activity-log",
 
   // Plugin routes
   PLUGINS: "/admin/plugins",

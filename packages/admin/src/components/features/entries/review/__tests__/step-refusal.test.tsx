@@ -63,6 +63,8 @@ const inReview: PartReview = {
   stageLabel: "In review",
   stageColour: null,
   publishable: false,
+  reviewStage: true,
+  removedStage: null,
   enteredAt: null,
   enteredBy: null,
   assignee: null,

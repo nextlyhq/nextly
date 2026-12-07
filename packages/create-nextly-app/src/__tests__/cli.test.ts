@@ -13,12 +13,9 @@ import {
 import { packageVersion } from "../lib/package-version";
 import { buildProgram } from "../program";
 
-vi.mock("@nextlyhq/telemetry", () => ({
-  init: async () => {},
-  capture: () => {},
-  shutdown: async () => {},
-  classifyError: () => "unknown",
-}));
+vi.mock("@nextlyhq/telemetry", async () =>
+  (await import("./clack-recorder")).telemetry()
+);
 
 /** Parses `args` without running a scaffold: what it printed and its exit code. */
 async function parse(args: string[]) {

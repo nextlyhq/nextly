@@ -21,7 +21,12 @@ import { newestVersionNoPerLocale } from "../versions/versions-repository";
 import { isReviewStage, primaryStep } from "./define-workflow";
 import { holdersOf } from "./holders";
 import { livePartsOf, partPlacement, pendingPartsOn } from "./implicit-stage";
-import { lastMovesOn, type LastMove } from "./last-moves";
+import {
+  lastMovesOn,
+  rowLastMovesOf,
+  type LastMove,
+  type RowLastMove,
+} from "./last-moves";
 import {
   documentTableOn,
   partVersionOn,
@@ -121,6 +126,11 @@ export interface PartReview {
   stageColour: string | null;
   /** Whether its stage allows publishing. */
   publishable: boolean;
+  /**
+   * Whether its stage is a review stage: one an approval leaves (`isReviewStage`). With
+   * `publishable` and `lastMove`, what an admin draws the kind of stage a part stands in from.
+   */
+  reviewStage: boolean;
   enteredAt: Date | null;
   enteredBy: string | null;
   assignee: ReviewAssignee | null;
@@ -256,6 +266,7 @@ export async function reviewStateOf(
         stageLabel: stage === null ? null : shown(stage).label,
         stageColour: stage === null ? null : shown(stage).colour,
         publishable: stage !== null && allowsPublish(workflow, stage),
+        reviewStage: stage !== null && isReviewStage(workflow, stage),
         enteredAt: state?.enteredAt ?? null,
         enteredBy: state?.enteredBy ?? null,
         assignee: state?.assignee ?? null,
@@ -324,12 +335,23 @@ export interface WaitingPart {
   stageLabel: string;
   /** Its stage's colour as saved in Settings, a hex value; null where none is. */
   stageColour: string | null;
+  /** Whether its stage allows publishing, as the document's review read says it. */
+  publishable: boolean;
+  /** Whether its stage is a review stage, one an approval leaves (`isReviewStage`). */
+  reviewStage: boolean;
   /** Who it is assigned to; null for work no one is assigned, which waits for every holder. */
   assignee: ReviewAssignee | null;
   /** Whom it waits for, named as the document's own review read names it. */
   waitingFor: PartWaitingFor | null;
   enteredAt: Date;
   dueAt: Date | null;
+  /**
+   * Its latest workflow event other than an assignment, as the document's review read names it,
+   * narrowed as a list row's is: its kind, when, and the stage it moved into. Null for a part that
+   * never moved. With `publishable` and `reviewStage`, it tells a part sent back for changes from
+   * one still being written, though both stand in the same stage.
+   */
+  lastMove: RowLastMove | null;
 }
 
 /** What `waitingFor` reads: the caller, a page, and the read checks its door makes. */
@@ -358,6 +380,12 @@ export interface WaitingQuery {
    * with `offset` counted from there. Absent, the list starts at its oldest part.
    */
   after?: WaitingPosition;
+  /**
+   * Whether each item's last move is read, which costs a read per collection and per Single on
+   * the page: yes unless `false`. A caller that needs only which documents wait (a collection
+   * list's `_waitingForMe` filter) passes `false`, and each item's `lastMove` is then null.
+   */
+  withLastMoves?: boolean;
 }
 
 /** A document a waiting list asks the read check of, in the language its part names. */
@@ -517,10 +545,22 @@ export async function waitingFor(
       waits: each.waits,
     }))
   );
+  // Each part's last move, read once for each collection and each Single the page holds, unless
+  // the caller asked for which documents wait alone.
+  const moves =
+    query.withLastMoves === false
+      ? new Map<string, ReadonlyMap<string | null, RowLastMove>>()
+      : await pageLastMoves(
+          adapter,
+          page.map(each => each.part.document)
+        );
   return {
     items: page.map((each, index) => ({
       ...each.part,
       waitingFor: names[index] ?? null,
+      lastMove:
+        moves.get(documentKeyOf(each.part.document))?.get(each.part.part) ??
+        null,
     })),
     total: waiting.length,
     totalCapped: !scan.done(),
@@ -531,6 +571,43 @@ export async function waitingFor(
           ? null
           : (scan.position ?? query.after ?? null),
   };
+}
+
+/** A document's key among a page's last moves: its kind, its collection or Single, and its id. */
+const documentKeyOf = (document: ReviewDocument): string =>
+  `${document.scopeKind}:${document.scopeSlug}:${document.entryId}`;
+
+/**
+ * The last move of each part of `documents`, by document key and then by part: the list rows'
+ * read (`rowLastMovesOf`), made once for each collection and each Single among them, never once
+ * per document.
+ */
+async function pageLastMoves(
+  adapter: DrizzleAdapter,
+  documents: readonly ReviewDocument[]
+): Promise<Map<string, ReadonlyMap<string | null, RowLastMove>>> {
+  const idsOf = new Map<
+    string,
+    { scope: Pick<ReviewDocument, "scopeKind" | "scopeSlug">; ids: string[] }
+  >();
+  for (const document of documents) {
+    const key = `${document.scopeKind}:${document.scopeSlug}`;
+    const entity = idsOf.get(key) ?? {
+      scope: { scopeKind: document.scopeKind, scopeSlug: document.scopeSlug },
+      ids: [],
+    };
+    entity.ids.push(document.entryId);
+    idsOf.set(key, entity);
+  }
+  const dialect = adapter.getCapabilities().dialect;
+  const moves = new Map<string, ReadonlyMap<string | null, RowLastMove>>();
+  for (const { scope, ids } of idsOf.values()) {
+    const read = await rowLastMovesOf(adapter, dialect, scope, ids);
+    for (const [entryId, parts] of read) {
+      moves.set(documentKeyOf({ ...scope, entryId }), parts);
+    }
+  }
+  return moves;
 }
 
 /**
@@ -680,7 +757,7 @@ async function waitingIn(
     // Shown as every surface shows the stage: its saved label and colour, else the code's.
     const shown = (await presentationOf(scoped.workflow))(row.stage);
     items.push({
-      part: waitingItem(row, row.assignee, shown),
+      part: waitingItem(row, row.assignee, shown, scoped.workflow),
       position: positionOf(candidate),
       waits,
     });
@@ -909,11 +986,17 @@ function waitingScan(
   return scan;
 }
 
-/** One waiting part, its stage shown as `shown` says (its workflow's saved presentation). */
+/**
+ * One waiting part, its stage shown as `shown` says (its workflow's saved presentation), and what
+ * the stage allows and whether an approval leaves it asked of `workflow` as a document's review
+ * read asks them. Its stage is always one `workflow` has: the waiting read looks only in those, so
+ * a part left in a removed stage never waits here (it waits as stranded, in Needs attention).
+ */
 function waitingItem(
   row: WaitingRow,
   assignee: ReviewAssignee | null,
-  shown: StagePresentation
+  shown: StagePresentation,
+  workflow: Workflow
 ): WaitingPart {
   return {
     document: {
@@ -925,11 +1008,15 @@ function waitingItem(
     stage: row.stage,
     stageLabel: shown.label,
     stageColour: shown.colour,
+    publishable: allowsPublish(workflow, row.stage),
+    reviewStage: isReviewStage(workflow, row.stage),
     assignee,
     // Named once for the page it lands on, by `nameWaits`.
     waitingFor: null,
     enteredAt: row.enteredAt,
     dueAt: row.dueAt,
+    // Read once for the page it lands on, by `pageLastMoves`.
+    lastMove: null,
   };
 }
 

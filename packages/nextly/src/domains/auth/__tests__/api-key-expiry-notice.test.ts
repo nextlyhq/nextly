@@ -39,21 +39,15 @@ afterEach(() => {
 });
 
 describe("the API key expiry alert as declared", () => {
-  it("is an alert that is not critical, in the app and by email an hour after it if still unread", () => {
+  it("is an alert that is not critical, in the app and never emailed", () => {
     expect(API_KEY_EXPIRY_NOTICE.intent).toBe("operational");
     expect(API_KEY_EXPIRY_NOTICE.critical).toBe(false);
+    // No email job sends this kind yet, so it says it can't be emailed
+    // rather than offer a person an Email switch that does nothing.
     expect(API_KEY_EXPIRY_NOTICE.channels).toEqual({
       inApp: true,
-      email: true,
-      emailTiming: "ifUnread",
+      email: "never",
     });
-  });
-
-  it("declares its email defaults: on, an hour after the alert if still unread", () => {
-    // The spec's defaults for this kind. Nothing sends notice email by a
-    // kind's channels yet; this is what that sending will read.
-    expect(API_KEY_EXPIRY_NOTICE.channels?.email).toBe(true);
-    expect(API_KEY_EXPIRY_NOTICE.channels?.emailTiming).toBe("ifUnread");
   });
 
   it("is about a key, closes by its own rule, and names no audience", () => {

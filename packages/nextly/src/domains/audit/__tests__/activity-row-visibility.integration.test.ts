@@ -84,12 +84,99 @@ const ownerCheck = vi.hoisted(() => ({ failNext: 0 }));
 /** A reader whose grants cannot be read, on demand. */
 const grantLookup = vi.hoisted(() => ({
   failsFor: undefined as string | undefined,
-  /**
-   * Whether a lookup of the reader's roles and grants made on its own, apart
-   * from any decision, still answers: the grants read once, and then not.
-   */
-  aloneAnswers: false,
 }));
+
+/**
+ * A reader's roles and grants read together (the actor every permission
+ * check reads first), made unreadable on demand: their roles and grants can
+ * each still be read on their own. `paused` lets a gate the case is not about
+ * read them.
+ */
+const actorRead = vi.hoisted(() => ({ fails: false, paused: false }));
+
+/** One person's roles made unreadable on demand, however they are read. */
+const roleRead = vi.hoisted(() => ({
+  failsFor: undefined as string | undefined,
+}));
+
+/**
+ * Which lists' gates refuse without a lookup: none, all but the log's own, or
+ * all but those any of several permissions opens (the API keys list).
+ */
+const listGates = vi.hoisted(() => ({
+  refuse: false as false | "all" | "all-but-any-of",
+}));
+
+vi.mock("../../../services/lib/rbac-epoch", async importOriginal => {
+  const actual =
+    await importOriginal<typeof import("../../../services/lib/rbac-epoch")>();
+  return {
+    ...actual,
+    refreshEpoch: (...args: Parameters<typeof actual.refreshEpoch>) =>
+      actorRead.fails && !actorRead.paused
+        ? Promise.reject(new Error("the roles and grants could not be read"))
+        : actual.refreshEpoch(...args),
+  };
+});
+
+vi.mock("../../../services/lib/role-assignments", async importOriginal => {
+  const actual =
+    await importOriginal<
+      typeof import("../../../services/lib/role-assignments")
+    >();
+  return {
+    ...actual,
+    usersRoleAssignmentsInForce: (
+      ...args: Parameters<typeof actual.usersRoleAssignmentsInForce>
+    ) => {
+      if (
+        roleRead.failsFor !== undefined &&
+        !actorRead.paused &&
+        args[1].includes(roleRead.failsFor)
+      ) {
+        throw new Error("the roles could not be read");
+      }
+      return actual.usersRoleAssignmentsInForce(...args);
+    },
+  };
+});
+
+vi.mock("../../../auth/list-read-gates", async importOriginal => {
+  const actual =
+    await importOriginal<typeof import("../../../auth/list-read-gates")>();
+  return {
+    ...actual,
+    // The log's own gate reads with lookups that answer, and every list's
+    // refuses without one where asked, so only the check a case is about
+    // cannot be answered. The log's gate is asked alone, before the rest.
+    authorizeListRead: async (
+      ...args: Parameters<typeof actual.authorizeListRead>
+    ) => {
+      const [, gate] = args;
+      const logGate = "resource" in gate && gate.resource === "activity-log";
+      if (!logGate) {
+        const refused =
+          listGates.refuse === "all" ||
+          (listGates.refuse === "all-but-any-of" && !("anyOf" in gate));
+        return refused
+          ? {
+              success: false as const,
+              statusCode: 403,
+              message: "refused",
+              error: "refused",
+              data: null,
+            }
+          : actual.authorizeListRead(...args);
+      }
+      actorRead.paused = true;
+      try {
+        return await actual.authorizeListRead(...args);
+      } finally {
+        actorRead.paused = false;
+      }
+    },
+  };
+});
 
 /** How many times the entity reader was asked for verdicts, while counted. */
 const verdictAsks = vi.hoisted(() => ({ count: 0 }));
@@ -105,21 +192,6 @@ vi.mock("../../../auth/entity-read-access", async importOriginal => {
       verdictAsks.count += 1;
       return actual.entityReadVerdicts(...args);
     },
-  };
-});
-
-vi.mock("../../../auth/access/resolve-actor", async importOriginal => {
-  const actual =
-    await importOriginal<typeof import("../../../auth/access/resolve-actor")>();
-  const { userActor } = await import("../../../auth/access/actor");
-  return {
-    ...actual,
-    actorForUser: (...args: Parameters<typeof actual.actorForUser>) =>
-      grantLookup.aloneAnswers && args[0] === grantLookup.failsFor
-        ? Promise.resolve(
-            userActor({ userId: args[0], roles: [], permissions: [] })
-          )
-        : actual.actorForUser(...args),
   };
 });
 
@@ -290,7 +362,10 @@ afterEach(async () => {
   ruleFailure.on = false;
   ownerCheck.failNext = 0;
   grantLookup.failsFor = undefined;
-  grantLookup.aloneAnswers = false;
+  actorRead.fails = false;
+  actorRead.paused = false;
+  roleRead.failsFor = undefined;
+  listGates.refuse = false;
   vi.restoreAllMocks();
   await current?.destroy();
   current = undefined;
@@ -1815,16 +1890,35 @@ describe.each(getConfiguredTestDialects())(
       expect(page.items).toHaveLength(1);
       expect(page.incomplete).toBe(false);
 
-      // The grants are read once and then cannot be: a check that read them
-      // first and a decision that cannot read them after must still say the
-      // answer may be missing something, never read the failure as a
-      // refusal in a complete answer.
+      // The grants are read once and then cannot be: the reader and the
+      // database's narrowing are worked out while they answer, and the rows
+      // are judged after. The judging must still say the answer may be
+      // missing something, never read the failure as a refusal in a
+      // complete answer.
+      const viewer = await resolveActivityViewer(reader.auth, reader.caller);
+      const narrowing = await activityRowNarrowing(viewer);
+      expect(narrowing).toMatchObject({
+        kind: "some",
+        collections: expect.arrayContaining([plain]),
+      });
+      const rows: ActivityLogRow[] = (
+        await (t.adapter.getDrizzle() as unknown as Selects)
+          .select()
+          .from(getDialectTables(t.adapter.dialect).activityLog)
+      ).map(row => ({ source: "activity", row }));
+      // The control, on the same rows and the same reader: the row is shown,
+      // in a whole answer.
+      const before = await visibleActivityRows(rows, viewer);
+      expect(before.rows.map(entry => entry.row.entryTitle)).toEqual([
+        "plain-read",
+      ]);
+      expect(before.incomplete).toBe(false);
       grantLookup.failsFor = editor;
-      grantLookup.aloneAnswers = true;
-      const raced = await activityLogFilterChoices(t.adapter, reader);
-      expect(raced.targets.collections).toEqual([]);
-      expect(raced.incomplete).toBe(true);
-      grantLookup.aloneAnswers = false;
+      expect(await visibleActivityRows(rows, viewer)).toEqual({
+        rows: [],
+        incomplete: true,
+      });
+      grantLookup.failsFor = undefined;
 
       // The grants cannot be read: the collection is neither offered nor
       // shown, and both answers say they may be missing something, where a
@@ -1836,6 +1930,130 @@ describe.each(getConfiguredTestDialects())(
       const failedPage = await listActivityLog(t.adapter, reader, all);
       expect(failedPage.items).toEqual([]);
       expect(failedPage.incomplete).toBe(true);
+    });
+
+    it("leaves a collection's and a Single's own read rule unanswered, not refused, when the reader's permissions cannot be read", async () => {
+      const f = await boot(dialect);
+      // The rows the collection's and the Single's verdict decides. A row
+      // naming an entry is decided by reading that entry, a check of its own.
+      const ruledRows = ["fragile-read", "fragile-single-preview"];
+      // The reader and the database's narrowing are worked out while every
+      // lookup answers: the control, a whole answer with the ruled rows.
+      const viewer = await viewerOf(f.admin);
+      const narrowed = await narrowedFor(f, viewer);
+      const before = await visibleActivityRows(narrowed, viewer);
+      const shown = before.rows.map(f.labelOf);
+      for (const label of [...ruledRows, "posts-read"]) {
+        expect(shown).toContain(label);
+      }
+      expect(before.incomplete).toBe(false);
+
+      // Then the permission check every ruled collection and Single asks
+      // first cannot be read. Their own roles and grants still can, which is
+      // all a collection without a rule needs.
+      actorRead.fails = true;
+      const warn = vi.spyOn(getNextlyLogger(), "warn");
+      const after = await visibleActivityRows(narrowed, viewer);
+      const kept = after.rows.map(f.labelOf);
+      for (const label of ruledRows) expect(kept).not.toContain(label);
+      // A collection without a rule still answers from them.
+      expect(kept).toContain("posts-read");
+      expect(after.incomplete).toBe(true);
+      const withheld = warn.mock.calls
+        .map(([payload]) => payload as Record<string, unknown>)
+        .flatMap(payload =>
+          Array.isArray(payload.withheld)
+            ? (payload.withheld as { slug: string }[])
+            : []
+        )
+        .map(entry => entry.slug);
+      // The ruled ones are withheld as unanswered, and nothing else is.
+      expect(withheld).toEqual(
+        expect.arrayContaining([FRAGILE, FRAGILE_SINGLE, RULES])
+      );
+      expect(withheld).not.toContain(POSTS);
+      expect(withheld).not.toContain(PAGES);
+    });
+
+    it("shows no rows, and says so, when the reader's lists cannot be worked out", async () => {
+      const f = await boot(dialect);
+      // The control: every lookup answers.
+      expect((await viewerOf(f.admin)).kind).toBe("resolved");
+      // The permission check each list's gate asks cannot be read, while
+      // the log's own gate, the settings areas and the content still answer.
+      actorRead.fails = true;
+      const viewer = await viewerOf(f.admin);
+      expect(viewer).toEqual({ kind: "none", reason: "unresolved" });
+      expect(await visibleActivityRows(f.rows, viewer)).toEqual({
+        rows: [],
+        incomplete: true,
+      });
+    });
+
+    it("shows no rows, and says so, when a list any of several permissions opens cannot be worked out", async () => {
+      const f = await boot(dialect);
+      // The control: every lookup answers.
+      expect((await viewerOf(f.admin)).kind).toBe("resolved");
+      // Only the API keys list, which any of its permissions opens, asks:
+      // the other lists' gates refuse without asking.
+      listGates.refuse = "all-but-any-of";
+      actorRead.fails = true;
+      const viewer = await viewerOf(f.admin);
+      expect(viewer).toEqual({ kind: "none", reason: "unresolved" });
+    });
+
+    it("shows no rows, and says so, when the reader's settings areas cannot be worked out", async () => {
+      const f = await boot(dialect);
+      // The control: every lookup answers.
+      expect((await viewerOf(f.admin)).kind).toBe("resolved");
+      // The reader's roles cannot be read at all, and only the areas' checks
+      // ask for them: the lists' gates refuse without asking.
+      listGates.refuse = "all";
+      roleRead.failsFor = f.admin;
+      actorRead.fails = true;
+      const viewer = await viewerOf(f.admin);
+      expect(viewer).toEqual({ kind: "none", reason: "unresolved" });
+      expect(await visibleActivityRows(f.rows, viewer)).toEqual({
+        rows: [],
+        incomplete: true,
+      });
+    });
+
+    it("leaves an owner's checks unanswered, not refused, when their roles cannot be read after they were", async () => {
+      const f = await boot(dialect);
+      // Rows only a collection's verdict decides, one at a time: a
+      // collection with no rule (asked of the roles and grants) and one with
+      // a rule (asked whether the reader is a super-admin first).
+      const alone = (label: string) =>
+        f.rows.filter(entry => f.labelOf(entry) === label);
+      const rowsOf = ["posts-read", "fragile-read"].map(alone);
+      for (const rows of rowsOf) expect(rows).toHaveLength(1);
+      // The roles say the reader is an owner: the control, each row shown in
+      // a whole answer.
+      const viewer = await viewerOf(f.owner);
+      for (const rows of rowsOf) {
+        expect(await visibleActivityRows(rows, viewer)).toEqual({
+          rows,
+          incomplete: false,
+        });
+      }
+      // Then the roles cannot be read: the checks that rest on them must
+      // not answer from the grants alone, a refusal in a whole answer.
+      roleRead.failsFor = f.owner;
+      actorRead.fails = true;
+      for (const rows of rowsOf) {
+        expect(
+          await visibleActivityRows(rows, viewer),
+          f.labelOf(rows[0])
+        ).toEqual({ rows: [], incomplete: true });
+      }
+      // The whole log, the collection closed to super-admin's rows among
+      // them, answers rather than failing: a check left unanswered refused
+      // nothing, so whether its collection is closed is not asked of the
+      // roles that cannot be read.
+      expect(await visibleActivityRows(f.rows, viewer)).toMatchObject({
+        incomplete: true,
+      });
     });
 
     it("says a page is incomplete when the owner check cannot be answered, even with nothing left to read", async () => {
