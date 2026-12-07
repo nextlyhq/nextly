@@ -444,7 +444,7 @@ async function withRetries(
 }
 
 /** A delivery given up on, as the dispatcher holds it. */
-export interface AbandonedDelivery {
+export interface GivenUpDelivery {
   id: string;
   /** `<plugin>:<name>`. */
   subscriber: string;
@@ -458,7 +458,7 @@ export interface AbandonedDelivery {
  * before it.
  */
 export function abandonedOccurrence(
-  delivery: Pick<AbandonedDelivery, "id" | "failedAt">
+  delivery: Pick<GivenUpDelivery, "id" | "failedAt">
 ): string {
   return `${delivery.id}@${delivery.failedAt.toISOString()}`;
 }
@@ -585,7 +585,7 @@ export interface AbandonedDeliveryAlerts {
    * has not passed.
    */
   failed(
-    delivery: AbandonedDelivery,
+    delivery: GivenUpDelivery,
     options?: { deadline?: number }
   ): Promise<void>;
   /**
