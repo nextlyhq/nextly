@@ -566,6 +566,26 @@ describe.each(getConfiguredTestDialects())(
       expect(await needsAttention(admin)).toBeNull();
     });
 
+    it("keeps a stuck queue's alert open when an email is sent directly while the queued ones still wait", async () => {
+      const t = await boot(dialect);
+      const { admin } = await people(t);
+
+      await storeOne(t);
+      const late = new Date(Date.now() + 30 * MINUTE);
+      await checkAt(late);
+      const open = await openAlertOf(t, admin);
+
+      // The provider works, but the jobs still don't run: the queued email
+      // still waits, so email still isn't going out.
+      await t.nextly.email.send(message);
+      await checkAt(late);
+      expect((await openAlertOf(t, admin)).id).toBe(open.id);
+
+      // The jobs run: the queued email goes, and the alert is fixed.
+      await trigger(t);
+      expect(await allFixed(t, admin)).toBe(true);
+    });
+
     it("keeps the alert once the failed emails are pruned, until the provider's test is delivered", async () => {
       const t = await boot(dialect, false);
       const providerId = await addProvider(t);

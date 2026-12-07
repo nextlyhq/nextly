@@ -32,8 +32,9 @@
  * retried; they end one.
  *
  * An outage the alert reports goes on until an email reaches someone after
- * it began, whatever becomes of the emails that showed it: cancelled, pruned
- * with the queue's settled emails after seven days, or being tried again.
+ * it began and no email waits past its time, whatever becomes of the emails
+ * that showed it: cancelled, pruned with the queue's settled emails after
+ * seven days, or being tried again.
  *
  * The emails it counts are those not sent since the outage began: the ones
  * waiting or being sent, and the ones that failed (or, in production, went
@@ -246,14 +247,17 @@ interface OutageReading {
 
 /**
  * Whether an outage the alert reports has ended: an email reached someone
- * at or after the moment it began. One whose start cannot be read has ended
- * once anything was delivered.
+ * at or after the moment it began, and no queued email waits past its time.
+ * A delivery says the provider works, not that the jobs run: emails stuck
+ * behind a stopped trigger stay unsent whatever else goes out. One whose
+ * start cannot be read has ended once anything was delivered.
  */
 function outageEnded(
   outage: ReportedOutage,
-  newestDelivered: number | null
+  newestDelivered: number | null,
+  stuck: boolean
 ): boolean {
-  if (newestDelivered === null) return false;
+  if (stuck || newestDelivered === null) return false;
   return outage.startedAt === null || newestDelivered >= outage.startedAt;
 }
 
@@ -266,9 +270,10 @@ function outageEnded(
  *
  * The queue's own table says what is failing and what waits (it keeps a
  * settled email for seven days, which bounds these reads); an email that
- * reached someone, queued or sent directly, ends an outage. An outage the
- * alert reports stays until then, whatever becomes of the emails that
- * showed it: cancelled, pruned after seven days, or with a retry in flight.
+ * reached someone, queued or sent directly, ends an outage once no email
+ * waits past its time. An outage the alert reports stays until then,
+ * whatever becomes of the emails that showed it: cancelled, pruned after
+ * seven days, or with a retry in flight.
  */
 async function readOutage(
   deps: EmailSendingDeps,
@@ -284,7 +289,6 @@ async function readOutage(
   // In development that is the intended setup, and it counts as sent.
   const logReachesNobody = isProductionRuntime();
   const newestSent = await newestDelivered(deps.adapter, logReachesNobody);
-  const ongoing = reported.filter(outage => !outageEnded(outage, newestSent));
   const sentState = eq(queue.state, "sent");
 
   // An attempt that failed leaves its failure on the row: retrying (waiting
@@ -355,6 +359,9 @@ async function readOutage(
 
   // A late email's job exists only while it waits: the queue's own rule.
   const stuck = (await lateQueuedEmails(deps.adapter, now)) > 0;
+  const ongoing = reported.filter(
+    outage => !outageEnded(outage, newestSent, stuck)
+  );
 
   // Not sent since the outage began: still to go, failed, or, in production,
   // written to the log, after the newest email that was sent. Counted to one

@@ -94,8 +94,9 @@ exact number up to 100, and "100 or more" above that.
 
 The site checks at start-up, after every attempt to send an email, and on every run of its jobs.
 A person given the permission while email is still not going out gets the alert at the next check.
-The alert stays open until an email reaches someone after the outage began: a queued email, an email
-sent directly with `nextly.email.send`, or the provider's test from the email settings. Cancelling the
+The alert stays open until an email reaches someone after the outage began (a queued email, an email
+sent directly with `nextly.email.send`, or the provider's test from the email settings) and no email is
+waiting past its time. Cancelling the
 emails that failed doesn't fix it, and neither does the site removing them after seven days. Once an
 email has gone out, with no email failed since and none waiting past its time, the alert is fixed for
 everyone, and Needs attention no longer lists it. After you fix the provider, send its test email to
