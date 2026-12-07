@@ -92,11 +92,14 @@ export const SECURITY_KINDS = {
     label: "Signed in",
     facts: ["strategy", "via"],
   },
-  /** A person changed their password, or set their first one. No facts. */
+  /**
+   * A password was changed: by its person, or set for them by someone else,
+   * who is then named, with `apiKeyId` when a key did it.
+   */
   "password-changed": {
     type: "security",
     label: "Password changed",
-    facts: [],
+    facts: ["apiKeyId"],
   },
   /**
    * A preview link was signed, handing its holder draft read access to one
@@ -240,7 +243,9 @@ export const SECURITY_KINDS = {
   "user-invite-accepted": {
     type: "people",
     label: "Invitation accepted",
-    facts: [],
+    // Taken up through the link by the person, never by a key; declared as
+    // every kind the people-change writer records is.
+    facts: ["apiKeyId"],
   },
   /**
    * An account's details were changed, by someone else or by its person.

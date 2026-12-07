@@ -23,6 +23,32 @@ import {
 
 import { securityActorColumns, type SecurityActor } from "./security-actor";
 
+/**
+ * Every kind this writer records. A change made through an API key is named
+ * by its maker, with the key's id added to the row's facts as `apiKeyId`, so
+ * each of these declares that fact: one that did not would drop it, and the
+ * row would say a person did what their key did. Held to that by a test over
+ * this list, and the writer takes no kind outside it.
+ */
+export const PEOPLE_CHANGE_KINDS = [
+  "user-created",
+  "user-invited",
+  "user-invite-accepted",
+  "user-updated",
+  "user-deactivated",
+  "user-reactivated",
+  "password-changed",
+  "role-assigned",
+  "role-revoked",
+  "role-created",
+  "role-updated",
+  "role-permissions-changed",
+  "role-deleted",
+] as const satisfies readonly AuditEventKind[];
+
+/** A kind {@link recordPeopleChange} records. */
+export type PeopleChangeKind = (typeof PEOPLE_CHANGE_KINDS)[number];
+
 /** What one people-and-access row records beside its kind and actor. */
 export interface PeopleChange {
   /** The account the change is about, where it is about one. */
@@ -37,7 +63,7 @@ export interface PeopleChange {
  */
 export async function recordPeopleChange(
   tx: unknown,
-  kind: AuditEventKind,
+  kind: PeopleChangeKind,
   by: SecurityActor | undefined,
   change: PeopleChange = {}
 ): Promise<void> {

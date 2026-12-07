@@ -31,7 +31,6 @@ import {
 } from "../../../users/services/last-super-admin";
 import { PUBLIC_ROLE_SLUG, refuseLinkingPublicRole } from "../public-role";
 import {
-  grantsOf,
   inheritsOf,
   recordRoleCreated,
   recordRoleDeleted,
@@ -953,12 +952,10 @@ export class RoleMutationService extends BaseService {
               );
             }
             // Who is editing, locked before the role's own rows, and what the
-            // role granted and inherited before this edit, for its rows.
+            // role inherited before this edit, for its row. What it granted is
+            // read under the role's lock, below.
             await this.lockActor(tx.getDrizzle(), by);
-            const grantsBefore =
-              changes.permissionIds !== undefined
-                ? await grantsOf(tx.getDrizzle(), this.tables, storedRoleId)
-                : undefined;
+            let grantsBefore: ReadonlySet<string> | undefined;
             const inheritsBefore =
               changes.childRoleIds !== undefined
                 ? await inheritsOf(tx.getDrizzle(), this.tables, storedRoleId)
@@ -979,6 +976,23 @@ export class RoleMutationService extends BaseService {
               // grants to the Public role), so neither lands between this
               // removal and the insert below.
               await tx.lockRow("roles", storedRoleId);
+              // What the role granted, read under that lock and holding the
+              // rows the delete below removes. A locking read, so on MySQL it
+              // reads what is committed now rather than the snapshot an
+              // earlier read of this transaction fixed: a save that committed
+              // while this one waited is what this one replaces.
+              grantsBefore = new Set(
+                (
+                  await tx.select<{ permissionId: unknown }>(
+                    "role_permissions",
+                    {
+                      columns: ["permissionId"],
+                      where: this.whereEq("roleId", storedRoleId),
+                      forUpdate: true,
+                    }
+                  )
+                ).map(row => String(row.permissionId))
+              );
               // A retired `manage-` permission is stored as the plain four it
               // stands for, so a role saved with one never holds it, read under
               // the lock on each permission row it reads.

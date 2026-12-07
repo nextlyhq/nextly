@@ -374,6 +374,38 @@ describe.each(getConfiguredTestDialects())(
       }
     });
 
+    it("names the key and its maker when a key sets someone's password", async () => {
+      const i = await boot(dialect);
+      const apiKeys = i.t.getService("apiKeyService") as unknown as {
+        createApiKey: (
+          userId: string,
+          input: { name: string; tokenType: string; expiresIn: string }
+        ) => Promise<{ key: string; meta: { id: string } }>;
+      };
+      const { key, meta } = await apiKeys.createApiKey(i.admin, {
+        name: "automation",
+        tokenType: "full-access",
+        expiresIn: "unlimited",
+      });
+      const before = await securityRows(i.t, ["password-changed"]);
+      await ok(
+        await rest({ key }, "PATCH", ["users", i.person], {
+          password: `${PASSWORD}-by-key`,
+        })
+      );
+      expect(
+        (await rowsSince(i.t, ["password-changed"], before)).map(named)
+      ).toEqual([
+        {
+          kind: "password-changed",
+          actorKind: "apiKey",
+          actorUserId: i.admin,
+          targetUserId: i.person,
+          metadata: { apiKeyId: meta.id },
+        },
+      ]);
+    });
+
     it("records a person's own edit as theirs, and not their interface language", async () => {
       const i = await boot(dialect);
       const before = await securityRows(i.t, ["user-updated"]);

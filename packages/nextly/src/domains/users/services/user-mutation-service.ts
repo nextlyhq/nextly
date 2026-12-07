@@ -2340,12 +2340,15 @@ export class UserMutationService extends BaseService {
               );
             }
             // Who is making the change, locked before the account's own row
-            // is written, for the security rows written below.
+            // is written, for the security rows written below; exclusive
+            // where they are changing their own account, whose row is
+            // written next.
             await lockSecurityActor(
               txDb,
               rowLockServer(this.adapter, this.dialect),
               this.tables.users,
-              by
+              by,
+              { writesOwnRow: by?.userId === String(currentUser.id) }
             );
             if (hasFieldUpdates && endsSessions) {
               await updateUserEndingSessions(txDb, this.tables, this.dialect, {

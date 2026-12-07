@@ -22,13 +22,12 @@
  * silently. Each is declared with its Type, its label and the facts its rows
  * may carry.
  *
- * This is a list of CANDIDATES, never of grants. Every consumer still asks
- * `canReadEntity` per name, and each has a real answer: `read-email-providers`,
- * `read-email-templates`, `read-settings`, `read-content-releases` and
- * `read-email-deliveries` are
- * seeded permissions (`permission-seed-service`) that `routeHandler` already
- * authorizes the corresponding routes with. Appending a name here widens what may be CONSIDERED, never what is
- * allowed.
+ * This is a list of CANDIDATES, never of grants. Each namespace states the
+ * permission its rows are read with (`readWith`), the seeded one its own
+ * screen's route is authorized with, or `null` for owners only; a reader is
+ * asked for that permission, never for the namespace's name, which no
+ * content type is kept from taking. Appending a name here widens what may be
+ * CONSIDERED, never what is allowed.
  *
  * A new `recordSettingsActivity` namespace belongs in this list: a namespace
  * not declared here keeps no facts on its rows. It is deliberately
@@ -73,6 +72,23 @@ export type SettingsActivityNamespace =
 const CHANGED_FIELDS = "changedFields";
 
 /**
+ * A settings namespace's declaration: its Type, label and facts, and who may
+ * read its rows.
+ */
+export interface SettingsActivityKindDeclaration
+  extends ActivityKindDeclaration {
+  /**
+   * The permission, spelled as stored, a reader needs for this namespace's
+   * rows: the one its own screen asks. `null` for rows only owners read.
+   *
+   * Always stated, never inferred from the namespace's name: a namespace's
+   * name is not a reserved one, so a content type of the same name would
+   * otherwise hand its own read rule to these rows.
+   */
+  readonly readWith: string | null;
+}
+
+/**
  * Each settings namespace with its Type, its label and the facts its rows may
  * carry beside the changed field names: the one home of what these kinds of
  * row are.
@@ -81,11 +97,13 @@ export const SETTINGS_ACTIVITY_KINDS = {
   "email-providers": {
     type: "settings",
     label: "Email providers",
+    readWith: "read-email-providers",
     facts: ["providerType", CHANGED_FIELDS],
   },
   "email-templates": {
     type: "settings",
     label: "Email templates",
+    readWith: "read-email-templates",
     facts: ["templateKind", "operation", CHANGED_FIELDS],
   },
   // The site's settings, a plugin's, and a workflow's (entries
@@ -95,6 +113,7 @@ export const SETTINGS_ACTIVITY_KINDS = {
   settings: {
     type: "settings",
     label: "Settings",
+    readWith: "read-settings",
     facts: ["area", "plugin", "workflow", "grants", CHANGED_FIELDS],
   },
   // Webhook endpoints made, changed, switched off or on, deleted, and their
@@ -108,16 +127,18 @@ export const SETTINGS_ACTIVITY_KINDS = {
   webhooks: {
     type: "settings",
     label: "Webhooks",
+    readWith: "read-webhooks",
     facts: ["operation", "failures", "status", "resent", CHANGED_FIELDS],
   },
   // Schema Builder saves: a collection's, a Single's or a component's fields
   // saved or the type deleted. One row per save, naming the type and the
   // fields it added, removed and changed, by name; `changedFields` says
-  // whether its fields or which of its own settings moved. No permission is
-  // named after it, so owners read it.
+  // whether its fields or which of its own settings moved. Owners alone read
+  // it: no permission guards the Builder's record.
   schema: {
     type: "data",
     label: "Schema",
+    readWith: null,
     facts: [
       "kind",
       "fieldsAdded",
@@ -132,6 +153,7 @@ export const SETTINGS_ACTIVITY_KINDS = {
   "content-releases": {
     type: "content",
     label: "Releases",
+    readWith: "read-content-releases",
     facts: ["state", CHANGED_FIELDS],
   },
   // Searches of the delivery log by address, and a queued email retried or
@@ -141,9 +163,25 @@ export const SETTINGS_ACTIVITY_KINDS = {
   "email-deliveries": {
     type: "data",
     label: "Email delivery log",
+    readWith: "read-email-deliveries",
     facts: ["found", "operation", CHANGED_FIELDS],
   },
-} as const satisfies Record<SettingsActivityNamespace, ActivityKindDeclaration>;
+} as const satisfies Record<
+  SettingsActivityNamespace,
+  SettingsActivityKindDeclaration
+>;
+
+/**
+ * The permission a namespace's rows are read with, or `null` for rows only
+ * owners read (`readWith`).
+ */
+export function settingsNamespaceReadWith(
+  namespace: SettingsActivityNamespace
+): string | null {
+  const declared: SettingsActivityKindDeclaration =
+    SETTINGS_ACTIVITY_KINDS[namespace];
+  return declared.readWith;
+}
 
 /**
  * Every non-content `activity_log.collection` a production writer emits:

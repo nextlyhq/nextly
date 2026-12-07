@@ -32,8 +32,8 @@ import {
 } from "../../auth/access/rule-language";
 import { scopeHoldsSuperAdmin } from "../../auth/authenticated-scope";
 import {
+  callerHoldsPermission,
   callerIsSuperAdminOrRefuse,
-  canReadEntity,
   entityReadVerdicts,
   getRBACService,
   readAccessCaller,
@@ -71,7 +71,10 @@ import {
 } from "./activity-subject";
 import { CORE_DOTTED_AUDIT_KINDS } from "./core-dotted-kinds";
 import type { SecurityKind } from "./security-kinds";
-import { SETTINGS_ACTIVITY_NAMESPACES } from "./settings-activity-namespaces";
+import {
+  SETTINGS_ACTIVITY_NAMESPACES,
+  settingsNamespaceReadWith,
+} from "./settings-activity-namespaces";
 
 /**
  * The permission that opens the Activity log: `read-activity-log`, shown as
@@ -233,8 +236,8 @@ function samePerson(auth: AuthContext, caller: ReadCaller): boolean {
 }
 
 /**
- * The settings areas whose activity a reader may read, each asked of the one
- * entity read decision. Unlike a list of what is readable, a check that fails
+ * The settings areas whose activity a reader may read, each asked of the
+ * permission the area states. Unlike a list of what is readable, a check that fails
  * is not read as a refusal of that area alone: it fails the whole reader, so a
  * reader whose access was only partly worked out is shown no rows.
  */
@@ -242,9 +245,15 @@ async function readableAreas(
   access: ReturnType<typeof readAccessCaller>
 ): Promise<ReadonlySet<string>> {
   const verdicts = await Promise.all(
-    SETTINGS_ACTIVITY_NAMESPACES.map(
-      async area => [area, await canReadEntity(area, access)] as const
-    )
+    SETTINGS_ACTIVITY_NAMESPACES.map(async area => {
+      // Asked for the permission the namespace states, never for its name:
+      // a content type of that name has a read rule of its own. Owners pass
+      // every area apart, so `null` reads as no one else.
+      const readWith = settingsNamespaceReadWith(area);
+      const may =
+        readWith !== null && (await callerHoldsPermission(readWith, access));
+      return [area, may] as const;
+    })
   );
   return new Set(verdicts.filter(([, may]) => may).map(([area]) => area));
 }

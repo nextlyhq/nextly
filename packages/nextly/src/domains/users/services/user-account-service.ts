@@ -233,11 +233,13 @@ export class UserAccountService extends BaseService {
       // The edit and its row in one transaction, the person named as who
       // made it: the row commits with the edit, or neither does.
       await this.withTransaction(async tx => {
+        // Exclusive from the start: the edit writes this same row next.
         await lockSecurityActor(
           tx,
           rowLockServer(this.adapter, this.dialect),
           users,
-          { userId: self, actor: { type: "user", id: self } }
+          { userId: self, actor: { type: "user", id: self } },
+          { writesOwnRow: true }
         );
         await (tx as typeof this.db)
           .update(users)
@@ -332,11 +334,13 @@ export class UserAccountService extends BaseService {
 
     try {
       await this.withTransaction(async tx => {
+        // Exclusive where who sets it is the account it is set on.
         await lockSecurityActor(
           tx,
           rowLockServer(this.adapter, this.dialect),
           this.tables.users,
-          by
+          by,
+          { writesOwnRow: by?.userId === String(user.id) }
         );
         await updateUserEndingSessions(
           tx as PasswordWriteTx,

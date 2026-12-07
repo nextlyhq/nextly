@@ -79,12 +79,19 @@ export interface ActorLockDb {
  * assignment row, which its foreign keys reach: each would wait on the
  * other. Taken first, every one of them locks the account before the rows
  * that belong to it, as a deletion does. SQLite takes no row lock.
+ *
+ * `writesOwnRow` is for a change that then writes the actor's own account
+ * row: a person editing their own details or password. The lock is taken
+ * exclusive from the start there. A shared lock the change then upgraded to
+ * write the row would deadlock against the same change made at the same
+ * moment, each holding the share the other's write waits on.
  */
 export async function lockSecurityActor(
   tx: unknown,
   server: RowLockServer,
   users: { id: Column },
-  by: SecurityActor | undefined
+  by: SecurityActor | undefined,
+  options: { writesOwnRow?: boolean } = {}
 ): Promise<void> {
   if (!by?.userId) return;
   await readUnderRowLock(
@@ -94,6 +101,6 @@ export async function lockSecurityActor(
       .where(eq(users.id, by.userId))
       .limit(1),
     server,
-    "existence-check"
+    options.writesOwnRow === true ? "exclusive" : "existence-check"
   );
 }

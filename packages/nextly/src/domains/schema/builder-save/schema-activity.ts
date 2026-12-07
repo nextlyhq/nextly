@@ -46,6 +46,46 @@ const KIND_OF: Record<NonNullable<CollectionSave["kind"]>, SavedKind> = {
 type FieldList = UiSchemaEntity["fields"];
 
 /**
+ * A definition as it compares: its keys in one order, and a setting left at
+ * its default read as the setting left out. The definition file, the
+ * registry row and the request each spell the same definition their own
+ * way: one leaves `localized` out where another says `false`, and keys come
+ * back in another order. Neither is a change.
+ */
+function definitionShape(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(definitionShape);
+  if (value === null || typeof value !== "object") return value;
+  const kept: Array<[string, unknown]> = [];
+  for (const key of Object.keys(value).sort()) {
+    const inner = definitionShape((value as Record<string, unknown>)[key]);
+    if (isDefault(inner)) continue;
+    kept.push([key, inner]);
+  }
+  return Object.fromEntries(kept);
+}
+
+/** A setting as it compares, its default and its absence alike. */
+function comparable(value: unknown): string {
+  const shape = definitionShape(value);
+  return isDefault(shape) ? "" : JSON.stringify(shape);
+}
+
+/** Whether a setting's value is what leaving it out means. */
+function isDefault(value: unknown): boolean {
+  return (
+    value === undefined ||
+    value === null ||
+    value === false ||
+    value === "" ||
+    (Array.isArray(value) && value.length === 0) ||
+    (typeof value === "object" &&
+      value !== null &&
+      !Array.isArray(value) &&
+      Object.keys(value).length === 0)
+  );
+}
+
+/**
  * The fields of a list by name. A group that lays its fields out has no name
  * of its own and stores them where it sits, so its fields are read as the
  * list's.
@@ -78,8 +118,7 @@ function schemaSaveChanges(save: CollectionSave): {
 } {
   const before = fieldsByName(save.previous?.fields);
   const after = fieldsByName(save.entity?.fields);
-  const same = (a: unknown, b: unknown) =>
-    JSON.stringify(a) === JSON.stringify(b);
+  const same = (a: unknown, b: unknown) => comparable(a) === comparable(b);
   const settings = new Set([
     ...Object.keys(save.previous ?? {}),
     ...Object.keys(save.entity ?? {}),

@@ -260,6 +260,27 @@ describe.each(getConfiguredTestDialects())(
       expect(schemaCalls[0]?.tx).toBeDefined();
     });
 
+    it("writes no row for a save that only spells its defaults differently", async () => {
+      await save({
+        slug: "posts",
+        previous: null,
+        entity: posts([text("title")]),
+        change: "create",
+      });
+      // The same definition: `localized` left out against `false`, a field's
+      // `required: false` spelled out, and its keys in another order.
+      await save({
+        slug: "posts",
+        previous: posts([text("title")]),
+        entity: {
+          ...posts([{ type: "text", required: false, name: "title" } as never]),
+          localized: false,
+        } as UiSchemaEntity,
+        change: "update",
+      });
+      expect((await rows()).map(row => row.action)).toEqual(["create"]);
+    });
+
     it("writes no row for a save no request made", async () => {
       await writeCollectionSave(deps(), {
         slug: "posts",

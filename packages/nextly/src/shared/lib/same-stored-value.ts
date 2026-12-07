@@ -22,7 +22,9 @@ export function sameStoredValue(stored: unknown, next: unknown): boolean {
 function normalised(value: unknown): unknown {
   if (value instanceof Date) return value.getTime();
   if (typeof value !== "string") return value;
-  const time = /^\d{4}-\d{2}-\d{2}T/.test(value) ? Date.parse(value) : NaN;
+  // An instant, or a calendar day as a date field is sent, which `Date.parse`
+  // reads as that day's UTC midnight: how a date column stores it.
+  const time = /^\d{4}-\d{2}-\d{2}(T|$)/.test(value) ? Date.parse(value) : NaN;
   if (!Number.isNaN(time)) return time;
   if (value.startsWith("{") || value.startsWith("[")) {
     try {

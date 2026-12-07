@@ -207,7 +207,6 @@ export class RolePermissionService extends BaseService {
           this.withTransaction(async txRaw => {
             const tx = txRaw as TransactionLike;
             await this.lockActor(txRaw, by);
-            const held = await grantsOf(txRaw, this.tables, roleId);
             const permissionData = {
               id: newPermId,
               name: permName,
@@ -238,6 +237,11 @@ export class RolePermissionService extends BaseService {
             } else {
               await rpInsert;
             }
+            // The permission did not exist until this transaction made it,
+            // so the role cannot have held it: what it holds now, less it,
+            // is what it held, read as one reading with what it holds now.
+            const held = new Set(await grantsOf(txRaw, this.tables, roleId));
+            held.delete(newPermId);
             await recordRolePermissionsChanged(
               txRaw,
               this.tables,
@@ -410,11 +414,17 @@ export class RolePermissionService extends BaseService {
     // reads above return before anything is queued when there is nothing to change.
     return changingRoleGrants(async () => {
       await this.adapter.transaction(async tx => {
-        // Who is making the change, locked first, and the role's grants
-        // before it, so the save's one row names what it gave and took.
+        // Who is making the change, locked first. What the role held is the
+        // replacement's own reading, taken under the role's lock: a reading
+        // taken before it could predate a save that committed while this one
+        // waited, and MySQL would keep answering from it.
         await this.lockActor(tx, options.by);
-        const held = await this.heldIn(tx, roleId);
-        await this.replaceOn(tx, roleId, permissionIds, options);
+        const { held } = await this.replaceOn(
+          tx,
+          roleId,
+          permissionIds,
+          options
+        );
         await recordRolePermissionsChanged(
           tx,
           this.tables,
@@ -460,7 +470,9 @@ export class RolePermissionService extends BaseService {
     permissionIds: string[],
     options: { leaveOrphanedGrants?: boolean } = {}
   ): Promise<boolean> {
-    return this.replaceOn(tx, roleId, permissionIds, options);
+    return this.replaceOn(tx, roleId, permissionIds, options).then(
+      result => result.changed
+    );
   }
 
   /**
@@ -512,14 +524,15 @@ export class RolePermissionService extends BaseService {
 
   /**
    * Replace `roleId`'s grants with `permissionIds` on `tx`, by difference,
-   * under the lock on the role's row. Returns whether anything changed.
+   * under the lock on the role's row. Returns whether anything changed, and
+   * what the role held when the lock was taken, read under it.
    */
   private async replaceOn(
     tx: TransactionContext,
     roleId: string,
     permissionIds: string[],
     options: { leaveOrphanedGrants?: boolean }
-  ): Promise<boolean> {
+  ): Promise<{ changed: boolean; held: ReadonlySet<string> }> {
     // Each statement binds no more parameters than the adapter says one query
     // may: one per id plus the role's for a removal, and up to one per column
     // for each inserted row, defaults included (`insertAssignments`).
@@ -575,7 +588,7 @@ export class RolePermissionService extends BaseService {
     }
 
     await this.insertAssignments(tx, roleId, missing);
-    return extra.length > 0 || missing.length > 0;
+    return { changed: extra.length > 0 || missing.length > 0, held };
   }
 
   /**
