@@ -17,13 +17,12 @@ import { Link } from "@admin/components/ui/link";
 import { humanizeFieldName } from "@admin/lib/field-label";
 
 import { browserWords, factLines } from "./activity-facts";
-import { doorChoiceLabel } from "./activity-log-address";
 import { fullWhen, type SiteClock } from "./activity-log-time";
 import type {
   ActivityLogActorKind,
   ActivityLogItem,
 } from "./activity-log-types";
-import { personOf, type RowView } from "./activity-row-model";
+import type { RowView } from "./activity-row-model";
 import type { TargetRef } from "./activity-sentences";
 import {
   ActorAvatar,
@@ -31,6 +30,7 @@ import {
   TargetText,
   TypeTag,
 } from "./ActivityLogList";
+import { whoLines, type DetailLine } from "./WhoLines";
 
 /** Each kind of actor, as the panel's sub line names it. */
 const ACTOR_KIND_LABELS: Readonly<Record<ActivityLogActorKind, string>> = {
@@ -42,13 +42,6 @@ const ACTOR_KIND_LABELS: Readonly<Record<ActivityLogActorKind, string>> = {
   release: "Release",
   deployment: "Deployment",
   system: "System",
-};
-
-/** Where an approval was given, as the panel says it. */
-const APPROVAL_PLACES: Readonly<Record<string, string>> = {
-  phone: "On phone",
-  browser: "In the browser",
-  admin: "In the admin",
 };
 
 /** A stored action's word, for a content row that names no event. */
@@ -86,33 +79,6 @@ export interface DetailContext {
   session: string | undefined;
   onWho: (who: string) => void;
   onSession: (session: string) => void;
-}
-
-/** One line of a details list. */
-interface DetailLine {
-  term: string;
-  value: ReactNode;
-  note?: ReactNode;
-  action?: ReactNode;
-}
-
-/** A link-styled button that narrows the list. */
-function ListLink({
-  children,
-  onClick,
-}: {
-  children: ReactNode;
-  onClick: () => void;
-}): JSX.Element {
-  return (
-    <button
-      type="button"
-      className="mt-0.5 block text-left underline underline-offset-2 hover:text-foreground"
-      onClick={onClick}
-    >
-      {children}
-    </button>
-  );
 }
 
 function DetailList({ lines }: { lines: DetailLine[] }): JSX.Element {
@@ -158,154 +124,6 @@ function Section({
       {children}
     </section>
   );
-}
-
-/** Text after `prefix`, when it starts with it: "Till sync" from "API key Till sync". */
-function after(prefix: string, words: string): string {
-  return words.startsWith(prefix) ? words.slice(prefix.length) : words;
-}
-
-/** The "Who" lines: the actor in full, and whoever stood behind it. */
-function whoLines(
-  row: RowView,
-  context: Pick<
-    DetailContext,
-    "sessionsOffered" | "session" | "onWho" | "onSession"
-  >
-): DetailLine[] {
-  const { item, actor } = row;
-  const person = personOf(item);
-  const key = item.actor.key;
-  const forLine = (note: string): DetailLine[] =>
-    person ? [{ term: "For", value: person.name, note }] : [];
-  switch (actor.avatar) {
-    case "anonymous":
-      return [
-        { term: "Who", value: actor.lead, note: "No account was signed in." },
-      ];
-    case "unrecorded":
-      return [{ term: "Who", value: actor.lead }];
-    case "person":
-      return [
-        {
-          term: "Person",
-          value: actor.lead,
-          ...(person?.id
-            ? {
-                action: (
-                  <ListLink onClick={() => context.onWho(`user:${person.id}`)}>
-                    Their activity
-                  </ListLink>
-                ),
-              }
-            : {}),
-        },
-      ];
-    case "agent": {
-      const agent = item.actor.agent;
-      const door = agent?.door ? doorChoiceLabel(agent.door) : undefined;
-      const place =
-        agent?.approvedVia && Object.hasOwn(APPROVAL_PLACES, agent.approvedVia)
-          ? APPROVAL_PLACES[agent.approvedVia]
-          : undefined;
-      const session = agent?.session;
-      return [
-        { term: "Agent", value: actor.lead },
-        ...forLine("The agent can never do more than this person can."),
-        ...(door ? [{ term: "Door", value: door }] : []),
-        ...(key?.name ? [{ term: "Key", value: key.name }] : []),
-        ...(place
-          ? [
-              {
-                term: agent?.decision === "refused" ? "Refused" : "Approved",
-                value: place,
-              },
-            ]
-          : []),
-        ...(session && context.sessionsOffered
-          ? [
-              {
-                term: "Session",
-                value: person ? `${actor.lead} for ${person.name}` : actor.lead,
-                ...(session !== context.session
-                  ? {
-                      action: (
-                        <ListLink onClick={() => context.onSession(session)}>
-                          Show this session
-                        </ListLink>
-                      ),
-                    }
-                  : {}),
-              },
-            ]
-          : []),
-      ];
-    }
-    case "api-key":
-      return [
-        {
-          term: "API key",
-          value: after("API key ", actor.lead),
-          ...(key?.madeBy ? { note: `Made by ${key.madeBy}` } : {}),
-          ...(key?.id
-            ? {
-                action: (
-                  <ListLink onClick={() => context.onWho(`key:${key.id}`)}>
-                    What this key did
-                  </ListLink>
-                ),
-              }
-            : {}),
-        },
-      ];
-    case "automation":
-      return [
-        { term: "Automation", value: actor.lead },
-        ...forLine("It runs as the person who set it up."),
-      ];
-    case "release":
-      return [
-        { term: "Release", value: after("Release ", actor.lead) },
-        ...forLine("It publishes as the person who scheduled it."),
-      ];
-    case "plugin":
-      return [
-        {
-          term: "Plugin",
-          value: after("Plugin ", actor.lead),
-          note: "Its own start-up",
-        },
-      ];
-    case "deployment": {
-      const deployment = item.actor.deployment;
-      return [
-        {
-          term: "Deployment",
-          value: deployment?.host ?? "Unknown host",
-          ...(deployment?.commit
-            ? {
-                note: (
-                  <>
-                    Commit{" "}
-                    <code className="font-mono text-xs">
-                      {deployment.commit}
-                    </code>
-                  </>
-                ),
-              }
-            : {}),
-        },
-      ];
-    }
-    case "system":
-      return [
-        {
-          term: "System",
-          value: "Nextly itself",
-          note: "Work no person or job started",
-        },
-      ];
-  }
 }
 
 /** The action's label: the event, else the stored action, in the read's words. */

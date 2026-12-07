@@ -244,6 +244,37 @@ function windowText(value: unknown): string | undefined {
   return plainText(value);
 }
 
+/** A fact's value in words and tone, or undefined when it is not drawn. */
+type FactFormat = (
+  value: unknown,
+  formatInstant: (iso: string) => string
+) => Pick<FactLine, "value" | "tone"> | undefined;
+
+/** Words alone, or nothing. */
+function words(text: string | undefined): Pick<FactLine, "value"> | undefined {
+  return text === undefined ? undefined : { value: text };
+}
+
+/** An instant on the site's clock, or nothing for a value that is none. */
+const instantFact: FactFormat = (value, formatInstant) =>
+  typeof value === "string" && !Number.isNaN(Date.parse(value))
+    ? { value: formatInstant(value) }
+    : undefined;
+
+/** The facts formatted in a way of their own, by key. */
+const FACT_FORMATS: Readonly<Record<string, FactFormat>> = {
+  run: value => words(runName(value) ?? plainText(value)),
+  outcome: value =>
+    typeof value === "string" && Object.hasOwn(OUTCOMES, value)
+      ? { value: OUTCOMES[value].text, tone: OUTCOMES[value].tone }
+      : undefined,
+  durationMs: value =>
+    typeof value === "number" ? { value: durationText(value) } : undefined,
+  counts: value => words(countsText(value)),
+  startedAt: instantFact,
+  expiresAt: instantFact,
+};
+
 /** One fact's line, or undefined when it is not drawn. */
 function factLine(
   key: string,
@@ -251,42 +282,21 @@ function factLine(
   formatInstant: (iso: string) => string
 ): FactLine | undefined {
   if (UNDRAWN_FACTS.has(key)) return undefined;
+  const format = Object.hasOwn(FACT_FORMATS, key)
+    ? FACT_FORMATS[key]
+    : (raw: unknown) =>
+        words(RETENTION_FACTS.has(key) ? windowText(raw) : plainText(raw));
+  const shown = format(value, formatInstant);
+  if (shown === undefined) return undefined;
   const label = Object.hasOwn(FACT_LABELS, key)
     ? FACT_LABELS[key]
     : sentenceCase(key);
-  const code = CODE_FACTS.has(key) ? { code: true } : {};
-  switch (key) {
-    case "run": {
-      const name = runName(value) ?? plainText(value);
-      return name === undefined ? undefined : { key, label, value: name };
-    }
-    case "outcome": {
-      if (typeof value !== "string" || !Object.hasOwn(OUTCOMES, value)) {
-        return undefined;
-      }
-      return {
-        key,
-        label,
-        value: OUTCOMES[value].text,
-        tone: OUTCOMES[value].tone,
-      };
-    }
-    case "durationMs":
-      return typeof value === "number"
-        ? { key, label, value: durationText(value) }
-        : undefined;
-    case "counts": {
-      const text = countsText(value);
-      return text === undefined ? undefined : { key, label, value: text };
-    }
-    case "startedAt":
-    case "expiresAt":
-      return typeof value === "string" && !Number.isNaN(Date.parse(value))
-        ? { key, label, value: formatInstant(value) }
-        : undefined;
-  }
-  const text = RETENTION_FACTS.has(key) ? windowText(value) : plainText(value);
-  return text === undefined ? undefined : { key, label, value: text, ...code };
+  return {
+    key,
+    label,
+    ...shown,
+    ...(CODE_FACTS.has(key) ? { code: true } : {}),
+  };
 }
 
 /**
