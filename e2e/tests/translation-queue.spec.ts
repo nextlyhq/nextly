@@ -179,9 +179,15 @@ test.describe("the translation queue", () => {
     await publishIn(page, moved.id, "es", { bio: "Traducido una vez." });
     // A second later, so the Spanish is known to be behind.
     await page.waitForTimeout(1100);
+    // Published, as its Spanish was: over a live language a save with no
+    // status is held as a draft, and the live source would not have moved.
     await expectOk(
       await page.request.patch(`${AUTHORS}/${moved.id}`, {
-        data: { bio: "Translated, then changed.", _overwrite: true },
+        data: {
+          bio: "Translated, then changed.",
+          status: "published",
+          _overwrite: true,
+        },
       }),
       "moving the source"
     );
