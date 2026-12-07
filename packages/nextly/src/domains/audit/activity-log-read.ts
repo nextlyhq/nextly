@@ -233,8 +233,11 @@ export interface ActivityLogActor {
   /**
    * @experimental The API key an actor acted with: a key's own row, or an
    * agent acting through one. `name` is the name `words` shows, `null` once
-   * the key is gone. `madeBy` is the maker's name where `words` names them (an
-   * agent acting through the key), and `null` otherwise.
+   * the key is gone. `madeBy` is the name of the person who made the key:
+   * on an agent's row, as `words` names them; on a key's own row, only for a
+   * reader who may read API key changes (an owner, or a reader of the API
+   * keys list, by the rule those rows are read by), and `null` for anyone
+   * else, as it is once the maker is gone.
    */
   key?: { id: string; name: string | null; madeBy: string | null };
   agent?: ActivityLogAgent;
@@ -250,7 +253,10 @@ export interface ActivityLogTarget {
   id?: string;
   /** Its title or name, as the row recorded it or as it is now. */
   label?: string | null;
-  /** Whether it still exists, where the read can say. */
+  /**
+   * Whether it still exists, where the read can say. `false` for an entry or
+   * Single whose document is gone: the row then carries no id or title.
+   */
   exists?: boolean;
 }
 
@@ -1008,12 +1014,13 @@ function principalWordsOf(actor: RowActor, words: string): string {
 }
 
 /**
- * Whether a row's document is gone: it named one, the redaction of a row
- * whose document no longer exists took it out, and it is not a closed
- * collection's row shown to an owner, whose entry still exists.
+ * Whether a row's entry was found deleted, which the visibility pass marks
+ * when it takes the entry out of the row. A row redacted for any other reason
+ * (a closed collection, a link for owners only, a row nothing can judge)
+ * names an entry that may still exist, and is not marked.
  */
 function documentGone(row: Record<string, unknown>): boolean {
-  return row.namedDocument === true && row.closedToOwners !== true;
+  return row.documentGone === true;
 }
 
 /** What an activity row is about. */
@@ -1026,13 +1033,11 @@ function activityTargetOf(row: Record<string, unknown>): ActivityLogTarget {
   ) {
     return { kind: "settings", slug };
   }
-  const gone = documentGone(row);
   if (subject === "single") {
-    return gone
-      ? { kind: "single", slug, exists: false }
-      : { kind: "single", slug, label: textOf(row.entryTitle) };
+    return { kind: "single", slug, label: textOf(row.entryTitle) };
   }
-  if (gone) return { kind: "entry", slug, exists: false };
+  // A Single is replaced rather than removed, so only an entry is ever gone.
+  if (documentGone(row)) return { kind: "entry", slug, exists: false };
   const id = textOf(row.entryId);
   // A row whose entry the rules took out (deleted since, or closed to the
   // reader) names its collection alone.
@@ -1066,16 +1071,13 @@ function securityTargetOf(
       exists: names.keys.has(key),
     };
   }
-  const gone = documentGone(entry.row);
   const single = textOf(metadata?.single);
-  if (single !== null) {
-    return gone
-      ? { kind: "single", slug: single, exists: false }
-      : { kind: "single", slug: single };
-  }
+  if (single !== null) return { kind: "single", slug: single };
   const collection = textOf(metadata?.collection);
   if (collection === null) return null;
-  if (gone) return { kind: "entry", slug: collection, exists: false };
+  if (documentGone(entry.row)) {
+    return { kind: "entry", slug: collection, exists: false };
+  }
   const id = textOf(metadata?.entryId) ?? textOf(metadata?.id);
   return id === null
     ? { kind: "collection", slug: collection }

@@ -168,35 +168,29 @@ export async function resolveActivityViewer(
   if (!samePerson(auth, caller)) return REFUSED;
   try {
     const access = readAccessCaller(caller);
-    // The lists and areas are asked with lookups that fail rather than
-    // refuse, so a check that could not be answered is not read as a list or
-    // area the reader may not open.
-    const [owner, lists, areas, documents] = await Promise.all([
+    const [owner, documents] = await Promise.all([
       ownerOf(access),
-      settledOf(withLookupsThatFail(() => readableLists(auth))),
-      settledOf(withLookupsThatFail(() => readableAreas(access))),
       resolveDocumentVisibilityScope(),
     ]);
     // A registry that could not be listed is a floor, not the registry: a
     // live collection would read as gone, and its rows as nothing anyone can
     // judge. So no row is judged against it.
     if (documents.degraded) return UNRESOLVED;
-    // An owner is shown every list's and area's rows whatever these answer.
-    // Anyone else whose lists or areas could not be worked out is shown no
-    // rows, and told the answer is incomplete.
-    if (!owner.holds && (lists === undefined || areas === undefined)) {
-      getNextlyLogger().warn({
-        msg: "The Activity log could not work out which lists and settings this reader may read, so it shows them no rows.",
-      });
-      return UNRESOLVED;
-    }
+    // The lists and areas are asked with lookups that fail rather than
+    // refuse, as the verdicts are (`logEntityVerdicts`), so a check that
+    // could not be answered fails the reader, who is then told the answer is
+    // incomplete, rather than reading as a list or area they may not open.
+    const [lists, areas] = await withLookupsThatFail(
+      () => Promise.all([readableLists(auth), readableAreas(access)]),
+      owner.holds ? "roles" : "every"
+    );
     return {
       kind: "resolved",
       owner: owner.holds,
       ownerUnknown: owner.unknown,
       caller,
-      lists: lists ?? new Set(),
-      areas: areas ?? new Set(),
+      lists,
+      areas,
       documents,
     };
   } catch (error) {
@@ -205,15 +199,6 @@ export async function resolveActivityViewer(
       error: error instanceof Error ? error.message : String(error),
     });
     return UNRESOLVED;
-  }
-}
-
-/** `work`'s answer, or `undefined` where it failed. */
-async function settledOf<T>(work: Promise<T>): Promise<T | undefined> {
-  try {
-    return await work;
-  } catch {
-    return undefined;
   }
 }
 
@@ -414,17 +399,15 @@ function securityKindRule(kind: string): SecurityKindRule | undefined {
 }
 
 /**
- * Whether `viewer` may be told who made an API key: an owner, or a reader
- * holding the lists a key's own security rows are read under
- * ({@link securityKindRule} of `api-key-created`). The rule that shows them a
- * key's rows is the one that names its maker, not a second one.
+ * Whether `viewer` may be told who made an API key: whether they would be
+ * shown a key's own security row (`api-key-created`, which names its maker),
+ * asked of the need and the check that row is read by, not a second one.
  */
 export function readsKeyMakers(viewer: ActivityViewer): boolean {
   if (viewer.kind !== "resolved") return false;
-  if (viewer.owner) return true;
-  const named = securityKindRule("api-key-created");
-  return (
-    named?.rule === "lists" && named.lists.every(list => viewer.lists.has(list))
+  return meetsWithoutContent(
+    auditNeed({ kind: "api-key-created" }, viewer.documents),
+    viewer
   );
 }
 
@@ -1053,13 +1036,7 @@ function auditWithoutDocument(
   if (metadata === null) return { ...row, metadata: null };
   const kept: Record<string, unknown> = { ...metadata };
   for (const key of DOCUMENT_KEYS) delete kept[key];
-  // Whether its facts named a document, so a reader can tell a deleted
-  // entry's row from one about its whole collection, still without the entry.
-  const namedDocument =
-    row.namedDocument === true ||
-    typeof metadata.entryId === "string" ||
-    typeof metadata.id === "string";
-  return { ...row, metadata: storedAs(row.metadata, kept), namedDocument };
+  return { ...row, metadata: storedAs(row.metadata, kept) };
 }
 
 /**
@@ -1121,7 +1098,12 @@ function refusedContent<T extends ActivityLogRow>(
   slug: string,
   content: ContentVerdicts<T>
 ): T[] {
-  if (content.goneToOwner.has(entry)) return [withoutDocumentFor(entry)];
+  if (content.goneToOwner.has(entry)) {
+    // Marked as gone, as a deleted entry's activity row is
+    // (`keptHistoryOfRemovedDocuments`), so its target says so.
+    const gone = withoutDocumentFor(entry);
+    return [{ ...gone, row: { ...gone.row, documentGone: true } }];
+  }
   const kept = content.redacted.get(entry.row);
   if (kept) return [{ ...entry, row: kept }];
   return content.closedToOwner.has(slug) ? [asClosedToOwners(entry)] : [];
