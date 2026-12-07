@@ -594,6 +594,71 @@ describe("the queue's item", () => {
     ).toBe(true);
   });
 
+  it("goes on to the next page's first field when the loaded items run out", async ({
+    onTestFinished,
+  }) => {
+    // Two pages of one document each: the second only by the first's cursor.
+    const queuePage = (id: string, title: string, nextCursor?: string) => ({
+      items: [
+        {
+          kind: "collection",
+          collection: "pages",
+          collectionLabel: "Pages",
+          id,
+          title,
+          updatedAt: "2026-12-06T10:00:00.000Z",
+          fields: [{ name: "title", label: "Title", state: "outOfDate" }],
+        },
+      ],
+      meta: {
+        total: 2,
+        limit: 50,
+        ...(nextCursor === undefined ? {} : { nextCursor }),
+      },
+    });
+    const { protectedApi } = await import("@admin/lib/api/protectedApi");
+    const realGet = protectedApi.get;
+    const get = vi
+      .spyOn(protectedApi, "get")
+      .mockImplementation(
+        <T,>(path: string): Promise<T> =>
+          path.startsWith("/translations/fields")
+            ? Promise.resolve(
+                (path.includes("cursor=next")
+                  ? queuePage("a2", "Contact")
+                  : queuePage("a1", "About", "next")) as T
+              )
+            : realGet<T>(path)
+      );
+    onTestFinished(() => get.mockRestore());
+    const { TranslationQueue } = await import("../TranslationQueue");
+    renderWithProviders(
+      <TranslationQueue
+        localeParam="es"
+        work="outOfDate"
+        documentParam={{ kind: "collection", slug: "pages", id: "a1" }}
+        fieldParam="title"
+      />
+    );
+    const group = await screen.findByRole("group", { name: "Title" });
+    const input = within(group).getByRole("textbox", { name: "Title" });
+    await userEvent.clear(input);
+    await userEvent.type(input, "Acerca");
+    await userEvent.click(
+      screen.getByRole("button", { name: "Save and next" })
+    );
+    // The saved field was the last one loaded; the run carries on with the
+    // next page's first field rather than ending.
+    await waitFor(() =>
+      expect(new URLSearchParams(window.location.search).get("document")).toBe(
+        "collection:pages:a2"
+      )
+    );
+    expect(new URLSearchParams(window.location.search).get("field")).toBe(
+      "title"
+    );
+  });
+
   it("keeps the item where a save was refused for its own rules", async () => {
     const { QueueItem } = await import("../QueueItem");
     const onSaved = vi.fn();

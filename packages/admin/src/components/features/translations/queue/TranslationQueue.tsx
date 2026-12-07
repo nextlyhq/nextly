@@ -299,8 +299,28 @@ export function TranslationQueue({
   const advanceAfterSave = (served: QueueItemKey) => {
     const key = itemKeyOf(served);
     setRemovedKeys(previous => new Set([...previous, key]));
-    invalidateAfterSave(served);
     const next = nextItemAfter(items, served, key);
+    if (next === undefined && query.hasNextPage) {
+      // The loaded items are done and the server holds more: the next page
+      // is asked for, and the run goes on at its first field. The queue is
+      // refreshed once that page is in, so the refresh cannot cancel it.
+      const loaded = query.data?.pages.length ?? 0;
+      void query.fetchNextPage().then(result => {
+        invalidateAfterSave(served);
+        const arrived = flattenQueueItems(
+          (result.data?.pages.slice(loaded) ?? []).flatMap(
+            page => page.items as QueueDocumentFields[]
+          )
+        ).find(item => {
+          const arrivedKey = itemKeyOf(item);
+          return arrivedKey !== key && !removedKeys.has(arrivedKey);
+        });
+        if (arrived === undefined) clearSelection();
+        else moveTo(arrived);
+      });
+      return;
+    }
+    invalidateAfterSave(served);
     if (next === undefined) {
       // The loaded work is done. The selection clears, and the refetched
       // list — which no longer holds the saved field — says "nothing left"
