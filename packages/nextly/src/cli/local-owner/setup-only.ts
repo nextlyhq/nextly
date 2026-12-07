@@ -108,6 +108,10 @@ export function kindOf(words: string): CommandKind {
 interface LocalOwnerRun {
   command: string;
   kind: CommandKind;
+  /** The command's own options, as Commander parsed them: what it needs may depend on them. */
+  options: Readonly<Record<string, unknown>>;
+  /** The project folder the run works in: `--cwd`, else the folder it was started in. */
+  cwd: string;
   verbose: boolean;
   noColor: boolean;
 }
@@ -118,12 +122,14 @@ let settled: ActingPerson | undefined;
 /** Records the command a run is about to run; the program calls it as each run begins. */
 export function beginLocalOwnerRun(
   command: Command,
-  globals: { verbose?: boolean; color?: boolean }
+  globals: { verbose?: boolean; color?: boolean; cwd?: string }
 ): void {
   const words = commandWords(command);
   run = {
     command: words,
     kind: kindOf(words),
+    options: command.opts(),
+    cwd: globals.cwd ?? process.cwd(),
     verbose: globals.verbose === true,
     noColor: globals.color === false,
   };

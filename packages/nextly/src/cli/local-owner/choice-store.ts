@@ -4,19 +4,24 @@
  *
  * It is the person's own, so it is kept in their Nextly settings folder (`local-settings`) and
  * never in the project: a teammate who clones the project acts as themselves, and `git status`
- * stays clean. One file, `local-owners.json`, private to the person and written whole, holds a
- * choice per key.
+ * stays clean. Each choice is a file of its own in the `local-owners` folder there, private to
+ * the person and written whole, named by a hash of its key. One file per choice means two
+ * processes choosing at once, for two projects, never write over each other's choice: a record
+ * shared by every choice would let the later write put back what it read before the earlier one
+ * landed.
  *
  * The key is the project folder's real path with the database's credential-free target (the
  * words the run's line names it with): two checkouts sharing one database choose apart, a link to
- * the folder is the same project, and no secret of the database URL is ever written.
+ * the folder is the same project, and no secret of the database URL is ever written. Each file
+ * repeats its key, so a file is only ever read as the choice it was written for.
  *
- * A file that exists and cannot be read is refused whole, never read as "nobody chosen": that
- * reading would act as the default administrator in place of the person chosen.
+ * A file that exists and cannot be read is refused, never read as "nobody chosen": that reading
+ * would act as the default administrator in place of the person chosen.
  *
  * @module cli/local-owner/choice-store
  * @experimental
  */
+import { createHash } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
@@ -33,27 +38,28 @@ import {
 
 import type { StoredOwnerChoice } from "./resolve";
 
-/** The record's file name in the settings folder. */
-export const LOCAL_OWNERS_FILE = "local-owners.json";
+/** The folder in the settings folder that holds the choices. */
+export const LOCAL_OWNERS_FOLDER = "local-owners";
 
-/** The version of the record's shape this release writes and reads. */
+/** The version of a choice's shape this release writes and reads. */
 const LOCAL_OWNERS_VERSION = 1;
 
 const ChoiceSchema = z.object({
+  version: z.literal(LOCAL_OWNERS_VERSION),
+  key: z.string(),
   userId: z.string().min(1),
   email: z.string(),
 });
 
-const RecordSchema = z.object({
-  version: z.literal(LOCAL_OWNERS_VERSION),
-  owners: z.record(z.string(), ChoiceSchema),
-});
+/** Where the choices live: a folder of their own in the person's settings folder. */
+export function localOwnersFolder(): string {
+  return join(settingsFolder(), LOCAL_OWNERS_FOLDER);
+}
 
-type OwnersRecord = z.infer<typeof RecordSchema>;
-
-/** Where the record lives: in the person's settings folder. */
-export function localOwnersFile(): string {
-  return join(settingsFolder(), LOCAL_OWNERS_FILE);
+/** The file `key`'s choice is kept in: named by a hash, so no path or target reaches a name. */
+function choiceFile(folder: string, key: string): string {
+  const name = createHash("sha256").update(key).digest("hex").slice(0, 32);
+  return join(folder, `${name}.json`);
 }
 
 /**
@@ -70,61 +76,84 @@ export async function ownerKey(
   return `${real} · ${databaseText(database)}`;
 }
 
-/** The whole record, empty where there is no file; refused where the file cannot be read. */
-async function readRecord(file: string): Promise<OwnersRecord> {
-  const text = await readPrivateFile(file);
-  if (text === null) return { version: LOCAL_OWNERS_VERSION, owners: {} };
+/** The version a parsed file states, if it states one. */
+function versionOf(parsed: unknown): unknown {
+  return typeof parsed === "object" && parsed !== null && "version" in parsed
+    ? parsed.version
+    : undefined;
+}
+
+/** `text`, the contents of `file`, read as the choice for `key`; refused where it is not one. */
+function parseChoice(
+  text: string,
+  file: string,
+  key: string
+): StoredOwnerChoice {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch {
     throw localOwnerSettingsUnreadable(file, "It is not valid JSON.");
   }
-  const version =
-    typeof parsed === "object" && parsed !== null && "version" in parsed
-      ? parsed.version
-      : undefined;
+  const version = versionOf(parsed);
   if (typeof version === "number" && version > LOCAL_OWNERS_VERSION) {
     throw localOwnerSettingsUnreadable(
       file,
       `A newer version of Nextly wrote it (version ${version}; this one reads version ${LOCAL_OWNERS_VERSION}).`
     );
   }
-  const checked = RecordSchema.safeParse(parsed);
+  const checked = ChoiceSchema.safeParse(parsed);
   if (!checked.success) {
     throw localOwnerSettingsUnreadable(
       file,
       "It is not in the shape Nextly writes."
     );
   }
-  return checked.data;
-}
-
-/** The choice kept under `key`, or undefined where none was made. */
-export async function readOwnerChoice(
-  file: string,
-  key: string
-): Promise<StoredOwnerChoice | undefined> {
-  const record = await readRecord(file);
-  return Object.hasOwn(record.owners, key) ? record.owners[key] : undefined;
+  if (checked.data.key !== key) {
+    throw localOwnerSettingsUnreadable(
+      file,
+      "It holds the choice for another project or database."
+    );
+  }
+  return { userId: checked.data.userId, email: checked.data.email };
 }
 
 /**
- * Keeps `choice` under `key`, leaving every other choice as it was. A file this version cannot
- * read is refused, not replaced, so a newer version's record is never lost.
+ * The choice in `file` for `key`, or undefined where there is no file; refused where the file
+ * cannot be read as that choice.
+ */
+async function readChoiceFile(
+  file: string,
+  key: string
+): Promise<StoredOwnerChoice | undefined> {
+  const text = await readPrivateFile(file);
+  return text === null ? undefined : parseChoice(text, file, key);
+}
+
+/** The choice kept under `key` in `folder`, or undefined where none was made. */
+export function readOwnerChoice(
+  folder: string,
+  key: string
+): Promise<StoredOwnerChoice | undefined> {
+  return readChoiceFile(choiceFile(folder, key), key);
+}
+
+/**
+ * Keeps `choice` under `key` in `folder`, touching no other choice. A file this version cannot
+ * read is refused, not replaced, so a newer version's choice is never lost.
  */
 export async function writeOwnerChoice(
-  file: string,
+  folder: string,
   key: string,
   choice: StoredOwnerChoice
 ): Promise<void> {
-  const record = await readRecord(file);
-  const next: OwnersRecord = {
+  const file = choiceFile(folder, key);
+  await readChoiceFile(file, key);
+  const next = {
     version: LOCAL_OWNERS_VERSION,
-    owners: {
-      ...record.owners,
-      [key]: { userId: choice.userId, email: choice.email },
-    },
+    key,
+    userId: choice.userId,
+    email: choice.email,
   };
   await writePrivateFile(file, `${JSON.stringify(next, null, 2)}\n`);
 }

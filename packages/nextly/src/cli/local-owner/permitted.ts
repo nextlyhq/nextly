@@ -1,9 +1,15 @@
 /**
- * What the person the command line acts as may do, asked as the collection gate asks it where no
- * access-control service is running: the permission read from the command's own database, with
- * the super-admin bypass (`hasPermission` with the connection and its dialect). A command has no
- * booted server, so this is the answer the gate's `permissionWithoutService` gives it; a
- * collection's code-defined `access` rule is judged only by a running server.
+ * What the person the command line acts as may do, asked as the admin asks it.
+ *
+ * A collection's or a Single's action goes through the one access gate a request's does
+ * (`collectionGateVerdict`, `singleGateVerdict`): super-admin authority, the person's stored
+ * permissions, then the code-defined `access` rule the configuration declares for it, read from
+ * the command's own database. A rule that answers with a filter allows only the entries it
+ * matches, which a command cannot narrow its work to, so a command treats that answer as a
+ * refusal, as the gate refuses any asker that cannot apply one.
+ *
+ * A system permission (`delete-media`) has no code rule, and is asked as stored, with the
+ * super-admin bypass (`hasPermission` on the command's connection and its dialect).
  *
  * Every permission is spelled as stored (`update-posts`), by `permissionSlug`.
  *
@@ -12,59 +18,141 @@
  */
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
+import type { AccessTarget } from "../../auth/access/decide";
+import {
+  collectionGateVerdict,
+  singleGateVerdict,
+} from "../../auth/access/gate-adapters";
 import { permissionSlug } from "../../schemas/_zod/rbac";
 import { hasPermission } from "../../services/lib/permissions";
 
+import type { CommandNeed } from "./command-needs";
 import type { ResolvedPerson } from "./person";
 
-/** Whether `person` holds `action` on the collection or Single `resource`. */
-function holds(
-  adapter: DrizzleAdapter,
-  person: Pick<ResolvedPerson, "userId">,
-  action: string,
-  resource: string
-): Promise<boolean> {
-  return hasPermission(
-    person.userId,
-    action,
-    resource,
-    adapter.getDrizzle(),
-    adapter.getCapabilities().dialect
-  );
+/** A collection or a Single, as a need names it. */
+export type EntityRef = { kind: "collection" | "single"; slug: string };
+
+/** The code-defined access rules the configuration declares, as the gate reads them. */
+export interface EntityRules {
+  getRegisteredTarget(slug: string): AccessTarget | undefined;
+}
+
+/** What the configuration declares of a collection or a Single: its slug and its rules. */
+interface DeclaredEntity {
+  slug: string;
+  access?: AccessTarget["access"];
 }
 
 /**
- * The permissions `person` lacks of `action` on each of `resources`, spelled as stored, in the
- * order given; none when they hold every one.
+ * The rules `config` declares, for the gate: each collection's and Single's `access`, collections
+ * first, as the access-control service registers them at boot.
  */
-export async function missingPermissions(
-  adapter: DrizzleAdapter,
-  person: Pick<ResolvedPerson, "userId">,
-  action: string,
-  resources: Iterable<string>
-): Promise<string[]> {
-  const missing: string[] = [];
-  for (const resource of new Set(resources)) {
-    if (!(await holds(adapter, person, action, resource))) {
-      missing.push(permissionSlug(action, resource));
+export function entityRulesOf(config: {
+  collections?: readonly DeclaredEntity[];
+  singles?: readonly DeclaredEntity[];
+}): EntityRules {
+  const targets = new Map<string, AccessTarget>();
+  for (const single of config.singles ?? []) {
+    if (single.access) {
+      targets.set(single.slug, {
+        kind: "single",
+        slug: single.slug,
+        access: single.access,
+      });
     }
   }
-  return missing;
+  for (const collection of config.collections ?? []) {
+    if (collection.access) {
+      targets.set(collection.slug, {
+        kind: "collection",
+        slug: collection.slug,
+        access: collection.access,
+      });
+    }
+  }
+  return { getRegisteredTarget: slug => targets.get(slug) };
 }
 
-/** The resources of `resources` on which `person` holds `action`. */
-export async function permittedResources(
+/** Whether `person` may take `action` on `entity`, as the entity's gate judges it. */
+async function mayAct(
   adapter: DrizzleAdapter,
   person: Pick<ResolvedPerson, "userId">,
-  action: string,
-  resources: Iterable<string>
+  action: "read" | "update",
+  entity: EntityRef,
+  rules: EntityRules
+): Promise<boolean> {
+  const db = adapter.getDrizzle();
+  const { dialect } = adapter.getCapabilities();
+  const user = { id: person.userId };
+  const verdict =
+    entity.kind === "collection"
+      ? await collectionGateVerdict({
+          slug: entity.slug,
+          action,
+          user,
+          principal: null,
+          executor: db,
+          rules,
+          // Read from the command's own database, with its dialect's tables.
+          permissionWithoutService: () =>
+            hasPermission(person.userId, action, entity.slug, db, dialect),
+        })
+      : await singleGateVerdict({
+          slug: entity.slug,
+          action,
+          user,
+          principal: null,
+          executor: db,
+          rules,
+        });
+  return verdict.allowed;
+}
+
+/**
+ * The needs `person` does not meet, each spelled as stored, in the order given; none when they
+ * meet every one.
+ */
+export async function unmetNeeds(
+  adapter: DrizzleAdapter,
+  person: Pick<ResolvedPerson, "userId">,
+  needs: readonly CommandNeed[],
+  rules: EntityRules
+): Promise<string[]> {
+  const unmet: string[] = [];
+  for (const need of needs) {
+    const met =
+      need.kind === "system"
+        ? await hasPermission(
+            person.userId,
+            need.action,
+            need.resource,
+            adapter.getDrizzle(),
+            adapter.getCapabilities().dialect
+          )
+        : await mayAct(adapter, person, need.action, need.entity, rules);
+    const slug =
+      need.kind === "system"
+        ? permissionSlug(need.action, need.resource)
+        : permissionSlug(need.action, need.entity.slug);
+    if (!met && !unmet.includes(slug)) unmet.push(slug);
+  }
+  return unmet;
+}
+
+/** The entities of `entities` on which `person` may take `action`, by slug. */
+export async function permittedEntities(
+  adapter: DrizzleAdapter,
+  person: Pick<ResolvedPerson, "userId">,
+  action: "read" | "update",
+  entities: readonly EntityRef[],
+  rules: EntityRules
 ): Promise<Set<string>> {
-  // Read once: an iterable may be a generator, which a second pass would find empty.
-  const asked = [...new Set(resources)];
-  const missing = new Set(
-    await missingPermissions(adapter, person, action, asked)
-  );
-  return new Set(
-    asked.filter(resource => !missing.has(permissionSlug(action, resource)))
-  );
+  const permitted = new Set<string>();
+  for (const entity of entities) {
+    if (permitted.has(entity.slug)) continue;
+    if (await mayAct(adapter, person, action, entity, rules)) {
+      permitted.add(entity.slug);
+    }
+  }
+  return permitted;
 }

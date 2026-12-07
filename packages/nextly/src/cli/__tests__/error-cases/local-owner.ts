@@ -21,7 +21,7 @@ export const LOCAL_OWNER_CASES = {
   LOCAL_OWNER_GONE: () => localOwnerGone("ed@example.com", "deactivated"),
   LOCAL_OWNER_SETTINGS_UNREADABLE: () =>
     localOwnerSettingsUnreadable(
-      "/home/you/.config/nextly-nodejs/local-owners.json",
+      "/home/you/.config/nextly-nodejs/local-owners/5e1c0b9d2f4a6e8c1b3d5f7a9c0e2b4d.json",
       "It is not valid JSON."
     ),
   LOCAL_OWNER_NOT_FOUND: () => localOwnerNotFound("ed@example.com"),

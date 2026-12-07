@@ -18,7 +18,7 @@ import {
 } from "../../../domains/workflows/__tests__/helpers/step-harness";
 import type { TestNextly } from "../../../plugins/test-nextly";
 import type { ActingPersonPlace } from "../../local-owner/acting-person";
-import { LOCAL_OWNERS_FILE } from "../../local-owner/choice-store";
+import { LOCAL_OWNERS_FOLDER } from "../../local-owner/choice-store";
 
 /** The slice of the query builder these writes use. */
 interface Writes {
@@ -90,7 +90,7 @@ export function newPlace(command = "workflow:stranded"): ActingPersonPlace {
   return {
     projectFolder: home,
     database: { target: "localhost:5432/site", dialect: "PostgreSQL" },
-    settingsFile: join(home, "settings", LOCAL_OWNERS_FILE),
+    ownersFolder: join(home, "settings", LOCAL_OWNERS_FOLDER),
     command,
   };
 }

@@ -11,6 +11,7 @@
  */
 import { describe, expect, it } from "vitest";
 
+import { COMMAND_NEEDS } from "../local-owner/command-needs";
 import { COMMAND_KINDS, commandWords, kindOf } from "../local-owner/setup-only";
 import { createProgram } from "../program";
 
@@ -69,5 +70,34 @@ describe("the local owner rule's classification", () => {
 
   it("takes a command it does not know to need a person", () => {
     expect(kindOf("trash restore")).toBe("person");
+  });
+
+  it("says what each command acting as a person needs it to hold, and nothing of setup work", () => {
+    expect(Object.keys(COMMAND_NEEDS).sort()).toEqual(
+      paths.filter(name => kindOf(name) === "person").sort()
+    );
+    const none = { singles: new Set<string>(), fieldGroups: new Set<string>() };
+    // A command that deletes or rewrites data needs a permission of its own; the workflow
+    // commands judge each collection and Single themselves.
+    for (const [name, needs] of Object.entries(COMMAND_NEEDS)) {
+      if (name.startsWith("workflow:")) continue;
+      expect(needs({ collection: "posts" }, none), name).not.toEqual([]);
+    }
+    // A restore is an update of the entity it restores into, of the kind it names.
+    expect(
+      COMMAND_NEEDS["i18n:restore"]?.(
+        { collection: "home" },
+        {
+          singles: new Set(["home"]),
+          fieldGroups: new Set(),
+        }
+      )
+    ).toEqual([
+      {
+        kind: "entity",
+        action: "update",
+        entity: { kind: "single", slug: "home" },
+      },
+    ]);
   });
 });

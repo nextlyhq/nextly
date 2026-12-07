@@ -31,8 +31,8 @@ export interface ActingPersonPlace {
   projectFolder: string;
   /** The database, as the run's line names it. */
   database: Pick<DatabaseTarget, "target" | "dialect">;
-  /** The record of choices (`localOwnersFile()`). */
-  settingsFile: string;
+  /** The record of choices (`localOwnersFolder()`). */
+  ownersFolder: string;
   /** The command, as typed after `nextly`, for the refusal's words. */
   command: string;
 }
@@ -50,7 +50,7 @@ export async function resolveActingPerson(
   let choice;
   try {
     choice = await readOwnerChoice(
-      place.settingsFile,
+      place.ownersFolder,
       await ownerKey(place.projectFolder, place.database)
     );
   } catch (error) {

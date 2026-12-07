@@ -58,8 +58,11 @@ import {
   moverNotLocalOwner,
 } from "../errors/areas/local-owner";
 import {
-  missingPermissions,
-  permittedResources,
+  entityRulesOf,
+  permittedEntities,
+  unmetNeeds,
+  type EntityRef,
+  type EntityRules,
 } from "../local-owner/permitted";
 import type { ActingPerson, ResolvedPerson } from "../local-owner/person";
 import { runActingPerson } from "../local-owner/setup-only";
@@ -72,10 +75,14 @@ import { installRegistryResolver } from "../utils/registry-resolver";
 
 import { commandRun } from "./command-run";
 
-/** What both commands run on: the database, and the configuration's workflows. */
+/**
+ * What both commands run on: the database, the configuration's workflows, and the access rules it
+ * declares, which the person the command acts as is judged by.
+ */
 interface StrandedRun extends StrandedOptions {
   adapter: DrizzleAdapter;
   workflows: Iterable<RegisteredWorkflow>;
+  rules: EntityRules;
 }
 
 /** The scope both commands take: one collection's documents, or one Single's. */
@@ -155,6 +162,7 @@ async function withStrandedRun<T>(
     return await work({
       adapter: drizzleAdapter,
       workflows: registry.values(),
+      rules: entityRulesOf(configResult.config),
       ...scopeOf(options),
     });
   } finally {
@@ -252,8 +260,10 @@ function actingPersonOf(
 }
 
 /**
- * The stranded parts `person` may see: those of the collections and Singles they may read, as
- * the admin's Needs attention shows them. Every part where no person is resolved.
+ * The stranded parts `person` may see: those of the collections and Singles their gate lets them
+ * read, every entry of it, as the admin's Needs attention shows them. A read rule that allows
+ * only some entries hides the collection here, since the list cannot narrow itself to them.
+ * Every part where no person is resolved.
  *
  * @experimental
  */
@@ -263,11 +273,12 @@ export async function strandedSeenBy(
 ): Promise<StrandedReviewState[]> {
   const stranded = await runListStranded(run);
   if (person === undefined) return stranded;
-  const readable = await permittedResources(
+  const readable = await permittedEntities(
     run.adapter,
     person,
     "read",
-    stranded.map(state => state.scopeSlug)
+    stranded.map(state => ({ kind: state.scopeKind, slug: state.scopeSlug })),
+    run.rules
   );
   return stranded.filter(state => readable.has(state.scopeSlug));
 }
@@ -336,19 +347,21 @@ export function moverOf(
  * is attached to. Judged whole rather than by what is stranded now, so a part stranded after the
  * check is still covered by it.
  */
-function moveScope(run: StrandedRun): string[] {
-  if (run.collection !== undefined) return [run.collection];
-  if (run.single !== undefined) return [run.single];
+function moveScope(run: StrandedRun): EntityRef[] {
+  if (run.collection !== undefined) {
+    return [{ kind: "collection", slug: run.collection }];
+  }
+  if (run.single !== undefined) return [{ kind: "single", slug: run.single }];
   return [...run.workflows].flatMap(each => [
-    ...each.collections,
-    ...each.singles,
+    ...each.collections.map(slug => ({ kind: "collection" as const, slug })),
+    ...each.singles.map(slug => ({ kind: "single" as const, slug })),
   ]);
 }
 
 /**
- * Refuses a move by `person` without `update` on every collection and Single it may reach,
- * before anything is read for the move or written: an edit of the document is what a move is.
- * Allowed where no person is resolved.
+ * Refuses a move by `person` unless their gate lets them update every entry of each collection
+ * and Single it may reach, code rules included, before anything is read for the move or written:
+ * an edit of the document is what a move is. Allowed where no person is resolved.
  *
  * @experimental
  */
@@ -357,11 +370,15 @@ export async function refuseMoveUnlessPermitted(
   person: ResolvedPerson | undefined
 ): Promise<void> {
   if (person === undefined) return;
-  const missing = await missingPermissions(
+  const missing = await unmetNeeds(
     run.adapter,
     person,
-    "update",
-    moveScope(run)
+    moveScope(run).map(entity => ({
+      kind: "entity" as const,
+      action: "update" as const,
+      entity,
+    })),
+    run.rules
   );
   if (missing.length > 0) {
     throw actingPersonNotPermitted(
@@ -389,7 +406,7 @@ function dryRunChange(moved: MovedStranded, to: string) {
  * @experimental
  */
 export async function strandedMoveDryRun(
-  run: StrandedRun & MoveOptions & { as: string }
+  run: Omit<StrandedRun, "rules"> & MoveOptions & { as: string }
 ): Promise<DryRunPlan> {
   try {
     const moved = await planMoveStrandedReviewStates(run.adapter, {

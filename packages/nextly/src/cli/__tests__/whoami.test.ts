@@ -6,7 +6,7 @@
  * - once one exists, `nextly whoami` prints `local · <database> · as <name> (<role>)`, the
  *   database named exactly as the run's first line names it;
  * - `nextly whoami --set` keeps the choice in the person's own settings folder and leaves the
- *   project folder exactly as it was.
+ *   project folder exactly as it was, keyed by the project `--cwd` names when it is given.
  *
  * The person's settings folder is a new one: every variable the folder is found from (`HOME`,
  * `XDG_CONFIG_HOME`, `APPDATA`) points into it, so nothing of the machine's own is read or
@@ -14,7 +14,7 @@
  */
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, sep } from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -114,20 +114,44 @@ describe("nextly whoami and the setup-only rule on a new SQLite project", () => 
       expect(folderSnapshot(project)).toEqual(before);
 
       const kept = filesUnder(home).filter(file =>
-        file.endsWith("local-owners.json")
+        file.includes(`${sep}local-owners${sep}`)
       );
       expect(kept).toHaveLength(1);
-      const record = JSON.parse(readFileSync(kept[0] ?? "", "utf8")) as {
-        version: number;
-        owners: Record<string, { email: string }>;
-      };
-      expect(record.version).toBe(1);
-      expect(Object.entries(record.owners)).toEqual([
-        [
-          `${project} · ${project}/data/nextly.db · SQLite`,
-          expect.objectContaining({ email: "ada@example.com" }),
-        ],
-      ]);
+      expect(JSON.parse(readFileSync(kept[0] ?? "", "utf8"))).toEqual({
+        version: 1,
+        key: `${project} · ${project}/data/nextly.db · SQLite`,
+        userId: expect.any(String),
+        email: "ada@example.com",
+      });
+    },
+    NEXTLY_RUN_TIMEOUT
+  );
+
+  it(
+    "keys a choice by the project `--cwd` names, not the folder it was run from",
+    async () => {
+      const parent = dirname(project);
+      const chosen = await runNextly(
+        ["--cwd", project, "whoami", "--set", "ada@example.com"],
+        parent,
+        {
+          DATABASE_URL: `file:${project}/data/nextly.db`,
+          DB_DIALECT: undefined,
+          NODE_ENV: undefined,
+          HOME: home,
+          XDG_CONFIG_HOME: join(home, ".config"),
+          APPDATA: join(home, "AppData"),
+        }
+      );
+      expect(chosen.status, chosen.stderr).toBe(0);
+      const keys = filesUnder(home)
+        .filter(file => file.includes(`${sep}local-owners${sep}`))
+        .map(
+          file =>
+            (JSON.parse(readFileSync(file, "utf8")) as { key: string }).key
+        );
+      // The same choice as the run from inside the project: no second one for the parent folder.
+      expect(keys).toEqual([`${project} · ${project}/data/nextly.db · SQLite`]);
     },
     NEXTLY_RUN_TIMEOUT
   );

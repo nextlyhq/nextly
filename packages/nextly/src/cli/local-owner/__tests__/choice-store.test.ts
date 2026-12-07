@@ -1,12 +1,14 @@
 /**
  * The record of who the command line acts as, per project and database, kept in the person's own
  * settings folder: keyed by the project folder's real path and the database's credential-free
- * target, versioned, private to the person, and refused whole when it cannot be read, rather than
- * read as "nobody chosen", which would act as someone else.
+ * target, one file per key so two processes choosing at once never lose each other's choice,
+ * versioned, private to the person, and refused when it cannot be read, rather than read as
+ * "nobody chosen", which would act as someone else.
  */
 import {
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -21,8 +23,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CliError } from "../../errors";
 import { settingsFolder } from "../../local-settings";
 import {
-  LOCAL_OWNERS_FILE,
-  localOwnersFile,
+  LOCAL_OWNERS_FOLDER,
+  localOwnersFolder,
   ownerKey,
   readOwnerChoice,
   writeOwnerChoice,
@@ -33,10 +35,10 @@ const SQLITE = { target: "/srv/app/data/nextly.db", dialect: "SQLite" };
 const POSTGRES = { target: "localhost:5432/shop", dialect: "PostgreSQL" };
 
 let home: string;
-let file: string;
+let folder: string;
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), "nextly-local-owners-"));
-  file = join(home, "settings", LOCAL_OWNERS_FILE);
+  folder = join(home, "settings", LOCAL_OWNERS_FOLDER);
 });
 afterEach(() => {
   rmSync(home, { recursive: true, force: true });
@@ -45,15 +47,15 @@ afterEach(() => {
 /** What a read ends with: the choice, or the refusal's code. */
 async function readEnd(key: string): Promise<unknown> {
   try {
-    return await readOwnerChoice(file, key);
+    return await readOwnerChoice(folder, key);
   } catch (error) {
     return error instanceof CliError ? error.code : error;
   }
 }
 
 describe("where the record lives", () => {
-  it("is a file of its own in the person's settings folder", () => {
-    expect(localOwnersFile()).toBe(join(settingsFolder(), "local-owners.json"));
+  it("is a folder of its own in the person's settings folder", () => {
+    expect(localOwnersFolder()).toBe(join(settingsFolder(), "local-owners"));
   });
 });
 
@@ -89,9 +91,18 @@ describe("writing and reading a choice", () => {
   });
 
   it("reads back what was written, and keeps every other project's choice", async () => {
-    await writeOwnerChoice(file, "a", { userId: "u1", email: "a@example.com" });
-    await writeOwnerChoice(file, "b", { userId: "u2", email: "b@example.com" });
-    await writeOwnerChoice(file, "a", { userId: "u3", email: "c@example.com" });
+    await writeOwnerChoice(folder, "a", {
+      userId: "u1",
+      email: "a@example.com",
+    });
+    await writeOwnerChoice(folder, "b", {
+      userId: "u2",
+      email: "b@example.com",
+    });
+    await writeOwnerChoice(folder, "a", {
+      userId: "u3",
+      email: "c@example.com",
+    });
     expect(await readEnd("a")).toEqual({
       userId: "u3",
       email: "c@example.com",
@@ -101,42 +112,87 @@ describe("writing and reading a choice", () => {
       email: "b@example.com",
     });
     expect(await readEnd("c")).toBeUndefined();
-    const stored = JSON.parse(readFileSync(file, "utf8")) as {
-      version: number;
-    };
-    expect(stored.version).toBe(1);
+    // One file per choice, each carrying its version and the key it is for.
+    const files = readdirSync(folder);
+    expect(files).toHaveLength(2);
+    const stored = files.map(
+      name =>
+        JSON.parse(readFileSync(join(folder, name), "utf8")) as {
+          version: number;
+          key: string;
+        }
+    );
+    expect(stored.map(one => [one.version, one.key]).sort()).toEqual([
+      [1, "a"],
+      [1, "b"],
+    ]);
   });
 
-  it("keeps the file readable by the person alone", async () => {
+  it("keeps two choices made at the same moment, neither writing over the other", async () => {
+    // Each write reads what is there before it writes; a record shared by every choice would let
+    // the later one put back what it read, without the earlier's choice.
+    const keys = Array.from({ length: 8 }, (_, i) => `project-${i}`);
+    await Promise.all(
+      keys.map(key =>
+        writeOwnerChoice(folder, key, { userId: key, email: `${key}@x.com` })
+      )
+    );
+    for (const key of keys) {
+      expect(await readEnd(key)).toEqual({
+        userId: key,
+        email: `${key}@x.com`,
+      });
+    }
+  });
+
+  it("keeps each file readable by the person alone, in a folder only they can open", async () => {
     if (!posix) return;
-    await writeOwnerChoice(file, "a", { userId: "u1", email: "a@example.com" });
-    expect(statSync(file).mode & 0o777).toBe(0o600);
+    await writeOwnerChoice(folder, "a", {
+      userId: "u1",
+      email: "a@example.com",
+    });
+    const [name] = readdirSync(folder);
+    expect(statSync(join(folder, name ?? "")).mode & 0o777).toBe(0o600);
+    expect(statSync(folder).mode & 0o777).toBe(0o700);
   });
 });
 
 describe("a record that cannot be read", () => {
-  /** Writes `text` where the record lives. */
-  function damage(text: string): void {
-    mkdirSync(join(home, "settings"), { recursive: true });
+  /** Writes `text` where key `a`'s choice is kept, by first keeping one there. */
+  async function damage(text: string): Promise<string> {
+    await writeOwnerChoice(folder, "a", {
+      userId: "u1",
+      email: "a@example.com",
+    });
+    const [name] = readdirSync(folder);
+    const file = join(folder, name ?? "");
     writeFileSync(file, text, { mode: 0o600 });
+    return file;
   }
 
   it("refuses a file that is not JSON", async () => {
-    damage("{ not json");
+    await damage("{ not json");
     expect(await readEnd("a")).toBe("LOCAL_OWNER_SETTINGS_UNREADABLE");
   });
 
   it("refuses a file in a shape it did not write", async () => {
-    damage(JSON.stringify({ version: 1, owners: { a: { userId: 7 } } }));
+    await damage(JSON.stringify({ version: 1, key: "a", userId: 7 }));
+    expect(await readEnd("a")).toBe("LOCAL_OWNER_SETTINGS_UNREADABLE");
+  });
+
+  it("refuses a file kept for another key", async () => {
+    await damage(
+      JSON.stringify({ version: 1, key: "b", userId: "u2", email: "b@x.com" })
+    );
     expect(await readEnd("a")).toBe("LOCAL_OWNER_SETTINGS_UNREADABLE");
   });
 
   it("refuses a file a newer version wrote, and does not write over it", async () => {
-    const newer = JSON.stringify({ version: 2, owners: {} });
-    damage(newer);
+    const newer = JSON.stringify({ version: 2, key: "a" });
+    const file = await damage(newer);
     expect(await readEnd("a")).toBe("LOCAL_OWNER_SETTINGS_UNREADABLE");
     await expect(
-      writeOwnerChoice(file, "a", { userId: "u1", email: "a@example.com" })
+      writeOwnerChoice(folder, "a", { userId: "u1", email: "a@example.com" })
     ).rejects.toMatchObject({ code: "LOCAL_OWNER_SETTINGS_UNREADABLE" });
     expect(readFileSync(file, "utf8")).toBe(newer);
   });

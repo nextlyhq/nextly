@@ -5,8 +5,10 @@
  * there.
  *
  * The command is stopped by the gate every such command meets at its first connection
- * (`holdToLocalPerson`), run as the program runs it: the run begun for `workflow:stranded`, on a
- * database the run reads as on this machine.
+ * (`holdToLocalPerson`), run as the program runs it: the run begun for the command, in a project
+ * folder given as `--cwd` (not the one the process started in), on a database the run reads as on
+ * this machine. The same gate stops a person who lacks a permission the command needs, before
+ * the command reads or writes anything.
  */
 import { rmSync } from "node:fs";
 import { join } from "node:path";
@@ -24,6 +26,10 @@ import { ownerKey, writeOwnerChoice } from "../local-owner/choice-store";
 import { beginLocalOwnerRun, runActingPerson } from "../local-owner/setup-only";
 import { createProgram } from "../program";
 import { createLogger } from "../utils/logger";
+import {
+  giveRole,
+  role,
+} from "../../domains/workflows/__tests__/helpers/step-harness";
 
 import { commandAt } from "./helpers/answer-only-invocations";
 import {
@@ -44,7 +50,7 @@ const DATABASE = {
   place: "local",
 } as const;
 
-const record = vi.hoisted(() => ({ file: "" }));
+const record = vi.hoisted(() => ({ folder: "" }));
 
 vi.mock("../environment", async importOriginal => ({
   ...(await importOriginal<typeof import("../environment")>()),
@@ -53,7 +59,7 @@ vi.mock("../environment", async importOriginal => ({
 
 vi.mock("../local-owner/choice-store", async importOriginal => ({
   ...(await importOriginal<typeof import("../local-owner/choice-store")>()),
-  localOwnersFile: () => record.file,
+  localOwnersFolder: () => record.folder,
 }));
 
 /** `process.exit`, stopped: the test's run ends where the command's would. */
@@ -69,7 +75,7 @@ let folder = "";
 beforeEach(() => {
   const place = newPlace();
   folder = place.projectFolder;
-  record.file = join(folder, "settings", "local-owners.json");
+  record.folder = join(folder, "settings", "local-owners");
 });
 
 afterEach(async () => {
@@ -88,9 +94,9 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
  * `workflow:stranded`'s gate at its first connection: the person it acts as, or the exit code
  * and what it printed.
  */
-async function gate(n: TestNextly) {
+async function gate(n: TestNextly, words = ["workflow:stranded"]) {
   const { holdToLocalPerson } = await import("../local-owner/gate");
-  beginLocalOwnerRun(commandAt(createProgram(), ["workflow:stranded"]), {});
+  beginLocalOwnerRun(commandAt(createProgram(), words), { cwd: folder });
   const printed: string[] = [];
   vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
     printed.push(args.map(String).join(" "));
@@ -128,8 +134,8 @@ function whoami(n: TestNextly): Promise<number> {
     {},
     {
       database: DATABASE,
-      projectFolder: process.cwd(),
-      settingsFile: record.file,
+      projectFolder: folder,
+      ownersFolder: record.folder,
       open: async () => ({ adapter: adapterOf(n), close: async () => {} }),
       write: () => {},
     },
@@ -146,8 +152,9 @@ describe.each(getConfiguredTestDialects())(
       await makeSuperAdmin(n, "ada");
       await account(n, "ed", "Ed", minute(2));
       await writeOwnerChoice(
-        record.file,
-        await ownerKey(process.cwd(), DATABASE),
+        record.folder,
+        // Keyed by the run's project folder, `--cwd`, not the folder the process started in.
+        await ownerKey(folder, DATABASE),
         {
           userId: "ed",
           email: "ed@example.test",
@@ -178,6 +185,46 @@ describe.each(getConfiguredTestDialects())(
         "ed@example.test no longer has an account on this database"
       );
       expect(deleted.printed).toContain("nextly whoami --set <email>");
+    });
+
+    it("stops a person without the permission a command needs, and lets one who holds it through", async () => {
+      const n = await boot(dialect);
+      await account(n, "ada", "Ada", minute(1));
+      await makeSuperAdmin(n, "ada");
+      await account(n, "ed", "Ed", minute(2));
+      await giveRole(
+        n,
+        "ed",
+        await role(n, "event-editor", [["read", "media"]])
+      );
+
+      // The administrator manages background work, as every permission.
+      expect(await gate(n, ["events", "report"])).toMatchObject({
+        code: 0,
+        person: "ada@example.test",
+      });
+
+      await writeOwnerChoice(record.folder, await ownerKey(folder, DATABASE), {
+        userId: "ed",
+        email: "ed@example.test",
+      });
+      const refused = await gate(n, ["events", "report"]);
+      expect(refused.code).toBe(2);
+      expect(refused.printed).toContain("ACTING_PERSON_NOT_PERMITTED");
+      expect(refused.printed).toContain(
+        "Ed may not run `nextly events report` here: it needs `manage-background-jobs`."
+      );
+      expect(runActingPerson()).toBeUndefined();
+
+      await giveRole(
+        n,
+        "ed",
+        await role(n, "job-runner", [["manage", "background-jobs"]])
+      );
+      expect(await gate(n, ["events", "report"])).toMatchObject({
+        code: 0,
+        person: "ed@example.test",
+      });
     });
   }
 );

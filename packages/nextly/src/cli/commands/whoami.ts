@@ -34,7 +34,7 @@ import {
 } from "../errors/areas/local-owner";
 import { resolveActingPerson } from "../local-owner/acting-person";
 import {
-  localOwnersFile,
+  localOwnersFolder,
   ownerKey,
   writeOwnerChoice,
 } from "../local-owner/choice-store";
@@ -65,8 +65,8 @@ export interface WhoamiIo {
   database: Pick<DatabaseTarget, "target" | "dialect" | "place">;
   /** The project folder the command runs in. */
   projectFolder: string;
-  /** The record of choices (`localOwnersFile()`). */
-  settingsFile: string;
+  /** The record of choices (`localOwnersFolder()`). */
+  ownersFolder: string;
   /** Opens the database without creating or changing it; `missing` where it is not there. */
   open(): Promise<OpenDatabase | MissingDatabase>;
   /** Prints one line of the command's answer. */
@@ -109,7 +109,7 @@ async function choose(
     return refuse(logger, localOwnerNotFound(email));
   }
   await writeOwnerChoice(
-    io.settingsFile,
+    io.ownersFolder,
     await ownerKey(io.projectFolder, io.database),
     { userId: person.id, email: person.email }
   );
@@ -154,7 +154,7 @@ export async function runWhoami(
     const person = await resolveActingPerson(opened.adapter, {
       projectFolder: io.projectFolder,
       database: io.database,
-      settingsFile: io.settingsFile,
+      ownersFolder: io.ownersFolder,
       command: "whoami",
     });
     if (person.kind === "refused") return refuse(logger, person.error);
@@ -209,8 +209,9 @@ export async function whoamiAction(
       options,
       {
         database,
-        projectFolder: process.cwd(),
-        settingsFile: localOwnersFile(),
+        // The folder the run works in, `--cwd` included, as the gate keys a choice.
+        projectFolder: options.cwd ?? process.cwd(),
+        ownersFolder: localOwnersFolder(),
         open: () => openReadOnly(options),
         write: line => {
           process.stdout.write(`${line}\n`);

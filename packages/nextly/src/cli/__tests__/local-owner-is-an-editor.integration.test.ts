@@ -2,9 +2,10 @@
  * The command line held to the permissions of the person it acts as, on every configured
  * dialect, with an editor chosen with `nextly whoami --set`:
  * - `workflow:stranded` lists only the parts of the collections the editor may read, where the
- *   administrator sees every one;
+ *   administrator sees every one; a collection whose code-defined rule refuses the editor is not
+ *   listed, though they hold its permission, as the admin would not show it;
  * - `workflow:move-stranded` is refused, moving nothing, while the editor lacks `update` on a
- *   collection in its scope, and names the permission;
+ *   collection in its scope, or its code-defined rule refuses them, and names the permission;
  * - `--as` may only repeat the editor, and is the editor when left out;
  * - a move the editor may make is recorded as the editor, the activity naming them.
  *
@@ -43,6 +44,7 @@ import {
 } from "../commands/workflow-stranded";
 import { resolveActingPerson } from "../local-owner/acting-person";
 import { ownerKey, writeOwnerChoice } from "../local-owner/choice-store";
+import { entityRulesOf } from "../local-owner/permitted";
 import type { ResolvedPerson } from "../local-owner/person";
 
 import {
@@ -76,6 +78,28 @@ const drafts = { status: true, versions: { drafts: true } } as const;
 /** This file's own table prefix, so its tables are never another file's. */
 const TABLE_PREFIX = "loe_";
 
+/** The collections the site declares, each attached to `desk`. */
+const COLLECTIONS = [
+  ...["posts", "pages"].map(slug =>
+    defineCollection({
+      slug,
+      dbName: `${TABLE_PREFIX}${slug}`,
+      ...drafts,
+      workflow: desk,
+      fields: [text({ name: "title" })],
+    })
+  ),
+  // Its code-defined rules refuse everyone but a super-admin, whatever they hold.
+  defineCollection({
+    slug: "locked",
+    dbName: `${TABLE_PREFIX}locked`,
+    ...drafts,
+    workflow: desk,
+    access: { read: () => false, update: () => false },
+    fields: [text({ name: "title" })],
+  }),
+];
+
 let t: TestNextly | undefined;
 const folders: string[] = [];
 
@@ -90,15 +114,7 @@ afterEach(async () => {
 async function boot(dialect: TestDialect): Promise<TestNextly> {
   t = await createTestNextly({
     dialect,
-    collections: ["posts", "pages"].map(slug =>
-      defineCollection({
-        slug,
-        dbName: `${TABLE_PREFIX}${slug}`,
-        ...drafts,
-        workflow: desk,
-        fields: [text({ name: "title" })],
-      })
-    ),
+    collections: COLLECTIONS,
   });
   return t;
 }
@@ -116,11 +132,18 @@ async function install(n: TestNextly, canUpdate: boolean) {
     "ed",
     await role(n, "editor", [
       ["read", "posts"],
+      // Held, and still refused by the collection's own rules.
+      ["read", "locked"],
+      ["update", "locked"],
       ...(canUpdate ? ([["update", "posts"]] as const) : []),
     ])
   );
   const post = await entry(n, "posts");
   const page = await entry(n, "pages");
+  const locked = await entry(n, "locked");
+  await seedState(n, partOf("locked", locked, null), "archive", {
+    definitionHash: HASH,
+  });
   await seedState(n, partOf("posts", post, null), "archive", {
     definitionHash: HASH,
   });
@@ -131,7 +154,7 @@ async function install(n: TestNextly, canUpdate: boolean) {
   folders.push(place.projectFolder);
   const admin = await resolveActingPerson(adapterOf(n), place);
   await writeOwnerChoice(
-    place.settingsFile,
+    place.ownersFolder,
     await ownerKey(place.projectFolder, place.database),
     { userId: "ed", email: "ed@example.test" }
   );
@@ -139,13 +162,14 @@ async function install(n: TestNextly, canUpdate: boolean) {
   if (admin.kind !== "person" || editor.kind !== "person") {
     throw new Error("the install has no person to act as");
   }
-  return { post, page, admin, editor };
+  return { post, page, locked, admin, editor };
 }
 
-/** A command's run over the harness, scoped as `scope` says. */
+/** A command's run over the harness, scoped as `scope` says, with the configuration's rules. */
 const runOf = (n: TestNextly, scope: { collection?: string } = {}) => ({
   adapter: adapterOf(n),
   workflows: registeredWorkflows(),
+  rules: entityRulesOf({ collections: COLLECTIONS }),
   ...scope,
 });
 
@@ -169,7 +193,7 @@ describe.each(getConfiguredTestDialects())(
   dialect => {
     it("lists only what the editor may read, where the administrator sees everything", async () => {
       const n = await boot(dialect);
-      const { post, page, admin, editor } = await install(n, false);
+      const { post, page, locked, admin, editor } = await install(n, false);
       expect(editor).toMatchObject({ email: "ed@example.test", chosen: true });
 
       const seen = async (person: ResolvedPerson) =>
@@ -177,7 +201,7 @@ describe.each(getConfiguredTestDialects())(
           .map(state => `${state.scopeSlug} ${state.entryId}`)
           .sort();
       expect(await seen(admin)).toEqual(
-        [`pages ${page}`, `posts ${post}`].sort()
+        [`locked ${locked}`, `pages ${page}`, `posts ${post}`].sort()
       );
       expect(await seen(editor)).toEqual([`posts ${post}`]);
     });
@@ -193,6 +217,10 @@ describe.each(getConfiguredTestDialects())(
       const unscoped = await refusalOf(n, editor);
       expect(unscoped).toContain("`update-posts`");
       expect(unscoped).toContain("`update-pages`");
+      // The collection's own rule refuses the editor, though they hold `update-locked`.
+      expect(await refusalOf(n, editor, { collection: "locked" })).toBe(
+        "ACTING_PERSON_NOT_PERMITTED: Ed may not run `nextly workflow:move-stranded` here: it needs `update-locked`. Nothing was changed."
+      );
       expect(await refusalOf(n, admin)).toBe("allowed");
       expect(await stateOf(n, partOf("posts", post, null))).toMatchObject({
         stage: "archive",

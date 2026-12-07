@@ -213,7 +213,7 @@ ${pc.bold("Documentation:")}
     // connection to a database on this machine, and setup work never does.
     beginLocalOwnerRun(
       actionCommand,
-      thisCommand.opts<{ verbose?: boolean; color?: boolean }>()
+      thisCommand.opts<{ verbose?: boolean; color?: boolean; cwd?: string }>()
     );
     currentCommand = thisCommand.name();
     // A telemetry command handles its own init, and its dry run must open no

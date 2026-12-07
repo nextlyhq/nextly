@@ -13,7 +13,8 @@
  * Driven through the functions `nextly whoami` and the gate run (`runWhoami`,
  * `resolveActingPerson`), over the harness's own connection.
  */
-import { readFileSync, rmSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -78,7 +79,7 @@ async function whoami(
     {
       database: { ...where.database, place: "local" },
       projectFolder: where.projectFolder,
-      settingsFile: where.settingsFile,
+      ownersFolder: where.ownersFolder,
       open: async () => ({ adapter: adapterOf(n), close: async () => {} }),
       write: line => lines.push(line),
     },
@@ -136,13 +137,18 @@ describe.each(getConfiguredTestDialects())(
         ),
       ]);
       // The choice is kept by id, with the email the account has.
-      const stored = JSON.parse(readFileSync(here.settingsFile, "utf8")) as {
-        version: number;
-        owners: Record<string, unknown>;
-      };
-      expect(stored.version).toBe(1);
-      expect(Object.values(stored.owners)).toEqual([
-        { userId: "bea", email: "bea@example.test" },
+      const kept = readdirSync(here.ownersFolder).map(
+        name =>
+          JSON.parse(
+            readFileSync(join(here.ownersFolder, name), "utf8")
+          ) as Record<string, unknown>
+      );
+      expect(kept).toEqual([
+        expect.objectContaining({
+          version: 1,
+          userId: "bea",
+          email: "bea@example.test",
+        }),
       ]);
 
       // A command needing a person acts as the chosen one now.
@@ -150,7 +156,7 @@ describe.each(getConfiguredTestDialects())(
         "bea@example.test"
       );
       // Another project folder on the same database, with the same record, has made no choice.
-      const elsewhere = { ...place(), settingsFile: here.settingsFile };
+      const elsewhere = { ...place(), ownersFolder: here.ownersFolder };
       expect(who(await resolveActingPerson(adapterOf(n), elsewhere))).toBe(
         "ada@example.test"
       );
