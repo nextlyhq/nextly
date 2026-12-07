@@ -72,7 +72,11 @@ import { cn } from "@admin/lib/utils";
 import { entryApi } from "@admin/services/entryApi";
 import type { PreviewLinkDocument } from "@admin/services/previewLinkApi";
 
-import { DocumentLanguagesButton } from "../../languages-menu/DocumentLanguagesButton";
+import {
+  DocumentLanguagesButton,
+  type DocumentLanguagesButtonProps,
+} from "../../languages-menu/DocumentLanguagesButton";
+import { DocumentLanguagesScope } from "../../languages-menu/DocumentLanguagesScope";
 import { CopyFromLanguageScope } from "../CopyFromLanguageScope";
 import { collectionSourceFetcher } from "../entry-locale-source";
 import { EntryLocaleProvider } from "../EntryLocaleContext";
@@ -1500,6 +1504,41 @@ export function EntryForm({
 
   if (holdReveal) return <>{revealOutline}</>;
 
+  // The Languages button's props, given to the header's button and, under a
+  // document view that draws its own bar, to that bar's. None for an entry
+  // that is not translated.
+  const languagesButton: DocumentLanguagesButtonProps | undefined =
+    mode === "edit" && collection.localized === true
+      ? {
+          document: entry,
+          reviewed: {
+            scopeKind: "collection",
+            scopeSlug: collection.name,
+            entryId: savedEntryId,
+          },
+          hasStatus,
+          editorPath: buildRoute(ROUTES.COLLECTION_ENTRY_EDIT, {
+            slug: collectionSlug,
+            id: savedEntryId,
+          }),
+          locale,
+          // Translating only once the source is read and beside the fields:
+          // while it loads, or after its read fails, the language's row still
+          // offers Translate.
+          translating: translationMode.active,
+          hold: {
+            viewingPastVersion: viewingVersion !== null,
+            recovering,
+            changeAwaiting,
+            documentHeld: lock.actionsDisabled && !readOnlyForReader,
+          },
+          canEdit: !lock.readOnly,
+          onPublishOthers:
+            isSubmitting || lock.actionsDisabled ? undefined : onPublishOthers,
+          panelMode: panel.mode,
+        }
+      : undefined;
+
   // Standalone mode: the trail in the admin's top bar, then the document bar,
   // the banners under it, the title and slug, the fields, and the (optional)
   // right rail. No DocumentTabs and no separate page title h1: the title
@@ -1656,20 +1695,24 @@ export function EntryForm({
                         control={form.control}
                       />
                       {documentView ? (
-                        <DocumentViewBody
-                          view={documentView}
-                          target={{ collectionSlug, entryId: savedEntryId }}
-                          form={form}
-                          lock={lock}
-                          recovery={recovery}
-                          viewingVersion={viewingVersion}
-                          recovering={recovering}
-                          fields={allFields}
-                          // A document view has no header, so the banner goes
-                          // in among its own: an author working in the view
-                          // still sees the document is in a scheduled release.
-                          banner={documentBanner}
-                        />
+                        // The header's Languages button, for the view's own
+                        // bar to place.
+                        <DocumentLanguagesScope button={languagesButton}>
+                          <DocumentViewBody
+                            view={documentView}
+                            target={{ collectionSlug, entryId: savedEntryId }}
+                            form={form}
+                            lock={lock}
+                            recovery={recovery}
+                            viewingVersion={viewingVersion}
+                            recovering={recovering}
+                            fields={allFields}
+                            // A document view has no header, so the banner goes
+                            // in among its own: an author working in the view
+                            // still sees the document is in a scheduled release.
+                            banner={documentBanner}
+                          />
+                        </DocumentLanguagesScope>
                       ) : (
                         <div className={cn("space-y-0", className)}>
                           {/* Its native submit — Enter in a field, or a
@@ -1766,47 +1809,12 @@ export function EntryForm({
                                       // translated: History keeps its word
                                       // longer where none is handed over.
                                       languagesControl={
-                                        mode === "edit" &&
-                                        collection.localized === true ? (
+                                        languagesButton ===
+                                        undefined ? undefined : (
                                           <DocumentLanguagesButton
-                                            document={entry}
-                                            reviewed={{
-                                              scopeKind: "collection",
-                                              scopeSlug: collection.name,
-                                              entryId: savedEntryId,
-                                            }}
-                                            hasStatus={hasStatus}
-                                            editorPath={buildRoute(
-                                              ROUTES.COLLECTION_ENTRY_EDIT,
-                                              {
-                                                slug: collectionSlug,
-                                                id: savedEntryId,
-                                              }
-                                            )}
-                                            locale={locale}
-                                            // Translating only once the source is read and beside the
-                                            // fields: while it loads, or after its read fails, the
-                                            // language's row still offers Translate.
-                                            translating={translationMode.active}
-                                            hold={{
-                                              viewingPastVersion:
-                                                viewingVersion !== null,
-                                              recovering,
-                                              changeAwaiting,
-                                              documentHeld:
-                                                lock.actionsDisabled &&
-                                                !readOnlyForReader,
-                                            }}
-                                            canEdit={!lock.readOnly}
-                                            onPublishOthers={
-                                              isSubmitting ||
-                                              lock.actionsDisabled
-                                                ? undefined
-                                                : onPublishOthers
-                                            }
-                                            panelMode={panel.mode}
+                                            {...languagesButton}
                                           />
-                                        ) : undefined
+                                        )
                                       }
                                       toolbarSlot={versionAwareToolbarSlots(
                                         viewedVersionHost,

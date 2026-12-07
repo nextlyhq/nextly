@@ -16,7 +16,10 @@ import {
   useLatestOptionalCallback,
   type EditorDocumentView,
 } from "@nextlyhq/builder/shell";
-import { DocumentSaveAndPublish } from "@nextlyhq/plugin-sdk/admin";
+import {
+  DocumentLanguages,
+  DocumentSaveAndPublish,
+} from "@nextlyhq/plugin-sdk/admin";
 import * as React from "react";
 
 import { BindingsToFixChip } from "../../bindings-report/BindingsToFixChip";
@@ -344,6 +347,10 @@ const PageBarStart = React.memo(function PageBarStart({
           own design, opening the list; nothing on any other document. */}
       <OwnDesignsChip />
       <HistoryButtons editor={history} inline={inline} />
+      {/* Beside the page's history, as the editor's header has it: the
+          page's languages, on a translated page of a site with more than
+          one; nothing otherwise. */}
+      <BarLanguages />
       {/* The page's data against its limit, after undo and redo, in the
           column that shortens first: shown only once the page nears its
           limit, and only on a page, since a component is read as part of
@@ -352,6 +359,37 @@ const PageBarStart = React.memo(function PageBarStart({
     </>
   );
 });
+
+/**
+ * A phone's window, where the Languages button keeps its globe alone: the
+ * width below which the entry editor's frame is a phone's (its panel a
+ * sheet), and the builder takes the window.
+ */
+const PHONE_WINDOW = "(max-width: 599.98px)";
+
+/** Whether the window is a phone's; false where it can't be asked (a server render). */
+function usePhoneWindow(): boolean {
+  return React.useSyncExternalStore(
+    onChange => {
+      if (typeof window.matchMedia !== "function") return () => {};
+      const query = window.matchMedia(PHONE_WINDOW);
+      query.addEventListener("change", onChange);
+      return () => query.removeEventListener("change", onChange);
+    },
+    () =>
+      typeof window.matchMedia === "function" &&
+      window.matchMedia(PHONE_WINDOW).matches,
+    () => false
+  );
+}
+
+/**
+ * The page's Languages button, the editor's own: its word steps aside for
+ * the globe on a phone, as the editor's does.
+ */
+function BarLanguages(): React.JSX.Element {
+  return <DocumentLanguages iconOnly={usePhoneWindow()} />;
+}
 
 /**
  * The centre of the bar, a page's or a set's.

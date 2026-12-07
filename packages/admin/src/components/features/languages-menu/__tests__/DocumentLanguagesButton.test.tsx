@@ -16,6 +16,10 @@ import {
   DocumentLanguagesButton,
   type DocumentLanguagesButtonProps,
 } from "../DocumentLanguagesButton";
+import {
+  DocumentLanguages,
+  DocumentLanguagesScope,
+} from "../DocumentLanguagesScope";
 
 const { site, permissions, bar, review, mayChange } = vi.hoisted(() => ({
   review: { state: vi.fn() },
@@ -456,6 +460,100 @@ describe("the document's Languages button", () => {
     ({ width, panelMode, word }) => {
       bar.width = width;
       draw({ panelMode });
+      const label = within(screen.getByRole("button")).getByText("Languages");
+      expect(label.classList.contains("sr-only")).toBe(!word);
+    }
+  );
+});
+
+/**
+ * The same button, placed by a document view's bar through the editor's scope (`DocumentLanguages`,
+ * what `@nextlyhq/plugin-sdk/admin` exports): drawn from the props the editor gives its header's,
+ * and nowhere the editor draws none.
+ */
+describe("the document's Languages button, placed by a view's bar", () => {
+  const PROPS: DocumentLanguagesButtonProps = {
+    document,
+    reviewed: REVIEWED,
+    hasStatus: true,
+    editorPath: EDITOR,
+    locale: undefined,
+    translating: false,
+    hold: NOTHING_HELD,
+    canEdit: true,
+    onPublishOthers: undefined,
+    panelMode: "docked",
+  };
+
+  function place(
+    button: DocumentLanguagesButtonProps | undefined,
+    iconOnly?: boolean
+  ) {
+    return render(
+      <DocumentLanguagesScope button={button}>
+        <DocumentLanguages {...(iconOnly === undefined ? {} : { iconOnly })} />
+      </DocumentLanguagesScope>
+    );
+  }
+
+  it("draws the editor's button, saying and doing what the header's does", async () => {
+    const onPublishOthers = vi.fn();
+    permissions.held = ["read-settings"];
+    place({ ...PROPS, locale: "es", onPublishOthers });
+    await userEvent.click(
+      screen.getByRole("button", { name: "Languages, 1 needs attention" })
+    );
+    const menu = await screen.findByRole("menu");
+    expect(item(menu, /^Spanish/)).toHaveAttribute(
+      "href",
+      `${TRANSLATION}?locale=es`
+    );
+    expect(item(menu, /^English/)).toHaveAttribute(
+      "href",
+      `${EDITOR}?locale=en`
+    );
+    expect(item(menu, MANAGE)).not.toBeNull();
+    await userEvent.click(item(menu, PUBLISH) as HTMLElement);
+    expect(onPublishOthers).toHaveBeenCalledOnce();
+  });
+
+  it("holds the languages as the editor holds them", async () => {
+    place({
+      ...PROPS,
+      hold: { ...NOTHING_HELD, viewingPastVersion: true },
+      onPublishOthers: vi.fn(),
+    });
+    await userEvent.click(screen.getByRole("button"));
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).getByText(/past version/)).toBeInTheDocument();
+    expect(item(menu, PUBLISH)).toBeNull();
+  });
+
+  it("draws nothing where the editor draws no button, outside an editor, or on one language", () => {
+    const untranslated = place(undefined);
+    expect(screen.queryByRole("button")).toBeNull();
+    untranslated.unmount();
+
+    const outside = render(<DocumentLanguages />);
+    expect(screen.queryByRole("button")).toBeNull();
+    outside.unmount();
+
+    // The control: the same scope draws it on a site with languages.
+    site.languages = 1;
+    place(PROPS);
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it.each([
+    { where: "a bar with room", iconOnly: undefined, word: true },
+    { where: "a bar that says it is narrow", iconOnly: true, word: false },
+  ] as const)(
+    "shows its word or speaks it, by the view's bar alone, in $where",
+    ({ iconOnly, word }) => {
+      // Neither the header's room nor the editor's panel decides it: the view
+      // draws no header and no panel.
+      bar.width = 320;
+      place({ ...PROPS, panelMode: "sheet" }, iconOnly);
       const label = within(screen.getByRole("button")).getByText("Languages");
       expect(label.classList.contains("sr-only")).toBe(!word);
     }

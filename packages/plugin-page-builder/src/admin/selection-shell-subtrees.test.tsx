@@ -267,6 +267,7 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
   useTrackedWrite: () => () => {},
   useBeforeDocumentAction: () => {},
   useDocumentSession: () => closedDocumentSession(),
+  DocumentLanguages: () => null,
   // Saying whether there is work to save, as the admin's does.
   DocumentSaveAndPublish: () => (
     <p data-testid="save-state">
