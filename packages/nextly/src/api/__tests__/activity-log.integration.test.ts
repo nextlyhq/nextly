@@ -1681,5 +1681,78 @@ describe.each(getConfiguredTestDialects())(
         expect(cut.incomplete, reader).toBe(true);
       }
     });
+
+    it("says whether each row names who acted, by structure rather than words", async () => {
+      const f = await boot(dialect);
+      await insertActivity(f.t, [
+        {
+          id: "by-editor",
+          createdAt: at(9),
+          actorType: "user",
+          userId: f.editor,
+          userName: f.editor,
+          collection: POSTS,
+          subjectKind: "collection",
+        },
+        {
+          id: "by-system",
+          createdAt: at(8),
+          actorType: "system",
+          userId: "system",
+          collection: POSTS,
+          subjectKind: "collection",
+        },
+      ]);
+      await insertSecurity(f.t, [
+        {
+          id: "failed-sign-in",
+          kind: "login-failed",
+          createdAt: at(7),
+          actorKind: "anonymous",
+        },
+        { id: "unrecorded", kind: "csrf-failed", createdAt: at(6) },
+      ]);
+      const read = await page(f.owner, { limit: "100" });
+      const actorOf = (id: string) =>
+        read.items.find(item => item.id === id)?.actor as Item["actor"] & {
+          variant?: string;
+        };
+      expect(actorOf("activity:by-editor")).toMatchObject({
+        kind: "person",
+        variant: "named",
+      });
+      expect(actorOf("activity:by-system")).toMatchObject({
+        kind: "system",
+        variant: "named",
+      });
+      expect(actorOf("security:failed-sign-in")).toMatchObject({
+        kind: "person",
+        variant: "anonymous",
+      });
+      expect(actorOf("security:unrecorded")).toMatchObject({
+        kind: "system",
+        variant: "unrecorded",
+      });
+    });
+
+    it("offers a reader without the settings permission the site's time zone, or none where none is set", async () => {
+      const f = await boot(dialect);
+      const timezoneOf = async () =>
+        (
+          (await (await get(f.editor, ["activity-log", "filters"])).json()) as {
+            timezone: unknown;
+          }
+        ).timezone;
+      // The control: the Editor may not read the settings.
+      expect(
+        (await get(f.editor, ["general-settings"])).status
+      ).toBeGreaterThanOrEqual(400);
+      // None set: none, so days group in the reader's own zone.
+      expect(await timezoneOf()).toBeNull();
+      await f.t
+        .getService("generalSettingsService")
+        .updateSettings({ timezone: "Asia/Karachi" });
+      expect(await timezoneOf()).toBe("Asia/Karachi");
+    });
   }
 );
