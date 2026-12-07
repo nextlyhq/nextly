@@ -31,6 +31,9 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../../plugins/test-nextly";
+import { restoredLanguages } from "../commands/i18n-restore";
+import { ensureI18nArchive } from "../../domains/i18n/migration/ensure-archive";
+import { nextlyI18nArchiveTables } from "../../schemas/nextly-i18n-archive";
 import {
   permittedEntities,
   unmetNeeds,
@@ -159,6 +162,49 @@ describe.each(getConfiguredTestDialects())(
       } finally {
         container.restore(booted);
       }
+    });
+
+    it("reads the languages a restore would write from its archive, the removed ones among them", async () => {
+      const n = await boot(dialect);
+      const adapter = adapterOf(n);
+      // No archive yet: nothing to restore.
+      expect(await restoredLanguages(adapter, "posts", {})).toEqual([]);
+      await ensureI18nArchive(adapter, adapter.getCapabilities().dialect);
+      const { nextlyI18nArchive } = nextlyI18nArchiveTables(
+        adapter.getCapabilities().dialect
+      );
+      const row = (locale: string, field: string, collection = "posts") => ({
+        collection,
+        entityKind: "collection",
+        entryId: "e1",
+        locale,
+        field,
+        value: "x",
+      });
+      await (
+        adapter.getDrizzle() as {
+          insert(table: unknown): { values(rows: unknown[]): Promise<unknown> };
+        }
+      )
+        .insert(nextlyI18nArchive)
+        .values([
+          row("fr", "title"),
+          row("de", "title"),
+          row("de", "summary"),
+          row("es", "title", "pages"),
+        ]);
+
+      expect((await restoredLanguages(adapter, "posts", {})).sort()).toEqual([
+        "de",
+        "fr",
+      ]);
+      expect(
+        await restoredLanguages(adapter, "posts", { field: "summary" })
+      ).toEqual(["de"]);
+      // A named language is the one written, read from nothing.
+      expect(
+        await restoredLanguages(adapter, "posts", { locale: "fr" })
+      ).toEqual(["fr"]);
     });
   }
 );

@@ -23,6 +23,7 @@
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import type { Command } from "commander";
+import { and, eq, getTableName } from "drizzle-orm";
 
 import {
   readStoredFieldGroupTables,
@@ -40,9 +41,11 @@ import {
   restoreI18nArchive,
   type RestoreArchiveResult,
 } from "../../domains/i18n/migration/restore-archive";
+import { toSnakeCase } from "../../domains/schema/services/field-column-descriptor";
 import { loadUiSchema } from "../../domains/schema/ui-schema/loader";
 import { NextlyError } from "../../errors/nextly-error";
 import type { RuleContextConfig } from "../../init/code-rule-context";
+import { nextlyI18nArchiveTables } from "../../schemas/nextly-i18n-archive";
 import { createContext, type CommandContext } from "../context";
 import { reportDryRun, type DryRunChange } from "../dry-run";
 import { exitWithError, type CliError } from "../errors";
@@ -200,19 +203,18 @@ export async function runI18nRestore(
       const restoreArgs = restoreArgsFor(
         await companionOf(adapter, entity, slug)
       );
-      // The languages the restore would write, read as its dry run reads them, judged before it
-      // writes any: archived languages the site no longer configures included.
+      // The languages the restore would write, judged before it writes any: archived languages
+      // the site no longer configures included.
       if (actingAs() !== undefined) {
-        const planned = await restoreI18nArchive({
-          adapter: adapter as unknown as DrizzleAdapter,
-          ...restoreArgs,
-          dryRun: true,
-        });
         await refuseUnlessMayRestore(
           adapter as unknown as DrizzleAdapter,
           entity,
           slug,
-          planned.locales,
+          await restoredLanguages(
+            adapter as unknown as DrizzleAdapter,
+            slug,
+            options
+          ),
           configResult.config
         );
       }
@@ -264,6 +266,46 @@ export async function runI18nRestore(
 function actingAs() {
   const person = runActingPerson();
   return person?.kind === "person" ? person : undefined;
+}
+
+/** The slice of the query builder the archive's languages are read through. */
+interface ArchiveLanguagesDb {
+  selectDistinct(fields: Record<string, unknown>): {
+    from(table: unknown): {
+      where(condition: unknown): Promise<Array<{ locale: unknown }>>;
+    };
+  };
+}
+
+/**
+ * The languages a restore of `slug` would write: the one `--locale` names, or each language the
+ * archive holds for it (and for `--field`, where given), read as one distinct list in the
+ * database rather than with the values. Any kind's rows count, so the list is never narrower
+ * than the restore's.
+ *
+ * @experimental
+ */
+export async function restoredLanguages(
+  adapter: DrizzleAdapter,
+  slug: string,
+  options: Pick<I18nRestoreCommandOptions, "locale" | "field">
+): Promise<string[]> {
+  if (options.locale !== undefined) return [options.locale];
+  const { nextlyI18nArchive } = nextlyI18nArchiveTables(adapter.dialect);
+  if (!(await adapter.tableExists(getTableName(nextlyI18nArchive)))) return [];
+  const rows = await adapter
+    .getDrizzle<ArchiveLanguagesDb>()
+    .selectDistinct({ locale: nextlyI18nArchive.locale })
+    .from(nextlyI18nArchive)
+    .where(
+      and(
+        eq(nextlyI18nArchive.collection, slug),
+        ...(options.field !== undefined
+          ? [eq(nextlyI18nArchive.field, toSnakeCase(options.field))]
+          : [])
+      )
+    );
+  return rows.map(row => String(row.locale));
 }
 
 /**
