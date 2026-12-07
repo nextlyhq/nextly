@@ -283,6 +283,24 @@ describe("the translation queue, per field", () => {
     expect(ids.every(id => seen.includes(id))).toBe(true);
   }, 120_000);
 
+  it("moves past a full page whose rows all hold work the caller may not see", async () => {
+    const t = await boot();
+    const { entry } = writerOf(t);
+    // The one document with readable work, written first so it sorts last.
+    const visible = await createPage(t, { title: "Visible" });
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    // Two newer documents whose only untranslated field is the one no reader
+    // may read: the read returns them, and they hold no work to offer.
+    for (const title of ["Hidden one", "Hidden two"]) {
+      const id = await createPage(t, { title, internal: "Hidden work" });
+      await entry(id, "de", { title: `${title} (de)` });
+    }
+
+    // A limit of two fills the first read with the two hidden-only rows.
+    const pages = await wholeQueue("locale=de&state=missing&limit=2");
+    expect(pages.flatMap(p => p.items).map(d => d.id)).toEqual([visible]);
+  });
+
   it("lists an out-of-date field, and a translation with no recorded origin as may be out of date", async () => {
     const t = await boot();
     const { entry } = writerOf(t);

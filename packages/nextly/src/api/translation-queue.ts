@@ -194,6 +194,11 @@ interface SourceAnswer {
   readCount: number;
   /** Documents left for this source after this page, where its count ran. */
   remaining: number | null;
+  /**
+   * Where the read's last row stands, `[updatedAt, id]`, whether or not that
+   * row held work. Absent where the read returned no rows.
+   */
+  lastRead?: [string, string];
 }
 
 /**
@@ -420,6 +425,7 @@ export const getTranslationQueue = withErrorHandler(async (req: Request) => {
           fields,
         });
       }
+      const lastRow = docs.length > 0 ? docs[docs.length - 1] : undefined;
       return {
         slug: coll.slug,
         failed: false,
@@ -429,6 +435,14 @@ export const getTranslationQueue = withErrorHandler(async (req: Request) => {
           typeof result.data.totalDocs === "number"
             ? result.data.totalDocs
             : null,
+        ...(lastRow === undefined
+          ? {}
+          : {
+              lastRead: [
+                worklistUpdatedAt(lastRow.updatedAt ?? lastRow.updated_at),
+                worklistId(lastRow),
+              ] as [string, string],
+            }),
       };
     }
   );
@@ -485,10 +499,21 @@ export const getTranslationQueue = withErrorHandler(async (req: Request) => {
       includedKeys.has(`${d.collection}:${d.id}`)
     );
     const exhaustedRead = answer.readCount < limit;
-    if (exhaustedRead && served.length === answer.documents.length) {
+    const everyDocumentServed = served.length === answer.documents.length;
+    if (exhaustedRead && everyDocumentServed) {
       // Read to its end, and everything it held is on this page: there is
       // nothing after the last row it served.
       nextCollections[answer.slug] = null;
+      continue;
+    }
+    if (everyDocumentServed && answer.lastRead !== undefined) {
+      // The read filled its limit and everything it kept is on this page —
+      // possibly nothing, where every row it read held no work this caller
+      // may see. The next page starts after the last row READ: the rows past
+      // the last one served held no work, and a page whose rows were all left
+      // out would otherwise be read again from the same place on every page.
+      nextCollections[answer.slug] = answer.lastRead;
+      anyActive = true;
       continue;
     }
     const last = served[served.length - 1];
@@ -504,8 +529,9 @@ export const getTranslationQueue = withErrorHandler(async (req: Request) => {
       ];
       anyActive = true;
     } else if (answer.readCount >= limit) {
-      // Nothing served, position unset, and the read filled its limit: rows
-      // may follow, and only the next page can settle that.
+      // Nothing served, position unset, the read filled its limit, and its
+      // documents all sorted past the cut: they are asked again from the
+      // start, and rows may follow them, which only the next page can settle.
       anyActive = true;
     }
     // Nothing served, position unset, read short: the source held fewer rows
