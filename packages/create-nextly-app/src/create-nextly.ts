@@ -64,7 +64,11 @@ import {
 import { pc, ui as p } from "./output/ui";
 import { CODING_TOOLS, type PlanAnswers } from "./plan";
 import { answersOfOptions, planDatabaseOf } from "./plan/from-flags";
-import { existingTablesWarning, formatPlanWarning } from "./plan/warnings";
+import {
+  type PlanFindings,
+  existingTablesWarning,
+  formatPlanWarning,
+} from "./plan/warnings";
 import { getApproachPromptOptions } from "./prompts/approach";
 import { DATABASE_CONFIGS, DATABASE_LABELS } from "./prompts/database";
 import {
@@ -633,6 +637,9 @@ export async function createNextly(
   }
 
   // --- The connection is tested before anything is written ---
+
+  // What the test finds in the database, for the plan's warnings.
+  const findings: PlanFindings = {};
   //
   // For a run that asked no connection question: without a terminal, or
   // with --yes; and for every dry run, which reports the connection as
@@ -674,6 +681,7 @@ export async function createNextly(
     );
     if (tested.variantWarning) p.log.warn(tested.variantWarning);
     if (tested.existingTables) {
+      findings.existingTables = tested.existingTables;
       p.log.warn(
         formatPlanWarning(existingTablesWarning(tested.existingTables), {
           terminal: Boolean(process.stdout.isTTY),
@@ -727,7 +735,7 @@ export async function createNextly(
 
   // --- Every answer is in and checked; nothing is written yet ---
 
-  options.onAnswered?.(asked);
+  options.onAnswered?.(asked, findings);
   /** A dry run's end: where the project would be, and how to make it. */
   const finishDryRun = () =>
     options.onFinished?.({

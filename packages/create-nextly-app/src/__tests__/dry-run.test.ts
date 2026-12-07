@@ -220,6 +220,25 @@ describe("--dry-run in an existing app", () => {
     expect(documentOf(result).errors[0]?.message).toContain("App Router");
   });
 
+  it("plans the package manager the install uses: a workspace member's is its workspace's", async () => {
+    // Launched through npm, inside a Yarn workspace; the member has no
+    // lockfile of its own, so the install, and the plan, use Yarn.
+    vi.stubEnv("npm_config_user_agent", "npm/10.9.0 node/v24.21.0 linux x64");
+    const root = path.join(dir, "repo");
+    const app = path.join(root, "app");
+    await existingApp(app, { router: "app" });
+    await writeFile(
+      path.join(root, "package.json"),
+      JSON.stringify({ private: true, workspaces: ["app"] })
+    );
+    await writeFile(path.join(root, "yarn.lock"), "# yarn\n");
+    const result = await run([".", "--yes", "--dry-run", "--json"], {
+      cwd: app,
+    });
+    expect(result.code, result.stderr).toBe(0);
+    expect(documentOf(result).result?.plan.packageManager).toBe("yarn");
+  });
+
   it("passes for an app ready for Nextly, writing nothing", async () => {
     const app = path.join(dir, "app");
     await existingApp(app, { router: "app" });

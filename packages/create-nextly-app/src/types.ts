@@ -1,5 +1,6 @@
 import type { GeneratedFiles } from "./generators/generated-files";
 import type { PackageManager, PlanAnswers } from "./plan";
+import type { PlanFindings } from "./plan/warnings";
 
 /**
  * Project type / template selection.
@@ -153,11 +154,12 @@ export interface CreateNextlyOptions {
   dryRun?: boolean;
   /**
    * Called once every answer is in and checked, before anything is written,
-   * with the answers the questions gave (none for a run that asked none).
+   * with the answers the questions gave (none for a run that asked none)
+   * and what the connection test found in the database.
    *
    * @experimental
    */
-  onAnswered?: (asked: PlanAnswers) => void;
+  onAnswered?: (asked: PlanAnswers, findings: PlanFindings) => void;
   /**
    * Called when the project is made, or a dry run has checked everything:
    * the project's folder, and the next steps one line each.

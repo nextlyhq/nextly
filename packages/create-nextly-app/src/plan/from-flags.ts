@@ -13,7 +13,7 @@ import path from "node:path";
 
 import { invalidChoiceMessage } from "../lib/suggest";
 import type { CreateNextlyOptions, DatabaseType, ProjectType } from "../types";
-import { detectPackageManager } from "../utils/detect";
+import { detectAppPackageManager, detectPackageManager } from "../utils/detect";
 
 import { answerApplies, resolvePlan } from "./resolve";
 import {
@@ -322,19 +322,24 @@ function leftOut(key: keyof PlanAnswers, answers: PlanAnswers): string {
 
 /**
  * What the plan reads from this machine, for the project going into
- * `folder`. Coding tools are not detected yet, so all three count as found:
- * the skills a project gets today serve each of them, so a run that asks
- * nothing keeps getting them.
+ * `folder`: its package manager as the install will pick it (an existing
+ * app's own, or its workspace's; a new project's launcher), git, and whether
+ * a repository holds it. Coding tools are not detected yet, so all three
+ * count as found: the skills a project gets today serve each of them, so a
+ * run that asks nothing keeps getting them.
  *
  * @experimental
  */
 export async function planEnvironment(
   folder: string,
+  options: { existingApp?: boolean } = {},
   env: Readonly<Record<string, string | undefined>> = process.env
 ): Promise<PlanEnvironment> {
   return {
     detectedCodingTools: CODING_TOOLS,
-    detectedPackageManager: await detectPackageManager(folder),
+    detectedPackageManager: options.existingApp
+      ? await detectAppPackageManager(folder)
+      : await detectPackageManager(folder),
     gitAvailable: onPath("git", env),
     insideGitRepository: insideGitRepository(folder),
   };

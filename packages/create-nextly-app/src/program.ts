@@ -48,6 +48,7 @@ import {
   type FlagValues,
 } from "./plan/from-flags";
 import { PresetRefusal, readPreset } from "./plan/preset";
+import type { PlanFindings } from "./plan/warnings";
 import {
   DEFAULT_PROJECT_NAME,
   isExistingNextProject,
@@ -261,39 +262,16 @@ async function prepare(
     ? checkApproach(output, options.approach, args)
     : undefined;
 
-  const folder = installInCwd
-    ? cwd
-    : path.join(cwd, projectName ?? DEFAULT_PROJECT_NAME);
-  const env = await planEnvironment(folder);
-  // Nextly added to an existing Next.js app keeps the app's own front end:
-  // it starts Blank, as such a run always has.
-  const existingAppStart: PlanAnswers =
-    flagged.answers.start === undefined &&
-    preset.start === undefined &&
-    (await isExistingNextProject(cwd))
-      ? { start: "blank" }
-      : {};
-  const { answers, notices } = combineAnswers(
-    { ...existingAppStart, ...preset },
+  const { answers, notices, env, plan } = await planFrom(
+    cwd,
+    installInCwd ? undefined : (projectName ?? DEFAULT_PROJECT_NAME),
     flagged.answers,
-    env
+    preset
   );
-  const plan = resolvePlan(answers, env);
-
-  // The database the connection string is for: the one given, or, for a run
-  // that takes the defaults (--yes, or a preset with nothing to ask on), the
-  // server database the plan defaults to (PostgreSQL for Vercel). A SQLite
-  // default takes no connection string, so a string there needs --db.
-  const asksNothing =
-    output.mode === "json" || !stdin.isTTY || options.databaseUrl === "-";
-  const takesDefaults =
-    Boolean(options.yes) || (options.preset !== undefined && asksNothing);
-  const database =
-    answers.db ?? (takesDefaults && plan.db !== "sqlite" ? plan.db : undefined);
   const given = await databaseUrlFrom(
     output,
     options,
-    database && databaseTypeFor(database),
+    connectionDatabase(options, answers, plan, output.mode, stdin),
     stdin,
     args
   );
@@ -313,6 +291,64 @@ async function prepare(
     interactive:
       output.mode === "text" && Boolean(stdin.isTTY) && !given.fromStdin,
   };
+}
+
+/**
+ * The run's answers and plan: the flags' over the preset's, on this
+ * machine, for the project in `cwd`'s `projectName` folder (or `cwd` itself
+ * when none is named).
+ */
+async function planFrom(
+  cwd: string,
+  projectName: string | undefined,
+  flags: PlanAnswers,
+  preset: PlanAnswers
+): Promise<{
+  answers: PlanAnswers;
+  notices: string[];
+  env: PlanEnvironment;
+  plan: SetupPlan;
+}> {
+  // Nextly added to an existing Next.js app keeps the app's own front end:
+  // it starts Blank, as such a run always has. A Plugin is always new.
+  const startGiven = flags.start ?? preset.start;
+  const existingApp =
+    startGiven !== "plugin" && (await isExistingNextProject(cwd));
+  const existingAppStart: PlanAnswers =
+    existingApp && startGiven === undefined ? { start: "blank" } : {};
+  const folder =
+    existingApp || projectName === undefined
+      ? cwd
+      : path.join(cwd, projectName);
+  const env = await planEnvironment(folder, { existingApp });
+  const { answers, notices } = combineAnswers(
+    { ...existingAppStart, ...preset },
+    flags,
+    env
+  );
+  return { answers, notices, env, plan: resolvePlan(answers, env) };
+}
+
+/**
+ * The database a connection string is checked against: the one given, or,
+ * for a run that takes the defaults (--yes, or a preset with nothing to ask
+ * on), the server database the plan defaults to (PostgreSQL for Vercel). A
+ * SQLite default takes no connection string, so a string there needs --db.
+ */
+function connectionDatabase(
+  options: CliOptions,
+  answers: PlanAnswers,
+  plan: SetupPlan,
+  mode: OutputMode,
+  stdin: { isTTY?: boolean }
+): DatabaseType | undefined {
+  const asksNothing =
+    mode === "json" || !stdin.isTTY || options.databaseUrl === "-";
+  const takesDefaults =
+    Boolean(options.yes) || (options.preset !== undefined && asksNothing);
+  const database =
+    answers.db ?? (takesDefaults && plan.db !== "sqlite" ? plan.db : undefined);
+  return database && databaseTypeFor(database);
 }
 
 /** The flags' answers and the preset's, each refused if it can't be read. */
@@ -610,9 +646,13 @@ Exit codes: 0 made (or a dry run found nothing wrong) · 1 could not run
           dryRun: options.dryRun,
           // The questions' answers complete the plan; its warnings, and what
           // this release won't make of it, are said before anything is made.
-          onAnswered: asked => {
+          onAnswered: (asked, findings) => {
             plan = resolvePlan({ ...run.answers, ...asked }, run.env);
-            sayWarnings(output, plan, run.answers, Boolean(options.dryRun));
+            sayWarnings(output, plan, {
+              findings,
+              given: run.answers,
+              dryRun: Boolean(options.dryRun),
+            });
           },
           onFinished: ({ path: projectPath, next }) => {
             finished = true;
@@ -664,14 +704,16 @@ Exit codes: 0 made (or a dry run found nothing wrong) · 1 could not run
 function sayWarnings(
   output: RunOutput,
   plan: SetupPlan,
-  given: PlanAnswers,
-  dryRun: boolean
+  run: { findings: PlanFindings; given: PlanAnswers; dryRun: boolean }
 ): void {
-  for (const warning of planWarnings(plan)) {
+  for (const warning of planWarnings(plan, run.findings)) {
     output.warn(problem(warning.code, warning.message));
+    // The connection test said what it found in the database when it found
+    // it; the rest are said here.
+    if (warning.code === "database-has-tables") continue;
     say(formatPlanWarning(warning, { terminal: textOnTerminal(output.mode) }));
   }
-  for (const gap of dryRun ? [] : notYetCreated(plan, given)) {
+  for (const gap of run.dryRun ? [] : notYetCreated(plan, run.given)) {
     output.warn(gap);
     say(`Note: ${gap.message}`);
   }

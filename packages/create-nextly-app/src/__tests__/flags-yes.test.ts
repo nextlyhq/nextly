@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PINNED, documentOf, run } from "./flags-harness";
 import {
   HERMETIC,
+  TEMPLATES,
   installFakeManagers,
   makeWorkdir,
   removeWorkdir,
@@ -113,5 +114,22 @@ describe("--yes alone", () => {
     );
     expect(without.code).toBe(0);
     expect(without.stderr).not.toContain("git repository");
+  });
+
+  it("with --agents naming some tools says the skills go to every tool's folder", async () => {
+    await installFakeManagers(dir);
+    const flags = ["--start", "blank", ...PINNED, "--skip-install"];
+    const local = ["--local-template", TEMPLATES];
+    const some = await run(
+      ["my-app", "--yes", ...flags, "--agents", "codex", ...local],
+      { cwd: work }
+    );
+    expect(some.code, some.stderr).toBe(0);
+    expect(some.stderr).toContain("skills for every coding tool");
+    const all = await run(["other-app", "--yes", ...flags, ...local], {
+      cwd: work,
+    });
+    expect(all.code, all.stderr).toBe(0);
+    expect(all.stderr).not.toContain("skills for every coding tool");
   });
 });

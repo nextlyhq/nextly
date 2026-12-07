@@ -244,6 +244,35 @@ describe("--json", () => {
     expect(result.stderr).not.toContain("s3cret-pw");
   });
 
+  it("a database that already holds tables is a warning in the document, said once", async () => {
+    connection.result = {
+      ok: true,
+      server: "PostgreSQL 17.2",
+      database: "app",
+      existingTables: "other",
+    };
+    const result = await run(
+      [
+        "my-app",
+        "--yes",
+        "--db",
+        "postgres",
+        "--database-url",
+        "postgresql://localhost:5432/app",
+        "--dry-run",
+        "--json",
+      ],
+      { cwd: work }
+    );
+    expect(result.code, result.stderr).toBe(0);
+    expect(validDocument(result).warnings.map(w => w.code)).toEqual([
+      "database-has-tables",
+    ]);
+    // Said by the connection test, which the prompt layer writes; not again.
+    const said = `${result.shown}\n${result.stderr}`;
+    expect(said.split("already holds tables").length - 1).toBe(1);
+  });
+
   it("NEXTLY_OUTPUT=json asks for the same document", async () => {
     vi.stubEnv("NEXTLY_OUTPUT", "json");
     const result = await run(["my-app", "--yes", "--dry-run"], { cwd: work });
