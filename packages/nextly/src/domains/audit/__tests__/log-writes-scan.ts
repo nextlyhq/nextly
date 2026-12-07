@@ -82,6 +82,12 @@ export interface LogReference {
   sets?: string[];
   /** For a handed-on reference, what it is handed to. */
   to?: string;
+  /**
+   * The function the reference sits in, by the name a reader finds it under:
+   * a declaration's, a method's, or what holds an arrow; `<module>` outside
+   * any. What tells two writes in one file apart.
+   */
+  in: string;
   /** The source text of the reference's enclosing statement or call. */
   text: string;
 }
@@ -227,6 +233,12 @@ interface Alias {
   end: number;
   /** The table it holds; `undefined` where it may hold either. */
   table: string | undefined;
+  /**
+   * A declaration of the name that holds no table: a parameter or a
+   * variable. Found as the innermost binding, it hides any outer alias of
+   * the same name, as the language's own scoping does.
+   */
+  shadow?: true;
 }
 
 /** The function (or the whole file) a binding at `ancestors` is visible in. */
@@ -281,8 +293,14 @@ export class LogWritesScan {
   scanText(text: string, file: string): LogReference[] {
     // Cheap reject: a file naming neither table, by either spelling, cannot
     // reach one through anything this scan follows.
-    const spellings = [...this.sqlNames, ...this.bundleKeys.keys()];
-    if (!spellings.some(spelling => text.includes(spelling))) return [];
+    // The tables' names compared as SQL compares an unquoted name, whatever
+    // the case, as the raw-SQL matcher reads them; the bundle keys are
+    // JavaScript names, compared exactly.
+    const lower = text.toLowerCase();
+    const named =
+      [...this.sqlNames].some(name => lower.includes(name)) ||
+      [...this.bundleKeys.keys()].some(key => text.includes(key));
+    if (!named) return [];
     const source: Source = {
       text,
       program: parseSource(text, file).program,
@@ -292,12 +310,13 @@ export class LogWritesScan {
     const seen = new Set<number>();
     walk(source.program, (node, ancestors) => {
       if (TYPE_ONLY.has(node.type)) return false;
-      const raw = this.rawWriteAt(source, node);
+      const raw = this.rawWriteAt(source, node, aliases);
       if (raw) {
         found.push({
           file,
           line: lineOf(source, node.start),
           use: "raw-write",
+          in: enclosingName(source, ancestors),
           text: raw,
         });
         return false;
@@ -310,6 +329,7 @@ export class LogWritesScan {
         file,
         line: lineOf(source, node.start),
         ...(table ? { table } : {}),
+        in: enclosingName(source, ancestors),
         ...this.classify(source, node, ancestors),
       });
       return false;
@@ -321,7 +341,11 @@ export class LogWritesScan {
    * Raw SQL writing a log: a string or template naming one after a write
    * verb, or a template whose value after a write verb is a reference.
    */
-  private rawWriteAt(source: Source, node: Node): string | null {
+  private rawWriteAt(
+    source: Source,
+    node: Node,
+    aliases: readonly Alias[]
+  ): string | null {
     if (node.type === "Literal" && typeof node.value === "string") {
       return this.rawWrite.test(node.value) ? node.value : null;
     }
@@ -332,11 +356,35 @@ export class LogWritesScan {
       }
       for (let i = 0; i < node.expressions.length; i++) {
         if (!RAW_WRITE_TAIL.test(parts[i] ?? "")) continue;
-        const value = textOf(source, node.expressions[i]);
-        if (this.namesTable(value)) return textOf(source, node);
+        const value = node.expressions[i];
+        if (
+          this.targetsLog(value, aliases) ||
+          this.namesTable(textOf(source, value))
+        ) {
+          return textOf(source, node);
+        }
       }
     }
     return null;
+  }
+
+  /**
+   * Whether a value interpolated as a statement's target holds a log: a
+   * name bound to one, a bundle property, or either through
+   * `sql.identifier(…)`. Read from the bindings the scan already found, so an
+   * alias is followed into raw SQL as it is everywhere else.
+   */
+  private targetsLog(value: Node, aliases: readonly Alias[]): boolean {
+    const bare = unwrap(value);
+    if (
+      bare.type === "CallExpression" &&
+      bare.arguments.length === 1 &&
+      calledName(bare.callee) === "identifier"
+    ) {
+      return this.targetsLog(bare.arguments[0], aliases);
+    }
+    if (bare.type === "Identifier") return aliasAt(bare, aliases) !== undefined;
+    return this.tableOf(bare, aliases) !== undefined;
   }
 
   /** Whether an expression's text spells a table outright. */
@@ -458,7 +506,11 @@ export class LogWritesScan {
     // which is recorded as unknown rather than as the first one seen.
     const add = (a: Alias): boolean => {
       const same = aliases.find(
-        b => b.name === a.name && b.start === a.start && b.end === a.end
+        b =>
+          !b.shadow &&
+          b.name === a.name &&
+          b.start === a.start &&
+          b.end === a.end
       );
       if (!same) {
         aliases.push(a);
@@ -471,10 +523,11 @@ export class LogWritesScan {
       return false;
     };
     const functions = new Map<string, Node>();
-    walk(source.program, node => {
+    walk(source.program, (node, ancestors) => {
       if (node.type === "FunctionDeclaration" && node.id) {
         functions.set(node.id.name, node);
       }
+      aliases.push(...declarationsAt(node, ancestors, source.program));
     });
     for (let changed = true; changed; ) {
       changed = false;
@@ -556,12 +609,11 @@ export class LogWritesScan {
             : undefined;
         if (fn?.type !== "FunctionDeclaration") return [];
         return node.arguments.flatMap((argument, index) => {
-          const param = fn.params[index];
-          return param?.type === "Identifier" &&
-            this.referencesIn(argument, inside, aliases)
+          const param = boundParameter(fn.params[index]);
+          return param !== null && this.referencesIn(argument, inside, aliases)
             ? [
                 {
-                  name: param.name,
+                  name: param,
                   start: fn.start,
                   end: fn.end,
                   table: this.tableOf(argument, aliases),
@@ -584,20 +636,30 @@ export class LogWritesScan {
     ancestors: readonly Node[],
     aliases: readonly Alias[]
   ): boolean {
-    const bare = unwrap(node);
-    if (bare.type === "ConditionalExpression") {
-      return (
-        this.referencesIn(bare.consequent, ancestors, aliases) ||
-        this.referencesIn(bare.alternate, ancestors, aliases)
+    // Each step down keeps the node it leaves as the next one's parent, so a
+    // value under a cast (`auditLog as X`) is judged with the cast above it,
+    // as the walk sees it, rather than with the declaration it sits in.
+    const inside = [...ancestors, node];
+    if (TRANSPARENT.has(node.type)) {
+      return this.referencesIn(
+        (node as Node & { expression: Node }).expression,
+        inside,
+        aliases
       );
     }
-    if (bare.type === "LogicalExpression") {
+    if (node.type === "ConditionalExpression") {
       return (
-        this.referencesIn(bare.left, ancestors, aliases) ||
-        this.referencesIn(bare.right, ancestors, aliases)
+        this.referencesIn(node.consequent, inside, aliases) ||
+        this.referencesIn(node.alternate, inside, aliases)
       );
     }
-    return this.isReference(bare, ancestors, aliases);
+    if (node.type === "LogicalExpression") {
+      return (
+        this.referencesIn(node.left, inside, aliases) ||
+        this.referencesIn(node.right, inside, aliases)
+      );
+    }
+    return this.isReference(node, ancestors, aliases);
   }
 
   /** What a reference does with the table, read from what encloses it. */
@@ -670,23 +732,33 @@ export class LogWritesScan {
     if (method !== null && READ_CALLS.has(method)) return { use: "read" };
     // A function of this file that the table is passed to is followed
     // through its parameter (`aliasesIn`), so what it does there is
-    // reported where it does it.
-    if (
-      call.callee.type === "Identifier" &&
-      this.isLocalFunction(source, call.callee.name)
-    ) {
-      return { use: "followed" };
+    // reported where it does it: only when that parameter is one the scan
+    // binds (a plain name, or one with a default). A destructured or rest
+    // parameter is not followed, so the call is reported as handing the
+    // table on.
+    const local =
+      call.callee.type === "Identifier"
+        ? this.localFunction(source, call.callee.name)
+        : undefined;
+    if (local) {
+      const index = call.arguments.findIndex(argument => argument === at);
+      if (index >= 0 && boundParameter(local.params[index]) !== null) {
+        return { use: "followed" };
+      }
     }
     return { use: "handed-on", to: method ?? textOf(source, call.callee) };
   }
 
-  private isLocalFunction(source: Source, name: string): boolean {
-    let found = false;
+  private localFunction(
+    source: Source,
+    name: string
+  ): (Node & { type: "FunctionDeclaration" }) | undefined {
+    let found: (Node & { type: "FunctionDeclaration" }) | undefined;
     walk(source.program, node => {
       if (node.type === "FunctionDeclaration" && node.id?.name === name) {
-        found = true;
+        found = node;
       }
-      return !found;
+      return found === undefined;
     });
     return found;
   }
@@ -906,9 +978,107 @@ function aliasAt(node: Node, aliases: readonly Alias[]): Alias | undefined {
     if (a.name !== node.name || node.start < a.start || node.end > a.end) {
       continue;
     }
-    if (!found || a.end - a.start < found.end - found.start) found = a;
+    const narrower = !found || a.end - a.start < found.end - found.start;
+    // At one scope the table's binding wins over the plain declaration of
+    // the same name, which is that binding's own declaration.
+    const sameScopeAlias =
+      found !== undefined &&
+      found.shadow === true &&
+      a.shadow !== true &&
+      a.end - a.start === found.end - found.start;
+    if (narrower || sameScopeAlias) found = a;
   }
-  return found;
+  return found?.shadow ? undefined : found;
+}
+
+/**
+ * The names a parameter list or a declaration introduces, as plain
+ * declarations holding no table, each visible where the language makes it:
+ * a parameter in its function, a variable in its function or the file.
+ */
+function declarationsAt(
+  node: Node,
+  ancestors: readonly Node[],
+  program: Program
+): Alias[] {
+  const declared = (names: string[], range: { start: number; end: number }) =>
+    names.map(name => ({
+      name,
+      ...range,
+      table: undefined,
+      shadow: true as const,
+    }));
+  if (
+    node.type === "FunctionDeclaration" ||
+    node.type === "FunctionExpression" ||
+    node.type === "ArrowFunctionExpression"
+  ) {
+    return declared(node.params.flatMap(namesIn), {
+      start: node.start,
+      end: node.end,
+    });
+  }
+  if (node.type === "VariableDeclarator") {
+    return declared(namesIn(node.id), scopeOf(ancestors, program));
+  }
+  return [];
+}
+
+/** Every name a binding pattern binds. */
+function namesIn(pattern: Node): string[] {
+  switch (pattern.type) {
+    case "Identifier":
+      return [pattern.name];
+    case "AssignmentPattern":
+      return namesIn(pattern.left);
+    case "RestElement":
+      return namesIn(pattern.argument);
+    case "ArrayPattern":
+      return pattern.elements.flatMap(each => (each ? namesIn(each) : []));
+    case "ObjectPattern":
+      return pattern.properties.flatMap(each =>
+        each.type === "RestElement" ? namesIn(each) : namesIn(each.value)
+      );
+    default:
+      return [];
+  }
+}
+
+/**
+ * The name a parameter binds when the scan can follow a table into it: a
+ * plain name, or one with a default. Null for a destructured or rest
+ * parameter, or none.
+ */
+function boundParameter(param: Node | undefined): string | null {
+  if (param?.type === "Identifier") return param.name;
+  if (param?.type === "AssignmentPattern" && param.left.type === "Identifier") {
+    return param.left.name;
+  }
+  return null;
+}
+
+/**
+ * The function a node sits in, by the name a reader finds it under: a
+ * declaration's or a method's own, or the variable or class field holding
+ * an arrow or a function expression; `<module>` outside any.
+ */
+function enclosingName(source: Source, ancestors: readonly Node[]): string {
+  for (let i = ancestors.length - 1; i >= 0; i--) {
+    const a = ancestors[i];
+    if (a.type === "FunctionDeclaration" && a.id) return a.id.name;
+    if (a.type === "MethodDefinition" || (a.type === "Property" && a.method)) {
+      return textOf(source, a.key);
+    }
+    const held =
+      (a.type === "VariableDeclarator" || a.type === "PropertyDefinition") &&
+      (ancestors[i + 1]?.type === "ArrowFunctionExpression" ||
+        ancestors[i + 1]?.type === "FunctionExpression");
+    if (held) {
+      const id = a.type === "VariableDeclarator" ? a.id : a.key;
+      if (id.type === "Identifier") return id.name;
+    }
+  }
+  return "<module>";
 }
 
 /** A value through the wrappers that only retype it. */

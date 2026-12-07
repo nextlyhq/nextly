@@ -93,16 +93,58 @@ function placeOf(reference: LogReference): string {
  * are erasure, which removes a person and keeps the record, and the rename,
  * which `renamesOnlyTheCollection` below reads from the rename's own list.
  */
-const EDITORS: Readonly<Record<string, string>> = {
-  "domains/audit/prune.ts delete either log":
-    "The retention pass: deletes the rows past their configured window, from both logs.",
-  "domains/audit/erase-actor-personal-data.ts update activity_log":
-    "Erasing a deleted staff user: their name and email go, the record stays.",
-  "domains/audit/erase-actor-personal-data.ts update audit_log":
-    "Erasing a deleted staff user: the address and client they connected from, and a plugin row's metadata.",
-  "domains/audit/erase-principal.ts update audit_log":
-    "Erasing a person a plugin defines: their address, client and plugin metadata, and their id replaced by a digest.",
+const EDITORS: Readonly<Record<string, { count: number; why: string }>> = {
+  "domains/audit/prune.ts delete either log in pruneTable": {
+    count: 1,
+    why: "The retention pass: deletes the rows past their configured window, from both logs.",
+  },
+  "domains/audit/erase-actor-personal-data.ts update activity_log in eraseActorPersonalData":
+    {
+      count: 1,
+      why: "Erasing a deleted staff user: their name and email go, the record stays.",
+    },
+  "domains/audit/erase-actor-personal-data.ts update audit_log in eraseActorPersonalData":
+    {
+      count: 2,
+      why: "Erasing a deleted staff user: the address and client they connected from, then a plugin row's metadata.",
+    },
+  "domains/audit/erase-principal.ts update audit_log in erasePrincipalAuditRows":
+    {
+      count: 4,
+      why: "Erasing a person a plugin defines: their address and client, plugin metadata, then their id as actor and as target replaced by a digest.",
+    },
 };
+
+/** Where a write is, as `EDITORS` names it: the file, the write, the function. */
+function writePlace(reference: LogReference): string {
+  return `${placeOf(reference)} in ${reference.in}`;
+}
+
+/** How many writes each place makes. */
+function writeCounts(found: readonly LogReference[]): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const reference of found) {
+    if (!WRITES.has(reference.use)) continue;
+    const place = writePlace(reference);
+    counts[place] = (counts[place] ?? 0) + 1;
+  }
+  return counts;
+}
+
+/**
+ * The writes `EDITORS` doesn't approve: a place it doesn't name, or more
+ * writes at one place than it names. Each approved write is counted, so a
+ * second write added beside an approved one, in the same function and of
+ * the same kind, is refused although its file, kind and table are approved.
+ */
+function unapprovedWrites(counts: Record<string, number>): string[] {
+  return Object.entries(counts)
+    .filter(([place, count]) => count > (EDITORS[place]?.count ?? 0))
+    .map(
+      ([place, count]) => `${place} (${count} of ${EDITORS[place]?.count ?? 0})`
+    )
+    .sort();
+}
 
 /**
  * Each place a log is handed to code this file cannot see into, and why that
@@ -230,10 +272,15 @@ describe("only retention deletes and only erasure and a rename edit a log row", 
     expect(Object.values(BUNDLE_KEYS).sort()).toEqual([...LOG_NAMES].sort());
   });
 
-  it("finds a delete or an edit nowhere but in the editors", () => {
-    const writes = references.filter(r => WRITES.has(r.use));
-    expect([...new Set(writes.map(placeOf))].sort()).toEqual(
-      Object.keys(EDITORS).sort()
+  it("finds a delete or an edit nowhere but in the editors, each counted", () => {
+    const counts = writeCounts(references);
+    expect(unapprovedWrites(counts)).toEqual([]);
+    // And every approved write is still there, so the list cannot outlive
+    // what it approves.
+    expect(counts).toEqual(
+      Object.fromEntries(
+        Object.entries(EDITORS).map(([place, { count }]) => [place, count])
+      )
     );
   });
 
@@ -484,6 +531,103 @@ describe("the scan, on a source planted for it", () => {
       "domains/planted/clear-log.ts delete audit_log",
       "domains/planted/clear-log.ts handed-on to get activity_log",
     ]);
+  });
+
+  it("refuses a second write beside an approved one, of the same kind and in the same function", () => {
+    // The retention pass's own delete, planted where it lives, and one more
+    // of the same kind in the same function.
+    const planted = scanPlanted({
+      "domains/audit/prune.ts": `const ACTIVITY_TABLE = "activity_log";
+         const AUTH_TABLE = "audit_log";
+         async function pruneTable(deps, table) {
+           await deps.adapter.delete(table, { and: [] });
+           await deps.adapter.delete(table, { and: [] });
+         }
+         export const prune = (deps, trail) =>
+           pruneTable(deps, trail === "activity" ? ACTIVITY_TABLE : AUTH_TABLE);`,
+    });
+    expect(unapprovedWrites(writeCounts(planted))).toEqual([
+      "domains/audit/prune.ts delete either log in pruneTable (2 of 1)",
+    ]);
+  });
+
+  it("counts an approved place's writes, and refuses one more than it names", () => {
+    // Erasure's four updates in its own function, and a fifth.
+    const update = (set: string) =>
+      `await db.update(auditLog).set({ ${set}: null }).where(x);`;
+    const planted = scanPlanted({
+      "domains/audit/erase-principal.ts": `export async function erasePrincipalAuditRows(db, auditLog) {
+           ${update("ipAddress")} ${update("metadata")}
+           ${update("actorPrincipalId")} ${update("targetPrincipalId")}
+           ${update("metadata")}
+         }
+         export const erase = (db, tables) =>
+           erasePrincipalAuditRows(db, tables.auditLog);`,
+    });
+    expect(unapprovedWrites(writeCounts(planted))).toEqual([
+      "domains/audit/erase-principal.ts update audit_log in erasePrincipalAuditRows (5 of 4)",
+    ]);
+  });
+
+  it("sees raw SQL in any case", () => {
+    expect(
+      scanPlanted(
+        `export const clear = db => db.execute("delete from audit_log");
+         export const empty = db => db.execute("TRUNCATE TABLE AUDIT_LOG");`
+      ).map(r => r.use)
+    ).toEqual(["raw-write", "raw-write"]);
+  });
+
+  it("keeps a table's binding through a cast", () => {
+    expect(
+      scanPlanted(
+        `export async function clear(db, tables) {
+           const t = (tables.auditLog as unknown as Table)!;
+           await db.update(t).set({ kind: "x" });
+         }`
+      ).map(placeOf)
+    ).toEqual(["domains/planted/clear-log.ts update audit_log"]);
+  });
+
+  it("follows a bound name into raw SQL", () => {
+    expect(
+      scanPlanted(
+        "export async function clear(db, tables) {\n" +
+          "  const target = tables.auditLog;\n" +
+          "  await db.execute(sql`DELETE FROM ${target} WHERE true`);\n" +
+          "}"
+      ).map(r => r.use)
+    ).toEqual(["raw-write"]);
+  });
+
+  it("follows a table into a parameter with a default, and hands it on into one it cannot follow", () => {
+    expect(
+      scanPlanted(
+        `function clear(db, log = fallback) { return db.delete(log); }
+         function wipe(db, { log }) { return db.delete(log); }
+         export const run = (db, tables) => {
+           clear(db, tables.auditLog);
+           wipe(db, tables.activityLog);
+         };`
+      )
+        .map(placeOf)
+        .sort()
+    ).toEqual([
+      "domains/planted/clear-log.ts delete audit_log",
+      "domains/planted/clear-log.ts handed-on to wipe activity_log",
+    ]);
+  });
+
+  it("stops at a parameter that shadows a bound name", () => {
+    // The file binds `log` to the security log; `clear` declares a `log` of
+    // its own, which every call fills with another table.
+    expect(
+      scanPlanted(
+        `const log = tables.auditLog;
+         function clear(db, log) { return db.delete(log); }
+         export const run = (db, tables) => clear(db, tables.users);`
+      ).filter(r => WRITES.has(r.use))
+    ).toEqual([]);
   });
 
   it("sees a table-driven entry naming a log", () => {
