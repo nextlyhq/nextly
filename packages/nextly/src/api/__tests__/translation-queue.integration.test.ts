@@ -465,6 +465,23 @@ describe("the translation queue, per field", () => {
     expect(items[0].fields.map(f => f.name)).toEqual(["summary"]);
   });
 
+  it("neither lists nor counts a document blank in the default language that the worked-on one never touched", async () => {
+    const t = await boot();
+    // A note with its one translatable field left blank in English and no
+    // German row at all: nothing to carry over, so no work, in the rows or in
+    // the total. (A page cannot be this: its create fills a blank title.)
+    await t.nextly.create({
+      collection: "notes",
+      locale: "en",
+      data: { body: "" },
+    });
+    const work = await createPage(t, { title: "Work" });
+
+    const { items, meta } = await queue("locale=de&state=missing");
+    expect(items.map(d => d.id)).toEqual([work]);
+    expect(meta.total).toBe(1);
+  });
+
   it("answers each filter with its own fields, and all with their union", async () => {
     const t = await boot();
     const { entry } = writerOf(t);

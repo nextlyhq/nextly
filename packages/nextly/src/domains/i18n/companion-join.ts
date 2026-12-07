@@ -1265,13 +1265,16 @@ function sourceMovedAfterTarget(source: TableAlias, target: TableAlias): SQL {
  *
  * Two disjuncts, and both are needed. A language never touched has no companion row, so the
  * per-field comparison finds nothing to compare — that document is still missing work, every
- * field of it, and it is the public `missing` state's answer (`NOT EXISTS (row with
- * non-blank content)`), spelled by the same {@link nonBlankColumnSql} rule so the two cannot
- * disagree about what "holds a value" means. A language partly written has a row with blanks in
- * it, and the second disjunct matches it field by field.
+ * field the default language holds a value of, and it is the public `missing` state's answer
+ * (`NOT EXISTS (row with non-blank content)`), spelled by the same {@link nonBlankColumnSql}
+ * rule so the two cannot disagree about what "holds a value" means. A language partly written
+ * has a row with blanks in it, and the second disjunct matches it field by field.
  *
  * A field whose default-language value is blank is NOT missing work — there is nothing to
- * carry over. The comparison runs against a correlated row of the default language, so an
+ * carry over. The first disjunct therefore also asks that the default language hold a value
+ * somewhere: a document blank in both languages has no work, and listing it would count it in
+ * the total and spend a page's read on a row that holds nothing to offer. In the second, the
+ * comparison runs against a correlated row of the default language, so an
  * untouched default field makes its pair UNKNOWN, which no `WHERE` admits: the three-valued
  * logic is the whole null policy, as it is for {@link buildStaleCondition}, and for the same
  * reason — an explicit guard would state what SQL already decides and invite the two to drift.
@@ -1323,6 +1326,17 @@ export function buildFieldMissingCondition(args: {
       sql` OR `
     )})
   )`;
+  // Something to carry over: the default language holds a value in some field. Without it,
+  // a document blank in both languages would hold nothing here and be listed as work.
+  const sourceHoldsSomething = sql`EXISTS (
+    SELECT 1 FROM ${t} ${src}
+    WHERE ${src}.${parent} = ${mainIdColumn}
+    AND ${src}.${localeCol} = ${defaultLocale}
+    AND (${sql.join(
+      args.localizedColumns.map(c => nonBlank(src, c)),
+      sql` OR `
+    )})
+  )`;
   // Partly written: some field with a default-language value is blank here. Pairs where the
   // default language holds nothing compare against no row and match nothing.
   const pairs = args.localizedColumns.map(
@@ -1339,7 +1353,7 @@ export function buildFieldMissingCondition(args: {
       AND (${pairs.length === 0 ? sql`1=0` : sql.join(pairs, sql` OR `)})
     )
   )`;
-  return sql`(${holdsNothing} OR ${partlyMissing})`;
+  return sql`((${holdsNothing} AND ${sourceHoldsSomething}) OR ${partlyMissing})`;
 }
 
 /**
