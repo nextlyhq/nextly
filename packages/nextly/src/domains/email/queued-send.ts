@@ -1124,7 +1124,12 @@ export async function attemptQueuedEmail(
     at: context.now,
   };
   const message = await startAttempt(deps, row, facts);
-  if (!message) return;
+  if (!message) {
+    // Settled without a send (a message that could not be read, or one a
+    // cancel cleared): checked as every other settled attempt is.
+    await checkSendingAfterAttempt(context.now);
+    return;
+  }
 
   let finals: FinalRecipient[] = [];
   let provider: SentProvider | undefined;
@@ -1232,6 +1237,9 @@ export function createQueuedEmailJob(
             error,
             context
           ).catch(() => undefined);
+          // Settled failed: a failure the rule may count, checked as a
+          // settled attempt's outcome is.
+          await checkSendingAfterAttempt(context.now);
         }
         throw error;
       }
@@ -1240,16 +1248,10 @@ export function createQueuedEmailJob(
 }
 
 /**
- * Settle a queued email failed when its last attempt threw, unless it has
- * settled already, telling its plugin. Should its plugin's handler fail even
- * then, the email is settled failed without telling it, logged: an email
- * no attempt follows must not be left waiting for one.
- */
-/**
- * The "Email isn't sending" check an attempt ends with, loaded when an attempt
- * first makes it: the rule and what it reads stay out of every module that
- * imports the queue. Never throws, as the check itself never does; one that
- * cannot be loaded is made by the next attempt.
+ * The "Email isn't sending" check every settled attempt ends with, loaded when
+ * an attempt first makes it: the rule and what it reads stay out of every
+ * module that imports the queue. Never throws, as the check itself never
+ * does; one that cannot be loaded is made by the next attempt.
  */
 async function checkSendingAfterAttempt(now: Date): Promise<void> {
   try {
@@ -1261,6 +1263,12 @@ async function checkSendingAfterAttempt(now: Date): Promise<void> {
   }
 }
 
+/**
+ * Settle a queued email failed when its last attempt threw, unless it has
+ * settled already, telling its plugin. Should its plugin's handler fail even
+ * then, the email is settled failed without telling it, logged: an email
+ * no attempt follows must not be left waiting for one.
+ */
 async function failExhausted(
   adapter: DrizzleAdapter,
   id: string,

@@ -313,12 +313,14 @@ async function readOutage(
   // log and reached nobody: with no provider set up, every send goes there.
   // In development that is the intended setup, and it counts as sent.
   const logReachesNobody = isProductionRuntime();
-  // Never earlier than the newest alert fixed: a delivery that ended an
-  // outage may be pruned from the delivery log before the queue forgets the
-  // failures it ended, and they would then read as new.
+  // Never earlier than the newest alert fixed whose delivery has left the
+  // log: a delivery that ended an outage may be pruned from the delivery log
+  // before the queue forgets the failures it ended, and they would then read
+  // as new.
+  const delivered = await newestDelivered(deps.adapter, logReachesNobody);
   const newestSent = latest(
-    await newestDelivered(deps.adapter, logReachesNobody),
-    await newestFixed(deps.adapter)
+    delivered,
+    await newestFixed(deps.adapter, delivered)
   );
   const sentState = eq(queue.state, "sent");
 
@@ -526,8 +528,16 @@ const FIXED_READ = 200;
  * start and that; the rule reads nothing before it as news, even after the
  * delivery that ended an outage has left the delivery log. Its start is kept
  * to the ms on every dialect; when it was fixed, to the second on SQLite.
+ *
+ * Only an outage no logged delivery has followed counts (`delivered`, the
+ * newest delivery the log still holds): while the delivery that ended it is
+ * logged, that delivery is the floor, and a failure after it, before the
+ * alert was closed, is not hidden.
  */
-async function newestFixed(adapter: DrizzleAdapter): Promise<number | null> {
+async function newestFixed(
+  adapter: DrizzleAdapter,
+  delivered: number | null
+): Promise<number | null> {
   const rows = await adapter.select<{
     occurrence: string;
     resolvedAt: unknown;
@@ -568,6 +578,10 @@ async function newestFixed(adapter: DrizzleAdapter): Promise<number | null> {
   for (let index = 0; index < ordered.length; index += 1) {
     const outage = ordered[index];
     if (outage.fixedAt === null) continue;
+    // A delivery at or after it began is still in the log: that delivery,
+    // not the later moment the alert was closed, is when email was going
+    // out, so a failure between the two still reads as news.
+    if (delivered !== null && delivered >= outage.began) continue;
     const next = ordered[index + 1];
     const fixedBy =
       next === undefined

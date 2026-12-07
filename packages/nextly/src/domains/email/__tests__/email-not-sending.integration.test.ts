@@ -35,7 +35,7 @@ import { EMAIL_QUEUE_TABLE } from "../../../schemas/email-queue/table-name";
 import { NOTICES_TABLE } from "../../../schemas/notices/table-name";
 import type { ReadCaller } from "../../../services/dashboard/readable-resources";
 import { rowLockServer } from "../../audit/audit-log-writer";
-import type { JobRegistry } from "../../jobs/job-registry";
+import type { JobContext, JobRegistry } from "../../jobs/job-registry";
 import { runJobsPass } from "../../jobs/jobs-runner";
 import type { NoticesService } from "../../notices/notices-service";
 import { pluginSettingsSecrets } from "../../plugins/settings-service";
@@ -52,6 +52,7 @@ import {
 import { type EmailFailure, httpFailure, smtpFailure } from "../failure";
 import { defineEmailProvider } from "../provider-definition";
 import { pruneQueuedEmails } from "../prune";
+import { QUEUED_EMAIL_JOB } from "../queued-email-job";
 import { storeQueuedEmail } from "../queued-send";
 import type { EmailProviderAdapter } from "../types";
 
@@ -835,6 +836,83 @@ describe.each(getConfiguredTestDialects())(
       expect(await needsAttention(admin)).toBeNull();
     });
 
+    it("does not report a fixed outage's later failure again once the delivery that ended it leaves the log", async () => {
+      const t = await boot(dialect);
+      const { admin } = await people(t);
+
+      behaviour.refusals = 2;
+      await queueOne(t);
+      const fixed = await openAlertOf(t, admin);
+      // A second refusal in the same outage, then the email sent directly
+      // that ends it, and the check that marks it fixed.
+      const later = await queueOne(t);
+      await t.nextly.email.send(message);
+      await checkAt(new Date());
+      expect(await allFixed(t, admin)).toBe(true);
+
+      // Dated apart on every dialect's precision: the second refusal after
+      // the outage began and before it was fixed. Then the delivery log,
+      // which keeps less than the queue, loses the delivery.
+      const began = Date.parse(fixed.occurrence);
+      await t.adapter.updateCount(
+        EMAIL_QUEUE_TABLE,
+        { updatedAt: began + 30_000 },
+        { and: [{ column: "id", op: "=", value: later }] }
+      );
+      await t.adapter.updateCount(
+        NOTICES_TABLE,
+        { resolvedAt: new Date(began + 60_000) },
+        {
+          and: [
+            { column: "kind", op: "=", value: EMAIL_NOT_SENDING_NOTICE.key },
+          ],
+        }
+      );
+      await t.adapter.delete("email_deliveries", {
+        and: [{ column: "status", op: "=", value: "sent" }],
+      });
+      await checkAt(new Date(began + 90_000));
+      expect(await allFixed(t, admin)).toBe(true);
+      expect(await needsAttention(admin)).toBeNull();
+    });
+
+    it("reports a failure after the delivery that ended an outage, before its alert was closed, as a new outage", async () => {
+      const t = await boot(dialect);
+      const { admin } = await people(t);
+
+      behaviour.refusals = 2;
+      await queueOne(t);
+      const ended = await openAlertOf(t, admin);
+      const later = await queueOne(t);
+      // An email sent directly, and the check that finds it and closes the
+      // alert.
+      await t.nextly.email.send(message);
+      await checkAt(new Date());
+      expect(await allFixed(t, admin)).toBe(true);
+
+      // Timed as two checks alongside each other: the second email failed
+      // after that delivery, and the check that closed the alert had read the
+      // queue before it, and closed the alert later still.
+      const now = Date.now();
+      await t.adapter.updateCount(
+        EMAIL_QUEUE_TABLE,
+        { updatedAt: now + 30_000 },
+        { and: [{ column: "id", op: "=", value: later }] }
+      );
+      await t.adapter.updateCount(
+        NOTICES_TABLE,
+        { resolvedAt: new Date(now + 60_000) },
+        {
+          and: [
+            { column: "kind", op: "=", value: EMAIL_NOT_SENDING_NOTICE.key },
+          ],
+        }
+      );
+      await checkAt(new Date(now + 90_000));
+      const current = await openAlertOf(t, admin);
+      expect(current.id).not.toBe(ended.id);
+    });
+
     it("keeps the alert once the failed emails are pruned, until the provider's test is delivered", async () => {
       const t = await boot(dialect, false);
       const providerId = await addProvider(t);
@@ -930,6 +1008,33 @@ describe.each(getConfiguredTestDialects())(
       expect(calls).toHaveLength(0);
       expect(await alerted(t, admin)).toBe(false);
       expect(await needsAttention(admin)).toBeNull();
+    });
+
+    it("checks after an attempt that settles without a send, so an outage a direct send ended closes then", async () => {
+      const t = await boot(dialect);
+      const { admin } = await people(t);
+
+      behaviour.refusals = 1;
+      await queueOne(t);
+      await openAlertOf(t, admin);
+      // Email is going out again: sent directly, which no check follows.
+      await t.nextly.email.send(message);
+      // A queued email whose sealed message no longer opens, attempted by its
+      // job alone, with no jobs run around it to check.
+      const unreadable = await storeOne(t);
+      await t.adapter.updateCount(
+        EMAIL_QUEUE_TABLE,
+        { message: "not-a-sealed-message" },
+        { and: [{ column: "id", op: "=", value: unreadable }] }
+      );
+      const job = container
+        .get<JobRegistry>("jobRegistry")
+        .get(QUEUED_EMAIL_JOB);
+      if (job === undefined) throw new Error("the email job is not registered");
+      const context = { attempt: 1, now: new Date() } as unknown as JobContext;
+      await job.handler({ queuedId: unreadable } as never, context);
+
+      expect(await allFixed(t, admin)).toBe(true);
     });
 
     it("ends an outage at once when an email goes out while a failing check is still deciding", async () => {
