@@ -75,13 +75,32 @@ async function storedIn(
   return (await read.json()) as Record<string, unknown>;
 }
 
-/** The field button of `title`'s document, by the name the list reads it by. */
+const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * The field button of `title`'s document, by the name the list reads it by:
+ * the field and its state, as the button shows them, then the document.
+ */
 function fieldButton(page: Page, title: string, field: string) {
   return page.getByRole("button", {
-    name: new RegExp(
-      `${field} of ${title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")},`
-    ),
+    name: new RegExp(`^${escaped(field)}, [^,]+, ${escaped(title)}, in `),
   });
+}
+
+/**
+ * Waits until the queue's list has answered: its fields are listed, or it
+ * says there is nothing. Counting before then would find nothing at all.
+ */
+async function queueLoaded(page: Page): Promise<void> {
+  await expect(
+    page.getByRole("status", { name: "Loading the queue" })
+  ).toHaveCount(0);
+  await expect(
+    page
+      .getByRole("list", { name: "Translation work" })
+      .or(page.getByText(/^Nothing (is )?left|^Nothing was found/))
+      .first()
+  ).toBeVisible();
 }
 
 /** The target control of the open item, where words are written. */
@@ -110,6 +129,7 @@ async function selectField(
   field: string
 ): Promise<void> {
   for (let guard = 0; guard < 10; guard += 1) {
+    await queueLoaded(page);
     const button = fieldButton(page, title, field);
     if ((await button.count()) > 0) {
       await button.click();
