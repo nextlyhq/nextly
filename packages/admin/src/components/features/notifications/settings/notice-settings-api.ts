@@ -27,6 +27,8 @@ export interface NoticeSetting {
   inApp: boolean;
   email: boolean;
   defaults: { inApp: boolean; email: boolean };
+  /** Whether the person set either switch themselves: what Reset undoes. */
+  overridden: boolean;
   /** When its email goes, or `null` for a kind that is never emailed. */
   emailTiming: NoticeEmailTiming | null;
   /** The switches the person cannot change now. */

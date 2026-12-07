@@ -76,9 +76,9 @@ export function NotificationSettingsSection(): JSX.Element {
     );
   }
   const rows = settings.data;
-  const changed = rows.some(
-    row => row.inApp !== row.defaults.inApp || row.email !== row.defaults.email
-  );
+  // Whether any choice is the person's own, even one a later default now
+  // matches: Reset is what puts it back to following the defaults.
+  const changed = rows.some(row => row.overridden);
   // Never alongside a row's save: one landing after Reset would bring its
   // choice back, and one starting during it would be undone by it.
   const resetUnavailable = !changed || reset.isPending || saving;

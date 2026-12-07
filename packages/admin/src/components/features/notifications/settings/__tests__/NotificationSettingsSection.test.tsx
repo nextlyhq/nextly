@@ -40,6 +40,8 @@ vi.mock("@admin/lib/api/protectedApi", () => ({
       const row = server.rows.find(each => each.kind === body.kind)!;
       if (typeof body.inApp === "boolean") row.inApp = body.inApp;
       if (typeof body.email === "boolean") row.email = body.email;
+      row.overridden =
+        row.inApp !== row.defaults.inApp || row.email !== row.defaults.email;
       return { message: "Saved.", item: { ...row } };
     }),
     delete: vi.fn(async (path: string) => {
@@ -48,6 +50,7 @@ vi.mock("@admin/lib/api/protectedApi", () => ({
       for (const row of server.rows) {
         row.inApp = row.defaults.inApp;
         row.email = row.defaults.email;
+        row.overridden = false;
       }
       return { message: "Reset.", reset: 1 };
     }),
@@ -80,6 +83,11 @@ function row(
     locked: { inApp: false, email: false },
     siteEmail: "on",
     ...options,
+    // A switch away from its default is the person's own choice.
+    overridden:
+      options.overridden ??
+      ((options.inApp ?? true) !== (options.defaults?.inApp ?? true) ||
+        (options.email ?? true) !== (options.defaults?.email ?? true)),
   };
 }
 
@@ -286,12 +294,27 @@ describe("the Notifications section", () => {
     ]);
   });
 
+  it("offers Reset where a choice is still the person's own though a later default matches it", async () => {
+    // Email off by their choice, and since then off by default too.
+    renderSection([
+      {
+        ...ASSIGNED,
+        email: false,
+        defaults: { inApp: true, email: false },
+        overridden: true,
+      },
+    ]);
+    expect(
+      await screen.findByRole("button", { name: "Reset to defaults" })
+    ).toHaveAttribute("aria-disabled", "false");
+  });
+
   it("offers Reset only once no row's change is still saving", async () => {
     let answer: () => void = () => undefined;
     server.hold = new Promise(resolve => {
       answer = resolve;
     });
-    renderSection([{ ...ASSIGNED, email: false }]);
+    renderSection([{ ...ASSIGNED, email: false, overridden: true }]);
     await userEvent.click(
       await screen.findByRole("switch", { name: "Assigned to you: In the app" })
     );
@@ -311,7 +334,10 @@ describe("the Notifications section", () => {
     server.hold = new Promise(resolve => {
       answer = resolve;
     });
-    renderSection([{ ...ASSIGNED, email: false }, TRANSLATIONS]);
+    renderSection([
+      { ...ASSIGNED, email: false, overridden: true },
+      TRANSLATIONS,
+    ]);
     await userEvent.click(
       await screen.findByRole("button", { name: "Reset to defaults" })
     );
@@ -346,7 +372,7 @@ describe("the Notifications section", () => {
   });
 
   it("puts every kind back at its defaults, offered only once one differs", async () => {
-    renderSection([{ ...ASSIGNED, email: false }]);
+    renderSection([{ ...ASSIGNED, email: false, overridden: true }]);
     const reset = await screen.findByRole("button", {
       name: "Reset to defaults",
     });
