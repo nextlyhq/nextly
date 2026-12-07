@@ -903,13 +903,10 @@ describe("translation units of a top-level component", () => {
        * What remains under the removed instance's row: records in every
        * language, and suggestions (which name the instance in their address).
        */
-      const leftUnder = async (entry: {
-        document: TranslatedDocument;
-        second: string;
-      }) => {
+      const leftUnder = async (entry: { id: string; second: string }) => {
         const prefix = `features#${entry.second}`;
         const ofEntry = (row: { scopeSlug: string; entryId: string }) =>
-          row.scopeSlug === "pages" && row.entryId === entry.document.id;
+          row.scopeSlug === "pages" && row.entryId === entry.id;
         const records = await t!.adapter.select<{
           scopeSlug: string;
           entryId: string;
