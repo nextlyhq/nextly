@@ -64,12 +64,21 @@ describe("the create-nextly-app command line", () => {
     expect(result.ran).toBe(0);
   });
 
-  // --no-git is parsed and handed on, by design: the scaffold makes no
-  // repository yet, so the flag changes nothing until it does (the full
-  // scaffold test checks no .git is made either way).
-  it("--no-git reaches the scaffold as git: false, and git is on otherwise", async () => {
+  // --git and --no-git are parsed and handed on, by design: the scaffold
+  // makes no repository yet, so the flags change nothing until it does (the
+  // full scaffold test checks no .git is made either way).
+  it("--git and --no-git reach the scaffold, and the plan's default otherwise", async () => {
     expect((await parse(["my-app", "--no-git"])).options?.git).toBe(false);
-    expect((await parse(["my-app"])).options?.git).toBe(true);
+    expect((await parse(["my-app", "--git"])).options?.git).toBe(true);
+    // These tests run inside this repository, where no new one is made.
+    expect((await parse(["my-app"])).options?.git).toBe(false);
+  });
+
+  it("a misspelt new flag is refused with the nearest suggested", async () => {
+    const result = await parse(["my-app", "--strat", "website"]);
+    expect(result.exitCode).toBe(1);
+    expect(result.out).toContain("Did you mean --start?");
+    expect(result.ran).toBe(0);
   });
 
   it("a misspelt choice is refused with the nearest suggested", async () => {
@@ -77,11 +86,11 @@ describe("the create-nextly-app command line", () => {
     vi.spyOn(process, "exit").mockImplementation(code => {
       throw new Error(`process.exit(${String(code)})`);
     });
-    const result = await parse(["my-app", "-d", "postgres"]);
+    const result = await parse(["my-app", "--db", "postgress"]);
     expect(result.thrown).toContain("process.exit(1)");
     expect(result.ran).toBe(0);
     expect(String(error.mock.calls[0]?.[0])).toContain(
-      "Did you mean --database postgresql?"
+      "Did you mean --db postgres?"
     );
     vi.restoreAllMocks();
   });
@@ -221,13 +230,13 @@ describe("validateTemplateName", () => {
   // The interactive prompt offers every registered template, so the flag has
   // to accept the same set or `--template plugin` is refused for a template
   // the prompt would have scaffolded.
-  it.each(["blank", "blog", "plugin"])("accepts the '%s' template", name => {
+  it.each(["blank", "plugin"])("accepts the '%s' template", name => {
     expect(validateTemplateName(name)).toBeUndefined();
   });
 
   it("rejects an unknown template and lists every registered one", () => {
     const error = validateTemplateName("nope");
     expect(error).toContain("'nope'");
-    expect(error).toContain("blank, blog, plugin");
+    expect(error).toContain("Use: blank, plugin");
   });
 });

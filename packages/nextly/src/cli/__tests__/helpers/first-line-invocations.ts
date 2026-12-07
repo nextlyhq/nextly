@@ -27,6 +27,9 @@ export const FIRST_LINE_ARGUMENTS: Readonly<Record<string, readonly string[]>> =
   {
     add: ["@nextlyhq/plugin-seo"],
     build: [],
+    codemods: [],
+    // A report over the test's own folder: it changes nothing.
+    "codemods run": ["checked-server-calls"],
     "db:sync": [],
     events: [],
     "events abandon": [],

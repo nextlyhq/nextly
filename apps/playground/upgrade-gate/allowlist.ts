@@ -90,6 +90,13 @@ const AVATAR_INDEX_ADDED =
 const ATTRIBUTION_INDEX_ADDED =
   "Two indexes on the activity log back reading one agent's or one agent session's rows, newest first. Building an index changes no row.";
 
+/**
+ * Why the Activity log read's eight indexes are created: each leads with a
+ * column one of its filters reads, then the time it pages by.
+ */
+const ACTIVITY_LOG_READ_INDEX_ADDED =
+  "Eight indexes on the activity and security logs back the Activity log read's filters (who acted and how, one entry, an action, a door, an agent and an agent session), newest first. Building an index changes no row; on PostgreSQL and SQLite writes to the table wait while it builds.";
+
 /** Why the table of command-line sign-ins and agent passes is created. */
 const CLI_CREDENTIALS_KEPT =
   "The sign-ins and passes the command line and agents hold are stored from the first one made after the upgrade. The table is new, so nothing an installation held lives in it.";
@@ -117,7 +124,157 @@ const INBOX_COLUMN_ADDED =
 const INBOX_INDEX_ADDED =
   "Two indexes on the notices table back reading one person's open alerts and one tab of their Inbox, newest first. Building an index changes no row; the table's existing indexes stay.";
 
+/**
+ * Why the jobs table gains a person's marks: a running job's cancel mark and
+ * the list of who retried or cancelled it.
+ */
+const JOB_PERSON_MARKS_ADDED =
+  "The jobs table gains three nullable columns: when a person cancelled a running job, who retried or cancelled a job and when, and the dedupe key a failed job released, which a retry gives back. Each is new and NULL on every job an installation already holds, so nothing it held changes.";
+
+/**
+ * Why the form builder's private files table is created, and its uploads
+ * gain a file column (#5553): a visitor's file is kept as a private file of
+ * the plugin's own collection rather than a media library item.
+ */
+const FORM_FILES_KEPT =
+  "Visitors' files are kept as private files of the form builder's own collection from the first upload after the upgrade. The table is new, so nothing an installation held lives in it.";
+
+/** Why an upload record gains the private file it names. */
+const FORM_UPLOAD_FILE_ADDED =
+  "An upload record gains a nullable column naming its private file. It is new and NULL on every upload an installation already holds, which keep naming their media item, so nothing it held changes.";
+
+/** Why an upload record's media column becomes nullable. */
+const FORM_UPLOAD_MEDIA_NULLABLE =
+  "An upload record names either its media item (an upload from before files were private) or its private file, so its media column becomes nullable. Dropping NOT NULL keeps every value.";
+
+/** Why an upload record's file and submission are unique together. */
+const FORM_UPLOAD_FILE_INDEX_ADDED =
+  "A unique index on an upload's file and submission keeps a submission holding a file once, as the media pair's index already does. Every upload an installation holds has no file, and a unique index allows any number of empty values, so building it refuses no row and changes none.";
+
+/** Why the Page Builder's record of where forms are placed is created (#5571). */
+const FORM_USAGE_KEPT =
+  "The Page Builder records which pages, templates and layouts each form is placed on, so a form can show where it is used; the record fills as documents are next saved. The table is new, so nothing an installation held lives in it.";
+
+/** Why the Single holding the words visitors see on forms is created (#5595). */
+const FORM_VISITOR_WORDS_KEPT =
+  "The words visitors see on forms (their buttons and messages), edited per language, are kept in a hidden Single from the first edit after the upgrade; until then forms show today's words. The table is new, so nothing an installation held lives in it.";
+
+/**
+ * Why the webhooks table gains its failure-run and switch-off columns: how
+ * many deliveries in a row failed for good and since when, and when and why
+ * the site disabled the endpoint, and when a person enabled it again.
+ */
+const WEBHOOK_SWITCH_OFF_COLUMN_ADDED =
+  "The webhooks table gains nullable columns keeping an endpoint's run of failed deliveries and the record of the site disabling it. Each is new and NULL on every row an installation holds, which reads as no failures and never disabled, so nothing it held changes.";
+
 export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
+  {
+    operation:
+      "add column nextly_jobs.cancel_requested_at: timestamp with time zone null",
+    dialects: ["postgresql"],
+    reason: JOB_PERSON_MARKS_ADDED,
+  },
+  {
+    operation: "add column nextly_jobs.cancel_requested_at: datetime(3) null",
+    dialects: ["mysql"],
+    reason: JOB_PERSON_MARKS_ADDED,
+  },
+  {
+    operation: "add column nextly_jobs.cancel_requested_at: integer null",
+    dialects: ["sqlite"],
+    reason: JOB_PERSON_MARKS_ADDED,
+  },
+  {
+    operation: "add column nextly_jobs.person_actions: text null",
+    dialects: ["postgresql", "sqlite"],
+    reason: JOB_PERSON_MARKS_ADDED,
+  },
+  {
+    operation: "add column nextly_jobs.released_dedupe_key: text null",
+    dialects: ["postgresql", "sqlite"],
+    reason: JOB_PERSON_MARKS_ADDED,
+  },
+  {
+    operation:
+      "add column nextly_jobs.released_dedupe_key: varchar(191) null collate utf8mb4_0900_ai_ci",
+    dialects: ["mysql"],
+    reason: JOB_PERSON_MARKS_ADDED,
+  },
+  {
+    operation:
+      "add column nextly_jobs.person_actions: text null collate utf8mb4_0900_ai_ci",
+    dialects: ["mysql"],
+    reason: JOB_PERSON_MARKS_ADDED,
+  },
+  {
+    operation: "add column nextly_webhooks.failure_count: integer null",
+    dialects: ["postgresql", "sqlite"],
+    reason: WEBHOOK_SWITCH_OFF_COLUMN_ADDED,
+  },
+  {
+    operation: "add column nextly_webhooks.failure_count: int null",
+    dialects: ["mysql"],
+    reason: WEBHOOK_SWITCH_OFF_COLUMN_ADDED,
+  },
+  {
+    operation: "add column nextly_webhooks.switched_off_reason: text null",
+    dialects: ["postgresql", "sqlite"],
+    reason: WEBHOOK_SWITCH_OFF_COLUMN_ADDED,
+  },
+  {
+    operation:
+      "add column nextly_webhooks.switched_off_reason: text null collate utf8mb4_0900_ai_ci",
+    dialects: ["mysql"],
+    reason: WEBHOOK_SWITCH_OFF_COLUMN_ADDED,
+  },
+  {
+    operation:
+      "add column nextly_webhooks.failing_since: timestamp without time zone null",
+    dialects: ["postgresql"],
+    reason: WEBHOOK_SWITCH_OFF_COLUMN_ADDED,
+  },
+  {
+    operation: "add column nextly_webhooks.failing_since: datetime null",
+    dialects: ["mysql"],
+    reason: WEBHOOK_SWITCH_OFF_COLUMN_ADDED,
+  },
+  {
+    operation: "add column nextly_webhooks.failing_since: integer null",
+    dialects: ["sqlite"],
+    reason: WEBHOOK_SWITCH_OFF_COLUMN_ADDED,
+  },
+  {
+    operation:
+      "add column nextly_webhooks.switched_off_at: timestamp without time zone null",
+    dialects: ["postgresql"],
+    reason: WEBHOOK_SWITCH_OFF_COLUMN_ADDED,
+  },
+  {
+    operation: "add column nextly_webhooks.switched_off_at: datetime null",
+    dialects: ["mysql"],
+    reason: WEBHOOK_SWITCH_OFF_COLUMN_ADDED,
+  },
+  {
+    operation: "add column nextly_webhooks.switched_off_at: integer null",
+    dialects: ["sqlite"],
+    reason: WEBHOOK_SWITCH_OFF_COLUMN_ADDED,
+  },
+  {
+    operation:
+      "add column nextly_webhooks.switched_off_until: timestamp without time zone null",
+    dialects: ["postgresql"],
+    reason: WEBHOOK_SWITCH_OFF_COLUMN_ADDED,
+  },
+  {
+    operation: "add column nextly_webhooks.switched_off_until: datetime null",
+    dialects: ["mysql"],
+    reason: WEBHOOK_SWITCH_OFF_COLUMN_ADDED,
+  },
+  {
+    operation: "add column nextly_webhooks.switched_off_until: integer null",
+    dialects: ["sqlite"],
+    reason: WEBHOOK_SWITCH_OFF_COLUMN_ADDED,
+  },
   {
     operation: "add column dc_forms_locales.settings: jsonb null",
     dialects: ["postgresql"],
@@ -998,5 +1155,201 @@ export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
       "create index nextly_notices.nextly_notices_tab_idx: (user_id, intent, done_at, updated_at, id)",
     dialects: ["sqlite"],
     reason: INBOX_INDEX_ADDED,
+  },
+  {
+    operation:
+      "create index activity_log.idx_activity_log_action: USING btree (action, created_at)",
+    dialects: ["postgresql"],
+    reason: ACTIVITY_LOG_READ_INDEX_ADDED,
+  },
+  {
+    operation:
+      "create index activity_log.idx_activity_log_actor_type: USING btree (actor_type, created_at)",
+    dialects: ["postgresql"],
+    reason: ACTIVITY_LOG_READ_INDEX_ADDED,
+  },
+  {
+    operation:
+      "create index activity_log.idx_activity_log_door: USING btree (door, created_at)",
+    dialects: ["postgresql"],
+    reason: ACTIVITY_LOG_READ_INDEX_ADDED,
+  },
+  {
+    operation:
+      "create index activity_log.idx_activity_log_entry: USING btree (entry_id, created_at)",
+    dialects: ["postgresql"],
+    reason: ACTIVITY_LOG_READ_INDEX_ADDED,
+  },
+  {
+    operation:
+      "create index audit_log.idx_audit_log_actor_kind: USING btree (actor_kind, created_at)",
+    dialects: ["postgresql"],
+    reason: ACTIVITY_LOG_READ_INDEX_ADDED,
+  },
+  {
+    operation:
+      "create index audit_log.idx_audit_log_agent_name: USING btree (agent_name, created_at)",
+    dialects: ["postgresql"],
+    reason: ACTIVITY_LOG_READ_INDEX_ADDED,
+  },
+  {
+    operation:
+      "create index audit_log.idx_audit_log_agent_session: USING btree (agent_session_id, created_at)",
+    dialects: ["postgresql"],
+    reason: ACTIVITY_LOG_READ_INDEX_ADDED,
+  },
+  {
+    operation:
+      "create index audit_log.idx_audit_log_door: USING btree (door, created_at)",
+    dialects: ["postgresql"],
+    reason: ACTIVITY_LOG_READ_INDEX_ADDED,
+  },
+  {
+    operation:
+      "create index activity_log.idx_activity_log_action: btree (action, created_at)",
+    dialects: ["mysql"],
+    reason: ACTIVITY_LOG_READ_INDEX_ADDED,
+  },
+  {
+    operation:
+      "create index activity_log.idx_activity_log_actor_type: btree (actor_type, created_at)",
+    dialects: ["mysql"],
+    reason: ACTIVITY_LOG_READ_INDEX_ADDED,
+  },
+  {
+    operation:
+      "create index activity_log.idx_activity_log_door: btree (door, created_at)",
+    dialects: ["mysql"],
+    reason: ACTIVITY_LOG_READ_INDEX_ADDED,
+  },
+  {
+    operation:
+      "create index activity_log.idx_activity_log_entry: btree (entry_id, created_at)",
+    dialects: ["mysql"],
+    reason: ACTIVITY_LOG_READ_INDEX_ADDED,
+  },
+  {
+    operation:
+      "create index audit_log.idx_audit_log_actor_kind: btree (actor_kind, created_at)",
+    dialects: ["mysql"],
+    reason: ACTIVITY_LOG_READ_INDEX_ADDED,
+  },
+  {
+    operation:
+      "create index audit_log.idx_audit_log_agent_name: btree (agent_name, created_at)",
+    dialects: ["mysql"],
+    reason: ACTIVITY_LOG_READ_INDEX_ADDED,
+  },
+  {
+    operation:
+      "create index audit_log.idx_audit_log_agent_session: btree (agent_session_id, created_at)",
+    dialects: ["mysql"],
+    reason: ACTIVITY_LOG_READ_INDEX_ADDED,
+  },
+  {
+    operation:
+      "create index audit_log.idx_audit_log_door: btree (door, created_at)",
+    dialects: ["mysql"],
+    reason: ACTIVITY_LOG_READ_INDEX_ADDED,
+  },
+  {
+    operation:
+      "create index activity_log.idx_activity_log_action: (action, created_at)",
+    dialects: ["sqlite"],
+    reason: ACTIVITY_LOG_READ_INDEX_ADDED,
+  },
+  {
+    operation:
+      "create index activity_log.idx_activity_log_actor_type: (actor_type, created_at)",
+    dialects: ["sqlite"],
+    reason: ACTIVITY_LOG_READ_INDEX_ADDED,
+  },
+  {
+    operation:
+      "create index activity_log.idx_activity_log_door: (door, created_at)",
+    dialects: ["sqlite"],
+    reason: ACTIVITY_LOG_READ_INDEX_ADDED,
+  },
+  {
+    operation:
+      "create index activity_log.idx_activity_log_entry: (entry_id, created_at)",
+    dialects: ["sqlite"],
+    reason: ACTIVITY_LOG_READ_INDEX_ADDED,
+  },
+  {
+    operation:
+      "create index audit_log.idx_audit_log_actor_kind: (actor_kind, created_at)",
+    dialects: ["sqlite"],
+    reason: ACTIVITY_LOG_READ_INDEX_ADDED,
+  },
+  {
+    operation:
+      "create index audit_log.idx_audit_log_agent_name: (agent_name, created_at)",
+    dialects: ["sqlite"],
+    reason: ACTIVITY_LOG_READ_INDEX_ADDED,
+  },
+  {
+    operation:
+      "create index audit_log.idx_audit_log_agent_session: (agent_session_id, created_at)",
+    dialects: ["sqlite"],
+    reason: ACTIVITY_LOG_READ_INDEX_ADDED,
+  },
+  {
+    operation: "create index audit_log.idx_audit_log_door: (door, created_at)",
+    dialects: ["sqlite"],
+    reason: ACTIVITY_LOG_READ_INDEX_ADDED,
+  },
+  {
+    operation: "create table dc_form_files",
+    reason: FORM_FILES_KEPT,
+  },
+  {
+    operation: "add column dc_form_uploads.file: text null",
+    dialects: ["postgresql", "sqlite"],
+    reason: FORM_UPLOAD_FILE_ADDED,
+  },
+  {
+    operation:
+      "add column dc_form_uploads.file: varchar(255) null collate utf8mb4_0900_ai_ci",
+    dialects: ["mysql"],
+    reason: FORM_UPLOAD_FILE_ADDED,
+  },
+  {
+    operation:
+      "change column dc_form_uploads.media: text not null -> text null",
+    dialects: ["postgresql", "sqlite"],
+    reason: FORM_UPLOAD_MEDIA_NULLABLE,
+  },
+  {
+    operation:
+      "change column dc_form_uploads.media: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) null collate utf8mb4_0900_ai_ci",
+    dialects: ["mysql"],
+    reason: FORM_UPLOAD_MEDIA_NULLABLE,
+  },
+  {
+    operation:
+      "create index dc_form_uploads.uq_dc_form_uploads_file_submission_1x5jrlp: unique USING btree (file, submission)",
+    dialects: ["postgresql"],
+    reason: FORM_UPLOAD_FILE_INDEX_ADDED,
+  },
+  {
+    operation:
+      "create index dc_form_uploads.uq_dc_form_uploads_file_submission_1x5jrlp: unique btree (file, submission)",
+    dialects: ["mysql"],
+    reason: FORM_UPLOAD_FILE_INDEX_ADDED,
+  },
+  {
+    operation:
+      "create index dc_form_uploads.uq_dc_form_uploads_file_submission_1x5jrlp: unique (file, submission)",
+    dialects: ["sqlite"],
+    reason: FORM_UPLOAD_FILE_INDEX_ADDED,
+  },
+  {
+    operation: "create table page_builder__form_usage",
+    reason: FORM_USAGE_KEPT,
+  },
+  {
+    operation: "create table single_form_visitor_words",
+    reason: FORM_VISITOR_WORDS_KEPT,
   },
 ];

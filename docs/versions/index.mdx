@@ -258,6 +258,7 @@ A Single restores at `POST /api/singles/{slug}/versions/{versionNo}/restore`, wi
 
 ```ts
 await nextly.versions.restore({
+  overrideAccess: true, // trusted server code
   collection: "posts",
   id,
   versionNo: 3,
@@ -266,13 +267,13 @@ await nextly.versions.restore({
 });
 ```
 
-Like the rest of the Direct API, a call is trusted unless it says otherwise. Pass
-`overrideAccess: false` and a `user` to have it judged as REST judges that person: `read-<slug>`
-for the reads, `update-<slug>` for naming and restoring. Marking a version seen needs a `user`
-either way.
+Like the rest of the Direct API, a call is checked unless it passes `overrideAccess: true`. A call
+that names a `user` is judged as REST judges that person: `read-<slug>` for the reads,
+`update-<slug>` for naming and restoring. Marking a version seen needs a `user` either way.
 
 A plugin restores through `ctx.services.versions.restore(ref, versionNo, { fields, version },
-opts)`, trusted when it acts as itself and judged as a person when its options name one.
+opts)`. A call whose options name nobody is refused; `{ as: "system" }` is the plugin acting as
+itself, and a call whose options name a person is judged as that person.
 
 ### Where restored values came from
 
@@ -332,7 +333,9 @@ has no entry route, so its events, and a release's, are read by subject:
 or empty, while more remains.
 
 A document's events are kept while it exists, whatever its versions' limit. Once it is
-deleted, its events stay readable for the activity log's window, then are removed.
+deleted, its events stay readable for the activity log's window, then are removed. While the
+content registry cannot answer, a deleted document's events are refused to every caller held to
+access rules.
 
 ## Retention
 

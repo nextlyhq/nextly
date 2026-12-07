@@ -932,7 +932,7 @@ function historyLanguage(asked: RequestedLanguage): RuleLanguage {
  * document's history read naming no language, as a read in it is told, and
  * for a change to a translation its body names, as a write in it is told.
  */
-function admittingLanguages(
+export function admittingLanguages(
   operation: RouteOperation | undefined
 ): readonly [RuleLanguage, ...RuleLanguage[]] {
   const asked = requestLanguage(operation);

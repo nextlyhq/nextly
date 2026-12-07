@@ -26,6 +26,8 @@
  */
 
 import { superAdminRefusedOn } from "../../auth/access/closed-to-super-admin-refusal";
+import { declaresRule } from "../../auth/access/decide";
+import { withLookupsThatFail } from "../../auth/access/resolve-actor";
 import {
   registeredReadLanguagesFor,
   withRuleLanguage,
@@ -66,11 +68,12 @@ import { existingDocumentIds } from "../../services/lib/readable-documents";
 import {
   historyOfRemovedDocuments,
   statedKindOf,
+  statesAnotherKind,
   subjectOf,
   withoutDocument,
 } from "./activity-subject";
 import { CORE_DOTTED_AUDIT_KINDS } from "./core-dotted-kinds";
-import type { SecurityKind } from "./security-kinds";
+import { SECURITY_KINDS, type SecurityKind } from "./security-kinds";
 import {
   SETTINGS_ACTIVITY_NAMESPACES,
   settingsNamespaceReadWith,
@@ -560,13 +563,12 @@ function installLevelNeed(
   const registered = documents.kinds.get(slug);
   if (registered === undefined) return { kind: "unjudgeable" };
   // A row naming no document is judged by its slug's rule only while the
-  // slug is still the kind the row was written for: a collection's row (a
-  // row from before rows stated their kind is a collection's) under a slug a
-  // Single now holds, or the reverse, is judged by nothing. So is one in a
-  // language the site no longer has.
-  const stated = statedKindOf(row) ?? "collection";
+  // slug is still the kind the row was written for (`statesAnotherKind`, the
+  // rule the dashboard's feed reads rows by too); otherwise nothing judges
+  // it. So is one in a language the site no longer has.
   const locale = textOf(row.locale) ?? null;
-  return stated === registered && languageKnown(locale, documents)
+  return !statesAnotherKind(row, documents.kinds) &&
+    languageKnown(locale, documents)
     ? { kind: "entity", slug, locale, expected: registered }
     : { kind: "unjudgeable" };
 }
@@ -741,6 +743,28 @@ async function entityVerdicts(
   return verdicts;
 }
 
+/**
+ * The Activity log's verdicts: `entityVerdicts`, with a lookup of the
+ * reader's roles or grants that cannot be read failing the check it was for
+ * (`withLookupsThatFail`) rather than refusing it. The entity reader takes
+ * such a lookup for holding nothing, a refusal, as every reader that refuses
+ * rather than fails does; here the check is recorded as unanswered, so its
+ * rows are kept by the narrowing, withheld by the rules, and the answer says
+ * it is incomplete. The dashboard's card keeps the entity reader's answer.
+ *
+ * An owner keeps it too: an owner's answer rests on the roles that make them
+ * one, which the entity reader keeps when only their grants cannot be read,
+ * so a failed grant lookup must not withhold from an owner what their roles
+ * already answer.
+ */
+function logEntityVerdicts(
+  asked: readonly { slug: string; locale: string | null }[],
+  viewer: ResolvedViewer
+): Promise<EntityVerdicts> {
+  if (viewer.owner) return entityVerdicts(asked, viewer.caller);
+  return withLookupsThatFail(() => entityVerdicts(asked, viewer.caller));
+}
+
 /** One slug's verdict in one language, added to `verdicts`. */
 function recordVerdict(
   verdicts: EntityVerdicts,
@@ -839,7 +863,7 @@ async function contentVerdicts<T extends ActivityLogRow>(
     readableSlugs,
     failed,
     unanswered,
-  } = await entityVerdicts(asked, viewer.caller);
+  } = await logEntityVerdicts(asked, viewer);
   const noted = new Map(unanswered);
   const probeFailed = (slug: string, error: unknown) => {
     if (!noted.has(slug)) noted.set(slug, failureCode(error));
@@ -1310,4 +1334,187 @@ function withoutOwnerOnlyFields(
   const kept: Record<string, unknown> = { ...row };
   for (const field of OWNER_ONLY_FIELDS) delete kept[field];
   return kept;
+}
+
+/**
+ * What the database may leave out of a reader's log before a row is read:
+ * the rows no rule here could ever show them.
+ *
+ * NOT a gate. Every row read is still judged by {@link visibleActivityRows},
+ * which stays the one decision; this only saves reading rows that decision
+ * would refuse anyway, so a page fills from rows the reader may see. It is
+ * derived from the same reader and the same rules, here beside them, and it
+ * must stay a SUPERSET of what they show: a row it leaves out that the rules
+ * would show is a row the reader never sees, with nothing to say so.
+ *
+ * - `everything`: an owner, whom every rule passes; nothing is left out.
+ * - `nothing`: a reader who sees no row; nothing is read.
+ * - `some`: the security kinds whose rule the reader could meet (a list's
+ *   read they hold, a document's rule, a plugin's kind under the settings
+ *   read), the settings areas they read, and the collections and Singles
+ *   whose rows they could be shown.
+ *
+ * A collection or Single is left out only where its verdict is exact: it
+ * declares no read rule of its own, so whether the reader may read it is
+ * their permission alone, the same for every document, language and
+ * request, and the verdict refuses it in every language the site has. One
+ * that declares a rule is always kept: a rule can admit a document the
+ * collection's own verdict refuses (a filter that only a document's read
+ * applies), and only the rows' own judging can tell. One whose check could
+ * not be answered is kept too: its rows are then left out by the rules,
+ * which say the answer is incomplete, and leaving them out here would hide
+ * that.
+ *
+ * @experimental
+ */
+export type ActivityRowNarrowing =
+  | { readonly kind: "everything" }
+  | { readonly kind: "nothing" }
+  | {
+      readonly kind: "some";
+      /** The security kinds the reader's rules could show. */
+      readonly securityKinds: readonly string[];
+      /** Whether a plugin's kinds (`<plugin>.<name>`) could be shown. */
+      readonly pluginKinds: boolean;
+      /** The settings areas the reader reads. */
+      readonly settingsAreas: readonly string[];
+      /** The collections whose rows the reader could be shown. */
+      readonly collections: readonly string[];
+      /** The Singles whose rows the reader could be shown. */
+      readonly singles: readonly string[];
+    };
+
+const SHOWS_EVERYTHING: ActivityRowNarrowing = { kind: "everything" };
+const SHOWS_NOTHING: ActivityRowNarrowing = { kind: "nothing" };
+
+/**
+ * {@link ActivityRowNarrowing} for `viewer`. Asks each registered collection's
+ * and Single's read once per language the site has, and once in none, through
+ * the same decision the rows are judged by.
+ *
+ * @experimental
+ */
+export async function activityRowNarrowing(
+  viewer: ActivityViewer
+): Promise<ActivityRowNarrowing> {
+  if (viewer.kind === "none") return SHOWS_NOTHING;
+  if (viewer.owner) return SHOWS_EVERYTHING;
+  const { slugs, verdicts } = await registeredVerdicts(viewer);
+  const rbac = getRBACService();
+  const ruled = (slug: string): boolean => {
+    // Without the access service no rule can be read, so none is ruled out.
+    if (!rbac) return true;
+    const target = rbac.getRegisteredTarget(slug);
+    return target !== undefined && declaresRule(target, "read");
+  };
+  const reachable = slugs.filter(
+    slug =>
+      ruled(slug) ||
+      verdicts.readableSlugs.has(slug) ||
+      verdicts.failed.has(slug) ||
+      verdicts.unanswered.has(slug)
+  );
+  const kindOf = (slug: string) => viewer.documents.kinds.get(slug);
+  const collections = reachable.filter(slug => kindOf(slug) === "collection");
+  const singles = reachable.filter(slug => kindOf(slug) === "single");
+  const anyContent = reachable.length > 0;
+  const securityKinds = Object.keys(SECURITY_KINDS).filter(kind => {
+    const named = securityKindRule(kind);
+    if (named === undefined) return false;
+    switch (named.rule) {
+      case "lists":
+        return named.lists.every(list => viewer.lists.has(list));
+      case "document":
+        return anyContent;
+      case "owner":
+        return false;
+      default: {
+        const unhandled: never = named;
+        return unhandled;
+      }
+    }
+  });
+  return {
+    kind: "some",
+    securityKinds,
+    // A plugin's kind is read under the site settings read (`auditNeed`).
+    pluginKinds: viewer.areas.has("settings"),
+    settingsAreas: [...viewer.areas],
+    collections,
+    singles,
+  };
+}
+
+/**
+ * Each registered collection's and Single's read verdict for `viewer`, asked
+ * once per language the site has and once in none, through the one decision
+ * the rows are judged by.
+ */
+async function registeredVerdicts(
+  viewer: ResolvedViewer
+): Promise<{ slugs: string[]; verdicts: EntityVerdicts }> {
+  const languages: (string | null)[] = [
+    null,
+    ...(viewer.documents.locales ?? []),
+  ];
+  const slugs = [...viewer.documents.kinds.keys()];
+  const verdicts = await logEntityVerdicts(
+    slugs.flatMap(slug => languages.map(locale => ({ slug, locale }))),
+    viewer
+  );
+  return { slugs, verdicts };
+}
+
+/**
+ * The content and settings areas a reader may read, as the filter choices
+ * offer them: by the access decision itself, never by the narrowing, which
+ * keeps what the rules may refuse.
+ *
+ * A collection or Single is offered only where the decision admits the reader
+ * in some language the site has. One whose check could not be answered is
+ * not offered, and the answer says it is incomplete, so a reader is never
+ * told of an entity on the strength of a check that did not run.
+ *
+ * @experimental
+ */
+export interface ReadableActivityContent {
+  collections: string[];
+  singles: string[];
+  settingsAreas: string[];
+  incomplete: boolean;
+}
+
+/**
+ * {@link ReadableActivityContent} for `viewer`.
+ *
+ * @experimental
+ */
+export async function readableActivityContent(
+  viewer: ActivityViewer
+): Promise<ReadableActivityContent> {
+  if (viewer.kind === "none") {
+    return {
+      collections: [],
+      singles: [],
+      settingsAreas: [],
+      incomplete: viewer.reason === "unresolved",
+    };
+  }
+  const { slugs, verdicts } = await registeredVerdicts(viewer);
+  const readable = slugs.filter(
+    slug =>
+      verdicts.readableSlugs.has(slug) &&
+      !verdicts.failed.has(slug) &&
+      !verdicts.unanswered.has(slug)
+  );
+  const kindOf = (slug: string) => viewer.documents.kinds.get(slug);
+  return {
+    collections: readable.filter(slug => kindOf(slug) === "collection"),
+    singles: readable.filter(slug => kindOf(slug) === "single"),
+    settingsAreas: [...viewer.areas],
+    incomplete:
+      viewer.ownerUnknown ||
+      verdicts.failed.size > 0 ||
+      verdicts.unanswered.size > 0,
+  };
 }

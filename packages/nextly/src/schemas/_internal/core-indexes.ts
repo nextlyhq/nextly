@@ -105,6 +105,23 @@ export const AUDIT_LOG_INDEXES = [
     name: "audit_log_target_principal_idx",
     columns: ["targetPrincipalKind", "targetPrincipalId"],
   },
+  // The Activity log's filters on this record, each newest first as its
+  // pages read: who acted, by kind (the Source filter, and what an API key
+  // did), and the agent filter's agent, session and door, rare on this record
+  // and so otherwise found by reading it whole.
+  {
+    name: "idx_audit_log_actor_kind",
+    columns: ["actorKind", "createdAt"],
+  },
+  {
+    name: "idx_audit_log_agent_name",
+    columns: ["agentName", "createdAt"],
+  },
+  {
+    name: "idx_audit_log_agent_session",
+    columns: ["agentSessionId", "createdAt"],
+  },
+  { name: "idx_audit_log_door", columns: ["door", "createdAt"] },
 ] as const satisfies readonly CoreIndex<string>[];
 
 export const ACTIVITY_LOG_INDEXES = [
@@ -121,6 +138,17 @@ export const ACTIVITY_LOG_INDEXES = [
     name: "idx_activity_log_agent_session",
     columns: ["agentSessionId", "createdAt"],
   },
+  // The Activity log's filters on this record, each newest first as its
+  // pages read: who acted, by kind (the Source filter, and what an API key
+  // did); one entry's rows (an entry's History opens the log filtered to
+  // it); what was done; and the agent filter's door.
+  {
+    name: "idx_activity_log_actor_type",
+    columns: ["actorType", "createdAt"],
+  },
+  { name: "idx_activity_log_entry", columns: ["entryId", "createdAt"] },
+  { name: "idx_activity_log_action", columns: ["action", "createdAt"] },
+  { name: "idx_activity_log_door", columns: ["door", "createdAt"] },
 ] as const satisfies readonly CoreIndex<string>[];
 
 export const NOTICES_INDEXES = [

@@ -153,7 +153,7 @@ describe("a row's Not spam refused because the submission changed since", () => 
     );
 
     await user.click(
-      (await screen.findAllByRole("button", { name: "Row actions" }))[0]
+      (await screen.findAllByRole("button", { name: /^Actions for / }))[0]
     );
     await user.click(await screen.findByText("Not spam"));
 
@@ -205,7 +205,7 @@ describe("a row's status changed from the list", () => {
       </QueryClientProvider>
     );
     await user.click(
-      (await screen.findAllByRole("button", { name: "Row actions" }))[0]
+      (await screen.findAllByRole("button", { name: /^Actions for / }))[0]
     );
     await user.click(await screen.findByText("Not spam"));
     return invalidate;
@@ -226,7 +226,7 @@ describe("a row's status changed from the list", () => {
     const invalidate = await markNotSpam("refused");
     await waitFor(() =>
       expect(
-        screen.getAllByRole("button", { name: "Row actions" })
+        screen.getAllByRole("button", { name: /^Actions for / })
       ).not.toHaveLength(0)
     );
     await new Promise(resolve => setTimeout(resolve, 50));

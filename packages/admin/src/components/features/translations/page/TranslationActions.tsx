@@ -26,6 +26,8 @@ import {
   type RefObject,
 } from "react";
 
+import type { NarrowMenuItem } from "@admin/components/features/entries/EntryForm/DocumentActionBar";
+import { StepRefusalNote } from "@admin/components/features/entries/review/StepRefusalNote";
 import {
   TopBarPlace,
   useInTopBar,
@@ -38,6 +40,9 @@ import { useCan } from "@admin/hooks/useCan";
 import type { ShownCopy } from "@admin/lib/document-version";
 import { entryKeys } from "@admin/services/entryApi";
 import { versionApi, type VersionScope } from "@admin/services/versionApi";
+
+import { TranslationHeaderActions } from "../workflow/TranslationHeaderActions";
+import type { TranslationReview } from "../workflow/useTranslationReview";
 
 import { languageActions, type LanguageActions } from "./language-actions";
 import type { DraftRules, LanguageStanding } from "./language-standing";
@@ -77,6 +82,12 @@ export interface TranslationActionsProps {
   reload: () => Promise<unknown>;
   /** The document's editor. */
   editorHref: string;
+  /** Where the language stands in the workflow that holds its publishing. */
+  review: TranslationReview;
+  /** Whether a past version is on screen, which forbids every write. */
+  readingHistory: boolean;
+  /** What is drawn around the actions: History, and a version's own actions. */
+  around: (actions: ReactNode) => ReactNode;
 }
 
 /**
@@ -117,7 +128,10 @@ function useReturnFocus(): {
   };
 }
 
-function scopeOf(document: PartsTarget, documentId: string): VersionScope {
+export function scopeOf(
+  document: PartsTarget,
+  documentId: string
+): VersionScope {
   return document.kind === "collection"
     ? { kind: "collection", slug: document.slug, entryId: document.id }
     : { kind: "single", slug: document.slug, documentId };
@@ -158,6 +172,63 @@ function useTakeLiveValues({
       );
     }
   };
+}
+
+/** The language's actions where a workflow holds it: its own step leads. */
+function ReviewedActions({
+  can,
+  onPublish,
+  onTakeOffline,
+  ...props
+}: TranslationActionsProps & {
+  can: LanguageActions;
+  onPublish: () => void;
+  onTakeOffline: () => void;
+}): JSX.Element {
+  const { language, rules, standing, readOnly, removed, review } = props;
+  const { editing, editorHref, readingHistory } = props;
+  const { isDirty, isSaving, save } = editing;
+  // What the page offers beside the workflow's actions, on the same menu.
+  const rows: NarrowMenuItem[] = [
+    ...(can.offersOffline
+      ? [
+          {
+            id: "take-offline",
+            label: "Take offline…",
+            disabled: isDirty || isSaving || readingHistory,
+            onSelect: onTakeOffline,
+          },
+        ]
+      : []),
+    {
+      id: "open-in-editor",
+      label: "Open in editor",
+      href: editorHref,
+      onSelect: () => undefined,
+    },
+  ];
+  return (
+    <TranslationHeaderActions
+      facts={{
+        languageLabel: language.label,
+        hasStatus: rules.hasStatus,
+        holdsDrafts: rules.holdsDrafts,
+        status: standing.published === true ? "published" : "draft",
+        pendingChange: standing.pending === true,
+        canEdit: !readOnly,
+        canPublish: can.main === "publish",
+        isDirty,
+        readingHistory,
+        writesRefused: removed,
+      }}
+      review={review}
+      isSaving={isSaving}
+      onSave={() => void save()}
+      onPublish={onPublish}
+      publishReason={isDirty ? can.waiting : undefined}
+      rows={rows}
+    />
+  );
 }
 
 /** Draws the buttons in the top bar, or on the page where it has no room. */
@@ -303,6 +374,7 @@ export function TranslationActions(
   props: TranslationActionsProps
 ): JSX.Element {
   const { document, language, rules, standing, readOnly, removed } = props;
+  const { review, around } = props;
   const { isDirty, isSaving, save } = props.editing;
   const can = languageActions({
     language: language.label,
@@ -314,6 +386,7 @@ export function TranslationActions(
     removed,
     isDirty,
     isSaving,
+    inWorkflow: review.attached,
   });
   const { actions, arrow, opening, onCloseAutoFocus } = useReturnFocus();
   const asking = useAsking();
@@ -347,6 +420,21 @@ export function TranslationActions(
             opening(arrow.current);
             asking.ask("offline");
           }}
+          reviewed={
+            // Where the language waits, its step leads, as it does in the editor.
+            review.binding !== undefined ? (
+              <ReviewedActions
+                {...props}
+                can={can}
+                onPublish={() => void askToPublish()}
+                onTakeOffline={() => {
+                  opening();
+                  asking.ask("offline");
+                }}
+              />
+            ) : undefined
+          }
+          around={around}
         />
       </ActionPlace>
       <ActionNotes
@@ -354,6 +442,10 @@ export function TranslationActions(
         can={can}
         noteId={noteId}
         waitingId={waitingId}
+      />
+      <StepRefusalNote
+        refusal={review.refusal}
+        onDismiss={review.clearRefusal}
       />
       <ActionDialogs
         {...props}

@@ -181,8 +181,9 @@ function checkAnswers(answers: PlanAnswers): void {
     );
   }
   checkList("languages", answers.languages);
-  for (const language of answers.languages ?? []) {
-    if (!LANGUAGE_CODE.test(language)) {
+  for (const language of (answers.languages ?? []) as unknown[]) {
+    // Tested as text only: a regular expression reads ["fr"] as "fr".
+    if (typeof language !== "string" || !LANGUAGE_CODE.test(language)) {
       throw new TypeError(
         `languages: ${JSON.stringify(language)} is not a language code such as fr or pt-BR.`
       );

@@ -12,6 +12,7 @@
  * @module components/features/translations/page/TranslationPage
  */
 
+import { PageHeader } from "@nextlyhq/ui";
 import {
   useEffect,
   useMemo,
@@ -24,16 +25,15 @@ import { FormProvider } from "react-hook-form";
 
 import { sourceValueAt } from "@admin/components/features/entries/container-text";
 import { entryTitleValue } from "@admin/components/features/entries/entry-title";
+import { HISTORY_REASON } from "@admin/components/features/entries/EntryForm/document-actions";
 import { DocumentLockBanner } from "@admin/components/features/entries/EntryForm/DocumentLockBanner";
 import { UnsavedChangesGuard } from "@admin/components/features/entries/EntryForm/UnsavedChangesGuard";
 import { VersionConflictDialog } from "@admin/components/features/entries/EntryForm/VersionConflictDialog";
 import { EntryLocaleProvider } from "@admin/components/features/entries/EntryLocaleContext";
-import {
-  OPEN_GATE,
-  type FieldGate,
-} from "@admin/components/features/entries/fields/field-admin-gates";
+import type { FieldGate } from "@admin/components/features/entries/fields/field-admin-gates";
 import { isRemovedFromCode } from "@admin/components/features/entries/removed-from-code-notice";
 import { RemovedFromCodeNotice } from "@admin/components/features/entries/RemovedFromCodeNotice";
+import { storedStampOf } from "@admin/components/features/entries/review/review-words";
 import { sameFormValue } from "@admin/components/features/versions/same-form-value";
 import { CONTENT_PAGE_MEASURE } from "@admin/components/layout/content-measure";
 import { PageContainer } from "@admin/components/layout/page-container";
@@ -66,6 +66,16 @@ import {
   dismissTranslationSuggestion,
   type TranslationUnit,
 } from "@admin/services/translationUnits";
+import type { ReleaseDocumentRef } from "@admin/types/releases";
+
+import {
+  TranslationHistoryBody,
+  TranslationHistoryControls,
+  TranslationHistoryProvider,
+} from "../history/TranslationHistory";
+import { useTranslationHistory } from "../history/useTranslationHistory";
+import { FieldSourceReview } from "../review/FieldSourceReview";
+import { useTranslationReview } from "../workflow/useTranslationReview";
 
 import { languagesGoingLiveToo, languageStanding } from "./language-standing";
 import {
@@ -85,19 +95,21 @@ import {
 } from "./source-eligibility";
 import {
   translationFields,
+  translationFieldsInOneLanguage,
   valuesPerLanguage,
   type TranslationField,
   type TranslationFieldSet,
   type ValuesPerLanguage,
 } from "./translation-fields";
 import type { ProvenanceClaim, TextClaim } from "./translation-save";
-import { TranslationActions } from "./TranslationActions";
+import { scopeOf, TranslationActions } from "./TranslationActions";
 import { TranslationCards } from "./TranslationCards";
 import {
   TranslationFieldRow,
+  useGateAround,
   type TranslationLanguage,
 } from "./TranslationFieldRow";
-import { statusWords, TranslationPanel } from "./TranslationPanel";
+import { PanelRow, statusWords, TranslationPanel } from "./TranslationPanel";
 import { TranslationStrip } from "./TranslationStrip";
 import { unitAt, unitsByAddress } from "./units";
 import { useClaimNotice } from "./useClaimNotice";
@@ -115,6 +127,9 @@ import {
 /** What a reader who may look and not write is told, as the editor tells them. */
 const READ_ONLY_FOR_READER =
   "Your access lets you view this, but not change it. If you need to change it, ask an admin.";
+
+/** Why a step waits while the page stores the language. */
+const SAVING_REASON = "Saving…";
 
 /** The banner's own choices, which the page's notice offers none of. */
 function offersNothing(): void {}
@@ -247,7 +262,7 @@ function LanguagePage({
   source,
 }: LanguagePageProps): JSX.Element {
   const read = useTranslationDocument(document, target.code);
-  const { schema, live, target: written, units } = read;
+  const { schema, live, everyLanguage, target: written, units } = read;
   useSentToEditor(document, schema !== undefined && !schema.localized);
 
   if (read.error !== null) {
@@ -265,7 +280,8 @@ function LanguagePage({
   if (
     read.isLoading ||
     schema === undefined ||
-    live === undefined ||
+    // Refused, the page goes on without it.
+    everyLanguage === undefined ||
     written === undefined ||
     units === undefined
   ) {
@@ -288,25 +304,45 @@ function LanguagePage({
 
 /**
  * What the document is called: an entry by its title in the default language,
- * the one every reader of the admin shares, and a Single by its own name.
+ * the one every reader of the admin shares, and a Single by its own name. A
+ * reader who may not read every language is given the title as the language
+ * being written holds it: one shared by every language, or its own.
  */
 function titleOf(
   document: TranslatedDocument,
   schema: TranslationSchema,
-  live: DocumentRow,
+  { live, written }: Pick<TranslationFormProps, "live" | "written">,
   defaultLocale: string
 ): string {
   if (document.kind === "single") return schema.label;
   const inDefault = Object.fromEntries(
-    Object.entries(valuesPerLanguage(live)).map(([name, values]) => [
+    Object.entries(otherLanguages(live)).map(([name, values]) => [
       name,
       values[defaultLocale],
     ])
   );
+  const named = { ...sharedRead({ live, written }), ...inDefault };
   return (
-    entryTitleValue({ ...live, ...inDefault }, schema.useAsTitle) ??
+    entryTitleValue(named, schema.useAsTitle) ??
     `Entry ${document.id.substring(0, 8)}...`
   );
+}
+
+/**
+ * The document as every language shares it, its id and status: the read of
+ * every language, or the language's own where the reader may read only that,
+ * which answers the same of them.
+ */
+function sharedRead({
+  live,
+  written,
+}: Pick<TranslationFormProps, "live" | "written">): DocumentRow {
+  return live ?? written;
+}
+
+/** Every language's values the reader may read; none if they may read one. */
+function otherLanguages(live: DocumentRow | undefined): ValuesPerLanguage {
+  return live === undefined ? {} : valuesPerLanguage(live);
 }
 
 /** The document's id, as its read answers it. */
@@ -314,11 +350,30 @@ function idOf(document: DocumentRow): string {
   return typeof document.id === "string" ? document.id : "";
 }
 
+/** The document, as its review is kept for; a Single is named by its slug. */
+function reviewedDocument(document: TranslatedDocument): ReleaseDocumentRef {
+  return {
+    scopeKind: document.kind,
+    scopeSlug: document.slug,
+    entryId: document.kind === "collection" ? document.id : "",
+  };
+}
+
+/** The stage the language stands in, and who it waits for, in words. */
+function stageWords(
+  stage: string | null,
+  waitingFor: string | null
+): string | undefined {
+  if (stage === null || stage.trim() === "") return undefined;
+  return waitingFor === null ? stage : `${stage}, waiting for ${waitingFor}`;
+}
+
 interface TranslationFormProps
   extends LanguagePageProps,
     Pick<TranslationDocument, "translations" | "reload"> {
   schema: TranslationSchema;
-  live: DocumentRow;
+  /** Every language's read; undefined where the reader may read only one. */
+  live: DocumentRow | undefined;
   written: DocumentRow;
   /** The texts the server lists of the language being written. */
   units: readonly TranslationUnit[];
@@ -351,6 +406,11 @@ interface Sources {
 /** What the sources are read from. */
 interface SourcesRead {
   facts: SourceFacts;
+  /**
+   * Whether every language's values were read, so a text the server lists no
+   * sources of is judged by them; where not, its sources aren't known.
+   */
+  everyLanguage: boolean;
   units: readonly TranslationUnit[];
   nested: readonly TranslationField[];
   /** Reads the form's rows, which a text's own row is known by. */
@@ -396,16 +456,17 @@ function pageSources({
  * Where a text came from, by the source it is shown beside: the text as it was
  * shown, so one changed since is not taken for what it was made from. Nothing is
  * said where the server didn't say its sources: one was being saved, which is no
- * reason to call a translation original.
+ * reason to call a translation original. Nor where it lists no text and the
+ * page couldn't read the other languages: `pageKnows` says whether it could.
  */
 function claimFrom(
   from: string | undefined,
-  unit: TranslationUnit | undefined
+  unit: TranslationUnit | undefined,
+  pageKnows: boolean
 ): ProvenanceClaim | undefined {
   if (from === undefined) {
-    return unit !== undefined && unit.sources === undefined
-      ? undefined
-      : { origin: "original" };
+    const known = unit === undefined ? pageKnows : unit.sources !== undefined;
+    return known ? { origin: "original" } : undefined;
   }
   const source = unit?.sources?.find(({ locale }) => locale === from);
   return source === undefined
@@ -482,7 +543,7 @@ function useFieldSources(
                 sourceLocale: used.sourceLocale,
                 sourceFingerprint: used.sourceFingerprint,
               }
-            : claimFrom(sourceOf(path), unit),
+            : claimFrom(sourceOf(path), unit, read.everyLanguage),
       };
     },
   };
@@ -554,23 +615,28 @@ function emptyOnPublish(args: {
 }
 
 /** The document's own id: a Single's address doesn't carry it, its document does. */
-function documentIdOf(document: TranslatedDocument, live: DocumentRow): string {
-  return document.kind === "collection" ? document.id : idOf(live);
+function documentIdOf(
+  document: TranslatedDocument,
+  served: DocumentRow
+): string {
+  return document.kind === "collection" ? document.id : idOf(served);
 }
 
 /** What the languages' standing is judged by, for the sources of every field. */
 function sourceFacts(
-  { schema, live, target, translations }: TranslationFormProps,
+  props: TranslationFormProps,
   site: Pick<ReturnType<typeof useLocalization>, "locales" | "defaultLocale">
 ): SourceFacts {
+  const { schema, live, target, translations } = props;
+  const { status } = sharedRead(props);
   return {
     locales: site.locales,
     defaultLocale: site.defaultLocale,
     target: target.code,
-    values: valuesPerLanguage(live),
+    values: otherLanguages(live),
     translations,
     hasStatus: schema.hasStatus,
-    status: typeof live.status === "string" ? live.status : undefined,
+    status: typeof status === "string" ? status : undefined,
   };
 }
 
@@ -598,6 +664,62 @@ function useWriteRights({ document, schema }: TranslationFormProps): {
   return { removed, offersEdits, readOnly: removed || !offersEdits };
 }
 
+/** The language's history: what is on screen, and what a restore may put back. */
+function usePageHistory(
+  { document, target, schema, units }: TranslationFormProps,
+  documentId: string,
+  set: TranslationFieldSet,
+  editing: TranslationFormState,
+  writesHeld: boolean
+) {
+  const scope = useMemo(
+    () => scopeOf(document, documentId),
+    [document, documentId]
+  );
+  return useTranslationHistory({
+    scope,
+    target,
+    form: editing.form,
+    restore: editing.restore,
+    fields: editing.fields,
+    rows: set.rows,
+    units,
+    readOnly: writesHeld,
+    historyEnabled: schema.historyEnabled,
+  });
+}
+
+/** Where the language stands in the workflow, and its stage in words. */
+function usePageReview(
+  { document, target, schema, written }: TranslationFormProps,
+  { isDirty, isSaving }: TranslationFormState,
+  readingHistory: boolean
+) {
+  const reviewed = useMemo(
+    () => (schema.hasStatus ? reviewedDocument(document) : undefined),
+    [schema.hasStatus, document]
+  );
+  const saving = isSaving ? SAVING_REASON : undefined;
+  const review = useTranslationReview({
+    document: reviewed,
+    language: target.code,
+    isDirty,
+    storedStamp: storedStampOf(written),
+    held: readingHistory ? HISTORY_REASON : saving,
+    ...(schema.workflowExpected === undefined
+      ? {}
+      : { workflowExpected: schema.workflowExpected }),
+  });
+  const { part, binding } = review;
+  const stage =
+    part &&
+    stageWords(
+      part.stageLabel ?? part.stage,
+      binding?.state.waitingFor ?? null
+    );
+  return { review, stage };
+}
+
 /** Everything the page draws of one document in one language. */
 function useTranslationView(props: TranslationFormProps) {
   const { document, target, source, schema, live, written, translations } =
@@ -605,7 +727,17 @@ function useTranslationView(props: TranslationFormProps) {
   const site = useLocalization();
   // Held by the form's validation, so not made anew at each render.
   const { fields } = schema;
-  const set = useMemo(() => translationFields(fields, live), [fields, live]);
+  // Read off every language's read, or where the reader may read only this
+  // language, off the schema and this language's read.
+  const classifiedBy = live ?? written;
+  const everyLanguage = live !== undefined;
+  const set = useMemo(
+    () =>
+      everyLanguage
+        ? translationFields(fields, classifiedBy)
+        : translationFieldsInOneLanguage(fields, classifiedBy),
+    [fields, classifiedBy, everyLanguage]
+  );
   const rights = useWriteRights(props);
   const editing = useTranslationForm({
     document,
@@ -622,6 +754,7 @@ function useTranslationView(props: TranslationFormProps) {
   const sources = useFieldSources(
     {
       facts: sourceFacts(props, site),
+      everyLanguage,
       units: props.units,
       nested: set.nested,
       readRows: form.getValues,
@@ -633,26 +766,36 @@ function useTranslationView(props: TranslationFormProps) {
     site.getLocale(code) ?? { code, label: code, rtl: false };
   const recorded = translations?.[target.code]?.fields;
   const isOutOfDate = (name: string) => recorded?.[name]?.outOfDate === true;
+  const documentId = documentIdOf(document, sharedRead(props));
+  // Nothing may be put into the page, or moved on it, while this stands.
+  const writesHeld = rights.readOnly || editing.isSaving;
+  const history = usePageHistory(props, documentId, set, editing, writesHeld);
+  const readingHistory = history.host.viewingVersion !== null;
   return {
     ...rights,
+    ...usePageReview(props, editing, readingHistory),
+    writesHeld,
+    history,
+    readingHistory,
     site,
     set,
-    title: titleOf(document, schema, live, site.defaultLocale),
+    title: titleOf(document, schema, props, site.defaultLocale),
     editing,
     sources,
     levels,
     languageOf,
+    originOf: (name: string) => recorded?.[name]?.origin,
     labelOf: (code: string) => languageOf(code).label,
     isOutOfDate,
     behind: set.written.filter(({ name }) => isOutOfDate(name)).length,
     standing: languageStanding(
       translations,
       target.code,
-      schema.hasStatus ? live.status : undefined
+      schema.hasStatus ? sharedRead(props).status : undefined
     ),
     pageSource: source ?? site.defaultLocale,
     paired: hasAnySource(set, levels, sources.sourceOf),
-    documentId: documentIdOf(document, live),
+    documentId,
   };
 }
 
@@ -662,7 +805,6 @@ interface PartProps {
   view: ReturnType<typeof useTranslationView>;
 }
 
-/** The way the server names the document at `document`, as its routes take it. */
 /** The value at a full form path, rows by their place between the steps. */
 function valueAt(
   values: Readonly<Record<string, unknown>>,
@@ -805,6 +947,25 @@ function RowAt({
         suggested === undefined ? undefined : { value: suggested.value }
       }
       suggestionChoices={suggestionChoices}
+      // Offered for a field of the document's own alone: what changed is kept
+      // of a top-level field, so a text inside a container (drawn with the
+      // gate it inherits) keeps its mark and has no review.
+      review={
+        inside.inherited === undefined
+          ? row => (
+              <FieldSourceReview
+                document={props.document}
+                field={translated}
+                target={props.target}
+                languageOf={languageOf}
+                origin={view.originOf(path)}
+                isSaving={view.editing.isSaving}
+                reload={props.reload}
+                {...row}
+              />
+            )
+          : undefined
+      }
       {...inside}
     />
   );
@@ -816,13 +977,15 @@ function FieldAt({
   ...part
 }: PartProps & { row: TranslationField }): JSX.Element | null {
   const { levels, set, sources, isOutOfDate } = part.view;
+  // What the unnamed groups around it pass down, as the form draws them.
+  const around = useGateAround(row.within);
   const outOfDate = isOutOfDate(row.name);
   const level = levels.get(row.name);
   if (level !== undefined) {
     return (
       <NestedTextLevel
         level={level}
-        inherited={OPEN_GATE}
+        inherited={around}
         // Said of the container only where it is not said of the texts inside.
         outOfDate={
           outOfDate &&
@@ -878,15 +1041,9 @@ function FormBody({ props, view }: PartProps): JSX.Element {
   const { target } = props;
   const { form, isSaving, save } = view.editing;
   return (
-    <EntryLocaleProvider
-      // The value's direction is set on its control, so the field around it
-      // keeps the page's own.
-      value={{
-        locale: target.code,
-        rtl: false,
-        collectionLocalized: true,
-        isNonDefaultLocale: true,
-      }}
+    <TranslationHistoryBody
+      history={view.history}
+      actionsDisabled={view.writesHeld}
     >
       <FormProvider {...form}>
         <form
@@ -899,7 +1056,7 @@ function FormBody({ props, view }: PartProps): JSX.Element {
           <Fields props={props} view={view} />
         </form>
       </FormProvider>
-    </EntryLocaleProvider>
+    </TranslationHistoryBody>
   );
 }
 
@@ -954,8 +1111,8 @@ function Head({ props, view }: PartProps): JSX.Element {
           { label: title },
         ]}
       />
-      {/* The trail shows it; a heading says it. */}
-      <h1 className="sr-only">{title}</h1>
+      {/* The trail shows it; the shared header says it, unseen. */}
+      <PageHeader title={title} className="sr-only" />
       <TranslationStrip
         sourceLabel={paired ? labelOf(pageSource) : undefined}
         targetLabel={target.label}
@@ -973,7 +1130,7 @@ function Head({ props, view }: PartProps): JSX.Element {
           translations,
           codes: site.locales.map(locale => locale.code),
           target: target.code,
-          documentStatus: live.status,
+          documentStatus: sharedRead(props).status,
         })}
         readOnly={view.readOnly}
         removed={view.removed}
@@ -985,14 +1142,64 @@ function Head({ props, view }: PartProps): JSX.Element {
             shown: editing.form.getValues(),
             written,
             valuesAt: view.sources.valuesAt,
-            values: valuesPerLanguage(live),
+            // None where the reader may read one language: then what another
+            // shows in an empty field's place is not known, and may be shown.
+            values: otherLanguages(live),
             rest: { translations, target: target.code, rules: site },
           })
         }
         reload={props.reload}
         editorHref={editorAddress(document)}
+        review={view.review}
+        readingHistory={view.readingHistory}
+        around={actions => (
+          <TranslationHistoryControls
+            history={view.history}
+            actionsDisabled={view.writesHeld}
+          >
+            {actions}
+          </TranslationHistoryControls>
+        )}
       />
     </>
+  );
+}
+
+/**
+ * What the page is drawn within: the language being written, and its history.
+ * Around the header too, where a version's own actions read both.
+ */
+function PageFrame({
+  props,
+  view,
+  children,
+}: PartProps & { children: ReactNode }): JSX.Element {
+  const { target, schema } = props;
+  return (
+    <EntryLocaleProvider
+      // The value's direction is set on its control, so the field around it
+      // keeps the page's own.
+      value={{
+        locale: target.code,
+        rtl: false,
+        collectionLocalized: true,
+        isNonDefaultLocale: true,
+      }}
+    >
+      <TranslationHistoryProvider
+        history={view.history}
+        language={target.code}
+        canRestore={!view.readOnly}
+        writesRefused={view.removed}
+        isSaving={view.editing.isSaving}
+        lifecycle={schema.hasStatus}
+        {...(schema.retention === undefined
+          ? {}
+          : { retention: schema.retention })}
+      >
+        {children}
+      </TranslationHistoryProvider>
+    </EntryLocaleProvider>
   );
 }
 
@@ -1002,40 +1209,46 @@ function TranslationForm(props: TranslationFormProps): JSX.Element {
   const { editing, standing, behind, set } = view;
   useDocumentTitle(view.title);
   return (
-    <UnsavedChangesGuard
-      isDirty={editing.isDirty}
-      busy={editing.isSaving}
-      language={target.label}
-    >
-      <PageContainer width={CONTENT_PAGE_MEASURE}>
-        <Head props={props} view={view} />
-        <Notices props={props} view={view} />
-        <div className="@container/translation">
-          <div className="flex flex-col gap-6 @5xl/translation:flex-row">
-            <div className="min-w-0 flex-1">
-              <FormBody props={props} view={view} />
+    <PageFrame props={props} view={view}>
+      <UnsavedChangesGuard
+        isDirty={editing.isDirty}
+        busy={editing.isSaving}
+        language={target.label}
+      >
+        <PageContainer width={CONTENT_PAGE_MEASURE}>
+          <Head props={props} view={view} />
+          <Notices props={props} view={view} />
+          <div className="@container/translation">
+            <div className="flex flex-col gap-6 @5xl/translation:flex-row">
+              <div className="min-w-0 flex-1">
+                <FormBody props={props} view={view} />
+              </div>
+              <TranslationPanel
+                title={target.label}
+                status={
+                  schema.hasStatus
+                    ? statusWords(standing, translations?.[target.code], behind)
+                    : undefined
+                }
+                editorHref={editorAddress(document)}
+                shared={set.shared}
+                elsewhere={set.elsewhere}
+              >
+                {view.stage === undefined ? null : (
+                  <PanelRow name="Stage">{view.stage}</PanelRow>
+                )}
+              </TranslationPanel>
             </div>
-            <TranslationPanel
-              title={target.label}
-              status={
-                schema.hasStatus
-                  ? statusWords(standing, translations?.[target.code], behind)
-                  : undefined
-              }
-              editorHref={editorAddress(document)}
-              shared={set.shared}
-              elsewhere={set.elsewhere}
-            />
           </div>
-        </div>
-        <VersionConflictDialog
-          conflict={editing.conflict}
-          keepsRecoveryPoints={false}
-          compareHref={null}
-          onLoadCurrent={editing.loadCurrent}
-          onSaveAnyway={editing.saveAnyway}
-        />
-      </PageContainer>
-    </UnsavedChangesGuard>
+          <VersionConflictDialog
+            conflict={editing.conflict}
+            keepsRecoveryPoints={false}
+            compareHref={null}
+            onLoadCurrent={editing.loadCurrent}
+            onSaveAnyway={editing.saveAnyway}
+          />
+        </PageContainer>
+      </UnsavedChangesGuard>
+    </PageFrame>
   );
 }

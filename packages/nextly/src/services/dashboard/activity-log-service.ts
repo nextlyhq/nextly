@@ -1088,6 +1088,7 @@ function eventOf(
     metadata,
     subjectKind: row.subjectKind,
     collection: row.collection,
+    keptEvent: row.keptEvent,
   });
   return event === undefined ? {} : { event };
 }
@@ -1758,9 +1759,10 @@ export class ActivityLogService extends BaseService {
       userName: toNullableString(row.userName),
       userEmail: toNullableString(row.userEmail),
       action: String(row.action) as ActivityLogAction,
-      // Named from the marks this row still carries, by the rule the runs read
-      // it by: an update that carries none, a removed document's among them,
-      // names none rather than calling its publish or unpublish a save.
+      // Named by the rule the runs read it by, from the marks this row
+      // carries, or, for a row redacted of them (a removed document's), from
+      // the event its full row was read as: an update that says neither names
+      // none rather than calling its publish or unpublish a save.
       ...eventOf(row, metadata),
       collection: String(row.collection),
       // Type-narrow before stringification so we don't fall through to

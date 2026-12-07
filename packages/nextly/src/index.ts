@@ -1216,7 +1216,7 @@ export type {
 // pull the server graph into a browser bundle.
 export { collectionDraftSplit } from "./domains/versions/draft-split-eligibility";
 
-// Editorial workflows (@experimental): a workflow defined in code, attached
+// Editorial workflows: a workflow defined in code, attached
 // to collections and Singles with their `workflow` option. The same exports as
 // `nextly/config`, which a collection file can import them from.
 export {
@@ -1388,6 +1388,15 @@ export type {
   QueueJobArgs,
   QueueJobResult,
 } from "./direct-api/types/jobs";
+// The webhook endpoints, read with `nextly.webhooks.*` (experimental).
+export type {
+  GetWebhookArgs,
+  ListWebhooksArgs,
+  WebhookEndpoint,
+  WebhookFailingMark,
+  WebhookSwitchedOff,
+} from "./direct-api/types/webhooks";
+export type { WebhooksNamespace } from "./direct-api/namespaces/webhooks";
 // A plugin's `ctx.services.jobs`: the queue, and running one of its own
 // sweeps now. Named so a plugin can annotate what it hands that service to.
 export type { PluginJobsNamespace } from "./plugins/jobs/plugin-jobs";

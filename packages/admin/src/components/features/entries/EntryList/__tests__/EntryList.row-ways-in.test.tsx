@@ -116,7 +116,7 @@ const table = () =>
 /** Open the row's menu and wait for its first item. */
 async function openRowMenu(user: ReturnType<typeof userEvent.setup>) {
   renderWithProviders(<EntryList collectionSlug="notes" />);
-  await user.click(table().getByRole("button", { name: "Row actions" }));
+  await user.click(table().getByRole("button", { name: /^Actions for / }));
   await screen.findByRole("menuitem", { name: "Edit" });
 }
 

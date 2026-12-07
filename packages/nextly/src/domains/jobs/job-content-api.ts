@@ -4,23 +4,19 @@
  * ## The hole this closes
  *
  * `resolveRunAs` establishes who a job runs as and fails closed when it cannot.
- * None of that reaches the work unless the calls the handler makes carry it —
- * and by default they do not. `packages/nextly/AGENTS.md` states it plainly:
- *
- * > `overrideAccess` defaults to `true` (trusted server context). Enforcing
- * > access control requires `overrideAccess: false` plus a `user`.
- *
- * So a handler doing the obvious thing — importing `nextly` and calling
- * `find` — runs every scheduled operation with trusted-system authority while
+ * None of that reaches the work unless the calls the handler makes carry it.
+ * A Direct API call is checked by default, but it is judged as the `user` it
+ * names, so a handler doing the obvious thing — importing `nextly` and calling
+ * `find` — is judged as a visitor, or as whoever it happens to name, while
  * the carefully resolved identity sits unused in its context. The identity
  * design would be decorative.
  *
  * ## Why binding rather than documenting
  *
- * "Remember to pass `{ overrideAccess: false, user }` on every call" is a rule
- * that holds until the first call that forgets, and a forgotten one does not
- * fail — it succeeds with MORE authority. A guarantee that degrades silently
- * toward privilege is not a guarantee.
+ * "Remember to pass `{ user }` on every call" is a rule that holds until the
+ * first call that forgets, or that adds `overrideAccess: true` to make
+ * something work, which then succeeds with MORE authority. A guarantee that
+ * can drift toward privilege one call at a time is not a guarantee.
  *
  * ## Why the bypass cannot be re-enabled through this client
  *
@@ -28,15 +24,16 @@
  * binding would be a default rather than a guarantee, and any helper that
  * spread its own options last would quietly restore system authority.
  *
- * A job that genuinely needs trusted access imports `nextly` directly. That is
- * then a visible, deliberate line in the handler rather than an invisible
- * default — which is the whole difference.
+ * A job that genuinely needs trusted access imports `nextly` directly and asks
+ * for it with `overrideAccess: true`. That is then a visible, deliberate line
+ * in the handler rather than something this client lets through — which is
+ * the whole difference.
  *
  * ## Why no identity means ANONYMOUS, not system
  *
  * A job queued without an identity acts as nobody. Nobody is not the system:
- * leaving `overrideAccess` at its `true` default for that case would make the
- * least-privileged job the most-privileged one.
+ * running that case trusted would make the least-privileged job the
+ * most-privileged one.
  *
  * @module domains/jobs/job-content-api
  */

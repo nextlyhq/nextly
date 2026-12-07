@@ -142,9 +142,7 @@ describe("the connection test before anything is written", () => {
       [
         "my-app",
         "-t",
-        "blog",
-        "--approach",
-        "code-first",
+        "blank",
         "-d",
         "sqlite",
         "--yes",

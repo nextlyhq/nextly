@@ -357,7 +357,7 @@ const SHOWN: Record<Kind, () => Promise<void>> = {
   rowAction: async () => {
     const user = userEvent.setup();
     await user.click(
-      screen.getAllByRole("button", { name: "Row actions" })[0]!
+      screen.getAllByRole("button", { name: /^Actions for / })[0]!
     );
     const menu = await screen.findByRole("menu");
     expect(

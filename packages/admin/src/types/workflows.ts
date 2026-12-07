@@ -9,7 +9,6 @@
  * over JSON.
  *
  * @module types/workflows
- * @experimental
  */
 
 /** What a step does, which decides where the editor draws it. */
@@ -66,6 +65,8 @@ export interface PartReview {
   stageColour: string | null;
   /** Whether its stage allows publishing. */
   publishable: boolean;
+  /** Whether its stage is a review stage: one an approval leaves. */
+  reviewStage: boolean;
   enteredAt: string | null;
   enteredBy: string | null;
   assignee: ReviewAssignee | null;
@@ -82,11 +83,23 @@ export interface PartReview {
   steps: ReviewStep[];
   waitingFor: ReviewWaitingFor | null;
   lastMove: ReviewLastMove | null;
+  /**
+   * The stage its review state holds where the workflow no longer has it: its stored name and its
+   * last known label. The part still reads as being in the first stage (`stage`); null otherwise.
+   */
+  removedStage: RemovedStage | null;
+}
+
+/** A stage a part was left in that its workflow no longer has. */
+export interface RemovedStage {
+  name: string;
+  label: string;
 }
 
 /**
  * One part of a listed document, where it stands, as a list read gives it under each row's
- * `_review` (`reviewState`): what the Review column shows and a bulk move names as seen.
+ * `_review` (`reviewState`): what the Review column shows and a bulk move names as seen. Its last
+ * move is the review read's, narrowed to its kind, time and the stage it moved into.
  */
 export type RowPartReview = Pick<
   PartReview,
@@ -95,13 +108,15 @@ export type RowPartReview = Pick<
   | "stageLabel"
   | "stageColour"
   | "publishable"
+  | "reviewStage"
   | "enteredAt"
   | "assignee"
   | "dueAt"
   | "waitingFor"
   | "revision"
   | "version"
->;
+  | "removedStage"
+> & { lastMove: Pick<ReviewLastMove, "kind" | "at" | "to"> | null };
 
 /** A document's review state, part by part. */
 export interface DocumentReview {
@@ -148,7 +163,7 @@ export interface AssignmentPayload {
   dueAt?: string | null;
 }
 
-/** A part waiting for the caller, as `GET /api/workflows/waiting` names it. @experimental */
+/** A part waiting for the caller, as `GET /api/workflows/waiting` names it. */
 export interface WaitingItem {
   document: {
     scopeKind: "collection" | "single";

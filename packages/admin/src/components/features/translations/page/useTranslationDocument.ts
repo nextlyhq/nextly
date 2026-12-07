@@ -11,6 +11,10 @@
  * Spanish is not the Spanish a translator works from. The list says of each
  * text what it may be translated from and whether the reader may change it.
  *
+ * A reader whose access stops at the language being written is refused the
+ * read of every language. That is their access, not a read that failed: the
+ * page goes on without other languages' values.
+ *
  * An entry and a Single are addressed differently and answer the same, so what
  * differs between them ends here.
  *
@@ -19,8 +23,13 @@
 
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import type { FieldConfig } from "nextly/config";
+import { useMemo } from "react";
 
 import type { LocaleTranslationMeta } from "@admin/components/features/entries/translation-meta";
+import {
+  historyEnabledFrom,
+  historyRetentionFrom,
+} from "@admin/components/features/versions/history-enabled";
 import { useCollectionSchema } from "@admin/hooks/queries/useCollections";
 import {
   singleDocumentKeys,
@@ -28,6 +37,7 @@ import {
 } from "@admin/hooks/queries/useSingles";
 import { useCanRequest } from "@admin/hooks/useCanRequest";
 import { useUpdateAnswer } from "@admin/hooks/useUpdateAnswer";
+import { isApiError } from "@admin/lib/api/parseApiError";
 import { readsHeldDraft } from "@admin/lib/held-draft";
 import type { TranslatedDocument } from "@admin/lib/navigation/translation-address";
 import { entryApi, entryKeys } from "@admin/services/entryApi";
@@ -35,6 +45,8 @@ import { singleApi } from "@admin/services/singleApi";
 import type { TranslationUnit } from "@admin/services/translationUnits";
 import { getCollectionFields } from "@admin/types/collection";
 import type { RemovedFromCodeMark } from "@admin/types/removed-from-code";
+
+import { fieldsWrittenPerLanguage } from "./translation-fields";
 
 /** A document as a read answers it. */
 export type DocumentRow = Record<string, unknown>;
@@ -55,14 +67,28 @@ export interface TranslationSchema {
   readsDraft: boolean;
   useAsTitle: string | undefined;
   removed: RemovedFromCodeMark;
+  /** Whether it keeps versions; undefined where the schema doesn't say. */
+  historyEnabled: boolean | undefined;
+  /** How many versions of a document it keeps, where the schema says. */
+  retention: number | false | undefined;
+  /** Whether a workflow may hold its publishing; undefined where not said. */
+  workflowExpected: boolean | undefined;
 }
 
 export interface TranslationDocument {
   schema: TranslationSchema | undefined;
   /** The language being written, as it stands with its unpublished work. */
   target: DocumentRow | undefined;
-  /** The document as it is served, with every language's values. */
+  /**
+   * The document as it is served, with every language's values; undefined
+   * where the reader may not read every language.
+   */
   live: DocumentRow | undefined;
+  /**
+   * Whether the read of every language was answered or refused the reader;
+   * undefined until it is known.
+   */
+  everyLanguage: "answered" | "refused" | undefined;
   /** The texts the server lists of the language being written. */
   units: readonly TranslationUnit[] | undefined;
   /** Each language's standing, where the reader may read it. */
@@ -84,6 +110,33 @@ function fieldsOf(declared: readonly object[] | undefined): FieldConfig[] {
   return declared === undefined || declared.length === 0
     ? NO_FIELDS
     : (declared as unknown as FieldConfig[]);
+}
+
+/** What the schema says of history, read as the editor reads it. */
+function historyOf(
+  schema: object
+): Pick<TranslationSchema, "historyEnabled" | "retention"> {
+  return {
+    historyEnabled: historyEnabledFrom(schema),
+    retention: historyRetentionFrom(schema),
+  };
+}
+
+/**
+ * The fields a language's page writes, by the declarations of a schema read
+ * (`fieldsOf` picks them out of it); undefined until the read arrives.
+ */
+export function useFieldsWrittenPerLanguage<T>(
+  read: T | undefined,
+  declared: (read: T) => readonly object[] | undefined
+): ReadonlySet<string> | undefined {
+  // Picked out here, so the answer is kept for as long as the declarations
+  // are the same: no list at all is always the one empty list.
+  const fields = read === undefined ? undefined : fieldsOf(declared(read));
+  return useMemo(
+    () => (fields === undefined ? undefined : fieldsWrittenPerLanguage(fields)),
+    [fields]
+  );
 }
 
 /** The schema hook's answer for either kind, and whether it is still coming. */
@@ -110,6 +163,8 @@ function ofCollection(data: CollectionRead, slug: string): TranslationSchema {
     readsDraft: readsHeldDraft(data),
     useAsTitle: data.admin?.useAsTitle,
     removed: data,
+    ...historyOf(data),
+    workflowExpected: data.workflow != null,
   };
 }
 
@@ -123,6 +178,10 @@ function ofSingle(data: SingleRead, slug: string): TranslationSchema {
     readsDraft: data.draftsEnabled === true,
     useAsTitle: undefined,
     removed: data,
+    ...historyOf(data),
+    // The schema read carries `workflow`, which the admin's type for it does
+    // not declare.
+    workflowExpected: "workflow" in data ? data.workflow != null : undefined,
   };
 }
 
@@ -225,6 +284,14 @@ function firstFailure(
   return failed?.error ?? null;
 }
 
+/**
+ * Whether a read was refused the reader: a read of every language is, for one
+ * whose access stops at the language being written.
+ */
+function isRefusal(error: Error | null): boolean {
+  return isApiError(error) && error.status === 403;
+}
+
 function translationsOf(
   document: DocumentRow | undefined
 ): Record<string, LocaleTranslationMeta> | undefined {
@@ -263,28 +330,37 @@ export function useTranslationDocument(
   );
   const units = useUnitsRead(document, target, enabled);
   const reads = [written, live, units];
+  // Refused, what was read of every language before is not shown either.
+  const refused = live.isError && isRefusal(live.error);
+  const answered = live.data === undefined ? undefined : "answered";
   return {
     schema,
     target: written.data,
-    live: live.data,
+    live: refused ? undefined : live.data,
+    everyLanguage: refused ? "refused" : answered,
     units: units.data,
     translations: translationsOf(written.data),
     isLoading:
       schemaAnswer.isLoading ||
       (enabled && reads.some(read => read.isLoading)) ||
       (schema?.localized === true && !permissionsKnown),
-    error: schemaAnswer.error ?? firstFailure(reads),
+    error:
+      schemaAnswer.error ?? firstFailure(refused ? [written, units] : reads),
     reload: async () => {
-      const results = await Promise.all([
+      const [read, every, listed] = await Promise.all([
         written.refetch(),
         live.refetch(),
         units.refetch(),
       ]);
       // A failed read keeps the last one's data beside it, and one of the
       // three failing is the read not having happened: the page says so
-      // rather than reporting a success over what stayed cached.
-      const [read] = results;
-      return results.some(result => result.isError) ? undefined : read.data;
+      // rather than reporting a success over what stayed cached. A read of
+      // every language refused the reader did happen, and answered that.
+      const failed =
+        read.isError ||
+        listed.isError ||
+        (every.isError && !isRefusal(every.error));
+      return failed ? undefined : read.data;
     },
   };
 }

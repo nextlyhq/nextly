@@ -3,8 +3,8 @@
  * admin and everyone who may manage background jobs, naming the job and its
  * last error, and linked to the jobs screen filtered to that job's kind.
  *
- * One item per failed job, grouped by the job's slug, so five failed jobs of
- * one kind read as one row: "5 'email:send' jobs failed".
+ * One open item per failed job, grouped by the job's slug, so five failed jobs
+ * of one kind read as one row: "5 'email:send' jobs failed".
  *
  * Its subject is the WORK the job did, not the job's row: a job with a dedupe
  * key is the same work as every later job queued under that key, so when one
@@ -17,6 +17,25 @@
  * failed job after its window, and the kind's `resolve` then finds the work
  * gone.
  *
+ * Each failure for good is its own item, named by the job and when it failed
+ * (`${jobId}@${failedAt}`), as a webhook delivery's failure is: a job a person
+ * retries can fail again, and that is a new failure, never a rewrite of the
+ * last one. So a success closes exactly the failures it saw, a later failure
+ * stays open, and a failure reported late writes its own item and cannot
+ * replace a newer one. A job still shows once, with its newest failure: a
+ * newer failure fixes the same job's older items as it is recorded, and one
+ * reported late is fixed at once, leaving the newer open.
+ *
+ * A person acting on the failed job decides it too. Retried, its alerts stay
+ * open while the job waits and runs again: the work is not done yet. They are
+ * fixed when the retried job finishes (the runner says so); a new failure
+ * takes their place, under the subject they already had. Cancelled, they
+ * are fixed at once (the cancel says so): nobody is left to act. A retried job
+ * may no longer hold the key it failed under, which is why its items are found
+ * by the job's id, the start of each item's occurrence, rather than by the
+ * subject. An item from before the time was part of the name is the job's id
+ * alone, and is found and closed the same way.
+ *
  * Registered by the jobs registration (`register-jobs`); recorded and closed
  * by the runner (`run-jobs`).
  *
@@ -24,10 +43,12 @@
  */
 import { createHash } from "node:crypto";
 
+import type { SelectOptions } from "@nextlyhq/adapter-drizzle/types";
 import { z } from "zod";
 
 import { batches } from "../../auth/access/retired-manage-permissions";
 import { container } from "../../di/container";
+import type { JobState } from "../../schemas/jobs/types";
 import { NOTICES_TABLE } from "../../schemas/notices/table-name";
 import type { Logger } from "../../services/shared";
 import { errorForLog } from "../media/remove-stored-files";
@@ -37,7 +58,15 @@ import {
   type OperationalNoticeKind,
 } from "../notices/notice-kinds";
 import type { NoticesService } from "../notices/notices-service";
-import type { VersionsDbApi } from "../versions/db-api";
+
+/**
+ * The reads this alert makes, with the adapter's own select options: a
+ * job's items are found by a prefix of their occurrence (`LIKE`), which the
+ * narrower versions port does not offer.
+ */
+interface AlertsDb {
+  select<T = unknown>(table: string, options?: SelectOptions): Promise<T[]>;
+}
 
 /** The jobs table, as the adapter names it. */
 const JOBS_TABLE = "nextly_jobs";
@@ -66,6 +95,35 @@ export interface FailedJob {
   id: string;
   slug: string;
   dedupeKey: string | null;
+  /**
+   * Whether a person retried this job after it failed for good, so it may
+   * already have an alert of its own, found by its id. Absent means no.
+   */
+  retried?: boolean;
+}
+
+/**
+ * One failure for good of a job, as its alert's occurrence: the job, and when
+ * the failure was written (the time the runner's finalize stamped on the row).
+ */
+export function jobFailureOccurrence(jobId: string, failedAt: Date): string {
+  return `${jobId}@${failedAt.toISOString()}`;
+}
+
+/**
+ * The job an occurrence is about: the part before its last `@`. An occurrence
+ * written before the time was part of the name is the job's id alone, and is
+ * read as that job's, whichever of its failures it was.
+ */
+export function jobOfOccurrence(occurrence: string): string {
+  const at = occurrence.lastIndexOf("@");
+  return at === -1 ? occurrence : occurrence.slice(0, at);
+}
+
+/** One alert of this kind, by the subject and occurrence that identify it. */
+export interface FailedJobItem {
+  subjectId: string;
+  occurrence: string;
 }
 
 /**
@@ -117,9 +175,9 @@ export function failedJobsPath(slug: string): string {
 }
 
 /** The adapter's reads, when the install has one. */
-function reader(): Pick<VersionsDbApi, "select"> | undefined {
+function reader(): AlertsDb | undefined {
   return container.has("adapter")
-    ? container.get<Pick<VersionsDbApi, "select">>("adapter")
+    ? container.get<AlertsDb>("adapter")
     : undefined;
 }
 
@@ -129,11 +187,18 @@ function reader(): Pick<VersionsDbApi, "select"> | undefined {
  * subject index, a statement per 500 subjects.
  */
 async function itemsOf(
-  db: Pick<VersionsDbApi, "select">,
+  db: AlertsDb,
   subjects: readonly string[],
   { open }: { open: boolean } = { open: true }
-): Promise<{ subjectId: string; jobId: string; data: unknown }[]> {
-  const items: { subjectId: string; jobId: string; data: unknown }[] = [];
+): Promise<
+  { subjectId: string; occurrence: string; jobId: string; data: unknown }[]
+> {
+  const items: {
+    subjectId: string;
+    occurrence: string;
+    jobId: string;
+    data: unknown;
+  }[] = [];
   for (const run of batches([...new Set(subjects)], ID_CHUNK)) {
     const rows = await db.select<{
       subjectId: unknown;
@@ -151,9 +216,11 @@ async function itemsOf(
       },
     });
     for (const row of rows) {
+      const occurrence = String(row.occurrence);
       items.push({
         subjectId: String(row.subjectId),
-        jobId: String(row.occurrence),
+        occurrence,
+        jobId: jobOfOccurrence(occurrence),
         data: row.data,
       });
     }
@@ -173,6 +240,90 @@ function storedSlug(value: unknown): string | null {
   }
   const data = failedJobData.safeParse(parsed);
   return data.success ? data.data.slug : null;
+}
+
+/**
+ * The open alerts about one job, every failure of it, whatever their subject.
+ * A retried job may no longer hold the key its failure was recorded under, so
+ * its alerts are found by the job's id: each occurrence starts with it, or is
+ * it, for an item from before the time was part of the name.
+ */
+async function itemsOfJob(
+  db: AlertsDb,
+  jobId: string
+): Promise<FailedJobItem[]> {
+  const rows = await db.select<{ subjectId: unknown; occurrence: unknown }>(
+    NOTICES_TABLE,
+    {
+      columns: ["subjectId", "occurrence"],
+      where: {
+        and: [
+          { column: "subjectType", op: "=", value: "job" },
+          { column: "kind", op: "=", value: JOB_FAILED_KIND_KEY },
+          {
+            or: [
+              { column: "occurrence", op: "=", value: jobId },
+              { column: "occurrence", op: "LIKE", value: `${jobId}@%` },
+            ],
+          },
+          { column: "resolvedAt", op: "IS NULL" },
+        ],
+      },
+    }
+  );
+  const seen = new Map<string, FailedJobItem>();
+  for (const row of rows) {
+    const item = {
+      subjectId: String(row.subjectId),
+      occurrence: String(row.occurrence),
+    };
+    // A wildcard in an id only widens the match: kept only when it is this
+    // job's.
+    if (jobOfOccurrence(item.occurrence) !== jobId) continue;
+    seen.set(`${item.subjectId}\u0000${item.occurrence}`, item);
+  }
+  return [...seen.values()];
+}
+
+/**
+ * The states in which a job's failure is not over: failed, or retried by a
+ * person and not finished yet (waiting, retrying or running). A job's alert
+ * exists only once it failed for good, so it is pending again only because
+ * someone retried it.
+ */
+const UNFINISHED_FAILURE_STATES: readonly JobState[] = [
+  "failed",
+  "pending",
+  "running",
+];
+
+/**
+ * Of these jobs, the ones whose failure is not over: failed, or retried and
+ * not finished (see {@link UNFINISHED_FAILURE_STATES}). The one question
+ * every check of this alert asks, a statement per 500 jobs.
+ */
+async function failuresUnfinished(
+  db: AlertsDb,
+  jobIds: readonly string[]
+): Promise<Set<string>> {
+  const remaining = new Set<string>();
+  for (const run of batches([...new Set(jobIds)], ID_CHUNK)) {
+    const rows = await db.select<{ id: unknown }>(JOBS_TABLE, {
+      columns: ["id"],
+      where: {
+        and: [
+          { column: "id", op: "IN", value: run },
+          {
+            column: "state",
+            op: "IN",
+            value: [...UNFINISHED_FAILURE_STATES],
+          },
+        ],
+      },
+    });
+    for (const row of rows) remaining.add(String(row.id));
+  }
+  return remaining;
 }
 
 /**
@@ -196,30 +347,19 @@ async function failedWorkLinks(
 
 /**
  * Of these subjects, the work no longer failing on the jobs screen: none of
- * its open items' failed jobs remains, so retention has removed them all. A
- * subject with no open item is over too.
+ * its open items' jobs remains failed or retried and unfinished, so they
+ * finished, were cancelled, or retention removed them. A subject with no open
+ * item is over too.
  */
 async function failedWorkGone(
-  db: Pick<VersionsDbApi, "select">,
+  db: AlertsDb,
   subjects: readonly string[]
 ): Promise<Set<string>> {
   const items = await itemsOf(db, subjects);
-  const remaining = new Set<string>();
-  for (const run of batches(
-    [...new Set(items.map(item => item.jobId))],
-    ID_CHUNK
-  )) {
-    const rows = await db.select<{ id: unknown }>(JOBS_TABLE, {
-      columns: ["id"],
-      where: {
-        and: [
-          { column: "id", op: "IN", value: run },
-          { column: "state", op: "=", value: "failed" },
-        ],
-      },
-    });
-    for (const row of rows) remaining.add(String(row.id));
-  }
+  const remaining = await failuresUnfinished(
+    db,
+    items.map(item => item.jobId)
+  );
   const still = new Set(
     items.filter(item => remaining.has(item.jobId)).map(item => item.subjectId)
   );
@@ -270,19 +410,31 @@ function notices(): NoticesService | undefined {
  * failure is logged and the pass goes on.
  */
 export interface JobFailureAlerts {
-  failed(job: FailedJob, lastError: string): Promise<void>;
+  /**
+   * A job failed for good, its failure written at `failedAt`: a new item, named
+   * by the job and that time. A retried job that fails again is recorded under
+   * the subject its earlier failure has, and that older item is fixed.
+   */
+  failed(job: FailedJob, lastError: string, failedAt: Date): Promise<void>;
   /**
    * The open failures of this job's work, read before its finish is written:
    * while the job runs it holds the work's key, so no other job of the work
-   * can fail and raise one in between. Never throws: a failed read finds none.
+   * can fail and raise one in between. A retried job's own failure is among
+   * them. Never throws: a failed read finds none.
    */
-  earlierFailures(job: FailedJob): Promise<readonly string[]>;
+  earlierFailures(job: FailedJob): Promise<readonly FailedJobItem[]>;
   /**
    * A job finished: the failures `earlierFailures` found for it are fixed. A
    * failure recorded after its finish was written, once the key was free
    * again, is newer and stays open.
    */
-  finished(job: FailedJob, occurrences: readonly string[]): Promise<void>;
+  finished(job: FailedJob, items: readonly FailedJobItem[]): Promise<void>;
+  /**
+   * A person cancelled the job, or its attempt failed after they did: its own
+   * failure alerts are fixed, since nobody is left to act on them. Never
+   * throws.
+   */
+  cancelled(job: Pick<FailedJob, "id" | "slug">): Promise<void>;
 }
 
 /**
@@ -293,20 +445,39 @@ export function jobFailureAlerts(
   logger: Pick<Logger, "warn"> | undefined
 ): JobFailureAlerts {
   return {
-    async failed(job, lastError) {
+    async failed(job, lastError, failedAt) {
       try {
         // Inside the guard: a container that cannot build the service is a
         // failure to log like any other, never one thrown at the caller.
         const service = notices();
         if (service === undefined) return;
+        const db = reader();
+        // A person may cancel the job between the failure's write and this
+        // alert. Asked before recording, so a cancelled job raises none; and
+        // again after, so a cancel landing while it was recorded (which found
+        // no alert to close) still leaves none open. Asked as the alert's own
+        // check asks it: a Retry landing in between is not a recovery, and the
+        // alert stays open until the retried job finishes.
+        if (db !== undefined && !(await failureUnfinished(db, job.id))) return;
+        // This failure, by its job and when it was written: a later failure
+        // of the same job is another item, and this one, reported late, can
+        // never replace it.
+        const occurrence = jobFailureOccurrence(job.id, failedAt);
         await service.recordForAudience({
           kind: JOB_FAILED_NOTICE,
-          subjectId: failedWorkSubject(job),
-          occurrence: job.id,
+          subjectId: await failureSubject(job),
+          occurrence,
           data: { slug: job.slug, error: failedJobErrorLine(lastError) },
           // The site's own runner, not anyone's act.
           actor: null,
         });
+        if (db === undefined) return;
+        await resolveItems(
+          service,
+          (await failureUnfinished(db, job.id))
+            ? await supersededItems(db, job.id, occurrence)
+            : await itemsOfJob(db, job.id)
+        );
       } catch (error) {
         logger?.warn("A failed job's alert could not be recorded", {
           jobId: job.id,
@@ -316,14 +487,21 @@ export function jobFailureAlerts(
       }
     },
     async earlierFailures(job) {
-      // Only work with a key has earlier jobs; a job of its own has none.
-      if (job.dedupeKey === null) return [];
+      // Only work with a key has earlier jobs, and only a retried job a
+      // failure of its own; any other job has none, and asks nothing.
+      if (job.dedupeKey === null && job.retried !== true) return [];
       try {
         const db = reader();
         if (db === undefined) return [];
-        return (await itemsOf(db, [failedWorkSubject(job)])).map(
-          item => item.jobId
-        );
+        const items: FailedJobItem[] =
+          job.dedupeKey === null
+            ? []
+            : (await itemsOf(db, [failedWorkSubject(job)])).map(item => ({
+                subjectId: item.subjectId,
+                occurrence: item.occurrence,
+              }));
+        if (job.retried === true) items.push(...(await itemsOfJob(db, job.id)));
+        return items;
       } catch (error) {
         logger?.warn("A job's earlier failure alerts could not be read", {
           jobId: job.id,
@@ -333,8 +511,8 @@ export function jobFailureAlerts(
         return [];
       }
     },
-    async finished(job, occurrences) {
-      if (job.dedupeKey === null || occurrences.length === 0) return;
+    async finished(job, items) {
+      if (items.length === 0) return;
       try {
         // Inside the guard: a container that cannot build the service is a
         // failure to log like any other, never one thrown at the caller.
@@ -342,13 +520,7 @@ export function jobFailureAlerts(
         if (service === undefined) return;
         // Each failure found before the finish, by its job: never the whole
         // work, which may have failed again since the key was released.
-        for (const occurrence of occurrences) {
-          await service.resolve({
-            kind: JOB_FAILED_NOTICE,
-            subjectId: failedWorkSubject(job),
-            occurrence,
-          });
-        }
+        await resolveItems(service, items);
       } catch (error) {
         logger?.warn(
           "A finished job's earlier failure alert could not be closed",
@@ -360,5 +532,90 @@ export function jobFailureAlerts(
         );
       }
     },
+    async cancelled(job) {
+      try {
+        const db = reader();
+        const service = notices();
+        if (db === undefined || service === undefined) return;
+        await resolveItems(service, await itemsOfJob(db, job.id));
+      } catch (error) {
+        logger?.warn("A cancelled job's failure alert could not be closed", {
+          jobId: job.id,
+          slug: job.slug,
+          error: errorForLog(error),
+        });
+      }
+    },
   };
+}
+
+/**
+ * When an occurrence's failure was written, in milliseconds: the time after
+ * its last `@`. An item from before the time was part of the name has none,
+ * and reads as older than any failure that has one.
+ */
+function failedAtOf(occurrence: string): number {
+  const at = occurrence.lastIndexOf("@");
+  if (at === -1) return Number.NEGATIVE_INFINITY;
+  const time = Date.parse(occurrence.slice(at + 1));
+  return Number.isNaN(time) ? Number.NEGATIVE_INFINITY : time;
+}
+
+/**
+ * A job shows once, with its newest failure: of its open items, the ones a
+ * failure just recorded as `occurrence` supersedes. Those older than it are
+ * fixed; and when a newer one is already open (this failure was reported
+ * late), it is this one that is fixed, never the newer.
+ */
+async function supersededItems(
+  db: AlertsDb,
+  jobId: string,
+  occurrence: string
+): Promise<FailedJobItem[]> {
+  const items = await itemsOfJob(db, jobId);
+  const time = failedAtOf(occurrence);
+  const newer = items.some(item => failedAtOf(item.occurrence) > time);
+  return items.filter(item =>
+    item.occurrence === occurrence ? newer : failedAtOf(item.occurrence) < time
+  );
+}
+
+/** Whether this job's failure is not over: {@link failuresUnfinished}. */
+async function failureUnfinished(
+  db: AlertsDb,
+  jobId: string
+): Promise<boolean> {
+  return (await failuresUnfinished(db, [jobId])).has(jobId);
+}
+
+/** Fix each of these alerts, for everyone who received it. */
+async function resolveItems(
+  service: NoticesService,
+  items: readonly FailedJobItem[]
+): Promise<void> {
+  for (const item of items) {
+    await service.resolve({
+      kind: JOB_FAILED_NOTICE,
+      subjectId: item.subjectId,
+      occurrence: item.occurrence,
+    });
+  }
+}
+
+/**
+ * The subject a job's failure is recorded under: the work's, from its key,
+ * as {@link failedWorkSubject} gives it. A job without a key may be one a
+ * person retried, whose key was released when it first failed: while its
+ * first failure's alert is open, its subject is kept, read from that alert,
+ * so a second failure of the same job takes the first's place, under the
+ * same subject. Once that alert was fixed (later work under the key
+ * finished), the new failure is under the job's own subject.
+ */
+async function failureSubject(job: FailedJob): Promise<string> {
+  if (job.dedupeKey !== null || job.retried !== true) {
+    return failedWorkSubject(job);
+  }
+  const db = reader();
+  const [open] = db === undefined ? [] : await itemsOfJob(db, job.id);
+  return open?.subjectId ?? failedWorkSubject(job);
 }

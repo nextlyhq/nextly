@@ -70,17 +70,27 @@ A plain `string` there is refused, as an unknown slug literal is. Before the typ
 
 ## Access control
 
-By default, Direct API calls run with `overrideAccess: true` — access control is bypassed because the Direct API runs in trusted server code. If you want collection access rules and field-level rules to apply (for example when forwarding a user request through a server action), pass `overrideAccess: false` with the `user` to judge:
+Direct API calls are checked by default: collection access rules and field-level rules apply unless the call asks for trust. Name the `user` to judge (for example when forwarding a user request through a server action):
 
 ```typescript
 const visiblePosts = await nextly.find({
   collection: "posts",
-  overrideAccess: false,
   user: { id: "user-123", role: "editor" },
 });
 ```
 
-Without a `user`, the call is judged as a signed-out visitor: it can read where no rule names the read, and a create, update or delete needs a rule that allows it.
+Without a `user`, the call is judged as a signed-out visitor, as a REST request with no session is. The built-in Public role is asked first: a visitor's read of `posts` needs the Public role to hold `read-posts`, and a create needs `create-posts`, or the call is refused. Where the Public role holds the permission and the collection has an access rule for the operation, that rule must also answer `true`; a rule can only narrow what the Public role allows. See [Permissions](/docs/permissions).
+
+Server code that must skip the rules, such as a seed script, a background job, or a read of settings visitors may not see, asks for trust with `overrideAccess: true`:
+
+```typescript
+const allPosts = await nextly.find({
+  collection: "posts",
+  overrideAccess: true,
+});
+```
+
+Earlier releases trusted every call that did not say `overrideAccess: false`. To list the calls in existing code that may have relied on it, for you to decide each one, run `npx nextly codemods run checked-server-calls` (experimental; it changes no file); see [Upgrading → Server calls are checked by default](/docs/guides/upgrading#server-calls-are-checked-by-default).
 
 A collection's `read` rule may also answer with a filter, which limits a list and its count to the entries it matches (experimental; see [A read rule that answers with a filter](/docs/permissions#a-read-rule-that-answers-with-a-filter-experimental)).
 
@@ -141,7 +151,7 @@ result.meta.hasPrev; // boolean
 | `status`           | `"published" \| "draft" \| "all"`            | —           | Lifecycle scope on a collection with the status lifecycle. An untrusted read (`overrideAccess: false`) that states none sees public states only. |
 | `richTextFormat`   | `"json" \| "html" \| "both"`                 | `"json"`    | Output format for rich text fields.                                                                                                              |
 | `richTextStyles`   | `"default" \| "none"`                        | `"default"` | How rich text HTML is styled: `"none"` gives classes only (see [Rich text format](#rich-text-format)).                                           |
-| `overrideAccess`   | `boolean`                                    | `true`      | Bypass access control.                                                                                                                           |
+| `overrideAccess`   | `boolean`                                    | `false`     | Bypass access control.                                                                                                                           |
 | `showHiddenFields` | `boolean`                                    | `true`      | `false` leaves `admin.hidden` fields out and refuses filters and sorts on them (see [Hidden fields](#hidden-fields)).                            |
 | `user`             | `{ id, role? }`                              | —           | Whose access is judged when `overrideAccess: false`. Without one, the call is judged as a signed-out visitor.                                    |
 | `context`          | `Record<string, unknown>`                    | —           | Custom data forwarded to hooks via `req.context`.                                                                                                |
@@ -185,7 +195,7 @@ if (post) {
 | `richTextFormat` | `"json" \| "html" \| "both"`                 | `"json"`    | Output format for rich text fields.                                                                                                                                       |
 | `richTextStyles` | `"default" \| "none"`                        | `"default"` | How rich text HTML is styled: `"none"` gives classes only (see [Rich text format](#rich-text-format)).                                                                    |
 | `disableErrors`  | `boolean`                                    | `false`     | Return `null` instead of throwing.                                                                                                                                        |
-| `overrideAccess` | `boolean`                                    | `true`      | Bypass access control.                                                                                                                                                    |
+| `overrideAccess` | `boolean`                                    | `false`     | Bypass access control.                                                                                                                                                    |
 | `user`           | `{ id, role? }`                              | —           | Whose access is judged when `overrideAccess: false`. Without one, the call is judged as a signed-out visitor.                                                             |
 
 **Returns:** `T | null`.
@@ -196,6 +206,7 @@ Create a new document. Returns the canonical mutation envelope `{ message, item 
 
 ```typescript
 const created = await nextly.create({
+  overrideAccess: true, // trusted server code
   collection: "posts",
   data: {
     title: "Hello world",
@@ -215,7 +226,7 @@ created.item.id;
 | `data`                     | `Record<string, unknown>` | required | Document data.                                                                                                |
 | `draft`                    | `boolean`                 | `false`  | Save as draft.                                                                                                |
 | `disableVerificationEmail` | `boolean`                 | `false`  | Skip the verification email when creating users.                                                              |
-| `overrideAccess`           | `boolean`                 | `true`   | Bypass access control.                                                                                        |
+| `overrideAccess`           | `boolean`                 | `false`  | Bypass access control.                                                                                        |
 | `user`                     | `{ id, role? }`           | —        | Whose access is judged when `overrideAccess: false`. Without one, the call is judged as a signed-out visitor. |
 | `context`                  | `Record<string, unknown>` | —        | Forwarded to hooks.                                                                                           |
 
@@ -227,10 +238,15 @@ Update by ID, or update the one entry a `where` clause matches. Either `id` or `
 
 ```typescript
 // By ID, with the version your read returned
-const post = await nextly.findByID({ collection: "posts", id: "abc-123" });
+const post = await nextly.findByID({
+  overrideAccess: true,
+  collection: "posts",
+  id: "abc-123",
+});
 if (!post) throw new Error("No such post");
 
 const updated = await nextly.update({
+  overrideAccess: true, // trusted server code
   collection: "posts",
   id: "abc-123",
   data: { status: "published", publishedAt: new Date(), _rev: post._rev },
@@ -242,6 +258,7 @@ updated.message; // "Posts updated."
 // By where (single match path — use bulk endpoints for true bulk semantics).
 // A query carries no version, so it says it overwrites.
 const archived = await nextly.update({
+  overrideAccess: true, // trusted server code
   collection: "posts",
   where: { status: { equals: "draft" } },
   data: { status: "archived", _overwrite: true },
@@ -258,7 +275,7 @@ is refused with `VERSION_REQUIRED` (428). See [Versions and conflicts](#versions
 | `where`          | `WhereFilter`             | —        | Where clause for the by-query path.                                                                           |
 | `data`           | `Record<string, unknown>` | required | Update payload.                                                                                               |
 | `draft`          | `boolean`                 | `false`  | Autosave as draft.                                                                                            |
-| `overrideAccess` | `boolean`                 | `true`   | Bypass access control.                                                                                        |
+| `overrideAccess` | `boolean`                 | `false`  | Bypass access control.                                                                                        |
 | `user`           | `{ id, role? }`           | —        | Whose access is judged when `overrideAccess: false`. Without one, the call is judged as a signed-out visitor. |
 
 **Returns:** `MutationResult<T>` (`{ message, item }`). Throws `NextlyError` (`NOT_FOUND`) when the where clause matches nothing.
@@ -277,8 +294,13 @@ in one transaction, without publishing. Each draft stays a draft, the status doe
 the rewrite applies only if the document is still at the version you read.
 
 ```typescript
-const page = await nextly.findByID({ collection: "pages", id });
+const page = await nextly.findByID({
+  overrideAccess: true, // trusted server code
+  collection: "pages",
+  id,
+});
 const { item } = await nextly.rewriteField({
+  overrideAccess: true, // trusted server code
   collection: "pages",
   id,
   field: "layout",
@@ -290,8 +312,12 @@ item.version; // the version the entry is at now
 item.copies; // [{ form: "live", locale: null }, { form: "draft", locale: null }]
 
 // A Single, named by its slug, from the `_rev` its read returned:
-const settings = await nextly.findSingle({ slug: "site-settings" });
+const settings = await nextly.findSingle({
+  overrideAccess: true, // trusted server code
+  slug: "site-settings",
+});
 await nextly.rewriteField({
+  overrideAccess: true, // trusted server code
   single: "site-settings",
   field: "layout",
   expectedVersion: settings._rev,
@@ -310,7 +336,7 @@ await nextly.rewriteField({
 | `expectedVersion` | `string`                                 | required | The `_rev` you read. A later save refuses the rewrite with `STALE_VERSION`, changing nothing.       |
 | `set`             | `{ value }` or `{ from(current, copy) }` | required | The new value, or a function called once per copy with that copy's stored value.                    |
 | `reason`          | `string`                                 | required | Why, kept in the entry's history. At most 4,000 characters.                                         |
-| `overrideAccess`  | `boolean`                                | `true`   | Bypass access control. With `false`, `user` needs permission to update the entry and to publish it. |
+| `overrideAccess`  | `boolean`                                | `false`  | Bypass access control. With `false`, `user` needs permission to update the entry and to publish it. |
 | `user`            | `{ id, role? }`                          | —        | Whose access is judged when `overrideAccess: false`.                                                |
 
 **Returns:** `MutationResult<{ version, copies }>`. Runs no save hooks; the live change records the
@@ -325,6 +351,7 @@ Delete by ID or by `where`. The two paths return different shapes because a mult
 ```typescript
 // By ID — returns MutationResult<{ id }>
 const deleted = await nextly.delete({
+  overrideAccess: true, // trusted server code
   collection: "posts",
   id: "abc-123",
 });
@@ -336,6 +363,7 @@ if ("item" in deleted) {
 
 // By where — returns DeleteResult ({ deleted: boolean, ids: string[] })
 const archived = await nextly.delete({
+  overrideAccess: true, // trusted server code
   collection: "posts",
   where: { status: { equals: "archived" } },
 });
@@ -350,7 +378,7 @@ if ("ids" in archived) {
 | `collection`     | `string`        | required | Collection slug.                                                                                              |
 | `id`             | `string`        | —        | Document ID. Either `id` or `where` is required.                                                              |
 | `where`          | `WhereFilter`   | —        | Where clause for the bulk-by-query path.                                                                      |
-| `overrideAccess` | `boolean`       | `true`   | Bypass access control.                                                                                        |
+| `overrideAccess` | `boolean`       | `false`  | Bypass access control.                                                                                        |
 | `user`           | `{ id, role? }` | —        | Whose access is judged when `overrideAccess: false`. Without one, the call is judged as a signed-out visitor. |
 
 **Returns:** `MutationResult<{ id: string }> | DeleteResult`.
@@ -463,6 +491,7 @@ Delete many documents by IDs with first-class partial-success semantics. Use thi
 
 ```typescript
 const result = await nextly.bulkDelete({
+  overrideAccess: true, // trusted server code
   collection: "posts",
   ids: ["post-1", "post-2", "post-3"],
 });
@@ -482,6 +511,7 @@ Duplicate a document. Optionally pass field overrides — overridden fields repl
 
 ```typescript
 const copy = await nextly.duplicate({
+  overrideAccess: true, // trusted server code
   collection: "posts",
   id: "abc-123",
   overrides: { title: "Copy of Original Post" },
@@ -518,7 +548,7 @@ console.log(settings.siteName);
 | `populate`        | `Record<string, boolean \| PopulateOptions>` | —           | Per-field population control.                                                                                            |
 | `richTextFormat`  | `"json" \| "html" \| "both"`                 | `"json"`    | Rich text output format.                                                                                                 |
 | `richTextStyles`  | `"default" \| "none"`                        | `"default"` | How rich text HTML is styled: `"none"` gives classes only (see [Rich text format](#rich-text-format)).                   |
-| `overrideAccess`  | `boolean`                                    | `true`      | Bypass access control.                                                                                                   |
+| `overrideAccess`  | `boolean`                                    | `false`     | Bypass access control.                                                                                                   |
 | `user`            | `{ id, role? }`                              | —           | Whose access is judged when `overrideAccess: false`. Without one, the call is judged as a signed-out visitor.            |
 | `createIfMissing` | `boolean`                                    | `true`      | Whether a read of a single that has never been saved creates its default document. Pass `false` to read without writing. |
 
@@ -562,9 +592,13 @@ the collection mutations return, so every mutation reports its outcome the same
 way.
 
 ```typescript
-const current = await nextly.findSingle({ slug: "site-settings" });
+const current = await nextly.findSingle({
+  overrideAccess: true,
+  slug: "site-settings",
+});
 
 const { item, warnings } = await nextly.updateSingle({
+  overrideAccess: true, // trusted server code
   slug: "site-settings",
   data: {
     siteName: "My Awesome Site",
@@ -807,20 +841,22 @@ await nextly.verifyEmail({ token: "verification-token" });
 
 **Returns:** `{ success: true, email? }`.
 
-## Workflows (experimental)
+## Workflows
 
-`nextly.workflows` reads and moves review state through the same code as the REST routes, so both answer one caller alike. Calls are trusted unless you pass `overrideAccess: false` with a `user`. A trusted call is never refused for access, and takes a step as the system, which may not approve or request changes. It is still refused for a document that does not exist (`NOT_FOUND`) or a part the document cannot have (`WORKFLOW_UNKNOWN_PART`).
+`nextly.workflows` reads and moves review state through the same code as the REST routes, so both answer one caller alike. Calls are checked like the rest of the Direct API: a call that names a `user` is judged as that person, and one that names nobody is refused with `AUTH_REQUIRED`. Trusted server code passes `overrideAccess: true`. A trusted call is never refused for access, and takes a step as the system, which may not approve or request changes. It is still refused for a document that does not exist (`NOT_FOUND`) or a part the document cannot have (`WORKFLOW_UNKNOWN_PART`).
 
 ```ts
 declare const id: string;
 declare const user: import("nextly").UserContext;
 
 const state = await nextly.workflows.reviewState({
+  overrideAccess: true, // trusted server code
   document: { collection: "posts", id },
 });
 // state.workflow is null, and state.parts empty, where no workflow is attached.
 
 await nextly.workflows.takeStep({
+  overrideAccess: true, // trusted server code
   document: { collection: "posts", id },
   step: "send",
   parts: ["es"],
@@ -835,17 +871,20 @@ await nextly.workflows.takeStep({
 });
 
 await nextly.workflows.assign({
+  overrideAccess: true, // trusted server code
   assignments: [
     /* as REST */
   ],
 });
 await nextly.workflows.stepMany({
+  overrideAccess: true, // trusted server code
   step: "send",
   documents: [
     /* … */
   ],
 });
 await nextly.workflows.assignMany({
+  overrideAccess: true, // trusted server code
   assignments: [
     /* … */
   ],
@@ -859,9 +898,15 @@ const page = await nextly.workflows.waiting({
   user,
 });
 
-const workflows = await nextly.workflows.list();
-const settings = await nextly.workflows.settings.read({ slug: "editorial" });
+const workflows = await nextly.workflows.list({
+  overrideAccess: true, // trusted server code
+});
+const settings = await nextly.workflows.settings.read({
+  overrideAccess: true, // trusted server code
+  slug: "editorial",
+});
 await nextly.workflows.settings.update({
+  overrideAccess: true, // trusted server code
   slug: "editorial",
   revision: settings.revision,
   emails: { approved: false },
@@ -870,7 +915,7 @@ await nextly.workflows.settings.update({
 
 `list` answers the same items as `GET /admin/api/workflows`, `configPath`, the diagram's data and `stageCounts` included, and `settings.read` the same settings, `defaultReviewerHolds` and `reviewerRoles` included.
 
-`stepMany` and `assignMany` answer `{ moved, refused }` and `{ assigned, refused }`, each refusal naming its `document` as you named it (`{ collection, id }`, or a Single's `{ single }` alone), its `code` and its `message`. The other shapes and refusals are those of the REST routes; see [Workflows](/docs/api-reference/rest-api#workflows-experimental).
+`stepMany` and `assignMany` answer `{ moved, refused }` and `{ assigned, refused }`, each refusal naming its `document` as you named it (`{ collection, id }`, or a Single's `{ single }` alone), its `code` and its `message`. The other shapes and refusals are those of the REST routes; see [Workflows](/docs/api-reference/rest-api#workflows).
 
 ## Other namespaces
 
@@ -889,6 +934,7 @@ The Direct API also exposes typed namespaces for users, media, forms, field grou
 | `nextly.permissions`    | RBAC permissions                 | `find`, `findByID`, `create`, `delete`                                                                 |
 | `nextly.access`         | Permission checks                | `check`, `checkApiKey`                                                                                 |
 | `nextly.apiKeys`        | API keys                         | `list`, `findByID`, `create`, `update`, `revoke`                                                       |
+| `nextly.webhooks`       | Webhook endpoints (experimental) | `list`, `get`                                                                                          |
 
 `nextly.apiKeys`, on the module-level `nextly` and on `await getNextly()` alike, honours `overrideAccess: false`, set on the call or on the instance (`new Nextly({ overrideAccess: false, user })`), and judges the `user` the way the admin's API key routes judge them:
 
@@ -898,7 +944,7 @@ The Direct API also exposes typed namespaces for users, media, forms, field grou
 - Making or changing keys as an API key (`actor`) is refused.
 - A call that names no `user` is refused with `AUTH_REQUIRED`.
 
-Trusted calls, the default, are unchanged.
+A trusted call, one that passes `overrideAccess: true`, is not refused for access.
 
 The writes of `nextly.roles` (`create`, `update`, `delete`, `setPermissions`), `nextly.permissions` (`create`, `delete`) and `nextly.fieldGroups` (`create`, `update`, `delete`) honour `overrideAccess: false` the same way. Each asks of its `user` the permission the matching REST route asks:
 
@@ -907,6 +953,8 @@ The writes of `nextly.roles` (`create`, `update`, `delete`, `setPermissions`), `
 - field groups: `create-settings`, `update-settings` or `delete-settings`.
 
 A super-admin passes. An API key (`actor`) is judged by its own grants. A checked call that names no `user` is refused with `AUTH_REQUIRED`, and every refusal comes before anything is written.
+
+`nextly.webhooks` reads endpoints only: `list()` answers every endpoint on one page as `{ items, meta }`, and `get({ id })` one endpoint or `null`, each in the shape `GET /admin/api/webhooks` answers, with its `failing` mark and `switchedOff` record and never a secret. With `overrideAccess: false` each asks of its `user` `read-webhooks` or `update-webhooks`, as the REST routes do; see [Webhooks](/docs/webhooks#an-endpoint-that-keeps-failing).
 
 The full TypeScript surface is generated from [`packages/nextly/src/direct-api/namespaces/`](https://github.com/nextlyhq/nextly/tree/main/packages/nextly/src/direct-api/namespaces).
 
@@ -989,10 +1037,16 @@ const post = await nextly.findByID({
 
 // Every language's value for each translated field, in one answer: each such field
 // holds an object keyed by language code, e.g. all.title.es.
-const all = await nextly.findByID({ collection: "posts", id, locale: "all" });
+const all = await nextly.findByID({
+  overrideAccess: true,
+  collection: "posts",
+  id,
+  locale: "all",
+});
 
 // A write stores into the language it names.
 await nextly.update({
+  overrideAccess: true, // trusted server code
   collection: "posts",
   id,
   locale: "es",
@@ -1122,10 +1176,15 @@ Every entry and Single carries a version, `_rev`, on every result that returns i
 `data`, and the update is applied only if nobody has saved the document since you read it:
 
 ```typescript
-const post = await nextly.findByID({ collection: "posts", id: "abc-123" });
+const post = await nextly.findByID({
+  overrideAccess: true,
+  collection: "posts",
+  id: "abc-123",
+});
 if (!post) throw new Error("No such post");
 
 const { item } = await nextly.update({
+  overrideAccess: true, // trusted server code
   collection: "posts",
   id: "abc-123",
   data: { title: "Hello again", _rev: post._rev },
@@ -1148,6 +1207,7 @@ import { NextlyError } from "nextly";
 
 try {
   await nextly.update({
+    overrideAccess: true, // trusted server code
     collection: "posts",
     id: "abc-123",
     data: { title: "Hello again", _rev: post._rev },

@@ -326,6 +326,7 @@ export class CollectionEntryService extends BaseService {
     translationStatus?: boolean;
     where?: unknown;
     translations?: "all";
+    otherLanguagesAskedAlone?: boolean;
   }) {
     return readLanguagesFor(
       this.localization,
@@ -551,6 +552,14 @@ export class CollectionEntryService extends BaseService {
     translations?: "all";
     /** Attach `_details`; see `CollectionQueryService.getEntry`. */
     details?: boolean;
+    /**
+     * A read of every translation judged in `locale` alone, each other
+     * language asked alone and withheld where refused (`readLanguagesFor`).
+     * The translation page's read only.
+     *
+     * @internal
+     */
+    otherLanguagesAskedAlone?: boolean;
   }) {
     // Rules are judged in the languages the read was asked in, `locale=all`
     // included; the query reads what that request stands for.
