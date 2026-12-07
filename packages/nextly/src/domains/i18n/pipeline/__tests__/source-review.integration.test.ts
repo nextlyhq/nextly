@@ -174,6 +174,52 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
           }),
         ],
       }),
+      // A repeater whose text beside the caption is read through a hook that writes the caption:
+      // what a reader is shown of a text is not made by its own field's hooks alone.
+      defineCollection({
+        slug: "writer",
+        localized: true,
+        fields: [
+          text({ name: "title", localized: true }),
+          repeater({
+            name: "sections",
+            fields: [
+              text({
+                name: "heading",
+                hooks: {
+                  afterRead: [
+                    ({ value, data }) => {
+                      if (data.caption === "private") data.caption = "***";
+                      return value;
+                    },
+                  ],
+                },
+              }),
+              text({ name: "caption" }),
+            ],
+          }),
+        ],
+      }),
+      // Drafts that hold its rows, and a hook run as it is read on the caption itself, which
+      // leaves the caption as it is.
+      defineCollection({
+        slug: "selfhook",
+        localized: true,
+        status: true,
+        versions: { drafts: true },
+        fields: [
+          text({ name: "title", localized: true }),
+          repeater({
+            name: "sections",
+            fields: [
+              text({
+                name: "caption",
+                hooks: { afterRead: [({ value }) => value] },
+              }),
+            ],
+          }),
+        ],
+      }),
       // Its update rule admits no Spanish.
       defineCollection({
         slug: "guarded",
@@ -226,6 +272,8 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
     "drafts",
     "hooked",
     "beside",
+    "writer",
+    "selfhook",
     "guarded",
     "owned",
     "spanish",
@@ -1557,6 +1605,64 @@ describe.each(getConfiguredTestDialects())(
           valueFingerprint: valueFingerprint("uno"),
         });
       }
+    });
+
+    // Broken by asking only the hooks on the way down to the caption and on the caption: a hook
+    // on the heading beside it writes the caption through the row, and the older text was shown.
+    it("shows no older text though a hook on a text beside it writes this one as it is read", async () => {
+      await boot(dialect);
+      const page = await entry("writer", {
+        title: "Hi",
+        sections: [{ heading: "H", caption: "private" }],
+      });
+      const [first] = (await rowsOf(page)).map(row => row.id);
+      // CONTROL: the hook beside the caption writes it, so a reader is shown what
+      // is not stored.
+      const read = await handler().getEntry({
+        collectionName: "writer",
+        entryId: page.id,
+        locale: "en",
+        overrideAccess: true,
+      });
+      expect(
+        (
+          (read.data as Record<string, unknown>).sections as {
+            caption: string;
+          }[]
+        ).map(row => row.caption)
+      ).toEqual(["***"]);
+      await save(page, "es", { sections: [{ id: first, caption: "privado" }] });
+      await save(page, "en", { sections: [{ id: first, caption: "public" }] });
+      const change = await sourceChange(page, ANN, inSpanish(captionOf(first)));
+      expect(change).toMatchObject({ available: false, after: "public" });
+      expect(change).not.toHaveProperty("before");
+      expect(JSON.stringify(change)).not.toContain('"private"');
+    });
+
+    // Broken by a blank shown under a held draft counting as cleared only where no hook is seen:
+    // with a hook on the caption itself, the live record of the text the draft cleared was named.
+    it("names no record of a text its held draft cleared, though a hook on the text itself leaves it as it is read", async () => {
+      await boot(dialect);
+      const { page, first } = await captionClearedInDraft("selfhook");
+      const change = await sourceChange(page, ANN, inSpanish(captionOf(first)));
+      expect(change).toMatchObject({ available: false, origin: null });
+      expect(change).not.toHaveProperty("valueFingerprint");
+      expect(
+        await issueOf(
+          keepCurrent(page, ANN, {
+            ...inSpanish(captionOf(first)),
+            valueFingerprint: valueFingerprint("uno"),
+            sourceFingerprint: valueFingerprint("one"),
+          })
+        )
+      ).toBe("TRANSLATION_IS_EMPTY");
+      // The live value, to a reader shown it, has its record.
+      expect(
+        await sourceChange(page, BEN, inSpanish(captionOf(first)))
+      ).toMatchObject({
+        origin: "person",
+        valueFingerprint: valueFingerprint("uno"),
+      });
     });
 
     it("answers not found for a row the document does not hold, and refuses one inside a field not translated", async () => {

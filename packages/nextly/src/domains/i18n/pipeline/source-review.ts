@@ -22,6 +22,7 @@ import {
 import type { Logger } from "../../../shared/types";
 import { transactionTableProbe } from "../../dashboard/table-presence";
 import { getSingleHookCollection } from "../../singles/services/single-query-service";
+import { VersionsRepository } from "../../versions/versions-repository";
 import { isBlank } from "../blank-value";
 import type { SanitizedLocalizationConfig } from "../config/types";
 import { appLocalization } from "../configured-locales";
@@ -142,7 +143,9 @@ interface TranslationStore {
   field: TranslatedField;
   /** The shape of the field the text is in, where it is a container. */
   shape: SharedStructureShape | undefined;
-  /** Whether a hook may change the field, or the text inside it the path names, as it is read. */
+  /**
+   * Whether a hook may change the document's own field, or a text inside it, as it is read.
+   */
   readThroughHook: boolean;
 }
 
@@ -212,46 +215,24 @@ function hasReadHook(entry: FieldFunctions | undefined): boolean {
 }
 
 /**
- * The names of the fields on the way down a record's path to what it is of: the document's own
- * field, then each field inside it (`sections#<row>.points#<row>.text` is `sections`, `points`,
- * `text`). A row's id or a block's is not one: a field's functions are kept by name alone, and no id
- * in a path holds a `.`.
+ * The name of the document's own field a record's path is of: what stands before the first row
+ * separator (`sections#<row>.points#<row>.text` is `sections`).
  */
-function fieldNamesOf(path: string): string[] {
-  const [top, ...inside] = path.split(TRANSLATION_PROVENANCE_ROW_SEPARATOR);
-  return [
-    top,
-    ...inside.flatMap(step => {
-      const dot = step.indexOf(".");
-      return dot === -1 ? [] : step.slice(dot + 1).split(".");
-    }),
-  ];
-}
-
-/**
- * Whether a hook run as it is read is on the way down to the field `names` ends in: one of each
- * container's on the way, or one of that field's own or of a field inside it. A field beside the
- * way is read through its own hooks, which change none of the text the path names.
- */
-function readHookOnPath(
-  entries: Record<string, FieldFunctions> | undefined,
-  names: readonly string[]
-): boolean {
-  const [name, ...below] = names;
-  const entry = name === undefined ? undefined : entries?.[name];
-  if (entry === undefined) return false;
-  if (below.length === 0) return hasReadHook(entry);
-  return (
-    (entry.hooks?.afterRead?.length ?? 0) > 0 ||
-    readHookOnPath(entry.fields, below)
-  );
+function topFieldOf(path: string): string {
+  return path.split(TRANSLATION_PROVENANCE_ROW_SEPARATOR)[0] ?? path;
 }
 
 /**
  * Whether a hook may change what `path` names as it is read: one of the entity's, in code or kept
- * with it, a global one, or one of a field's on the way down to it (see {@link readHookOnPath}).
- * Asked of what is registered, since what a hook makes of today's value says nothing of what it
- * would make of another.
+ * with it, a global one, or one anywhere in the document's own field, the field itself or any
+ * field inside it. Asked of what is registered, since what a hook makes of today's value says
+ * nothing of what it would make of another.
+ *
+ * 🔴 The whole field, not the containers on the way down and the text alone. The read runner hands
+ * every field's hook the row as `data`, so a hook on a text beside the way can write this text
+ * through it: masked while it read one way, it could be shown again through the older text once
+ * the current value reads as stored. A field with a read hook anywhere in it shows no older text;
+ * the current text is still shown.
  */
 function readThroughHook(
   document: TranslatedDocument,
@@ -269,9 +250,8 @@ function readThroughHook(
   ) {
     return true;
   }
-  return readHookOnPath(
-    getFieldFunctions(document.kind, document.slug),
-    fieldNamesOf(path)
+  return hasReadHook(
+    getFieldFunctions(document.kind, document.slug)?.[topFieldOf(path)]
   );
 }
 
@@ -384,18 +364,42 @@ function textIn(
   return text;
 }
 
+/**
+ * Whether the caller is shown a held draft of the document in `locale`, whose value the review
+ * then tells of. An entry's read says whether it was given its draft. A Single's read does not:
+ * its draft is given to whoever may update it, so there the question is also whether a working
+ * draft of that language exists. Without one, a blank the caller is shown is a live value or a
+ * hook's, never a text a draft cleared.
+ */
+async function showsDraft(
+  document: TranslatedDocument,
+  store: TranslationStore,
+  caller: DocumentCaller,
+  locale: string,
+  read: Readonly<Record<string, unknown>>
+): Promise<boolean> {
+  if (document.kind === "collection") return read._isWorkingDraft === true;
+  if (!(await showsHeldDraft(document, caller, locale, read))) return false;
+  return (
+    (await new VersionsRepository(store.adapter).findWorkingDraft(
+      store.document,
+      locale
+    )) !== undefined
+  );
+}
+
 /** The translation as the caller is shown it, and whether that is the held draft's value. */
 async function shownTranslation(
   document: TranslatedDocument,
+  store: TranslationStore,
   caller: DocumentCaller,
   named: FieldInLanguage,
-  locale: string,
-  shape: SharedStructureShape | undefined
+  locale: string
 ): Promise<{ value: unknown; heldDraft: boolean }> {
   const read = await readableField(document, caller, named, locale, true);
   return {
-    value: textIn(document, read, named, shape).value,
-    heldDraft: await showsHeldDraft(document, caller, locale, read),
+    value: textIn(document, read, named, store.shape).value,
+    heldDraft: await showsDraft(document, store, caller, locale, read),
   };
 }
 
@@ -419,10 +423,12 @@ async function readableSource(
 
 /**
  * Whether a held draft's `value` is that of a cleared translation, which has no record: the live
- * one's is not of what is shown. A blank a hook may have made says nothing of what is stored.
+ * one's is not of what is shown. A blank shown under a held draft names no record, whatever hooks
+ * read the field: while a hook was allowed to vouch for a blank, a hook on the text or on a
+ * container on the way made a text the draft cleared read as the live record's.
  */
-function clearedIn(store: TranslationStore, value: unknown): boolean {
-  return isBlank(value) && !store.readThroughHook;
+function clearedIn(value: unknown): boolean {
+  return isBlank(value);
 }
 
 /** Whether a recorded language is still one of the site's: a read in one that is not is of another. */
@@ -467,7 +473,7 @@ async function translationNow(
     const kept = await keptNow();
     return { ...shown, kept, settled: isDeepStrictEqual(before, kept) };
   });
-  if (heldDraft && clearedIn(store, value)) return {};
+  if (heldDraft && clearedIn(value)) return {};
   const record = shownRecords(kept.records, heldDraft).at(0);
   return {
     record,
@@ -526,7 +532,7 @@ export async function sourceChange(
   const { adapter, field } = store;
   const recorded = await translationProvenancePresent(adapter, store.logger);
   const { record, fingerprint } = await translationNow(store, recorded, () =>
-    shownTranslation(document, caller, named, locale, store.shape)
+    shownTranslation(document, store, caller, named, locale)
   );
   const source = await fieldSource(
     adapter,
@@ -612,7 +618,7 @@ export async function keepCurrent(
   const { adapter, field } = store;
   const top = fieldOfPath(input.field);
   const { value, address } = textIn(document, read, input, store.shape);
-  const heldDraft = await showsHeldDraft(document, caller, locale, read);
+  const heldDraft = await showsDraft(document, store, caller, locale, read);
   const assertStillEditable = await assertFieldsEditable(
     document,
     caller,
@@ -628,7 +634,7 @@ export async function keepCurrent(
       logContext: { reason: "translation-provenance-missing" },
     });
   }
-  if (heldDraft && clearedIn(store, value)) {
+  if (heldDraft && clearedIn(value)) {
     refuse(
       "field",
       "TRANSLATION_IS_EMPTY",
