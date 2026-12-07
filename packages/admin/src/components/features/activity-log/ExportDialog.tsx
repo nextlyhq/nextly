@@ -66,7 +66,8 @@ function viewSummary(view: ActivityLogView): string {
 
 /** The line under the format choice while an export runs or after it stops. */
 function PhaseLine({ phase }: { phase: ExportPhase }): JSX.Element {
-  // Always drawn, so a screen reader hears each change of a region it knows.
+  // Always in the page, so a screen reader hears each change of a region it
+  // knows; drawn only while it says something, so it adds no gap when empty.
   const text =
     phase.kind === "exporting"
       ? `${rowsWords(phase.rows)} so far`
@@ -74,7 +75,7 @@ function PhaseLine({ phase }: { phase: ExportPhase }): JSX.Element {
         ? "Export stopped. Nothing was saved."
         : "";
   return (
-    <p role="status" className="min-h-5 text-sm text-muted-foreground">
+    <p role="status" className="text-sm text-muted-foreground empty:sr-only">
       {text}
     </p>
   );
