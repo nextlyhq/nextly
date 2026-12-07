@@ -16,15 +16,23 @@ import { PRESET_VERSION } from "./preset";
 import { answerApplies } from "./resolve";
 import { PLAN_ANSWER_ORDER, type PlanAnswers, type SetupPlan } from "./values";
 
+/** Answers the machine decides unless the person chose them. */
+export type DetectedAnswer = "packageManager" | "git";
+
 /**
  * The answers a preset keeps from a plan: each one the plan asks for, in the
  * questions' order. A Plugin's development database and the languages of a
  * site without "More than one language" are filled in by the plan, not
- * chosen, so they are left out.
+ * chosen, so they are left out. So are the package manager and git, which
+ * this machine decided, unless the person chose them (`chosen`): a preset
+ * made inside a repository must not turn git off on a teammate's new folder.
  *
  * @experimental
  */
-export function presetAnswersOf(plan: SetupPlan): PlanAnswers {
+export function presetAnswersOf(
+  plan: SetupPlan,
+  chosen: readonly DetectedAnswer[] = []
+): PlanAnswers {
   const values = new Map<string, unknown>(Object.entries(plan));
   // The plan already holds only the tools' rules it asks for.
   const env = {
@@ -33,10 +41,14 @@ export function presetAnswersOf(plan: SetupPlan): PlanAnswers {
     gitAvailable: plan.git,
     insideGitRepository: false,
   };
+  const detected: readonly string[] = ["packageManager", "git"];
   const answers: Record<string, unknown> = {};
   for (const key of PLAN_ANSWER_ORDER) {
     if (!values.has(key)) continue;
     if (!answerApplies(key, plan, env)) continue;
+    if (detected.includes(key) && !chosen.includes(key as DetectedAnswer)) {
+      continue;
+    }
     answers[key] = values.get(key);
   }
   return answers;
@@ -56,7 +68,7 @@ const PRESET_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 export async function savePreset(
   name: string,
   plan: SetupPlan,
-  options: { settingsFolder?: string } = {}
+  options: { settingsFolder?: string; chosen?: readonly DetectedAnswer[] } = {}
 ): Promise<string> {
   // One plain file name, so the preset can't land outside its folder.
   if (!PRESET_NAME.test(name)) {
@@ -72,7 +84,10 @@ export async function savePreset(
   const file = path.join(folder, `${name}.json`);
   // Its own temporary file each time, so two saves never share one.
   const temporary = `${file}.${randomUUID()}.tmp`;
-  const preset = { version: PRESET_VERSION, answers: presetAnswersOf(plan) };
+  const preset = {
+    version: PRESET_VERSION,
+    answers: presetAnswersOf(plan, options.chosen),
+  };
   try {
     await writeFile(temporary, `${JSON.stringify(preset, null, 2)}\n`, {
       flag: "wx",

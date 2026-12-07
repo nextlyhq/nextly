@@ -96,3 +96,18 @@ export const REVIEW = "◆ Check your answers before anything is created";
 export function reviewOf(screen: string): string {
   return screen.slice(screen.lastIndexOf("REVIEW"));
 }
+
+/**
+ * A run and its driver together: the run's result once both are done, or
+ * the driver's error, with the screen it waited on, as soon as a step waits
+ * too long, rather than the run hanging on a question nobody answers.
+ */
+export async function withDriver<T>(
+  running: Promise<T>,
+  driver: { done: Promise<void> }
+): Promise<T> {
+  await Promise.race([running.then(() => undefined), driver.done]);
+  const result = await running;
+  await driver.done;
+  return result;
+}

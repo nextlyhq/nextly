@@ -10,21 +10,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { KEYS } from "./clack-recorder";
 import { run } from "./flags-harness";
-import { drive, freshTerminal } from "./questions-harness";
+import { drive, freshTerminal, withDriver } from "./questions-harness";
 import { makeWorkdir, removeWorkdir } from "./scaffold-harness";
 
-// What each "What now?" offered, and the answer it gets.
-const offered = vi.hoisted(() => ({ options: [] as string[][] }));
-vi.mock("@clack/prompts", async () => {
-  const recorder = (await import("./clack-recorder")).clack();
-  return {
-    ...recorder,
-    select: async (prompt: { options: { value: string }[] }) => {
-      offered.options.push(prompt.options.map(option => option.value));
-      return "back";
-    },
-  };
-});
+vi.mock("@clack/prompts", async () =>
+  (await import("./clack-recorder")).clack()
+);
 vi.mock("@nextlyhq/telemetry", async () =>
   (await import("./clack-recorder")).telemetry()
 );
@@ -48,7 +39,6 @@ let dir: string;
 let work: string;
 
 beforeEach(async () => {
-  offered.options.length = 0;
   freshTerminal();
   dir = await makeWorkdir("nextly-dry-run-connection-");
   work = path.join(dir, "work");
@@ -61,39 +51,50 @@ afterEach(async () => {
   await removeWorkdir(dir);
 });
 
-/** Skips to the review, which tests the string; then cancels at the database question. */
+/** Skips to the review, which tests the string; what "What now?" offers, then cancel. */
 async function missingDatabase(extra: string[]) {
   const driver = drive([
     { on: "◆ How do you want to start?", keys: [KEYS.tab] },
-    { on: "◆ Database", keys: [KEYS.ctrlC] },
+    { on: "◆ What now?", keys: [KEYS.ctrlC] },
   ]);
-  const result = await run(
-    [
-      "my-app",
-      "--db",
-      "postgres",
-      "--database-url",
-      "postgresql://localhost:5432/app",
-      ...extra,
-    ],
-    { cwd: work, tty: true }
+  const result = await withDriver(
+    run(
+      [
+        "my-app",
+        "--db",
+        "postgres",
+        "--database-url",
+        "postgresql://localhost:5432/app",
+        ...extra,
+      ],
+      { cwd: work, tty: true }
+    ),
+    driver
   );
-  await driver.done;
-  return result;
+  const shown = driver.screens[1] ?? "";
+  return { result, offered: shown.slice(shown.lastIndexOf("◆ What now?")) };
 }
 
 describe("a missing database", () => {
   it("is offered to be created on a real run", async () => {
-    const result = await missingDatabase([]);
+    const { result, offered } = await missingDatabase([]);
     expect(result.code).toBe(130);
-    expect(offered.options).toEqual([["create", "retry", "change", "back"]]);
+    expect(offered).toContain('Create "app" on this machine');
+    for (const choice of [
+      "Try again",
+      "Change the connection string",
+      "Back to the database question",
+    ]) {
+      expect(offered).toContain(choice);
+    }
     expect(await readdir(work)).toEqual([]);
   });
 
   it("is not offered to be created on a dry run", async () => {
-    const result = await missingDatabase(["--dry-run"]);
+    const { result, offered } = await missingDatabase(["--dry-run"]);
     expect(result.code).toBe(130);
-    expect(offered.options).toEqual([["retry", "change", "back"]]);
+    expect(offered).not.toContain("Create");
+    expect(offered).toContain("Try again");
     expect(await readdir(work)).toEqual([]);
   });
 });

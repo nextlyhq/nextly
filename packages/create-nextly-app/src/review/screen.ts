@@ -8,7 +8,7 @@
  *       Database             SQLite                   Change
  *     Detected
  *       Package manager      pnpm                     Change
- *     Usage data: on · change
+ *     Usage data: on
  *     ▲ SQLite on Vercel loses data on every deploy. Pick PostgreSQL or MySQL.
  *
  *     › Create project    Back    Save as preset
@@ -82,23 +82,26 @@ export function reviewFrame(
   const width = size.columns ? size.columns - 1 : Number.POSITIVE_INFINITY;
   const body = bodyLines(model, focused, width);
   const end = [
-    `  ${pc.dim(`Usage data: ${model.usageData ? "on" : "off"} · change`)}`,
+    `  ${pc.dim(cut(`Usage data: ${model.usageData ? "on" : "off"}`, width - 2))}`,
     ...model.warnings.flatMap(warning =>
       // A wrapped warning's next lines hang under its text, past the "▲ ".
       wrap(`▲ ${warning}`, width - 4).map(
-        (line, index) => `  ${index > 0 ? "  " : ""}${pc.yellow(line)}`
+        (line, index) =>
+          `  ${index > 0 ? "  " : ""}${pc.yellow(cut(line, width - 4))}`
       )
     ),
     "",
-    actionsLine(focused),
+    ...actionLines(focused, width),
     ...(message
-      ? wrap(message, width - 2).map(line => `  ${pc.yellow(line)}`)
+      ? wrap(message, width - 2).map(
+          line => `  ${pc.yellow(cut(line, width - 2))}`
+        )
       : []),
-    pc.dim("↑↓ move · enter choose · esc Back"),
+    pc.dim(cut("↑↓ move · enter choose · esc Back", width)),
   ];
   const head = [
     pc.dim("REVIEW"),
-    `${pc.cyan("◆")} Check your answers before anything is created`,
+    `${pc.cyan("◆")} ${cut("Check your answers before anything is created", width - 2)}`,
   ];
   // One row is left for the cursor, below the screen.
   const room = size.rows ? size.rows - 1 - head.length - end.length : undefined;
@@ -117,20 +120,34 @@ function bodyLines(
   focused: ReviewItem | undefined,
   width: number
 ): BodyLine[] {
-  const rows = model.sections.flatMap(section => section.rows);
-  const label = Math.max(...rows.map(row => row.label.length)) + 2;
-  // The values' column, narrowed so "Change" still fits on the line.
-  const value = Math.min(
-    Math.max(...rows.map(row => row.value.length)) + 2,
-    Math.max(8, width - ROW_START - label - CHANGE.length)
+  const widths = columnWidths(
+    model.sections.flatMap(section => section.rows),
+    width
   );
   return model.sections.flatMap(section => [
-    { text: `  ${pc.bold(section.title)}`, focused: false },
+    { text: `  ${pc.bold(cut(section.title, width - 2))}`, focused: false },
     ...section.rows.map(row => {
       const on = focused?.kind === "change" && focused.id === row.id;
-      return { text: rowLine(row, on, { label, value }), focused: on };
+      return { text: rowLine(row, on, widths), focused: on };
     }),
   ]);
+}
+
+/**
+ * The label and value columns: as wide as their widest entry, or, where the
+ * line would not fit, sharing what the width leaves beside "Change", each
+ * entry then cut with "…".
+ */
+function columnWidths(
+  rows: readonly ReviewRow[],
+  width: number
+): { label: number; value: number } {
+  const label = Math.max(...rows.map(row => row.label.length)) + 2;
+  const value = Math.max(...rows.map(row => row.value.length)) + 2;
+  const room = width - ROW_START - CHANGE.length;
+  if (label + value <= room) return { label, value };
+  const shared = Math.min(label, Math.max(6, Math.floor(room / 2)));
+  return { label: shared, value: Math.max(4, room - shared) };
 }
 
 /**
@@ -189,7 +206,7 @@ function rowLine(
   on: boolean,
   widths: { label: number; value: number }
 ): string {
-  const label = row.label.padEnd(widths.label);
+  const label = cut(row.label, widths.label - 2).padEnd(widths.label);
   const change = on ? pc.cyan(pc.underline(CHANGE)) : pc.dim(CHANGE);
   const value = row.changeable
     ? `${cut(row.value, widths.value - 2).padEnd(widths.value)}${change}`
@@ -197,12 +214,18 @@ function rowLine(
   return `  ${on ? pc.cyan("›") : " "} ${pc.dim(label)}${value}`;
 }
 
-/** Create project, Back and Save as preset, the focused one marked. */
-function actionsLine(focused: ReviewItem | undefined): string {
+/**
+ * Create project, Back and Save as preset, the focused one marked: on one
+ * line, or one a line where the terminal is too narrow for that.
+ */
+function actionLines(focused: ReviewItem | undefined, width: number): string[] {
   const actions = ACTIONS.map(({ action, label }) =>
     focused?.kind === "action" && focused.action === action
       ? pc.cyan(`› ${label}`)
       : `  ${label}`
   );
-  return `  ${actions.join("  ")}`;
+  const oneLine = ACTIONS.reduce((sum, { label }) => sum + label.length + 4, 0);
+  return oneLine + 2 <= width
+    ? [`  ${actions.join("  ")}`]
+    : actions.map(action => `  ${action}`);
 }

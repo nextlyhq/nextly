@@ -33,9 +33,16 @@ export interface ReviewModel {
   warnings: string[];
 }
 
-/** How the git row reads: what the plan does, and why not when it doesn't. */
+/** The git row's words for a plan that wants a repository. */
+export const GIT_PLANNED = "Yes (set up in a later release)";
+
+/**
+ * How the git row reads: what the plan holds, and why not when it doesn't.
+ * This release makes no repository, so a "yes" says it comes later, as the
+ * run's own notice does.
+ */
 export function gitRowText(git: boolean, env: PlanEnvironment): string {
-  if (git) return "Yes, with a first commit";
+  if (git) return GIT_PLANNED;
   if (env.insideGitRepository) {
     return "No: this folder is already in a git repository";
   }

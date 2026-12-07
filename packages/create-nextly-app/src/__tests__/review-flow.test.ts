@@ -18,6 +18,7 @@ import {
   freshTerminal,
   reviewOf,
   type Step,
+  withDriver,
 } from "./questions-harness";
 import { makeWorkdir, removeWorkdir } from "./scaffold-harness";
 
@@ -69,8 +70,10 @@ afterEach(async () => {
 
 async function guidedRun(args: string[], steps: Step[]) {
   const driver = drive(steps);
-  const result = await run([...args, "--dry-run"], { cwd: work, tty: true });
-  await driver.done;
+  const result = await withDriver(
+    run([...args, "--dry-run"], { cwd: work, tty: true }),
+    driver
+  );
   return { result, screens: driver.screens };
 }
 
@@ -113,8 +116,8 @@ describe("the review of each start", () => {
         "    Email                            Settings → Email, with a test send",
         "  Detected",
         "    Package manager                  pnpm                                Change",
-        "    Git repository                   Yes, with a first commit            Change",
-        "  Usage data: on · change",
+        "    Git repository                   Yes (set up in a later release)     Change",
+        "  Usage data: on",
         "",
         "  › Create project    Back    Save as preset",
         "↑↓ move · enter choose · esc Back",
@@ -145,7 +148,7 @@ describe("the review of each start", () => {
     expect(review).not.toContain("Database");
     expect(review).not.toContain("Later, in the admin");
     expect(review).toContain("  Detected");
-    expect(review).toContain("  Usage data: on · change");
+    expect(review).toContain("  Usage data: on");
   });
 });
 

@@ -83,14 +83,50 @@ describe("the language list", () => {
   });
 });
 
+/**
+ * Answers with these keys, keeping what the screen showed after each key
+ * group in `seen`: a step's keys are pressed, then the screen is read.
+ */
+async function answerSeeing(groups: string[][]) {
+  const term = terminal();
+  const seen: string[] = [];
+  const driven = scripted(
+    terminalAsker({ input: term.input, output: term.output }),
+    term.input,
+    [
+      () => {
+        void (async () => {
+          for (const group of groups) {
+            for (const key of group) {
+              term.input.write(key);
+              await new Promise(r => setTimeout(r, 5));
+            }
+            await new Promise(r => setTimeout(r, 30));
+            seen.push(term.screen());
+          }
+        })();
+        return [];
+      },
+    ]
+  );
+  const result = await createPromptFlow(QUESTIONS, { ask: driven.ask }).run({
+    fixed: OTHERS,
+  });
+  return { result, seen };
+}
+
 describe("filtering by typing", () => {
-  it("narrows the list to what was typed and ticks with space", async () => {
-    const { result } = await answer([
-      ...type("fren"),
-      KEYS.down,
-      KEYS.space,
-      KEYS.enter,
+  it("Enter ticks the highlighted match and clears the filter; Enter again confirms", async () => {
+    const { result, seen } = await answerSeeing([
+      type("fren"),
+      [KEYS.enter],
+      [KEYS.enter],
     ]);
+    expect(seen[0]).toContain("› [ ] French  Français · fr");
+    // Ticked, the filter cleared, the list whole again, still open.
+    expect(seen[1]).toContain("  Ticked: English, French");
+    expect(seen[1]).toContain("  Filter: type a language's name or code");
+    expect(seen[1]).toContain("◆ Which languages?");
     expect(result).toMatchObject({
       status: "review",
       answers: { languages: ["en", "fr"] },
@@ -100,8 +136,7 @@ describe("filtering by typing", () => {
   it("finds a language by its own name or its code", async () => {
     const byOwnName = await answer([
       ...type("deutsch"),
-      KEYS.down,
-      KEYS.space,
+      KEYS.enter,
       KEYS.enter,
     ]);
     expect(byOwnName.result).toMatchObject({
@@ -113,57 +148,67 @@ describe("filtering by typing", () => {
   });
 
   it("shows only the matching languages while a filter is typed", async () => {
-    let shown = "";
-    const term = terminal();
-    const driven = scripted(
-      terminalAsker({ input: term.input, output: term.output }),
-      term.input,
-      [
-        () => {
-          setTimeout(() => {
-            shown = term.screen();
-            term.input.write(KEYS.enter);
-          }, 50);
-          return type("urdu");
-        },
-      ]
-    );
-    await createPromptFlow(QUESTIONS, { ask: driven.ask }).run({
-      fixed: OTHERS,
-    });
-    const lines = shown.split("\n");
+    const { seen } = await answerSeeing([
+      type("urdu"),
+      [KEYS.enter],
+      [KEYS.enter],
+    ]);
+    const lines = (seen[0] ?? "").split("\n");
     expect(lines).toContain("  Filter: urdu");
     expect(lines).toContain("› [ ] Urdu  اردو · ur");
     expect(lines.filter(line => line.includes("[ ]"))).toHaveLength(1);
   });
 
-  it("keeps a space in the filter while typing a name, rather than ticking", async () => {
-    const { result } = await answer([...type("scottish gaelic"), KEYS.enter]);
-    expect(result).toMatchObject({ answers: { languages: ["en"] } });
+  it("Space ticks or unticks the highlighted row, and is never typed into the filter", async () => {
+    const { result, seen } = await answerSeeing([
+      // "scottish" highlights Scottish Gaelic: Space ticks it.
+      [...type("scottish"), KEYS.space],
+      // Space again unticks it, then once more ticks it.
+      [KEYS.space],
+      [KEYS.space],
+      [...Array.from({ length: 8 }, () => KEYS.backspace), KEYS.enter],
+    ]);
+    expect(seen[0]).toContain("  Filter: scottish");
+    expect(seen[0]).toContain("› [x] Scottish Gaelic");
+    expect(seen[1]).toContain("› [ ] Scottish Gaelic");
+    expect(result).toMatchObject({ answers: { languages: ["en", "gd"] } });
   });
 });
 
 describe("English", () => {
   it("can't be unticked", async () => {
-    const { result } = await answer([
-      KEYS.space,
-      KEYS.down,
-      KEYS.up,
-      KEYS.space,
-      KEYS.enter,
+    const { result, seen } = await answerSeeing([
+      [KEYS.space],
+      [...type("french"), KEYS.enter],
+      [KEYS.enter],
     ]);
-    expect(result).toMatchObject({ answers: { languages: ["en"] } });
+    expect(seen[0]).toContain("› [x] English  the main language");
+    expect(result).toMatchObject({ answers: { languages: ["en", "fr"] } });
+  });
+
+  it("alone is refused in place, saying what to do", async () => {
+    const { result, seen } = await answerSeeing([
+      [KEYS.enter],
+      [KEYS.tab],
+      [...type("french"), KEYS.enter],
+      [KEYS.enter],
+    ]);
+    // Enter, then Skip to review, each refused with the question still open.
+    for (const screen of seen.slice(0, 2)) {
+      expect(screen).toContain("◆ Which languages?");
+      expect(screen).toContain(
+        "▲ Pick at least one more language, or go Back."
+      );
+    }
+    expect(result).toMatchObject({ answers: { languages: ["en", "fr"] } });
   });
 
   it("stays first, the others in the order they were ticked", async () => {
     const { result, screen } = await answer([
       ...type("urdu"),
-      KEYS.down,
-      KEYS.space,
-      ...Array.from({ length: 4 }, () => KEYS.backspace),
+      KEYS.enter,
       ...type("arabic"),
-      KEYS.down,
-      KEYS.space,
+      KEYS.enter,
       KEYS.enter,
     ]);
     expect(result).toMatchObject({
@@ -186,12 +231,22 @@ describe("a language given by flag that is not on the list", () => {
     const driven = scripted(
       terminalAsker({ input: term.input, output: term.output }),
       term.input,
-      [[..."pt-br", KEYS.down, KEYS.space, KEYS.enter]]
+      [
+        [
+          // Untick pt-BR, then tick French in its place.
+          ..."pt-br",
+          KEYS.space,
+          ...Array.from({ length: 5 }, () => KEYS.backspace),
+          ...type("french"),
+          KEYS.enter,
+          KEYS.enter,
+        ],
+      ]
     );
     const result = await createPromptFlow(questions, { ask: driven.ask }).run({
       fixed: OTHERS,
       given: { languages: ["en", "pt-BR"] },
     });
-    expect(result).toMatchObject({ answers: { languages: ["en"] } });
+    expect(result).toMatchObject({ answers: { languages: ["en", "fr"] } });
   });
 });

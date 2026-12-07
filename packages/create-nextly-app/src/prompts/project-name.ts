@@ -31,13 +31,7 @@ export async function isExistingNextProject(cwd: string): Promise<boolean> {
  * Mirrors the historical value used by --yes / `defaults` mode so behavior
  * is identical across all entry points.
  */
-export const DEFAULT_PROJECT_NAME = "my-nextly-app";
-
-/**
- * The name the guided setup's first question starts on. A run that asks
- * nothing (`--yes`) still names its folder {@link DEFAULT_PROJECT_NAME}.
- */
-export const SUGGESTED_PROJECT_NAME = "my-nextly-site";
+export const DEFAULT_PROJECT_NAME = "my-nextly-site";
 
 /** Discriminated result of a successful project-name prompt. */
 export type PromptForProjectNameResult =

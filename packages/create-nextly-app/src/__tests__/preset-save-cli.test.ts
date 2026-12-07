@@ -11,7 +11,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { KEYS, ui } from "./clack-recorder";
 import { documentOf, run } from "./flags-harness";
-import { REVIEW, drive, freshTerminal, type Step } from "./questions-harness";
+import {
+  REVIEW,
+  drive,
+  freshTerminal,
+  type Step,
+  withDriver,
+} from "./questions-harness";
 import { makeWorkdir, removeWorkdir } from "./scaffold-harness";
 
 vi.mock("@clack/prompts", async () =>
@@ -67,8 +73,10 @@ const MESSAGE =
 
 async function guidedRun(args: string[], steps: Step[]) {
   const driver = drive(steps);
-  const result = await run([...args, "--dry-run"], { cwd: work, tty: true });
-  await driver.done;
+  const result = await withDriver(
+    run([...args, "--dry-run"], { cwd: work, tty: true }),
+    driver
+  );
   return { result, screens: driver.screens };
 }
 
@@ -111,8 +119,6 @@ describe("Save as preset", () => {
         images: "local",
         agents: ["claude-code", "cursor", "codex"],
         agentRules: "yes",
-        packageManager: "pnpm",
-        git: true,
       },
     });
     // Nothing of the project was written.
@@ -185,5 +191,47 @@ describe("Save as preset", () => {
       expect(screens.join("\n")).not.toContain(part);
     }
     expect(JSON.parse(text).answers.db).toBe("postgres");
+  });
+});
+
+describe("cancelling after Save as preset", () => {
+  it("says the run was cancelled and the preset stays saved", async () => {
+    const { result } = await guidedRun(
+      [],
+      [
+        { on: "◆ Project name", keys: [KEYS.tab] },
+        save,
+        { on: MESSAGE, keys: [KEYS.ctrlC] },
+      ]
+    );
+    expect(result.code).toBe(130);
+    const said = ui.out.join("\n");
+    expect(said).toContain(
+      'Cancelled. Nothing was created; the preset "my-nextly-site" stays saved.'
+    );
+    expect(said).not.toContain("No changes were made");
+    expect(await readdir(path.join(settings.folder, "presets"))).toEqual([
+      "my-nextly-site.json",
+    ]);
+  });
+});
+
+describe("the package manager and git on a preset", () => {
+  it("are kept when the person changed them on the review", async () => {
+    const { result } = await guidedRun(
+      [],
+      [
+        { on: "◆ Project name", keys: [KEYS.tab] },
+        // Git, one up from Create project: No.
+        { on: REVIEW, keys: [KEYS.up, KEYS.enter] },
+        { on: "◆ Git repository", keys: [KEYS.down, KEYS.enter] },
+        save,
+        { on: MESSAGE, keys: [KEYS.enter] },
+      ]
+    );
+    expect(result.code, result.stderr).toBe(0);
+    const saved = JSON.parse(await readFile(presetFile(), "utf8"));
+    expect(saved.answers.git).toBe(false);
+    expect(saved.answers).not.toHaveProperty("packageManager");
   });
 });

@@ -81,8 +81,8 @@ describe("the review of a Website run", () => {
         "    Email                            Settings → Email, with a test send",
         "  Detected",
         "    Package manager                  pnpm                                Change",
-        "    Git repository                   Yes, with a first commit            Change",
-        "  Usage data: on · change",
+        "    Git repository                   Yes (set up in a later release)     Change",
+        "  Usage data: on",
         "",
         "  › Create project    Back    Save as preset",
         "↑↓ move · enter choose · esc Back",
@@ -126,15 +126,15 @@ describe("the review of a Plugin run", () => {
         "REVIEW",
         "◆ Check your answers before anything is created",
         "  Project",
-        "    Project name                 my-nextly-site              Change",
-        "    How do you want to start?    Plugin                      Change",
+        "    Project name                 my-nextly-site                   Change",
+        "    How do you want to start?    Plugin                           Change",
         "  Coding tools",
-        "    Set up coding tools?         Claude Code, Cursor, Codex  Change",
-        "    Add their permission rules?  Yes                         Change",
+        "    Set up coding tools?         Claude Code, Cursor, Codex       Change",
+        "    Add their permission rules?  Yes                              Change",
         "  Detected",
-        "    Package manager              pnpm                        Change",
-        "    Git repository               Yes, with a first commit    Change",
-        "  Usage data: on · change",
+        "    Package manager              pnpm                             Change",
+        "    Git repository               Yes (set up in a later release)  Change",
+        "  Usage data: on",
         "",
         "  › Create project    Back    Save as preset",
         "↑↓ move · enter choose · esc Back",
@@ -163,8 +163,8 @@ describe("what was detected", () => {
 
 describe("usage data", () => {
   it("says off when usage data is off for the run", () => {
-    expect(frameOf(modelFor({}, { usageData: false }))).toContain(
-      "  Usage data: off · change"
+    expect(frameOf(modelFor({}, { usageData: false })).split("\n")).toContain(
+      "  Usage data: off"
     );
   });
 });
@@ -222,7 +222,7 @@ describe("the focus", () => {
     ]);
     const onDatabase = plain(reviewFrame(model, 2)).split("\n");
     expect(onDatabase).toContain(
-      "  › Set up coding tools?         Claude Code, Cursor, Codex  Change"
+      "  › Set up coding tools?         Claude Code, Cursor, Codex       Change"
     );
     const onSave = plain(reviewFrame(model, 8)).split("\n");
     expect(onSave).toContain("    Create project    Back  › Save as preset");
@@ -265,4 +265,30 @@ describe("on a small terminal", () => {
     expect(shown).not.toContain("site:pw");
     expect(shown).toContain("…");
   });
+});
+
+describe("on a narrow terminal", () => {
+  for (const columns of [50, 40]) {
+    it(`fits ${columns} columns: every line shortened, none wrapped`, () => {
+      const model = modelFor({ host: "vercel", db: "sqlite", images: "local" });
+      for (let focus = 0; focus < reviewItems(model).length; focus++) {
+        const lines = plain(
+          reviewFrame(model, focus, undefined, { rows: 60, columns })
+        ).split("\n");
+        for (const line of lines) {
+          expect(line.length, line).toBeLessThan(columns);
+        }
+        const all = lines.join("\n");
+        // Each answer still has its Change, and every action is there.
+        expect(all.match(/Change/g)).toHaveLength(10);
+        for (const action of ["Create project", "Back", "Save as preset"]) {
+          expect(all).toContain(action);
+        }
+      }
+      const shown = plain(
+        reviewFrame(model, 0, undefined, { rows: 60, columns })
+      );
+      expect(shown).toContain("…");
+    });
+  }
 });

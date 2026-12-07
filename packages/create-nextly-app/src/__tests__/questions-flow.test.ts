@@ -14,7 +14,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { KEYS, ui } from "./clack-recorder";
 import { run } from "./flags-harness";
-import { REVIEW, drive, freshTerminal, type Step } from "./questions-harness";
+import {
+  REVIEW,
+  drive,
+  freshTerminal,
+  type Step,
+  withDriver,
+} from "./questions-harness";
 import { makeWorkdir, removeWorkdir } from "./scaffold-harness";
 
 vi.mock("@clack/prompts", async () =>
@@ -69,9 +75,11 @@ function asking(screen: string): string {
 /** Runs the installer with `args` on a terminal, pressing these steps. */
 async function guidedRun(args: string[], steps: Step[]) {
   const driver = drive(steps);
-  const result = await run([...args, "--dry-run"], { cwd: work, tty: true });
-  await driver.done;
-  return { result, asked: driver.screens.map(asking) };
+  const result = await withDriver(
+    run([...args, "--dry-run"], { cwd: work, tty: true }),
+    driver
+  );
+  return { result, asked: driver.screens.map(asking), screens: driver.screens };
 }
 
 /** Enter at each of these questions, then Create project on the review. */
@@ -186,7 +194,7 @@ describe("a Website run", () => {
         },
         {
           on: "◆ Which languages?",
-          keys: [..."french", KEYS.down, KEYS.space, KEYS.enter],
+          keys: [..."french", KEYS.enter, KEYS.enter],
         },
         ...enterAt(
           "Where are uploaded images kept?",
@@ -272,29 +280,59 @@ describe("answers given by flags", () => {
 });
 
 describe("the project's folder", () => {
+  const typeName = (name: string): Step => ({
+    on: "◆ Project name",
+    keys: [
+      ...Array.from({ length: 20 }, () => KEYS.backspace),
+      ...name,
+      KEYS.enter,
+    ],
+  });
+
   it("asks today's folder question after a name whose folder has files", async () => {
-    await mkdir(path.join(work, "taken"));
-    await mkdir(path.join(work, "taken", "src"));
-    ui.answers.select = "ignore";
-    const { result } = await guidedRun(
+    await mkdir(path.join(work, "taken", "src"), { recursive: true });
+    const { result, asked } = await guidedRun(
       [],
       [
-        {
-          on: "◆ Project name",
-          keys: [
-            ...Array.from({ length: 20 }, () => KEYS.backspace),
-            ..."taken",
-            KEYS.enter,
-          ],
-        },
+        typeName("taken"),
+        // Cancel operation, Remove existing files, Ignore files.
+        { on: "◆ Target directory", keys: [KEYS.down, KEYS.down, KEYS.enter] },
         { on: "◆ How do you want to start?", keys: [KEYS.tab] },
         { on: REVIEW, keys: [KEYS.enter] },
       ]
     );
     expect(result.code, result.stderr).toBe(0);
-    expect(ui.asked).toEqual([
-      'select: Target directory "taken" is not empty. How would you like to proceed?',
-    ]);
+    expect(asked[1]).toBe(
+      'PROJECT · 1/4 | Target directory "taken" is not empty. How would you like to proceed?'
+    );
+    expect(ui.asked).toEqual([]);
+  });
+
+  it("goes back to the name, as typed, on Esc at the folder question", async () => {
+    await mkdir(path.join(work, "taken", "src"), { recursive: true });
+    const { result, screens } = await guidedRun(
+      [],
+      [
+        typeName("taken"),
+        { on: "◆ Target directory", keys: [KEYS.esc] },
+        typeName("fresh"),
+        { on: "◆ How do you want to start?", keys: [KEYS.tab] },
+        { on: REVIEW, keys: [KEYS.enter] },
+      ]
+    );
+    expect(result.code, result.stderr).toBe(0);
+    expect(screens[2]).toContain("◆ Project name");
+    expect(screens[2]).toContain("  taken");
+    expect(screens.at(-1)).toMatch(/Project name +fresh +Change/);
+  });
+
+  it("ends the run on Cancel operation", async () => {
+    await mkdir(path.join(work, "taken", "src"), { recursive: true });
+    const { result } = await guidedRun(
+      [],
+      [typeName("taken"), { on: "◆ Target directory", keys: [KEYS.enter] }]
+    );
+    expect(result.code).toBe(130);
   });
 });
 

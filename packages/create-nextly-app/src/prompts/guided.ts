@@ -14,7 +14,10 @@ import path from "node:path";
 import pc from "picocolors";
 
 import { resolveProjectArg } from "../cli-args";
-import type { ConnectionOutcome } from "../connection-test/prompt";
+import type {
+  ConnectionOutcome,
+  ConnectionPromptIO,
+} from "../connection-test/prompt";
 import type { ServerDialect } from "../connection-test/types";
 import {
   presetNameFor,
@@ -31,7 +34,7 @@ import {
 } from "../plan/values";
 import { planWarnings, type PlanFindings } from "../plan/warnings";
 import { changeAnswer, resetsOf } from "../review/change";
-import { gitRowText, reviewModel } from "../review/model";
+import { GIT_PLANNED, gitRowText, reviewModel } from "../review/model";
 import { askReview } from "../review/prompt";
 import type { ReviewItem } from "../review/screen";
 
@@ -40,14 +43,21 @@ import {
   createPromptFlow,
   resolveFlow,
   terminalAsker,
+  type AskContext,
   type Asker,
   type FlowAnswers,
   type FlowQuestion,
 } from "./flow";
 import type { FlowTerminal } from "./flow/ask";
 import type { PromptFlow, PromptFlowResult } from "./flow/flow";
-import { sameAnswer } from "./flow/progress";
-import type { FlowValue, SelectQuestion } from "./flow/types";
+import { progressLine, sameAnswer } from "./flow/progress";
+import type { FlowValue, QuestionOutcome, SelectQuestion } from "./flow/types";
+import {
+  askFolderConflict,
+  connectionIO,
+  type AskedAt,
+  type FolderAnswer,
+} from "./guided-prompts";
 import { guidedQuestions, planAnswersOf } from "./questions";
 
 /** The project's folder and what its folder question answered. */
@@ -64,8 +74,8 @@ export interface FolderChoice {
 /** @experimental */
 export interface GuidedSetupOptions {
   cwd: string;
-  /** The folder the command line named, its folder question answered. */
-  folder?: FolderChoice;
+  /** The folder the command line named; its folder question is asked first. */
+  named?: { projectName: string; installInCwd: boolean };
   /** The answers the flags or a preset gave: not asked, shown on the review. */
   given: PlanAnswers;
   /** `--database-url`: not asked, tested before the review. */
@@ -77,13 +87,14 @@ export interface GuidedSetupOptions {
   /** What the plan reads from this machine for a project in `dir`. */
   environmentFor(dir: string, emptied: boolean): Promise<PlanEnvironment>;
   isNotEmpty(dir: string): Promise<boolean>;
-  /** Today's folder-not-empty question. */
-  folderConflict(label: string): Promise<"cancel" | "remove" | "ignore">;
-  /** Tests the connection, offering to retry, change it or go back. */
+  /** Tests the connection, offering through `io` to retry, change it or go back. */
   connect(
     dialect: "postgresql" | "mysql",
-    url: string
+    url: string,
+    io: ConnectionPromptIO
   ): Promise<ConnectionOutcome>;
+  /** A dry run changes nothing, so it never offers to create a database. */
+  dryRun: boolean;
   /** Whether usage data is sent for this run, for the review's row. */
   usageData: boolean;
   terminal: Required<FlowTerminal>;
@@ -103,7 +114,11 @@ export type GuidedSetupResult =
       connectionString?: string;
       findings: PlanFindings;
     }
-  | { status: "cancelled" };
+  | {
+      status: "cancelled";
+      /** The preset saved before the cancel, which stays saved. */
+      savedPreset?: string;
+    };
 
 /** The flags' answers as the flow holds them; the package manager and git are the review's. */
 function flowAnswersOf(given: PlanAnswers): Record<string, FlowValue> {
@@ -197,6 +212,10 @@ class GuidedSession {
   private message: string | undefined;
   /** Set when a failed connection test was answered "Back to the database question". */
   private databaseBackAsked = false;
+  /** The preset saved on the review, if any. */
+  private savedPreset: string | undefined;
+  /** Set while a review's Change is asked, where Cancel operation keeps the answer. */
+  private changing = false;
 
   constructor(
     private readonly options: GuidedSetupOptions,
@@ -210,12 +229,11 @@ class GuidedSession {
         ? { languages: options.given.languages }
         : {}),
     });
-    this.folder = options.folder;
     this.fixed = flowAnswersOf(options.given);
-    if (this.folder) {
-      this.fixed.name = this.folder.installInCwd
+    if (options.named) {
+      this.fixed.name = options.named.installInCwd
         ? "."
-        : this.folder.projectName;
+        : options.named.projectName;
     }
     if (options.connectionString !== undefined) {
       this.fixed.conn = options.connectionString;
@@ -240,29 +258,95 @@ class GuidedSession {
   readonly ask: Asker = async (question, context) => {
     const outcome = await this.segment(question, context);
     if (outcome.action !== "continue") return outcome;
-    if (question.id === "name") {
-      const folder = await this.chooseFolder(String(outcome.value));
-      return folder === "cancel" ? { action: "cancel" } : outcome;
+    if (question.id === "name")
+      return this.afterName(question, context, outcome);
+    if (question.id === "conn")
+      return this.afterConnection(question, context, outcome);
+    return outcome;
+  };
+
+  /**
+   * The folder question after a name: Esc asks the name again as typed;
+   * Cancel operation ends the run, or, from the review's Change, keeps the
+   * name it had.
+   */
+  private async afterName(
+    question: FlowQuestion,
+    context: AskContext,
+    answered: Extract<QuestionOutcome, { action: "continue" }>
+  ): Promise<QuestionOutcome> {
+    let outcome: QuestionOutcome = answered;
+    for (;;) {
+      if (outcome.action !== "continue") return outcome;
+      // The name is before it, so Back is offered.
+      const folder = await this.chooseFolder(String(outcome.value), {
+        progress: context.progress,
+        first: false,
+      });
+      if (folder === "ok") return outcome;
+      if (folder === "interrupt") return { action: "cancel" };
+      if (folder === "cancel") {
+        return this.changing
+          ? { action: "back", value: outcome.value }
+          : { action: "cancel" };
+      }
+      outcome = await this.segment(question, {
+        ...context,
+        value: outcome.value,
+      });
     }
-    if (question.id !== "conn") return outcome;
-    const tested = await this.testConnection(
-      context.answers,
-      String(outcome.value)
-    );
-    if (tested.status === "ok")
-      return { action: "continue", value: tested.url };
-    if (tested.status === "cancel") return { action: "cancel" };
+  }
+
+  /**
+   * The connection test after a string: on to the next question once it
+   * connects; Esc on its choices asks the string again as typed; "Back to
+   * the database question" goes there, even when a flag gave the database.
+   */
+  private async afterConnection(
+    question: FlowQuestion,
+    context: AskContext,
+    answered: Extract<QuestionOutcome, { action: "continue" }>
+  ): Promise<QuestionOutcome> {
+    let outcome: QuestionOutcome = answered;
+    for (;;) {
+      if (outcome.action !== "continue") return outcome;
+      const tested = await this.testConnection(
+        context.answers,
+        String(outcome.value),
+        context
+      );
+      if (tested.status === "ok") {
+        return { action: "continue", value: tested.url };
+      }
+      if (tested.status === "cancel") return { action: "cancel" };
+      if (tested.status === "back") {
+        return this.backFromConnection(outcome.value);
+      }
+      outcome = await this.segment(question, {
+        ...context,
+        value: outcome.value,
+      });
+    }
+  }
+
+  private backFromConnection(value: FlowValue): QuestionOutcome {
     this.databaseBackAsked = true;
     // The database question is asked again even when a flag gave it: the
     // run holds this very object of given answers, so taking the database
     // and the string out of it lets its Back stop at the database.
     delete this.fixed.db;
     delete this.fixed.conn;
-    return { action: "back", value: outcome.value };
-  };
+    return { action: "back", value };
+  }
 
-  /** The folder a project name answers, its folder question asked if due. */
-  private async chooseFolder(value: string): Promise<"ok" | "cancel"> {
+  /**
+   * The folder a project name answers, its folder question asked if due,
+   * through the flow's prompts: Esc is Back, never cancel.
+   */
+  private async chooseFolder(
+    value: string,
+    at: AskedAt
+  ): Promise<"ok" | FolderAnswer> {
     const next = folderFor(
       value,
       this.options.cwd,
@@ -271,11 +355,13 @@ class GuidedSession {
     if (this.folder?.dir === next.dir) return "ok";
     if (await this.options.isNotEmpty(next.dir)) {
       this.fresh();
-      const choice = await this.options.folderConflict(
-        next.installInCwd ? "the current directory" : `"${next.projectName}"`
+      const choice = await askFolderConflict(
+        this.segment,
+        next.installInCwd ? "the current directory" : `"${next.projectName}"`,
+        at
       );
       this.fresh();
-      if (choice === "cancel") return "cancel";
+      if (choice !== "remove" && choice !== "ignore") return choice;
       next.allowExistingTarget = true;
       if (choice === "remove") next.clearTargetDir = next.dir;
     }
@@ -287,12 +373,16 @@ class GuidedSession {
     return "ok";
   }
 
-  /** Tests a connection-string answer; the string it connected with, or where to go. */
+  /**
+   * Tests a connection-string answer; the string it connected with, or where
+   * to go: Back to the database, the string again (`escaped`), or cancel.
+   */
   private async testConnection(
     answers: FlowAnswers,
-    value: string
+    value: string,
+    at: AskedAt
   ): Promise<
-    { status: "ok"; url: string } | { status: "back" } | { status: "cancel" }
+    { status: "ok"; url: string } | { status: "back" | "escaped" | "cancel" }
   > {
     const url = connectionStringOf(value, this.options.databaseUrl);
     const dialect: ServerDialect =
@@ -302,8 +392,13 @@ class GuidedSession {
       return { status: "ok", url };
     }
     this.fresh();
-    const outcome = await this.options.connect(dialect, url);
+    const { io, escaped } = connectionIO((q, c) => this.segment(q, c), {
+      dryRun: this.options.dryRun,
+      at: { progress: at.progress, first: false },
+    });
+    const outcome = await this.options.connect(dialect, url, io);
     this.fresh();
+    if (outcome.outcome === "cancel" && escaped()) return { status: "escaped" };
     if (outcome.outcome !== "connected") return { status: outcome.outcome };
     const { existingTables } = outcome.result;
     this.tested = {
@@ -316,9 +411,18 @@ class GuidedSession {
 
   /** Runs the questions, then the review, until Create project or a cancel. */
   async run(): Promise<GuidedSetupResult> {
+    // A folder the command line named is checked before the first question,
+    // which has nothing before it to go back to.
+    if (this.fixed.name !== undefined) {
+      const folder = await this.chooseFolder(String(this.fixed.name), {
+        ...this.atOf("name", this.fixed),
+        first: true,
+      });
+      if (folder !== "ok") return this.cancelledResult();
+    }
     let result = await this.flow.run({ fixed: this.fixed });
     for (;;) {
-      if (result.status === "cancelled") return { status: "cancelled" };
+      if (result.status === "cancelled") return this.cancelledResult();
       const step = await this.reviewStep(result);
       if (step.status === "end") return step.result;
       result =
@@ -335,16 +439,24 @@ class GuidedSession {
   private async reviewStep(reached: Reached): Promise<Step> {
     let answers = reached.answers;
     // A name left by Skip to review gets its folder checked too; one
-    // already checked is passed at once.
-    if ((await this.chooseFolder(String(answers.name))) === "cancel") {
-      return this.cancelled();
+    // already checked is passed at once. Esc there asks the name again.
+    const folder = await this.chooseFolder(
+      String(answers.name),
+      this.atOf("name", answers)
+    );
+    if (folder === "back") {
+      return { status: "flow", result: await this.askAgain("name", answers) };
     }
+    if (folder !== "ok") return this.cancelled();
     // The review never opens on a string that has not connected.
     if (typeof answers.conn === "string") {
-      const connected = await this.testConnection(answers, answers.conn);
-      if (connected.status === "cancel") return this.cancelled();
-      if (connected.status === "back") {
-        return { status: "flow", result: await this.backToDatabase(answers) };
+      const connected = await this.testConnection(
+        answers,
+        answers.conn,
+        this.atOf("conn", answers)
+      );
+      if (connected.status !== "ok") {
+        return this.afterFailedTest(connected.status, answers);
       }
       answers = { ...answers, conn: connected.url };
       // A flag's string replaced at its test stays replaced after Back.
@@ -427,16 +539,20 @@ class GuidedSession {
   private async save(plan: SetupPlan): Promise<void> {
     const name = presetNameFor((this.folder as FolderChoice).projectName);
     try {
-      await savePreset(
-        name,
-        plan,
-        this.options.settingsFolder === undefined
-          ? {}
-          : { settingsFolder: this.options.settingsFolder }
+      // The package manager and git only where the person chose them.
+      const chosen = (["packageManager", "git"] as const).filter(
+        key => this.chosen[key] !== undefined
       );
+      await savePreset(name, plan, {
+        chosen,
+        ...(this.options.settingsFolder === undefined
+          ? {}
+          : { settingsFolder: this.options.settingsFolder }),
+      });
       this.options.terminal.output.write(
         `${pc.green("◇")} ${presetSavedMessage(name)}\n`
       );
+      this.savedPreset = name;
       this.fresh();
     } catch (error) {
       this.message = `The preset could not be saved: ${(error as Error).message}`;
@@ -455,6 +571,48 @@ class GuidedSession {
       },
       fixed: this.fixed,
       startAt: last,
+    });
+  }
+
+  /**
+   * Where a failed test before the review goes: the database question, the
+   * string again (Esc), or the end of the run.
+   */
+  private async afterFailedTest(
+    status: "back" | "escaped" | "cancel",
+    answers: FlowAnswers
+  ): Promise<Step> {
+    if (status === "cancel") return this.cancelled();
+    const result =
+      status === "back"
+        ? await this.backToDatabase(answers)
+        : await this.askAgain("conn", answers);
+    return { status: "flow", result };
+  }
+
+  /** Where a question stands among the shown ones, for a question asked after it. */
+  private atOf(id: string, answers: FlowAnswers): AskedAt {
+    const { shown } = resolveFlow(this.questions, answers);
+    const question = shown.find(candidate => candidate.id === id);
+    return {
+      progress: question ? progressLine(question, shown) : "",
+      first: false,
+    };
+  }
+
+  /** The flow opened on `id`, asked again even if a flag answered it. */
+  private askAgain(
+    id: string,
+    answers: FlowAnswers
+  ): Promise<PromptFlowResult> {
+    this.fixed = without(this.fixed, [id]);
+    return this.flow.run({
+      given: {
+        ...chosenAnswers(this.questions, answers, this.fixed),
+        [id]: answers[id],
+      },
+      fixed: this.fixed,
+      startAt: id,
     });
   }
 
@@ -481,7 +639,15 @@ class GuidedSession {
       return { status: "again", answers };
     }
     this.databaseBackAsked = false;
-    const changed = await changeAnswer(this.questions, answers, id, this.ask);
+    this.changing = true;
+    const changed = await changeAnswer(
+      this.questions,
+      answers,
+      id,
+      this.ask
+    ).finally(() => {
+      this.changing = false;
+    });
     if (changed.status === "cancel") return this.cancelled();
     // A failed test's "Back to the database question" on the string being
     // changed goes there, where Esc would return to the review.
@@ -494,7 +660,14 @@ class GuidedSession {
   }
 
   private cancelled(): Step {
-    return { status: "end", result: this.flow.cancel({ at: "review" }) };
+    this.flow.cancel({ at: "review" });
+    return { status: "end", result: this.cancelledResult() };
+  }
+
+  private cancelledResult(): GuidedSetupResult {
+    return this.savedPreset === undefined
+      ? { status: "cancelled" }
+      : { status: "cancelled", savedPreset: this.savedPreset };
   }
 }
 
@@ -506,9 +679,12 @@ class GuidedSession {
 export async function runGuidedSetup(
   options: GuidedSetupOptions
 ): Promise<GuidedSetupResult> {
+  const named = options.named;
   const env = await options.environmentFor(
-    options.folder?.dir ?? options.cwd,
-    options.folder?.clearTargetDir !== undefined
+    named === undefined || named.installInCwd
+      ? options.cwd
+      : path.join(options.cwd, named.projectName),
+    false
   );
   return new GuidedSession(options, env).run();
 }
@@ -520,6 +696,46 @@ function definedOf<T extends object>(values: T): Partial<T> {
   ) as Partial<T>;
 }
 
+/** The package manager question: each one, the launcher's named. */
+function packageManagerQuestion(
+  plan: SetupPlan,
+  env: PlanEnvironment
+): SelectQuestion {
+  return {
+    id: "packageManager",
+    section: "Project",
+    kind: "select",
+    title: "Package manager",
+    default: plan.packageManager,
+    options: PLAN_PACKAGE_MANAGERS.map(manager => ({
+      value: manager,
+      label: manager,
+      ...(manager === env.detectedPackageManager
+        ? { hint: "the one this was run with" }
+        : {}),
+    })),
+  };
+}
+
+/**
+ * The git question. A repository is offered only where one can be made: git
+ * installed, and no repository around the folder already.
+ */
+function gitQuestion(plan: SetupPlan, env: PlanEnvironment): SelectQuestion {
+  const canMake = env.gitAvailable && !env.insideGitRepository;
+  return {
+    id: "git",
+    section: "Project",
+    kind: "select",
+    title: "Git repository",
+    default: plan.git && canMake ? "yes" : "no",
+    options: [
+      ...(canMake ? [{ value: "yes", label: GIT_PLANNED }] : []),
+      { value: "no", label: gitRowText(false, env) },
+    ],
+  };
+}
+
 /** The package manager or git, asked as a one-question select from the review. */
 async function askDetected(
   id: "packageManager" | "git",
@@ -527,40 +743,14 @@ async function askDetected(
   env: PlanEnvironment,
   ask: Asker
 ): Promise<{ packageManager?: PackageManager; git?: boolean } | "cancel"> {
-  const question: SelectQuestion =
-    id === "packageManager"
-      ? {
-          id,
-          section: "Project",
-          kind: "select",
-          title: "Package manager",
-          default: plan.packageManager,
-          options: PLAN_PACKAGE_MANAGERS.map(manager => ({
-            value: manager,
-            label: manager,
-            ...(manager === env.detectedPackageManager
-              ? { hint: "the one this was run with" }
-              : {}),
-          })),
-        }
-      : {
-          id,
-          section: "Project",
-          kind: "select",
-          title: "Git repository",
-          default: plan.git ? "yes" : "no",
-          options: [
-            { value: "yes", label: "Yes, with a first commit" },
-            { value: "no", label: gitRowText(false, env) },
-          ],
-        };
-  const value = plan[id === "git" ? "git" : "packageManager"];
+  const question =
+    id === "git" ? gitQuestion(plan, env) : packageManagerQuestion(plan, env);
   const outcome = await ask(question, {
     progress: "DETECTED",
     first: false,
     before: [],
     answers: {},
-    value: id === "git" ? (value ? "yes" : "no") : String(value),
+    value: String(question.default),
   });
   if (outcome.action === "cancel") return "cancel";
   if (outcome.action === "back") return {};

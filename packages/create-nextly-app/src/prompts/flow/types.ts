@@ -66,6 +66,8 @@ export interface MultiSelectQuestion extends QuestionBase<readonly string[]> {
   filterable?: {
     /** Options that stay ticked whatever is pressed. */
     locked?: readonly string[];
+    /** At least this many ticked before the answer is given, or why not. */
+    atLeast?: { count: number; message: string };
   };
 }
 

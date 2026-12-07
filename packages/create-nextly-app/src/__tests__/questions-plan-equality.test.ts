@@ -12,7 +12,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { KEYS, ui } from "./clack-recorder";
 import { run } from "./flags-harness";
-import { REVIEW, drive, freshTerminal, type Step } from "./questions-harness";
+import {
+  REVIEW,
+  drive,
+  freshTerminal,
+  type Step,
+  withDriver,
+} from "./questions-harness";
 import {
   TEMPLATES,
   USER_AGENTS,
@@ -85,8 +91,7 @@ const ENTER_THROUGHOUT: Step[] = [
 
 async function guidedRun(args: string[], steps: Step[]) {
   const driver = drive(steps);
-  const result = await run(args, { cwd: work, tty: true });
-  await driver.done;
+  const result = await withDriver(run(args, { cwd: work, tty: true }), driver);
   return result;
 }
 
@@ -148,7 +153,7 @@ describe("the questions, the flags and a preset", () => {
         },
         {
           on: "◆ Which languages?",
-          keys: [..."arabic", KEYS.down, KEYS.space, KEYS.enter],
+          keys: [..."arabic", KEYS.enter, KEYS.enter],
         },
         // Vercel Blob is pre-selected on Vercel; Amazon S3 is one down.
         {

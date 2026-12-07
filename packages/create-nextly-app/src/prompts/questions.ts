@@ -28,7 +28,7 @@ import {
 import { SQLITE_HINT } from "./database";
 import type { FlowAnswers, FlowQuestion } from "./flow/types";
 import { languageOptions } from "./languages";
-import { SUGGESTED_PROJECT_NAME } from "./project-name";
+import { DEFAULT_PROJECT_NAME } from "./project-name";
 
 /** What the questions read from the run. */
 export interface QuestionsContext {
@@ -81,11 +81,11 @@ export function guidedQuestions(context: QuestionsContext): FlowQuestion[] {
     return plan;
   };
   const projectName = (answers: FlowAnswers) => {
-    const name = String(answers.name ?? SUGGESTED_PROJECT_NAME).trim();
+    const name = String(answers.name ?? DEFAULT_PROJECT_NAME).trim();
     if (name === "." || name === "./") {
-      return context.currentFolderName ?? SUGGESTED_PROJECT_NAME;
+      return context.currentFolderName ?? DEFAULT_PROJECT_NAME;
     }
-    return name.split(/[\\/]/).filter(Boolean).at(-1) ?? SUGGESTED_PROJECT_NAME;
+    return name.split(/[\\/]/).filter(Boolean).at(-1) ?? DEFAULT_PROJECT_NAME;
   };
 
   return [
@@ -94,7 +94,7 @@ export function guidedQuestions(context: QuestionsContext): FlowQuestion[] {
       section: "Project",
       kind: "text",
       title: "Project name",
-      default: SUGGESTED_PROJECT_NAME,
+      default: DEFAULT_PROJECT_NAME,
       validate: value =>
         value.trim()
           ? validateProjectNamePromptInput(value)
@@ -203,7 +203,15 @@ export function guidedQuestions(context: QuestionsContext): FlowQuestion[] {
       title: "Which languages?",
       when: applies("languages"),
       default: answers => site(answers).languages,
-      filterable: { locked: ["en"] },
+      // English and at least one more: this is asked only for a site in
+      // more than one language.
+      filterable: {
+        locked: ["en"],
+        atLeast: {
+          count: 2,
+          message: "Pick at least one more language, or go Back.",
+        },
+      },
       options: languageOptions(context.languages),
     },
     {

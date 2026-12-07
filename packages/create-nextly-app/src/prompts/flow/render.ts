@@ -162,7 +162,9 @@ function filterLines(
   lines.push(
     `  ${pc.dim(`Ticked: ${names.length > 0 ? names.join(", ") : "none"}`)}`
   );
-  lines.push(pc.dim("type to filter · ↑↓ then space to tick or untick"));
+  lines.push(
+    pc.dim("type to filter · enter ticks the match · space ticks or unticks")
+  );
   return lines;
 }
 

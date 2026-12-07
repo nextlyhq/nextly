@@ -77,7 +77,6 @@ import {
   formatPlanWarning,
 } from "./plan/warnings";
 import { getApproachPromptOptions } from "./prompts/approach";
-import { connectionIO } from "./prompts/connection-io";
 import { DATABASE_CONFIGS, DATABASE_LABELS } from "./prompts/database";
 import { runGuidedSetup } from "./prompts/guided";
 import { guidedTerminal } from "./prompts/guided-terminal";
@@ -458,7 +457,8 @@ export async function createNextly(
   // Asked now, done later: the directory is emptied only after every check
   // that can still refuse the scaffold, so a refusal leaves it as it was.
   let clearTargetDir: string | undefined;
-  if (isFreshProject && projectName) {
+  // The guided setup asks this itself, through its own prompts.
+  if (isFreshProject && projectName && !guided) {
     const conflictTargetDir = installInCwd ? cwd : path.join(cwd, projectName);
     if (await isDirectoryNotEmpty(conflictTargetDir)) {
       const targetLabel = installInCwd
@@ -499,16 +499,9 @@ export async function createNextly(
   if (guided) {
     const guidedResult = await runGuidedSetup({
       cwd,
+      // Its folder question is asked by the guided setup, with its keys.
       ...(isFreshProject && projectName
-        ? {
-            folder: {
-              projectName,
-              installInCwd,
-              dir: installInCwd ? cwd : path.join(cwd, projectName),
-              allowExistingTarget,
-              ...(clearTargetDir ? { clearTargetDir } : {}),
-            },
-          }
+        ? { named: { projectName, installInCwd } }
         : {}),
       given: options.planAnswers ?? answersOfOptions(options),
       ...(options.databaseUrl !== undefined
@@ -528,17 +521,19 @@ export async function createNextly(
           : env;
       },
       isNotEmpty: isDirectoryNotEmpty,
-      folderConflict: promptDirectoryConflict,
+      connect: (dialect, url, io) => connectInteractively(dialect, url, { io }),
       // A dry run changes nothing, so it never offers to create a database.
-      connect: (dialect, url) =>
-        connectInteractively(dialect, url, {
-          io: connectionIO({ dryRun: Boolean(options.dryRun) }),
-        }),
+      dryRun: Boolean(options.dryRun),
       usageData: usageDataOn(),
       terminal: guidedTerminal(),
     });
     if (guidedResult.status === "cancelled") {
-      p.cancel("Cancelled. No changes were made.");
+      // A preset saved on the review is a change the person asked for.
+      p.cancel(
+        guidedResult.savedPreset === undefined
+          ? "Cancelled. No changes were made."
+          : `Cancelled. Nothing was created; the preset "${guidedResult.savedPreset}" stays saved.`
+      );
       return;
     }
     const { folder, answers, plan } = guidedResult;

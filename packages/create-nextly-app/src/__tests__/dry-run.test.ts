@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { KEYS, ui } from "./clack-recorder";
 import { documentOf, run } from "./flags-harness";
-import { REVIEW, drive, freshTerminal } from "./questions-harness";
+import { REVIEW, drive, freshTerminal, withDriver } from "./questions-harness";
 import {
   type FakeRun,
   installFakeManagers,
@@ -184,29 +184,31 @@ describe("--dry-run on a terminal", () => {
       cause: "unreachable",
       message: "Can't reach the PostgreSQL server at 127.0.0.1:1.",
     };
-    // Back to the database question, then cancel there.
-    ui.answers.select = "back";
     freshTerminal();
     const driver = drive([
       { on: "◆ Where will the site run?", keys: [KEYS.tab] },
+      // Try again, Change the connection string, Back to the database question.
+      { on: "◆ What now?", keys: [KEYS.down, KEYS.down, KEYS.enter] },
       { on: "◆ Database", keys: [KEYS.ctrlC] },
     ]);
-    const result = await run(
-      [
-        "my-app",
-        "--start",
-        "blank",
-        "--db",
-        "postgres",
-        "--database-url",
-        "postgresql://127.0.0.1:1/app",
-        "--dry-run",
-      ],
-      { cwd: work, tty: true }
+    const result = await withDriver(
+      run(
+        [
+          "my-app",
+          "--start",
+          "blank",
+          "--db",
+          "postgres",
+          "--database-url",
+          "postgresql://127.0.0.1:1/app",
+          "--dry-run",
+        ],
+        { cwd: work, tty: true }
+      ),
+      driver
     );
-    await driver.done;
     expect(connection.calls).toBe(1);
-    expect(ui.asked).toEqual(["select: What now?"]);
+    expect(ui.asked).toEqual([]);
     expect(result.code).toBe(130);
     expect(await readdir(work)).toEqual([]);
   });
@@ -226,9 +228,16 @@ describe("--dry-run after a folder conflict is answered", () => {
         path.join(target, "pnpm-lock.yaml"),
         "lockfileVersion: '9.0'\n"
       );
-      ui.answers.select = choice;
       freshTerminal();
       const driver = drive([
+        // Cancel operation, Remove existing files, Ignore files.
+        {
+          on: "◆ Target directory",
+          keys: [
+            ...(choice === "remove" ? [KEYS.down] : [KEYS.down, KEYS.down]),
+            KEYS.enter,
+          ],
+        },
         { on: "◆ Where will the site run?", keys: [KEYS.tab] },
         { on: REVIEW, keys: [KEYS.enter] },
       ]);

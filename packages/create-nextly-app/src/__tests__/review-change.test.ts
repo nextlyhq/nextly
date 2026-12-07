@@ -18,6 +18,7 @@ import {
   freshTerminal,
   reviewOf,
   type Step,
+  withDriver,
 } from "./questions-harness";
 import { makeWorkdir, removeWorkdir } from "./scaffold-harness";
 
@@ -107,8 +108,10 @@ function askedTitles(screens: string[]): string[] {
 
 async function guidedRun(args: string[], steps: Step[]) {
   const driver = drive(steps);
-  const result = await run([...args, "--dry-run"], { cwd: work, tty: true });
-  await driver.done;
+  const result = await withDriver(
+    run([...args, "--dry-run"], { cwd: work, tty: true }),
+    driver
+  );
   return { result, screens: driver.screens };
 }
 
@@ -308,7 +311,6 @@ describe("a change that moves the database by a reset", () => {
 
 describe("a connection that fails after a change", () => {
   it("goes to the database question on Back to the database question", async () => {
-    ui.answers.select = "back";
     const { result, screens } = await guidedRun(
       [
         "my-app",
@@ -332,13 +334,15 @@ describe("a connection that fails after a change", () => {
             KEYS.enter,
           ],
         },
+        // Try again, Change the connection string, Back to the database question.
+        { on: "◆ What now?", keys: [KEYS.down, KEYS.down, KEYS.enter] },
         { on: "◆ Database", keys: [KEYS.enter] },
         { on: "◆ PostgreSQL connection string", keys: [KEYS.tab] },
         { on: REVIEW, keys: [KEYS.enter] },
       ]
     );
     expect(result.code, result.stderr).toBe(0);
-    expect(ui.asked).toEqual(["select: What now?"]);
+    expect(ui.asked).toEqual([]);
     expect(askedTitles(screens).slice(-2)).toEqual([
       "Database",
       "PostgreSQL connection string",
@@ -348,8 +352,6 @@ describe("a connection that fails after a change", () => {
 
 describe("a flag's connection string replaced at its failed test", () => {
   it("is not tested again after Back", async () => {
-    ui.answers.select = "change";
-    ui.answers.password = "postgres://localhost:5432/good";
     const { result } = await guidedRun(
       [
         "my-app",
@@ -360,6 +362,12 @@ describe("a flag's connection string replaced at its failed test", () => {
       ],
       [
         { on: "◆ How do you want to start?", keys: [KEYS.tab] },
+        // Change the connection string, to one that connects.
+        { on: "◆ What now?", keys: [KEYS.down, KEYS.enter] },
+        {
+          on: "◆ PostgreSQL connection string (hidden)",
+          keys: [..."postgres://localhost:5432/good", KEYS.enter],
+        },
         // Back from the review, to the last question, then on to the review.
         { on: REVIEW, keys: [KEYS.down, KEYS.enter] },
         { on: "◆ Add their permission rules?", keys: [KEYS.enter] },
@@ -376,7 +384,6 @@ describe("a flag's connection string replaced at its failed test", () => {
 
 describe("a database given by flag, its connection failing in the questions", () => {
   it("opens the database question on Back to the database question", async () => {
-    ui.answers.select = "back";
     const { result, screens } = await guidedRun(
       ["my-app", "--db", "postgres"],
       [
@@ -390,6 +397,7 @@ describe("a database given by flag, its connection failing in the questions", ()
             KEYS.enter,
           ],
         },
+        { on: "◆ What now?", keys: [KEYS.down, KEYS.down, KEYS.enter] },
         // MySQL instead, on its own local address.
         { on: "◆ Database", keys: [KEYS.down, KEYS.enter] },
         { on: "◆ MySQL connection string", keys: [KEYS.enter] },
@@ -398,11 +406,101 @@ describe("a database given by flag, its connection failing in the questions", ()
       ]
     );
     expect(result.code, result.stderr).toBe(0);
-    expect(askedTitles(screens).slice(2, 5)).toEqual([
+    expect(askedTitles(screens).slice(2, 6)).toEqual([
       "PostgreSQL connection string",
+      "What now?",
       "Database",
       "MySQL connection string",
     ]);
     expect(result.shown).toContain("db: mysql");
+  });
+});
+
+describe("Esc at a failed connection test", () => {
+  const typeString = (url: string): string[] => [
+    ...Array.from({ length: 60 }, () => KEYS.backspace),
+    ...url,
+    KEYS.enter,
+  ];
+
+  it("on its choices goes back to the string, as typed", async () => {
+    const { result, screens } = await guidedRun(
+      ["my-app", "--db", "postgres"],
+      [
+        { on: "◆ How do you want to start?", keys: [KEYS.enter] },
+        { on: "◆ Where will the site run?", keys: [KEYS.enter] },
+        {
+          on: "◆ PostgreSQL connection string",
+          keys: typeString("postgres://unreachable:5432/app"),
+        },
+        { on: "◆ What now?", keys: [KEYS.esc] },
+        {
+          on: "◆ PostgreSQL connection string",
+          keys: typeString("postgres://localhost:5432/app"),
+        },
+        { on: "◆ Features", keys: [KEYS.tab] },
+        { on: REVIEW, keys: [KEYS.enter] },
+      ]
+    );
+    expect(result.code, result.stderr).toBe(0);
+    expect(screens[4]).toContain("  postgres://unreachable:5432/app");
+    expect(ui.asked).toEqual([]);
+    expect(connection.calls.at(-1)).toBe("postgres://localhost:5432/app");
+  });
+
+  it("on a changed string goes back to the string too", async () => {
+    const { result, screens } = await guidedRun(
+      ["my-app", "--db", "postgres"],
+      [
+        { on: "◆ How do you want to start?", keys: [KEYS.enter] },
+        { on: "◆ Where will the site run?", keys: [KEYS.enter] },
+        {
+          on: "◆ PostgreSQL connection string",
+          keys: typeString("postgres://unreachable:5432/app"),
+        },
+        { on: "◆ What now?", keys: [KEYS.down, KEYS.enter] },
+        { on: "◆ PostgreSQL connection string (hidden)", keys: [KEYS.esc] },
+        {
+          on: "◆ PostgreSQL connection string",
+          keys: typeString("postgres://localhost:5432/app"),
+        },
+        { on: "◆ Features", keys: [KEYS.tab] },
+        { on: REVIEW, keys: [KEYS.enter] },
+      ]
+    );
+    expect(result.code, result.stderr).toBe(0);
+    expect(screens[5]).toContain("  postgres://unreachable:5432/app");
+  });
+});
+
+describe("Change on the project name, to a folder that has files", () => {
+  it("returns to the review, the name as it was, on Cancel operation", async () => {
+    await mkdir(path.join(work, "taken", "src"), { recursive: true });
+    const { result, screens } = await guidedRun(
+      ["my-app"],
+      [
+        toReview,
+        // The project name, ten up from Create project.
+        {
+          on: REVIEW,
+          keys: [...Array.from({ length: 10 }, () => KEYS.up), KEYS.enter],
+        },
+        {
+          on: "◆ Project name",
+          keys: [
+            ...Array.from({ length: 20 }, () => KEYS.backspace),
+            ..."taken",
+            KEYS.enter,
+          ],
+        },
+        // Cancel operation.
+        { on: "◆ Target directory", keys: [KEYS.enter] },
+        { on: REVIEW, keys: [KEYS.enter] },
+      ]
+    );
+    expect(result.code, result.stderr).toBe(0);
+    expect(reviewOf(screens.at(-1) ?? "")).toMatch(
+      /Project name +my-app +Change/
+    );
   });
 });

@@ -37,7 +37,7 @@ afterEach(async () => {
 const settingsFolder = () => path.join(dir, "settings");
 
 describe("the answers a preset keeps", () => {
-  it("keeps every answer the plan holds, and nothing else", () => {
+  it("keeps every answer the plan holds, the package manager and git when chosen", () => {
     const plan = resolvePlan(
       {
         start: "blank",
@@ -53,7 +53,7 @@ describe("the answers a preset keeps", () => {
       },
       ENV
     );
-    expect(presetAnswersOf(plan)).toEqual({
+    expect(presetAnswersOf(plan, ["packageManager", "git"])).toEqual({
       start: "blank",
       host: "vercel",
       db: "postgres",
@@ -72,12 +72,26 @@ describe("the answers a preset keeps", () => {
       start: "plugin",
       agents: ["claude-code"],
       agentRules: "yes",
-      packageManager: "pnpm",
-      git: true,
     });
     expect(presetAnswersOf(resolvePlan({}, ENV))).not.toHaveProperty(
       "languages"
     );
+  });
+});
+
+describe("what was detected on this machine", () => {
+  it("is not kept: a teammate's machine detects its own", () => {
+    const plan = resolvePlan(
+      { start: "blank" },
+      {
+        ...ENV,
+        insideGitRepository: true,
+      }
+    );
+    const answers = presetAnswersOf(plan);
+    expect(answers).not.toHaveProperty("packageManager");
+    expect(answers).not.toHaveProperty("git");
+    expect(presetAnswersOf(plan, ["git"])).toMatchObject({ git: false });
   });
 });
 
@@ -101,7 +115,10 @@ describe("savePreset", () => {
       { start: "website", host: "server", images: "uploadthing", git: false },
       ENV
     );
-    await savePreset("team", plan, { settingsFolder: settingsFolder() });
+    await savePreset("team", plan, {
+      settingsFolder: settingsFolder(),
+      chosen: ["git"],
+    });
     const answers = await readPreset("team", {
       cwd: dir,
       settingsFolder: settingsFolder(),
