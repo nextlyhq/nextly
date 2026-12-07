@@ -425,7 +425,7 @@ export async function rowReviewStatesOf(
     moves: await rowLastMovesOf(
       adapter,
       adapter.getCapabilities().dialect,
-      slug,
+      scope,
       ids
     ),
   };
