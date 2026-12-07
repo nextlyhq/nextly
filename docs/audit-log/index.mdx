@@ -12,13 +12,14 @@ and which fields changed.
 |---|---|
 | Built in | No plugin required, and not gated behind a paid tier |
 | Admin | Recent changes appear on the dashboard's Team activity card |
-| Permission | **View activity log** (`read-activity-log`), for the Activity log page and its export, which come in a later release. Owners and admins have it by default, and you can give it to any role. The Team activity card needs no permission |
+| Permission | **View activity log** (`read-activity-log`), for the log's read (`GET /api/activity-log`, below) and the Activity log page and its export, which come in a later release. Owners and admins have it by default, and you can give it to any role. The Team activity card needs no permission |
 
 ## Who reads what
 
 <Callout type="info">
-The rules below are in place now. The Activity log page in Settings, its export and the
-`nextly activity` command, which read by them, come in a later release.
+The rules below are in place now, and the log's read follows them. The Activity log page in
+Settings, its export and the `nextly activity` command, which read by them, come in a later
+release.
 </Callout>
 
 The whole log, with sign-ins, role changes, settings changes and other security records, is
@@ -175,6 +176,49 @@ After you rotate the secret, keep the old one in `NEXTLY_SECRET_PREVIOUS` until 
 started once with both: the key is sealed again under the new secret at that boot, and then
 the old secret can go. If the old secret is dropped before that, the key cannot be read:
 writes naming a person and deletion reports fail, and each failure is logged.
+
+## Reading the log
+
+`GET /api/activity-log` lists the activity and security records together, newest first, as
+the reader may see them. It is experimental: its parameters and fields may change before the
+Activity log page ships.
+
+| Parameter | Filters by |
+| --- | --- |
+| `type` | One Type or a comma-separated list: `content`, `settings`, `people`, `security`, `agents`, `data` |
+| `source` | One Source or a list: `people`, `agents`, `keys`, `automations`, `system` |
+| `from`, `to` | A date range, as ISO 8601 instants |
+| `who` | `user:<id>` (what a person did, agents acting for them included) or `key:<id>` (what was done with an API key) |
+| `target` | `collection:<slug>`, `entry:<slug>:<id>`, `single:<slug>`, `settings:<area>`, `user:<id>`, `role:<id>` or `key:<id>` |
+| `action` | `created`, `saved`, `published`, `unpublished`, `deleted`, `read`, `settings`, `run`, `refused`, or a security kind such as `login-failed` |
+| `agent`, `agents=only`, `for`, `door`, `session` | The agent filter: one agent by name, any agent, the agents that acted for one person, one door, or one agent session |
+| `limit`, `before` | A page of 1 to 100 records (50 by default), and where the next page starts |
+
+Filters combine: within a list any value matches, and across filters every one must. A value
+of `type` or `source` the read does not know is ignored. Any other filter it cannot read (a
+`who` or `target` of another form, a target kind it does not know, an empty `action`, a date
+that is no date) is refused with a validation error naming the filter, never dropped. While AI is turned off for the site, the agent filter is refused and past agents'
+records stay listed. A plugin can add filters of its own, named `<plugin>.<name>`.
+
+The answer is `{ items, meta }`. Each item says who acted in plain words ("Claude Code, for
+Sara Malik, approved on phone"), what happened, what it was about, its Type and its time.
+Pass `meta.nextBefore` back as `before` for the next page; it is sealed, so it says nothing
+about the records it skips, and it works only for the same reader and the same filters. A page
+can come back short while `meta.hasNext` is true, when most records near it are ones the reader
+may not see. `meta.incomplete` is true when records were left out because a check could not be
+answered. There is no total. `GET /api/activity-log/filters` lists the choices each filter has
+for the reader, and `GET /api/activity-log/activity/<id>` or `/security/<id>` reads one record.
+
+Reading the log records nothing.
+
+### Upgrading a large log
+
+`nextly migrate` adds eight indexes to `activity_log` and `audit_log` for these filters. On
+PostgreSQL, writes to each table wait while its indexes build; MySQL builds them while writes
+continue; on SQLite, writes wait. The build takes about 1.5 to 2 seconds per million records on
+PostgreSQL 17, about 4.5 to 5.5 seconds per million on MySQL 8 and about 1.3 seconds per million
+on SQLite, measured over several runs on 1,000,000 activity records and 200,000 security records.
+The time depends on the hardware. On a larger log, run the upgrade at a quiet time.
 
 ## Retention
 

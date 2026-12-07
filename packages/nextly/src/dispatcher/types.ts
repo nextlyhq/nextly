@@ -52,7 +52,10 @@ export type ServiceType =
   | "rolesScreen"
   // Whether scheduled work is running, answered by who asks; its handler owns
   // its auth (@experimental).
-  | "scheduledWork";
+  | "scheduledWork"
+  // The Activity log's read: its list, one row and its filters; its handler
+  // owns its auth (@experimental).
+  | "activityLogRead";
 
 export type OperationType =
   | "single"

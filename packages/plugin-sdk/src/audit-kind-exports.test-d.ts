@@ -12,6 +12,8 @@ import { expectTypeOf } from "vitest";
 
 import type {
   PluginAuditDeclaration,
+  PluginAuditFilterColumn,
+  PluginAuditFilterDeclaration,
   PluginAuditKindDeclaration,
   PluginAuditKindType,
 } from "@nextlyhq/plugin-sdk";
@@ -61,4 +63,24 @@ expectTypeOf<{
     { kind: string; type: "security"; label: string },
     { kind: string; metadataKeys: string[] },
   ];
+}>().toExtend<PluginAuditDeclaration>();
+
+// A filter matches one of the four columns that record who stood behind a
+// row, and no other.
+expectTypeOf<PluginAuditFilterColumn>().toEqualTypeOf<
+  "agentName" | "credentialId" | "door" | "agentSessionId"
+>();
+expectTypeOf<{
+  name: string;
+  label: string;
+  column: "credentialId";
+}>().toExtend<PluginAuditFilterDeclaration>();
+expectTypeOf<{
+  name: string;
+  label: string;
+  column: "userId";
+}>().not.toExtend<PluginAuditFilterDeclaration>();
+// A declaration's filters are optional beside its kinds.
+expectTypeOf<{
+  kinds: [];
 }>().toExtend<PluginAuditDeclaration>();

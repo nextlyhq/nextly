@@ -8,6 +8,7 @@ export type { DataTableProps } from "./DataTable";
 export { DataTableView } from "./DataTableView";
 export type { DataTableViewProps, DataTableSelection } from "./DataTableView";
 export { isListEmpty } from "./row-groups";
+export { rowActionsName } from "./row-actions";
 export {
   defineCellRenderer,
   getCellRenderer,
