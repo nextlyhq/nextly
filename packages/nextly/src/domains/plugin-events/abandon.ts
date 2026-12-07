@@ -163,15 +163,17 @@ export async function abandonDurableDeliveries(
         limit: pageSize,
       }
     );
+    const abandoned: AbandonedDelivery[] = [];
     for (const delivery of page) {
-      if (options.dryRun) {
-        result.push(delivery);
-      } else if (await abandonOne(adapter, delivery, now())) {
-        result.push(delivery);
-        // An operator has dealt with it: its alert, if core had given up on
-        // it, is closed. Never throws.
-        await abandonedDeliveryAlerts(adapter).abandoned(delivery);
+      if (options.dryRun || (await abandonOne(adapter, delivery, now()))) {
+        abandoned.push(delivery);
       }
+    }
+    result.push(...abandoned);
+    // An operator has dealt with them: their alerts, where core had given up
+    // on them, are closed, once per page. Never throws.
+    if (!options.dryRun) {
+      await abandonedDeliveryAlerts(adapter).abandoned(abandoned);
     }
     if (page.length < pageSize) return result;
     after = page[page.length - 1]?.id;

@@ -42,7 +42,10 @@ import {
 } from "../../schemas/plugin-events";
 import { nextAttempt } from "../jobs/job-backoff";
 
-import { abandonedDeliveryAlerts } from "./delivery-abandoned-notice";
+import {
+  abandonedDeliveryAlerts,
+  pluginOfSubscriber,
+} from "./delivery-abandoned-notice";
 import type { DurableSubscribers } from "./subscribers";
 
 /** Tries before a delivery is kept as failed. */
@@ -274,8 +277,16 @@ export async function dispatchDurableEvents(
     orderBy: [{ column: "nextAttemptAt", direction: "asc" }],
     limit: batch,
   });
+  // Each plugin's latest success this pass, to fix what was given up on for
+  // it: told once per plugin when the pass ends, not once per delivery.
+  const latestSuccess = new Map<string, Date>();
+  const closeFixedAlerts = () =>
+    abandonedDeliveryAlerts().delivered(latestSuccess);
   for (const delivery of due) {
-    if (spent()) return result;
+    if (spent()) {
+      await closeFixedAlerts();
+      return result;
+    }
     const outcome = await runDelivery({
       adapter,
       dialect,
@@ -290,7 +301,12 @@ export async function dispatchDurableEvents(
       dueWhere,
     });
     if (outcome !== "skipped") result[outcome] += 1;
+    // Read after its write landed, so a give-up recorded meanwhile sees it.
+    if (outcome === "delivered") {
+      latestSuccess.set(pluginOfSubscriber(delivery.subscriber), now());
+    }
   }
+  await closeFixedAlerts();
   return result;
 }
 
@@ -438,7 +454,7 @@ async function runDelivery(
 
   // Delivered: and when it was the event's last open delivery, the event is
   // finished.
-  const settled = await adapter.transaction(tx =>
+  await adapter.transaction(tx =>
     settleDelivery(tx, run.dialect, delivery.eventId, at, () =>
       tx.updateCount(
         PLUGIN_EVENT_DELIVERIES_TABLE,
@@ -454,11 +470,6 @@ async function runDelivery(
       )
     )
   );
-  // A success fixes what was given up on for this plugin before it: read
-  // after the write, so a give-up recorded meanwhile sees this delivery.
-  if (settled) {
-    await abandonedDeliveryAlerts().delivered(delivery.subscriber, run.now());
-  }
   return "delivered";
 }
 

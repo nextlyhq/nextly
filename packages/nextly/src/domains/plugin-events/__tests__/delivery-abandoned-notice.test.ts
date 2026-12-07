@@ -173,6 +173,19 @@ describe("when a plugin counts as removed", () => {
     );
   });
 
+  it("is when the site booted with it turned off", () => {
+    boot.registered = true;
+    setBootedConfig({
+      plugins: [
+        { ...plugin("@acme/seo"), enabled: false },
+        plugin("@acme/forms"),
+      ],
+    } as never);
+    expect(pluginsRemoved(["@acme/seo", "@acme/forms"])).toEqual(
+      new Set(["@acme/seo"])
+    );
+  });
+
   it("is never, before anything has booted", async () => {
     expect(pluginsRemoved(["@acme/seo"])).toEqual(new Set());
     expect(
@@ -185,10 +198,13 @@ describe("when a plugin counts as removed", () => {
 function fakes(options: {
   openOccurrences?: string[];
   deliveredSubscribers?: string[];
+  /** Whether the notices table is there. */
+  tablePresent?: boolean;
 }) {
   const recorded: unknown[] = [];
   const resolved: unknown[] = [];
   container.register("noticesService", () => ({
+    ready: vi.fn(async () => options.tablePresent ?? true),
     recordForAudience: vi.fn(async (input: unknown) => {
       recorded.push(input);
       return { created: 1 };
@@ -276,6 +292,45 @@ describe("what the dispatcher's give-up records", () => {
     expect(theirs.resolved).toEqual([]);
   });
 
+  it("looks for a later success only from the next whole second, as every dialect can tell", async () => {
+    // SQLite keeps a delivery's finish to the second: a success earlier in
+    // the failure's own second must not read as later.
+    const { select } = fakes({});
+    await abandonedDeliveryAlerts().failed({
+      id: "d1",
+      subscriber: "@acme/seo:sitemap",
+      failedAt: new Date("2026-12-07T10:00:05.800Z"),
+    });
+    const read = select.mock.calls.find(
+      ([table]) => table === "nextly_plugin_event_deliveries"
+    ) as unknown as [string, { where: { and: unknown[] } }];
+    expect(read[1].where.and).toContainEqual({
+      column: "finishedAt",
+      op: ">=",
+      value: new Date("2026-12-07T10:00:06.000Z"),
+    });
+  });
+
+  it("records nothing, and warns about nothing, before the notices table exists", async () => {
+    const warn = vi.fn();
+    container.register("logger", () => ({ warn }));
+    const { recorded, select } = fakes({ tablePresent: false });
+    await abandonedDeliveryAlerts().failed({
+      id: "d1",
+      subscriber: "@acme/seo:sitemap",
+      failedAt: FAILED_AT,
+    });
+    await abandonedDeliveryAlerts().delivered(
+      new Map([["@acme/seo", FAILED_AT]])
+    );
+    await abandonedDeliveryAlerts().abandoned([
+      { id: "d1", subscriber: "@acme/seo:sitemap" },
+    ]);
+    expect(recorded).toEqual([]);
+    expect(select).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
+  });
+
   it("never throws at the dispatcher", async () => {
     container.register("noticesService", () => {
       throw new Error("no service");
@@ -300,24 +355,44 @@ describe("what a later success and an operator's abandon close", () => {
   it("a success closes what was given up on by its time, not after", async () => {
     const { resolved } = fakes({ openOccurrences: [before, after] });
     await abandonedDeliveryAlerts().delivered(
-      "@acme/seo:indexer",
-      new Date(FAILED_AT.getTime() + 1000)
+      new Map([["@acme/seo", new Date(FAILED_AT.getTime() + 1000)]])
     );
     expect(resolved).toEqual([
       expect.objectContaining({ subjectId: "@acme/seo", occurrence: before }),
     ]);
   });
 
+  it("a pass's successes read each plugin's open items once", async () => {
+    const { select } = fakes({ openOccurrences: [before] });
+    await abandonedDeliveryAlerts().delivered(
+      new Map([
+        ["@acme/seo", new Date(FAILED_AT.getTime() + 1000)],
+        ["@acme/forms", new Date(FAILED_AT.getTime() + 1000)],
+      ])
+    );
+    expect(select).toHaveBeenCalledTimes(2);
+  });
+
   it("an operator's abandon closes that delivery's items only", async () => {
     const d10 = abandonedOccurrence({ id: "d10", failedAt: FAILED_AT });
     const { resolved } = fakes({ openOccurrences: [before, d10] });
-    await abandonedDeliveryAlerts().abandoned({
-      id: "d1",
-      subscriber: "@acme/seo:sitemap",
-    });
+    await abandonedDeliveryAlerts().abandoned([
+      { id: "d1", subscriber: "@acme/seo:sitemap" },
+    ]);
     expect(resolved).toEqual([
       expect.objectContaining({ subjectId: "@acme/seo", occurrence: before }),
     ]);
+  });
+
+  it("a page of abandons reads each plugin's open items once", async () => {
+    const { select, resolved } = fakes({ openOccurrences: [before] });
+    await abandonedDeliveryAlerts().abandoned([
+      { id: "d1", subscriber: "@acme/seo:sitemap" },
+      { id: "d3", subscriber: "@acme/seo:indexer" },
+      { id: "d4", subscriber: "@acme/seo:sitemap" },
+    ]);
+    expect(select).toHaveBeenCalledTimes(1);
+    expect(resolved).toHaveLength(1);
   });
 });
 
