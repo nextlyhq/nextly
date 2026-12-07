@@ -3,8 +3,8 @@
  * Content menu names them, from its one cached read, which the admin's sidebar holds on every
  * page, so naming them costs no request of its own. A collection is named by its plural label,
  * else its label; a Single by its label; one the menu doesn't list (an internal type, or before
- * the menu is read) by its address. The Workflows list and a workflow's own page both name them
- * through here.
+ * the menu is read) by its address. The Workflows list, a workflow's own page and its notices all
+ * name them through here.
  *
  * @module components/features/settings/workflows/entity-names
  */
@@ -13,6 +13,8 @@ import {
   useContentMenuSingles,
 } from "@admin/hooks/queries/useContentMenu";
 import type { WorkflowSummary } from "@admin/types/workflows";
+
+import { listPhrase } from "./workflow-settings-model";
 
 /** How a collection or Single is named, by its kind and address. */
 export type EntityNamer = (
@@ -49,4 +51,15 @@ export function workflowUsers(
       inBuilder: workflow.setInBuilder.singles.includes(slug),
     })),
   ];
+}
+
+/**
+ * Who uses a workflow, read as a phrase of their names: "Blog posts, Pages and banner"; empty
+ * where nothing does.
+ */
+export function useWorkflowUsersPhrase(workflow: WorkflowSummary): string {
+  const nameOf = useEntityNames();
+  return listPhrase(
+    workflowUsers(workflow).map(user => nameOf(user.kind, user.slug))
+  );
 }

@@ -16,9 +16,8 @@ import { useState } from "react";
 import { apiErrorMessage } from "@admin/lib/api/parseApiError";
 import type { WorkflowSummary } from "@admin/types/workflows";
 
-import { useEntityNames, workflowUsers } from "./entity-names";
+import { useWorkflowUsersPhrase } from "./entity-names";
 import type { WorkflowSettingsAccess } from "./workflow-permissions";
-import { listPhrase } from "./workflow-settings-model";
 import { WorkflowSourceBadge } from "./WorkflowList";
 
 /** A titled card of the page, named by its heading. */
@@ -84,10 +83,7 @@ export function WorkflowHeaderDescription({
 }: {
   workflow: WorkflowSummary;
 }): React.JSX.Element {
-  const nameOf = useEntityNames();
-  const users = workflowUsers(workflow).map(user =>
-    nameOf(user.kind, user.slug)
-  );
+  const users = useWorkflowUsersPhrase(workflow);
   return (
     <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
       <WorkflowSourceBadge builtIn={workflow.builtIn} />
@@ -100,9 +96,7 @@ export function WorkflowHeaderDescription({
           <CopyPathButton path={workflow.configPath} />
         </span>
       )}
-      <span>
-        {users.length === 0 ? "Not used yet" : `Used by ${listPhrase(users)}`}
-      </span>
+      <span>{users === "" ? "Not used yet" : `Used by ${users}`}</span>
     </span>
   );
 }
