@@ -110,7 +110,8 @@ function channelDefaults(kind: NoticeKind<unknown>): {
 } {
   const channels = kind.channels ?? {};
   const never = channels.email === "never";
-  const email = never ? false : (channels.email ?? true);
+  // Compared inline so the type narrows to a boolean.
+  const email = channels.email === "never" ? false : (channels.email ?? true);
   return {
     // The declared defaults under the same rules a choice is held to, so a
     // kind declared both off and critical starts, and resets, in the app.

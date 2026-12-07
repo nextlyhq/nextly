@@ -289,7 +289,7 @@ export type NoticeKind<TData = unknown> =
  * Whether a kind is critical: an alert its area marks so. The one answer the
  * stored notice's flag and a person's settings rules both read.
  */
-export function isCriticalKind(kind: NoticeKind<unknown>): boolean {
+export function isCriticalKind<TData>(kind: NoticeKind<TData>): boolean {
   return kind.intent === "operational" && kind.critical === true;
 }
 

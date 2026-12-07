@@ -4,10 +4,15 @@
  * retries, rather than read no choices and fall back on the kind's defaults,
  * which would send an email the person turned off.
  */
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
-import { defineNoticeKind } from "../notice-kinds";
+import {
+  clearNoticeKindsForTests,
+  defineNoticeKind,
+  registerNoticeKind,
+  registeredNoticeKind,
+} from "../notice-kinds";
 import { NoticeSettings, type NoticeSettingsDb } from "../notice-settings";
 
 const assigned = defineNoticeKind({
@@ -40,15 +45,20 @@ function flakyProbe(): {
   return { db, probe };
 }
 
+afterEach(() => clearNoticeKindsForTests());
+
 describe("notification settings when the table probe fails", () => {
   it("fails the read instead of reading the kind's defaults, and reads the stored choice once the probe answers", async () => {
     const { db, probe } = flakyProbe();
     const settings = new NoticeSettings(db);
-    await expect(settings.emailOn("alice", assigned)).rejects.toThrow(
+    // As the service hands kinds over: read back from the registry.
+    registerNoticeKind(assigned);
+    const kind = registeredNoticeKind("test.assigned")!;
+    await expect(settings.emailOn("alice", kind)).rejects.toThrow(
       "connection reset"
     );
     // The next attempt probes again and reads Alice's Email off.
-    await expect(settings.emailOn("alice", assigned)).resolves.toBe(false);
+    await expect(settings.emailOn("alice", kind)).resolves.toBe(false);
     expect(probe).toHaveBeenCalledTimes(2);
   });
 });

@@ -32,6 +32,7 @@ import {
   clearNoticeKindsForTests,
   defineNoticeKind,
   registerNoticeKind,
+  type NoticeKind,
 } from "../notice-kinds";
 import { NoticesService, type NoticesDb } from "../notices-service";
 
@@ -101,10 +102,22 @@ const postsReady = defineNoticeKind({
   audience: { action: "read", resource: "posts" },
 });
 
-const KINDS = [assigned, stopped, silent, quiet, postsReady];
+/**
+ * Every kind of this file, registered one by one so each keeps its own data
+ * type; `assignedAs` stands in for `assigned`, as a later release would.
+ */
+function registerKinds(
+  assignedAs: NoticeKind<{ title: string }> = assigned
+): void {
+  registerNoticeKind(assignedAs);
+  registerNoticeKind(stopped);
+  registerNoticeKind(silent);
+  registerNoticeKind(quiet);
+  registerNoticeKind(postsReady);
+}
 
 beforeEach(() => {
-  for (const kind of KINDS) registerNoticeKind(kind);
+  registerKinds();
 });
 
 const POSTS = defineCollection({
@@ -315,20 +328,16 @@ describe.each(getConfiguredTestDialects())(
       await notices.updateSetting(alice, "test.assigned", { email: false });
       // A later release turns the kind's email off by default.
       clearNoticeKindsForTests();
-      for (const kind of KINDS) {
-        registerNoticeKind(
-          kind === assigned
-            ? defineNoticeKind({
-                ...assigned,
-                channels: {
-                  inApp: true,
-                  email: false,
-                  emailTiming: "ifUnread",
-                },
-              })
-            : kind
-        );
-      }
+      registerKinds(
+        defineNoticeKind({
+          ...assigned,
+          channels: {
+            inApp: true,
+            email: false,
+            emailTiming: "ifUnread",
+          },
+        })
+      );
       const matched = await kindOf();
       expect([matched.email, matched.defaults.email]).toEqual([false, false]);
       // Still theirs, so Reset has it to undo.
@@ -343,20 +352,16 @@ describe.each(getConfiguredTestDialects())(
       await notices.updateSetting(alice, "test.assigned", { email: false });
       // A later release turns the kind's In the app off by default.
       clearNoticeKindsForTests();
-      for (const kind of KINDS) {
-        registerNoticeKind(
-          kind === assigned
-            ? defineNoticeKind({
-                ...assigned,
-                channels: {
-                  inApp: false,
-                  email: true,
-                  emailTiming: "ifUnread",
-                },
-              })
-            : kind
-        );
-      }
+      registerKinds(
+        defineNoticeKind({
+          ...assigned,
+          channels: {
+            inApp: false,
+            email: true,
+            emailTiming: "ifUnread",
+          },
+        })
+      );
       expect((await rowsOf(notices, alice))["test.assigned"]).toEqual([
         false,
         false,
@@ -543,7 +548,9 @@ describe.each(getConfiguredTestDialects())(
       // removed plugin's would be: kept out of the section, and out of reach.
       await notices.updateSetting(root, "test.posts-ready", { email: false });
       clearNoticeKindsForTests();
-      for (const kind of [assigned, stopped, silent]) registerNoticeKind(kind);
+      registerNoticeKind(assigned);
+      registerNoticeKind(stopped);
+      registerNoticeKind(silent);
       expect(Object.keys(await rowsOf(notices, root))).toEqual([
         "test.assigned",
         "test.stopped",
