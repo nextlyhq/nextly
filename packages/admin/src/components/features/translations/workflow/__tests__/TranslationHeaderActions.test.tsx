@@ -522,7 +522,9 @@ describe("a publisher's translation header", () => {
     expect(leads(publish())).toBe(true);
 
     await userEvent.click(publish());
-    expect(await screen.findByRole("dialog")).toHaveTextContent(NEEDS_APPROVAL);
+    expect(await screen.findByRole("dialog")).toHaveTextContent(
+      /Not approved yet.*In review, waiting for Editors\./
+    );
     expect(onPublish).not.toHaveBeenCalled();
   });
 
