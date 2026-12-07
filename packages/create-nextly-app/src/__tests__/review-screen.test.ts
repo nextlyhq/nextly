@@ -98,7 +98,7 @@ describe("the review of a Website run", () => {
       })
     );
     expect(frame).toContain(
-      "    PostgreSQL connection string     postgres://•••••:•••••••@db.example.com:5432/app?password=••"
+      "    PostgreSQL connection string     postgres://•••••:•••••••@db.example.com:5432/app?•••••••••••"
     );
     for (const secret of ["admin:", "hunter2", "=x1"]) {
       expect(frame).not.toContain(secret);

@@ -317,7 +317,7 @@ describe("the connection string is kept secret", () => {
       expect(drawn.join("")).not.toContain(secret);
     }
     expect(term.screen()).toContain(
-      "◇ PostgreSQL connection string · postgresql://•••••••••••••:•••••••••••@db.example.com:5432/app?sslpassword=••••••••••••"
+      "◇ PostgreSQL connection string · postgresql://•••••••••••••:•••••••••••@db.example.com:5432/app?••••••••••••••••••••••••"
     );
     await expectKeptSecret(path.join(work, "my-app"));
   });

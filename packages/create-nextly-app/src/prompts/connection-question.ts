@@ -40,20 +40,18 @@ export function serverDatabaseLabel(
 }
 
 /**
- * The string with its user name, password and query values masked, at the
- * same length. What is secret before the query is what the installer's
- * connection-string reader (`connectionSecrets`) says is, so the two can't
- * disagree on where a login ends: a password holding "/" or "@", or a login
- * whose "@" was deleted, reads as secret there. While the string is typed,
- * the part after "://" is masked too until a "/" or "@" ends it, since a
- * login being typed reads as a host until then.
+ * The string with its user name, password and query masked, at the same
+ * length. What is secret is what the installer's connection-string reader
+ * (`connectionSecrets`) says is, wherever it stands, so the two can't
+ * disagree on where a login ends: a password holding "/", "@" or "?", or a
+ * login whose "@" was deleted, reads as secret there. While the string is
+ * typed, the part after "://" is masked too until a "/" or "@" ends it,
+ * since a login being typed reads as a host until then.
  */
 export function maskConnectionString(text: string, typing = false): string {
   const scheme = text.indexOf("://");
   if (scheme === -1) return maskedUnparsed(text);
   const start = scheme + 3;
-  const queryAt = text.indexOf("?", start);
-  const end = queryAt === -1 ? text.length : queryAt;
   const shown = [...text];
   const hide = (from: number, to: number) => {
     for (let i = from; i < to; i++) if (text[i] !== ":") shown[i] = MASK;
@@ -65,19 +63,11 @@ export function maskConnectionString(text: string, typing = false): string {
       at !== -1;
       at = text.indexOf(secret, at + 1)
     ) {
-      if (at + secret.length <= end) hide(at, at + secret.length);
+      hide(at, at + secret.length);
     }
   }
-  const authorityEnd = text.slice(start, end).search(/[/@]/);
-  if (typing && authorityEnd === -1) hide(start, end);
-  // Each query value, whatever its length; the keys say what it is for.
-  const query = text
-    .slice(end)
-    .replace(
-      /=([^&#]*)/g,
-      (_match, value: string) => `=${MASK.repeat(value.length)}`
-    );
-  return shown.slice(0, end).join("") + query;
+  if (typing && !/[/@?]/.test(text.slice(start))) hide(start, text.length);
+  return shown.join("");
 }
 
 /** The schemes a connection string here may start with. */

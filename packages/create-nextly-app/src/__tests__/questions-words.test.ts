@@ -241,7 +241,7 @@ describe("the connection string", () => {
       expect(shown).not.toMatch(/site|_user|pw@|=x/);
     }
     expect(maskConnectionString(typed)).toBe(
-      "postgresql://•••••••••:••@db.example.com:5432/app?password=•"
+      "postgresql://•••••••••:••@db.example.com:5432/app?••••••••••"
     );
     // A host and port with no login, once a "/" ends them, show as typed.
     expect(maskConnectionString("postgres://localhost:5432/app", true)).toBe(
@@ -284,6 +284,19 @@ describe("the connection string", () => {
     expect(maskConnectionString("postgres://localhost:5432")).toBe(
       "postgres://localhost:5432"
     );
+  });
+
+  it("masks a password holding a question mark", () => {
+    for (const typing of [true, false]) {
+      const shown = maskConnectionString(
+        "postgres://alice:sec?ret@localhost/app",
+        typing
+      );
+      expect(shown).toHaveLength(
+        "postgres://alice:sec?ret@localhost/app".length
+      );
+      expect(shown).not.toMatch(/alice|sec|ret/);
+    }
   });
 
   it("is never asked for SQLite", () => {
