@@ -256,6 +256,29 @@ describe("keeping the translation", () => {
     expect(focusField).not.toHaveBeenCalled();
   });
 
+  it("offers nothing against what it was refused over while it reads again", async () => {
+    post.mockRejectedValue(new Error("The source changed."));
+    let answer!: (value: unknown) => void;
+    get
+      .mockResolvedValueOnce(CHANGE)
+      .mockReturnValueOnce(new Promise(resolve => (answer = resolve)));
+    await open();
+    await userEvent.click(keep()!);
+    await waitFor(() =>
+      expect(refused).toHaveBeenCalledWith("The source changed.")
+    );
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+
+    // Refused, and the source not yet read again: keeping waits.
+    expect(keep()).toHaveAttribute("aria-disabled", "true");
+    expect(edit()).toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(keep()!);
+    expect(post).toHaveBeenCalledTimes(1);
+
+    answer({ ...CHANGE, after: "The slow red fox" });
+    await waitFor(() => expect(keep()).not.toHaveAttribute("aria-disabled"));
+  });
+
   it.each([
     ["its own value", { sourceFingerprint: SOURCE }],
     ["its source", { valueFingerprint: VALUE }],

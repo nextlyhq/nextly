@@ -92,10 +92,11 @@ export function useSourceReview({
       toast.success(`${fieldLabel} kept as it is.`);
       await onKept();
     },
-    onError: error => {
+    onError: async error => {
       toast.error(apiErrorMessage(error, `${fieldLabel} couldn't be kept.`));
-      // What it was refused over has moved: shown as it is now.
-      void read.refetch();
+      // What it was refused over has moved: shown as it is now. Keeping waits
+      // for that read, so nothing is offered against what was refused.
+      await read.refetch();
     },
   });
   return {
