@@ -551,6 +551,11 @@ describe("the texts the server lists inside a container", () => {
     // Said of the text, and no second time of the container.
     expect(within(second).getByText("out of date")).toBeInTheDocument();
     expect(screen.getAllByText("out of date")).toHaveLength(1);
+    // What changed is kept of a top-level field alone, so a text inside a
+    // container keeps its mark with no review to open.
+    expect(
+      within(second).queryByRole("button", { name: /^What changed/ })
+    ).not.toBeInTheDocument();
   });
 
   it("are claimed each by its own name", async () => {

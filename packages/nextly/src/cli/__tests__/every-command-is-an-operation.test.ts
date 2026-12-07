@@ -33,6 +33,7 @@ import { addOperationCommands, builtOperationOf } from "../render/build";
 const REGISTERED_BY_HAND: readonly string[] = [
   "add",
   "build",
+  "codemods run",
   "db:sync",
   "events abandon",
   "events report",

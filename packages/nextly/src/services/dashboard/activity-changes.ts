@@ -134,6 +134,25 @@ interface ActivitySubjectFacts {
   subjectKind?: unknown;
   collection?: unknown;
   metadata?: unknown;
+  /**
+   * The event a redacted row was read as before its marks were taken out
+   * (`withoutDocument`), or `null` when it named none.
+   */
+  keptEvent?: unknown;
+}
+
+/** Every event a row may name, for reading one a redaction kept. */
+const ACTIVITY_EVENTS: ReadonlySet<string> = new Set<ActivityEvent>([
+  "created",
+  "saved",
+  "published",
+  "unpublished",
+  "deleted",
+]);
+
+/** Whether `value` is an event a row may name. */
+function isActivityEvent(value: unknown): value is ActivityEvent {
+  return typeof value === "string" && ACTIVITY_EVENTS.has(value);
 }
 
 /**
@@ -188,6 +207,7 @@ export type { ActivityEvent };
  * - An update whose record leaves open what it did names none
  *   (`updateLeavesOperationOpen`), the rule the feed's runs read it by.
  * - Any other update is a save.
+ * - A redacted row names the event its full row was read as (`keptEvent`).
  *
  * `undefined` for each of those and for an action the trail does not write,
  * so a reader says what the row's action says rather than an event it cannot
@@ -196,6 +216,11 @@ export type { ActivityEvent };
 export function activityEventOf(
   row: ActivitySubjectFacts & { action: unknown }
 ): ActivityEvent | undefined {
+  // A redacted row lost the marks its event is read from, so it carries the
+  // event its full row was read as, and that is what it names.
+  if (row.keptEvent !== undefined) {
+    return isActivityEvent(row.keptEvent) ? row.keptEvent : undefined;
+  }
   if (isSettingsChange(row)) return undefined;
   if (row.action === "create") return "created";
   if (row.action === "delete") return "deleted";

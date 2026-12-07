@@ -14,7 +14,7 @@
  * @module components/features/translations/page/TranslationFieldRow
  */
 
-import type { JSX } from "react";
+import { useRef, type JSX, type ReactNode } from "react";
 import { useWatch } from "react-hook-form";
 
 import {
@@ -93,6 +93,38 @@ export interface TranslationFieldRowProps {
   inherited?: FieldGate;
   suggestion?: FieldSuggestion;
   suggestionChoices?: SuggestionChoices;
+  /** What is drawn under an out-of-date field, about its source's change. */
+  review?: (row: FieldRowState) => ReactNode;
+}
+
+/** The row, as what is drawn under its field is told of it. */
+export interface FieldRowState {
+  /** Whether this field may only be looked at. */
+  readOnly: boolean;
+  /** Takes the keyboard to the field's control. */
+  focusField: () => void;
+}
+
+/** What a person can write in, of the controls a field draws. */
+const CONTROL = [
+  'input:not([type="hidden"])',
+  "textarea",
+  "select",
+  '[contenteditable="true"]',
+  '[role="combobox"]',
+  '[role="checkbox"]',
+  '[role="radio"]',
+  '[role="switch"]',
+].join(", ");
+
+/**
+ * The first of a field's controls a person can see: not one hidden from them,
+ * as the input a checkbox or radio keeps for its form is.
+ */
+function firstControl(root: HTMLElement | null): HTMLElement | undefined {
+  return Array.from(root?.querySelectorAll<HTMLElement>(CONTROL) ?? []).find(
+    control => control.closest('[aria-hidden="true"]') === null
+  );
 }
 
 /** What the form's own label of the field says. */
@@ -162,13 +194,44 @@ function SourceHalf({
   );
 }
 
+/** No groups around a field. */
+const NO_GROUPS: readonly object[] = [];
+
+/**
+ * `inherited`, folded over the unnamed groups around a field, outermost first,
+ * each condition read from the form now: what the form passes down to the
+ * field when it draws those groups.
+ */
+export function useGateAround(
+  within: readonly object[] = NO_GROUPS,
+  inherited: FieldGate = OPEN_GATE,
+  basePath = ""
+): FieldGate {
+  const paths = within.map(group =>
+    conditionSourcePath(fieldAdminGates(group).condition, basePath)
+  );
+  const read = paths.filter((path): path is string => path !== undefined);
+  const watched: unknown = useWatch({
+    name: read,
+    disabled: read.length === 0,
+  });
+  const values = Array.isArray(watched) ? watched : [];
+  return within.reduce<FieldGate>((gate, group, index) => {
+    const path = paths[index];
+    const value: unknown =
+      path === undefined ? undefined : values[read.indexOf(path)];
+    return effectiveFieldGate(group, gate, value);
+  }, inherited);
+}
+
 /** The form's own decision about the field, so one left out takes its source along. */
 function useFieldGate({
   translated,
   basePath = "",
-  inherited = OPEN_GATE,
+  inherited: given = OPEN_GATE,
   readOnly,
 }: TranslationFieldRowProps): FieldGate {
+  const inherited = useGateAround(translated.within, given, basePath);
   const condition = conditionSourcePath(
     fieldAdminGates(translated.field).condition,
     basePath
@@ -193,9 +256,12 @@ function TargetHalf({
   basePath = "",
   suggestion,
   suggestionChoices,
+  review,
   gate,
 }: TranslationFieldRowProps & { gate: FieldGate }): JSX.Element {
   const markValue = useValueLanguage(target);
+  const controls = useRef<HTMLDivElement>(null);
+  const locked = gate.readOnly || gate.disabled;
   return (
     <>
       {outOfDate ? (
@@ -203,20 +269,28 @@ function TargetHalf({
           <OutOfDateMark />
         </div>
       ) : null}
-      <div
-        ref={markValue}
-        // The mark sits at the end of the label's line, so a long label wraps
-        // before it.
-        className={cn(outOfDate && "[&_label]:pr-28")}
-      >
-        <FieldRenderer
-          field={relaxedRequired(translated.field)}
-          basePath={basePath}
-          mode="edit"
-          readOnly={gate.readOnly}
-          disabled={gate.disabled}
-        />
+      <div ref={controls}>
+        <div
+          ref={markValue}
+          // The mark sits at the end of the label's line, so a long label
+          // wraps before it.
+          className={cn(outOfDate && "[&_label]:pr-28")}
+        >
+          <FieldRenderer
+            field={relaxedRequired(translated.field)}
+            basePath={basePath}
+            mode="edit"
+            readOnly={gate.readOnly}
+            disabled={gate.disabled}
+          />
+        </div>
       </div>
+      {outOfDate
+        ? review?.({
+            readOnly: locked,
+            focusField: () => firstControl(controls.current)?.focus(),
+          })
+        : null}
       {source === undefined ? (
         <p className="mt-2 text-xs text-muted-foreground">
           No other language has this published and up to date, so it is written
@@ -228,7 +302,7 @@ function TargetHalf({
         fieldLabel={translated.label}
         suggestion={suggestion}
         language={target}
-        choices={gate.readOnly || gate.disabled ? undefined : suggestionChoices}
+        choices={locked ? undefined : suggestionChoices}
       />
     </>
   );

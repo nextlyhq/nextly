@@ -30,6 +30,7 @@ import {
   type ReactNode,
 } from "react";
 
+import { entryTitleValue } from "@admin/components/features/entries/entry-title";
 import {
   FileText,
   PanelsTopLeft,
@@ -38,9 +39,10 @@ import {
 } from "@admin/components/icons";
 import { useHoldForDecidingColumns } from "@admin/components/shared/loading-frame/delayed-reveal";
 import { RangeField } from "@admin/components/shared/range-field";
-import type {
-  NextlyColumn,
-  RowAction,
+import {
+  rowActionsName,
+  type NextlyColumn,
+  type RowAction,
 } from "@admin/components/ui/table/data-table";
 import {
   HeldPluginColumnsPass,
@@ -853,6 +855,11 @@ export const EntryTable: ForwardRefExoticComponent<
         // No selection removes the checkbox column, on every width.
         selection={selection}
         rowActions={rowActions}
+        // Each row's actions button is named for the entry, by what the
+        // entry is called rather than everything its title cell draws.
+        rowActionsLabel={row =>
+          rowActionsName(entryTitleValue(row, titleField))
+        }
         sort={sort}
         onSortChange={onSortChange}
         rowHref={row => entryHref(rowId(row))}

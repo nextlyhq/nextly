@@ -179,6 +179,7 @@ describe("rows that name nobody", () => {
 
   it("a failed sign-in reads Someone (not signed in), under People", () => {
     const actor = rowActor({
+      trail: "security",
       actorType: "anonymous",
       actorId: null,
       kind: "login-failed",
@@ -192,6 +193,7 @@ describe("rows that name nobody", () => {
     // It may well come from a signed-in browser, so "not signed in" would
     // claim what the row cannot know.
     const actor = rowActor({
+      trail: "security",
       actorType: "anonymous",
       actorId: null,
       kind: "csrf-failed",
@@ -235,6 +237,52 @@ describe("a person who no longer exists", () => {
     expect(actorWording(actor, { name: null })).toBe(
       "Claude Code, for Deleted user"
     );
+  });
+});
+
+describe("a plugin-defined person", () => {
+  const principal = {
+    actorType: "shop:customer",
+    actorId: null,
+    actorPrincipalKind: "shop:customer",
+    actorPrincipalId: "ana@example.com",
+  };
+
+  it("reads as their kind and plugin with the read's mark, never their id, and never Deleted user", () => {
+    const actor = rowActor(principal);
+    expect(actor.kind).toBe("person");
+    expect(actor.source).toBe("people");
+    expect(actorWording(actor, { principalMark: "3f2a1c" })).toBe(
+      "Customer 3f2a1c (shop)"
+    );
+    // With no mark given, still their kind, never an account that is gone.
+    expect(actorWording(actor)).toBe("Customer (shop)");
+  });
+
+  it("an agent acting for one names them the same way", () => {
+    const actor = rowActor({ ...principal, agentName: "Claude Code" });
+    expect(actor.kind).toBe("agent");
+    expect(actorWording(actor, { principalMark: "3f2a1c" })).toBe(
+      "Claude Code, for Customer 3f2a1c (shop)"
+    );
+  });
+
+  it("reads Deleted user once erased, whatever mark is given", () => {
+    const actor = rowActor({
+      ...principal,
+      actorPrincipalId: "digest-of-the-erased",
+      identityErased: true,
+    });
+    expect(actorWording(actor, { principalMark: "3f2a1c" })).toBe(
+      "Deleted user"
+    );
+  });
+
+  it("leaves a person's row as it was", () => {
+    const actor = rowActor({ actorType: "staff", actorId: PERSON_ID });
+    expect(actor.principal).toBeNull();
+    expect(actorWording(actor, { name: "Sara Malik" })).toBe("Sara Malik");
+    expect(actorWording(actor, { name: null })).toBe("Deleted user");
   });
 });
 

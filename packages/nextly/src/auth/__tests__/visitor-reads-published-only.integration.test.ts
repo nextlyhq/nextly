@@ -61,7 +61,7 @@ describe.each(getConfiguredTestDialects())(
       // The boot's seeding: permissions, the Public role, and its read of
       // `vposts` and `vpage`, whose read rules answer `true`.
       await seedPermissionsAndRolePresets();
-      trusted = new Nextly();
+      trusted = new Nextly({ overrideAccess: true });
       visitor = new Nextly({ overrideAccess: false });
 
       await trusted.create({
