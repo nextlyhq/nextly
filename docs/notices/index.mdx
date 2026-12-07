@@ -121,7 +121,9 @@ waiting past its time. Cancelling the
 emails that failed doesn't fix it, and neither does the site removing them after seven days. Once an
 email has gone out, with no email failed since and none waiting past its time, the alert is fixed for
 everyone, and Needs attention no longer lists it. After you fix the provider, send its test email to
-close the alert without waiting for the next email.
+close the alert without waiting for the next email. A direct send and the provider's test are known from
+the email delivery log: with `email.retention.maxAgeMs: 0` there is no delivery log, so only a queued
+email that goes out ends an outage, and the provider's test can't.
 
 This alert is never emailed, since the email would not arrive, and it can't be turned off in the
 app.

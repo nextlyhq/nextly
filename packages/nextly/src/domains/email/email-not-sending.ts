@@ -29,7 +29,9 @@
  * recipient, or any delivery the provider accepted, queued or sent directly
  * (`nextly.email.send`, a provider's test), as the delivery log records it.
  * Direct sends never raise an outage, since nothing of theirs waits to be
- * retried; they end one.
+ * retried; they end one. With the delivery log turned off
+ * (`email.retention.maxAgeMs: 0`) they leave no record, and only a queued
+ * email ends an outage.
  *
  * An outage the alert reports goes on until an email reaches someone after
  * it began and no email waits past its time, whatever becomes of the emails
@@ -94,7 +96,7 @@ import type { NoticesService } from "../notices/notices-service";
 import { warnQuietly } from "../retention/safe-log";
 
 import { deliveriesTableFor } from "./deliveries-table";
-import { lateQueuedEmails } from "./queued-email-warning";
+import { readLateQueuedEmails } from "./queued-email-warning";
 import { LOG_PROVIDER_TYPE } from "./services/providers/log-provider";
 
 /** What the alert is about: the site's email as a whole. */
@@ -128,8 +130,8 @@ export interface EmailSendingState {
   /**
    * When the outage began, in ms: its first failure, or in production its
    * first email sent only to the log, after the newest email that reached
-   * someone; for emails that are only stuck, when the oldest of them was
-   * queued. `null` while email is going out.
+   * someone; for emails that are only stuck, when the first of them became
+   * late (15 minutes past due). `null` while email is going out.
    */
   startedAt: number | null;
 }
@@ -247,17 +249,22 @@ interface OutageReading {
 
 /**
  * Whether an outage the alert reports has ended: an email reached someone
- * at or after the moment it began, and no queued email waits past its time.
- * A delivery says the provider works, not that the jobs run: emails stuck
- * behind a stopped trigger stay unsent whatever else goes out. One whose
- * start cannot be read has ended once anything was delivered.
+ * at or after the moment it began, while no queued email was yet late.
+ *
+ * A delivery says the provider works, not that the jobs run: emails already
+ * stuck behind a stopped trigger stay unsent whatever else goes out, so a
+ * delivery made once the queue was stuck (`lateSince` at or before it) ends
+ * nothing. An email that became late only after the delivery is a new
+ * problem, reported as an outage of its own. One whose start cannot be read
+ * has ended once anything was delivered.
  */
 function outageEnded(
   outage: ReportedOutage,
   newestDelivered: number | null,
-  stuck: boolean
+  lateSince: number | null
 ): boolean {
-  if (stuck || newestDelivered === null) return false;
+  if (newestDelivered === null) return false;
+  if (lateSince !== null && lateSince <= newestDelivered) return false;
   return outage.startedAt === null || newestDelivered >= outage.startedAt;
 }
 
@@ -358,9 +365,10 @@ async function readOutage(
   const loggedAt = instant(firstLogged?.at);
 
   // A late email's job exists only while it waits: the queue's own rule.
-  const stuck = (await lateQueuedEmails(deps.adapter, now)) > 0;
+  const { late, lateSince } = await readLateQueuedEmails(deps.adapter, now);
+  const stuck = late > 0;
   const ongoing = reported.filter(
-    outage => !outageEnded(outage, newestSent, stuck)
+    outage => !outageEnded(outage, newestSent, lateSince)
   );
 
   // Not sent since the outage began: still to go, failed, or, in production,
@@ -399,16 +407,11 @@ async function readOutage(
   if (reportedStarts.length > 0) return reading(Math.min(...reportedStarts));
   // Dated from what went wrong after the newest email that reached someone,
   // never from an older email still retrying, so an outage after a fixed one
-  // is a new one; for emails that are only stuck, the oldest waiting one.
+  // is a new one; for emails that are only stuck, when the first of them
+  // became late, so a delivery before then never reads as its end.
   const wentWrong = [...failedSince, ...(loggedAt === null ? [] : [loggedAt])];
   if (wentWrong.length > 0) return reading(Math.min(...wentWrong));
-  const [oldestWaiting] = await db
-    .select({ at: queue.createdAt })
-    .from(queue)
-    .where(inArray(queue.state, ["waiting", "sending"]))
-    .orderBy(asc(queue.createdAt))
-    .limit(1);
-  return reading(instant(oldestWaiting?.at) ?? now.getTime());
+  return reading(lateSince ?? now.getTime());
 }
 
 /**

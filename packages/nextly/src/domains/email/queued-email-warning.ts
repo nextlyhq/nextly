@@ -35,6 +35,63 @@ export const LATE_QUEUED_EMAIL_COUNTED = 100;
 /** What the warning is written to. */
 export type LateQueuedEmailLogger = Logger;
 
+/** The queued emails that are late, and since when. */
+export interface LateQueuedEmails {
+  /**
+   * How many are more than `LATE_QUEUED_EMAIL_MS` past due, up to one past
+   * `LATE_QUEUED_EMAIL_COUNTED`: a count above the ceiling means there are
+   * more than it, and one at it is exact.
+   */
+  late: number;
+  /**
+   * When the first of those became late, in ms: its due time (its schedule,
+   * its retry, or its creation, whichever is latest) plus
+   * `LATE_QUEUED_EMAIL_MS`. `null` while none is late.
+   */
+  lateSince: number | null;
+}
+
+/** A job's due time, in ms: the latest of its creation, schedule and retry. */
+function dueAt(job: {
+  createdAt: Date;
+  runAt: Date | null;
+  nextAttemptAt: Date | null;
+}): number {
+  return Math.max(
+    new Date(job.createdAt).getTime(),
+    job.runAt === null
+      ? Number.NEGATIVE_INFINITY
+      : new Date(job.runAt).getTime(),
+    job.nextAttemptAt === null
+      ? Number.NEGATIVE_INFINITY
+      : new Date(job.nextAttemptAt).getTime()
+  );
+}
+
+/**
+ * The queued emails more than `LATE_QUEUED_EMAIL_MS` past due, and when the
+ * first of them became late, read in one go so the two always agree.
+ */
+export async function readLateQueuedEmails(
+  adapter: DrizzleAdapter,
+  now: Date = new Date()
+): Promise<LateQueuedEmails> {
+  const since = new Date(now.getTime() - LATE_QUEUED_EMAIL_MS);
+  const due = await new JobsRepository(adapter).findDue({
+    now: since,
+    createdBy: since,
+    limit: LATE_QUEUED_EMAIL_COUNTED + 1,
+    slug: QUEUED_EMAIL_JOB,
+  });
+  const lateAt = due
+    .map(job => dueAt(job) + LATE_QUEUED_EMAIL_MS)
+    .filter(at => Number.isFinite(at));
+  return {
+    late: due.length,
+    lateSince: lateAt.length === 0 ? null : Math.min(...lateAt),
+  };
+}
+
 /**
  * How many queued emails are more than `LATE_QUEUED_EMAIL_MS` past due, up
  * to one past `LATE_QUEUED_EMAIL_COUNTED`: a count above the ceiling means
@@ -44,14 +101,7 @@ export async function lateQueuedEmails(
   adapter: DrizzleAdapter,
   now: Date = new Date()
 ): Promise<number> {
-  const since = new Date(now.getTime() - LATE_QUEUED_EMAIL_MS);
-  const due = await new JobsRepository(adapter).findDue({
-    now: since,
-    createdBy: since,
-    limit: LATE_QUEUED_EMAIL_COUNTED + 1,
-    slug: QUEUED_EMAIL_JOB,
-  });
-  return due.length;
+  return (await readLateQueuedEmails(adapter, now)).late;
 }
 
 /**

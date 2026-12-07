@@ -233,6 +233,34 @@ async function storeOne(t: TestNextly): Promise<string> {
   return stored.id;
 }
 
+/**
+ * One queued email stored half an hour ago and never attempted: its job and
+ * its row dated back, so it is 15 minutes late now, by the real clock every
+ * send is recorded with.
+ */
+async function storeOneLate(t: TestNextly): Promise<string> {
+  const dialect = t.adapter.getCapabilities().dialect;
+  const at = new Date(Date.now() - 30 * MINUTE);
+  const stored = await t.adapter.transaction(ctx =>
+    storeQueuedEmail(ctx, {
+      scope: "site",
+      message: { kind: "message", send: message },
+      person: null,
+      secrets: pluginSettingsSecrets(env),
+      lockServer: rowLockServer(t.adapter, dialect),
+      dialect,
+      now: at,
+    })
+  );
+  if (stored.jobId === undefined) throw new Error("no job was queued");
+  await t.adapter.updateCount(
+    "nextly_jobs",
+    { createdAt: at },
+    { and: [{ column: "id", op: "=", value: stored.jobId }] }
+  );
+  return stored.id;
+}
+
 /** One jobs trigger, `ahead` past now: past any backoff when it is long. */
 function trigger(t: TestNextly, ahead = 0) {
   return runJobsPass(t.adapter, container.get<JobRegistry>("jobRegistry"), {
@@ -381,7 +409,8 @@ describe.each(getConfiguredTestDialects())(
       await checkAt(new Date(Date.now() + 30 * MINUTE));
       expect(await openAlertOf(t, admin)).toBeDefined();
 
-      await trigger(t);
+      // The jobs run at that later moment, and the email goes out.
+      await trigger(t, 30 * MINUTE);
       expect(await allFixed(t, admin)).toBe(true);
     });
 
@@ -546,8 +575,8 @@ describe.each(getConfiguredTestDialects())(
       const sweeps = container.get<JobRegistry>("jobRegistry").sweeps();
       expect(sweeps.map(job => job.slug)).toContain(EMAIL_SENDING_CHECK_JOB);
 
-      const id = await storeOne(t);
-      await checkAt(new Date(Date.now() + 30 * MINUTE));
+      const id = await storeOneLate(t);
+      await checkAt(new Date());
       const open = await openAlertOf(t, admin);
 
       // Cancelling the stuck email sends nothing: email still hasn't gone
@@ -570,20 +599,42 @@ describe.each(getConfiguredTestDialects())(
       const t = await boot(dialect);
       const { admin } = await people(t);
 
-      await storeOne(t);
-      const late = new Date(Date.now() + 30 * MINUTE);
-      await checkAt(late);
+      await storeOneLate(t);
+      await checkAt(new Date());
       const open = await openAlertOf(t, admin);
 
       // The provider works, but the jobs still don't run: the queued email
       // still waits, so email still isn't going out.
       await t.nextly.email.send(message);
-      await checkAt(late);
+      await checkAt(new Date());
       expect((await openAlertOf(t, admin)).id).toBe(open.id);
 
       // The jobs run: the queued email goes, and the alert is fixed.
       await trigger(t);
       expect(await allFixed(t, admin)).toBe(true);
+    });
+
+    it("reports a queue that got stuck after a fixed outage as a new outage, with a new alert", async () => {
+      const t = await boot(dialect);
+      const { admin } = await people(t);
+
+      behaviour.refusals = 1;
+      await queueOne(t);
+      const fixed = await openAlertOf(t, admin);
+      // The provider is fixed: an email sent directly goes out, and no
+      // check runs on the way.
+      await t.nextly.email.send(message);
+
+      // Only afterwards does a queued email wait past its time.
+      await storeOne(t);
+      await checkAt(new Date(Date.now() + 30 * MINUTE));
+      const stuck = await openAlertOf(t, admin);
+      expect(stuck.id).not.toBe(fixed.id);
+      expect(stuck.occurrence).not.toBe(fixed.occurrence);
+      expect(stuck.readAt).toBeNull();
+      expect(
+        (await alertsOf(t, admin)).find(row => row.id === fixed.id)?.resolvedAt
+      ).not.toBeNull();
     });
 
     it("keeps the alert once the failed emails are pruned, until the provider's test is delivered", async () => {
