@@ -27,7 +27,7 @@
 
 import { superAdminRefusedOn } from "../../auth/access/closed-to-super-admin-refusal";
 import { declaresRule } from "../../auth/access/decide";
-import { actorForUser } from "../../auth/access/resolve-actor";
+import { withLookupsThatFail } from "../../auth/access/resolve-actor";
 import {
   registeredReadLanguagesFor,
   withRuleLanguage,
@@ -733,43 +733,19 @@ async function entityVerdicts(
 }
 
 /**
- * The Activity log's verdicts: `entityVerdicts`, asked only once the reader's
- * roles and grants can be read. The entity reader takes a lookup that cannot
- * be read for holding nothing, a refusal, as every reader that refuses rather
- * than fails does; the log records each entity as unanswered instead, so its
+ * The Activity log's verdicts: `entityVerdicts`, with a lookup of the
+ * reader's roles or grants that cannot be read failing the check it was for
+ * (`withLookupsThatFail`) rather than refusing it. The entity reader takes
+ * such a lookup for holding nothing, a refusal, as every reader that refuses
+ * rather than fails does; here the check is recorded as unanswered, so its
  * rows are kept by the narrowing, withheld by the rules, and the answer says
  * it is incomplete. The dashboard's card keeps the entity reader's answer.
  */
-async function logEntityVerdicts(
+function logEntityVerdicts(
   asked: readonly { slug: string; locale: string | null }[],
   caller: ReadCaller
 ): Promise<EntityVerdicts> {
-  const lookupFailure = await grantLookupFailure(readAccessCaller(caller));
-  if (lookupFailure === undefined) return entityVerdicts(asked, caller);
-  return {
-    readable: new Set(),
-    readableSlugs: new Set(),
-    failed: new Set(),
-    unanswered: new Map(
-      asked.map(({ slug }) => [slug, failureCode(lookupFailure.error)])
-    ),
-  };
-}
-
-/**
- * Why a signed-in person's roles and grants cannot be read, or nothing when
- * they can, or when the caller is a key, whose grants are in hand.
- */
-async function grantLookupFailure(
-  access: ReturnType<typeof readAccessCaller>
-): Promise<{ error: unknown } | undefined> {
-  if (access.authMethod === "api-key" || !access.userId) return undefined;
-  try {
-    await actorForUser(access.userId);
-    return undefined;
-  } catch (error) {
-    return { error };
-  }
+  return withLookupsThatFail(() => entityVerdicts(asked, caller));
 }
 
 /** One slug's verdict in one language, added to `verdicts`. */

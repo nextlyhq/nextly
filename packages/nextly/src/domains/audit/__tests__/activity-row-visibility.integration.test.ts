@@ -84,7 +84,27 @@ const ownerCheck = vi.hoisted(() => ({ failNext: 0 }));
 /** A reader whose grants cannot be read, on demand. */
 const grantLookup = vi.hoisted(() => ({
   failsFor: undefined as string | undefined,
+  /**
+   * Whether a lookup of the reader's roles and grants made on its own, apart
+   * from any decision, still answers: the grants read once, and then not.
+   */
+  aloneAnswers: false,
 }));
+
+vi.mock("../../../auth/access/resolve-actor", async importOriginal => {
+  const actual =
+    await importOriginal<typeof import("../../../auth/access/resolve-actor")>();
+  const { userActor } = await import("../../../auth/access/actor");
+  return {
+    ...actual,
+    actorForUser: (...args: Parameters<typeof actual.actorForUser>) =>
+      grantLookup.aloneAnswers && args[0] === grantLookup.failsFor
+        ? Promise.resolve(
+            userActor({ userId: args[0], roles: [], permissions: [] })
+          )
+        : actual.actorForUser(...args),
+  };
+});
 
 vi.mock("../../../services/lib/permissions", async importOriginal => {
   const actual =
@@ -226,6 +246,7 @@ afterEach(async () => {
   ruleFailure.on = false;
   ownerCheck.failNext = 0;
   grantLookup.failsFor = undefined;
+  grantLookup.aloneAnswers = false;
   vi.restoreAllMocks();
   await current?.destroy();
   current = undefined;
@@ -1713,6 +1734,17 @@ describe.each(getConfiguredTestDialects())(
       const page = await listActivityLog(t.adapter, reader, all);
       expect(page.items).toHaveLength(1);
       expect(page.incomplete).toBe(false);
+
+      // The grants are read once and then cannot be: a check that read them
+      // first and a decision that cannot read them after must still say the
+      // answer may be missing something, never read the failure as a
+      // refusal in a complete answer.
+      grantLookup.failsFor = editor;
+      grantLookup.aloneAnswers = true;
+      const raced = await activityLogFilterChoices(t.adapter, reader);
+      expect(raced.targets.collections).toEqual([]);
+      expect(raced.incomplete).toBe(true);
+      grantLookup.aloneAnswers = false;
 
       // The grants cannot be read: the collection is neither offered nor
       // shown, and both answers say they may be missing something, where a
