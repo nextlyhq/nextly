@@ -131,6 +131,8 @@ export interface PartState {
   revision: number;
   version: string | null;
   approval: { versionNo: number } | null;
+  /** The stage it was left in where the workflow no longer has it; null otherwise. */
+  removedStage: { name: string; label: string } | null;
 }
 
 /**
