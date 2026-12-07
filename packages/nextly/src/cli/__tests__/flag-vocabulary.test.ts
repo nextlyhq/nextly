@@ -199,6 +199,7 @@ const READS = [
   "plugins list",
   "telemetry",
   "telemetry status",
+  "whoami",
   "workflow:stranded",
 ];
 
