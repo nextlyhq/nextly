@@ -5,12 +5,13 @@
  * that failed. Progress and notices go to standard error.
  */
 import { readFileSync } from "node:fs";
-import { mkdir, readdir } from "node:fs/promises";
+import { mkdir, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
+import { ui } from "./clack-recorder";
 import { PINNED, documentOf, run } from "./flags-harness";
 import {
   HERMETIC,
@@ -254,6 +255,31 @@ describe("--json", () => {
     const result = await run(["my-app", "--json"], { cwd: work, tty: true });
     expect(result.code).toBe(1);
     expect(validDocument(result).errors[0]?.code).toBe("missing-answers");
+  });
+
+  it("adding Nextly to an existing app without --yes is refused, not asked", async () => {
+    const app = path.join(dir, "app");
+    await mkdir(path.join(app, "src", "app"), { recursive: true });
+    await writeFile(
+      path.join(app, "package.json"),
+      JSON.stringify({
+        name: "app",
+        dependencies: {
+          next: "^16.4.1",
+          react: "^19.3.0",
+          "react-dom": "^19.3.0",
+        },
+      })
+    );
+    const result = await run(
+      [".", "--start", "blank", "--db", "sqlite", "--agents", "none", "--json"],
+      { cwd: app, tty: true }
+    );
+    expect(result.code).toBe(1);
+    expect(ui.asked).toEqual([]);
+    const document = validDocument(result);
+    expect(document.errors[0]?.code).toBe("missing-answers");
+    expect(document.errors[0]?.message).toContain("--yes (to add Nextly");
   });
 
   it("an old flag's notice goes to stderr only", async () => {

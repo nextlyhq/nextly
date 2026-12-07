@@ -97,4 +97,21 @@ describe("--yes alone", () => {
     expect(result.code).toBe(0);
     expect(`${result.shown}\n${result.stderr}`).not.toContain("later release");
   });
+
+  it("with --git says the repository is not made yet; left out, says nothing", async () => {
+    await installFakeManagers(dir);
+    const flags = ["--start", "blank", "--package-manager", "pnpm"];
+    const withGit = await run(
+      ["my-app", "--yes", ...flags, "--git", "--skip-install", ...HERMETIC],
+      { cwd: work }
+    );
+    expect(withGit.code).toBe(0);
+    expect(withGit.stderr).toContain("a git repository");
+    const without = await run(
+      ["other-app", "--yes", ...flags, "--skip-install", ...HERMETIC],
+      { cwd: work }
+    );
+    expect(without.code).toBe(0);
+    expect(without.stderr).not.toContain("git repository");
+  });
 });

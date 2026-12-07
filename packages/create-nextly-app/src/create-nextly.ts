@@ -727,7 +727,8 @@ export async function createNextly(
   // --- Every answer is in and checked; nothing is written yet ---
 
   options.onAnswered?.(asked);
-  if (options.dryRun) {
+  /** A dry run's end: where the project would be, and how to make it. */
+  const finishDryRun = () =>
     options.onFinished?.({
       path:
         isFreshProject && projectName && !installInCwd
@@ -735,6 +736,11 @@ export async function createNextly(
           : cwd,
       next: ["Run the same command without --dry-run to create it."],
     });
+  // A new project stops here. An existing app goes on through the checks
+  // below that read it and refuse before writing (its router, its Nextly
+  // version, the files the install would write from) and stops after them.
+  if (options.dryRun && isFreshProject) {
+    finishDryRun();
     return;
   }
 
@@ -931,6 +937,12 @@ export async function createNextly(
     } catch (error) {
       stopAtConfig(error, overallStartedAt, databaseUrl, commandArguments);
     }
+  }
+
+  // An existing app's dry run, every read-only check passed.
+  if (options.dryRun) {
+    finishDryRun();
+    return;
   }
 
   // --- Install dependencies ---

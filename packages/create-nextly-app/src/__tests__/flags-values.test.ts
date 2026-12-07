@@ -171,6 +171,32 @@ describe("a flag for every answer, read back from the plan", () => {
   });
 });
 
+describe("--database-url without --db", () => {
+  it("is checked against the database the host's default picks, under --yes", async () => {
+    const plan = await dryRunPlan(
+      [
+        "my-app",
+        "--yes",
+        "--host",
+        "vercel",
+        "--database-url",
+        "postgresql://localhost:5432/app",
+      ],
+      { cwd: work }
+    );
+    expect(plan.db).toBe("postgres");
+  });
+
+  it("is still refused where no database is chosen or defaulted to a server", async () => {
+    const result = await run(
+      ["my-app", "--yes", "--database-url", "postgresql://localhost:5432/app"],
+      { cwd: work }
+    );
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain("needs --database too");
+  });
+});
+
 describe("a value outside a flag's list", () => {
   it("is refused with the nearest value suggested, nothing written", async () => {
     const result = await run(["my-app", "--features", "pagebuilder", "--yes"], {

@@ -7,7 +7,7 @@
  */
 import http from "node:http";
 import https from "node:https";
-import { mkdir, readdir } from "node:fs/promises";
+import { mkdir, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -143,6 +143,64 @@ describe("--dry-run --json in an empty folder", () => {
     expect(result.code).toBe(1);
     expect(documentOf(result).ok).toBe(false);
     expect(await readdir(work)).toEqual([]);
+    expect(await fakes.calls()).toEqual([]);
+  });
+});
+
+/** A Next.js app at `app`, on the supported releases, with `extra` deps. */
+async function existingApp(
+  app: string,
+  options: { router: "app" | "pages"; extra?: Record<string, string> }
+): Promise<void> {
+  await mkdir(path.join(app, "src", options.router), { recursive: true });
+  await writeFile(
+    path.join(app, "package.json"),
+    JSON.stringify({
+      name: "app",
+      dependencies: {
+        next: "^16.4.1",
+        react: "^19.3.0",
+        "react-dom": "^19.3.0",
+        ...options.extra,
+      },
+    })
+  );
+  await writeFile(path.join(app, "next.config.ts"), "export default {};\n");
+}
+
+describe("--dry-run in an existing app", () => {
+  it("is refused, as the real run is, where the app has Nextly at another version", async () => {
+    const app = path.join(dir, "app");
+    await existingApp(app, { router: "app", extra: { nextly: "0.0.1" } });
+    const before = await listing(app);
+    const result = await run([".", "--yes", "--dry-run", "--json"], {
+      cwd: app,
+    });
+    expect(result.code).toBe(1);
+    expect(documentOf(result).ok).toBe(false);
+    expect(await listing(app)).toEqual(before);
+  });
+
+  it("is refused, as the real run is, where the app has no App Router", async () => {
+    const app = path.join(dir, "app");
+    await existingApp(app, { router: "pages" });
+    const result = await run([".", "--yes", "--dry-run", "--json"], {
+      cwd: app,
+    });
+    expect(result.code).toBe(1);
+    expect(documentOf(result).errors[0]?.message).toContain("App Router");
+  });
+
+  it("passes for an app ready for Nextly, writing nothing", async () => {
+    const app = path.join(dir, "app");
+    await existingApp(app, { router: "app" });
+    const before = await listing(app);
+    const result = await run([".", "--yes", "--dry-run", "--json"], {
+      cwd: app,
+    });
+    expect(result.code, result.stderr).toBe(0);
+    expect(documentOf(result).result?.path).toBe(app);
+    expect(await listing(app)).toEqual(before);
     expect(await fakes.calls()).toEqual([]);
   });
 });

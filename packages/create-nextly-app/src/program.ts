@@ -280,10 +280,20 @@ async function prepare(
   );
   const plan = resolvePlan(answers, env);
 
+  // The database the connection string is for: the one given, or, for a run
+  // that takes the defaults (--yes, or a preset with nothing to ask on), the
+  // server database the plan defaults to (PostgreSQL for Vercel). A SQLite
+  // default takes no connection string, so a string there needs --db.
+  const asksNothing =
+    output.mode === "json" || !stdin.isTTY || options.databaseUrl === "-";
+  const takesDefaults =
+    Boolean(options.yes) || (options.preset !== undefined && asksNothing);
+  const database =
+    answers.db ?? (takesDefaults && plan.db !== "sqlite" ? plan.db : undefined);
   const given = await databaseUrlFrom(
     output,
     options,
-    answers.db && databaseTypeFor(answers.db),
+    database && databaseTypeFor(database),
     stdin,
     args
   );
@@ -472,7 +482,10 @@ export function buildProgram(deps: ProgramDeps = {}): Command {
       "--package-manager <pm>",
       `Package manager to install and run the project with (${list(PLAN_PACKAGE_MANAGERS)})`
     )
-    .option("--git", "Make a git repository (the default outside one)")
+    .option(
+      "--git",
+      "Make a git repository (the default outside one; not made by this release yet)"
+    )
     .option("--no-git", "Do not make a git repository or a first commit")
     .option(
       "--preset <name|file>",
@@ -599,7 +612,7 @@ Exit codes: 0 made (or a dry run found nothing wrong) · 1 could not run
           // this release won't make of it, are said before anything is made.
           onAnswered: asked => {
             plan = resolvePlan({ ...run.answers, ...asked }, run.env);
-            sayWarnings(output, plan, Boolean(options.dryRun));
+            sayWarnings(output, plan, run.answers, Boolean(options.dryRun));
           },
           onFinished: ({ path: projectPath, next }) => {
             finished = true;
@@ -651,13 +664,14 @@ Exit codes: 0 made (or a dry run found nothing wrong) · 1 could not run
 function sayWarnings(
   output: RunOutput,
   plan: SetupPlan,
+  given: PlanAnswers,
   dryRun: boolean
 ): void {
   for (const warning of planWarnings(plan)) {
     output.warn(problem(warning.code, warning.message));
     say(formatPlanWarning(warning, { terminal: textOnTerminal(output.mode) }));
   }
-  for (const gap of dryRun ? [] : notYetCreated(plan)) {
+  for (const gap of dryRun ? [] : notYetCreated(plan, given)) {
     output.warn(gap);
     say(`Note: ${gap.message}`);
   }

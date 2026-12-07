@@ -4,7 +4,7 @@
  *
  * @experimental
  */
-import { PLAN_ANSWER_ORDER, type SetupPlan } from "../plan";
+import { PLAN_ANSWER_ORDER, type PlanAnswers, type SetupPlan } from "../plan";
 import { FLAG_OF } from "../plan/from-flags";
 
 import { problem, type Problem } from "./run";
@@ -30,10 +30,12 @@ export function planLines(plan: SetupPlan): string[] {
 /**
  * What a real run of this release makes differently from the plan, said so
  * nothing is changed without a word. There is no Website start yet, so a
- * Website plan is made as a Blank project; features, other languages and
- * image storage are not set up at creation yet.
+ * Website plan is made as a Blank project; features, other languages, image
+ * storage and a git repository asked for with `--git` are not set up at
+ * creation yet. A repository the plan only defaults to is not named: no
+ * release has made one, and none was asked for.
  */
-export function notYetCreated(plan: SetupPlan): Problem[] {
+export function notYetCreated(plan: SetupPlan, given: PlanAnswers): Problem[] {
   const gaps: Problem[] = [];
   if (plan.start === "website") {
     gaps.push(
@@ -43,17 +45,19 @@ export function notYetCreated(plan: SetupPlan): Problem[] {
       )
     );
   }
-  if (plan.start === "plugin") return gaps;
   const left: string[] = [];
-  if (plan.start !== "website" && plan.features.length > 0) {
-    left.push(`features ${plan.features.join(", ")}`);
+  if (plan.start !== "plugin") {
+    if (plan.start !== "website" && plan.features.length > 0) {
+      left.push(`features ${plan.features.join(", ")}`);
+    }
+    if (plan.languages.length > 1) {
+      left.push(`languages ${plan.languages.slice(1).join(", ")}`);
+    }
+    if (plan.images !== "local" && plan.images !== "later") {
+      left.push(`images on ${plan.images}`);
+    }
   }
-  if (plan.languages.length > 1) {
-    left.push(`languages ${plan.languages.slice(1).join(", ")}`);
-  }
-  if (plan.images !== "local" && plan.images !== "later") {
-    left.push(`images on ${plan.images}`);
-  }
+  if (given.git === true) left.push("a git repository");
   if (left.length > 0) {
     gaps.push(
       problem(
