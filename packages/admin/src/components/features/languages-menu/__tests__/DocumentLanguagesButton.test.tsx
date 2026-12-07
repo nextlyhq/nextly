@@ -88,6 +88,8 @@ vi.mock(
 );
 
 const EDITOR = "/admin/collections/posts/p1";
+/** Where this document is translated, which the editor moves another language's address on to. */
+const TRANSLATION = "/admin/translations/collections/posts/p1";
 const PUBLISH = "Publish other languages…";
 const MANAGE = "Manage languages…";
 
@@ -271,7 +273,7 @@ describe("the document's Languages button", () => {
     const menu = await open({ locale: "es" });
     expect(item(menu, /^Spanish/)).toHaveAttribute(
       "href",
-      `${EDITOR}?locale=es&translate=en`
+      `${TRANSLATION}?locale=es`
     );
     expect(item(menu, /^English/)).toHaveAttribute(
       "href",
@@ -279,14 +281,74 @@ describe("the document's Languages button", () => {
     );
   });
 
-  it("leads there on the tab this language is open on", async () => {
+  it("leads to the default language on the tab this language is open on", async () => {
     window.history.replaceState(null, "", `${EDITOR}?locale=ar&tab=acme.seo`);
     try {
       const menu = await open({ locale: "es" });
+      expect(item(menu, /^English/)).toHaveAttribute(
+        "href",
+        `${EDITOR}?locale=en&tab=acme.seo`
+      );
+      // Another language is written on its translation page, which the editor
+      // would move the tab's address on to without the tab.
       expect(item(menu, /^Spanish/)).toHaveAttribute(
         "href",
-        `${EDITOR}?locale=es&translate=en&tab=acme.seo`
+        `${TRANSLATION}?locale=es`
       );
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
+  });
+
+  it("leads another language straight to its translation page, never through the editor", async () => {
+    window.history.replaceState(null, "", `${EDITOR}?tab=acme.seo&ref=a&ref=b`);
+    try {
+      const menu = await open();
+      const href = item(menu, /^Spanish/)?.getAttribute("href");
+      // The address the editor would have moved the row's own on to, so
+      // nothing the row kept is dropped there after a hop.
+      expect(href).toBe(`${TRANSLATION}?locale=es`);
+      expect(href).not.toContain("tab=");
+      expect(href?.startsWith(EDITOR)).toBe(false);
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
+  });
+
+  it("leads a Single's other language to the Single's translation page", async () => {
+    // Open in Spanish with no source beside it, so neither row is the one on
+    // screen and both lead somewhere.
+    const menu = await open({
+      reviewed: { scopeKind: "single", scopeSlug: "home", entryId: "s1" },
+      editorPath: "/admin/singles/home",
+      locale: "es",
+    });
+    expect(item(menu, /^Spanish/)).toHaveAttribute(
+      "href",
+      "/admin/translations/singles/home?locale=es"
+    );
+    expect(item(menu, /^English/)).toHaveAttribute(
+      "href",
+      "/admin/singles/home?locale=en"
+    );
+  });
+
+  it("leads there from an open history panel too, which the row closes", async () => {
+    window.history.replaceState(
+      null,
+      "",
+      `${EDITOR}?history=1&version=3&tab=acme.seo`
+    );
+    try {
+      // Open in Spanish with no source, so the English row leads somewhere too.
+      const menu = await open({ locale: "es" });
+      // The row keeps nothing of the version on screen, so its address opens
+      // no history and the editor would move it on: the row leads there.
+      expect(item(menu, /^Spanish/)).toHaveAttribute(
+        "href",
+        `${TRANSLATION}?locale=es`
+      );
+      // The control: the default language stays on the editor, the tab kept.
       expect(item(menu, /^English/)).toHaveAttribute(
         "href",
         `${EDITOR}?locale=en&tab=acme.seo`
@@ -302,6 +364,11 @@ describe("the document's Languages button", () => {
     const menu = await open({ canEdit: false });
     expect(item(menu, /^English.*Viewing/)).not.toBeNull();
     expect(item(menu, /^Spanish.*Open$/)).not.toBeNull();
+    // Opened where it is written, as Translate is.
+    expect(item(menu, /^Spanish/)).toHaveAttribute(
+      "href",
+      `${TRANSLATION}?locale=es`
+    );
   });
 
   it("offers Translate only on a language the person may change", async () => {
@@ -337,7 +404,7 @@ describe("the document's Languages button", () => {
     });
     expect(item(menu, /^Spanish/)).toHaveAttribute(
       "href",
-      `${EDITOR}?locale=es&translate=en`
+      `${TRANSLATION}?locale=es`
     );
   });
 

@@ -25,7 +25,9 @@ import {
   documentLanguagesOf,
   editAddress,
   keepingQuery,
+  languageLanding,
   languagesHeldReason,
+  translatedDocumentOf,
   type LanguagesHold,
 } from "./document-languages";
 import { languagesMenuModel } from "./languages-menu-model";
@@ -38,7 +40,10 @@ export interface DocumentLanguagesButtonProps {
   reviewed: ReleaseDocumentRef;
   /** Whether it has a Draft / Published lifecycle. */
   hasStatus: boolean;
-  /** The editor's own address, which the rows' addresses add a language to. */
+  /**
+   * The editor's own address, which the rows' addresses add a language to. Another language's row
+   * leads past it, to that language's translation page, where the editor would move it on.
+   */
   editorPath: string;
   /** The language on screen; undefined is the default one. */
   locale: string | undefined;
@@ -69,12 +74,13 @@ export function DocumentLanguagesButton({
   onPublishOthers,
   panelMode,
 }: DocumentLanguagesButtonProps): JSX.Element | null {
-  const { locales, defaultLocale } = useLocalization();
+  const { enabled, locales, defaultLocale } = useLocalization();
   const { hasPermission } = useCurrentUserPermissions();
   const barWidth = useTopBarWidth();
   const query = useSearchParams();
   const heldReason = languagesHeldReason(hold);
   const stages = useLanguageReviewStages(reviewed);
+  const translated = translatedDocumentOf(reviewed);
   return (
     <LanguagesButton
       model={languagesMenuModel({
@@ -84,7 +90,14 @@ export function DocumentLanguagesButton({
       })}
       scopeSlug={reviewed.scopeSlug}
       translateHref={code =>
-        keepingQuery(translateAddress(editorPath, code, defaultLocale), query)
+        languageLanding(
+          keepingQuery(
+            translateAddress(editorPath, code, defaultLocale),
+            query
+          ),
+          translated,
+          { enabled, locales, defaultLocale }
+        )
       }
       editHref={keepingQuery(editAddress(editorPath, defaultLocale), query)}
       canEdit={canEdit}

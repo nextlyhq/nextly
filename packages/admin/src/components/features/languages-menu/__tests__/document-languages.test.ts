@@ -1,9 +1,10 @@
 /**
  * What an editor's Languages button reads off its form.
  *
- * Catches a way back to the default language that the router skips, a translation open on its own
- * that can no longer be translated, and a hold that lets a language be opened over the one it is
- * for.
+ * Catches a way back to the default language that the router skips, a row passing its address
+ * through the editor only for the rest of its query to be dropped there, a translation open on its
+ * own that can no longer be translated, and a hold that lets a language be opened over the one it
+ * is for.
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
@@ -15,8 +16,11 @@ import {
   documentLanguagesOf,
   editAddress,
   keepingQuery,
+  languageLanding,
   languagesHeldReason,
+  translatedDocumentOf,
   type LanguagesHold,
+  type SiteLanguages,
 } from "../document-languages";
 
 const EDITOR = "/admin/collections/posts/p1";
@@ -72,6 +76,78 @@ describe("a language's address, opened from a place in the editor", () => {
         restore: "title",
       })
     ).toBe(`${EDITOR}?locale=en`);
+  });
+});
+
+describe("where a language's row lands", () => {
+  const POST = { kind: "collection", slug: "posts", id: "p1" } as const;
+  const TRANSLATION = "/admin/translations/collections/posts/p1";
+  const SITE: SiteLanguages = {
+    enabled: true,
+    locales: [{ code: "en" }, { code: "es" }, { code: "fr" }],
+    defaultLocale: "en",
+  };
+
+  it("is another language's translation page, where the editor would move it", () => {
+    expect(
+      languageLanding(`${EDITOR}?locale=es&translate=en&tab=x`, POST, SITE)
+    ).toBe(`${TRANSLATION}?locale=es`);
+  });
+
+  it("is translated from the source the address names, other than the default", () => {
+    expect(
+      languageLanding(`${EDITOR}?locale=es&translate=fr`, POST, SITE)
+    ).toBe(`${TRANSLATION}?locale=es&source=fr`);
+  });
+
+  it("is a Single's own translation page", () => {
+    expect(
+      languageLanding(
+        "/admin/singles/home?locale=es&translate=en",
+        { kind: "single", slug: "home" },
+        SITE
+      )
+    ).toBe("/admin/translations/singles/home?locale=es");
+  });
+
+  it.each([
+    ["the default language", `${EDITOR}?locale=en&tab=x`, SITE],
+    ["a language the site lacks", `${EDITOR}?locale=de&tab=x`, SITE],
+    ["no language", `${EDITOR}?tab=x`, SITE],
+    [
+      "an open history panel",
+      `${EDITOR}?locale=es&translate=en&history=1`,
+      SITE,
+    ],
+    [
+      "a site without languages",
+      `${EDITOR}?locale=es&translate=en&tab=x`,
+      { ...SITE, enabled: false },
+    ],
+  ] as const)(
+    "is the editor address itself for %s, which the editor stays on",
+    (_case, address, languages) => {
+      expect(languageLanding(address, POST, languages)).toBe(address);
+    }
+  );
+});
+
+describe("the document a row is translated on", () => {
+  it("is an entry by its id, or a Single by its slug", () => {
+    expect(
+      translatedDocumentOf({
+        scopeKind: "collection",
+        scopeSlug: "posts",
+        entryId: "p1",
+      })
+    ).toEqual({ kind: "collection", slug: "posts", id: "p1" });
+    expect(
+      translatedDocumentOf({
+        scopeKind: "single",
+        scopeSlug: "home",
+        entryId: "s1",
+      })
+    ).toEqual({ kind: "single", slug: "home" });
   });
 });
 

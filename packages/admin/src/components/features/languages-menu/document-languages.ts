@@ -5,9 +5,19 @@
  * @module components/features/languages-menu/document-languages
  */
 
-import { HISTORY_ADDRESS_PARAMS } from "@admin/components/features/versions/history-address";
+import {
+  HISTORY_ADDRESS_PARAMS,
+  HISTORY_PARAM,
+} from "@admin/components/features/versions/history-address";
 import { LOCALE_PARAM, TRANSLATE_PARAM } from "@admin/constants/search-params";
+import {
+  languageAddressMove,
+  translationAddress,
+  type AddressLanguages,
+  type TranslatedDocument,
+} from "@admin/lib/navigation/translation-address";
 import type { SearchParams } from "@admin/lib/search-params";
+import type { ReleaseDocumentRef } from "@admin/types/releases";
 
 import type { LanguageOverview } from "./languages-menu-model";
 
@@ -70,6 +80,50 @@ export function keepingQuery(address: string, onScreen: SearchParams): string {
     }
   }
   return `${path}?${kept.toString()}`;
+}
+
+/** The document as its translation page names it, from the reference its review is kept for. */
+export function translatedDocumentOf(
+  reviewed: ReleaseDocumentRef
+): TranslatedDocument {
+  return reviewed.scopeKind === "single"
+    ? { kind: "single", slug: reviewed.scopeSlug }
+    : { kind: "collection", slug: reviewed.scopeSlug, id: reviewed.entryId };
+}
+
+/** The site's languages, as the editor reads them before moving an address on. */
+export interface SiteLanguages extends AddressLanguages {
+  /** Whether the site has languages. Without them the editor moves no address. */
+  enabled: boolean;
+}
+
+/**
+ * Where a row's editor address lands once the editor has answered it.
+ *
+ * The editor moves an address naming a language other than the default on to that language's
+ * translation page, in place of the address and without the rest of its query
+ * (`useLanguageAddressRedirect`). The row leads to that page itself, so nothing is passed through
+ * the editor only to be dropped there. An address the editor stays on is left as it is: one on a
+ * site without languages, one that opens the history panel, and one naming the default language or
+ * a language the site does not have.
+ *
+ * `address` is on the editor's own path, which names no document view, and the document keeps its
+ * text per language, as every document given a Languages button does: the two other cases where
+ * the editor stays.
+ */
+export function languageLanding(
+  address: string,
+  document: TranslatedDocument,
+  languages: SiteLanguages
+): string {
+  if (!languages.enabled) return address;
+  const query = new URLSearchParams(address.split("?")[1] ?? "");
+  // The first of a repeated key, as the editor reads the address.
+  if (query.get(HISTORY_PARAM) === "1") return address;
+  const move = languageAddressMove(query, languages);
+  return move?.to === "translation"
+    ? translationAddress(document, move.pair)
+    : address;
 }
 
 /**
