@@ -816,6 +816,14 @@ describe.each(getConfiguredTestDialects())(
           gc();
           const baseline = heldBytes();
           let peak = 0;
+          // Sampled on a timer as well as between chunks, so what the export
+          // holds while it reads (between two chunks, inside one pull) is
+          // seen too, not only what is left once a chunk is handed over.
+          const sample = () => {
+            gc();
+            peak = Math.max(peak, heldBytes() - baseline);
+          };
+          const sampler = setInterval(sample, 25);
           const started = performance.now();
           const response = await exportAs(f.owner, { format });
           expect(response.status).toBe(200);
@@ -831,14 +839,11 @@ describe.each(getConfiguredTestDialects())(
             chunks += 1;
             // Counted and dropped: the file is never held here.
             lineEnds += decoder.decode(value).split("\n").length - 1;
-            if (chunks % 50 === 0) {
-              gc();
-              peak = Math.max(peak, heldBytes() - baseline);
-            }
+            if (chunks % 50 === 0) sample();
           }
           const exportMs = Math.round(performance.now() - started);
-          gc();
-          peak = Math.max(peak, heldBytes() - baseline);
+          clearInterval(sampler);
+          sample();
           measured[format] = {
             exportMs,
             chunks,
