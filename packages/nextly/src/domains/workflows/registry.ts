@@ -14,7 +14,9 @@
 
 import type { FieldConfig } from "../../collections/fields/types";
 import { NextlyError } from "../../errors";
+import type { UiSchemaEntity } from "../../schemas/_zod/ui-schema";
 import { processGlobal } from "../../shared/process-global";
+import { resolveBuilderVersions } from "../versions/builder-versions";
 import type {
   DraftSplitDisabledReason,
   DraftSplitEligibility,
@@ -22,8 +24,8 @@ import type {
 import { resolveVersionsConfig } from "../versions/resolve-config";
 
 import {
+  definedWorkflowsOf,
   workflowAttachmentProblems,
-  workflowAttachmentsOf,
   type WorkflowAttachments,
   type WorkflowTarget,
 } from "./attachments";
@@ -99,6 +101,8 @@ export interface WorkflowFallback {
 export interface WorkflowJudgement {
   registered: ReadonlyMap<string, RegisteredWorkflow>;
   fallbacks: readonly WorkflowFallback[];
+  /** What a Builder collection or Single may name under this configuration. */
+  candidates: readonly WorkflowCandidate[];
 }
 
 /** What each draft-split refusal means for an attachment. */
@@ -201,11 +205,27 @@ async function draftSplitOf(
 async function eligibilityProblem(
   target: WorkflowTarget,
   kind: "collection" | "single",
-  source: WorkflowComponentSource
+  source: WorkflowComponentSource,
+  words: typeof NOT_ELIGIBLE = NOT_ELIGIBLE
 ): Promise<string | null> {
   const result = await draftSplitOf(target, kind, source);
   if (result.eligible) return null;
-  return NOT_ELIGIBLE[result.reason ?? "drafts-off"](result.componentSlug);
+  return words[result.reason ?? "drafts-off"](result.componentSlug);
+}
+
+/**
+ * What each refusal means for a Builder attachment: the drafts a workflow needs are switched on in
+ * the Schema Builder, not in code, so those two are said in its words; the rest as for code.
+ */
+function builderWords(kind: "collection" | "single"): typeof NOT_ELIGIBLE {
+  const entity = kind === "collection" ? "collection" : "Single";
+  const turnOn = () =>
+    `it does not keep drafts: turn on Status and Drafts for this ${entity} in the Schema Builder.`;
+  return {
+    ...NOT_ELIGIBLE,
+    "drafts-off": turnOn,
+    "lifecycle-disabled": turnOn,
+  };
 }
 
 /** Every attachment the server refuses, each at its place. */
@@ -285,7 +305,12 @@ async function resolveBuilderTarget(
     };
   }
   const target = { ...entity, workflow: candidate.workflow };
-  const why = await eligibilityProblem(target, kind, source);
+  const why = await eligibilityProblem(
+    target,
+    kind,
+    source,
+    builderWords(kind)
+  );
   return why === null
     ? { target }
     : {
@@ -485,6 +510,7 @@ export async function judgeWorkflowAttachments(
   config: {
     collections?: readonly WorkflowTarget[];
     singles?: readonly WorkflowTarget[];
+    workflows?: readonly Workflow[];
   },
   configPath: string | null,
   source: WorkflowComponentSource = {},
@@ -495,15 +521,14 @@ export async function judgeWorkflowAttachments(
 ): Promise<WorkflowJudgement> {
   // The configuration's own checks first: plugins' collections never passed
   // through `defineConfig`.
-  const attached = workflowAttachmentsOf(config);
+  const { attached, defined } = definedWorkflowsOf(config);
   const problems = await serverProblems(config, source);
   if (problems.length > 0) {
     throw NextlyError.validation({ errors: problems });
   }
+  const offered = workflowCandidatesOf(defined);
   const candidates = new Map(
-    workflowCandidatesOf(attached.map(entry => entry.workflow)).map(
-      candidate => [candidate.workflow.slug, candidate]
-    )
+    offered.map(candidate => [candidate.workflow.slug, candidate])
   );
   const { accepted, fallbacks } = await judgeBuilderTargets(
     config,
@@ -514,6 +539,7 @@ export async function judgeWorkflowAttachments(
   return {
     registered: registeredFrom(attached, accepted, candidates, configPath),
     fallbacks,
+    candidates: offered,
   };
 }
 
@@ -528,6 +554,7 @@ export async function buildWorkflowRegistry(
   config: {
     collections?: readonly WorkflowTarget[];
     singles?: readonly WorkflowTarget[];
+    workflows?: readonly Workflow[];
   },
   configPath: string | null,
   source: WorkflowComponentSource = {}
@@ -555,9 +582,14 @@ export function workflowFallbackWarning(
 }
 
 /** One per process: see {@link processGlobal}. The boot fills it and every route reads it. */
+/** No fallbacks: one value, so a reset leaves the process global as it started. */
+const NO_FALLBACKS: readonly WorkflowFallback[] = Object.freeze([]);
+
 const published = processGlobal("workflows", () => ({
   registered: new Map() as ReadonlyMap<string, RegisteredWorkflow>,
-  fallbacks: [] as readonly WorkflowFallback[],
+  fallbacks: NO_FALLBACKS,
+  /** What a Builder entity may name, as the last judgement found; null before one is published. */
+  candidates: null as readonly WorkflowCandidate[] | null,
 }));
 
 /**
@@ -569,6 +601,10 @@ export function publishWorkflows(
 ): ReadonlyMap<string, RegisteredWorkflow> {
   const previous = published.registered;
   published.registered = next;
+  // A registry published on its own carries no list and no fallbacks of its own: what may be named
+  // is read from it, and nothing has fallen back from it.
+  published.candidates = null;
+  published.fallbacks = NO_FALLBACKS;
   return previous;
 }
 
@@ -611,11 +647,174 @@ export function workflowFallbackOf(
  * as registered, and the built-in "Review" unless the code defines its own under that slug.
  */
 export function workflowCandidates(): WorkflowCandidate[] {
-  return workflowCandidatesOf(
-    registeredWorkflows()
-      .filter(entry => entry.builtIn !== true)
-      .map(entry => entry.workflow)
+  // The judgement's own list where one was published, which holds the workflows the
+  // configuration lists and attaches nowhere; else those the registered ones show.
+  return published.candidates !== null
+    ? [...published.candidates]
+    : workflowCandidatesOf(
+        registeredWorkflows()
+          .filter(entry => entry.builtIn !== true)
+          .map(entry => entry.workflow)
+      );
+}
+
+/** The judgement in force: the registry, the fallbacks and what a Builder entity may name. */
+export function currentWorkflowJudgement(): WorkflowJudgement {
+  return {
+    registered: published.registered,
+    fallbacks: published.fallbacks,
+    candidates: published.candidates ?? workflowCandidates(),
+  };
+}
+
+/**
+ * Make `judgement` the install's: its registry, the fallbacks the admin reads and what a Builder
+ * entity may name. Answers the judgement it replaces, so a hot reload that is rolled back can put
+ * it back.
+ */
+export function publishWorkflowJudgement(
+  judgement: WorkflowJudgement
+): WorkflowJudgement {
+  const previous = currentWorkflowJudgement();
+  published.registered = judgement.registered;
+  published.fallbacks = judgement.fallbacks;
+  published.candidates = judgement.candidates;
+  return previous;
+}
+
+/**
+ * A Builder collection or Single as the registry judges its workflow, from what its registry row
+ * stores (or a save is about to store): its history as the resolved config, whose drafts a named
+ * workflow turns on (`resolveBuilderVersions`), and the workflow it names, if any.
+ */
+export function builderWorkflowTarget(entity: {
+  slug: string;
+  status?: boolean;
+  versions?: { drafts?: { enabled?: boolean } } | null;
+  localized?: boolean;
+  fields: readonly FieldConfig[];
+  workflow?: string | null;
+}): BuilderWorkflowTarget {
+  const versions =
+    entity.versions === null || entity.versions === undefined
+      ? false
+      : { drafts: entity.versions.drafts?.enabled === true };
+  return {
+    slug: entity.slug,
+    status: entity.status === true,
+    versions,
+    localized: entity.localized === true,
+    fields: entity.fields,
+    ...(typeof entity.workflow === "string" && entity.workflow !== ""
+      ? { workflow: entity.workflow }
+      : {}),
+  };
+}
+
+/**
+ * The Schema Builder's collections and Singles as its definition file (`ui-schema.json`) records
+ * them, as the registry judges their workflow: what a command that reads no database judges (`nextly
+ * build`, `migrate:check`), from the file the deploy's `nextly migrate` writes the rows from. An
+ * entry the configuration also declares is left out: the code owns that slug.
+ */
+export function builderWorkflowTargetsOfDefinition(
+  manifest: {
+    collections?: readonly UiSchemaEntity[];
+    singles?: readonly UiSchemaEntity[];
+  },
+  config: {
+    collections?: ReadonlyArray<{ slug: string }>;
+    singles?: ReadonlyArray<{ slug: string }>;
+  }
+): { collections: BuilderWorkflowTarget[]; singles: BuilderWorkflowTarget[] } {
+  const targets = (
+    entries: readonly UiSchemaEntity[],
+    declared: ReadonlyArray<{ slug: string }>
+  ) =>
+    entries
+      .filter(entry => !declared.some(each => each.slug === entry.slug))
+      .map(entry =>
+        builderWorkflowTarget({
+          slug: entry.slug,
+          status: entry.status === true,
+          // As the replay resolves it, so a named workflow keeps its drafts here as on the row.
+          versions: resolveBuilderVersions(
+            entry.versions,
+            entry.versionsMaxPerDoc,
+            entry.workflow
+          ),
+          localized: entry.localized === true,
+          fields: entry.fields as unknown as FieldConfig[],
+          workflow: entry.workflow,
+        })
+      );
+  return {
+    collections: targets(manifest.collections ?? [], config.collections ?? []),
+    singles: targets(manifest.singles ?? [], config.singles ?? []),
+  };
+}
+
+/**
+ * Refuse a save of a Builder collection or Single whose named workflow cannot be used, by the
+ * rules a start judges it by (`builderWorkflowRefusal`), at `workflow`: what the save would store,
+ * judged before it stores it. A workflow that is not a slug is refused as malformed, since the
+ * dispatcher forwards the body unvalidated. Naming none (absent or null) passes.
+ */
+export async function assertBuilderWorkflowNamed(
+  entity: Omit<
+    Parameters<typeof builderWorkflowTarget>[0],
+    "workflow" | "fields"
+  > & {
+    fields: readonly unknown[];
+    workflow: unknown;
+  },
+  kind: "collection" | "single"
+): Promise<void> {
+  if (entity.workflow === undefined || entity.workflow === null) return;
+  if (typeof entity.workflow !== "string" || entity.workflow === "") {
+    throw NextlyError.validation({
+      errors: [
+        {
+          path: "workflow",
+          code: "workflow_not_named",
+          message: "Name a workflow by its slug, or send null for none.",
+        },
+      ],
+    });
+  }
+  const target = builderWorkflowTarget({
+    ...entity,
+    fields: entity.fields as readonly FieldConfig[],
+    workflow: entity.workflow,
+  });
+  const why = await builderWorkflowRefusal(target, kind);
+  if (why === null) return;
+  throw NextlyError.validation({
+    errors: [
+      {
+        path: "workflow",
+        code: "workflow_cannot_attach",
+        message: `\`${target.workflow ?? ""}\` cannot be chosen for \`${target.slug}\`: ${why}`,
+      },
+    ],
+  });
+}
+
+/**
+ * Why a Builder collection or Single may not name the workflow it is being saved with, by the
+ * rules start-up judges it by, or `null` where it may (or names none). A save refuses what a
+ * start would only fall back from.
+ */
+async function builderWorkflowRefusal(
+  target: BuilderWorkflowTarget,
+  kind: "collection" | "single"
+): Promise<string | null> {
+  if (target.workflow === undefined) return null;
+  const candidates = new Map(
+    workflowCandidates().map(candidate => [candidate.workflow.slug, candidate])
   );
+  const { fallback } = await resolveBuilderTarget(target, kind, candidates, {});
+  return fallback?.why ?? null;
 }
 
 /**

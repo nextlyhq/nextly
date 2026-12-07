@@ -460,6 +460,8 @@ export class CollectionMetadataService extends BaseService {
      */
     hooks?: StoredHookConfig[];
     createdBy?: string;
+    /** The review workflow the collection names, by slug; absent means none. */
+    workflow?: string;
   }): Promise<MetadataServiceResult> {
     // Every collection create reaches this point (the Builder, the root-exported
     // CollectionService and plugins' ctx.services), so the address is judged here, before any
@@ -1298,6 +1300,8 @@ export class CollectionMetadataService extends BaseService {
        * off every entry.
        */
       hooks?: StoredHookConfig[];
+      /** The review workflow it names, by slug; null removes it, undefined leaves it. */
+      workflow?: string | null;
     }
   ): Promise<MetadataServiceResult> {
     // The whole update holds the schema lock, from the registry read the update is generated from

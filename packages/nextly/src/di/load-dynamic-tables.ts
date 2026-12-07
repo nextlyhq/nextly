@@ -29,6 +29,12 @@ import {
   configWithRecordedHandOvers,
   isCodeOwned,
 } from "../domains/schema/pipeline/registered-collections";
+import {
+  builderWorkflowTarget,
+  judgeWorkflowAttachments,
+  type BuilderWorkflowTarget,
+  type WorkflowJudgement,
+} from "../domains/workflows/registry";
 import { NextlyError } from "../errors/nextly-error";
 import { STORAGE_FORMAT } from "../schemas/storage-format";
 
@@ -44,6 +50,10 @@ export type DynamicTableRow = {
   fields: string;
   slug: string;
   status?: boolean | number | null;
+  /** The stored history setting, read for the workflows registry (`loadBuilderEntities`). */
+  versions?: unknown;
+  /** The review workflow a Builder entity names, where the registry has the column. */
+  workflow?: string | null;
   localized?: boolean | number | null;
   /**
    * Ownership, as the registry recorded it. These tables hold code-first and plugin-owned rows
@@ -447,6 +457,16 @@ export interface LoadedBuilderEntity {
    * reload and `db:sync` make of the configuration leave such a collection's code entry out.
    */
   configPath?: string;
+  /**
+   * The stored history setting, as resolved (collections and Singles): what the workflows
+   * registry judges whether a named workflow keeps the drafts it needs by. Absent on components.
+   */
+  versions?: { drafts?: { enabled?: boolean } } | null;
+  /**
+   * The review workflow the entity names, by slug (collections and Singles, where the registry
+   * has the column); absent where it names none.
+   */
+  workflow?: string;
 }
 
 /**
@@ -486,7 +506,14 @@ export interface LoadedBuilderEntities {
  * The columns a registry read keeps where the registry has them, each independent of the others.
  * A registry too old to have one still yields its entities, without it.
  */
-const OPTIONAL_REGISTRY_COLUMNS = ["localized", "source", "config_path"];
+const OPTIONAL_REGISTRY_COLUMNS = [
+  "localized",
+  "source",
+  "config_path",
+  // The review workflow a Builder entity names: a registry `nextly migrate` has not brought up to
+  // this release yet has no such column, and its entities then name none.
+  "workflow",
+];
 
 /**
  * Each set of the optional columns, as the `, a, b` a SELECT appends, largest first: a read keeps
@@ -532,7 +559,7 @@ async function readRegistryRows(
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       const missingColumn =
-        /localized|source|config_path|no such column|does not exist|unknown column/i.test(
+        /localized|source|config_path|workflow|no such column|does not exist|unknown column/i.test(
           msg
         );
       if (!missingColumn || at === tries.length - 1) throw err;
@@ -559,7 +586,7 @@ export async function loadBuilderEntities(
     hasStatusColumn: boolean
   ): Promise<LoadedBuilderEntity[]> => {
     const columns = hasStatusColumn
-      ? "slug, table_name, fields, status"
+      ? "slug, table_name, fields, status, versions"
       : "slug, table_name, fields";
     try {
       const rows = await readRegistryRows(adapter, table, columns, registry);
@@ -582,6 +609,7 @@ export async function loadBuilderEntities(
             ...(typeof row.config_path === "string"
               ? { configPath: row.config_path }
               : {}),
+            ...workflowSettingsOf(row, hasStatusColumn),
           });
         } catch {
           // Skip a row whose fields JSON is malformed.
@@ -611,5 +639,91 @@ export async function loadBuilderEntities(
     collections: await read("dynamic_collections", true),
     singles: await read("dynamic_singles", true),
     components: await readComponents(),
+  };
+}
+
+/**
+ * A stored history setting as a registry read returns it: a JSON string on SQLite and from a raw
+ * read, an object elsewhere; null when there is none or it cannot be read.
+ */
+function storedVersions(
+  value: unknown
+): { drafts?: { enabled?: boolean } } | null {
+  let parsed: unknown = value;
+  if (typeof value === "string") {
+    try {
+      parsed = JSON.parse(value);
+    } catch {
+      return null;
+    }
+  }
+  return parsed !== null && typeof parsed === "object" ? parsed : null;
+}
+
+/**
+ * The Schema Builder's own collections or Singles among `rows`, as the workflows registry judges
+ * their workflow: each with its fields (as `fieldsOf` gives them, plugin extensions included, else
+ * as stored) and the workflow its row names. A row the configuration declares, or whose source is
+ * code or a plugin, is left out: its workflow is the code's to attach.
+ */
+export function builderWorkflowTargetsOf(
+  rows: readonly LoadedBuilderEntity[],
+  declared: ReadonlyArray<{ slug: string }>,
+  fieldsOf: (slug: string) => FieldConfig[] | undefined = () => undefined
+): BuilderWorkflowTarget[] {
+  return rows
+    .filter(
+      row =>
+        (row.source === undefined || row.source === "ui") &&
+        !declared.some(entry => entry.slug === row.slug)
+    )
+    .map(row =>
+      builderWorkflowTarget({
+        ...row,
+        fields: fieldsOf(row.slug) ?? row.fields,
+      })
+    );
+}
+
+/**
+ * The workflows judgement for `config` with the Schema Builder's collections and Singles as
+ * `adapter`'s registry holds them: what a command that runs after `nextly migrate` wrote the rows
+ * (the permissions it seeds, the review state it follows) and a reload judge, as a start does. A
+ * registry that cannot be read is judged as holding no Builder entity.
+ */
+export async function judgeWorkflowsWithBuilderRows(
+  adapter: DrizzleAdapter,
+  config: Parameters<typeof judgeWorkflowAttachments>[0],
+  configPath: string | null,
+  source: Parameters<typeof judgeWorkflowAttachments>[2] = {}
+): Promise<WorkflowJudgement> {
+  const rows = await loadBuilderEntities(adapter).catch(() => ({
+    collections: [],
+    singles: [],
+    components: [],
+  }));
+  return judgeWorkflowAttachments(config, configPath, source, {
+    collections: builderWorkflowTargetsOf(
+      rows.collections,
+      config.collections ?? []
+    ),
+    singles: builderWorkflowTargetsOf(rows.singles, config.singles ?? []),
+  });
+}
+
+/**
+ * What the workflows registry reads of a collection's or Single's row: its history setting and
+ * the workflow it names. Nothing for a field group, which has neither.
+ */
+function workflowSettingsOf(
+  row: DynamicTableRow,
+  hasSettings: boolean
+): Pick<LoadedBuilderEntity, "versions" | "workflow"> {
+  if (!hasSettings) return {};
+  return {
+    versions: storedVersions(row.versions),
+    ...(typeof row.workflow === "string" && row.workflow !== ""
+      ? { workflow: row.workflow }
+      : {}),
   };
 }

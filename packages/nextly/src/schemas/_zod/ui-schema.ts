@@ -691,6 +691,14 @@ function entity(kind?: "collection" | "single" | "component") {
        * out of the outbox and therefore out of every delivery.
        */
       webhooks: z.boolean().optional(),
+      /**
+       * The slug of the review workflow a collection or Single names: the
+       * built-in `review`, or one the site defines in code. Absent means none,
+       * and nothing writes it but a person's choice in the Schema Builder. The
+       * stages and steps stay in code; start-up judges the name by the
+       * workflows registry.
+       */
+      workflow: z.string().min(1).max(100).optional(),
       fields: z.array(uiSchemaFieldSchema),
     })
     .superRefine((e, ctx) => {
@@ -766,6 +774,19 @@ function entity(kind?: "collection" | "single" | "component") {
           code: z.ZodIssueCode.custom,
           message: "'webhooks' is not supported on components",
           path: ["webhooks"],
+        });
+      }
+      // Components have no entries of their own to review: the collection or
+      // Single that embeds one decides its workflow, so the key is refused here
+      // rather than kept as a setting nothing reads.
+      if (
+        kind === STORAGE_FORMAT.manifest.entityKind &&
+        e.workflow !== undefined
+      ) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "'workflow' is not supported on components",
+          path: ["workflow"],
         });
       }
       // 🔴 Only `dynamic_collections` has a `hooks` column. Singles and

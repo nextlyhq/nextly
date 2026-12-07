@@ -33,6 +33,7 @@ export interface StoredSingle extends StoredFieldGroup {
   versions?: unknown;
   revalidate?: unknown;
   webhooks?: unknown;
+  workflow?: unknown;
 }
 
 /** A field group as the definition file records it. */
@@ -74,6 +75,10 @@ export function singleEntity(stored: StoredSingle): UiSchemaEntity {
       : {}),
     ...(builderSwitchOff(stored.webhooks, "record", false)
       ? { webhooks: false }
+      : {}),
+    // The review workflow it names; said only where it names one.
+    ...(typeof stored.workflow === "string" && stored.workflow !== ""
+      ? { workflow: stored.workflow }
       : {}),
   };
 }

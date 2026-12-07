@@ -50,7 +50,11 @@ export function resolveBuilderVersions(
   // unlimited; a number = keep that many; undefined = the default (50), so a
   // caller that only knows the on/off switch keeps today's behavior. Ignored
   // when the switch is off.
-  maxPerDoc?: number | false
+  maxPerDoc?: number | false,
+  // The review workflow the entity names, if any. A workflow needs drafts kept beside the live
+  // version, so naming one keeps them; the switch above still decides whether there is history at
+  // all, so an entity with history off has no drafts and its workflow cannot be used.
+  workflow?: string | null
 ): ResolvedVersionsConfig | null {
   if (enabled !== true) return null;
   // Coerce at this single chokepoint so an unvalidated path (the dispatcher
@@ -59,7 +63,7 @@ export function resolveBuilderVersions(
   // but the protected history. An invalid value falls back to the default.
   const safe = coerceBuilderMaxPerDoc(maxPerDoc);
   return resolveVersionsConfig({
-    drafts: false,
+    drafts: typeof workflow === "string" && workflow !== "",
     ...(safe !== undefined ? { maxPerDoc: safe } : {}),
   });
 }

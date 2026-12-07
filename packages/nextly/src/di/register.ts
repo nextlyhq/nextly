@@ -194,11 +194,15 @@ import type { DeferrableEntityKind } from "../domains/widgets/deferred-entities"
 import { withdrawApprovalsUnderEarlierDefinitions } from "../domains/workflows/approval-follows-content";
 import { followWorkflowDefinitions } from "../domains/workflows/definition-sweep";
 import {
-  buildWorkflowRegistry,
+  judgeWorkflowAttachments,
+  publishWorkflowJudgement,
   publishWorkflows,
-  type RegisteredWorkflow,
+  workflowFallbackWarning,
+  type BuilderWorkflowTarget,
+  type WorkflowJudgement,
 } from "../domains/workflows/registry";
 import { recheckReleasesInWorkflowScopes } from "../domains/workflows/release-recheck-signal";
+import type { Workflow } from "../domains/workflows/types";
 import { describeError } from "../errors/describe-error";
 import { NextlyError } from "../errors/nextly-error";
 import { getEventBus } from "../events/event-bus";
@@ -387,6 +391,7 @@ import type {
   NextlyConfig,
   SanitizedRateLimitingConfig,
 } from "../shared/types/config";
+import { DEFAULT_DB_CONFIG } from "../shared/types/config";
 import { DEFAULT_MIGRATIONS_DIR } from "../shared/types/migrations-dir-default";
 import type { SingleConfig } from "../singles/config/types";
 import { asLocalStorageAdapter } from "../storage/adapters/local-adapter";
@@ -418,6 +423,7 @@ import {
   readLayoutScanEntities,
 } from "./layout-scan-entities";
 import {
+  builderWorkflowTargetsOf,
   type LoadedBuilderEntity,
   loadBuilderEntities,
   loadDynamicTables,
@@ -599,6 +605,12 @@ export interface NextlyServiceConfig {
    * plugin contributes. Registered at boot; see `plugins/jobs/collect-jobs`.
    */
   jobs?: AnyJobDefinition[];
+
+  /**
+   * Review workflows the site defines for the Schema Builder to offer, beside those attached in
+   * code (`NextlyConfig.workflows`).
+   */
+  workflows?: readonly Workflow[];
 
   /** Collection configurations. */
   collections?: CollectionConfig[];
@@ -1507,7 +1519,7 @@ async function registerServicesOnce(
       // After the services are registered, so the workflows can be judged from
       // inside the reconcile: on the definitions it is about to write, before it
       // writes them, and before the code-first syncs below.
-      const workflows = await reconcileBuilderTargets({
+      const judgement = await reconcileBuilderTargets({
         adapter,
         logger: resolvedLogger,
         schemaRegistry: registry,
@@ -1516,8 +1528,13 @@ async function registerServicesOnce(
         deferredExtends,
         unresolvedRelations,
         unresolvedPermissions,
-        beforeWrites: changedComponents =>
-          judgeWorkflows(transformedConfig, changedComponents),
+        beforeWrites: (changedComponents, builder) =>
+          judgeWorkflows(
+            transformedConfig,
+            changedComponents,
+            builder,
+            resolvedLogger
+          ),
         // A production start adds no plugin field to a Builder entity, neither
         // its column nor its registry row: the entity is served as migrated.
         materialize: !structure.productionStart,
@@ -1530,11 +1547,14 @@ async function registerServicesOnce(
         }),
       });
 
+      // The workflows registered, with the Builder entities that fell back to none.
+      const workflows = judgement.registered;
+
       // A production start writes no registry row, no permission and no
       // migration status: it serves the registry `nextly migrate` wrote, and
       // only publishes what the configuration declares in this process.
       if (structure.productionStart) {
-        await publishDeclaredCodeFirstEntities(transformedConfig, workflows);
+        await publishDeclaredCodeFirstEntities(transformedConfig, judgement);
         // Rows behind the build, named from the rows the start already read.
         await reportStartRowsBehindBuild(transformedConfig, resolvedLogger);
       } else {
@@ -1542,7 +1562,7 @@ async function registerServicesOnce(
           adapter,
           resolvedLogger,
           transformedConfig,
-          workflows
+          judgement
         );
       }
 
@@ -2379,7 +2399,12 @@ async function reconcileBuilderTargets<T>(
   args: BuilderReconcileArgs & {
     /** Runs once the merged definitions are known, before any is written. */
     beforeWrites: (
-      changedComponents: ReadonlyArray<ReconciledBuilderEntity>
+      changedComponents: ReadonlyArray<ReconciledBuilderEntity>,
+      /** The Builder's collections and Singles as the workflows registry judges them. */
+      builder: {
+        collections: BuilderWorkflowTarget[];
+        singles: BuilderWorkflowTarget[];
+      }
     ) => Promise<T>;
     /**
      * Whether the plugin fields merged onto Builder entities are added to
@@ -2517,7 +2542,23 @@ async function reconcileBuilderTargets<T>(
     ),
   };
 
-  const judged = await args.beforeWrites(changed.components);
+  // The Builder's own collections and Singles, each with the fields this start reconciled for it
+  // (plugin extensions included) and the workflow its row names.
+  const reconciledFields =
+    (reconciled: ReadonlyArray<ReconciledBuilderEntity>) => (slug: string) =>
+      reconciled.find(entity => entity.slug === slug)?.fields;
+  const judged = await args.beforeWrites(changed.components, {
+    collections: builderWorkflowTargetsOf(
+      builderEntities.collections,
+      transformedConfig.collections ?? [],
+      reconciledFields(entities.collections)
+    ),
+    singles: builderWorkflowTargetsOf(
+      builderEntities.singles,
+      transformedConfig.singles ?? [],
+      reconciledFields(entities.singles)
+    ),
+  });
 
   // The changed entities this start installed: each `kind:slug` whose
   // plugin fields reached its table and registry row.
@@ -3144,7 +3185,7 @@ async function syncCodeFirstEntities(
    * Judged before the Builder reconcile wrote anything: a configuration whose
    * workflows are refused leaves the registries and tables as it found them.
    */
-  workflows: ReadonlyMap<string, RegisteredWorkflow>
+  judgement: WorkflowJudgement
 ): Promise<{ databaseNotSetUp: boolean }> {
   // In development only, what each code-first collection's, Single's and field group's registry
   // row records before the syncs below replace it, held for the apply this start runs next: on
@@ -3229,7 +3270,7 @@ async function syncCodeFirstEntities(
   // ----------------------------------------
   // Layer 6.2: Register the workflows judged above, once the syncs landed
   // ----------------------------------------
-  publishWorkflows(workflows);
+  publishWorkflowJudgement(judgement);
 
   // Whether either sync found the registries not yet created: a fresh
   // database, before migrations and `/setup` have run. Reported so a check
@@ -4634,8 +4675,13 @@ function registerCodeDefinedAccess(
  */
 async function judgeWorkflows(
   transformedConfig: NextlyServiceConfig,
-  changedBuilderComponents: ReadonlyArray<ReconciledBuilderEntity>
-): Promise<ReadonlyMap<string, RegisteredWorkflow>> {
+  changedBuilderComponents: ReadonlyArray<ReconciledBuilderEntity>,
+  builder: {
+    collections: BuilderWorkflowTarget[];
+    singles: BuilderWorkflowTarget[];
+  },
+  logger: Logger
+): Promise<WorkflowJudgement> {
   // Whether such a component is translated is the stored row's: the
   // reconcile changes its fields only.
   const builderComponents = await Promise.all(
@@ -4650,12 +4696,25 @@ async function judgeWorkflows(
       };
     })
   );
-  return buildWorkflowRegistry(transformedConfig, await bootConfigPath(), {
-    components: [
-      ...(transformedConfig.fieldGroups ?? []),
-      ...builderComponents,
-    ],
-  });
+  const judgement = await judgeWorkflowAttachments(
+    transformedConfig,
+    await bootConfigPath(),
+    {
+      components: [
+        ...(transformedConfig.fieldGroups ?? []),
+        ...builderComponents,
+      ],
+    },
+    builder
+  );
+  // A Builder entity whose workflow cannot be used starts without one: said in the start-up log,
+  // and kept for the admin to read once the judgement is published.
+  const definitionFile =
+    transformedConfig.db?.uiSchemaFile ?? DEFAULT_DB_CONFIG.uiSchemaFile;
+  for (const fallback of judgement.fallbacks) {
+    logger.warn?.(workflowFallbackWarning(fallback, definitionFile));
+  }
+  return judgement;
 }
 
 /**
@@ -4787,7 +4846,7 @@ async function reportStartRowsBehindBuild(
 
 async function publishDeclaredCodeFirstEntities(
   transformedConfig: NextlyServiceConfig,
-  workflows: ReadonlyMap<string, RegisteredWorkflow>
+  judgement: WorkflowJudgement
 ): Promise<void> {
   publishCollectionDbOptions(codeFirstCollectionConfigs(transformedConfig));
   publishDeclaredCollectionFields(transformedConfig.collections ?? []);
@@ -4800,7 +4859,7 @@ async function publishDeclaredCodeFirstEntities(
   // set replaces whatever an earlier registration in this process published.
   await publishBootDeferrals("collection", undefined);
   await publishBootDeferrals("single", undefined);
-  publishWorkflows(workflows);
+  publishWorkflowJudgement(judgement);
 }
 
 /**

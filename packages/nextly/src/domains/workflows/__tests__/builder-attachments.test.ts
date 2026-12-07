@@ -16,8 +16,12 @@ import type { WorkflowTarget } from "../attachments";
 import { defineWorkflow } from "../define-workflow";
 import { reviewWorkflow } from "../preset";
 import {
+  assertBuilderWorkflowNamed,
+  builderWorkflowTargetsOfDefinition,
+  currentWorkflowJudgement,
   judgeWorkflowAttachments,
   publishWorkflowFallbacks,
+  publishWorkflowJudgement,
   publishWorkflows,
   workflowAttachedTo,
   workflowCandidates,
@@ -58,7 +62,7 @@ function builderTarget(
   };
 }
 
-const legal = defineWorkflow({
+const legalDefinition = {
   slug: "legal",
   label: "Legal check",
   stages: [
@@ -75,7 +79,8 @@ const legal = defineWorkflow({
       permission: "clear",
     },
   ],
-});
+} as const;
+const legal = defineWorkflow(legalDefinition);
 
 afterEach(() => {
   publishWorkflows(new Map());
@@ -239,7 +244,7 @@ describe("a Builder entity's workflow, judged by the registry", () => {
     ]);
   });
 
-  it("falls back where the Builder entity no longer keeps drafts, saying why as a code attachment is told", async () => {
+  it("falls back where the Builder entity no longer keeps drafts, saying why in the Schema Builder's words", async () => {
     const { registered, fallbacks } = await judgeWorkflowAttachments(
       {},
       null,
@@ -256,14 +261,14 @@ describe("a Builder entity's workflow, judged by the registry", () => {
         slug: "news",
         workflow: "review",
         reason: "cannot-attach",
-        why: "it has no Draft/Published lifecycle: set `status: true`.",
+        why: "it does not keep drafts: turn on Status and Drafts for this collection in the Schema Builder.",
       },
       {
         kind: "single",
         slug: "home",
         workflow: "review",
         reason: "cannot-attach",
-        why: "it does not keep drafts: set `status: true` and `versions: { drafts: true }`.",
+        why: "it does not keep drafts: turn on Status and Drafts for this Single in the Schema Builder.",
       },
     ]);
   });
@@ -344,5 +349,233 @@ describe("the fallback warning", () => {
         "be published without review. Choose another workflow in the Schema Builder, or restore " +
         "the one it names."
     );
+  });
+});
+
+/** The problems a configuration is refused with, as `path: message` lines. */
+async function refusalOf(run: () => Promise<unknown>): Promise<string[]> {
+  try {
+    await run();
+  } catch (error) {
+    const data = (
+      error as { publicData?: { errors?: { path: string; message: string }[] } }
+    ).publicData;
+    return (data?.errors ?? []).map(e => `${e.path}: ${e.message}`);
+  }
+  return [];
+}
+
+describe("workflows the configuration lists for the Schema Builder", () => {
+  it("offers a listed workflow no code entity attaches, and registers it once a Builder entity names it", async () => {
+    const { registered, fallbacks, candidates } =
+      await judgeWorkflowAttachments(
+        { workflows: [legal] },
+        "/app/nextly.config.ts",
+        NO_REGISTRY,
+        { collections: [builderTarget("news", "legal")] }
+      );
+    expect(candidates.map(c => [c.workflow.slug, c.builtIn])).toEqual([
+      ["legal", false],
+      ["review", true],
+    ]);
+    expect(fallbacks).toEqual([]);
+    expect(registered.get("legal")).toMatchObject({
+      collections: ["news"],
+      setInBuilder: { collections: ["news"], singles: [] },
+      configPath: "/app/nextly.config.ts",
+    });
+    expect(registered.get("legal")?.workflow).toBe(legal);
+  });
+
+  it("counts the same workflow listed and attached once", async () => {
+    const { candidates } = await judgeWorkflowAttachments(
+      { collections: [codeTarget("posts", legal)], workflows: [legal, legal] },
+      null,
+      NO_REGISTRY
+    );
+    expect(candidates.map(c => c.workflow.slug)).toEqual(["legal", "review"]);
+  });
+
+  it("refuses two different workflows under one slug, listed or attached, naming both places", async () => {
+    const otherLegal = defineWorkflow({ ...legalDefinition, label: "Other" });
+    expect(
+      await refusalOf(() =>
+        judgeWorkflowAttachments(
+          {
+            collections: [codeTarget("posts", legal)],
+            workflows: [otherLegal],
+          },
+          null,
+          NO_REGISTRY
+        )
+      )
+    ).toEqual([
+      "workflows[0]: Two different workflows are named `legal` (workflows[0] and collections.posts.workflow); give each definition its own slug.",
+    ]);
+  });
+
+  it("refuses a listed value that did not come from defineWorkflow", async () => {
+    const handBuilt = {
+      ...legal,
+      kind: "something-else",
+    } as unknown as Workflow;
+    expect(
+      await refusalOf(() =>
+        judgeWorkflowAttachments({ workflows: [handBuilt] }, null, NO_REGISTRY)
+      )
+    ).toEqual([
+      "workflows[0]: Pass a workflow from `defineWorkflow` or `reviewWorkflow`.",
+    ]);
+  });
+
+  it("lets a listed workflow named `review` take the built-in one's place", async () => {
+    const ownReview = reviewWorkflow({ label: "Editorial review" });
+    const { candidates } = await judgeWorkflowAttachments(
+      { workflows: [ownReview] },
+      null,
+      NO_REGISTRY
+    );
+    expect(candidates.map(c => [c.workflow.label, c.builtIn])).toEqual([
+      ["Editorial review", false],
+    ]);
+  });
+
+  it("publishes what may be named with the judgement, a listed workflow included", async () => {
+    const judgement = await judgeWorkflowAttachments(
+      { workflows: [legal] },
+      null,
+      NO_REGISTRY
+    );
+    const previous = publishWorkflowJudgement(judgement);
+    try {
+      expect(workflowCandidates().map(c => c.workflow.slug)).toEqual([
+        "legal",
+        "review",
+      ]);
+      expect(currentWorkflowJudgement().candidates).toEqual(
+        judgement.candidates
+      );
+    } finally {
+      publishWorkflowJudgement(previous);
+    }
+  });
+});
+
+describe("the Builder's entities as its definition file records them", () => {
+  it("judges an entry's workflow with the drafts its named workflow keeps, leaving code's slugs out", async () => {
+    const targets = builderWorkflowTargetsOfDefinition(
+      {
+        collections: [
+          {
+            slug: "news",
+            status: true,
+            versions: true,
+            workflow: "review",
+            fields: [],
+          },
+          // History off: a named workflow cannot keep drafts there.
+          {
+            slug: "notes",
+            status: true,
+            versions: false,
+            workflow: "review",
+            fields: [],
+          },
+          // Declared in code too: the code owns the slug.
+          {
+            slug: "posts",
+            status: true,
+            versions: true,
+            workflow: "review",
+            fields: [],
+          },
+        ],
+        singles: [
+          {
+            slug: "home",
+            status: true,
+            versions: true,
+            workflow: "review",
+            fields: [],
+          },
+        ],
+      },
+      { collections: [{ slug: "posts" }] }
+    );
+    expect(targets.collections.map(t => t.slug)).toEqual(["news", "notes"]);
+    const { registered, fallbacks } = await judgeWorkflowAttachments(
+      {},
+      null,
+      NO_REGISTRY,
+      targets
+    );
+    expect(registered.get("review")).toMatchObject({
+      collections: ["news"],
+      singles: ["home"],
+    });
+    expect(fallbacks).toEqual([
+      {
+        kind: "collection",
+        slug: "notes",
+        workflow: "review",
+        reason: "cannot-attach",
+        why: "it does not keep drafts: turn on Status and Drafts for this collection in the Schema Builder.",
+      },
+    ]);
+  });
+});
+
+describe("a Builder save that names a workflow", () => {
+  const saved = (workflow: unknown, extra: Record<string, unknown> = {}) => ({
+    slug: "news",
+    status: true,
+    versions: { drafts: { enabled: true } },
+    localized: false,
+    fields: [TITLE],
+    workflow,
+    ...extra,
+  });
+
+  it("passes a workflow it may name, and naming none", async () => {
+    await expect(
+      assertBuilderWorkflowNamed(saved("review"), "collection")
+    ).resolves.toBeUndefined();
+    await expect(
+      assertBuilderWorkflowNamed(saved(null), "collection")
+    ).resolves.toBeUndefined();
+    await expect(
+      assertBuilderWorkflowNamed(saved(undefined), "collection")
+    ).resolves.toBeUndefined();
+  });
+
+  it("refuses a workflow the site does not define, as the start would fall back from it", async () => {
+    expect(
+      await refusalOf(() =>
+        assertBuilderWorkflowNamed(saved("gone"), "collection")
+      )
+    ).toEqual([
+      "workflow: `gone` cannot be chosen for `news`: the site defines no workflow named `gone`: define it in code, or name another.",
+    ]);
+  });
+
+  it("refuses a workflow on a Single that does not keep drafts, in the Schema Builder's words", async () => {
+    expect(
+      await refusalOf(() =>
+        assertBuilderWorkflowNamed(
+          saved("review", { slug: "home", status: false }),
+          "single"
+        )
+      )
+    ).toEqual([
+      "workflow: `review` cannot be chosen for `home`: it does not keep drafts: turn on Status and Drafts for this Single in the Schema Builder.",
+    ]);
+  });
+
+  it("refuses a workflow that is not a slug", async () => {
+    expect(
+      await refusalOf(() => assertBuilderWorkflowNamed(saved(7), "collection"))
+    ).toEqual([
+      "workflow: Name a workflow by its slug, or send null for none.",
+    ]);
   });
 });

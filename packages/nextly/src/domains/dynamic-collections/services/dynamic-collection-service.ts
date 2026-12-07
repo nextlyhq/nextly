@@ -213,6 +213,11 @@ export interface CreateCollectionInput {
    */
   hooks?: StoredHookConfig[];
   createdBy?: string;
+  /**
+   * The review workflow the collection names, by slug: the built-in `review` or one the site
+   * defines in code. Absent means none: nothing attaches one by itself.
+   */
+  workflow?: string;
 }
 
 export interface UpdateCollectionInput {
@@ -249,6 +254,8 @@ export interface UpdateCollectionInput {
    * off every entry.
    */
   hooks?: StoredHookConfig[];
+  /** The review workflow it names, by slug, or null to remove it; undefined leaves it as it is. */
+  workflow?: string | null;
 }
 
 /**
@@ -641,6 +648,27 @@ export class DynamicCollectionService extends BaseService {
       null
     );
 
+    // The workflow it names is judged as a start judges it, before anything is written: a slug the
+    // site does not define, or a collection that would not keep drafts, is refused here rather
+    // than saved and then fallen back from.
+    await (
+      await import("../../workflows/registry")
+    ).assertBuilderWorkflowNamed(
+      {
+        slug: normalizedName,
+        status: data.status === true,
+        versions: resolveBuilderVersions(
+          data.versions,
+          data.versionsMaxPerDoc,
+          data.workflow
+        ),
+        localized: data.localized === true,
+        fields: userDefinedFields,
+        workflow: data.workflow,
+      },
+      "collection"
+    );
+
     const id = this.generateId();
 
     // The schema service automatically adds reserved fields (id, slug,
@@ -747,7 +775,11 @@ export class DynamicCollectionService extends BaseService {
       // Persist version history from the create payload; without it a
       // collection created with the switch on is written unversioned and the
       // switch reads as off the moment the editor loads. Retention rides along.
-      versions: resolveBuilderVersions(data.versions, data.versionsMaxPerDoc),
+      versions: resolveBuilderVersions(
+        data.versions,
+        data.versionsMaxPerDoc,
+        data.workflow
+      ),
       // Persist the cache-revalidation opt-out from the create payload (null =
       // standard tags, { disable: true } = off) so the write path reads it back.
       revalidate: resolveBuilderRevalidate(data.revalidate),
@@ -755,6 +787,9 @@ export class DynamicCollectionService extends BaseService {
       // record, { record: false } = off) so boot reads it back and the switch
       // survives a restart rather than lasting only for this process.
       webhooks: resolveBuilderWebhooks(data.webhooks),
+      // The workflow it names, only where it names one, so a collection without
+      // one writes no `workflow` column at all.
+      ...(data.workflow === undefined ? {} : { workflow: data.workflow }),
       schemaHash,
       schemaVersion: 1,
       migrationStatus: "pending" as const,
@@ -873,6 +908,7 @@ export class DynamicCollectionService extends BaseService {
       versionsMaxPerDoc: data.versionsMaxPerDoc,
       revalidate: data.revalidate,
       webhooks: data.webhooks,
+      workflow: data.workflow,
       fields,
     };
   }
@@ -1446,10 +1482,22 @@ export class DynamicCollectionService extends BaseService {
         ],
       });
     }
-    if (updates.versions !== undefined) {
+    // Recomputed too when only the workflow changes: a named workflow keeps drafts within the
+    // history the switch turns on, so the stored config follows both, as the definition's replay
+    // derives it (`resolveBuilderVersions`).
+    if (updates.versions !== undefined || updates.workflow !== undefined) {
+      const stored = collection.versions as
+        | { maxPerDoc?: number | false }
+        | null
+        | undefined;
       metadataUpdates.versions = resolveBuilderVersions(
-        updates.versions,
-        updates.versionsMaxPerDoc
+        updates.versions ?? (stored !== null && stored !== undefined),
+        updates.versions !== undefined
+          ? updates.versionsMaxPerDoc
+          : stored?.maxPerDoc,
+        updates.workflow !== undefined
+          ? updates.workflow
+          : (collection as { workflow?: string | null }).workflow
       );
     }
     // Cache-revalidation toggle. The column holds the resolved config the write
@@ -1463,6 +1511,36 @@ export class DynamicCollectionService extends BaseService {
     // on writes null.
     if (updates.webhooks !== undefined) {
       metadataUpdates.webhooks = resolveBuilderWebhooks(updates.webhooks);
+    }
+    // The workflow it names: a slug, or null to remove it. Only when the caller sent it, as for
+    // `status`, so a save that does not touch it leaves it as it is.
+    if (updates.workflow !== undefined) {
+      metadataUpdates.workflow = updates.workflow;
+    }
+    // The workflow the collection names after this save, judged as a start judges it, whenever
+    // the save changes it or what it depends on (Draft/Published, history, the fields).
+    if (
+      updates.workflow !== undefined ||
+      updates.status !== undefined ||
+      updates.versions !== undefined ||
+      updates.fields !== undefined
+    ) {
+      await (
+        await import("../../workflows/registry")
+      ).assertBuilderWorkflowNamed(
+        {
+          slug: collectionName,
+          status: updates.status ?? collection.status === true,
+          versions: metadataUpdates.versions ?? collection.versions,
+          localized: updates.localized ?? collection.localized === true,
+          fields: updates.fields ?? collection.fields ?? [],
+          workflow:
+            updates.workflow !== undefined
+              ? updates.workflow
+              : (collection as { workflow?: string | null }).workflow,
+        },
+        "collection"
+      );
     }
 
     let migrationSQL: string | null = null;

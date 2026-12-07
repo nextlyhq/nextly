@@ -32,6 +32,7 @@ export type UpdateSettings = Pick<
   | "versionsMaxPerDoc"
   | "revalidate"
   | "webhooks"
+  | "workflow"
   | "hooks"
 >;
 
@@ -66,18 +67,23 @@ export function entityAfterUpdate(
   ] as const) {
     if (update[key] !== undefined) named[key] = update[key];
   }
+  // A workflow removed (null) leaves the key out, as the definition records no workflow.
+  if (update.workflow !== undefined)
+    named.workflow = update.workflow ?? undefined;
   const labels =
     update.labels ??
     (update.label === undefined
       ? previous.labels
       : { singular: update.label, plural: `${update.label}s` });
-  return {
+  const entity = {
     ...previous,
     ...named,
     labels,
     admin,
     fields: [...fields],
   };
+  if (entity.workflow === undefined) delete entity.workflow;
+  return entity;
 }
 
 /**

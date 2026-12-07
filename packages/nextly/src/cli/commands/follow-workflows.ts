@@ -22,7 +22,7 @@ import {
 } from "../../domains/dynamic-collections/services/removed-from-code-writes";
 import { withdrawApprovalsUnderEarlierDefinitions } from "../../domains/workflows/approval-follows-content";
 import { followWorkflowDefinitions } from "../../domains/workflows/definition-sweep";
-import { buildWorkflowRegistry } from "../../domains/workflows/registry";
+import { workflowFallbackWarning } from "../../domains/workflows/registry";
 import { readReviewStateScopes } from "../../domains/workflows/review-state-repository";
 import { REVIEW_STATES_TABLE } from "../../schemas/review-states";
 import type { Logger } from "../../services/shared";
@@ -79,10 +79,24 @@ async function followWorkflowsOn(
       "../../di/register"
     );
     await publishRecordingPoliciesForCommand(adapter, config);
-    const registry = await buildWorkflowRegistry(config, configPath, {
-      components: config.fieldGroups ?? [],
-    });
-    const workflows = [...registry.values()];
+    // With the Schema Builder's collections and Singles as the registry the migrations just
+    // wrote them: a Builder attachment is followed as a code one is, and one whose workflow can no
+    // longer be used is detached, its review state removed and recorded.
+    const { judgeWorkflowsWithBuilderRows } = await import(
+      "../../di/load-dynamic-tables"
+    );
+    const judgement = await judgeWorkflowsWithBuilderRows(
+      adapter,
+      config,
+      configPath,
+      {
+        components: config.fieldGroups ?? [],
+      }
+    );
+    for (const fallback of judgement.fallbacks) {
+      logger.warn(workflowFallbackWarning(fallback, config.db.uiSchemaFile));
+    }
+    const workflows = [...judgement.registered.values()];
     const stored = (await adapter.tableExists(REVIEW_STATES_TABLE))
       ? await readReviewStateScopes(adapter)
       : { collections: [], singles: [] };

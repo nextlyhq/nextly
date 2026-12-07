@@ -25,11 +25,13 @@ const FIELD_KEY_ORDER = [
   "validation",
 ] as const;
 
+// `workflow` sits right after `status`, the switch it depends on.
 const ENTITY_KEY_ORDER = [
   "slug",
   "labels",
   "admin",
   "status",
+  "workflow",
   "fields",
 ] as const;
 const ADMIN_KEY_ORDER = ["useAsTitle", "defaultColumns", "group"] as const;

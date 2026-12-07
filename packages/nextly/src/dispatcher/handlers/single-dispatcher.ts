@@ -292,12 +292,17 @@ const SINGLE_SLUG_FIELD: SingleField = {
  * The version history, cache-revalidation and webhook settings a Single's schema save asks for,
  * as the registry columns that hold them.
  */
-function requestedSettings(b: {
-  versions?: boolean;
-  versionsMaxPerDoc?: number | false;
-  revalidate?: boolean;
-  webhooks?: boolean;
-}): Record<string, unknown> {
+function requestedSettings(
+  b: {
+    versions?: boolean;
+    versionsMaxPerDoc?: number | false;
+    revalidate?: boolean;
+    webhooks?: boolean;
+    workflow?: string | null;
+  },
+  // The Single as stored: what a setting the request leaves out stays.
+  stored: { versions?: unknown; workflow?: string | null } = {}
+): Record<string, unknown> {
   const settings: Record<string, unknown> = {};
   // Version history toggle. The registry column holds the resolved config
   // every runtime reader tests, so the boolean is normalized before it is
@@ -318,8 +323,18 @@ function requestedSettings(b: {
       ],
     });
   }
-  if (b.versions !== undefined) {
-    settings.versions = resolveBuilderVersions(b.versions, b.versionsMaxPerDoc);
+  // Recomputed too when only the workflow changes: a named workflow keeps drafts within the
+  // history the switch turns on, as the definition's replay derives it.
+  if (b.versions !== undefined || b.workflow !== undefined) {
+    const kept = stored.versions as
+      | { maxPerDoc?: number | false }
+      | null
+      | undefined;
+    settings.versions = resolveBuilderVersions(
+      b.versions ?? (kept !== null && kept !== undefined),
+      b.versions !== undefined ? b.versionsMaxPerDoc : kept?.maxPerDoc,
+      b.workflow !== undefined ? b.workflow : stored.workflow
+    );
   }
   // Cache-revalidation toggle, normalized to the resolved config the write
   // path reads; on writes null (standard tags), off writes the disable config.
@@ -330,6 +345,10 @@ function requestedSettings(b: {
   // on writes null (record), off writes the stored opt-out.
   if (b.webhooks !== undefined) {
     settings.webhooks = resolveBuilderWebhooks(b.webhooks);
+  }
+  // The review workflow the Single names, by slug; null removes it.
+  if (b.workflow !== undefined) {
+    settings.workflow = b.workflow;
   }
   return settings;
 }
@@ -889,6 +908,8 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
             revalidate?: boolean;
             // Webhook recording opt-out; persists to dynamic_singles.webhooks.
             webhooks?: boolean;
+            // The review workflow it names, by slug; persists to dynamic_singles.workflow.
+            workflow?: string;
           }
         | undefined;
 
@@ -967,15 +988,23 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
         // Persist version history from the create payload; without it a Single
         // created with the switch on is written unversioned and the switch
         // reads as off the moment the editor loads. Retention rides along.
-        versions: resolveBuilderVersions(b.versions, b.versionsMaxPerDoc),
+        versions: resolveBuilderVersions(
+          b.versions,
+          b.versionsMaxPerDoc,
+          b.workflow
+        ),
         // Cache-revalidation opt-out from the create payload (null = standard
         // tags, { disable: true } = off), so the write path reads it back.
         revalidate: resolveBuilderRevalidate(b.revalidate),
         // Webhook recording opt-out from the create payload (null = record,
         // { record: false } = off), so boot reads it back after a restart.
         webhooks: resolveBuilderWebhooks(b.webhooks),
+        // The review workflow it names; the registry writes the column only where it names one.
+        workflow: b.workflow,
         schemaHash,
       };
+      // The workflow it names is judged as a start judges it, before the DDL below runs.
+      await judgeSingleWorkflow(b.slug, request, b.fields, b.workflow);
       const { record: single, migrationStatus } =
         await withFieldGroupCopiesJudged(getComponentRegistryFromDI(), () =>
           svc.metadata.createSingle(request)
@@ -1022,6 +1051,8 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
           : migrationStatus === "failed"
             ? `Single "${b.slug}" was created but its table could not be applied. It cannot be read until the schema change succeeds.`
             : `Single "${b.slug}" created. Run migrations to apply the table.`;
+      // The workflow it names, or a change to what the workflow needs, takes effect here.
+      await refreshSingleWorkflow(b, b.slug);
       return respondMutation(message, single, { status: 201 });
     },
   },
@@ -1395,6 +1426,9 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
             // Webhook recording toggle; honoured when defined, undefined leaves
             // the existing value untouched. Persists to dynamic_singles.webhooks.
             webhooks?: boolean;
+            // The review workflow it names, by slug, or null to remove it; undefined leaves it
+            // untouched. Persists to dynamic_singles.workflow.
+            workflow?: string | null;
           }
         | undefined;
 
@@ -1423,7 +1457,10 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
       // managed on the companion (moving existing rows between the two is the `nextly migrate`
       // path — the dev toggle provisions the companion without touching main-table data).
       if (b.localized !== undefined) updateData.localized = b.localized;
-      Object.assign(updateData, requestedSettings(b));
+      Object.assign(updateData, requestedSettings(b, existing));
+      // The workflow the Single names after this save, judged as a start judges it, whenever the
+      // save changes it or what it depends on.
+      await judgeUpdatedSingleWorkflow(slug, b, body, existing, updateData);
       const wasLocalized = existing.localized === true;
       const isLocalized =
         b.localized !== undefined ? b.localized === true : wasLocalized;
@@ -1488,6 +1525,8 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
           )
       );
 
+      // The workflow it names, or a change to what the workflow needs, takes effect here.
+      await refreshSingleWorkflow(b, slug);
       return respondMutation(schemaSaveAnswer(slug, saved), saved.record);
     },
   },
@@ -2298,4 +2337,86 @@ export function dispatchSingles(
     body,
     request
   );
+}
+
+/**
+ * Judge the workflow a Single names after an update, as a start judges it, when the update changes
+ * it or what it needs (Draft/Published, history, the fields): the settings the update stores, and
+ * the stored ones for what it leaves out.
+ */
+async function judgeUpdatedSingleWorkflow(
+  slug: string,
+  b: {
+    workflow?: unknown;
+    status?: boolean;
+    versions?: unknown;
+    localized?: boolean;
+  },
+  body: unknown,
+  existing: {
+    status?: boolean;
+    versions?: unknown;
+    localized?: boolean;
+    fields?: unknown;
+    workflow?: string | null;
+  },
+  updateData: Record<string, unknown>
+): Promise<void> {
+  const fields = (body as { fields?: unknown[] }).fields;
+  const bears =
+    b.workflow !== undefined ||
+    b.status !== undefined ||
+    b.versions !== undefined ||
+    fields !== undefined;
+  if (!bears) return;
+  await judgeSingleWorkflow(
+    slug,
+    {
+      status: b.status ?? existing.status === true,
+      versions:
+        updateData.versions !== undefined
+          ? updateData.versions
+          : existing.versions,
+      localized: b.localized ?? existing.localized === true,
+    },
+    (fields ?? existing.fields ?? []) as readonly unknown[],
+    b.workflow !== undefined ? b.workflow : existing.workflow
+  );
+}
+
+/**
+ * Refuse a Single's save whose named workflow a start would fall back from, by the registry's
+ * own judge (`assertBuilderWorkflowNamed`), with the settings the save stores.
+ */
+async function judgeSingleWorkflow(
+  slug: string,
+  settings: { status?: boolean; versions?: unknown; localized?: boolean },
+  fields: readonly unknown[] | undefined,
+  workflow: unknown
+): Promise<void> {
+  const { assertBuilderWorkflowNamed } = await import(
+    "../../domains/workflows/registry"
+  );
+  await assertBuilderWorkflowNamed(
+    {
+      slug,
+      status: settings.status === true,
+      versions: settings.versions ?? null,
+      localized: settings.localized === true,
+      fields: fields ?? [],
+      workflow,
+    },
+    "single"
+  );
+}
+
+/** After a Single's save, its workflow takes effect in this process (`refreshAfterBuilderSave`). */
+async function refreshSingleWorkflow(
+  body: unknown,
+  slug: string
+): Promise<void> {
+  const { refreshAfterBuilderSave } = await import(
+    "../../domains/dynamic-collections/services/builder-workflow-refresh"
+  );
+  await refreshAfterBuilderSave(body, { kind: "single", slug });
 }

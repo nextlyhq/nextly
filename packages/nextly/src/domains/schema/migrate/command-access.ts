@@ -40,10 +40,7 @@ import {
   type OrphanPassRow,
 } from "../../auth/services/permission-seed-service";
 import { withPresetGrantsRecorded } from "../../meta/preset-grants-release";
-import {
-  buildWorkflowRegistry,
-  publishWorkflows,
-} from "../../workflows/registry";
+import { publishWorkflows } from "../../workflows/registry";
 import { SchemaEventsRepository } from "../events/schema-events-repository";
 import { readPluginLifecycle } from "../ownership/plugin-lifecycle-state";
 import { SchemaOwnersRepository } from "../ownership/schema-owners-repository";
@@ -221,10 +218,20 @@ export async function seedAccessOnCommandConnection(
     try {
       // Judged as a configuration reload judges them: the configuration's own
       // components as written, any other from the registry Phase 3 just wrote.
+      // With the Schema Builder's collections and Singles as the registry Phase 3 just wrote
+      // them, so the step permissions of a workflow one names are seeded as a code attachment's.
+      const { judgeWorkflowsWithBuilderRows } = await import(
+        "../../../di/load-dynamic-tables"
+      );
       previous = publishWorkflows(
-        await buildWorkflowRegistry(config, configResult.configPath ?? null, {
-          components: config.fieldGroups ?? [],
-        })
+        (
+          await judgeWorkflowsWithBuilderRows(
+            adapter,
+            config,
+            configResult.configPath ?? null,
+            { components: config.fieldGroups ?? [] }
+          )
+        ).registered
       );
     } catch (error) {
       logger.warn(

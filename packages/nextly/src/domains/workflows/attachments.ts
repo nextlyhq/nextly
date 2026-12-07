@@ -233,6 +233,82 @@ export function workflowAttachmentProblems(config: {
 }
 
 /**
+ * The workflows the configuration lists under `workflows`, each once, judged as an attachment is:
+ * a value that is not a sound workflow from `defineWorkflow`, and a workflow whose slug another
+ * different definition takes (listed or attached), are problems at `workflows[n]`. The same
+ * workflow listed twice, or listed and attached, counts once.
+ */
+function definedWorkflows(
+  workflows: readonly Workflow[],
+  attached: readonly WorkflowAttachments[],
+  problems: AttachmentProblem[]
+): Workflow[] {
+  const bySlug = new Map<string, { workflow: Workflow; place: string }>(
+    attached.map(entry => [
+      entry.workflow.slug,
+      {
+        workflow: entry.workflow,
+        place:
+          entry.collections.length > 0
+            ? `collections.${entry.collections[0]}.workflow`
+            : `singles.${entry.singles[0]}.workflow`,
+      },
+    ])
+  );
+  const listed: Workflow[] = [];
+  workflows.forEach((workflow, index) => {
+    const path = `workflows[${String(index)}]`;
+    const own = attachmentProblems({ slug: "", fields: [], workflow }, path);
+    if (own.length > 0) {
+      problems.push(...own);
+      return;
+    }
+    const taken = bySlug.get(workflow.slug);
+    if (taken === undefined) {
+      bySlug.set(workflow.slug, { workflow, place: path });
+      listed.push(workflow);
+      return;
+    }
+    if (canonicalJson(taken.workflow) !== canonicalJson(workflow)) {
+      problems.push({
+        path,
+        code: "workflow_slug_taken",
+        message: `Two different workflows are named \`${workflow.slug}\` (${path} and ${taken.place}); give each definition its own slug.`,
+      });
+    }
+  });
+  return listed;
+}
+
+/**
+ * Every workflow the site defines in code, each once: those its collections and Singles attach,
+ * then those it lists under `workflows` and attaches nowhere. What a collection or Single made in
+ * the Schema Builder may name, beside the built-in "Review". Refuses as
+ * {@link workflowAttachmentsOf} does, and a listed workflow that is not sound or whose slug a
+ * different definition takes.
+ */
+export function definedWorkflowsOf(config: {
+  collections?: readonly WorkflowTarget[];
+  singles?: readonly WorkflowTarget[];
+  workflows?: readonly Workflow[];
+}): { attached: WorkflowAttachments[]; defined: Workflow[] } {
+  const problems = workflowAttachmentProblems(config);
+  const attached = collect(
+    config.collections ?? [],
+    config.singles ?? [],
+    problems
+  );
+  const listed = definedWorkflows(config.workflows ?? [], attached, problems);
+  if (problems.length > 0) {
+    throw NextlyError.validation({ errors: problems });
+  }
+  return {
+    attached,
+    defined: [...attached.map(entry => entry.workflow), ...listed],
+  };
+}
+
+/**
  * The configuration's workflows and their attachments, refusing a value that
  * is not a sound workflow and two definitions sharing a slug. Each error
  * names its place (`collections.posts.workflow`).
@@ -240,15 +316,7 @@ export function workflowAttachmentProblems(config: {
 export function workflowAttachmentsOf(config: {
   collections?: readonly WorkflowTarget[];
   singles?: readonly WorkflowTarget[];
+  workflows?: readonly Workflow[];
 }): WorkflowAttachments[] {
-  const problems = workflowAttachmentProblems(config);
-  const attached = collect(
-    config.collections ?? [],
-    config.singles ?? [],
-    problems
-  );
-  if (problems.length > 0) {
-    throw NextlyError.validation({ errors: problems });
-  }
-  return attached;
+  return definedWorkflowsOf(config).attached;
 }

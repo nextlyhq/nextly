@@ -648,6 +648,8 @@ export class CollectionsHandler {
      * keeps this collection's content out of the outbox and every delivery.
      */
     webhooks?: boolean;
+    /** The review workflow it names, by slug. Absent means none. */
+    workflow?: string;
     fields: FieldDefinition[];
     createdBy?: string;
   }) {
@@ -788,6 +790,8 @@ export class CollectionsHandler {
       revalidate?: boolean;
       /** Toggle webhook recording. Honoured when defined; undefined leaves it unchanged. */
       webhooks?: boolean;
+      /** The review workflow it names, by slug; null removes it, undefined leaves it. */
+      workflow?: string | null;
       fields?: FieldDefinition[];
     }
   ) {
