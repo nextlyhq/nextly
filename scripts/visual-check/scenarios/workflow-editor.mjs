@@ -7,7 +7,8 @@
  * Which state a view shows is named by the `state` query of the route it captures:
  *
  * - `/admin/collections/reviewed-notes?state=header`: a note submitted for review, its editor
- *   leading with Approve, Publish held, and the status line under the title;
+ *   leading with Approve, Publish held, and the status line under the title (on a phone, Approve
+ *   and Request changes in the bar at the editor's foot);
  * - `?state=ready`: the same, with "Choose what to publish…" open on "Ready to publish?";
  * - `?state=reason`: the same dialog asking the reason to publish without review;
  * - `?state=held`: the note as a publisher who may not approve it sees it, Publish held and
@@ -21,7 +22,7 @@
  * - `?state=changes-asked`: the note sent back with a request for changes whose comment holds a
  *   long unbroken token, so the note under the title must wrap it at every width;
  * - `?state=removed`: the note left in a stage the workflow no longer has, its status line and
- *   Review section drawing the dashed square;
+ *   Review section drawing the dashed square, and the note above the form saying so;
  * - `?state=list-shapes`: the notes list, searched to five notes of the view's own, one in each
  *   kind of stage (Drafting, In review, Approved, sent back for changes, a removed stage), so the
  *   Review column draws every shape;
@@ -232,7 +233,9 @@ export default async (page, { route }) => {
       page,
       "reviewed-notes",
       id,
-      page.locator('[data-stage-glyph="removed"]').first()
+      // The note above the form, drawn at every width (the Review section's
+      // square is in a panel a phone and a tablet keep closed).
+      page.getByRole("region", { name: /no longer exists$/ })
     );
     return;
   }
