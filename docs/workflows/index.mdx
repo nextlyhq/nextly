@@ -197,7 +197,9 @@ as every schema change does.
 Status (Draft / Published) and version history on. Naming a workflow turns on drafts within that
 history, and the definition file records it (`"drafts": true`). A save naming a workflow the site
 does not define, or on a collection without them, is refused and says why, as is turning version
-history off while a workflow is chosen.
+history off while a workflow is chosen. So is any save that would take another collection's or
+Single's workflow from it, such as a new collection named `without-review-posts`, whose publish
+permission would be the one Review gives `posts`.
 
 **Nothing is chosen for you.** Every collection starts with no workflow, and nothing attaches
 one by itself: not on creation, and not on an upgrade.
