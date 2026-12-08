@@ -20,7 +20,7 @@ import type {
 import { webhookActorOf, type RequestActor } from "../../auth/request-actor";
 import { eventLanguage } from "../../hooks/hook-language";
 import type {
-  ActivityLogAction,
+  RecordedActivityAction,
   ActivityWriteDb,
 } from "../../services/dashboard/activity-log-service";
 import { markWriteIntegrityFailure } from "../../shared/write-integrity";
@@ -217,8 +217,8 @@ function languagesOf(resource: WebhookResource): {
  * save can append several Single events (an update, a publish, one per
  * language swept) and the trail records the save, not the events.
  */
-const ACTIVITY_ACTIONS: ReadonlyMap<RecordedEventType, ActivityLogAction> =
-  new Map<WebhookEventType, ActivityLogAction>([
+const ACTIVITY_ACTIONS: ReadonlyMap<RecordedEventType, RecordedActivityAction> =
+  new Map<WebhookEventType, RecordedActivityAction>([
     ["entry.created", "create"],
     ["entry.updated", "update"],
     ["entry.deleted", "delete"],
