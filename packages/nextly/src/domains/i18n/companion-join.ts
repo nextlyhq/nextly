@@ -1362,7 +1362,7 @@ function entityStampSql(
  * than SQLite takes. Each row set refers to the outer row (`mainIdColumn`), which every dialect
  * accepts from a derived table inside a scalar subquery.
  */
-function latestStampSql(rowSets: readonly SQL[]): SQL {
+function latestStampSql(rowSets: SQL[]): SQL {
   return sql`(SELECT MAX(${STAMPS}.${STAMP}) FROM (${sql.join(
     rowSets,
     sql` UNION ALL `
