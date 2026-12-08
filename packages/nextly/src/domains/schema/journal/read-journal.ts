@@ -10,12 +10,14 @@
 // the admin feed — file_apply / core_apply are migrate/upgrade events, not
 // the dev-time apply journal the NotificationCenter shows.
 //
-// Powers `GET /api/schema/journal`, which drives the admin NotificationBell.
+// Powers `GET /api/schema/journal`, which the admin's Schema changes page reads.
 
 import { and, desc, inArray, lt } from "drizzle-orm";
 
 import { schemaEventsTables } from "../../../schemas/schema-events";
 import { STORAGE_FORMAT } from "../../../schemas/storage-format";
+
+import { readAppliedBy, type JournalAppliedBy } from "./applied-by";
 
 export type Dialect = "postgresql" | "mysql" | "sqlite";
 
@@ -31,6 +33,13 @@ export type JournalScopeApi =
 export interface JournalRowApi {
   id: string;
   source: "ui" | "code";
+  /**
+   * Which of the three ways the change came: a Schema Builder save, a push
+   * from code, or `nextly db:sync`. `source` folds the last two into "code".
+   */
+  event: JournalEvent;
+  /** Who made the change, where a request did; null for code and db:sync. */
+  appliedBy: JournalAppliedBy | null;
   status: "in_progress" | "success" | "failed" | "aborted";
   scope: JournalScopeApi | null;
   summary: {
@@ -66,6 +75,8 @@ const MAX_LIMIT = 100;
 
 // Event types that make up the admin "schema journal" feed.
 const JOURNAL_EVENT_TYPES = ["dev_push", "ui_save", "db_sync"] as const;
+
+export type JournalEvent = (typeof JOURNAL_EVENT_TYPES)[number];
 
 interface DrizzleSelectChain {
   from: (t: unknown) => DrizzleSelectChain;
@@ -144,6 +155,8 @@ function mapRow(r: Record<string, unknown>): JournalRowApi {
   return {
     id: String(r.id),
     source: r.eventType === "ui_save" ? "ui" : "code",
+    event: journalEvent(r.eventType),
+    appliedBy: readAppliedBy(r.appliedBy),
     status: mapStatus(r.status as string),
     scope,
     // The events table does not persist per-kind counts (only renames_applied);
@@ -155,6 +168,14 @@ function mapRow(r: Record<string, unknown>): JournalRowApi {
     errorCode: (r.errorCode as string | null) ?? null,
     errorMessage: (r.errorMessage as string | null) ?? null,
   };
+}
+
+// The read filters on these three, so any other value cannot arrive; one that
+// did would be read as a push from code, as `source` reads it.
+function journalEvent(eventType: unknown): JournalEvent {
+  return eventType === "ui_save" || eventType === "db_sync"
+    ? eventType
+    : "dev_push";
 }
 
 function mapStatus(status: string): JournalRowApi["status"] {

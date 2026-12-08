@@ -237,6 +237,7 @@ import {
   deletionHoldOf,
   isDeletionCountRefusal,
 } from "./deletion-counts";
+import { recordFileRoadSave } from "./file-road-journal";
 import { nextSteps, partlyAppliedChange } from "./landing-push";
 import {
   defaultLanguage,
@@ -583,6 +584,8 @@ async function writeCollectionSaveHeld(
   // where one is open around it (`withSaveRecords`), as its outcome allows.
   return withSaveRecords(async () => {
     const bounds = boundsFor(deps);
+    // When the save began, for its journal row's duration on the file road.
+    const saveStarted = Date.now();
     // The save's activity row, written with the caller's registry write in the
     // transaction that records the files where they run in one, so the row
     // commits with the save or not at all (`schema-activity`).
@@ -649,7 +652,12 @@ async function writeCollectionSaveHeld(
             written.files,
             written.table,
             bounds,
-            inLastTransaction,
+            // A save that runs its file writes no journal row through a push, so its own is
+            // written here, in the file's last transaction, and lists a create as an edit is.
+            async () => {
+              await recordFileRoadSave(deps.adapter, save, saveStarted);
+              await inLastTransaction();
+            },
             hold
           )
         );

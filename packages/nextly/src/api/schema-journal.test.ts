@@ -29,6 +29,8 @@ vi.mock("../di", () => ({
   container: {
     get: vi.fn(),
   },
+  // The people lookup reads users through the user service.
+  getService: vi.fn(),
 }));
 
 vi.mock("../services/lib/permissions", () => ({
@@ -40,14 +42,21 @@ vi.mock("../domains/schema/journal/read-journal", () => ({
 }));
 
 import { requireAuthentication, isErrorResponse } from "../auth/middleware";
-import { container } from "../di";
+import { container, getService } from "../di";
 import { readJournal } from "../domains/schema/journal/read-journal";
 import { isSuperAdmin } from "../services/lib/permissions";
 
 import { getSchemaJournal } from "./schema-journal";
 
+// Every read of users this file's routes make, to count them.
+const listUsersByIds = vi.fn();
+
 beforeEach(() => {
   vi.clearAllMocks();
+  listUsersByIds.mockResolvedValue([]);
+  (getService as ReturnType<typeof vi.fn>).mockReturnValue({
+    listUsersByIds,
+  });
   (container.get as ReturnType<typeof vi.fn>).mockReturnValue({
     dialect: "postgresql",
     getDrizzle: () => ({}),
@@ -108,7 +117,8 @@ describe("getSchemaJournal", () => {
     const json = (await res.json()) as Record<string, unknown>;
     expect(json).not.toHaveProperty("data");
     expect(json).toEqual({
-      rows: [{ id: "id-1", source: "ui", status: "success" }],
+      // A row naming no one answers so, rather than leaving the field out.
+      rows: [{ id: "id-1", source: "ui", status: "success", appliedBy: null }],
       hasMore: false,
     });
     expect(res.headers.get("Cache-Control")).toBe("private, no-store");
@@ -331,5 +341,83 @@ describe("getSchemaJournal", () => {
     expect(readJournal).toHaveBeenCalledWith(
       expect.objectContaining({ limit: 20 })
     );
+  });
+
+  describe("who made each change", () => {
+    beforeEach(() => {
+      (requireAuthentication as ReturnType<typeof vi.fn>).mockResolvedValue({
+        userId: "user-1",
+      });
+      (isErrorResponse as ReturnType<typeof vi.fn>).mockReturnValue(false);
+      (isSuperAdmin as ReturnType<typeof vi.fn>).mockResolvedValue(true);
+    });
+
+    const row = (id: string, appliedBy: unknown) => ({
+      id,
+      source: "ui",
+      event: "ui_save",
+      status: "success",
+      appliedBy,
+    });
+
+    it("names every row's person with one read of users, however many rows", async () => {
+      (readJournal as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+        rows: [
+          row("a", { kind: "person", userId: "user-sara" }),
+          row("b", { kind: "apiKey", userId: "user-omar" }),
+          row("c", { kind: "person", userId: "user-sara" }),
+          row("d", null),
+        ],
+        hasMore: false,
+      });
+      listUsersByIds.mockResolvedValueOnce([
+        { id: "user-sara", name: "Sara" },
+        { id: "user-omar", name: "Omar" },
+      ]);
+
+      const res = await getSchemaJournal(
+        makeReq("http://x/api/schema/journal")
+      );
+
+      expect(res.status).toBe(200);
+      expect(listUsersByIds).toHaveBeenCalledTimes(1);
+      expect(listUsersByIds).toHaveBeenCalledWith(["user-sara", "user-omar"]);
+      const json = (await res.json()) as {
+        rows: Array<{ id: string; appliedBy: unknown }>;
+      };
+      expect(json.rows.map(r => r.appliedBy)).toEqual([
+        { kind: "person", name: "Sara" },
+        { kind: "apiKey", name: "Omar" },
+        { kind: "person", name: "Sara" },
+        null,
+      ]);
+    });
+
+    it("keeps a row whose person is gone, naming no one", async () => {
+      (readJournal as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+        rows: [row("a", { kind: "person", userId: "user-gone" })],
+        hasMore: false,
+      });
+
+      const res = await getSchemaJournal(
+        makeReq("http://x/api/schema/journal")
+      );
+
+      const json = (await res.json()) as {
+        rows: Array<{ appliedBy: unknown }>;
+      };
+      expect(json.rows[0].appliedBy).toEqual({ kind: "person", name: null });
+    });
+
+    it("reads no users when no row names anyone", async () => {
+      (readJournal as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+        rows: [row("a", null)],
+        hasMore: false,
+      });
+
+      await getSchemaJournal(makeReq("http://x/api/schema/journal"));
+
+      expect(listUsersByIds).not.toHaveBeenCalled();
+    });
   });
 });

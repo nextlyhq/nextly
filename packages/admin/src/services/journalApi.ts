@@ -1,0 +1,68 @@
+/**
+ * The schema journal's read, `GET /api/schema/journal`, for the Schema
+ * changes page under Builders: the recent schema changes, newest first, a
+ * page at a time. Mirrors the route's answer
+ * (`packages/nextly/src/api/schema-journal.ts`, its rows from
+ * `domains/schema/journal/read-journal.ts`).
+ *
+ * @module services/journalApi
+ */
+
+import { protectedApi } from "@admin/lib/api/protectedApi";
+
+/** What a change was to: a collection, a Single, a field group, or all. */
+export type JournalScope =
+  | { kind: "collection"; slug: string }
+  | { kind: "single"; slug: string }
+  | { kind: "component"; slug: string }
+  | { kind: "global"; slug?: string }
+  | { kind: "fresh-push" };
+
+/** Which way a change came: a Schema Builder save, code, or `db:sync`. */
+export type JournalEvent = "ui_save" | "dev_push" | "db_sync";
+
+/** Who made a change: a person, or an API key by its maker; name null if gone. */
+export interface JournalAppliedBy {
+  kind: "person" | "apiKey";
+  name: string | null;
+}
+
+export interface JournalRow {
+  id: string;
+  source: "ui" | "code";
+  event: JournalEvent;
+  status: "in_progress" | "success" | "failed" | "aborted";
+  scope: JournalScope | null;
+  /** Null where no request made the change, and on rows from before people were recorded. */
+  appliedBy: JournalAppliedBy | null;
+  startedAt: string;
+  endedAt: string | null;
+  durationMs: number | null;
+  errorCode: string | null;
+  errorMessage: string | null;
+}
+
+export interface JournalListResponse {
+  rows: JournalRow[];
+  hasMore: boolean;
+}
+
+export interface ListJournalParams {
+  limit?: number;
+  /** Only changes started before this instant (ISO 8601): the next page. */
+  before?: string;
+}
+
+export const journalApi = {
+  // A cursor read answers `{ rows, hasMore }`: it has no total or page count
+  // for the list envelope to carry.
+  list: (params: ListJournalParams = {}): Promise<JournalListResponse> => {
+    const search = new URLSearchParams();
+    if (params.limit !== undefined) search.set("limit", String(params.limit));
+    if (params.before) search.set("before", params.before);
+    const qs = search.toString();
+    return protectedApi.get<JournalListResponse>(
+      `/schema/journal${qs ? `?${qs}` : ""}`
+    );
+  },
+};

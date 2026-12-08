@@ -1,6 +1,6 @@
 /**
- * Schema journal REST handler. One read-only endpoint that powers the admin
- * NotificationBell + Dropdown:
+ * Schema journal REST handler. One read-only endpoint that powers the admin's
+ * Schema changes page under Builders:
  *
  *   GET /api/schema/journal?limit=20&before=<ISO> -> list of
  *     recent applies in the `nextly_migration_journal` table, newest
@@ -36,7 +36,11 @@ import {
 } from "../auth/middleware";
 import { toNextlyAuthError } from "../auth/middleware/to-nextly-error";
 import { container } from "../di";
-import { readJournal } from "../domains/schema/journal/read-journal";
+import {
+  readJournal,
+  type JournalRowApi,
+} from "../domains/schema/journal/read-journal";
+import { peopleById } from "../domains/versions/author-hydration";
 import { NextlyError } from "../errors/nextly-error";
 import { getCachedNextly } from "../init";
 
@@ -75,6 +79,37 @@ function holdsSuperAdmin(auth: AuthContext): Promise<boolean> {
     return Promise.resolve(isSuperAdmin(key));
   }
   return userIsSuperAdmin(auth.userId);
+}
+
+/** Who made a change, as the page names them: by name, or null if gone. */
+interface JournalAuthor {
+  kind: "person" | "apiKey";
+  name: string | null;
+}
+
+/** A journal row as the route answers it, its maker named. */
+type NamedJournalRow = Omit<JournalRowApi, "appliedBy"> & {
+  appliedBy: JournalAuthor | null;
+};
+
+/**
+ * Name the people the rows were made by, every distinct one in a single read
+ * of users (`peopleById`, the one lookup that names a person), so a page of
+ * rows costs one query however many people it names. The ids stay here: the
+ * page needs only a name. A person since deleted is kept, unnamed, and a
+ * failed lookup names no one rather than failing the read.
+ */
+async function nameAuthors(rows: JournalRowApi[]): Promise<NamedJournalRow[]> {
+  const people = await peopleById(rows.map(row => row.appliedBy?.userId));
+  return rows.map(row => ({
+    ...row,
+    appliedBy: row.appliedBy
+      ? {
+          kind: row.appliedBy.kind,
+          name: people.get(row.appliedBy.userId)?.name ?? null,
+        }
+      : null,
+  }));
 }
 
 async function getAdapter(): Promise<AdapterLike> {
@@ -160,7 +195,9 @@ export const getSchemaJournal = withErrorHandler(async (req: Request) => {
     before,
   });
 
-  // Bare cursor read, no envelope. Spread into a fresh literal so the named
-  // result type satisfies the respondData generic constraint.
-  return respondData({ ...result }, { headers: PRIVATE_NO_STORE_HEADERS });
+  // Bare cursor read, no envelope, with each row's maker named.
+  return respondData(
+    { rows: await nameAuthors(result.rows), hasMore: result.hasMore },
+    { headers: PRIVATE_NO_STORE_HEADERS }
+  );
 });
