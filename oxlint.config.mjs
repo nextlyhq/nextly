@@ -437,6 +437,7 @@ export default defineConfig({
       // Design tokens: every colour and style goes through the theme.
       files: [
         "packages/plugin-*/src/**/*.{ts,tsx}",
+        "packages/ai/src/**/*.{ts,tsx}",
         "packages/admin/src/**/*.{ts,tsx}",
         "packages/ui/src/**/*.{ts,tsx}",
         "packages/builder/src/**/*.{ts,tsx}",
@@ -597,9 +598,11 @@ export default defineConfig({
       // plugin's contract, and a plugin written against them reads as an
       // example of doing so. Other core entries (`nextly/config` and the like)
       // have no SDK counterpart yet, so they stay open. The SDK is the one
-      // package that re-exports these, so it is outside the rule.
+      // package that re-exports these, so it is outside the rule. The AI
+      // package is a plugin by another name, so it is in it.
       files: [
         "packages/plugin-*/src/**/*.{ts,tsx}",
+        "packages/ai/src/**/*.{ts,tsx}",
         "apps/playground/src/plugins/**/*.{ts,tsx}",
       ],
       excludeFiles: ["packages/plugin-sdk/**"],
