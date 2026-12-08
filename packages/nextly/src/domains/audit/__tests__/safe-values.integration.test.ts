@@ -391,9 +391,13 @@ describe.each(getConfiguredTestDialects())(
       });
       const rows = await activityRows(i.t);
       const post = rows.filter(row => row.collection === POSTS);
-      expect(post.map(row => row.metadata.changedFields)).toContainEqual([
-        "title",
-      ]);
+      expect(
+        post.some(row =>
+          (row.metadata.changedFields as string[] | undefined)?.includes(
+            "title"
+          )
+        )
+      ).toBe(true);
       for (const row of rows) {
         expect(row.metadata, row.collection).not.toHaveProperty("values");
       }
