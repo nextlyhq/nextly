@@ -51,13 +51,18 @@ function isTrigger(value: unknown): value is OperationTrigger {
  */
 function draftProblem(draft: unknown): string | undefined {
   if (!isObject(draft)) return "it answered with something that is not a plan";
+  // `Array.from` reads every index, a hole as undefined, where `every` alone
+  // would skip a hole and pass the list.
   if (
     !Array.isArray(draft.steps) ||
-    !draft.steps.every(step => typeof step === "string")
+    !Array.from(draft.steps).every(step => typeof step === "string")
   ) {
     return "its steps are not a list of lines";
   }
-  if (!Array.isArray(draft.triggers) || !draft.triggers.every(isTrigger)) {
+  if (
+    !Array.isArray(draft.triggers) ||
+    !Array.from(draft.triggers).every(isTrigger)
+  ) {
     return "its triggers are not a list of webhooks, emails or search updates";
   }
   if (!isObject(draft.target) || Array.isArray(draft.target)) {
@@ -67,8 +72,21 @@ function draftProblem(draft: unknown): string | undefined {
 }
 
 /**
+ * `value` frozen at every depth, but for bytes, which can't be frozen and
+ * which nothing here writes to.
+ */
+function deepFrozen<T>(value: T): T {
+  if (typeof value !== "object" || value === null) return value;
+  if (ArrayBuffer.isView(value)) return value;
+  for (const entry of Object.values(value)) deepFrozen(entry);
+  return Object.freeze(value);
+}
+
+/**
  * The plan for a run of `op` with the parsed `input`, from what its `plan`
- * answered.
+ * answered. What the plan read is kept as a copy of its own, so the
+ * operation's code changing the objects it handed back (a row it then
+ * updates) leaves the plan, and what its fingerprint describes, as read.
  *
  * @throws NextlyError (`INTERNAL_ERROR`) when the answer is not a plan, and
  * (`INVALID_INPUT`) when its target or the input has no fingerprint.
@@ -84,25 +102,33 @@ export function makePlan(
       logContext: { operation: op.id, problem: `Its plan: ${problem}.` },
     });
   }
-  const { level, alwaysAllow } = levelForRun(op, {
+  // The fingerprint goes first: it refuses, by name, any value with no stable
+  // written form, before the copy below meets one.
+  const fingerprint = fingerprintOf({
+    operationId: op.id,
+    version: op.version,
     input,
     target: draft.target,
+    steps: draft.steps,
+    triggers: draft.triggers,
+  });
+  const read = deepFrozen(
+    structuredClone({
+      steps: draft.steps,
+      triggers: draft.triggers,
+      target: draft.target,
+    })
+  );
+  const { level, alwaysAllow } = levelForRun(op, {
+    input,
+    target: read.target,
   });
   return Object.freeze({
     id: uuidV7(),
-    fingerprint: fingerprintOf({
-      operationId: op.id,
-      version: op.version,
-      input,
-      target: draft.target,
-      steps: draft.steps,
-      triggers: draft.triggers,
-    }),
+    fingerprint,
     level,
     alwaysAllow,
     effects: op.effects,
-    steps: Object.freeze([...draft.steps]),
-    triggers: Object.freeze([...draft.triggers]),
-    target: draft.target,
+    ...read,
   });
 }

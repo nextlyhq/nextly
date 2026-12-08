@@ -1023,6 +1023,54 @@ describe("an operation's own code going wrong", () => {
     expect(spiesOf(fixtures.publish).run).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["triggers", { steps: [], triggers: new Array(1), target: {} }],
+    ["steps", { steps: new Array(1), triggers: [], target: {} }],
+  ])(
+    "ends a plan whose %s have a hole with exit 1, and runs nothing",
+    async (_what, draft) => {
+      spiesOf(fixtures.publish).plan?.mockImplementationOnce(() =>
+        Promise.resolve(draft)
+      );
+      const outcome = await list.run(
+        {
+          operation: "posts.publish",
+          input: { id: "128" },
+          door: "local",
+          caller: personCaller(world, ALL_PERMISSIONS),
+        },
+        { approval: recordingRules(world) }
+      );
+      expect(outcome).toMatchObject({ status: "failed", exitCode: 1 });
+      expect(spiesOf(fixtures.publish).run).not.toHaveBeenCalled();
+    }
+  );
+
+  it("keeps the plan as it was read, though the operation's code changes the object the plan handed back", async () => {
+    const post = world.posts.get("128");
+    if (post === undefined) throw new Error("no post");
+    const trigger = { kind: "webhook" as const, count: 1 };
+    // A plan that hands back the stored row itself, which the run then
+    // publishes.
+    spiesOf(fixtures.publish).plan?.mockImplementationOnce(() =>
+      Promise.resolve({ steps: ["Publish"], triggers: [trigger], target: post })
+    );
+    const outcome = await list.run(
+      {
+        operation: "posts.publish",
+        input: { id: "128" },
+        door: "local",
+        caller: personCaller(world, ALL_PERMISSIONS),
+      },
+      { approval: recordingRules(world) }
+    );
+    trigger.count = 5000;
+    expect(outcome).toMatchObject({ status: "done", exitCode: 0 });
+    expect(post.status).toBe("published");
+    expect(outcome.plan?.target).toMatchObject({ status: "draft" });
+    expect(outcome.plan?.triggers).toEqual([{ kind: "webhook", count: 1 }]);
+  });
+
   it("ends a run that throws with exit 1 and its error", async () => {
     const error = new Error("disk full");
     spiesOf(fixtures.create).run.mockImplementationOnce(() =>
