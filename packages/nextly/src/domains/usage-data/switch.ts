@@ -22,6 +22,8 @@
  * @experimental
  */
 
+import { randomUUID } from "node:crypto";
+
 import { z } from "zod";
 
 import type { RequestActor } from "../../auth/request-actor";
@@ -43,8 +45,13 @@ export type UsageLock = "DO_NOT_TRACK" | "NEXTLY_TELEMETRY_DISABLED";
 const VIA = ["settings", "first-admin", "first-admin-headless"] as const;
 type UsageSwitchVia = (typeof VIA)[number];
 
-/** The stored record, parsed at the database boundary. */
+/**
+ * The stored record, parsed at the database boundary. `changeId` is the
+ * change that wrote it, random per attempt, so a request can tell its own
+ * write from another's that stored the same values in the same instant.
+ */
 const StoredSwitch = z.object({
+  changeId: z.string(),
   enabled: z.boolean(),
   changedAt: z.string(),
   changedBy: z.object({ type: z.string(), id: z.string() }).nullable(),
@@ -186,6 +193,7 @@ export async function changeUsageSwitch(
       return { changed: false, state: current };
     }
     const next: StoredSwitch = {
+      changeId: randomUUID(),
       enabled: input.enabled,
       changedAt: (input.now ?? new Date()).toISOString(),
       changedBy:
@@ -215,7 +223,11 @@ export async function changeUsageSwitch(
   });
 }
 
-/** Insert `value` under `key` if absent, and whether it is what landed. */
+/**
+ * Insert `value` under `key` if absent, and whether this insert is the one
+ * that landed: judged by its own `changeId`, since another request's insert
+ * can store the very same values in the same instant.
+ */
 async function insertedAs(
   meta: Pick<MetaService, "getEntry" | "insertIfAbsent">,
   key: string,
@@ -223,8 +235,6 @@ async function insertedAs(
   tx: unknown
 ): Promise<boolean> {
   await meta.insertIfAbsent(key, value, tx);
-  const landed = await meta.getEntry(key, tx);
-  return (
-    landed.present && JSON.stringify(landed.value) === JSON.stringify(value)
-  );
+  const landed = storedSwitchOf(await meta.getEntry(key, tx));
+  return landed?.changeId === value.changeId;
 }
