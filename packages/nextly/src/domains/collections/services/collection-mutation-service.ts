@@ -259,6 +259,7 @@ import {
   COMPANION_LOCALE_COLUMN,
   COMPANION_PARENT_COLUMN,
   COMPANION_STATUS_COLUMN,
+  COMPANION_UPDATED_AT_COLUMN,
   resolveEffectiveLocaleStatus,
 } from "../../i18n/companion-columns";
 import {
@@ -340,13 +341,14 @@ import {
   withStructuresBefore,
 } from "../../i18n/runtime/companion-io";
 import {
+  cachedCompanionColumn,
   cachedCompanionReadiness,
   type CompanionReadiness,
   companionFoundMissing,
   companionNotReadyMessage,
   isCompanionReady,
-  resolveCompanionReadiness,
   resolveCompanionSchemaReadiness,
+  resolveCompanionWriteReadiness,
 } from "../../i18n/runtime/companion-readiness";
 import { withComponentShapes } from "../../i18n/runtime/component-shapes";
 import {
@@ -4083,6 +4085,8 @@ export class CollectionMutationService extends BaseService {
    * save's version is judged by, so a save is judged on a language exactly
    * when its write goes to that language's row. Inside a caller's
    * transaction (`executor`) only a remembered verdict is read; see there.
+   * Resolved for a write, the stamp column's verdict is settled beside it
+   * (`resolveCompanionWriteReadiness`), for the recovery that asks the stamp.
    */
   private async companionReadinessOf(
     companion: {
@@ -4093,7 +4097,7 @@ export class CollectionMutationService extends BaseService {
   ): Promise<CompanionReadiness | undefined> {
     return executor
       ? cachedCompanionReadiness(this.adapter, companion.companionTableName)
-      : await resolveCompanionReadiness(this.adapter, {
+      : await resolveCompanionWriteReadiness(this.adapter, {
           companionTableName: companion.companionTableName,
           mainTableName: companion.companionTableName.replace(/_locales$/, ""),
           localizedColumns: companion.localizedFields.map(f => f.column),
@@ -6694,7 +6698,7 @@ export class CollectionMutationService extends BaseService {
     const companion =
       await this.fileManager.loadCompanionSchema(collectionName);
     if (!companion) return;
-    await resolveCompanionReadiness(this.adapter, {
+    await resolveCompanionWriteReadiness(this.adapter, {
       companionTableName: companion.companionTableName,
       mainTableName: companion.companionTableName.replace(/_locales$/, ""),
       localizedColumns: companion.localizedFields.map(f => f.column),
@@ -15919,6 +15923,21 @@ export class CollectionMutationService extends BaseService {
       provenance.collectionName,
       db
     );
+    // The stamp is asked only of a table known to carry its column. A write
+    // into one made before the column gives no stamp of its own
+    // (`companionContentStamp`), and a question naming the column would fail
+    // the write. Whether it is there is settled before the write's
+    // transaction, as readiness is; here only the remembered verdict is read.
+    if (
+      !companion ||
+      cachedCompanionColumn(
+        this.adapter,
+        companion.companionTableName,
+        COMPANION_UPDATED_AT_COLUMN
+      ) !== true
+    ) {
+      return;
+    }
     const sources = await this.writeSources(
       tx,
       provenance.collectionName,
@@ -15926,7 +15945,7 @@ export class CollectionMutationService extends BaseService {
       locale,
       new Map()
     );
-    if (!companion || !sources) return;
+    if (!sources) return;
     const scope = {
       scopeKind: "collection" as const,
       scopeSlug: provenance.collectionName,

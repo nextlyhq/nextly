@@ -26,6 +26,7 @@ import type { CollectionService } from "../../../collections/services/collection
 import type { CollectionsHandler } from "../../../../services/collections-handler";
 import type { SingleEntryService } from "../../../../services/singles/single-entry-service";
 import { SOURCE_FINGERPRINT_MOVED } from "../../../../schemas/translation-provenance";
+import { expireCompanionReadiness } from "../../runtime/companion-readiness";
 import { teardownEntityI18n } from "../../migration/teardown-entity-i18n";
 import { valueFingerprint } from "../record-provenance";
 
@@ -86,6 +87,16 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
       defineCollection({
         slug: "articles",
         localized: true,
+        fields: [
+          text({ name: "title", localized: true }),
+          text({ name: "summary", localized: true }),
+        ],
+      }),
+      // A status and no drafts: a write of only a status goes to the live language.
+      defineCollection({
+        slug: "alerts",
+        localized: true,
+        status: true,
         fields: [
           text({ name: "title", localized: true }),
           text({ name: "summary", localized: true }),
@@ -1192,6 +1203,54 @@ describe.each(getConfiguredTestDialects())(
         const rows = await rowsOf(id, articles);
         expect(byField(rows.es).map(row => row.fieldPath)).toEqual(["title"]);
         expect(byField(rows.en).map(row => row.fieldPath)).toEqual(["title"]);
+      });
+
+      it("is not asked of a translations table that predates the stamp column, so a write of only a status succeeds", async () => {
+        await boot(dialect);
+        const alerts = { kind: "collection", slug: "alerts" };
+        const created = (await t!.nextly.create({
+          collection: "alerts",
+          locale: "en",
+          data: { title: "Storm", summary: "Stay in" },
+        })) as unknown as { item: { id: string } };
+        const id = created.item.id;
+        const saveAlert = (locale: string, data: Record<string, unknown>) =>
+          save(id, locale, data, undefined, "alerts");
+        expect(
+          await saveAlert("es", {
+            title: "Tormenta",
+            summary: "Quedarse dentro",
+            status: "published",
+          })
+        ).toMatchObject({ success: true });
+        await aSecondLater();
+        expect(
+          await saveAlert("en", { title: "Storm tonight", summary: "Stay in" })
+        ).toMatchObject({ success: true });
+        await forgetRecords(id);
+        // The table as an installation made before the stamp column has it:
+        // it carries no stamp to ask for.
+        await (
+          t!.adapter as unknown as {
+            executeQuery(statement: string): Promise<unknown>;
+          }
+        ).executeQuery(
+          'ALTER TABLE "dc_alerts_locales" DROP COLUMN "_updated_at"'
+        );
+        expireCompanionReadiness(t!.adapter as never);
+
+        expect(await saveAlert("es", { status: "draft" })).toMatchObject({
+          success: true,
+        });
+
+        const row = await t!.adapter.selectOne<{
+          _status: string;
+        }>("dc_alerts_locales", {
+          where: { _parent: id, _locale: "es" },
+        });
+        expect(row?._status).toBe("draft");
+        // Nothing was recorded: no stamp said the language is behind.
+        expect((await rowsOf(id, alerts)).es).toBeUndefined();
       });
 
       it("is recorded for a Single as for a collection", async () => {

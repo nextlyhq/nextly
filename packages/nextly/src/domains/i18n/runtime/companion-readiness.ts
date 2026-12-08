@@ -60,6 +60,7 @@ import {
   isMissingTable,
   type MigrationDialect,
 } from "../../field-groups/migration/session";
+import { COMPANION_UPDATED_AT_COLUMN } from "../companion-columns";
 
 import type { CompanionIntrospectAdapter } from "./companion-io";
 
@@ -183,6 +184,38 @@ export async function resolveCompanionReadiness(
   ))
     ? "pre-migration"
     : "broken";
+}
+
+/**
+ * {@link resolveCompanionReadiness} for a write of one language, which settles one verdict more
+ * beside it: whether the table carries the stamp column.
+ *
+ * Before such a write moves its language's stamp, it asks the stamp where the language is behind
+ * its source, and it asks only of a table known to carry the column. A table made before the
+ * column has no stamp to ask for, and a question naming it would fail the write. Inside the
+ * transaction only a remembered verdict can be read, so every place that resolves a write's
+ * readiness resolves this beside it, before the transaction opens. A table already known to carry
+ * the column costs nothing more; any other costs one read of the catalogue.
+ *
+ * MUST NOT be called inside an open transaction, like {@link resolveCompanionReadiness}.
+ */
+export async function resolveCompanionWriteReadiness(
+  adapter: CompanionIntrospectAdapter,
+  args: {
+    companionTableName: string;
+    mainTableName: string;
+    localizedColumns: readonly string[];
+  }
+): Promise<CompanionReadiness> {
+  const readiness = await resolveCompanionReadiness(adapter, args);
+  if (readiness === "ready") {
+    await resolveCompanionColumn(
+      adapter,
+      args.companionTableName,
+      COMPANION_UPDATED_AT_COLUMN
+    );
+  }
+  return readiness;
 }
 
 /**
