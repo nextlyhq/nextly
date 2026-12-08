@@ -7,8 +7,13 @@
  * because they are rendered from the snapshot stored when the alert was last
  * shown, and a count would go stale as more emails queue.
  */
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
+import {
+  clearNoticeKindsForTests,
+  registerNoticeKind,
+  registeredNoticeKind,
+} from "../../notices/notice-kinds";
 import {
   NoticeSettings,
   type NoticeSettingsDb,
@@ -19,6 +24,8 @@ import {
   failureIsTheProviders,
   unsentBand,
 } from "../email-not-sending";
+
+afterEach(() => clearNoticeKindsForTests());
 
 describe("the Email isn't sending kind", () => {
   it("is a critical alert for the people who may change the email settings", () => {
@@ -49,7 +56,10 @@ describe("the Email isn't sending kind", () => {
       delete: async () => 0,
     };
     const settings = new NoticeSettings(db);
-    const [row] = await settings.list("alice", [EMAIL_NOT_SENDING_NOTICE]);
+    // As the service hands kinds over: read back from the registry.
+    registerNoticeKind(EMAIL_NOT_SENDING_NOTICE);
+    const kind = registeredNoticeKind("email.not-sending")!;
+    const [row] = await settings.list("alice", [kind]);
     // No timing is what the section reads as "can't email this one".
     expect(row).toMatchObject({
       kind: "email.not-sending",
@@ -59,11 +69,9 @@ describe("the Email isn't sending kind", () => {
       emailTiming: null,
       locked: { inApp: true, email: true },
     });
+    await expect(settings.emailOn("alice", kind)).resolves.toBe(false);
     await expect(
-      settings.emailOn("alice", EMAIL_NOT_SENDING_NOTICE)
-    ).resolves.toBe(false);
-    await expect(
-      settings.update("alice", EMAIL_NOT_SENDING_NOTICE, { email: true })
+      settings.update("alice", kind, { email: true })
     ).rejects.toMatchObject({
       logContext: { reason: "notice-setting-never-emailed" },
     });
