@@ -6101,6 +6101,20 @@ export class SingleMutationService extends BaseService {
                     componentResolver
                   ),
                   fields: fieldConfigs,
+                  // The patch's own component values, beside the draft's the
+                  // data holds: a claim the save gives a component reaches
+                  // only the texts its patch writes, never ones the merge
+                  // carries over from the draft.
+                  given: stripSingleComponentTags(
+                    Object.fromEntries(
+                      Object.keys(attemptComponentFields).map(name => [
+                        name,
+                        attemptComponentFields[name],
+                      ])
+                    ),
+                    fieldConfigs,
+                    componentResolver
+                  ),
                 },
                 parentTable: singleMeta.tableName,
               });

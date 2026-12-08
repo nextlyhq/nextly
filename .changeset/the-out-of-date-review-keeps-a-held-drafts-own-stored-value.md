@@ -30,4 +30,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-The out-of-date review keeps a held draft's own stored value, a copy keeps the revision it was made from, the translation queue's totals never name hidden work, and the reader for fields removed from the code no longer reaches the command line's modules.
+The out-of-date review keeps a held draft's own stored value, a copy keeps the revision it was made from and a component's copy is judged by the revision its edits move, a held draft's record follows the values its rules kept and a container's claim reaches only the texts its save writes, the readers find components placed inside unnamed groups, the translation queue's totals never name hidden work, and the reader for fields removed from the code no longer reaches the command line's modules.

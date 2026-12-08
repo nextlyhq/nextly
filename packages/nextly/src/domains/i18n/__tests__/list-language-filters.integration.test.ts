@@ -284,11 +284,34 @@ describe.each(getConfiguredTestDialects())(
       // so the language's stamp alone must — a NULL fingerprint is not a
       // moved one, and the row must not drop out of the fallback for it.
       const t = current as TestNextly;
-      await (t.adapter as unknown as {
-        executeQuery(statement: string): Promise<unknown>;
-      }).executeQuery(
-        `UPDATE ${TRANSLATION_PROVENANCE_TABLE} SET source_fingerprint = NULL WHERE scope_slug = 'posts' AND entry_id = '${f.stale}' AND locale = 'es' AND field_path = 'title'`
+      const sql = t.adapter as unknown as {
+        executeQuery(
+          statement: string
+        ): Promise<{ source_fingerprint: unknown }[]>;
+      };
+      const spanishTitle = `scope_slug = 'posts' AND entry_id = '${f.stale}' AND locale = 'es' AND field_path = 'title'`;
+      // The Spanish title's record, read as it stands. The update below is
+      // only a clearing when it lands on the row the Spanish write made, so
+      // the read names it: one row, and a fingerprint in it first, none left
+      // in it after.
+      const fingerprintOf = async (): Promise<unknown> => {
+        const rows = await sql.executeQuery(
+          `SELECT source_fingerprint FROM ${TRANSLATION_PROVENANCE_TABLE} WHERE ${spanishTitle}`
+        );
+        expect(
+          rows,
+          "the Spanish title's provenance row, as the write made it"
+        ).toHaveLength(1);
+        return rows[0]?.source_fingerprint;
+      };
+      expect(
+        await fingerprintOf(),
+        "the Spanish title's record names the English it was made from"
+      ).not.toBeNull();
+      await sql.executeQuery(
+        `UPDATE ${TRANSLATION_PROVENANCE_TABLE} SET source_fingerprint = NULL WHERE ${spanishTitle}`
       );
+      expect(await fingerprintOf()).toBeNull();
 
       const outOfDate = await list(f.key, filtered("es", "stale"));
       expect(outOfDate.status, JSON.stringify(outOfDate.body)).toBe(200);

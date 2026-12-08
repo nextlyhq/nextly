@@ -130,6 +130,14 @@ export interface ProvenanceWrite {
    */
   patchedContainers?: ReadonlySet<string>;
   /**
+   * The write's own patch of the containers `values` hold merged, where a held save records the
+   * draft its patch merged into: a container's claim reaches only the texts the patch itself
+   * gives or clears, so a text it leaves out keeps the record it has, as its value stays what it
+   * was. A container the patch names no value for is judged as `values` hold it, as every write
+   * without this is.
+   */
+  givenValues?: Readonly<Record<string, unknown>>;
+  /**
    * Each of the document's languages' counters as they stand, read on the write's transaction:
    * what a copy's `sourceRevision` is compared with, by the copied field's storage. Absent, no
    * copy of a field on the languages' rows can be shown to come from the source as it is —
@@ -446,9 +454,14 @@ function withTexts<T extends ProvenanceWrite>(write: T): WriteWithTexts<T> {
     }
     texts.add(path);
     values[path] = at.found ? at.value : null;
+    // A claim on the text's own path is always its own; a container's reaches the texts its
+    // patch gives, where the write records the draft the patch merged into (`givenValues`): a
+    // text the patch leaves out is stored as it was, so the claim never reattributes it.
     const claim =
       ownEntry(write.claims, path) ??
-      ownEntry(write.claims, unitField(address));
+      (givenHolds(write.givenValues, address)
+        ? ownEntry(write.claims, unitField(address))
+        : undefined);
     if (claim !== undefined) claims[path] = claim;
   }
   return {
@@ -459,6 +472,23 @@ function withTexts<T extends ProvenanceWrite>(write: T): WriteWithTexts<T> {
     kept,
     containers: new Set(containers),
   };
+}
+
+/**
+ * Whether `given`, the write's own patch of the containers its merged values record, holds the
+ * text at `address`: names it, or clears a container on its way. A patch that leaves a text out
+ * keeps it stored as it was, so nothing the save claims of the container reaches it. Absent, or
+ * naming no value of the text's container, the patch is not known and the text is held.
+ */
+function givenHolds(
+  given: Readonly<Record<string, unknown>> | undefined,
+  address: UnitAddress
+): boolean {
+  if (given === undefined) return true;
+  if (!Object.hasOwn(given, unitField(address))) return true;
+  return (
+    unitValueIn(given, address).found || clearedContainerInside(given, address)
+  );
 }
 
 /**

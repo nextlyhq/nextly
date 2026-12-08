@@ -115,6 +115,12 @@ export interface SingleProvenanceWrite {
   componentWrite?: {
     data: Record<string, unknown>;
     fields: readonly unknown[];
+    /**
+     * The patch's own component values, where `data` holds the draft the patch merged into: a
+     * container's claim reaches only the texts the patch itself gives, so one it leaves out
+     * keeps the record it has, as its value stays what it was.
+     */
+    given?: Record<string, unknown>;
   };
   /** The Single's own table, which a top-level component's instances name. */
   parentTable?: string;
@@ -447,21 +453,29 @@ export async function recordSingleProvenance(
         patched: ReadonlySet<string>;
       }
     | undefined;
+  // The patch's own component values, where the draft's are what the write records: a
+  // container's claim reaches only the texts the patch gives.
+  let givenValues: Record<string, unknown> | undefined;
   if (write.componentWrite !== undefined) {
     const componentShapes = await componentFieldShapesOf(
       write.componentWrite.fields,
       tx.getDrizzle()
     );
     const componentValues: Record<string, unknown> = {};
+    const given: Record<string, unknown> = {};
     const patched = new Set<string>();
     for (const [field, shape] of componentShapes) {
       if (write.componentWrite.data[field] === undefined) continue;
       shapes.set(field, shape);
       componentValues[field] = write.componentWrite.data[field];
+      if (write.componentWrite.given?.[field] !== undefined) {
+        given[field] = write.componentWrite.given[field];
+      }
       if (!clearsContainer(write.componentWrite.data[field], shape)) {
         patched.add(field);
       }
     }
+    if (Object.keys(given).length > 0) givenValues = given;
     if (Object.keys(componentValues).length > 0) {
       Object.assign(values, componentValues);
       componentFields = {
@@ -492,6 +506,9 @@ export async function recordSingleProvenance(
     componentFields: new Set(
       componentFields === undefined ? [] : componentFields.shapes.keys()
     ),
+    // The patch's own component values, where the draft's are what the write records: a
+    // container's claim reaches only the texts the patch gives.
+    givenValues,
     // Each language's counter as it stands, for a copy to be judged against the version of its
     // source it says it read.
     languageRevisions: await copySourceRevisions(tx.getDrizzle<SelectsRows>(), {
