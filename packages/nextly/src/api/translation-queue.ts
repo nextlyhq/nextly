@@ -611,7 +611,8 @@ export const getTranslationQueue = withErrorHandler(async (req: Request) => {
           typeof result.data.totalDocs !== "number"
             ? null
             : countShowsOnlyReadableWork(coll.slug) &&
-                documents.length === docs.length
+                documents.length === docs.length &&
+                docs.length === rowsRead.count
               ? result.data.totalDocs
               : documents.length,
         ...(last === undefined
@@ -820,7 +821,7 @@ function positionOf(
  * not one who may see every draft.
  */
 async function draftsShownTo(
-  source: TranslatedDocument,
+  source: Pick<TranslatedDocument, "kind" | "slug">,
   caller: ReadCaller,
   locale: string,
   ids: readonly string[],
