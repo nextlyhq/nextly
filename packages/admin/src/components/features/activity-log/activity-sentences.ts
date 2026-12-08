@@ -528,39 +528,95 @@ function securitySentence(
 }
 
 /**
+ * The name a settings row stored for what it is about (a webhook's name, a
+ * content type's label), as the sentence's target: never linked, and not
+ * drawn as gone, since the row cannot say whether it still exists. Undefined
+ * for a row that stored none, an old one, whose sentence says "a webhook".
+ */
+function storedName(item: ActivityLogItem): SentenceTarget | undefined {
+  const target = item.target;
+  return target?.kind === "settings" && target.label
+    ? live(target.label, false, undefined)
+    : undefined;
+}
+
+/**
+ * A phrase about the thing a settings row is about: `named` followed by its
+ * name ("deleted the webhook" Order sync), or `unnamed` where the row stored
+ * none ("deleted a webhook").
+ */
+function aboutNamed(
+  name: SentenceTarget | undefined,
+  named: string,
+  unnamed: string,
+  tail?: string
+): Sentence {
+  return name ? phrase(named, name, tail) : phrase(unnamed, undefined, tail);
+}
+
+/**
  * Each thing done to a webhook endpoint beyond a plain change of its fields,
- * by the row's `operation`. The read sends no endpoint's name, so each says
- * "a webhook"; the counts are the row's own.
+ * by the row's `operation`, naming the endpoint by the name its row stored
+ * ("a webhook" where it stored none); the counts are the row's own.
  */
 const WEBHOOK_OPERATIONS: Readonly<
-  Record<string, (facts: Record<string, unknown> | undefined) => Sentence>
+  Record<
+    string,
+    (
+      facts: Record<string, unknown> | undefined,
+      name: SentenceTarget | undefined
+    ) => Sentence
+  >
 > = {
   // The site's own switch-off keeps how many deliveries failed in a row,
   // which a person's does not.
-  "switched-off": facts => {
+  "switched-off": (facts, name) => {
     const failures = countFact(facts, "failures");
-    return phrase(
+    return aboutNamed(
+      name,
+      "switched off the webhook",
       "switched off a webhook",
-      undefined,
       failures === undefined
         ? undefined
         : ` after ${counted(failures, "failed delivery", "failed deliveries")} in a row`
     );
   },
-  "switched-on": () => phrase("switched on a webhook"),
-  "missed-resent": facts => {
+  "switched-on": (_facts, name) =>
+    aboutNamed(name, "switched on the webhook", "switched on a webhook"),
+  "missed-resent": (facts, name) => {
     const resent = countFact(facts, "resent");
-    return phrase(
-      resent === undefined
-        ? "resent a webhook’s missed events"
-        : `resent ${counted(resent, "missed event", "missed events")} to a webhook`
+    if (resent === undefined) {
+      return aboutNamed(
+        name,
+        "resent the missed events of the webhook",
+        "resent a webhook’s missed events"
+      );
+    }
+    const events = counted(resent, "missed event", "missed events");
+    return aboutNamed(
+      name,
+      `resent ${events} to the webhook`,
+      `resent ${events} to a webhook`
     );
   },
-  "missed-declined": () =>
-    phrase("declined to resend a webhook’s missed events"),
-  "secret-rotated": () => phrase("rotated a webhook’s signing secret"),
-  "old-secrets-expired": () =>
-    phrase("expired a webhook’s old signing secrets"),
+  "missed-declined": (_facts, name) =>
+    aboutNamed(
+      name,
+      "declined to resend the missed events of the webhook",
+      "declined to resend a webhook’s missed events"
+    ),
+  "secret-rotated": (_facts, name) =>
+    aboutNamed(
+      name,
+      "rotated the signing secret of the webhook",
+      "rotated a webhook’s signing secret"
+    ),
+  "old-secrets-expired": (_facts, name) =>
+    aboutNamed(
+      name,
+      "expired the old signing secrets of the webhook",
+      "expired a webhook’s old signing secrets"
+    ),
 };
 
 /**
@@ -569,21 +625,27 @@ const WEBHOOK_OPERATIONS: Readonly<
  */
 function webhookUpdateSentence(item: ActivityLogItem): Sentence {
   const fields = item.changedFields ?? [];
+  const name = storedName(item);
   const operation = textFact(item.facts, "operation");
   if (
     operation === undefined ||
     !Object.hasOwn(WEBHOOK_OPERATIONS, operation)
   ) {
-    return phrase("changed a webhook", undefined, fieldsTail(fields));
+    return aboutNamed(
+      name,
+      "changed the webhook",
+      "changed a webhook",
+      fieldsTail(fields)
+    );
   }
-  const done = WEBHOOK_OPERATIONS[operation](item.facts);
+  const done = WEBHOOK_OPERATIONS[operation](item.facts, name);
   // The switch is the operation itself; any other field moved with it.
   const others = fields.filter(field => field !== "enabled");
   if (done.kind !== "phrase" || done.tail || others.length === 0) return done;
   return phrase(
-    `${done.verb} and changed its`,
-    undefined,
-    ` ${others.map(fieldWords).join(", ")}`
+    done.verb,
+    done.target,
+    ` and changed its ${others.map(fieldWords).join(", ")}`
   );
 }
 
@@ -592,11 +654,12 @@ function webhookUpdateSentence(item: ActivityLogItem): Sentence {
  * events resent or declined, its secret turned over, or its fields changed.
  */
 function webhookSentence(item: ActivityLogItem): Sentence | undefined {
+  const name = storedName(item);
   switch (item.what.action) {
     case "create":
-      return phrase("added a webhook");
+      return aboutNamed(name, "added the webhook", "added a webhook");
     case "delete":
-      return phrase("deleted a webhook");
+      return aboutNamed(name, "deleted the webhook", "deleted a webhook");
     case "update":
       return webhookUpdateSentence(item);
     default:
@@ -606,10 +669,19 @@ function webhookSentence(item: ActivityLogItem): Sentence | undefined {
 
 /** Each kind of type a Schema Builder save names, by its `kind` fact. */
 const SCHEMA_TYPES: Readonly<Record<string, string>> = {
-  collection: "a collection",
-  single: "a Single",
-  component: "a component",
+  collection: "collection",
+  single: "Single",
+  component: "component",
 };
+
+/**
+ * The type a save names: "the collection" followed by its stored name, or
+ * "a collection" where the row stored none.
+ */
+interface SchemaType {
+  words: string;
+  name: SentenceTarget | undefined;
+}
 
 /** The change-list entry a save keeps for "its fields moved", apart from its settings. */
 const SCHEMA_FIELDS_MOVED = "fields";
@@ -644,42 +716,52 @@ function schemaChanges(item: ActivityLogItem): {
 }
 
 /**
- * A changed type: "changed a collection: 2 fields added; settings: status",
- * or "changed the settings of a collection: status" where only they moved.
+ * A changed type: "changed the collection Post: 2 fields added; settings:
+ * status", or "changed the settings of the collection Post: status" where
+ * only they moved.
  */
-function schemaChangeSentence(item: ActivityLogItem, type: string): Sentence {
+function schemaChangeSentence(
+  item: ActivityLogItem,
+  type: SchemaType
+): Sentence {
   const { fields, settings } = schemaChanges(item);
   if (fields.length === 0 && settings.length > 0) {
     return phrase(
-      `changed the settings of ${type}`,
-      undefined,
+      `changed the settings of ${type.words}`,
+      type.name,
       `: ${settings.join(", ")}`
     );
   }
   const settingsPart =
     settings.length > 0 ? `; settings: ${settings.join(", ")}` : "";
   return phrase(
-    `changed ${type}`,
-    undefined,
+    `changed ${type.words}`,
+    type.name,
     fields.length > 0 ? `: ${fields.join(", ")}${settingsPart}` : undefined
   );
 }
 
 /**
  * A Schema Builder save: a collection, Single or component created, deleted
- * or changed. The read sends no type's name, so each says which kind it was.
+ * or changed, named by what kind it is and the name its row stored ("the
+ * collection Post"), or by its kind alone where it stored none.
  */
 function schemaSentence(item: ActivityLogItem): Sentence | undefined {
   const kind = textFact(item.facts, "kind");
-  const type =
+  const noun =
     kind !== undefined && Object.hasOwn(SCHEMA_TYPES, kind)
       ? SCHEMA_TYPES[kind]
-      : "a content type";
+      : "content type";
+  const name = storedName(item);
+  const type: SchemaType = {
+    words: name ? `the ${noun}` : `a ${noun}`,
+    name,
+  };
   switch (item.what.action) {
     case "create":
-      return phrase(`created ${type}`);
+      return phrase(`created ${type.words}`, type.name);
     case "delete":
-      return phrase(`deleted ${type}`);
+      return phrase(`deleted ${type.words}`, type.name);
     case "update":
       return schemaChangeSentence(item, type);
     default:

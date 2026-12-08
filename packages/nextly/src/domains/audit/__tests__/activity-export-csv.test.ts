@@ -302,6 +302,19 @@ describe("csvHeader and csvRecord", () => {
       "email-providers",
     ],
     [
+      "a settings area by the name its row stored",
+      { kind: "settings", slug: "webhooks", label: "Order sync" },
+      false,
+      "Order sync",
+    ],
+    [
+      // A webhook's name is a person's to choose: guarded.
+      "a settings area's stored name that reads as a formula, guarded",
+      { kind: "settings", slug: "webhooks", label: "=HYPERLINK(1)" },
+      false,
+      "'=HYPERLINK(1)",
+    ],
+    [
       "a key that is gone",
       { kind: "key", id: "k-9", label: null, exists: false },
       false,
