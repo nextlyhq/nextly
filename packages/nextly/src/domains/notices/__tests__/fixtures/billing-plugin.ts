@@ -78,7 +78,7 @@ export function billingPlugin(): {
       // Tells the invoice's owner once the settling transaction commits.
       ctx.events.on<{ to: string; number: string }>(
         INVOICE_SETTLED,
-        async payload => {
+        async ({ payload }) => {
           try {
             await ctx.notices?.record(INVOICE_PAID, {
               to: [payload.to],

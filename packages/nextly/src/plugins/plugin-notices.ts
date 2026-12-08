@@ -188,6 +188,14 @@ async function logged<R>(
       operation,
       noticeKind: keyOf(kind),
       error: error instanceof Error ? error.message : String(error),
+      // A NextlyError's public message is generic for some codes; what
+      // failed is in its log context.
+      ...(NextlyError.is(error)
+        ? {
+            reason: error.logContext?.reason,
+            detail: error.logContext?.detail ?? error.logMessage,
+          }
+        : {}),
     });
     throw error;
   }
