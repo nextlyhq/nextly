@@ -42,20 +42,31 @@ import {
 } from "../../dashboard/table-presence";
 import { quoteIdent } from "../../schema/pipeline/sql-templates/identifier-quoting";
 import { quoteSqlLiteral } from "../../schema/utils/sql-literal";
+import { parsedValue } from "../../../shared/lib/json-column-value";
+import { isPlainObject } from "../../../shared/lib/plain-copy";
 import {
+  DOCUMENT_REVISION_COLUMN,
   readLanguageRevisions,
   type SelectsRows,
 } from "../../versions/document-revision";
-import { languageCounterInVersion } from "../../versions/stale-version";
+import {
+  languageCounterInVersion,
+  storedVersionOf,
+} from "../../versions/stale-version";
 import { documentTexts } from "../pipeline/document-texts";
 import {
   isTextPath,
   rowProvenancePath,
+  type UnitAddress,
   unitField,
   unitProvenancePath,
 } from "../pipeline/unit-address";
 import { unitValueIn } from "../pipeline/unit-value";
-import { holdsText, type SharedStructureShape } from "../shared-structure";
+import {
+  holdsText,
+  rowKeys,
+  type SharedStructureShape,
+} from "../shared-structure";
 
 import {
   ownEntry,
@@ -121,9 +132,18 @@ export interface ProvenanceWrite {
   /**
    * Each of the document's languages' counters as they stand, read on the write's transaction:
    * what a copy's `sourceRevision` is compared with. Absent, no copy can be shown to come from
-   * the source as it is.
+   * the source as it is — unless the write says which revision its document's own row stood at
+   * before it ({@link ProvenanceWrite.ownRevision}), for a document whose languages keep no
+   * counters of their own.
    */
   languageRevisions?: ReadonlyMap<string, number>;
+  /**
+   * The document's own row's revision as the write read it, before the write moved it. A document
+   * whose translated values keep no translation table — a collection or Single whose only text is
+   * a top-level component's — counts every language on that row, so a copy's `sourceRevision` is
+   * compared with it where {@link ProvenanceWrite.languageRevisions} names no counters.
+   */
+  ownRevision?: number;
   /** The site's default language: the source every other language is made from. */
   defaultLocale: string;
   savedBy?: RequestActor;
@@ -177,9 +197,19 @@ function copiedFromCurrentSource(
 ): boolean {
   if (claim.sourceRevision === undefined) return false;
   const now = write.languageRevisions?.get(claim.sourceLocale);
+  if (now !== undefined) {
+    return (
+      languageCounterInVersion(claim.sourceRevision, claim.sourceLocale) === now
+    );
+  }
+  // A document whose languages keep no counters of their own — its translated values live on its
+  // own row — says which version of the source it read with the version the row stood at: the
+  // copy is of the source as it stands when that is the revision the write read before it moved
+  // it. Where the write names no such revision, nothing shows the copy current.
   return (
-    now !== undefined &&
-    languageCounterInVersion(claim.sourceRevision, claim.sourceLocale) === now
+    write.languageRevisions === undefined &&
+    write.ownRevision !== undefined &&
+    storedVersionOf(claim.sourceRevision)?.main === write.ownRevision
   );
 }
 
@@ -376,10 +406,14 @@ function withTexts<T extends ProvenanceWrite>(write: T): WriteWithTexts<T> {
     if (taken.has(compared)) continue;
     taken.add(compared);
     const at = unitValueIn(write.values, address);
-    // A text a patch leaves out is stored as it was: it is neither written nor cleared.
+    // A text a patch leaves out is stored as it was: it is neither written nor cleared. One a
+    // patch cleared, by naming a container on the way as null, is written: it joins the texts at
+    // the value it now holds, nothing.
     if (write.patchedContainers?.has(unitField(address)) === true) {
       kept.add(path);
-      if (!at.found) continue;
+      if (!at.found && !clearedContainerInside(write.values, address)) {
+        continue;
+      }
     }
     texts.add(path);
     values[path] = at.found ? at.value : null;
@@ -396,6 +430,40 @@ function withTexts<T extends ProvenanceWrite>(write: T): WriteWithTexts<T> {
     kept,
     containers: new Set(containers),
   };
+}
+
+/**
+ * Whether the way `address` takes through `values` passes a container the write cleared: one it
+ * names with an explicit null. `unitValueIn` reads a text as not found both where a container on
+ * the way is cleared and where a key the write does not name ends the way — a text left out, which
+ * a patch keeps as it was — and the two mean different records, so this walks again, mirroring
+ * `stepInto`, to tell them apart. A cleared container is a strict parsed null: a key the write
+ * names with `null`, never one it leaves out.
+ */
+function clearedContainerInside(
+  values: Readonly<Record<string, unknown>>,
+  address: UnitAddress
+): boolean {
+  let level: unknown = values;
+  for (const segment of address) {
+    const value = parsedValue(level);
+    if (!isPlainObject(value)) return false;
+    if ("field" in segment) {
+      if (!Object.hasOwn(value, segment.field)) return false;
+      const next = value[segment.field];
+      // The container stands cleared, and the address keeps walking inside it:
+      // the text at the end of the address went with it. A null at the text's
+      // own key is found as the text's value, and never reaches this walk.
+      if (parsedValue(next) === null) return true;
+      level = next;
+      continue;
+    }
+    if (!Array.isArray(value) || !("row" in segment)) return false;
+    const index = rowKeys(value).indexOf(segment.row);
+    if (index === -1) return false;
+    level = value[index];
+  }
+  return false;
 }
 
 /**
@@ -1173,6 +1241,22 @@ export async function copySourceRevisions(
   });
   // A language with no translation row yet holds no counter: it reads as 0, as a version does.
   return counters.get(args.entryId) ?? new Map<string, number>();
+}
+
+/**
+ * The revision a document's own row stood at, as `row` holds it: what a write hands to
+ * {@link ProvenanceWrite.ownRevision}, read before the write moves the row. Undefined where the
+ * row is not there, or where its revision is none a counter can be — a row kept from before the
+ * column was added records a copy as unproven rather than failing the write.
+ */
+export function ownRevisionOf(
+  row: Record<string, unknown> | null | undefined
+): number | undefined {
+  const raw = row?.[DOCUMENT_REVISION_COLUMN];
+  const value = typeof raw === "string" ? Number(raw) : raw;
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
+    ? value
+    : undefined;
 }
 
 /** A write's values and, where it puts a held draft live, that it does. */

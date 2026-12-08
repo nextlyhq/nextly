@@ -109,7 +109,10 @@ function column(alias: Alias, name: string): SQL {
  *
  * One that records its source as moved ({@link SOURCE_FINGERPRINT_MOVED}) differs whatever the
  * source's records say, or say nothing: it was made from a version that is gone, and where no
- * record of the source can be made, nothing else would ever find it so.
+ * record of the source can be made, nothing else would ever find it so. A row whose own
+ * fingerprint was never recorded is not one of those — a moved one names the version it was
+ * made from — and COALESCE keeps the answer FALSE where the comparison reads NULL, so such a
+ * row stays in what cannot tell it rather than dropping out of it.
  */
 function sourceValueComparedSql(
   target: Alias,
@@ -127,7 +130,7 @@ function sourceValueComparedSql(
     AND ${column(SOURCE, "value_fingerprint")} ${compare} ${column(target, "source_fingerprint")}
   )`;
   return answer === "differs"
-    ? sql`(${column(target, "source_fingerprint")} = ${SOURCE_FINGERPRINT_MOVED} OR ${compared})`
+    ? sql`(COALESCE(${column(target, "source_fingerprint")} = ${SOURCE_FINGERPRINT_MOVED}, FALSE) OR ${compared})`
     : compared;
 }
 

@@ -310,6 +310,7 @@ import {
   discardDraftProvenance,
   forgetDocumentProvenance,
   forgetRemovedRowsProvenance,
+  ownRevisionOf,
   recordUnrecordedBehind,
   recordWrittenValues,
   translationProvenancePresent,
@@ -390,6 +391,7 @@ import {
 import {
   bumpDocumentRevision,
   changerColumns,
+  DOCUMENT_REVISION_COLUMN,
   documentVersionOn,
   mainRowBump,
   revisionBumpColumns,
@@ -15907,6 +15909,24 @@ export class CollectionMutationService extends BaseService {
             columns: placed.map(written => written.column),
           })
         : undefined;
+    // A write with no translation row of its own keeps every language's
+    // values, and so every language's counter, on the row this update is
+    // about to move: where it claims a copy, the row's revision as it stands
+    // is read first, so the copy is judged against the source as the write
+    // found it (`recordWrittenProvenance`).
+    const ownRevisionBeforeUpdate =
+      args.translation === null &&
+      args.provenance?.claims !== undefined &&
+      Object.values(args.provenance.claims).some(
+        writeClaim => writeClaim.origin === "copy"
+      )
+        ? ownRevisionOf(
+            await tx.selectOne<Record<string, unknown>>(args.tableName, {
+              where: this.whereEq("id", args.entryId),
+              columns: [DOCUMENT_REVISION_COLUMN],
+            })
+          )
+        : undefined;
     await tx.update(
       args.tableName,
       args.columns,
@@ -15944,6 +15964,7 @@ export class CollectionMutationService extends BaseService {
         componentWrite: args.componentWrite,
         parentTable: args.tableName,
         provenance: args.provenance,
+        ownRevision: ownRevisionBeforeUpdate,
       });
     }
     // A repeater's rows removed from its one structure take their
@@ -16062,6 +16083,12 @@ export class CollectionMutationService extends BaseService {
         /** The part written: live by default, or the language's held draft. */
         partState?: "live" | "draft";
       };
+      /**
+       * The document's own row's revision as the write read it before moving it, where the
+       * languages' counters live on that row: what a copy's claim is judged against, when the
+       * write keeps no translation table for one to be read from.
+       */
+      ownRevision?: number;
     }
   ): Promise<void> {
     const { translation, provenance } = args;
@@ -16122,6 +16149,7 @@ export class CollectionMutationService extends BaseService {
           claims: provenance.claims,
         }
       ),
+      ownRevision: args.ownRevision,
       promotesDraft: provenance.promotesDraft,
       defaultLocale: this.localization.defaultLocale,
       savedBy: args.savedBy,
@@ -16359,6 +16387,12 @@ export class CollectionMutationService extends BaseService {
         claims?: ProvenanceClaims;
         promotesDraft: boolean;
       };
+      /**
+       * The document's own row's revision as the write read it before moving it, where the
+       * languages' counters live on that row: what a copy's claim is judged against, when the
+       * write keeps no translation table for one to be read from.
+       */
+      ownRevision?: number;
     }
   ): Promise<void> {
     if (Object.keys(args.saved).length === 0) return;
@@ -16374,6 +16408,7 @@ export class CollectionMutationService extends BaseService {
       componentWrite: { data: args.saved, fields: args.fields },
       parentTable: args.parentTable,
       provenance: args.provenance,
+      ownRevision: args.ownRevision,
     });
   }
 
@@ -20417,6 +20452,23 @@ export class CollectionMutationService extends BaseService {
           // write locale's translation is upserted with it where
           // `upsertsTranslation` says so: a wildcard only for the values of
           // the draft it promotes.
+          // A write with no translation row of its own keeps every language's
+          // values, and so every language's counter, on the row the update is
+          // about to move: where it claims a copy, the row's revision as it
+          // stands is read first, so the copy is judged against the source as
+          // the write found it.
+          const ownRevisionBeforeUpdate =
+            !localizedUpdate &&
+            Object.values(provenanceClaims ?? {}).some(
+              writeClaim => writeClaim.origin === "copy"
+            )
+              ? ownRevisionOf(
+                  await tx.selectOne<Record<string, unknown>>(tableName, {
+                    where: this.whereEq("id", params.entryId),
+                    columns: [DOCUMENT_REVISION_COLUMN],
+                  })
+                )
+              : undefined;
           if (!storeAsWorkingDraft) {
             languageBefore = await this.writeRowAndTranslation(tx, {
               tableName,
@@ -20539,6 +20591,7 @@ export class CollectionMutationService extends BaseService {
                   claims: provenanceClaims,
                   promotesDraft: Boolean(promotedDraft),
                 },
+                ownRevision: ownRevisionBeforeUpdate,
               });
             }
             await this.forgetRemovedComponentRows(tx, {
@@ -20902,9 +20955,16 @@ export class CollectionMutationService extends BaseService {
                 refuseWith(await this.heldEditRefusal(draftWrite));
                 // Where the held values came from, recorded as the language's
                 // draft: what is live keeps its own record until a publish.
+                // A collection with no translation table of its own has no
+                // row to name the language: its held component text is
+                // recorded in the one its live save records it in, so a
+                // publish moves the draft's record live with the text.
                 await this.recordWrittenProvenance(tx, {
                   entryId: params.entryId,
-                  translation: localizedUpdate,
+                  translation: localizedUpdate ?? {
+                    writeLocale:
+                      this.componentSnapshotLocale(params.locale) ?? "",
+                  },
                   savedBy: actorForWrite(params.actor, params.user),
                   componentWrite: { data: componentFieldData, fields },
                   parentTable: tableName,
@@ -25998,6 +26058,23 @@ export class CollectionMutationService extends BaseService {
       }
       // Skip the live-row UPDATE for a held edit; the pending change is stored
       // below instead.
+      // A write with no translation row of its own keeps every language's
+      // values, and so every language's counter, on the row this update is
+      // about to move: where it claims a copy, the row's revision as it
+      // stands is read first, so the copy is judged against the source as the
+      // write found it.
+      const ownRevisionBeforeUpdate =
+        !localizedUpdate &&
+        Object.values(provenance.claims ?? {}).some(
+          writeClaim => writeClaim.origin === "copy"
+        )
+          ? ownRevisionOf(
+              await tx.selectOne<Record<string, unknown>>(tableName, {
+                where: this.whereEq("id", entryId),
+                columns: [DOCUMENT_REVISION_COLUMN],
+              })
+            )
+          : undefined;
       const [updated] = storeAsWorkingDraft
         ? [existingEntry]
         : await tx.update<unknown>(
@@ -26465,30 +26542,45 @@ export class CollectionMutationService extends BaseService {
           localizedUpdate?.writeLocale ??
           this.componentSnapshotLocale(undefined);
         if (componentLocale !== null) {
-          await this.recordComponentProvenance(tx, {
-            entryId,
-            locale: componentLocale,
-            companionTableName: localizedUpdate?.companionTableName,
-            saved: { ...callerComponents, ...restoredComponents },
-            fields,
-            parentTable: tableName,
-            savedBy: actorForWrite(params.actor, params.user),
-            provenance: {
-              collectionName: params.collectionName,
-              claims: provenance.claims,
-              promotesDraft: false,
-            },
-          });
+          // Recording where the components' text came from, and forgetting an
+          // instance the update removed, run after the row was written: a
+          // failure of either is one the batch must roll back, not soften into
+          // a per-item failure that commits rows whose recording never landed,
+          // so both are marked write-integrity failures as the companion block
+          // above marks its own.
+          try {
+            await this.recordComponentProvenance(tx, {
+              entryId,
+              locale: componentLocale,
+              companionTableName: localizedUpdate?.companionTableName,
+              saved: { ...callerComponents, ...restoredComponents },
+              fields,
+              parentTable: tableName,
+              savedBy: actorForWrite(params.actor, params.user),
+              provenance: {
+                collectionName: params.collectionName,
+                claims: provenance.claims,
+                promotesDraft: false,
+              },
+              ownRevision: ownRevisionBeforeUpdate,
+            });
+          } catch (error: unknown) {
+            throw markWriteIntegrityFailure(error);
+          }
         }
         // An instance the update removed goes in every language with its rows,
         // so its text's records and suggestions go with it, as on the other
         // update path. Only the fields this update gave are read.
-        await this.forgetRemovedComponentRows(tx, {
-          entryId,
-          collectionName: params.collectionName,
-          saved: { ...callerComponents, ...restoredComponents },
-          fields,
-        });
+        try {
+          await this.forgetRemovedComponentRows(tx, {
+            entryId,
+            collectionName: params.collectionName,
+            saved: { ...callerComponents, ...restoredComponents },
+            fields,
+          });
+        } catch (error: unknown) {
+          throw markWriteIntegrityFailure(error);
+        }
         // Which media items the entry uses now, from what this update stored.
         // A held edit stored nothing, so it changes nothing here either.
         await this.recordEntryMediaUsage(tx, {

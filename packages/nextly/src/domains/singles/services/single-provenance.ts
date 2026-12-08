@@ -91,6 +91,13 @@ export interface SingleProvenanceWrite {
   /** The Single's translation table, which holds each language's counter. */
   languagesTable?: string;
   /**
+   * The Single's own row's revision as the write read it, before the write moved it. A Single
+   * whose translated values keep no translation table — its only text is a top-level component's —
+   * counts every language on that row, so a copy's `sourceRevision` is compared with it where
+   * `languagesTable` names none.
+   */
+  ownRevision?: number;
+  /**
    * That table as it is read, for the values the translations written are made from. A write in
    * the default language, which is made from no other, names none.
    */
@@ -487,6 +494,7 @@ export async function recordSingleProvenance(
       entryId: write.entryId,
       claims: write.claims,
     }),
+    ownRevision: write.ownRevision,
     jsonFields: new Set(
       write.localizedFields
         .filter(field => field.json === true)

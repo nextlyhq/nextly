@@ -35,8 +35,8 @@ interface ComponentTable {
   tableName: string;
   /** Its companion, where each language's text of an instance is. */
   companionTableName: string;
-  /** The companion's columns, by field name. */
-  columns: readonly { name: string; column: string }[];
+  /** The companion's columns, by field name, each with whether its storage is JSON. */
+  columns: readonly { name: string; column: string; json: boolean }[];
 }
 
 /** One component field of the document's own, with the shape it translates by. */
@@ -140,6 +140,7 @@ async function componentTableOf(
     columns: companion.localizedFields.map(ref => ({
       name: ref.name,
       column: ref.column,
+      json: ref.json === true,
     })),
   };
 }
@@ -214,9 +215,10 @@ async function instanceIdsOf(
 }
 
 /**
- * One instance's text as the companion holds it: each field's own value by name, a column that
- * kept JSON as text read back to the value it encodes, plain text as the text it is —
- * `parsedValue` would take "meta" for nothing.
+ * One instance's text as the companion holds it: each field's own value by name, a column whose
+ * storage is JSON read back to the value it encodes, plain text as the text it is —
+ * `parsedValue` would take "meta" for nothing, and a plain text that reads as JSON (`[1, 2]`)
+ * would lose the fingerprint it was saved with.
  */
 function instanceLevelOf(
   row: Record<string, unknown>,
@@ -224,7 +226,7 @@ function instanceLevelOf(
 ): Record<string, unknown> {
   const level: Record<string, unknown> = {};
   for (const column of columns) {
-    level[column.name] = writtenValueOf(row[column.column], true);
+    level[column.name] = writtenValueOf(row[column.column], column.json);
   }
   return level;
 }
