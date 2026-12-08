@@ -44,7 +44,11 @@ import {
   type RowView,
 } from "./activity-row-model";
 import type { TargetRef } from "./activity-sentences";
-import { ActivityDetailPanel, type DetailContext } from "./ActivityDetailPanel";
+import {
+  ActivityDetailPanel,
+  type DetailContext,
+  type DetailState,
+} from "./ActivityDetailPanel";
 import {
   ActivityLogBody,
   CountLine,
@@ -183,26 +187,32 @@ function namesOf(
   };
 }
 
-/** What the details panel is handed, from the page's clock, choices and links. */
-function detailContextOf(parts: {
+/**
+ * What the details panel is handed, from the page's clock, choices and
+ * links, and the permissions' names while a role's permissions row is open
+ * (`detail`).
+ */
+function useDetailContext(parts: {
   clock: SiteClock;
   zone: string;
   hrefOf: (ref: TargetRef) => string | undefined;
   collection: (slug: string) => string;
   role: ((id: string) => string | undefined) | undefined;
-  permission: ((id: string) => string | undefined) | undefined;
+  detail: DetailState | null;
   choices: ActivityLogFilterChoices | undefined;
   session: string | undefined;
   onWho: (who: string) => void;
   onSession: (session: string) => void;
 }): DetailContext {
-  const { choices } = parts;
+  const { choices, detail, ...rest } = parts;
+  const permission = usePermissionNames(detail);
   const labelIn = (
     list: readonly ActivityLogChoice[] | undefined,
     id: string
   ) => list?.find(choice => choice.id === id)?.label;
   return {
-    ...parts,
+    ...rest,
+    permission,
     actionLabel: id => labelIn(choices?.actions, id),
     sourceLabel: id => labelIn(choices?.sources, id),
     // AI is on where the read offers the agent filter; until it answers, no
@@ -362,21 +372,19 @@ export function ActivityLogScreen({
   const refused = useRefusedFilters(list.error, filters, filterKey, address);
   const more = useLoadMore(list, rows.length, filterKey);
   const row = useOpenRow(openRowOf(address), rows, list.isLoading, rowContext);
-  // The permissions' names, read only while a role's permissions row is open.
-  const permission = usePermissionNames(row.detail);
   // A filter set from the panel replaces the entry opening it added.
   const filterFromPanel = (next: Filters) => {
     row.release();
     writeFilters(next, address, true);
   };
 
-  const detailContext = detailContextOf({
+  const detailContext = useDetailContext({
     clock,
     zone,
     hrefOf,
     collection,
     role: rowContext.names.role,
-    permission,
+    detail: row.detail,
     choices,
     session: filters.session,
     onWho: who => filterFromPanel({ ...NO_FILTERS, who }),
