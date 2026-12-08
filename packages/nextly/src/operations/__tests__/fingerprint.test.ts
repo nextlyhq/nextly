@@ -101,6 +101,14 @@ describe("the fingerprint", () => {
     expect(fingerprintOf(bytes(1, 2))).not.toBe(fingerprintOf(bytes(1, 3)));
   });
 
+  it("tells true from false and from the numbers a database may store them as, and reads -0 as 0", () => {
+    const of = (value: unknown) =>
+      fingerprintOf({ ...PARTS, target: { value } });
+    const answers = [of(true), of(false), of(1), of(0), of("true")];
+    expect(new Set(answers).size).toBe(answers.length);
+    expect(of(-0)).toBe(of(0));
+  });
+
   it("leaves out a key whose value is undefined, as a stored row would", () => {
     expect(
       fingerprintOf({ ...PARTS, target: { ...PARTS.target, gone: undefined } })

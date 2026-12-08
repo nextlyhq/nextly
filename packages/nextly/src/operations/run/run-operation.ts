@@ -36,6 +36,7 @@ import type {
 import type { ListedOperation } from "../list";
 
 import { accessFor } from "./access";
+import type { ApprovalQuestion } from "./approval";
 import { makePlan } from "./plan";
 import {
   RUN_EXIT_CODES,
@@ -144,6 +145,93 @@ async function planFor(
   }
 }
 
+/** The plan an outcome carries: none for an operation that makes none. */
+function withPlan(plan: OperationPlan | null): { plan?: OperationPlan } {
+  return plan === null ? {} : { plan };
+}
+
+/** A request that passed every check before planning: its parsed input and its access. */
+interface Checked {
+  readonly input: unknown;
+  readonly access: OperationAccess;
+}
+
+/**
+ * The checks before anything is read: the request's shape, the input, the
+ * door, then the access, in that order. Each is a precondition, so a refusal
+ * here comes before the operation's own code is called at all.
+ */
+async function checked(
+  op: RunnableOperation,
+  request: OperationRunRequest
+): Promise<Checked | { outcome: OperationRunOutcome }> {
+  const shapeProblem = requestProblem(op, request);
+  if (shapeProblem !== undefined) return { outcome: shapeProblem };
+
+  const parsed = await parsedInput(op, request.input);
+  if ("outcome" in parsed) return parsed;
+
+  if (!op.doors.includes(request.door)) {
+    return {
+      outcome: ended("refused", {
+        error: operationDoorRefused(op.command, request.door, op.doors),
+      }),
+    };
+  }
+
+  const access = await accessFor(op, request.door, request.caller);
+  if (access.kind === "refused") {
+    return { outcome: ended("refused", { error: access.error }) };
+  }
+  return { input: parsed.value, access: access.access };
+}
+
+/**
+ * What the approval rules are asked: the run's level from its plan (raised
+ * by its input and target), or the declared one for a read with no plan.
+ */
+function approvalQuestion(
+  op: RunnableOperation,
+  request: OperationRunRequest,
+  plan: OperationPlan | null
+): ApprovalQuestion {
+  return {
+    operation: { id: op.id, command: op.command },
+    door: request.door,
+    caller: request.caller.kind,
+    level: plan?.level ?? op.level,
+    alwaysAllow: plan?.alwaysAllow ?? op.alwaysAllow,
+    effects: op.effects,
+    triggers: plan?.triggers ?? [],
+    planId: plan?.id ?? null,
+  };
+}
+
+/** Hands the plan to the approval rules, and runs the operation's own code only if they say so. */
+async function decidedAndRun(
+  op: RunnableOperation,
+  request: OperationRunRequest,
+  { input, access }: Checked,
+  plan: OperationPlan | null,
+  dependencies: OperationRunDependencies
+): Promise<OperationRunOutcome> {
+  const answer = await dependencies.approval.decide(
+    approvalQuestion(op, request, plan)
+  );
+  if (answer.kind === "hold") {
+    return ended("held", { approval: answer.approval, ...withPlan(plan) });
+  }
+  if (answer.kind === "refuse") {
+    return ended("refused", { error: answer.error, ...withPlan(plan) });
+  }
+  try {
+    const result = await op.run({ door: request.door, access, plan }, input);
+    return ended("done", { result, ...withPlan(plan) });
+  } catch (error) {
+    return ended("failed", { error, ...withPlan(plan) });
+  }
+}
+
 /**
  * Runs `op` as `request` asks, through every step above, and answers how it
  * ended. Never throws for anything the operation's own code does: a failure
@@ -154,68 +242,26 @@ export async function runOperation(
   request: OperationRunRequest,
   dependencies: OperationRunDependencies
 ): Promise<OperationRunOutcome> {
-  const shapeProblem = requestProblem(op, request);
-  if (shapeProblem !== undefined) return shapeProblem;
+  const ready = await checked(op, request);
+  if ("outcome" in ready) return ready.outcome;
 
-  const parsed = await parsedInput(op, request.input);
-  if ("outcome" in parsed) return parsed.outcome;
-  const input = parsed.value;
-
-  if (!op.doors.includes(request.door)) {
-    return ended("refused", {
-      error: operationDoorRefused(op.command, request.door, op.doors),
-    });
-  }
-
-  const access = await accessFor(op, request.door, request.caller);
-  if (access.kind === "refused") {
-    return ended("refused", { error: access.error });
-  }
-
-  const planned = await planFor(op, request, input, access.access);
+  const planned = await planFor(op, request, ready.input, ready.access);
   if ("outcome" in planned) return planned.outcome;
   const { plan } = planned;
 
-  if (request.dryRun === true) return ended("planned", plan ? { plan } : {});
+  if (request.dryRun === true) return ended("planned", withPlan(plan));
 
+  // A plan is made for every bound run (`requestProblem` refuses binding an
+  // operation that makes none), so the comparison always has one to read.
   if (
     request.boundTo !== undefined &&
-    plan !== null &&
-    plan.fingerprint !== request.boundTo.fingerprint
+    plan?.fingerprint !== request.boundTo.fingerprint
   ) {
     return ended("refused", {
-      plan,
-      error: operationPlanChanged(op.command, plan.id),
+      ...withPlan(plan),
+      error: operationPlanChanged(op.command, plan?.id ?? "none"),
     });
   }
 
-  const answer = await dependencies.approval.decide({
-    operation: { id: op.id, command: op.command },
-    door: request.door,
-    caller: request.caller.kind,
-    level: plan?.level ?? op.level,
-    alwaysAllow: plan?.alwaysAllow ?? op.alwaysAllow,
-    effects: op.effects,
-    triggers: plan?.triggers ?? [],
-    planId: plan?.id ?? null,
-  });
-  if (answer.kind === "hold") {
-    return ended("held", {
-      approval: answer.approval,
-      ...(plan ? { plan } : {}),
-    });
-  }
-  if (answer.kind === "refuse") {
-    return ended("refused", { error: answer.error, ...(plan ? { plan } : {}) });
-  }
-
-  try {
-    const result = await op.run(
-      { door: request.door, access: access.access, plan },
-      input
-    );
-    return ended("done", { result, ...(plan ? { plan } : {}) });
-  } catch (error) {
-    return ended("failed", { error, ...(plan ? { plan } : {}) });
-  }
+  return decidedAndRun(op, request, ready, plan, dependencies);
 }

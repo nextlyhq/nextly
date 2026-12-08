@@ -89,16 +89,18 @@ function writtenObject(value: object, path: string, open: Set<object>): string {
     if (Array.isArray(value)) {
       return `[${Array.from(value, (item: unknown, index) => written(item, `${path}[${index}]`, open)).join(",")}]`;
     }
-    const entries = Object.entries(value)
-      // A key whose value is undefined is not stored, so it is not part of
-      // what a run would change.
-      .filter(([, entry]) => entry !== undefined)
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-      .map(
-        ([key, entry]) =>
-          `${JSON.stringify(key)}:${written(entry, `${path}.${key}`, open)}`
-      );
-    return `{${entries.join(",")}}`;
+    const fields = value as Record<string, unknown>;
+    // Sorted by code unit, so one set of keys has one order. A key whose
+    // value is undefined is not stored, so it is not part of what a run
+    // would change.
+    const keys = Object.keys(fields)
+      .filter(key => fields[key] !== undefined)
+      .sort();
+    const pairs = keys.map(
+      key =>
+        `${JSON.stringify(key)}:${written(fields[key], `${path}.${key}`, open)}`
+    );
+    return `{${pairs.join(",")}}`;
   } finally {
     open.delete(value);
   }
