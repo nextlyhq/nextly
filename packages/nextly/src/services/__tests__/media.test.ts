@@ -636,6 +636,70 @@ describe("MediaService", () => {
       expect(result.statusCode).toBe(500);
       expect(result.message).toBe("Failed to upload media");
       expect(result.data).toBeNull();
+      // The thumbnails it stored before the original are removed again.
+      expect(
+        mockStorageDelete.mock.calls.map(call => String(call[0])).sort()
+      ).toEqual([
+        "thumb_320_photo.webp",
+        "thumb_96_photo.webp",
+        "thumb_photo.jpg",
+      ]);
+    });
+
+    it("removes the stored thumbnails when the record cannot be written", async () => {
+      mockStorageUpload.mockImplementation(
+        async (_buffer: Buffer, options: { filename: string }) => ({
+          url: `https://test.com/${options.filename}`,
+          path: options.filename,
+        })
+      );
+      const insert = vi
+        .spyOn(testDb.adapter, "transaction")
+        .mockRejectedValueOnce(new Error("database refused the insert"));
+
+      const result = await mediaService.uploadMedia({
+        file: Buffer.from("image-data"),
+        filename: "photo.jpg",
+        mimeType: "image/jpeg",
+        size: 1024,
+        uploadedBy: testUserId,
+      });
+
+      expect(result.success).toBe(false);
+      expect(
+        mockStorageDelete.mock.calls.map(call => String(call[0])).sort()
+      ).toEqual([
+        "thumb_320_photo.webp",
+        "thumb_96_photo.webp",
+        "thumb_photo.jpg",
+      ]);
+      insert.mockRestore();
+    });
+
+    it("says once, not once a part, that an image could not be made into anything", async () => {
+      mockUploadDerivatives.mockResolvedValueOnce({
+        thumbnail: null,
+        adminThumbnails: {},
+        mainColor: null,
+        failed: ["thumbnail", "thumbnail96", "thumbnail320", "mainColor"],
+      });
+      const warn = vi.spyOn(testLogger, "warn");
+
+      const result = await mediaService.uploadMedia({
+        file: Buffer.from("image-data"),
+        filename: "photo.jpg",
+        mimeType: "image/jpeg",
+        size: 1024,
+        uploadedBy: testUserId,
+      });
+
+      expect(result.success).toBe(true);
+      const said = warn.mock.calls
+        .map(call => String(call[0]))
+        .filter(line => line.includes("Could not make"));
+      expect(said).toHaveLength(1);
+      expect(said[0]).toContain(result.data!.id);
+      warn.mockRestore();
     });
   });
 

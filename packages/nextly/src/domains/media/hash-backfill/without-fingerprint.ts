@@ -7,8 +7,8 @@
  * - `thumbnail96Url`, `thumbnail320Url` and `mainColor` are the admin's own:
  *   its list rows' and tiles' thumbnails and the color a tile holds its space
  *   with. Never offered to the website, so a populated upload field, the
- *   Direct API and the public media mount do not carry them; the admin's
- *   gated mount adds them back to its own answers.
+ *   Direct API, the public media mount and a media event's payload do not
+ *   carry them; the admin's gated mount adds them back to its own answers.
  *
  * Every read that returns stored media rows passes them through here. One
  * implementation, so the media library, a populated upload field and a
@@ -17,26 +17,47 @@
  * @module domains/media/hash-backfill/without-fingerprint
  */
 
+/** The admin's own media fields, as a read names them. */
+type AdminOnlyField = "thumbnail96Url" | "thumbnail320Url" | "mainColor";
+
 /** The fields a media read never hands out. */
-type StoredOnlyField =
-  | "sha256"
-  | "thumbnail96Url"
-  | "thumbnail320Url"
-  | "mainColor";
+type StoredOnlyField = "sha256" | AdminOnlyField;
 
 /**
- * `row` without the fields kept for core's own use. Returns a new object and
- * does not mutate.
+ * The admin's own fields, by the name a read gives them and by their column's
+ * name, which a row read raw carries instead.
+ */
+const ADMIN_ONLY_KEYS = [
+  "thumbnail96Url",
+  "thumbnail320Url",
+  "mainColor",
+  "thumbnail_96_url",
+  "thumbnail_320_url",
+  "main_color",
+] as const;
+
+/**
+ * `row` without the admin's own media fields, in either spelling: what every
+ * media answer outside the admin's gated mount, and every media event's
+ * payload, carries. Returns a new object and does not mutate.
+ */
+export function withoutAdminMediaFields<T extends object>(
+  row: T
+): Omit<T, AdminOnlyField> {
+  const rest: Record<string, unknown> = { ...row };
+  for (const key of ADMIN_ONLY_KEYS) delete rest[key];
+  return rest as Omit<T, AdminOnlyField>;
+}
+
+/**
+ * `row` without the fields kept for core's own use: its fingerprint and the
+ * admin's own fields. Returns a new object and does not mutate.
  */
 export function withoutFingerprint<T extends object>(
   row: T
 ): Omit<T, StoredOnlyField> {
-  const {
-    sha256: _fingerprint,
-    thumbnail96Url: _list,
-    thumbnail320Url: _tile,
-    mainColor: _color,
-    ...rest
-  } = row as T & Partial<Record<StoredOnlyField, unknown>>;
-  return rest;
+  const { sha256: _fingerprint, ...rest } = withoutAdminMediaFields(
+    row
+  ) as Omit<T, AdminOnlyField> & { sha256?: unknown };
+  return rest as Omit<T, StoredOnlyField>;
 }

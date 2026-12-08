@@ -51,7 +51,11 @@ import {
 } from "./remove-stored-files";
 import { revalidateMedia } from "./revalidate-media";
 import { StoredFileSearchReader } from "./stored-file-search";
-import { copiesToRemove, storedFilesOf } from "./stored-files";
+import {
+  copiesToRemove,
+  storedFilesOf,
+  type MediaFilesRecord,
+} from "./stored-files";
 import {
   forgetKeptFiles,
   recordKeptFiles,
@@ -62,6 +66,15 @@ import {
   readWithinOneBuild,
   usedByAddress,
 } from "./usage/media-usage-store";
+
+/**
+ * A media row as this reads it: the published media shape with the admin's
+ * own fields, which the row carries and which work out which files it has.
+ */
+type MediaRow = Media &
+  Pick<MediaFilesRecord, "thumbnail96Url" | "thumbnail320Url"> & {
+    mainColor?: string | null;
+  };
 
 /** The new file, as the upload checks have passed it. */
 export interface ReplacementFile {
@@ -135,7 +148,7 @@ async function refuseBrokenImage(
 
 /** What the row records of the new file, once it is stored. */
 function replacementChanges(
-  current: Media,
+  current: MediaRow,
   file: ReplacementFile,
   stored: UploadResult,
   derived: StoredDerivatives | null,
@@ -177,7 +190,7 @@ function replacementChanges(
 /** Store the new file and, for an image, its thumbnails and main color. */
 async function storeReplacement(
   deps: ReplaceMediaFileDeps,
-  current: Media,
+  current: MediaRow,
   file: ReplacementFile
 ): Promise<StoredReplacement> {
   const image = isImageMimeType(file.mimeType);
@@ -225,7 +238,7 @@ async function removeNewFiles(
  */
 async function keptOutsideTheRecord(
   deps: ReplaceMediaFileDeps,
-  previous: Media
+  previous: MediaRow
 ): Promise<boolean> {
   if (!(await mediaUsagePresent(deps.adapter, deps.logger))) return true;
   const held = previous.url ? await deps.addressHolders(previous.url) : 0;
@@ -257,7 +270,7 @@ async function namedByAddress(
  * since the replacement's file has a new key and copies of its own.
  */
 function oldFilesOf(
-  current: Media,
+  current: MediaRow,
   replacement: StoredReplacement,
   keepsCopies: boolean
 ): ReplacedRecord["files"] {
@@ -288,7 +301,7 @@ function oldFilesOf(
 async function settleOldFiles(
   deps: ReplaceMediaFileDeps,
   mediaId: string,
-  previous: Media,
+  previous: MediaRow,
   replacement: StoredReplacement
 ): Promise<void> {
   const files = oldFilesOf(
@@ -334,18 +347,18 @@ export async function replaceMediaFile(
   actor?: RequestActor
 ): Promise<Media> {
   const where = { and: [{ column: "id", op: "=" as const, value: mediaId }] };
-  const [before] = await deps.adapter.select<Media>("media", { where });
+  const [before] = await deps.adapter.select<MediaRow>("media", { where });
   if (!before) throw NextlyError.notFound({ logContext: { mediaId } });
 
   // Stored before the transaction opens, so slow storage never holds the
   // row's lock.
   const replacement = await storeReplacement(deps, before, file);
 
-  let replaced: { previous: Media; next: Media } | null = null;
+  let replaced: { previous: MediaRow; next: MediaRow } | null = null;
   try {
     replaced = await deps.adapter.transaction(async tx => {
       await tx.lockRow("media", mediaId);
-      const [current] = await tx.select<Media>("media", { where });
+      const [current] = await tx.select<MediaRow>("media", { where });
       if (!current) return null;
       await tx.update("media", replacement.changes, where);
       const next = { ...current, ...replacement.changes };

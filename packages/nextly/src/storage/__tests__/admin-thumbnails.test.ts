@@ -165,6 +165,47 @@ describe("an upload's main color", () => {
   });
 });
 
+describe("a transparent picture's main color", () => {
+  it("is the color of what shows, not of the transparent pixels around it", async () => {
+    // Three quarters of the picture is transparent black; what shows is green.
+    const [r, g, b] = channels(
+      (await derivativesOf(await transparent())).mainColor
+    );
+    expect(g).toBeGreaterThan(100);
+    expect(g).toBeGreaterThan(r + 60);
+    expect(g).toBeGreaterThan(b + 40);
+  });
+});
+
+describe("a photo a phone turned in its EXIF", () => {
+  /** A JPEG stored 600 wide and 300 tall, to be shown turned a quarter: 300 by 600. */
+  const turned = () =>
+    sharp({
+      create: { width: 600, height: 300, channels: 3, background: "#4a7" },
+    })
+      .jpeg()
+      .withMetadata({ orientation: 6 })
+      .toBuffer();
+
+  it("gets every thumbnail upright, tall as it is shown", async () => {
+    const made = await derivativesOf(await turned());
+    const sizes = await Promise.all(
+      [made.thumbnail, made.adminThumbnails[96], made.adminThumbnails[320]].map(
+        async file => {
+          if (!file) throw new Error("a thumbnail is missing");
+          const meta = await sharp(file.buffer).metadata();
+          return [meta.width, meta.height];
+        }
+      )
+    );
+    expect(sizes).toEqual([
+      [240, 480],
+      [48, 96],
+      [160, 320],
+    ]);
+  });
+});
+
 describe("the 480 px thumbnail made from the same decode", () => {
   it("is the file generateThumbnail makes, byte for byte", async () => {
     const images = [

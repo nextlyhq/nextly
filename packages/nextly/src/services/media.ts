@@ -591,6 +591,9 @@ export class MediaService extends BaseService {
     input: UploadMediaInput,
     actor?: RequestActor
   ): Promise<MediaResponse> {
+    // The image's derived files once stored, so an upload that fails after
+    // storing them can remove them rather than leave them behind.
+    let derived: StoredDerivatives | null = null;
     try {
       const {
         file,
@@ -631,7 +634,6 @@ export class MediaService extends BaseService {
       // Made here rather than at the insert, so a warning about a part of the
       // image that could not be made names the item it belongs to.
       const mediaId = crypto.randomUUID();
-      let derived: StoredDerivatives | null = null;
 
       if (isImage) {
         const validity = await this.imageProcessor.isValidImage(file);
@@ -780,6 +782,9 @@ export class MediaService extends BaseService {
       };
     } catch (error) {
       this.logger.error("[MediaService] Upload media error", { error: error });
+      // No record will name them: the original was not stored, or its row
+      // not written. Removed so a failed upload leaves no thumbnail behind.
+      await this.removeDerivedFiles(derived);
       return {
         success: false,
         statusCode: 500,
@@ -1200,6 +1205,26 @@ export class MediaService extends BaseService {
    * });
    * ```
    */
+  /**
+   * Remove the derived files an upload stored, after it failed. Each is
+   * tried on its own; one storage cannot remove is logged, never thrown, as
+   * the upload's failure is already the answer.
+   */
+  private async removeDerivedFiles(
+    derived: StoredDerivatives | null
+  ): Promise<void> {
+    for (const file of derived?.stored ?? []) {
+      try {
+        await this.storage.delete(file.path, "media");
+      } catch (error) {
+        this.logger.warn(
+          "[MediaService] Could not remove a thumbnail of a failed upload",
+          { path: file.path, error: errorForLog(error) }
+        );
+      }
+    }
+  }
+
   async uploadMediaBulk(
     inputs: UploadMediaInput[]
   ): Promise<BulkUploadOutcome> {

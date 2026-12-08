@@ -100,11 +100,20 @@ export async function storeUploadDerivatives(
     warnNoImageProcessingOnce(deps.logger);
     return none;
   }
-  for (const part of made.failed) {
+  // One line when nothing could be made (the image would not decode), rather
+  // than one per part saying the same thing.
+  if (made.failed.length === Object.keys(PART_NAMES).length) {
     deps.logger.warn(
-      `[MediaService] Could not make the ${PART_NAMES[part] ?? part} for media item ${itemId}; stored without it`,
-      { mediaId: itemId, part }
+      `[MediaService] Could not make any thumbnail or the main color for media item ${itemId}; stored without them`,
+      { mediaId: itemId, parts: made.failed }
     );
+  } else {
+    for (const part of made.failed) {
+      deps.logger.warn(
+        `[MediaService] Could not make the ${PART_NAMES[part] ?? part} for media item ${itemId}; stored without it`,
+        { mediaId: itemId, part }
+      );
+    }
   }
   const result: StoredDerivatives = { ...none, mainColor: made.mainColor };
   const store = async (

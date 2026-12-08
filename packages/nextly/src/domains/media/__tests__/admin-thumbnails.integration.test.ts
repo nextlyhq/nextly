@@ -36,7 +36,15 @@ import { storedFilesOf, type MediaFilesRecord } from "../stored-files";
 
 type Doc = Record<string, unknown>;
 
-const ADMIN_FIELDS = ["thumbnail96Url", "thumbnail320Url", "mainColor"];
+/** The admin-only fields, by the name a read gives them and by their column's. */
+const ADMIN_FIELDS = [
+  "thumbnail96Url",
+  "thumbnail320Url",
+  "mainColor",
+  "thumbnail_96_url",
+  "thumbnail_320_url",
+  "main_color",
+];
 
 /** The ids of these seeded grants, seeding the system ones first. */
 async function grantIds(t: TestNextly, slugs: string[]): Promise<string[]> {
@@ -290,6 +298,49 @@ describe.each(getConfiguredTestDialects())(
         expect(answer).toMatchObject({ id });
         for (const field of ADMIN_FIELDS) {
           expect(field in (answer as Doc)).toBe(false);
+        }
+      }
+    });
+
+    it("keeps them out of every media event's payload: upload, Replace and delete", async () => {
+      const item = await uploadImage();
+      const id = String(item.id);
+      const replaced = await call("POST", [id, "replace"], {
+        key: editor,
+        gated: true,
+        body: imageForm(await picture(700, 700, "#c4302a"), "roof.png"),
+      });
+      expect(replaced.status).toBe(200);
+      await t.getService("mediaService").delete(id, {});
+
+      const events = (
+        await t.adapter.select<{
+          type: string;
+          resourceId: string | null;
+          payload: unknown;
+        }>("nextly_events", {
+          where: { and: [{ column: "resourceId", op: "=", value: id }] },
+        })
+      ).map(event => ({
+        type: event.type,
+        payload: (typeof event.payload === "string"
+          ? JSON.parse(event.payload)
+          : event.payload) as { data?: Doc; previous?: Doc | null },
+      }));
+      // Each event was recorded, so their lacking the fields means something.
+      expect(events.map(event => event.type).sort()).toEqual(
+        expect.arrayContaining([
+          "media.deleted",
+          "media.updated",
+          "media.uploaded",
+        ])
+      );
+      for (const { type, payload } of events) {
+        for (const row of [payload.data, payload.previous]) {
+          if (!row) continue;
+          for (const field of ADMIN_FIELDS) {
+            expect(field in row, `${type} carries ${field}`).toBe(false);
+          }
         }
       }
     });

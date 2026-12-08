@@ -206,8 +206,9 @@ export class ImageProcessor {
    * resizes rather than a decode per file. The 480 thumbnail is encoded from
    * them exactly as `generateThumbnail` encodes it. The admin thumbnails are
    * WebP, keep transparency, and are never larger than the original. The
-   * color is the dominant color the image library reports for the 96 px
-   * square, the same picture at the size the list shows it.
+   * color is the dominant color the image library reports for the picture's
+   * visible pixels at 96 px, the size the list shows it: a transparent pixel
+   * counts for nothing, whatever color it hides.
    *
    * Each part is made on its own: one that fails is named in `failed` and
    * left out, and the others stand, as an upload keeps its file when a
@@ -228,6 +229,9 @@ export class ImageProcessor {
     };
     try {
       fitted = await sharp(buffer)
+        // Upright as the camera recorded it: a phone's portrait photo carries
+        // its turn in EXIF, and every thumbnail made here is shown without it.
+        .rotate()
         .resize(THUMBNAIL_BOX, THUMBNAIL_BOX, {
           fit: "inside",
           withoutEnlargement: true,
@@ -274,10 +278,7 @@ export class ImageProcessor {
       }
     }
     try {
-      const { dominant } = await decoded()
-        .resize(96, 96, { fit: "inside", withoutEnlargement: true })
-        .stats();
-      result.mainColor = `#${hexByte(dominant.r)}${hexByte(dominant.g)}${hexByte(dominant.b)}`;
+      result.mainColor = await mainColorOf(sharp, decoded);
     } catch {
       result.failed.push("mainColor");
     }
@@ -484,6 +485,35 @@ export function getImageProcessor(): ImageProcessor {
  */
 export function resetImageProcessor(): void {
   processorInstance = null;
+}
+
+/**
+ * The picture's main color, `#rrggbb`: the dominant color the image library
+ * reports for its visible pixels, from the decoded picture fitted inside 96
+ * px. The image library measures the pixels it is given, not a resize still
+ * waiting in its pipeline, so the 96 px picture is made first; and it counts
+ * every pixel's color, so the transparent ones are left out before it is
+ * asked. Null for a picture with no visible pixel.
+ */
+async function mainColorOf(
+  sharp: SharpModule,
+  decoded: () => ReturnType<SharpModule>
+): Promise<string | null> {
+  const small = await decoded()
+    .resize(96, 96, { fit: "inside", withoutEnlargement: true })
+    .ensureAlpha()
+    .raw({ depth: "uchar" })
+    .toBuffer({ resolveWithObject: true });
+  const visible: number[] = [];
+  for (let at = 0; at < small.data.length; at += 4) {
+    if (small.data[at + 3] === 0) continue;
+    visible.push(small.data[at], small.data[at + 1], small.data[at + 2]);
+  }
+  if (visible.length === 0) return null;
+  const { dominant } = await sharp(Buffer.from(visible), {
+    raw: { width: visible.length / 3, height: 1, channels: 3 },
+  }).stats();
+  return `#${hexByte(dominant.r)}${hexByte(dominant.g)}${hexByte(dominant.b)}`;
 }
 
 /** A resized output as the processor hands it back. */

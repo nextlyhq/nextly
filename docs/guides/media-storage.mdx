@@ -389,8 +389,14 @@ they have none.
 
 The columns that record the two library thumbnails and the main color arrive
 with this release's schema change: run `nextly migrate` (or let a development
-boot apply it) before uploading on the new version, as for any core table
-change.
+boot apply it) before serving the new version. Until it has run, every read of
+media fails with an unknown column: the media library, every page that
+populates an upload field, folders, deletes and `nextly media orphans` answer
+with an error, and an upload fails after storing its files.
+
+Every thumbnail of a new upload, the 480 px one included, is turned upright as
+the photo's EXIF orientation says, so a phone's portrait photo shows standing
+up; thumbnails already stored are unchanged.
 
 A media file carries both URLs, however you read it: populated as a relationship
 on an entry or a single, fetched on its own with `media.findByID()`, or returned
