@@ -78,6 +78,47 @@ import { workflowAttachedTo } from "../registry";
 // layout moves the hook itself, and the harness puts it back before the next test.
 perLanguageStorageSuite();
 
+/**
+ * Creates an entry of `slug` by trusted code and publishes it through the Direct API: what any
+ * refusal says (from a throw or a failed answer, as text, empty where none), and the status the
+ * entry then holds.
+ */
+async function publishOutcome(
+  handler: CollectionsHandler,
+  slug: string
+): Promise<{ refusal: string; status: unknown }> {
+  const created = await handler.createEntry(
+    { collectionName: slug, overrideAccess: true },
+    { title: "First" }
+  );
+  const id = (created.data as { id?: string } | undefined)?.id;
+  if (typeof id !== "string") throw new Error(`no entry of ${slug}`);
+  let refusal = "";
+  try {
+    const answer = (await app().nextly.publish({
+      collection: slug as never,
+      id,
+      locales: "all",
+      data: { _overwrite: true },
+    } as never)) as { success?: unknown } | null;
+    if (answer !== null && answer.success === false) {
+      refusal = JSON.stringify(answer);
+    }
+  } catch (error) {
+    refusal = JSON.stringify({
+      ...(error as object),
+      message: error instanceof Error ? error.message : String(error),
+    });
+  }
+  const doc = (await app().nextly.findByID({
+    collection: slug as never,
+    id,
+    overrideAccess: true,
+    status: "all",
+  } as never)) as { status?: unknown } | null;
+  return { refusal, status: doc?.status };
+}
+
 /** Slugs of this file's own, so files sharing a database never share a table. */
 const NEWS = "bws_news";
 const HOME = "bws_home";
@@ -468,13 +509,17 @@ describe.each(getConfiguredTestDialects())(
         "collectionsHandler"
       ) as CollectionsHandler;
       const SERVED = "bws_served";
-      await handler.createCollection({
-        name: SERVED,
-        label: "Served",
-        status: true,
-        versions: true,
-        fields: [{ name: "title", type: "text" }],
-      } as never);
+      // A control on the same terms but for its workflow: its publish goes through.
+      const OPEN = "bws_open";
+      for (const name of [SERVED, OPEN]) {
+        await handler.createCollection({
+          name,
+          label: name,
+          status: true,
+          versions: true,
+          fields: [{ name: "title", type: "text" }],
+        } as never);
+      }
 
       await handler.updateCollection(
         { collectionName: SERVED },
@@ -484,25 +529,14 @@ describe.each(getConfiguredTestDialects())(
       expect(workflowAttachedTo("collection", SERVED)?.workflow.slug).toBe(
         "review"
       );
-      const created = await handler.createEntry(
-        { collectionName: SERVED, overrideAccess: true },
-        { title: "Held" }
-      );
-      const id = (created.data as { id?: string } | undefined)?.id;
-      expect(typeof id).toBe("string");
-      let refused = false;
-      try {
-        const answer = (await app().nextly.publish({
-          collection: SERVED as never,
-          id: id as string,
-          locales: "all",
-          data: { _overwrite: true },
-        } as never)) as { success?: unknown } | null;
-        refused = answer !== null && answer.success === false;
-      } catch {
-        refused = true;
-      }
-      expect(refused).toBe(true);
+      expect(workflowAttachedTo("collection", OPEN)).toBeUndefined();
+      const held = await publishOutcome(handler, SERVED);
+      const open = await publishOutcome(handler, OPEN);
+      // Refused by the publish gate itself, for want of an approval.
+      expect(held.refusal).toContain("NOT_APPROVED");
+      expect(held.status).not.toBe("published");
+      expect(open.refusal).toBe("");
+      expect(open.status).toBe("published");
     });
   }
 );

@@ -629,6 +629,33 @@ export function restampReviewStates(
   );
 }
 
+/**
+ * Records `workflow` on every review state of a collection or Single that records none yet (one
+ * written before the slug was recorded), leaving the rest of each row, its approval and revision
+ * among it, as it is. Answers how many were stamped.
+ *
+ * Such a state reads as the current workflow's, so its approval stands; stamped, a later change to
+ * a workflow of another slug finds it written under this one and withdraws it, though the two
+ * definitions hash alike. A state that records a slug is never touched.
+ */
+export function adoptUnstampedReviewStates(
+  db: ReviewStatesDb,
+  entity: Pick<ReviewDocument, "scopeKind" | "scopeSlug">,
+  workflow: string
+): Promise<number> {
+  return db.updateCount(
+    REVIEW_STATES_TABLE,
+    { workflow, updatedAt: new Date() },
+    {
+      and: [
+        { column: "scopeKind", op: "=", value: entity.scopeKind },
+        { column: "scopeSlug", op: "=", value: entity.scopeSlug },
+        { column: "workflow", op: "IS NULL", value: null },
+      ],
+    }
+  );
+}
+
 /** Removes one part's review state. Answers how many rows went: 1, or 0 when it had none. */
 export function deletePartReviewState(
   db: ReviewStatesDb,

@@ -8,6 +8,8 @@
  *   and never revives an approval.
  * - Switched. So are the states of a collection or Single now attached to a workflow of another
  *   slug than the one they were written under, whatever the two definitions hash to.
+ * - Unstamped. A state written before the slug was recorded reads as the current workflow's, and
+ *   is stamped with its slug, approval kept, so a later switch finds and removes it.
  * - Renamed. A part in the name a stage was `renamedFrom` moves to the stage's name, keeping its
  *   approval, recorded. A rename moves no part from one stage to another, so a state written
  *   under the definition the workflow was renamed from (`definitionHashBeforeRenames`) is pointed
@@ -40,6 +42,7 @@ import {
   REVIEW_STATE_EVENT_KINDS,
 } from "./review-state-events";
 import {
+  adoptUnstampedReviewStates,
   deleteDocumentReviewStates,
   readEntityReviewStates,
   readReviewStatesOutside,
@@ -155,7 +158,10 @@ async function removeDetachedReviewStates(
  * another slug than the one its collection or Single is attached to now (`ReviewState.workflow`):
  * a change of workflow is a detachment and an attachment, whatever the two definitions hash to,
  * so an approval given under one workflow never stands under another. A state written before the
- * slug was recorded (NULL) reads as the current workflow's, so an upgrade removes nothing.
+ * slug was recorded (NULL) reads as the current workflow's, so an upgrade removes nothing; it is
+ * stamped with that workflow's slug here, its approval kept, since otherwise a later change to a
+ * workflow of another slug and the same definition hash would find nothing to remove, and the
+ * approval would stand under a workflow that never gave it.
  */
 async function removeSwitchedReviewStates(
   adapter: DrizzleAdapter,
@@ -171,6 +177,7 @@ async function removeSwitchedReviewStates(
         for (const states of byDocument(switched)) {
           await detachDocument(tx, states);
         }
+        await adoptUnstampedReviewStates(tx, scope, registered.workflow.slug);
       }
     }
   });
@@ -303,6 +310,19 @@ async function moveDocument(
       definitionHash: registered.definitionHash,
     });
   }
+}
+
+/**
+ * What the sweep reads of `registered` beyond its definition hash, which leaves stage renames out:
+ * the moves its stages name (`renamedFrom`, and a removed stage's destination) and the hash those
+ * renames restamp from. Two registrations alike in this, their hash and their attachments give
+ * the sweep nothing new to do.
+ */
+export function followedMovesOf(registered: RegisteredWorkflow): string {
+  return JSON.stringify({
+    beforeRenames: definitionHashBeforeRenames(registered.workflow),
+    moves: deployMovesOf(registered).map(move => [...move.targets]),
+  });
 }
 
 /** Every move `registered`'s definition names, and the restamp a rename allows, on `tx`. */

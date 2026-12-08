@@ -163,7 +163,6 @@ import {
   publishWorkflowJudgement,
   workflowFallbackWarning,
   type ConfiguredComponent,
-  type RegisteredWorkflow,
   type WorkflowJudgement,
 } from "../domains/workflows/registry";
 import { describeError } from "../errors/index";
@@ -1771,54 +1770,42 @@ function adoptReloadedWorkflows(
  * Bring review state into line with the workflows a reload landed (`followRegisteredWorkflows`,
  * the one reconciliation a start, `nextly migrate` and a Builder save run), where the reload
  * changed them: a workflow it removed detaches its collections' review state, recorded, so
- * restoring the workflow later starts afresh rather than making an old approval current again.
- * A reload that leaves every workflow, definition and attachment as it was (most reloads) reads
- * and writes nothing here. The reload has landed by now, so a failure is logged, not thrown: the
- * next start follows.
+ * restoring the workflow later starts afresh rather than making an old approval current again; a
+ * stage rename it adds moves the parts left in the old name. The scheduled releases the workflows
+ * cover are then checked again, as a start checks them. A reload that leaves every workflow,
+ * definition, stage rename and attachment as it was (most reloads) reads and writes nothing here
+ * (`registriesAlike`). The reload has landed by now, so a failure is logged, not thrown: the next
+ * start follows.
  */
 async function followReloadedWorkflows(
   previous: WorkflowJudgement,
   next: WorkflowJudgement
 ): Promise<void> {
-  if (registriesAlike(previous.registered, next.registered)) return;
   if (!container.has("adapter")) return;
   try {
-    // Loaded when a reload changed the workflows: the sweep reaches the review-state graph, which
-    // a reload that changes none never needs.
-    const { followRegisteredWorkflows } = await import(
-      "../domains/workflows/follow-registered"
-    );
+    // Loaded when a reload lands workflows: the sweep reaches the review-state graph, which the
+    // process holds once loaded.
+    const [
+      { followRegisteredWorkflows, registriesAlike },
+      { recheckReleasesInWorkflowScopes },
+    ] = await Promise.all([
+      import("../domains/workflows/follow-registered"),
+      import("../domains/workflows/release-recheck-signal"),
+    ]);
+    if (registriesAlike(previous.registered, next.registered)) return;
     await followRegisteredWorkflows(
       container.get<DrizzleAdapter>("adapter"),
       next.registered.values()
     );
+    // A workflow the reload attached or changed turns the publish gate on, or withdraws approvals,
+    // for documents a scheduled release may already hold: checked again now, as a start checks
+    // them, so such a release stops before its moment rather than failing at it.
+    await recheckReleasesInWorkflowScopes();
   } catch (error) {
     consoleLogger.warn(
       `The reloaded workflows are in force, but their review state was not brought into line with them; the next start does it: ${error instanceof Error ? error.message : String(error)}`
     );
   }
-}
-
-/**
- * Whether two registries attach the same workflows, each by the same definition, to the same
- * collections and Singles: nothing a reconciliation would act on differs.
- */
-function registriesAlike(
-  a: ReadonlyMap<string, RegisteredWorkflow>,
-  b: ReadonlyMap<string, RegisteredWorkflow>
-): boolean {
-  if (a.size !== b.size) return false;
-  const sameSet = (x: readonly string[], y: readonly string[]) =>
-    x.length === y.length && x.every(each => y.includes(each));
-  return [...a].every(([slug, entry]) => {
-    const other = b.get(slug);
-    return (
-      other !== undefined &&
-      other.definitionHash === entry.definitionHash &&
-      sameSet(entry.collections, other.collections) &&
-      sameSet(entry.singles, other.singles)
-    );
-  });
 }
 
 /**

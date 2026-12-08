@@ -54,13 +54,21 @@ export interface AttachmentProblem {
 
 /**
  * The problems with one attachment, at `path`: a value not from
- * `defineWorkflow`, or a definition that does not pass its checks.
+ * `defineWorkflow` (`null` and other non-objects included), or a definition that does not pass
+ * its checks.
  */
 function attachmentProblems(
   target: WorkflowTarget & { workflow: Workflow },
   path: string
 ): AttachmentProblem[] {
-  if (target.workflow.kind !== "nextly-workflow") {
+  // An untyped configuration can hand any value here, `null` included: it is refused as one not
+  // from `defineWorkflow`, rather than read.
+  const workflow: unknown = target.workflow;
+  if (
+    typeof workflow !== "object" ||
+    workflow === null ||
+    (workflow as { kind?: unknown }).kind !== "nextly-workflow"
+  ) {
     return [
       {
         path,

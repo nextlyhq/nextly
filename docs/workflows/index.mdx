@@ -205,11 +205,13 @@ permission would be the one Review gives `posts`.
 one by itself: not on creation, and not on an upgrade.
 
 **Changing or removing it.** A collection that gets a workflow, or changes to another, keeps its
-published entries live, and every unpublished part starts at the new workflow's first stage, as a
-part in [a stage the workflow no longer has](#when-a-stage-is-removed) does. A change to a
-workflow of another slug always withdraws the approvals given under the old one, recorded in each
-document's history, even where the two define the same stages and steps; this holds for a
-workflow attached in code too. Removing the workflow
+published entries live, and every unpublished part starts at the new workflow's first stage, even
+where the old workflow had a stage of the same name: a change of workflow starts the review cycle
+again. The approvals given under the old one are withdrawn and recorded in each document's
+history, even where the two define the same stages and steps; this holds for a workflow attached
+in code too. A change to the definition of the same workflow is different: there a part keeps
+any stage the new definition still has, and only one in
+[a stage the workflow no longer has](#when-a-stage-is-removed) reads as the first stage. Removing the workflow
 removes the collection's review state, all of it or none, and records that in each document's
 history, so held drafts are free to publish. The drafts the workflow turned on stay on, so an edit
 held as a draft is still there and publishing it promotes it; turning version history off is what
@@ -225,12 +227,14 @@ If a collection names a workflow your code no longer defines, or no longer keeps
 still starts. The collection has no workflow until you fix it: its review state is removed and
 recorded, and its drafts can be published without review. A warning names the collection, the
 definition file and the workflow, in the start-up log, in `nextly build`, in `nextly
-migrate:check` (as a warning: the check still passes) and in the admin.
+migrate:check` (as a warning: the check still passes) and in the admin: on the collection's
+settings in the Schema Builder, and in Settings › Workflows.
 
 <Callout type="warn">
-  Before you delete or rename a workflow in code, run `nextly migrate:check`. It
-  warns of every Schema Builder collection and Single that still names it, so
-  you can choose another first.
+  After you delete or rename a workflow in code, run `nextly migrate:check`
+  locally, before you deploy. It warns of every Schema Builder collection and
+  Single that still names the old workflow; choose another workflow for each in
+  the Schema Builder, then deploy.
 </Callout>
 
 A workflow attached in `nextly.config.ts` is different: there the code names both sides, and a

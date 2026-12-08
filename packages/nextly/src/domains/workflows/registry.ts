@@ -108,6 +108,11 @@ export interface WorkflowJudgement {
    * entities are unknown, so nothing may be removed for their not being named.
    */
   builderRowsUnread?: readonly string[];
+  /**
+   * The configuration file the judged configuration came from, where known: a workflow it defines
+   * is registered from it, attached or only listed.
+   */
+  configPath?: string | null;
 }
 
 /** What each draft-split refusal means for an attachment. */
@@ -566,6 +571,7 @@ export async function judgeWorkflowAttachments(
     registered: registeredFrom(attached, accepted, candidates, configPath),
     fallbacks,
     candidates: offered,
+    configPath,
   };
 }
 
@@ -631,7 +637,7 @@ export function workflowFallbackWarning(
   return (
     `${entity} \`${fallback.slug}\` names the workflow \`${fallback.workflow}\` in ${definitionFile}, ` +
     `which cannot be used: ${fallback.why} Until this is fixed it has no workflow: ` +
-    "its review state is removed and its drafts can be published without review. " +
+    `its publishing is no longer held by \`${fallback.workflow}\`, so its drafts can be published without review. ` +
     "Choose another workflow in the Schema Builder, or restore the one it names."
   );
 }
@@ -645,6 +651,10 @@ const published = processGlobal("workflows", () => ({
   fallbacks: NO_FALLBACKS,
   /** What a Builder entity may name, as the last judgement found; null before one is published. */
   candidates: null as readonly WorkflowCandidate[] | null,
+  /** The Builder registries the last judgement could not read; null where it read them all. */
+  builderRowsUnread: null as readonly string[] | null,
+  /** The configuration file the last judgement came from; null where none was published. */
+  configPath: null as string | null,
 }));
 
 /**
@@ -660,6 +670,9 @@ export function publishWorkflows(
   // is read from it, and nothing has fallen back from it.
   published.candidates = null;
   published.fallbacks = NO_FALLBACKS;
+  // Nor a read of the Builder's registries, nor a configuration file: each entry carries its own.
+  published.builderRowsUnread = null;
+  published.configPath = null;
   return previous;
 }
 
@@ -722,8 +735,12 @@ export function workflowCandidates(): WorkflowCandidate[] {
  */
 export function listedWorkflows(): RegisteredWorkflow[] {
   const registered = registeredWorkflows();
+  // The judgement's own file, which a workflow only listed is registered from too; else the file
+  // the attached ones show.
   const configPath =
-    registered.find(entry => entry.builtIn !== true)?.configPath ?? null;
+    published.configPath ??
+    registered.find(entry => entry.builtIn !== true)?.configPath ??
+    null;
   const listed = workflowCandidates().map(
     candidate =>
       registered.find(
@@ -748,6 +765,12 @@ export function currentWorkflowJudgement(): WorkflowJudgement {
     registered: published.registered,
     fallbacks: published.fallbacks,
     candidates: published.candidates ?? workflowCandidates(),
+    ...(published.builderRowsUnread === null
+      ? {}
+      : { builderRowsUnread: published.builderRowsUnread }),
+    ...(published.configPath === null
+      ? {}
+      : { configPath: published.configPath }),
   };
 }
 
@@ -763,6 +786,8 @@ export function publishWorkflowJudgement(
   published.registered = judgement.registered;
   published.fallbacks = judgement.fallbacks;
   published.candidates = judgement.candidates;
+  published.builderRowsUnread = judgement.builderRowsUnread ?? null;
+  published.configPath = judgement.configPath ?? null;
   return previous;
 }
 
