@@ -614,18 +614,9 @@ describe("a command run with no terminal", () => {
     NEXTLY_RUN_TIMEOUT
   );
 
-  it(
-    "users:create-admin with no password asks for none and names NEXTLY_ADMIN_PASSWORD",
-    async () => {
-      writeFileSync(join(project, "nextly.config.ts"), CONFIG_WITH(""));
-      seedDatabase();
-      await expectRefusal(
-        ["users:create-admin", "--email", "admin@example.com", "--name", "Ada"],
-        "NEXTLY_ADMIN_PASSWORD"
-      );
-    },
-    NEXTLY_RUN_TIMEOUT
-  );
+  // Without a password `users:create-admin` no longer refuses: it makes the account with none
+  // and prints a one-time sign-in link, asking nothing. That run, with no one to ask, is held in
+  // `commands/__tests__/users-create-headless.integration.test.ts` on every dialect.
 
   /**
    * A role holding a retired `manage-` permission, as an earlier release

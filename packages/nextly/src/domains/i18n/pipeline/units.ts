@@ -20,10 +20,19 @@ import { TRANSLATION_PROVENANCE_TABLE } from "../../../schemas/translation-prove
 import type { Logger } from "../../../shared/types";
 import type { SanitizedLocalizationConfig } from "../config/types";
 import { appLocalization } from "../configured-locales";
+import {
+  publishesPerLanguage,
+  storesPerLanguage,
+} from "../per-language-storage";
 import type { ProvenanceClaims } from "../provenance/provenance-claims";
 import { translationProvenancePresent } from "../provenance/record-provenance";
 import { valueFingerprint } from "../provenance/value-fingerprint";
-import { withComponentShapesOf } from "../runtime/component-shapes";
+import { buildCompanionSchema } from "../runtime/companion-io";
+import {
+  componentFieldShapesOf,
+  withComponentShapesOf,
+} from "../runtime/component-shapes";
+import type { SharedStructureShape } from "../shared-structure";
 
 import {
   documentIdOf,
@@ -100,19 +109,64 @@ async function translatableFields(
   adapter: DrizzleAdapter,
   record: NonNullable<Awaited<ReturnType<typeof registeredEntity>>>
 ): Promise<TranslatableFields | undefined> {
+  if (!storesPerLanguage(record)) return undefined;
   const companion = await withComponentShapesOf(
     await translationTableOf(adapter, record)
   );
-  if (!companion) return undefined;
-  const refs = companion.localizedFields;
-  return {
-    names: refs.map(ref => ref.name),
-    shapes: new Map(
-      refs.flatMap(ref =>
-        ref.sharedStructure ? [[ref.name, ref.sharedStructure] as const] : []
-      )
-    ),
-  };
+  // An entity with a translation table translates nothing until it is there.
+  // One whose only text is a top-level component's has none to wait for: no
+  // field of its own keeps a column there.
+  if (!companion && hasTranslationTable(adapter, record)) return undefined;
+  const refs = companion?.localizedFields ?? [];
+  // A component placed at the top level keeps its text in its own tables, which no ref here
+  // names; its shape is read beside the refs', each field where the entity declares it. The
+  // shapes leave out a component whose text no language keeps its own of, as no unit lists it.
+  const fields = (record.fields ?? []) as unknown[];
+  const componentShapes = await componentFieldShapesOf(fields);
+  const byRef = new Map(refs.map(ref => [ref.name, ref]));
+  const names: string[] = [];
+  const shapes = new Map<string, SharedStructureShape>();
+  for (const field of fields) {
+    const name =
+      typeof field === "object" && field !== null
+        ? (field as { name?: unknown }).name
+        : undefined;
+    if (typeof name !== "string") continue;
+    const ref = byRef.get(name);
+    const shape = componentShapes.get(name);
+    if (ref === undefined && shape === undefined) continue;
+    names.push(name);
+    if (ref?.sharedStructure !== undefined) {
+      shapes.set(name, ref.sharedStructure);
+    } else if (shape !== undefined) {
+      shapes.set(name, shape);
+    }
+  }
+  // With no translation table, a document none of whose components translate
+  // anything is not translated at all.
+  if (!companion && names.length === 0) return undefined;
+  return { names, shapes };
+}
+
+/**
+ * Whether the entity has a translation table at all, there yet or not: a field of its own keeps a
+ * column there. Asked as `translationTableOf` builds it, which answers null for both.
+ */
+function hasTranslationTable(
+  adapter: DrizzleAdapter,
+  record: NonNullable<Awaited<ReturnType<typeof registeredEntity>>>
+): boolean {
+  return (
+    buildCompanionSchema({
+      slug: record.slug,
+      tableName: record.tableName,
+      fields: (record.fields ?? []) as unknown as Parameters<
+        typeof buildCompanionSchema
+      >[0]["fields"],
+      dialect: adapter.dialect,
+      status: publishesPerLanguage(record),
+    }) !== null
+  );
 }
 
 /**

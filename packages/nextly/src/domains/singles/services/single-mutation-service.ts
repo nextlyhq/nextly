@@ -5546,7 +5546,12 @@ export class SingleMutationService extends BaseService {
             companionPhysicallyExists &&
             writeLocale !== undefined &&
             (Object.keys(companionData).length > 0 ||
-              companionStatus !== undefined)
+              companionStatus !== undefined ||
+              // A write of a top-level component's text alone puts nothing on
+              // the translation row, but where its values came from is still
+              // recorded, in this language.
+              (attemptComponentData !== undefined &&
+                Object.keys(attemptComponentData).length > 0))
           ) {
             // The language's version, judged by the save's first write of
             // its row: a refusal here rolls the whole save back.
@@ -5602,6 +5607,13 @@ export class SingleMutationService extends BaseService {
               savedBy,
               claims: provenanceClaims,
               promotesDraft: promotedDraft,
+              // The component data as the component write left it: instances
+              // it created carry the ids their text's paths are kept under.
+              componentWrite: {
+                data: attemptComponentData,
+                fields: fieldConfigs,
+              },
+              parentTable: singleMeta.tableName,
             });
             const row = rows[0] as Record<string, unknown>;
             for (const f of shapedRefs) {
@@ -5619,6 +5631,36 @@ export class SingleMutationService extends BaseService {
                   : companionData[f.column];
               }
             }
+          } else if (
+            // A Single whose only text is its top-level components' has no
+            // translation table to write, yet the component save above put
+            // that text down in the request's language: where it came from is
+            // recorded all the same, as the arm above records it.
+            !holdEdit &&
+            this.localization &&
+            (!sweepAllLocales || promotedDraft) &&
+            !(
+              companion &&
+              companionPhysicallyExists &&
+              writeLocale !== undefined
+            ) &&
+            Object.keys(attemptComponentData).length > 0
+          ) {
+            await recordSingleProvenance(this.provenanceDeps, tx, {
+              slug,
+              entryId: existingDoc.id,
+              locale: resolveRequestedLocale(this.localization, options.locale),
+              values: {},
+              localizedFields: [],
+              savedBy,
+              claims: provenanceClaims,
+              promotesDraft: promotedDraft,
+              componentWrite: {
+                data: attemptComponentData,
+                fields: fieldConfigs,
+              },
+              parentTable: singleMeta.tableName,
+            });
           }
 
           // A repeater's rows removed from its one structure take their
@@ -5735,10 +5777,12 @@ export class SingleMutationService extends BaseService {
             );
             // Where the held values came from, recorded as the language's
             // draft: what is live keeps its own record until a publish.
+            // A held edit of a top-level component's text alone, on a Single
+            // with or without a translation table, is recorded the same way.
             if (
-              companion &&
               typeof singleDraftLocale === "string" &&
-              Object.keys(companionData).length > 0
+              ((companion && Object.keys(companionData).length > 0) ||
+                Object.keys(attemptComponentData).length > 0)
             ) {
               await recordSingleProvenance(this.provenanceDeps, tx, {
                 slug,
@@ -5748,11 +5792,18 @@ export class SingleMutationService extends BaseService {
                 // The held structure, as the held write split it.
                 structures: mainPayload,
                 localizedFields: shapedRefs,
-                languagesTable: companion.companionTableName,
-                companionTable: companion.table,
+                languagesTable: companion?.companionTableName,
+                companionTable: companion?.table,
                 savedBy,
                 claims: provenanceClaims,
                 partState: "draft",
+                // The held edit writes no component rows, so the values are
+                // as they were sent; the draft's records move live on publish.
+                componentWrite: {
+                  data: attemptComponentData,
+                  fields: fieldConfigs,
+                },
+                parentTable: singleMeta.tableName,
               });
             }
             const draftRepo = new VersionsRepository(tx);

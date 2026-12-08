@@ -188,15 +188,19 @@ function sourceUnknownSql(alias: Alias): SQL {
  * Whether one of the scope's translatable fields has no live record in one document's language:
  * a value from before origins were recorded, which only the language-level stamp can judge. Field
  * by field, so one field recorded since does not leave the others unjudged.
+ *
+ * Asked of `row`, the language's own. An entity with no translation table of its own has none,
+ * and no field of its own for a value to be unrecorded in: its scope is built of no field, and
+ * nothing is unrecorded there.
  */
 function fieldUnrecordedSql(
   scope: ProvenanceScope,
   entryId: SQL,
   locale: SQL,
-  /** The language's own row, whose columns hold its values. */
-  row: SQL
+  /** The language's own translation row, whose columns hold its values. */
+  row: SQL | undefined
 ): SQL {
-  if (scope.fields.length === 0) return sql`1=0`;
+  if (scope.fields.length === 0 || row === undefined) return sql`1=0`;
   // A field counts only where the language holds a value of it: one made before origins were
   // recorded. A field the language never translated, or cleared, holds none (blank, as every
   // read of a translation counts it); it is missing, not out of date, so a change at its source
@@ -243,8 +247,11 @@ export function languageOutOfDateSql(args: {
   entryId: SQL;
   /** The language, as the enclosing query has it. */
   locale: SQL;
-  /** The language's own translation row, as the enclosing query has it. */
-  row: SQL;
+  /**
+   * The language's own translation row, as the enclosing query has it. Absent for an entity with
+   * no translation table of its own, whose values are all in its top-level components.
+   */
+  row?: SQL;
   byStamp: SQL;
 }): SQL {
   const { scope, entryId, locale } = args;
