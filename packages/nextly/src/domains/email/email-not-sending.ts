@@ -749,8 +749,9 @@ export const EMAIL_NOT_SENDING_NOTICE =
     subjectType: "email-sending",
     data: notSendingData,
     audience: EMAIL_SENDING_AUDIENCE,
-    // Never by email, which would not arrive; always in the app.
-    channels: { inApp: true, email: false },
+    // Never by email, which would not arrive, so a person's settings say it
+    // can't be emailed rather than offer an Email switch; always in the app.
+    channels: { inApp: true, email: "never" },
     render: data => ({
       title: "Email isn't sending",
       body: `${BAND_WORDS[data.band]} Check the email settings.`,

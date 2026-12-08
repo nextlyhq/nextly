@@ -10,6 +10,10 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  NoticeSettings,
+  type NoticeSettingsDb,
+} from "../../notices/notice-settings";
+import {
   EMAIL_NOT_SENDING_NOTICE,
   EMAIL_SENDING_AUDIENCE,
   failureIsTheProviders,
@@ -30,7 +34,38 @@ describe("the Email isn't sending kind", () => {
   it("is never emailed and always in the app", () => {
     expect(EMAIL_NOT_SENDING_NOTICE.channels).toEqual({
       inApp: true,
+      email: "never",
+    });
+  });
+
+  it("shows in a person's settings as one that can't be emailed, both switches locked, Email on refused", async () => {
+    // Email on stored for the kind before it was never emailed: still off.
+    const db: NoticeSettingsDb = {
+      tableExists: async () => true,
+      select: async <T>() =>
+        [{ kind: "email.not-sending", inApp: true, email: true }] as T[],
+      upsert: async <T>() => undefined as T,
+      updateCount: async () => 0,
+      delete: async () => 0,
+    };
+    const settings = new NoticeSettings(db);
+    const [row] = await settings.list("alice", [EMAIL_NOT_SENDING_NOTICE]);
+    // No timing is what the section reads as "can't email this one".
+    expect(row).toMatchObject({
+      kind: "email.not-sending",
+      inApp: true,
       email: false,
+      defaults: { inApp: true, email: false },
+      emailTiming: null,
+      locked: { inApp: true, email: true },
+    });
+    await expect(
+      settings.emailOn("alice", EMAIL_NOT_SENDING_NOTICE)
+    ).resolves.toBe(false);
+    await expect(
+      settings.update("alice", EMAIL_NOT_SENDING_NOTICE, { email: true })
+    ).rejects.toMatchObject({
+      logContext: { reason: "notice-setting-never-emailed" },
     });
   });
 
