@@ -311,6 +311,7 @@ export default function CollectionBuilderEditPage({
   const { beforeApply, afterApply } = useSettingsBeforeApply({
     fellBack: Boolean(collection?.workflowFallback),
     settingChanges: pending.settingChanges,
+    workflowAfter: settings?.workflow,
     write: writeSettings,
   });
 

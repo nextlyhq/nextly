@@ -273,6 +273,7 @@ export default function SingleBuilderEditPage({
   const { beforeApply, afterApply } = useSettingsBeforeApply({
     fellBack: Boolean(single?.workflowFallback),
     settingChanges: pending.settingChanges,
+    workflowAfter: settings?.workflow,
     write: writeSettings,
   });
 

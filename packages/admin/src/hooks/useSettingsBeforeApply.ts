@@ -7,8 +7,10 @@
  * settings write that comes after it could change what was judged. So a save of such an entity
  * that changes one of those settings (another workflow, or the switches its drafts need turned
  * back on) writes the settings first, judged as they will stand, and applies the fields after.
- * Every other save keeps the usual order: the fields applied, then the settings written once the
- * apply lands.
+ * So does a save that removes the workflow: judged with the stored one, the apply would refuse a
+ * field that workflow cannot hold, though the entity saved holds no workflow, and removing one is
+ * never refused. Every other save keeps the usual order: the fields applied, then the settings
+ * written once the apply lands, so a workflow added or changed is judged with the fields applied.
  *
  * @module hooks/useSettingsBeforeApply
  */
@@ -40,6 +42,8 @@ export interface UseSettingsBeforeApplyOptions {
   fellBack: boolean;
   /** The settings the save changes. */
   settingChanges: readonly SettingChange[];
+  /** The workflow the entity names once the save lands, `null` for none. */
+  workflowAfter: string | null | undefined;
   /** The page's settings write, without fields, answering through `handlers` once it settles. */
   write: (handlers: SettingsWriteHandlers) => void;
 }
@@ -63,6 +67,7 @@ export interface UseSettingsBeforeApplyReturn {
 export function useSettingsBeforeApply({
   fellBack,
   settingChanges,
+  workflowAfter,
   write,
 }: UseSettingsBeforeApplyOptions): UseSettingsBeforeApplyReturn {
   // Set by each save's `beforeApply`, so a save after one whose apply failed starts unset.
@@ -70,16 +75,18 @@ export function useSettingsBeforeApply({
 
   const beforeApply = useCallback(async () => {
     landed.current = false;
-    if (
-      !fellBack ||
-      !settingChanges.some(change => JUDGED_AS_STORED.has(change.key))
-    )
-      return;
+    const removesWorkflow =
+      workflowAfter == null &&
+      settingChanges.some(change => change.key === "workflow");
+    const restoresFallenBack =
+      fellBack &&
+      settingChanges.some(change => JUDGED_AS_STORED.has(change.key));
+    if (!removesWorkflow && !restoresFallenBack) return;
     await new Promise<void>((resolve, reject) =>
       write({ onSuccess: resolve, onError: reject })
     );
     landed.current = true;
-  }, [fellBack, settingChanges, write]);
+  }, [fellBack, settingChanges, workflowAfter, write]);
 
   const afterApply = useCallback(async () => {
     if (landed.current) return;

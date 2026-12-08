@@ -325,6 +325,19 @@ describe("a Builder collection's review workflow on its page", () => {
     });
   });
 
+  it("writes a workflow's removal before the field apply, so the fields are judged without it", async () => {
+    preview = FIELD_CHANGE;
+    await saveFieldAndWorkflow("No workflow");
+
+    await waitFor(() =>
+      expect(writes).toEqual(["settings", "apply", "mirror"])
+    );
+    expect(updateCollection).toHaveBeenCalledTimes(1);
+    expect(updateCollection.mock.calls[0]?.[0]).toMatchObject({
+      updates: { workflow: null },
+    });
+  });
+
   it("writes the switches turned back on before the field apply where the workflow fell back for drafts off, keeping the workflow it names", async () => {
     loaded = {
       ...MENU_ITEMS,

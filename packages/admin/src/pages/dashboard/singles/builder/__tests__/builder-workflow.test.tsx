@@ -199,12 +199,24 @@ describe("a Builder Single's save of a field with a change of its review workflo
   });
 
   it("applies the fields first and then writes the settings where the stored workflow is in force, mirroring the file once the settings landed", async () => {
-    await saveFieldAndWorkflow("No workflow");
+    await saveFieldAndWorkflow("menu-signoff");
 
     // The mirror keeps the workflow the file holds, so it waits for the settings write that
     // names the new one.
     await waitFor(() =>
       expect(writes).toEqual(["apply", "settings", "mirror"])
+    );
+    expect(updateSingle).toHaveBeenCalledTimes(1);
+    expect(updateSingle.mock.calls[0]?.[0]).toMatchObject({
+      updates: { workflow: "menu-signoff" },
+    });
+  });
+
+  it("writes a workflow's removal before the field apply, so the fields are judged without it", async () => {
+    await saveFieldAndWorkflow("No workflow");
+
+    await waitFor(() =>
+      expect(writes).toEqual(["settings", "apply", "mirror"])
     );
     expect(updateSingle).toHaveBeenCalledTimes(1);
     expect(updateSingle.mock.calls[0]?.[0]).toMatchObject({
