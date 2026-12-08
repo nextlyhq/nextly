@@ -71,6 +71,7 @@ Each switch starts at the kind's default and saves at once, for that person only
 | Assigned to you, Approved, Changes requested        | on         | on, at once          |
 | Release stopped, Release missed its time (critical) | on         | on, at once          |
 | API key expiring                                    | on         | can't email this one |
+| Someone took over your edit, Invite accepted        | on         | can't email this one |
 
 - **In the app off** hides that kind's notices from your Inbox and its counts. They are still kept,
   and come back, read or unread as they were, when you turn it on again. Their email still goes if
@@ -239,6 +240,25 @@ Closing is best effort and bounded, so a fixed alert may stay open a little long
 abandon closes at most a thousand of a plugin's open alerts at a time, and stops when its pass runs
 out of time; opening the alerts closes only what it can confirm, in bounded reads. Whatever is left
 closes at the plugin's next success or abandon. An alert is never closed while its problem stands.
+
+### Who is told of a takeover or an accepted invite
+
+When someone takes over a document you were editing, you get a For you item, "Sara took over your
+edit of Homepage", linked to the document. If you still have the document open, its banner tells
+you too. The document is named as you may read it when you open your Inbox: if you may no longer
+read it, the item names nothing, and once the document is deleted the item says so. Taking back
+your own edit, from another tab or through your own API key, tells nobody. When an API key takes
+the document over, the item says "An API key took over your edit".
+
+When someone accepts an invite you sent, you get a For you item, "Lin accepted your invite",
+linked to their user page. An invite sent through an API key counts as sent by the person who made
+the key. You see it only while you may read the users list. An invite sent by the site's own code,
+or before this release, tells nobody when it is accepted, and neither does one whose sender's
+account has been deleted.
+
+Neither can be emailed yet: your notification settings say "can't email this one" for both.
+Saving, publishing or deleting something yourself shows a toast, as before, and never adds anything
+to your Inbox.
 
 ### Done
 
