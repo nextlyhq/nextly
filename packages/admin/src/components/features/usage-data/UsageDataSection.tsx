@@ -50,7 +50,7 @@ const SAVED = {
 } as const;
 
 export function UsageDataSection(): JSX.Element {
-  const { data, isPending, isError } = useUsageData();
+  const { data, isError } = useUsageData();
   const { mutate, isPending: saving, variables } = useUpdateUsageData();
   const { hasPermission } = useCurrentUserPermissions();
   const mayChange = settingsChangesAllowed(hasPermission).update;
@@ -102,17 +102,20 @@ export function UsageDataSection(): JSX.Element {
               whyId={whyId}
               onChange={change}
             />
-          ) : isPending ? (
-            <Skeleton className="h-6 w-40" />
-          ) : (
+          ) : isError ? (
             <p
-              className={cn(
-                "text-[12.5px] leading-[18px] text-muted-foreground",
-                isError ? "" : "sr-only"
-              )}
+              id={id}
+              className="text-[12.5px] leading-[18px] text-muted-foreground"
             >
               Usage data could not be read. Reload the page to try again.
             </p>
+          ) : (
+            // Carries the label's id while the switch is on its way, and says
+            // it is loading to a screen reader, which skips the skeleton.
+            <div id={id} aria-busy="true">
+              <span className="sr-only">Loading usage data…</span>
+              <Skeleton className="h-6 w-40" />
+            </div>
           )
         }
       </FieldShell>

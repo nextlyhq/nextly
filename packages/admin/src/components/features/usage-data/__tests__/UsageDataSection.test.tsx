@@ -20,6 +20,7 @@ import { UsageDataSection } from "../UsageDataSection";
 
 const route = vi.hoisted(() => ({
   record: undefined as unknown as UsageDataRecord,
+  readFails: false,
   reads: 0,
   changes: [] as Array<{ enabled: boolean }>,
   refuse: null as Error | null,
@@ -27,6 +28,7 @@ const route = vi.hoisted(() => ({
 vi.mock("@admin/services/usageDataApi", () => ({
   getUsageData: async () => {
     route.reads += 1;
+    if (route.readFails) throw new Error("Service unavailable");
     return route.record;
   },
   updateUsageData: async (data: { enabled: boolean }) => {
@@ -61,6 +63,7 @@ const SITE_ID = "0123456789abcdef0123456789abcdef";
 
 beforeEach(() => {
   route.record = ON;
+  route.readFails = false;
   route.reads = 0;
   route.changes = [];
   route.refuse = null;
@@ -186,6 +189,26 @@ describe("the Usage data section", () => {
     );
     await user.click(control);
     expect(route.changes).toEqual([]);
+  });
+});
+
+describe("before and without an answer", () => {
+  it("says it is loading, then shows the switch", async () => {
+    renderSection();
+    expect(screen.getByText("Loading usage data…")).toBeInTheDocument();
+    await theSwitch();
+    expect(screen.queryByText("Loading usage data…")).toBeNull();
+  });
+
+  it("says the switch could not be read, drawing no switch", async () => {
+    route.readFails = true;
+    renderSection();
+    expect(
+      await screen.findByText(
+        "Usage data could not be read. Reload the page to try again."
+      )
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("switch")).toBeNull();
   });
 });
 
