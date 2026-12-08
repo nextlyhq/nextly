@@ -24,6 +24,7 @@ import {
   afterAll,
   afterEach,
   beforeAll,
+  beforeEach,
   describe,
   expect,
   it,
@@ -220,6 +221,17 @@ for (const dialect of getConfiguredTestDialects()) {
 
     afterAll(async () => {
       await t?.destroy();
+    });
+
+    // The route reads the server's environment on every request, so a shell
+    // that exports a lock or the installer's answer would change every case:
+    // each starts unlocked and with no installer answer, and a case sets what
+    // it needs. Empty is neither a lock nor an answer.
+    beforeEach(() => {
+      vi.stubEnv("NEXTLY_TELEMETRY_DISABLED", "");
+      vi.stubEnv("DO_NOT_TRACK", "");
+      vi.stubEnv("NEXTLY_USAGE_DATA_START", "");
+      _resetEnvCache();
     });
 
     afterEach(async () => {
