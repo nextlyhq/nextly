@@ -29,6 +29,7 @@ import {
 } from "../../../plugins/test-nextly";
 import { NOTICES_TABLE } from "../../../schemas/notices/table-name";
 import type { NoticesService } from "../../notices/notices-service";
+import { resolveSingleDocumentId } from "../../singles/services/single-document-access";
 import { person } from "../../workflows/__tests__/helpers/step-harness";
 import {
   acquireDocumentLock,
@@ -254,6 +255,30 @@ describe.each(getConfiguredTestDialects())(
         subject: { link: null, gone: true },
       });
       expect(JSON.stringify(shown)).not.toContain("Homepage");
+    });
+
+    it("never makes again a Single whose document is gone when its item is shown", async () => {
+      await boot(dialect);
+      await person(app(), "ada", EDITS);
+      await person(app(), "grace", EDITS);
+      const ref = await masthead();
+      await claim(ref, asPerson("ada"));
+      await claim(ref, asPerson("grace"), { takeover: true });
+      // The Single's document removed, as a teardown or a reset leaves it.
+      const single = await container
+        .get<{
+          getSingleBySlug(slug: string): Promise<{ tableName?: string } | null>;
+        }>("singleRegistryService")
+        .getSingleBySlug("masthead");
+      if (!single?.tableName) throw new Error("no masthead table");
+      await app().adapter.delete(single.tableName, {
+        and: [{ column: "id", op: "=", value: ref.entryId }],
+      });
+
+      const [shown] = await inboxOf("ada");
+
+      expect(shown?.subject).toMatchObject({ link: null, gone: true });
+      expect(await resolveSingleDocumentId("masthead")).toBeNull();
     });
 
     it("takes the document over when nobody can be told", async () => {

@@ -32,6 +32,7 @@ import {
   DOCUMENT_GONE,
   documentNoticeLinks,
   documentOf,
+  liveSingleId,
   noticeReader,
   withActorNamed,
 } from "../../services/lib/document-notices";
@@ -72,6 +73,26 @@ function headingRefOf(subjectId: string): HeadingRef | null {
 }
 
 /**
+ * `named` without the Singles whose document is gone: asked without creating
+ * it ({@link liveSingleId}), since reading a Single's heading would make its
+ * document again, and showing an item must never write content. A Single
+ * named here is one whose document still has the id the item names.
+ */
+async function withoutGoneSingles<T extends { ref: HeadingRef }>(
+  named: readonly T[]
+): Promise<T[]> {
+  const live = new Map<string, string | null>();
+  for (const { ref } of named) {
+    if (ref.kind === "single" && !live.has(ref.slug)) {
+      live.set(ref.slug, await liveSingleId(ref.slug));
+    }
+  }
+  return named.filter(
+    ({ ref }) => ref.kind !== "single" || live.get(ref.slug) === ref.entryId
+  );
+}
+
+/**
  * The items among `notices` whose document `userId` may read now, each with
  * the document's title as they read it and the person who took it over named
  * as their account is now. None for an account that is gone or deactivated.
@@ -84,10 +105,12 @@ async function readableTakeovers(
 ): Promise<Map<string, TakeoverNoticeData>> {
   const user = await noticeReader(userId);
   if (user === null) return new Map();
-  const named = notices.flatMap(notice => {
-    const ref = headingRefOf(notice.subjectId);
-    return ref === null ? [] : [{ notice, ref }];
-  });
+  const named = await withoutGoneSingles(
+    notices.flatMap(notice => {
+      const ref = headingRefOf(notice.subjectId);
+      return ref === null ? [] : [{ notice, ref }];
+    })
+  );
   const headings = await runDetachedFromRequest(() =>
     readableHeadings(
       named.map(each => each.ref),
