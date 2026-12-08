@@ -25,6 +25,8 @@ const route = vi.hoisted(() => ({
   reads: 0,
   dismissals: [] as number[],
   refuse: null as Error | null,
+  // While set, a dismissal waits for it: the server has not answered yet.
+  pending: null as Promise<void> | null,
 }));
 vi.mock("@admin/services/usageDataApi", () => ({
   getUsageNotice: async () => {
@@ -33,6 +35,7 @@ vi.mock("@admin/services/usageDataApi", () => ({
   },
   dismissUsageNotice: async (version: number) => {
     route.dismissals.push(version);
+    if (route.pending) await route.pending;
     if (route.refuse) throw route.refuse;
     route.owed = { version: null };
     return route.owed;
@@ -63,6 +66,7 @@ beforeEach(() => {
   route.reads = 0;
   route.dismissals = [];
   route.refuse = null;
+  route.pending = null;
   who.permissions = new Set(["read-settings", "update-settings"]);
 });
 afterEach(() => {
@@ -145,6 +149,22 @@ describe("the usage data notice", () => {
     expect(route.dismissals).toEqual([1]);
     expect(screen.getByRole("status")).toHaveTextContent("Notice dismissed.");
     expect(document.getElementById(DASHBOARD_HEADING_ID)).toHaveFocus();
+  });
+
+  it("leaves at once, before the server has answered the dismissal", async () => {
+    let answer = () => {};
+    route.pending = new Promise<void>(resolve => {
+      answer = resolve;
+    });
+    const user = userEvent.setup();
+    renderNotice();
+    await theNotice();
+    await user.click(dismissButton());
+    await waitFor(() => expect(route.dismissals).toEqual([1]));
+    // Still on its way, and the notice is already gone.
+    await waitFor(() => expect(queryNotice()).toBeNull());
+    answer();
+    await waitFor(() => expect(queryNotice()).toBeNull());
   });
 
   it("following 'Review in Settings' also counts as seen, and opens the switch", async () => {
