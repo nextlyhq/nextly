@@ -122,8 +122,10 @@ function targetVersionIn(
   const version = bounds.version;
   if (version === undefined) return undefined;
   if ("single" in version) {
-    return call === "updateSingle" && args.slug === version.single
-      ? "data"
+    if (call === "updateSingle" && args.slug === version.single) return "data";
+    // A restore of the Single takes its version beside its other options.
+    return call === "versions.restore" && args.single === version.single
+      ? "call"
       : undefined;
   }
   if (
@@ -144,12 +146,19 @@ const COLLECTION_WRITES: ReadonlySet<string> = new Set([
   "unpublish",
   "delete",
   "bulkDelete",
+  "versions.restore",
 ]);
 
+/** The options that pick entries other than by one `id`. */
+const OTHER_SELECTORS = ["where", "ids"] as const;
+
 /**
- * Why a write of the plan's collection is refused, or undefined: it names its
- * entry by `id`, so the plan's target can't be written past its version by
- * a `where` or a list of ids.
+ * Why a write of the plan's collection is refused, or undefined: judged by
+ * the selector the call would actually use, it must name the plan's own
+ * entry by a non-empty `id`, and pick nothing any other way (no `where`, no
+ * list of ids, no bulk call), so the target can't be written past its
+ * version by another selector, and no other entry of the collection is
+ * written by the run.
  */
 function pickedOtherwise(
   bounds: Bounds,
@@ -161,9 +170,15 @@ function pickedOtherwise(
   if (!COLLECTION_WRITES.has(call) || args.collection !== version.collection) {
     return undefined;
   }
-  return Object.hasOwn(args, "id")
+  const id = args.id;
+  const named =
+    (typeof id === "string" || typeof id === "number") && String(id) !== ""
+      ? String(id)
+      : undefined;
+  const pickedByOther = OTHER_SELECTORS.some(key => Object.hasOwn(args, key));
+  return call !== "bulkDelete" && !pickedByOther && named === version.id
     ? undefined
-    : "a write of the plan's collection names its entry by id";
+    : "a write of the plan's collection names the plan's own entry by id, and nothing else";
 }
 
 /**

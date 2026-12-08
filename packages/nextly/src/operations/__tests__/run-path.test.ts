@@ -1099,8 +1099,8 @@ describe("the site's data as a boundary, not a default", () => {
           data: { title: "A" },
         });
         await n.update({
-          collection: "posts",
-          id: "129",
+          collection: "pages",
+          id: "128",
           data: { title: "B" },
         });
         await n.update({
@@ -1181,6 +1181,52 @@ describe("the site's data as a boundary, not a default", () => {
           ids: ["128"],
         }),
     ],
+    [
+      "an update whose own id is undefined beside a where",
+      (n: Nextly) =>
+        n.update({
+          collection: "posts",
+          id: undefined,
+          where: { id: { equals: "128" } },
+          data: { title: "C" },
+        } as never),
+    ],
+    [
+      "an update whose own id is empty beside a where",
+      (n: Nextly) =>
+        n.update({
+          collection: "posts",
+          id: "",
+          where: { id: { equals: "128" } },
+          data: { title: "C" },
+        } as never),
+    ],
+    [
+      "an update naming the entry and a where too",
+      (n: Nextly) =>
+        n.update({
+          collection: "posts",
+          id: "128",
+          where: { id: { equals: "129" } },
+          data: { title: "C" },
+        } as never),
+    ],
+    [
+      "a bulk delete naming an unrelated id beside its list",
+      (n: Nextly) =>
+        (
+          n as unknown as { bulkDelete(a: unknown): Promise<unknown> }
+        ).bulkDelete({
+          collection: "posts",
+          id: "128",
+          ids: ["128", "129"],
+        }),
+    ],
+    [
+      "an update of another entry of the plan's collection",
+      (n: Nextly) =>
+        n.update({ collection: "posts", id: "129", data: { title: "C" } }),
+    ],
   ])(
     "refuses %s of the plan's collection that picks its entries some way other than by id",
     async (_case, write) => {
@@ -1195,6 +1241,43 @@ describe("the site's data as a boundary, not a default", () => {
       expect(fake.calls).toEqual([]);
     }
   );
+
+  it("holds a restore of the plan's own Single to the planned version, and refuses its overwrite or another version", async () => {
+    const fake = fakeNextly();
+    const single = { single: "site-settings", rev: "4" };
+    const restore = (n: Nextly, extra: Record<string, unknown>) =>
+      (
+        n.versions as unknown as { restore(a: unknown): Promise<unknown> }
+      ).restore({
+        single: "site-settings",
+        versionNo: 1,
+        ...extra,
+      });
+    const stamped = await runWith(
+      fake.nextly,
+      () => Promise.resolve(),
+      async n => {
+        await restore(n, {});
+        return { id: "128" };
+      },
+      single
+    );
+    expect(stamped).toMatchObject({ status: "done" });
+    expect(fake.calls[0]?.args._rev).toBe("4");
+    for (const extra of [{ _overwrite: true }, { _rev: "5" }]) {
+      const refused = await runWith(
+        fake.nextly,
+        () => Promise.resolve(),
+        n => restore(n, extra),
+        single
+      );
+      expect(refused, JSON.stringify(extra)).toMatchObject({
+        status: "failed",
+        exitCode: 1,
+      });
+    }
+    expect(fake.calls).toHaveLength(1);
+  });
 
   it("holds a restore of the plan's own entry to the planned version, and refuses its overwrite", async () => {
     const fake = fakeNextly();
@@ -1920,8 +2003,8 @@ describe("a run bound to a plan", () => {
     spiesOf(fixtures.publish).run.mockImplementationOnce(async context => {
       if (context.site === null) throw new Error("no site handle");
       return context.site.nextly.update({
-        collection: "posts",
-        id: "129",
+        collection: "pages",
+        id: "9",
         data: { title: "Other", _rev: "3" },
       });
     });
