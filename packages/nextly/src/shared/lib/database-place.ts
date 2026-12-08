@@ -108,11 +108,15 @@ function namedDialect(stated: string | undefined): Dialect | undefined {
  * server's scheme (`postgres:`, `postgresql:`, `mysql:`, `mariadb:`), or a
  * SQLite file (`file:`, `:memory:`, a path written from a folder or a drive,
  * or one the URL rules read as a file: `.db`, `.sqlite`, `.sqlite3`).
- * Undefined where the form names none: another scheme (`libsql:`, `http:`),
- * PostgreSQL's socket forms (`/run/postgresql shop`, `socket:`), or text no
- * driver reads as one of these.
+ * PostgreSQL's `socket:` form is PostgreSQL's. Undefined where the form names
+ * none: another scheme (`libsql:`, `http:`), text no driver reads as one of
+ * these, or an absolute path holding a space, which is PostgreSQL's socket
+ * form (`/run/postgresql shop.db`, a database named `shop.db`) and a SQLite
+ * file alike (`/srv/My Sites/app.db`).
  */
 function dialectAddressed(url: string): Dialect | undefined {
+  if (/^socket:/i.test(url)) return "postgresql";
+  if (url.startsWith("/") && /\s/.test(url)) return undefined;
   if (/^postgres(?:ql)?:\/\//i.test(url)) return "postgresql";
   if (/^(?:mysql|mariadb):\/\//i.test(url)) return "mysql";
   if (url === ":memory:" || /^(?:\.{1,2}|~|[a-z]:)[\\/]/i.test(url)) {

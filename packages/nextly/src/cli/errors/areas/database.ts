@@ -111,6 +111,10 @@ export function dialectNotStated(): CliError {
 
 /** The error for a failed environment check, naming the first thing to fix. */
 export function databaseEnvError(validation: DatabaseEnvValidation): CliError {
+  // Settings naming two databases carry their refusal from the check that found them.
+  if (validation.problem === "settings-disagree" && validation.refusal) {
+    return validation.refusal;
+  }
   switch (validation.problem) {
     case "dialect-undetected":
       return new CliError("DATABASE_DIALECT_UNKNOWN", {

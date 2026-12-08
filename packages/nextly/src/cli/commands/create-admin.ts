@@ -97,7 +97,7 @@ import {
   type DatabaseTarget,
 } from "../database-target";
 import { reportDryRun, type DryRunPlan } from "../dry-run";
-import { runDatabaseTarget } from "../environment";
+import { runDatabaseTarget, runSettingsRefusal } from "../environment";
 import { failWithError, printCliError, type CliError } from "../errors";
 import {
   adminEmailInUse,
@@ -568,8 +568,9 @@ function refuse(
 
 /**
  * The refusal that stops the run before it asks or connects for anything:
- * `--role` other than `admin` where the spelling takes one, then a database
- * that is not on this machine. Each ends the run with 2, something named to
+ * `--role` other than `admin` where the spelling takes one, then settings
+ * naming two different databases, then a database that is not on this
+ * machine. Each ends the run with 2, something named to
  * fix. An address nobody set (`none`) is left to the connection's own error.
  */
 function refusalBeforeConnecting(
@@ -580,6 +581,10 @@ function refusalBeforeConnecting(
   if (spelling.takesRole && options.role?.trim().toLowerCase() !== ADMIN_ROLE) {
     return userRoleUnsupported(options.role);
   }
+  // Settings naming two different databases are refused before anything is
+  // asked: neither is the one the first administrator would be made on.
+  const settings = runSettingsRefusal();
+  if (settings !== undefined) return settings;
   const database = io.database();
   // On this machine exactly where the local owner rule holds a command to a
   // person (`heldOnThisMachine`): one rule, so a database the command makes a

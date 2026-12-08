@@ -107,7 +107,8 @@ describe("where a database is", () => {
  * anything opens. What would separate the rule from a plausible broken one:
  * - a server's address under `sqlite` read as a SQLite path, which made a stray file of it;
  * - a SQLite path holding `@` or `?` read as a server's address because it holds one;
- * - PostgreSQL's socket form (`/run/postgresql shop`) read as a file path;
+ * - PostgreSQL's socket forms (`/run/postgresql shop.db`, `socket:…?db=shop.db`) read as a file
+ *   path by the database name's ending;
  * - a URL of no dialect, or settings with no `DB_DIALECT`, called a disagreement.
  */
 describe("settings that name two databases", () => {
@@ -124,6 +125,7 @@ describe("settings that name two databases", () => {
     ["./data/nextly", "postgresql", "sqlite"],
     ["../nextly.sqlite3", "postgresql", "sqlite"],
     [":memory:", "postgresql", "sqlite"],
+    ["socket:/run/postgresql?db=shop", "sqlite", "postgresql"],
   ])("%s under DB_DIALECT=%s is a %s address", (url, dialect, addressed) => {
     expect(settingsDisagreement({ url, dialect })).toEqual({
       stated: dialect,
@@ -144,6 +146,11 @@ describe("settings that name two databases", () => {
     ["postgres://u:p@localhost:5432/app", "postgresql"],
     ["/run/postgresql shop", "postgresql"],
     ["socket:/run/postgresql?db=shop", "postgresql"],
+    // PostgreSQL's socket forms naming a database whose name ends like a SQLite file's.
+    ["/run/postgresql shop.db", "postgresql"],
+    ["socket:/run/postgresql?db=shop.db", "postgresql"],
+    // And a SQLite file whose path holds a space.
+    ["/srv/My Sites/app.db", "sqlite"],
     ["mysql://u:p@localhost:3306/app", "mysql"],
     ["libsql://db.example.turso.io", "sqlite"],
     ["postgres://u:p@localhost:5432/app", undefined],
