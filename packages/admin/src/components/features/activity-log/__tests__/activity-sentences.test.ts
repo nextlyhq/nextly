@@ -557,6 +557,32 @@ describe("a person's Retry or Cancel of a background job", () => {
   it("reads an operation this build does not know as a change", () => {
     expect(saidJob({ operation: "paused" })).toBe("changed Background jobs");
   });
+
+  it("names the job by the type its row stored", () => {
+    const named = (facts: Record<string, unknown>) =>
+      said(
+        sentenceOf(
+          item({
+            type: { id: "data", label: "Data and system" },
+            kind: { id: "background-jobs", label: "Background jobs" },
+            what: { action: "update" },
+            target: {
+              kind: "settings",
+              slug: "background-jobs",
+              label: "test:import",
+            },
+            facts,
+          }),
+          names
+        )
+      );
+    expect(named({ operation: "retried", attempts: 3 })).toBe(
+      "retried the background job test:import after 3 attempts"
+    );
+    expect(named({ operation: "cancel-requested", attempts: 1 })).toBe(
+      "asked the running background job test:import to stop after this attempt"
+    );
+  });
 });
 
 describe("a person's change to a release", () => {
@@ -625,6 +651,37 @@ describe("a person's change to a release", () => {
         member: { ...member("collection", "posts"), from: "unpublish" },
       })
     ).toBe("set an entry in Blog posts to be published by a release");
+  });
+
+  it("names the release by the title its row stored", () => {
+    const named = (action: string, facts?: Record<string, unknown>) =>
+      said(
+        sentenceOf(
+          item({
+            kind: { id: "content-releases", label: "Releases" },
+            what: { action },
+            target: {
+              kind: "settings",
+              slug: "content-releases",
+              label: "Spring launch",
+            },
+            ...(facts ? { facts } : {}),
+          }),
+          names
+        )
+      );
+    expect(named("create", { state: "draft" })).toBe(
+      "created the release Spring launch"
+    );
+    expect(named("update", { operation: "publish-now" })).toBe(
+      "asked for the release Spring launch to publish now"
+    );
+    expect(
+      named("update", {
+        operation: "member-added",
+        member: member("collection", "posts"),
+      })
+    ).toBe("added an entry in Blog posts to the release Spring launch");
   });
 
   it("keeps the words a rename and a deletion had", () => {

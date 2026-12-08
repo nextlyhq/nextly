@@ -805,16 +805,39 @@ function attemptsTail(
     : ` after ${counted(attempts, "attempt", "attempts")}`;
 }
 
-/** A person's Retry or Cancel of a background job, by the row's `operation`. */
-const JOB_OPERATIONS: Readonly<
-  Record<string, (facts: Record<string, unknown> | undefined) => Sentence>
-> = {
-  retried: facts =>
-    phrase("retried a background job", undefined, attemptsTail(facts)),
-  cancelled: facts =>
-    phrase("cancelled a background job", undefined, attemptsTail(facts)),
-  "cancel-requested": () =>
-    phrase("asked a running background job to stop after this attempt"),
+/** What one person's action on a job or a release reads from its row. */
+type OperationWords = (
+  facts: Record<string, unknown> | undefined,
+  name: SentenceTarget | undefined,
+  names: SentenceNames
+) => Sentence;
+
+/**
+ * A person's Retry or Cancel of a background job, by the row's `operation`,
+ * naming the job by the type its row stored ("a background job" without).
+ */
+const JOB_OPERATIONS: Readonly<Record<string, OperationWords>> = {
+  retried: (facts, name) =>
+    aboutNamed(
+      name,
+      "retried the background job",
+      "retried a background job",
+      attemptsTail(facts)
+    ),
+  cancelled: (facts, name) =>
+    aboutNamed(
+      name,
+      "cancelled the background job",
+      "cancelled a background job",
+      attemptsTail(facts)
+    ),
+  "cancel-requested": (_facts, name) =>
+    aboutNamed(
+      name,
+      "asked the running background job",
+      "asked a running background job",
+      " to stop after this attempt"
+    ),
 };
 
 /**
@@ -837,37 +860,53 @@ function releaseMemberWords(
   return entryIn(slug ? names.collection(slug) : undefined);
 }
 
-/** A person's change to a release, by the row's `operation`. */
-const RELEASE_OPERATIONS: Readonly<
-  Record<
-    string,
-    (
-      facts: Record<string, unknown> | undefined,
-      names: SentenceNames
-    ) => Sentence
-  >
-> = {
-  scheduled: () => phrase("scheduled a release"),
-  rescheduled: () => phrase("rescheduled a release"),
-  "publish-now": () => phrase("asked for a release to publish now"),
-  cancelled: () => phrase("cancelled a release"),
-  "member-added": (facts, names) =>
-    phrase(`added ${releaseMemberWords(facts, names)} to a release`),
-  "member-removed": (facts, names) =>
-    phrase(`took ${releaseMemberWords(facts, names)} out of a release`),
-  "member-action-changed": (facts, names) => {
+/** "the release" with its stored name, "a release" without: `verb` around it. */
+const aboutRelease = (
+  name: SentenceTarget | undefined,
+  verb: string,
+  tail?: string
+): Sentence =>
+  aboutNamed(name, `${verb} the release`, `${verb} a release`, tail);
+
+/**
+ * A person's change to a release, by the row's `operation`, naming the
+ * release by the title its row stored ("a release" without).
+ */
+const RELEASE_OPERATIONS: Readonly<Record<string, OperationWords>> = {
+  scheduled: (_facts, name) => aboutRelease(name, "scheduled"),
+  rescheduled: (_facts, name) => aboutRelease(name, "rescheduled"),
+  "publish-now": (_facts, name) =>
+    aboutRelease(name, "asked for", " to publish now"),
+  cancelled: (_facts, name) => aboutRelease(name, "cancelled"),
+  "member-added": (facts, name, names) =>
+    aboutRelease(name, `added ${releaseMemberWords(facts, names)} to`),
+  "member-removed": (facts, name, names) =>
+    aboutRelease(name, `took ${releaseMemberWords(facts, names)} out of`),
+  "member-action-changed": (facts, name, names) => {
     const named = facts?.member;
     const action =
       named !== null && typeof named === "object"
         ? textFact(named as Record<string, unknown>, "action")
         : undefined;
-    return phrase(
-      action === "unpublish"
-        ? `set ${releaseMemberWords(facts, names)} to be unpublished by a release`
-        : `set ${releaseMemberWords(facts, names)} to be published by a release`
+    const done = action === "unpublish" ? "unpublished" : "published";
+    return aboutRelease(
+      name,
+      `set ${releaseMemberWords(facts, names)} to be ${done} by`
     );
   },
 };
+
+/** The words for a row's `operation` in `table`, or none for one it lacks. */
+function operationWords(
+  table: Readonly<Record<string, OperationWords>>,
+  item: ActivityLogItem,
+  names: SentenceNames
+): Sentence | undefined {
+  const operation = textFact(item.facts, "operation");
+  return operation !== undefined && Object.hasOwn(table, operation)
+    ? table[operation](item.facts, storedName(item), names)
+    : undefined;
+}
 
 /**
  * The settings areas whose rows a person's named `operation` words: a job's
@@ -880,20 +919,12 @@ const OPERATION_SENTENCES: Readonly<
     (item: ActivityLogItem, names: SentenceNames) => Sentence | undefined
   >
 > = {
-  "background-jobs": item => {
-    const operation = textFact(item.facts, "operation");
-    return operation !== undefined && Object.hasOwn(JOB_OPERATIONS, operation)
-      ? JOB_OPERATIONS[operation](item.facts)
-      : undefined;
-  },
-  "content-releases": (item, names) => {
-    if (item.what.action === "create") return phrase("created a release");
-    const operation = textFact(item.facts, "operation");
-    return operation !== undefined &&
-      Object.hasOwn(RELEASE_OPERATIONS, operation)
-      ? RELEASE_OPERATIONS[operation](item.facts, names)
-      : undefined;
-  },
+  "background-jobs": (item, names) =>
+    operationWords(JOB_OPERATIONS, item, names),
+  "content-releases": (item, names) =>
+    item.what.action === "create"
+      ? aboutRelease(storedName(item), "created")
+      : operationWords(RELEASE_OPERATIONS, item, names),
 };
 
 /** A run's phrase, by the kind of run its row names. */
