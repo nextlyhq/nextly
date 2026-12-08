@@ -40,6 +40,7 @@ import type { JobState } from "../../schemas/jobs/types";
 import { isUniqueViolation } from "../../shared/lib/unique-violation";
 
 import { normalizeJobSlug } from "./job-registry";
+import { recordJobRunIn, type JobRunEnd } from "./job-run-row";
 import { MAX_PORTABLE_KEY_LENGTH } from "./portable-key";
 
 const JOBS = "nextly_jobs";
@@ -54,8 +55,12 @@ const JOBS = "nextly_jobs";
  * the adapter constrains the operator and the parameter, so a hand-written copy
  * is a different type that the real transaction context does not satisfy —
  * which the compiler reports at the call site, a long way from the mistake.
+ *
+ * `getDrizzle` is the transaction's own Drizzle handle: what a job's activity
+ * row is written on, beside the write that ends the job, in the transaction
+ * that write already holds (`job-run-row`).
  */
-export interface JobsTx {
+export interface JobsTx extends Pick<TransactionContext, "getDrizzle"> {
   select<T = unknown>(table: string, options?: SelectOptions): Promise<T[]>;
   update<T = unknown>(
     table: string,
@@ -258,6 +263,12 @@ export interface FinalizeInput {
    * the same key back. Absent or `null`: nothing to keep.
    */
   dedupeKey?: string | null;
+  /**
+   * The attempt's run, for the job's activity row: given, the write and the
+   * row (or, for a retry, what the attempt changed so far) land in one
+   * transaction (`job-run-row`). Absent (a sweep), the write is made alone.
+   */
+  run?: JobRunEnd;
 }
 
 /**
@@ -603,7 +614,9 @@ export class JobsRepository {
     id: string,
     runnerId: string,
     now: Date,
-    leaseMs: number
+    leaseMs: number,
+    /** The job's run, recorded as ended should the claim finish a cancel. */
+    run?: JobRunEnd
   ): Promise<ClaimForRun> {
     return this.db.transaction(async (tx): Promise<ClaimForRun> => {
       const rows = await tx.select<JobRow>(JOBS, {
@@ -625,6 +638,9 @@ export class JobsRepository {
         await tx.update(JOBS, cancelledRow(now), {
           and: [{ column: "id", op: "=", value: id }],
         });
+        // The job ends here: its row, under the same lock, with the attempts
+        // it had.
+        await recordJobRunIn(tx, run, "cancelled", row.attemptCount);
         return { kind: "cancelled", job: row };
       }
 
@@ -697,7 +713,21 @@ export class JobsRepository {
     runnerId: string;
     attemptCount: number;
     now: Date;
+    /** The job's run: given, its row is written in the cancel's transaction. */
+    run?: JobRunEnd;
   }): Promise<boolean> {
+    const { run } = input;
+    if (run !== undefined) {
+      return this.db.transaction(async tx => {
+        const ended = await new JobsRepository(
+          jobsDatabaseIn(tx)
+        ).cancelBeforeStart({ ...input, run: undefined });
+        if (ended) {
+          await recordJobRunIn(tx, run, "cancelled", input.attemptCount);
+        }
+        return ended;
+      });
+    }
     const affected = await this.db.updateCount(
       JOBS,
       { ...cancelledRow(input.now), attempt_count: input.attemptCount },
@@ -866,6 +896,28 @@ export class JobsRepository {
    * write is honoured, and both writes stay fenced to this runner's lease.
    */
   async finalizeOutcome(input: FinalizeInput): Promise<RecordedOutcome | null> {
+    const { run } = input;
+    if (run !== undefined) {
+      // The same write on the transaction's connection, with the job's run
+      // recorded beside what it recorded: a fence that refused records
+      // nothing.
+      return this.db.transaction(async tx => {
+        const recorded = await new JobsRepository(
+          jobsDatabaseIn(tx)
+        ).finalizeOutcome({ ...input, run: undefined });
+        if (recorded !== null) {
+          await recordJobRunIn(
+            tx,
+            run,
+            recorded,
+            recorded === "cancelled"
+              ? (input.attemptCountIfCancelled ?? run.attempts)
+              : run.attempts
+          );
+        }
+        return recorded;
+      });
+    }
     const fence = [
       { column: "id", op: "=" as const, value: input.id },
       { column: "lockedBy", op: "=" as const, value: input.runnerId },

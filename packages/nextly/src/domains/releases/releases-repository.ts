@@ -88,6 +88,7 @@ import type {
   ReleaseRecheckTarget,
 } from "./release-recheck";
 import { releaseRevalidationIntent } from "./release-revalidation";
+import type { ReleaseRunEnds } from "./release-run-rows";
 import { NO_DECISIONS } from "./release-scope";
 import type { ReleaseDecisions } from "./release-scope";
 import { RELEASE_STOPPED_NOTICE } from "./release-stopped-notice";
@@ -1621,6 +1622,9 @@ export class ReleasesRepository {
    * stand or fall together, so no path into `blocked` can stop a release
    * without them.
    *
+   * With `runs`, each release's run is recorded in the same transaction, as
+   * stopped for the entry's reason (`release-run-rows`).
+   *
    * @returns the ids actually blocked — every id given, or none at all.
    */
   async blockReleases(
@@ -1635,6 +1639,8 @@ export class ReleasesRepository {
        * pass wrote would stay live for good.
        */
       unlessBegun?: boolean;
+      /** The pass's runs, the stopped releases' recorded as they stop. */
+      runs?: ReleaseRunEnds;
     } = {}
   ): Promise<readonly string[]> {
     // Before the transaction, never inside it: the probe goes through the
@@ -1684,6 +1690,10 @@ export class ReleasesRepository {
         // Stopped, the release is no longer overdue: an overdue alert it had
         // is fixed with the stop, which leaves the new stopped alert open.
         await this.fixSortedAlerts(tx, entry.id);
+        await options.runs?.endIn(tx, entry.id, {
+          outcome: "stopped",
+          ...(entry.reason === undefined ? {} : { reason: entry.reason }),
+        });
       },
       options.unlessBegun === true
         ? async (tx, ids) => {
@@ -2946,10 +2956,14 @@ export class ReleasesRepository {
    * Having run, the release is sorted, so its alerts are fixed in the same
    * transaction ({@link fixSortedAlerts}): a "ran late" alert is emailed and
    * never stays open.
+   *
+   * With `runs`, each release's run is recorded in the same transaction, as
+   * published (`release-run-rows`).
    */
   async markReleasesPublished(
     entries: readonly { id: string; revision: number; scheduledAt: Date }[],
-    at: Date
+    at: Date,
+    options: { runs?: ReleaseRunEnds } = {}
   ): Promise<readonly string[]> {
     // Asked of the cutoff the Needs attention tab uses, never of arithmetic
     // of its own, so "ran late" and "was overdue" are one judgement.
@@ -2985,6 +2999,7 @@ export class ReleasesRepository {
           await this.tellRanLate(tx, entry, at);
         }
         await this.fixSortedAlerts(tx, entry.id);
+        await options.runs?.endIn(tx, entry.id, { outcome: "published" });
       }
     );
     return moved.map(entry => entry.id);

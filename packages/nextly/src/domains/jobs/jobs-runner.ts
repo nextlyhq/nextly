@@ -13,6 +13,7 @@
 import { nextly } from "../../direct-api/nextly";
 import { NextlyError } from "../../errors";
 import type { RunAsDeps } from "../../shared/lib/resolve-run-as";
+import { systemRunTargetFor } from "../audit/system-run";
 import { recordJobsPassStarted } from "../health/scheduled-work-times";
 
 import type { JobRegistry } from "./job-registry";
@@ -155,6 +156,8 @@ function passDeps(
     // The real Direct API, resolved lazily per call so a job queued before the
     // runtime finished booting still binds to a live one.
     contentApi: nextly,
+    // Each job's activity row, on the database the pass runs on.
+    runTarget: systemRunTargetFor(adapter),
   };
 }
 
@@ -177,8 +180,8 @@ export function runJobNow(
   const repository = new JobsRepository(adapter);
   const store: JobsStore = {
     findDue: input => repository.findDue({ ...input, ids: [jobId] }),
-    claimForRun: (id, runnerId, now, leaseMs) =>
-      repository.claimForRun(id, runnerId, now, leaseMs),
+    claimForRun: (id, runnerId, now, leaseMs, run) =>
+      repository.claimForRun(id, runnerId, now, leaseMs, run),
     markAttempt: (id, runnerId, attemptCount, now) =>
       repository.markAttempt(id, runnerId, attemptCount, now),
     finalizeOutcome: input => repository.finalizeOutcome(input),

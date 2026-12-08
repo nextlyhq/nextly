@@ -72,6 +72,14 @@
 
 import { container } from "../../di/container";
 import type { Logger } from "../../services/shared";
+import {
+  failureCode,
+  runInSystemRun,
+  setAsideSystemRun,
+  type SystemRun,
+  type SystemRunTarget,
+} from "../audit/system-run";
+
 import { nextAttempt } from "./job-backoff";
 import { createJobContentApi } from "./job-content-api";
 import {
@@ -82,6 +90,7 @@ import {
 } from "./job-failed-notice";
 import { wasRetried } from "./job-person-action-record";
 import { DEFAULT_MAX_ATTEMPTS, type JobRegistry } from "./job-registry";
+import { openJobRun, type JobRunEnd } from "./job-run-row";
 import type {
   ClaimForRun,
   FinalizeInput,
@@ -112,7 +121,9 @@ export interface JobsStore {
     id: string,
     runnerId: string,
     now: Date,
-    leaseMs: number
+    leaseMs: number,
+    /** The job's run, its row written by the claim should it end the job. */
+    run?: JobRunEnd
   ): Promise<ClaimForRun>;
   /** `false` means the lease was lost; the caller must not run the handler. */
   markAttempt(
@@ -152,6 +163,7 @@ export interface JobsStore {
     runnerId: string;
     attemptCount: number;
     now: Date;
+    run?: JobRunEnd;
   }): Promise<boolean>;
 }
 
@@ -183,6 +195,13 @@ export interface RunJobsDeps {
    * Defaults to the installed notices service's.
    */
   failureAlerts?: JobFailureAlerts;
+  /**
+   * Where each job's one activity row is written (`job-run-row`). A job that
+   * is not a sweep runs as one run: its handler's writes are counted, not
+   * recorded a row each, and the write that ends it records it. Absent, no
+   * run is kept and the handler's writes are recorded as they are made.
+   */
+  runTarget?: SystemRunTarget;
 }
 
 export interface RunJobsResult {
@@ -285,11 +304,16 @@ async function runCandidate(
   result: RunJobsResult
 ): Promise<void> {
   const { runnerId, now } = pass;
+  // The job's run, opened before the claim so a claim that finishes a cancel
+  // records the job too. None for a sweep: it is the site's housekeeping,
+  // asked every pass, and would drown the log.
+  const run = await openRun(deps, candidate);
   const found = await deps.store.claimForRun(
     candidate.id,
     runnerId,
     now(),
-    pass.leaseMs
+    pass.leaseMs,
+    runEndOf(run, candidate.attemptCount).run
   );
   // The claim finished a cancel instead: the job ended, so a retried job's
   // failure alert is over too.
@@ -300,42 +324,129 @@ async function runCandidate(
   }
   // Another runner won it, it stopped being due, or it vanished. Not ours,
   // and not an error.
-  if (found.kind === "none") return;
+  if (found.kind === "none") {
+    await leaveRun(run);
+    return;
+  }
   const job = found.job;
   result.claimed += 1;
 
-  const outcome = await runOne(deps, job, runnerId, now, pass.deadline);
+  const outcome = await runOne(deps, job, runnerId, now, pass.deadline, run);
   if (outcome === LEASE_LOST) {
     result.unrecorded += 1;
+    await leaveRun(run);
     return;
   }
-  const alerted = alertedJob(job);
   if (outcome === CANCELLED_BEFORE_START) {
-    // Cancelled after the claim and before the handler ran: nothing ran, so
-    // the attempt is not charged.
-    const wrote = await deps.store.cancelBeforeStart({
-      id: job.id,
-      runnerId,
-      attemptCount: job.attemptCount,
-      now: now(),
-    });
-    countOutcome(result, wrote ? "cancelled" : null);
-    if (wrote) await reportCancelled(alerts, alerted);
+    await endCancelledBeforeStart(deps, job, pass, run, alerts, result);
     return;
   }
-  const earlier = await earlierFailuresFixedBy(alerts, alerted, outcome);
+  await recordOutcome(deps, job, outcome, run, alerts, result);
+}
+
+/**
+ * A job cancelled after the claim and before its handler ran: nothing ran, so
+ * the attempt is not charged, and the job ends `cancelled`.
+ */
+async function endCancelledBeforeStart(
+  deps: RunJobsDeps,
+  job: JobRow,
+  pass: PassContext,
+  run: SystemRun | undefined,
+  alerts: JobFailureAlerts,
+  result: RunJobsResult
+): Promise<void> {
+  const wrote = await deps.store.cancelBeforeStart({
+    id: job.id,
+    runnerId: pass.runnerId,
+    attemptCount: job.attemptCount,
+    now: pass.now(),
+    ...runEndOf(run, job.attemptCount),
+  });
+  countOutcome(result, wrote ? "cancelled" : null);
+  if (wrote) await reportCancelled(alerts, alertedJob(job));
+  else await leaveRun(run);
+}
+
+/**
+ * Record what an attempt that ran decided, fenced to this runner's lease, and
+ * tell the failure alert what was recorded.
+ */
+async function recordOutcome(
+  deps: RunJobsDeps,
+  job: JobRow,
+  outcome: AttemptEnd,
+  run: SystemRun | undefined,
+  alerts: JobFailureAlerts,
+  result: RunJobsResult
+): Promise<void> {
+  const alerted = alertedJob(job);
+  const { failedReason, ...attempt } = outcome;
+  const earlier = await earlierFailuresFixedBy(alerts, alerted, attempt);
   // The key the claimed job holds, kept by a failure for good so a person's
   // Retry gives the same value back.
   const recorded = await deps.store.finalizeOutcome({
-    ...outcome,
+    ...attempt,
     dedupeKey: job.dedupeKey,
+    ...runEndOf(run, job.attemptCount + 1, failedReason),
   });
   countOutcome(result, recorded);
+  if (recorded === null) {
+    // The fence refused: the job is another runner's now, and so is its
+    // row. What this attempt changed is kept for it all the same.
+    await leaveRun(run);
+    return;
+  }
   // Only a write that landed is reported: one the fence refused belongs to
   // the runner that holds the job now.
-  if (recorded !== null) {
-    await reportOutcome(alerts, alerted, recorded, outcome, earlier);
+  await reportOutcome(alerts, alerted, recorded, attempt, earlier);
+}
+
+/**
+ * The run a write that may end the job records, as the store takes it:
+ * nothing for a job with no run.
+ */
+function runEndOf(
+  run: SystemRun | undefined,
+  attempts: number,
+  failedReason?: string
+): { run?: JobRunEnd } {
+  if (run === undefined) return {};
+  return {
+    run: {
+      run,
+      attempts,
+      ...(failedReason === undefined ? {} : { failedReason }),
+    },
+  };
+}
+
+/**
+ * The run of one attempt at `job`, or `undefined` for a sweep, a runner with
+ * no database to record on, or one whose run could not be opened (the job
+ * then runs as it would with no run: its writes recorded as they are made).
+ */
+async function openRun(
+  deps: RunJobsDeps,
+  job: JobRow
+): Promise<SystemRun | undefined> {
+  if (deps.runTarget === undefined) return undefined;
+  if (deps.registry.get(job.slug)?.sweep === true) return undefined;
+  try {
+    return await openJobRun(deps.runTarget, job);
+  } catch {
+    return undefined;
   }
+}
+
+/**
+ * Leave a run this runner will not end: one whose job it did not claim, or
+ * whose lease passed to another runner. What it changed is kept for the
+ * attempt that ends the job (`setAsideSystemRun`); a run that changed nothing
+ * keeps nothing. Never throws.
+ */
+async function leaveRun(run: SystemRun | undefined): Promise<void> {
+  if (run !== undefined) await setAsideSystemRun(run);
 }
 
 /** The runner's own logger, when the install has one. */
@@ -442,9 +553,11 @@ async function runOne(
   runnerId: string,
   now: () => Date,
   /** The pass's wall-clock deadline, handed to the handler on its context. */
-  deadline: Date
-): Promise<FinalizeInput | typeof LEASE_LOST | typeof CANCELLED_BEFORE_START> {
-  const terminal = (lastError: string): FinalizeInput => {
+  deadline: Date,
+  /** The job's run, which the handler's writes are counted into. */
+  run: SystemRun | undefined
+): Promise<AttemptEnd | typeof LEASE_LOST | typeof CANCELLED_BEFORE_START> {
+  const terminal = (lastError: string): AttemptEnd => {
     return {
       id: job.id,
       runnerId,
@@ -452,6 +565,8 @@ async function runOne(
       nextAttemptAt: null,
       lastError,
       now: now(),
+      // The refusal's own code (`JOB_IDENTITY_DISABLED`), never its text.
+      failedReason: failureCode({ code: lastError }),
     };
   };
 
@@ -469,8 +584,8 @@ async function runOne(
    * stating it once is what keeps the three of them from drifting into three
    * slightly different answers to "what happens when this job errors".
    */
-  const failed = (error: unknown): FinalizeInput =>
-    decide(
+  const failed = (error: unknown): AttemptEnd => ({
+    ...decide(
       job,
       attempt,
       definition.retry.maxAttempts,
@@ -478,7 +593,10 @@ async function runOne(
       runnerId,
       now,
       deps.random
-    );
+    ),
+    // For the job's row, should this failure end it: a code, never a message.
+    failedReason: failureCode(error),
+  });
 
   const stillOurs = await deps.store.markAttempt(
     job.id,
@@ -500,7 +618,7 @@ async function runOne(
   // An exit before the handler starts: should a person have cancelled the job
   // meanwhile, it ends cancelled with the attempt that never ran given back,
   // as `cancelBeforeStart` gives it back.
-  const notStarted = (input: FinalizeInput): FinalizeInput => ({
+  const notStarted = (input: AttemptEnd): AttemptEnd => ({
     ...input,
     attemptCountIfCancelled: job.attemptCount,
   });
@@ -550,24 +668,26 @@ async function runOne(
     // write but cannot undo what it already did outside the database. Renewal
     // makes the lease track the work instead of predicting it.
     await withLeaseRenewal(deps, job, runnerId, now, () =>
-      definition.handler(job.input as never, {
-        // Handed over so a handler can be idempotent about what it does
-        // OUTSIDE this database, which is the only half the fence cannot
-        // protect. The row id is stable across attempts; the attempt number is
-        // deliberately not offered as the dedupe signal, for the reason its
-        // own documentation gives.
-        jobId: job.id,
-        attempt,
-        user: identity.user,
-        now: now(),
-        content: createJobContentApi(identity.user, deps.contentApi),
-        // A FRESH Date per invocation, from the pass's fixed instant. `Date` is
-        // mutable, so handing every handler the same object lets one that calls
-        // `setTime` on it — applying a safety margin, say — silently move the
-        // deadline every later job in this pass is given. Copying costs nothing
-        // and makes the value behave the way its readers assume it does.
-        deadline: new Date(deadline.getTime()),
-      })
+      inRun(run, () =>
+        definition.handler(job.input as never, {
+          // Handed over so a handler can be idempotent about what it does
+          // OUTSIDE this database, which is the only half the fence cannot
+          // protect. The row id is stable across attempts; the attempt number is
+          // deliberately not offered as the dedupe signal, for the reason its
+          // own documentation gives.
+          jobId: job.id,
+          attempt,
+          user: identity.user,
+          now: now(),
+          content: createJobContentApi(identity.user, deps.contentApi),
+          // A FRESH Date per invocation, from the pass's fixed instant. `Date` is
+          // mutable, so handing every handler the same object lets one that calls
+          // `setTime` on it — applying a safety margin, say — silently move the
+          // deadline every later job in this pass is given. Copying costs nothing
+          // and makes the value behave the way its readers assume it does.
+          deadline: new Date(deadline.getTime()),
+        })
+      )
     );
   } catch (error) {
     return failed(error);
@@ -581,6 +701,20 @@ async function runOne(
     lastError: null,
     now: now(),
   };
+}
+
+/**
+ * What an attempt decided to record, and, for a failure, why as a code: kept
+ * for the job's row, never stored on the job.
+ */
+type AttemptEnd = FinalizeInput & { failedReason?: string };
+
+/** Run `work` inside `run`, when the job has one. */
+function inRun<T>(
+  run: SystemRun | undefined,
+  work: () => Promise<T>
+): Promise<T> {
+  return run === undefined ? work() : runInSystemRun(run, work);
 }
 
 /**

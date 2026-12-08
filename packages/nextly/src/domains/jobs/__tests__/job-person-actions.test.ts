@@ -86,6 +86,11 @@ function changing(
     update: async <T>() => [] as T[],
     delete: async () => 0,
     updateCount,
+    // These cases never reach a write that needs the Drizzle handle: every
+    // write in them matches nothing. A read of it fails the case loudly.
+    getDrizzle: <T>(): T => {
+      throw new Error("this fake has no Drizzle handle");
+    },
   };
   const deps: JobPersonActionDeps = {
     db: {

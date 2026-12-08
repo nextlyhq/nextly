@@ -133,9 +133,15 @@ export interface SystemRunTarget {
  * Whether the run keeps a marker while it runs, so a death is found at the
  * next start: `eager` from its start, `first-write` once it first changes
  * something (a run that changes nothing has nothing to record if it dies),
- * `none` for a run whose own record says it is unfinished (a job, a release).
+ * `none` for a run whose own record says it is unfinished.
+ *
+ * `carried`: a run whose work may take several goes, each perhaps in another
+ * process (a job's attempts, a release applied over several passes). It keeps
+ * no marker while it runs, as its own record says it is unfinished; a go that
+ * does not end it is set aside ({@link setAsideSystemRun}), its counts kept
+ * in a marker under its id until the go that ends it folds them into its row.
  */
-export type SystemRunMarker = "eager" | "first-write" | "none";
+export type SystemRunMarker = "eager" | "first-write" | "none" | "carried";
 
 /** What a run's row says beside its counts, from the code that ran it. */
 export interface SystemRunFacts {
@@ -147,14 +153,18 @@ export interface SystemRunFacts {
   failedReason?: string;
 }
 
+/** The actions a run counts, as a row's counts name them. */
+const RUN_WRITE_VERBS = [
+  "created",
+  "updated",
+  "published",
+  "unpublished",
+  "deleted",
+  "read",
+] as const;
+
 /** A write a run counts: the action it made, as a row's counts name it. */
-export type RunWriteVerb =
-  | "created"
-  | "updated"
-  | "published"
-  | "unpublished"
-  | "deleted"
-  | "read";
+export type RunWriteVerb = (typeof RUN_WRITE_VERBS)[number];
 
 /** The collections a row names its counts by, at most; beyond it, totals alone. */
 const MAX_COUNTED_COLLECTIONS = 20;
@@ -162,8 +172,19 @@ const MAX_COUNTED_COLLECTIONS = 20;
 /** How long a marker's lease lasts, and how often a live run renews it. */
 const DEFAULT_LEASE_MS = 5 * 60 * 1000;
 
+/**
+ * How long a set-aside run's counts wait for the go that ends it. A job's next
+ * attempt and a release's next pass come long before; one that never comes
+ * (the job cancelled by a person while it waited, the release cancelled) is
+ * recorded as stopped, with what it changed, by the first start after this.
+ */
+const CARRY_LEASE_MS = 7 * 24 * 60 * 60 * 1000;
+
 /** The `nextly_meta` keys run markers are kept under. */
 const MARKER_PREFIX = "activity.run.";
+
+/** A run's counts as a marker keeps them: by verb, then by collection. */
+type StoredCounts = Partial<Record<RunWriteVerb, Record<string, number>>>;
 
 /** What a marker holds: enough to write the run's row without the process that ran it. */
 interface RunMarker {
@@ -173,6 +194,8 @@ interface RunMarker {
   actor: SystemRunActor;
   startedAt: string;
   leaseUntil: string;
+  /** What the goes set aside so far changed: a carried run's only. */
+  counts?: StoredCounts;
 }
 
 /** A run in progress. Opened by {@link openSystemRun}. */
@@ -202,7 +225,8 @@ class OpenRun implements SystemRun {
   readonly kind: SystemRunKind;
   readonly title: string;
   readonly actor: SystemRunActor;
-  readonly startedAt: Date = new Date();
+  /** When it started: a carried run's first go, once its counts are folded in. */
+  startedAt: Date = new Date();
   ended = false;
   readonly counts = new Map<RunWriteVerb, Map<string, number>>();
   /** The marker as last stored, while one is. */
@@ -545,19 +569,20 @@ export type SystemRunRecord = "always" | "if-changed" | "never";
  * their own, and a failure is logged, never thrown: a run that did its work is
  * not turned into a failed one by its record.
  *
+ * A `carried` run's earlier goes, set aside, are folded in first, in the same
+ * transaction: their counts added to its own, and its start the first go's.
+ * `actor` names who the row is recorded as where it is only known at the end
+ * (who last scheduled a release, read under the lock that settles it).
+ *
  * Idempotent: a run ends once.
  */
 export async function finishSystemRun(
   run: SystemRun,
   outcome: SystemRunOutcome,
-  options: {
-    facts?: SystemRunFacts;
-    record?: SystemRunRecord;
-    tx?: ActivityWriteDb;
-  } = {}
+  options: FinishOptions = {}
 ): Promise<void> {
   if (!(run instanceof OpenRun) || run.ended) return;
-  if (options.tx !== undefined && run.markerMode !== "none") {
+  if (options.tx !== undefined && keepsLiveMarker(run)) {
     // A marker's renewal waits its turn behind the caller's transaction on
     // SQLite, so waiting for it there stalls, and a marker the caller's
     // transaction does not remove is later taken for a stopped run. Refused
@@ -569,47 +594,103 @@ export async function finishSystemRun(
       },
     });
   }
+  await stopRun(run);
+
+  const record = options.record ?? "always";
+  const carried = run.markerMode === "carried";
+  if (!carried && !rowWritten(record, run, outcome) && !run.marker) return;
+  // Built once the earlier goes are folded in, which can change both.
+  const row = (): LogActivityInput | undefined =>
+    rowWritten(record, run, outcome)
+      ? finishedRow(run, outcome, options)
+      : undefined;
+
+  // In the caller's transaction a failure is the caller's to handle. Only a
+  // run that keeps no live marker is ended there (a job's, whose own row says
+  // it is unfinished): the guard at the top refuses the others before they end.
+  if (options.tx !== undefined) {
+    await endInCallersTransaction(run, options.tx, row);
+    return;
+  }
+  await endOnItsOwn(run, outcome, row);
+}
+
+/** How {@link finishSystemRun} ends a run. */
+interface FinishOptions {
+  facts?: SystemRunFacts;
+  record?: SystemRunRecord;
+  tx?: ActivityWriteDb;
+  actor?: SystemRunActor;
+}
+
+/**
+ * Mark a run ended and let what it has in flight land first: a marker still
+ * being written, or a renewal already sent, so the delete that ends it follows
+ * them rather than racing them.
+ */
+async function stopRun(run: OpenRun): Promise<void> {
   run.ended = true;
   if (run.heartbeat !== undefined) clearInterval(run.heartbeat);
-  // A marker still being written, or a renewal already sent, lands first, so
-  // the delete below follows it rather than racing it.
   await run.markerWrite;
   await run.renewal;
+}
 
-  const writes = rowWritten(options.record ?? "always", run, outcome);
-  const marker = run.marker;
-  if (!writes && marker === undefined) return;
-  const row = (): LogActivityInput =>
-    runRow(run, outcome, {
+/** The row a run that ended is recorded with, `actor` in its own place where given. */
+function finishedRow(
+  run: OpenRun,
+  outcome: SystemRunOutcome,
+  options: Pick<FinishOptions, "facts" | "actor">
+): LogActivityInput {
+  return runRow(
+    options.actor === undefined ? run : { ...run, actor: options.actor },
+    outcome,
+    {
       durationMs: Date.now() - run.startedAt.getTime(),
       ...countFacts(run.counts),
       ...options.facts,
-    });
-
-  // In the caller's transaction a failure is the caller's to handle. Only a
-  // run that keeps no marker is ended there (a job's, whose own row says it
-  // is unfinished): the guard at the top refuses the others before they end.
-  if (options.tx !== undefined) {
-    if (writes) {
-      await (
-        await activityWriterOf(run.target)
-      ).logActivityInTx(options.tx, row());
     }
-    return;
-  }
+  );
+}
+
+/** End a run in the caller's transaction: its earlier goes folded in, then its row. */
+async function endInCallersTransaction(
+  run: OpenRun,
+  tx: ActivityWriteDb,
+  rowOf: () => LogActivityInput | undefined
+): Promise<void> {
+  if (run.markerMode === "carried") await foldSetAside(run, tx);
+  const row = rowOf();
+  if (row === undefined) return;
+  await (await activityWriterOf(run.target)).logActivityInTx(tx, row);
+}
+
+/**
+ * End a run in a transaction of its own. A failure is logged, never thrown,
+ * and the run's marker is then cleared on its own: it went back with the
+ * row's transaction, and left, the next start would record a run that
+ * finished as one that stopped.
+ */
+async function endOnItsOwn(
+  run: OpenRun,
+  outcome: SystemRunOutcome,
+  rowOf: () => LogActivityInput | undefined
+): Promise<void> {
+  const marker = run.marker;
   try {
-    await endInOwnTransaction(run, writes ? row() : undefined);
+    await endInOwnTransaction(run, rowOf);
   } catch (error) {
     loggerOf(run.target).error("A system run's row could not be written.", {
       run: run.kind,
       outcome,
       error: errorText(error),
     });
-    // The marker went back with the row's transaction. The run did end, so
-    // it is cleared on its own: left, the next start would record a run
-    // that finished as one that stopped.
     if (marker !== undefined) await clearMarker(run);
   }
+}
+
+/** Whether a run keeps a marker it renews while it runs. */
+function keepsLiveMarker(run: OpenRun): boolean {
+  return run.markerMode === "eager" || run.markerMode === "first-write";
 }
 
 /** Whether a run ending this way gets a row, by its {@link SystemRunRecord}. */
@@ -627,14 +708,13 @@ function rowWritten(
  * transaction of their own. The run's own key is removed whatever it holds
  * now, so a start that finds it later finds a run still going, never one
  * already recorded; the key is this run's alone, so nothing another writer
- * stored is lost.
+ * stored is lost. A carried run's earlier goes are folded in first.
  */
 async function endInOwnTransaction(
   run: OpenRun,
-  row: LogActivityInput | undefined
+  rowOf: () => LogActivityInput | undefined
 ): Promise<void> {
-  const service =
-    row === undefined ? undefined : await activityWriterOf(run.target);
+  const service = await activityWriterOf(run.target);
   const meta = metaOf(run.target);
   const marker = run.marker;
   await runAdapterTransaction(
@@ -642,11 +722,136 @@ async function endInOwnTransaction(
     async tx => {
       const db = tx.getDrizzle();
       if (marker !== undefined) await meta.delete(MARKER_PREFIX + run.id, db);
-      if (service !== undefined && row !== undefined) {
+      if (run.markerMode === "carried") {
+        await foldSetAside(run, db as ActivityWriteDb);
+      }
+      const row = rowOf();
+      if (row !== undefined) {
         await service.logActivityInTx(db as ActivityWriteDb, row);
       }
     }
   );
+}
+
+/**
+ * Set a carried run aside: this go of it ended without ending the run (a job
+ * attempt that will be retried, a release pass that leaves it scheduled).
+ * Nothing is recorded yet. What this go changed is added to the counts kept
+ * under the run's id, in `tx` where given (the transaction that records the
+ * go's end, so the two stand or fall together), else in one of their own; the
+ * go that ends the run folds them into its row ({@link finishSystemRun}). A
+ * go that changed nothing keeps nothing.
+ *
+ * Idempotent: a run ends, or is set aside, once. Without `tx` a failure is
+ * logged, never thrown.
+ */
+export async function setAsideSystemRun(
+  run: SystemRun,
+  options: { tx?: ActivityWriteDb } = {}
+): Promise<void> {
+  if (!(run instanceof OpenRun) || run.ended) return;
+  if (run.markerMode !== "carried") {
+    throw NextlyError.internal({
+      logContext: {
+        reason: "system run set aside is not carried",
+        run: run.kind,
+      },
+    });
+  }
+  run.ended = true;
+  if (!run.changed) return;
+  if (options.tx !== undefined) {
+    await keepSetAside(run, options.tx);
+    return;
+  }
+  try {
+    await runAdapterTransaction(
+      run.target.adapter.transaction.bind(run.target.adapter),
+      tx => keepSetAside(run, tx.getDrizzle())
+    );
+  } catch (error) {
+    loggerOf(run.target).error(
+      "What a system run changed so far could not be kept for its row.",
+      { run: run.kind, error: errorText(error) }
+    );
+  }
+}
+
+/** A run's counts as a marker keeps them. */
+function storedCounts(
+  counts: ReadonlyMap<RunWriteVerb, ReadonlyMap<string, number>>
+): StoredCounts {
+  const stored: StoredCounts = {};
+  for (const [verb, byCollection] of counts) {
+    stored[verb] = Object.fromEntries(byCollection);
+  }
+  return stored;
+}
+
+/** Add counts a marker kept to `into`. */
+function addStoredCounts(
+  into: Map<RunWriteVerb, Map<string, number>>,
+  stored: StoredCounts | undefined
+): void {
+  for (const [verb, byCollection] of Object.entries(stored ?? {}) as [
+    RunWriteVerb,
+    Record<string, number>,
+  ][]) {
+    const counted = into.get(verb) ?? new Map<string, number>();
+    for (const [collection, n] of Object.entries(byCollection)) {
+      counted.set(collection, (counted.get(collection) ?? 0) + n);
+    }
+    into.set(verb, counted);
+  }
+}
+
+/**
+ * The marker a carried run's earlier goes left under its id, read locked on
+ * `db`, or `undefined` where there is none (or a value that is not one).
+ */
+async function setAsideMarker(
+  run: OpenRun,
+  db: ActivityWriteDb
+): Promise<RunMarker | undefined> {
+  const entry = await metaOf(run.target).getEntry(MARKER_PREFIX + run.id, db, {
+    lock: true,
+  });
+  if (!entry.present) return undefined;
+  const marker = markerOf(entry.value);
+  return marker?.id === run.id && marker.kind === run.kind ? marker : undefined;
+}
+
+/** Keep what this go of a carried run changed, added to its earlier goes'. */
+async function keepSetAside(run: OpenRun, db: unknown): Promise<void> {
+  const writeDb = db as ActivityWriteDb;
+  const earlier = await setAsideMarker(run, writeDb);
+  const counts = new Map(
+    [...run.counts].map(([verb, byCollection]) => [verb, new Map(byCollection)])
+  );
+  addStoredCounts(counts, earlier?.counts);
+  const marker: RunMarker = {
+    kind: run.kind,
+    id: run.id,
+    title: run.title,
+    actor: run.actor,
+    startedAt: earlier?.startedAt ?? run.startedAt.toISOString(),
+    leaseUntil: new Date(Date.now() + CARRY_LEASE_MS).toISOString(),
+    counts: storedCounts(counts),
+  };
+  await metaOf(run.target).set(MARKER_PREFIX + run.id, marker, writeDb);
+}
+
+/**
+ * Fold a carried run's earlier goes into it, and remove their marker, on `db`:
+ * the transaction its row is written in.
+ */
+async function foldSetAside(run: OpenRun, db: ActivityWriteDb): Promise<void> {
+  const earlier = await setAsideMarker(run, db);
+  if (earlier === undefined) return;
+  addStoredCounts(run.counts, earlier.counts);
+  const startedAt = new Date(earlier.startedAt);
+  if (startedAt.getTime() < run.startedAt.getTime()) run.startedAt = startedAt;
+  await metaOf(run.target).delete(MARKER_PREFIX + run.id, db);
 }
 
 /** Remove a run's marker on its own, best-effort. */
@@ -892,7 +1097,9 @@ export async function recordStoppedRuns(
             runRow(
               { ...marker, startedAt: new Date(marker.startedAt) },
               "stopped",
-              {}
+              // What a carried run's goes set aside had changed; nothing for
+              // a run that kept a live marker, whose counts died with it.
+              countFacts(countsOf(marker.counts))
             )
           );
           return true;
@@ -907,6 +1114,15 @@ export async function recordStoppedRuns(
     }
   }
   return recorded;
+}
+
+/** Counts a marker kept, as a run holds them. */
+function countsOf(
+  stored: StoredCounts | undefined
+): Map<RunWriteVerb, Map<string, number>> {
+  const counts = new Map<RunWriteVerb, Map<string, number>>();
+  addStoredCounts(counts, stored);
+  return counts;
 }
 
 /** A run's actor as a marker holds it. */
@@ -943,6 +1159,12 @@ const STORED_MARKER = z.object({
   actor: STORED_RUN_ACTOR,
   startedAt: STORED_INSTANT,
   leaseUntil: STORED_INSTANT,
+  counts: z
+    .partialRecord(
+      z.enum(RUN_WRITE_VERBS),
+      z.record(z.string(), z.number().int().nonnegative())
+    )
+    .optional(),
 });
 
 /** A stored marker, or `undefined` for a value that is not one. */

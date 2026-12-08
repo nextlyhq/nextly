@@ -139,7 +139,7 @@ describe("a row's sentence", () => {
     const lines = screen
       .getAllByRole("listitem")
       .map(row => row.textContent ?? "");
-    expect(lines[3]).toContain("from the command line");
+    expect(lines[3]).toContain("on their own machine");
     expect(lines[5]).toContain("for Ada Lovelace");
     expect(lines[5]).toContain("212 read · 3 created · 18 updated");
     expect(lines[5]).toContain("Finished");
