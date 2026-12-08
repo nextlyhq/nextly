@@ -32,10 +32,7 @@ import type { RunCaller, SiteHandles } from "./request";
  * The action is the part before the first hyphen: resources may hold hyphens
  * (`update-site-settings`), actions don't.
  */
-export function needOf(
-  permission: string,
-  config: RuleContextConfig
-): CommandNeed {
+function needOf(permission: string, config: RuleContextConfig): CommandNeed {
   const split = permission.indexOf("-");
   const action = permission.slice(0, split);
   const resource = permission.slice(split + 1);

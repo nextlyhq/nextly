@@ -45,6 +45,7 @@ import type {
   OperationContext,
   OperationDefinition,
   OperationPlan,
+  OperationRunContext,
 } from "../definition";
 import type { ListedOperation } from "../list";
 
@@ -357,8 +358,33 @@ export async function runOperation(
     request.boundTo !== undefined &&
     plan?.fingerprint !== request.boundTo.fingerprint;
 
-  // A stale run is asked about as a dry run of the same request would be,
-  // only to learn whether the fresh plan may be shown.
+  const answer = await rulesAnswer(op, request, plan, stale, dependencies);
+  if ("outcome" in answer) return answer.outcome;
+  if (stale) return changedPlan(op, plan);
+  // A dry run goes no further: its plan is for the person who asked, or the
+  // one who would approve it.
+  if (request.dryRun === true) return ended("planned", withPlan(plan));
+  if (answer.kind === "hold") {
+    return ended("held", { approval: answer.approval, ...withPlan(plan) });
+  }
+  return ranToEnd(op, { ...context, plan }, ready.input);
+}
+
+/**
+ * The rules' answer about this run, or the outcome that ends it there: their
+ * refusal (any answer other than an exact "run" or "hold"), or their failure.
+ * A dry run, and a bound run whose plan changed, are asked about as a dry run
+ * of the same request, only to learn whether the plan may be shown.
+ */
+async function rulesAnswer(
+  op: RunnableOperation,
+  request: OperationRunRequest,
+  plan: OperationPlan | null,
+  stale: boolean,
+  dependencies: OperationRunDependencies
+): Promise<
+  Exclude<ApprovalAnswer, { kind: "refuse" }> | { outcome: OperationRunOutcome }
+> {
   const question = approvalQuestion(
     op,
     request,
@@ -369,37 +395,42 @@ export async function runOperation(
   try {
     given = await dependencies.approval.decide(question);
   } catch (error) {
-    return ended("failed", { error });
+    return { outcome: ended("failed", { error }) };
   }
   const answer = obeyed(given);
-  if (answer === undefined || answer.kind === "refuse") {
-    // `ended` keeps the plan off every refusal: it is passed here only so
-    // that one place, not each refusal, decides that.
-    return ended("refused", {
+  if (answer !== undefined && answer.kind !== "refuse") return answer;
+  // `ended` keeps the plan off every refusal: it is passed here only so that
+  // one place, not each refusal, decides that.
+  return {
+    outcome: ended("refused", {
       ...withPlan(plan),
       error:
         answer?.error ??
         approvalsNotAvailable(op.command, question.level, request.door),
-    });
-  }
-  if (stale) return changedPlan(op, plan);
-  // A dry run goes no further: its plan is for the person who asked, or the
-  // one who would approve it.
-  if (request.dryRun === true) return ended("planned", withPlan(plan));
-  if (answer.kind === "hold") {
-    return ended("held", { approval: answer.approval, ...withPlan(plan) });
-  }
+    }),
+  };
+}
 
+/**
+ * Runs the operation's own code, and answers how it ended. A refusal by the
+ * owning service because the target changed since the plan ends as a changed
+ * plan's refusal: the rules let this run go ahead, so a dry run of it would
+ * be shown its plan, and the fresh one goes back where planning again
+ * succeeds.
+ */
+async function ranToEnd(
+  op: RunnableOperation,
+  context: OperationRunContext,
+  input: unknown
+): Promise<OperationRunOutcome> {
   try {
-    const result = await op.run({ ...context, plan }, ready.input);
-    return ended("done", { result, ...withPlan(plan) });
+    const result = await op.run(context, input);
+    return ended("done", { result, ...withPlan(context.plan) });
   } catch (error) {
     if (!targetChangedInService(error)) {
-      return ended("failed", { error, ...withPlan(plan) });
+      return ended("failed", { error, ...withPlan(context.plan) });
     }
-    // The rules let this run go ahead, so a dry run of it would be shown its
-    // plan: the fresh one goes back, where planning again succeeds.
-    const fresh = await planFor(op, context, ready.input);
+    const fresh = await planFor(op, context, input);
     return changedPlan(op, "plan" in fresh ? fresh.plan : null);
   }
 }
