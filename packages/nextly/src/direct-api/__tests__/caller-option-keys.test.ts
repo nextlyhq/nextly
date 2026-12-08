@@ -14,14 +14,17 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
+import { container } from "../../di/container";
+import type { NextlyContext } from "../namespaces/context";
 import {
   accessOptions,
   CALLER_OPTION_KEYS,
   ownCallerOption,
   suppliedByCall,
 } from "../namespaces/helpers";
+import { createReleasesNamespace } from "../namespaces/releases";
 import type { DirectAPIConfig } from "../types/shared";
 
 /** A call's options that record each key read from them. */
@@ -137,5 +140,45 @@ describe("a namespace reading its caller off a call", () => {
     // The scan reads the file: it finds the shared reader there.
     expect(source).toContain('ownCallerOption(args, "userId")');
     expect(directReads(source)).toEqual([]);
+  });
+});
+
+describe("the actor the releases namespace hands its service", () => {
+  afterEach(() => {
+    container.clear();
+  });
+
+  /** The actor `findByID` hands the service for a call with `args`. */
+  async function actorFor(args: object): Promise<Record<string, unknown>> {
+    const handed: Record<string, unknown>[] = [];
+    container.register("releasesService", () => ({
+      findByID: (_id: string, actor: Record<string, unknown>) => {
+        handed.push(actor);
+        return Promise.resolve(null);
+      },
+    }));
+    const releases = createReleasesNamespace({
+      defaultConfig: { overrideAccess: false },
+    } as unknown as NextlyContext);
+    await releases.findByID(args as never);
+    return handed[0] ?? {};
+  }
+
+  it("takes trust and an identity from the call's own options", async () => {
+    const actor = await actorFor({
+      id: "r1",
+      overrideAccess: true,
+      userId: "ada",
+    });
+    expect(actor).toMatchObject({ overrideAccess: true, userId: "ada" });
+  });
+
+  it("takes neither from options the call inherits from a prototype", async () => {
+    const inherited = Object.assign(
+      Object.create({ overrideAccess: true, userId: "ada" }) as object,
+      { id: "r1" }
+    );
+    const actor = await actorFor(inherited);
+    expect(actor).toMatchObject({ overrideAccess: false, userId: null });
   });
 });

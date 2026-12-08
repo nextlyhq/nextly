@@ -353,10 +353,7 @@ function planRefusal(
   read: boolean
 ): string | undefined {
   if (!read) return "a plan only reads";
-  if (
-    name === "findSingle" &&
-    !(isRecord(args) && args.createIfMissing === false)
-  ) {
+  if (createsOnRead(name, args)) {
     return "a plan's read of a Single creates nothing: it asks with createIfMissing: false";
   }
   return undefined;
@@ -477,11 +474,24 @@ function shapeRefusal(args: readonly unknown[]): string | undefined {
 }
 
 /** Why the handle `ledger` keeps takes no call now, or undefined. */
-function ledgerRefusal(ledger: Ledger, read: boolean): string | undefined {
-  if (!ledger.open) return "the run has ended: its handle answers no call";
-  return ledger.stale !== undefined && !read
+function ledgerRefusal(ledger: Ledger, writes: boolean): string | undefined {
+  return ledger.stale !== undefined && writes
     ? "the plan's target changed under this run: it writes nothing more"
     : undefined;
+}
+
+/** Why an ended handle refuses a call, or undefined while it is open. */
+const ENDED = "the run has ended: its handle answers no call";
+
+/**
+ * Whether a call named `name` with `args`, read by its name, would create
+ * what it reads: `findSingle` makes a Single with no stored document unless
+ * asked `createIfMissing: false`.
+ */
+function createsOnRead(name: string, args: unknown): boolean {
+  return (
+    name === "findSingle" && !(isRecord(args) && args.createIfMissing === false)
+  );
 }
 
 /** `fn`, a call of `on` named `name`, held to `held`. */
@@ -495,23 +505,37 @@ function boundedCall(
 ): (...args: unknown[]) => unknown {
   const { bounds, ledger } = held;
   return (...given: unknown[]) => {
+    // An ended handle refuses before anything of the call is read.
+    if (!ledger.open) return Promise.reject(refused(ENDED, call));
     // What the service is handed, and what the check reads: the arguments'
     // own keys alone, so a key a caller hid on a prototype never reaches a
-    // reader that would have found it (`"userId" in args`).
-    const args = given.map(value => ownArgument(value));
+    // reader that would have found it (`"userId" in args`). An option that
+    // throws when read ends the call the same way, as its rejection.
+    let args: unknown[];
+    try {
+      args = given.map(value => ownArgument(value));
+    } catch (error) {
+      return Promise.reject(error);
+    }
     const why =
-      ledgerRefusal(ledger, read) ??
+      ledgerRefusal(ledger, !read || createsOnRead(name, args[0])) ??
       shapeRefusal(args) ??
       refusalOf(bounds, name, call, args[0], read);
     if (why !== undefined) return Promise.reject(refused(why, call));
-    const result = tracked(
-      fn.apply(on, [versioned(bounds, call, args[0]), ...args.slice(1)]),
+    const result: unknown = fn.apply(on, [
+      versioned(bounds, call, args[0]),
+      ...args.slice(1),
+    ]);
+    const first = args[0];
+    // The target's write is marked first, and that one promise is what is
+    // kept and handed back: closing the handle then observes the rejection
+    // that reports the conflict, even where the code never awaits it.
+    return tracked(
+      isRecord(first) && targetVersionIn(bounds, call, first) !== undefined
+        ? markedTargetWrite(result, ledger)
+        : result,
       ledger
     );
-    const first = args[0];
-    return isRecord(first) && targetVersionIn(bounds, call, first) !== undefined
-      ? markedTargetWrite(result, ledger)
-      : result;
   };
 }
 
