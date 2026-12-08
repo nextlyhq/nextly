@@ -25,6 +25,7 @@
  */
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
+import { missingSchemaObject } from "../database/missing-column";
 import { getService } from "../di/service-access";
 import {
   noticeKindPlugin,
@@ -73,11 +74,11 @@ export interface PluginActivityNoticeInput<TData>
   /** The people it is for, by user id. */
   to: readonly string[];
   /**
-   * The handle a `ctx.db.transaction` callback received, so the items stand
-   * or fall with the plugin's own write. Without it, each is written on its
-   * own, and a failure leaves the plugin's write standing.
+   * Never in the plugin's transaction: whom it reaches is read first, and
+   * each person's item is written on its own, so record it once the
+   * plugin's transaction is over.
    */
-  tx?: PluginTransaction;
+  tx?: never;
 }
 
 /**
@@ -102,8 +103,8 @@ export interface PluginNoticeRecordResult {
  * @experimental Recording and fixing this plugin's own Inbox items, of the
  * kinds it declares in `contributes.notices`. A kind it didn't declare is
  * refused. Each call that fails rejects, and is logged with the plugin and
- * the kind; nothing else is undone, so the plugin's own write stands unless
- * it passed its transaction.
+ * the kind; nothing else is undone, so the plugin's own write stands. A
+ * record is never made in the plugin's transaction; a fix may be, with `tx`.
  */
 export interface PluginNoticesApi {
   /** Record a For-you item for the people it names. */
@@ -273,16 +274,12 @@ async function recordOwn(
   // a bad call fails the same on a site that hasn't run `nextly migrate` yet.
   checkedNoticeData({ ...fields, userId: "" });
   assertAddressing(kind, input);
-  const link =
-    input.tx === undefined
-      ? outsidePluginTransaction(kind, "record")
-      : writableLink(input.tx, "notices.record");
+  outsidePluginTransaction(kind, "record");
   const service = getService("noticesService");
   // Without the table (before `nextly migrate`), nothing is written.
-  if (!(await readyOn(service, link))) return { recorded: 0 };
-  // Every read before the first write, and none through the plugin's
-  // transaction: who holds the audience is asked of the pool, so a person or
-  // role the plugin's own uncommitted work adds isn't seen yet.
+  if (!(await service.ready())) return { recorded: 0 };
+  // Every read before the first write: who holds the audience, and whom the
+  // kind's `visible` lets see it.
   const people = await recipientsOf(kind, input, kindVisibleTo);
   const { enqueuePluginNoticeEmail } = await import(
     "../domains/notices/plugin-notice-email"
@@ -300,12 +297,6 @@ async function recordOwn(
       return result.created || result.replaced === true;
     };
   let recorded = 0;
-  if (link !== undefined) {
-    for (const userId of people) {
-      if (await link.run(writeFor(userId))) recorded += 1;
-    }
-    return { recorded };
-  }
   const adapter = getService("adapter");
   for (const userId of people) {
     if (await adapter.transaction(writeFor(userId))) recorded += 1;
@@ -338,10 +329,19 @@ async function recipientsOf(
  * takes no transaction, and a For-you item names its people.
  */
 function assertAddressing(kind: NoticeKind<unknown>, input: RecordInput): void {
+  // A record is never written in the plugin's transaction: whom it reaches is
+  // read on the pool, which on a pool of one connection would wait for the
+  // connection the plugin's transaction holds.
+  if (input.tx !== undefined) {
+    throw NextlyError.invalidInput({
+      message: `The Inbox kind "${kind.key}" is recorded on its own, not in the plugin's transaction, so a record takes no "tx": record it once the transaction is over.`,
+      logContext: { noticeKind: kind.key },
+    });
+  }
   if (kind.intent === "operational") {
-    if (input.to !== undefined || input.tx !== undefined) {
+    if (input.to !== undefined) {
       throw NextlyError.invalidInput({
-        message: `The Inbox kind "${kind.key}" is an alert: it reaches everyone who holds its audience, so it takes neither "to" nor "tx".`,
+        message: `The Inbox kind "${kind.key}" is an alert: it reaches everyone who holds its audience, so it takes no "to".`,
         logContext: { noticeKind: kind.key },
       });
     }
@@ -357,11 +357,12 @@ function assertAddressing(kind: NoticeKind<unknown>, input: RecordInput): void {
 
 /**
  * Refuse a call made inside the plugin's own `ctx.db.transaction` without
- * that transaction's handle. Its write would otherwise go in a transaction of
- * its own, which on SQLite joins the plugin's and is undone with it, and on
- * PostgreSQL and MySQL takes another connection and stands whatever the
- * plugin's does: one call, two outcomes. An alert never takes the handle, so
- * it is recorded once the plugin's transaction is over.
+ * that transaction's handle, which a record never takes. Its write would
+ * otherwise go in a transaction of its own that joins the plugin's, landing
+ * an item and its email inside work that may roll back; and a record reads
+ * whom it reaches on the pool, which on a pool of one connection waits for
+ * the connection the plugin's transaction holds. A record is made once the
+ * plugin's transaction is over; a fix passes `tx`.
  */
 function outsidePluginTransaction(
   kind: NoticeKind<unknown>,
@@ -370,8 +371,8 @@ function outsidePluginTransaction(
   if (!inPluginOwnTransaction()) return undefined;
   throw NextlyError.invalidInput({
     message:
-      kind.intent === "operational" && operation === "record"
-        ? `The Inbox alert "${kind.key}" was recorded inside a ctx.db.transaction callback: record it once the transaction is over, as an alert reads who holds its audience first.`
+      operation === "record"
+        ? `The Inbox kind "${kind.key}" was recorded inside a ctx.db.transaction callback: record it once the transaction is over, as a record reads whom it reaches first.`
         : `The Inbox kind "${kind.key}" was used inside a ctx.db.transaction callback without its "tx": pass the handle the callback received.`,
     logContext: { noticeKind: kind.key, operation },
   });
@@ -395,8 +396,12 @@ async function readyOn(
     .runContained(async tx => {
       try {
         return await service.readyWithin(tx);
-      } catch {
-        throw new TableNotReady();
+      } catch (error) {
+        // Only the table or a column `nextly migrate` adds being missing
+        // means "not ready"; a timeout or a refused read is the failure it
+        // is, and nothing is cached for either.
+        if (missingSchemaObject(error) !== undefined) throw new TableNotReady();
+        throw error;
       }
     })
     .catch((error: unknown) => {

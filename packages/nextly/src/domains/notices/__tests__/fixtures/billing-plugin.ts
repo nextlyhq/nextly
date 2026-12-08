@@ -18,6 +18,15 @@ import { definePluginNoticeKind } from "../../notice-kinds";
 
 export const BILLING_PLUGIN = "@test/billing";
 
+/**
+ * What an invoice's link waits on before it answers: nothing, unless a test
+ * holds it to read an item while its email is being prepared.
+ */
+export const invoiceLinks: {
+  gate: Promise<void>;
+  asked: () => void;
+} = { gate: Promise.resolve(), asked: () => undefined };
+
 /** For you: an invoice the plugin's code says was paid, to the people it names. */
 export const INVOICE_PAID = definePluginNoticeKind({
   key: "test-billing.invoice-paid",
@@ -33,6 +42,11 @@ export const INVOICE_PAID = definePluginNoticeKind({
   }),
   // Collapsed per customer.
   group: data => data.customer,
+  link: async ids => {
+    invoiceLinks.asked();
+    await invoiceLinks.gate;
+    return new Map(ids.map(id => [id, `/admin/billing/invoices/${id}`]));
+  },
   audience: { action: "update", resource: "settings" },
   channels: { inApp: true, email: true, emailTiming: "ifUnread" },
 });

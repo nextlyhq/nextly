@@ -144,6 +144,14 @@ if (notices !== undefined) {
       input: ForYouInput<{ total: number }>
     ) => Promise<unknown>
   >();
+  // A record is never made in the plugin's transaction: a For-you input with
+  // a transaction handle is refused, as an alert's is.
+  expectTypeOf<RecordPaid>().not.toExtend<
+    (
+      kind: typeof paid,
+      input: ForYouInput<{ number: string }> & { tx: object }
+    ) => Promise<unknown>
+  >();
   // An alert goes to everyone with its audience, and names nobody: `record`
   // takes an alert's input without people, and refuses one with them.
   interface AlertInput {

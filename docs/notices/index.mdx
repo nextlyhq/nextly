@@ -384,11 +384,14 @@ it off.
 `ctx.notices` records and fixes only the plugin's own kinds. A call that fails (another plugin's
 kind, data its schema refuses, the database) rejects and is logged with the plugin and the kind;
 nothing else is undone. Each person's item is written on its own, so the plugin's own write stands.
-Pass `tx`, the handle `ctx.db.transaction` gives its callback, to a For-you record or a fix, and
-they stand or fall with the plugin's writes instead. Inside that callback, a call without `tx` is
-refused, and so is an alert, which reads who holds its audience first: record it once the
-transaction is over. A plugin's items follow every rule on this
-page: read state, settings, repeats and groups, Done and how long they are kept.
+
+A record is never made in the plugin's own transaction: it reads whom it reaches first, and writes
+each person's item on its own. Record once the plugin's `ctx.db.transaction` is over (a subscriber
+to an event the plugin emitted with `tx` runs then); inside the callback, a record is refused. A fix
+may be made in it: pass `tx`, the handle the callback receives, to `ctx.notices.resolve`, and the
+fix stands or falls with the plugin's writes; inside the callback, a fix without `tx` is refused. A
+plugin's items follow every rule on this page: read state, settings, repeats and groups, Done and how
+long they are kept.
 
 ## Reading notices
 

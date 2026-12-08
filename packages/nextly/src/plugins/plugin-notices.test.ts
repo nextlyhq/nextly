@@ -21,6 +21,8 @@ const fakes = vi.hoisted(() => ({
   migrated: true,
   /** Whether the plugin transaction a `tx` stands for is a read-only snapshot. */
   snapshot: false,
+  /** What the table probe through a plugin's transaction throws, if anything. */
+  probeError: null as Error | null,
 }));
 
 // A plugin's transaction handle, as the link answers for it: whether it is a
@@ -54,7 +56,7 @@ vi.mock("../di/service-access", () => ({
       return {
         ready: async () => fakes.migrated,
         readyWithin: async () => {
-          if (!fakes.migrated) throw new Error("no notices table");
+          if (fakes.probeError !== null) throw fakes.probeError;
           return true;
         },
         record: async (input: { userId: string }, tx: unknown) => {
@@ -134,6 +136,7 @@ beforeEach(() => {
   fakes.failRecordFor = null;
   fakes.migrated = true;
   fakes.snapshot = false;
+  fakes.probeError = null;
   warned.length = 0;
   setNextlyLogger({
     error: () => undefined,
@@ -226,36 +229,9 @@ describe("a For-you kind's own visibility rule", () => {
 });
 
 describe("with the plugin's transaction", () => {
-  const TX = {} as never;
-
-  it("writes a For-you item and its email on that transaction", async () => {
-    await notices().record(PAID, {
-      to: ["ana"],
-      subjectId: "inv-1",
-      occurrence: "paid",
-      data: { number: "1001" },
-      tx: TX,
-    });
-    expect(fakes.recorded).toEqual([{ userId: "ana", tx: "plugin-tx" }]);
-    expect(fakes.emailed).toEqual(["notice-ana"]);
-  });
-
-  it("refuses an alert given only a transaction: it names nobody and takes none", async () => {
-    const error = await rejection(
-      notices().record(FAILING, {
-        subjectId: "stripe",
-        occurrence: "1",
-        data: { gateway: "Stripe" },
-        tx: TX,
-      } as never)
-    );
-    expect(error.publicMessage).toContain("is an alert");
-    expect(fakes.recorded).toEqual([]);
-  });
-
   it.each([
     [
-      "a record",
+      "a For-you record",
       () =>
         notices().record(PAID, {
           to: ["ana"],
@@ -266,24 +242,68 @@ describe("with the plugin's transaction", () => {
         }),
     ],
     [
-      "a fix",
+      "an alert",
       () =>
-        notices().resolve(FAILING, { subjectId: "stripe", tx: {} as never }),
+        notices().record(FAILING, {
+          subjectId: "stripe",
+          occurrence: "1",
+          data: { gateway: "Stripe" },
+          tx: {} as never,
+        }),
     ],
   ])(
-    "refuses %s on a read-only snapshot, writing nothing",
+    "refuses %s given a transaction: a record takes none",
     async (_what, call) => {
-      fakes.snapshot = true;
       const error = await rejection(
         Promise.resolve().then(async () => {
           await call();
         })
       );
-      expect(error.publicMessage).toContain("read-only");
+      expect(error.publicMessage).toContain('takes no "tx"');
       expect(fakes.recorded).toEqual([]);
-      expect(fakes.resolved).toEqual([]);
     }
   );
+
+  it("fixes an alert on that transaction", async () => {
+    expect(
+      await notices().resolve(FAILING, { subjectId: "stripe", tx: {} as never })
+    ).toBe(2);
+    expect(fakes.resolved).toEqual([
+      expect.objectContaining({ subjectId: "stripe" }),
+    ]);
+  });
+
+  it("refuses a fix on a read-only snapshot, fixing nothing", async () => {
+    fakes.snapshot = true;
+    const error = await rejection(
+      notices().resolve(FAILING, { subjectId: "stripe", tx: {} as never })
+    );
+    expect(error.publicMessage).toContain("read-only");
+    expect(fakes.resolved).toEqual([]);
+  });
+
+  it("reads a missing notices table as nothing to fix", async () => {
+    fakes.probeError = Object.assign(
+      new Error('relation "nextly_notices" does not exist'),
+      { code: "42P01" }
+    );
+    expect(
+      await notices().resolve(FAILING, { subjectId: "stripe", tx: {} as never })
+    ).toBe(0);
+    expect(fakes.resolved).toEqual([]);
+  });
+
+  it("lets any other probe failure surface as itself", async () => {
+    // A timeout, say: not a missing migration, so neither "nothing to fix"
+    // nor remembered.
+    fakes.probeError = new Error(
+      "canceling statement due to statement timeout"
+    );
+    await expect(
+      notices().resolve(FAILING, { subjectId: "stripe", tx: {} as never })
+    ).rejects.toThrow("statement timeout");
+    expect(fakes.resolved).toEqual([]);
+  });
 });
 
 describe("recording an alert", () => {
@@ -453,7 +473,7 @@ describe("inside the plugin's own transaction", () => {
       "record it once the transaction is over",
     ],
     [
-      "a For-you item without its tx",
+      "a For-you item",
       () =>
         notices().record(PAID, {
           to: ["ana"],
@@ -461,7 +481,7 @@ describe("inside the plugin's own transaction", () => {
           occurrence: "paid",
           data: { number: "1001" },
         }),
-      'without its "tx"',
+      "record it once the transaction is over",
     ],
     [
       "a fix without its tx",
@@ -500,20 +520,6 @@ describe("before the site has run nextly migrate", () => {
       } as never)
     );
     expect(error.publicMessage).toContain("is an alert");
-  });
-
-  it("writes nothing with the plugin's transaction either, asking it there", async () => {
-    fakes.migrated = false;
-    expect(
-      await notices().record(PAID, {
-        to: ["ana"],
-        subjectId: "inv-1",
-        occurrence: "paid",
-        data: { number: "1001" },
-        tx: {} as never,
-      })
-    ).toEqual({ recorded: 0 });
-    expect(fakes.recorded).toEqual([]);
   });
 
   it("writes nothing for a call that is right", async () => {

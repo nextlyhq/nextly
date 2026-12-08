@@ -37,27 +37,27 @@ export function inPluginTransaction(): boolean {
  * MySQL too, so a service whose write must not ride on the plugin's
  * transaction asks this one.
  */
-const pluginOwnTransaction = new AsyncLocalStorage<true>();
-
-/** Run `work` marked as a plugin's `ctx.db.transaction`, on any dialect. */
-export function runInPluginOwnTransaction<T>(
-  work: () => Promise<T>
-): Promise<T> {
-  return pluginOwnTransaction.run(true, work);
-}
+const pluginOwnTransaction = new AsyncLocalStorage<{ open: boolean }>();
 
 /**
- * Run `work` no longer marked as inside a plugin's `ctx.db.transaction`: for
- * work held until that transaction commits, such as an event's delivery,
- * which runs once it is over but would otherwise inherit the marker with the
- * async context it was registered in. The async work it starts is unmarked
- * too.
+ * Run `work` marked as a plugin's `ctx.db.transaction`, on any dialect. The
+ * mark is a live scope, closed when `work` settles: work the transaction
+ * holds until it commits (an event's delivery, any `afterCommit` effect)
+ * keeps the async context it was registered in, and must read as outside
+ * once it runs, since by then the transaction is over.
  */
-export function outsidePluginOwnTransaction<T>(work: () => T): T {
-  return pluginOwnTransaction.exit(work);
+export async function runInPluginOwnTransaction<T>(
+  work: () => Promise<T>
+): Promise<T> {
+  const scope = { open: true };
+  try {
+    return await pluginOwnTransaction.run(scope, work);
+  } finally {
+    scope.open = false;
+  }
 }
 
 /** True while the caller runs inside a plugin's `ctx.db.transaction`, on any dialect. */
 export function inPluginOwnTransaction(): boolean {
-  return pluginOwnTransaction.getStore() === true;
+  return pluginOwnTransaction.getStore()?.open === true;
 }

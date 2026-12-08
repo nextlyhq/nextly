@@ -45,6 +45,7 @@ import {
   billingPlugin,
   INVOICE_PAID,
   INVOICE_SETTLED,
+  invoiceLinks,
   ORDER_SHIPPED,
   PAYMENTS_FAILING,
   shopPlugin,
@@ -339,7 +340,7 @@ describe.each(getConfiguredTestDialects())(
 
       it.each([
         ["an alert", "record it once the transaction is over"],
-        ["a For-you item without its tx", 'without its "tx"'],
+        ["a For-you item", "record it once the transaction is over"],
         ["a fix without its tx", 'without its "tx"'],
       ])("refuses %s, writing nothing", async (what, words) => {
         const { t, who, ctx, db } = await site();
@@ -361,20 +362,7 @@ describe.each(getConfiguredTestDialects())(
         expect(await stored(t, PAYMENTS_FAILING.key)).toEqual([]);
       });
 
-      it("writes a For-you item and its email with the plugin's tx, kept when it commits", async () => {
-        const { t, who, ctx, db } = await site();
-        await db.transaction(async tx => {
-          await ctx.record(INVOICE_PAID, {
-            to: [who.admin],
-            ...PAID("1001"),
-            tx,
-          });
-        });
-        expect(await recipients(t, INVOICE_PAID.key)).toEqual([who.admin]);
-        expect(await queued(t)).toHaveLength(1);
-      });
-
-      it("rolls the item and its email back with the plugin's own work", async () => {
+      it("refuses a record given the plugin's tx, and takes it once the transaction is over", async () => {
         const { t, who, ctx, db } = await site();
         await expect(
           db.transaction(async tx => {
@@ -382,12 +370,15 @@ describe.each(getConfiguredTestDialects())(
               to: [who.admin],
               ...PAID("1001"),
               tx,
-            });
-            throw new PluginWorkFailed("the plugin's own write failed");
+            } as never);
           })
-        ).rejects.toThrow(PluginWorkFailed);
+        ).rejects.toThrow('takes no "tx"');
         expect(await stored(t, INVOICE_PAID.key)).toEqual([]);
-        expect(await queued(t)).toEqual([]);
+        // The plugin's own work commits, then it records.
+        await db.transaction(async () => undefined);
+        await ctx.record(INVOICE_PAID, { to: [who.admin], ...PAID("1001") });
+        expect(await recipients(t, INVOICE_PAID.key)).toEqual([who.admin]);
+        expect(await queued(t)).toHaveLength(1);
       });
 
       it("fixes an alert with the plugin's tx, and undoes the fix with it", async () => {
@@ -429,21 +420,24 @@ describe.each(getConfiguredTestDialects())(
         expect(await recipients(t, INVOICE_PAID.key)).toEqual([who.admin]);
       });
 
-      it("refuses a record on a read-only snapshot transaction", async () => {
-        const { t, who, ctx, db } = await site();
+      it("refuses a fix on a read-only snapshot transaction", async () => {
+        const { t, ctx, db } = await site();
+        await ctx.record(PAYMENTS_FAILING, {
+          subjectId: "stripe",
+          occurrence: "1",
+          data: { gateway: "Stripe" },
+        });
         await expect(
           db.transaction(
             async tx => {
-              await ctx.record(INVOICE_PAID, {
-                to: [who.admin],
-                ...PAID("1001"),
-                tx,
-              });
+              await ctx.resolve(PAYMENTS_FAILING, { subjectId: "stripe", tx });
             },
             { isolation: "snapshot" }
           )
         ).rejects.toThrow("read-only");
-        expect(await stored(t, INVOICE_PAID.key)).toEqual([]);
+        expect(
+          (await stored(t, PAYMENTS_FAILING.key)).every(row => row.open)
+        ).toBe(true);
       });
     });
 
@@ -512,6 +506,35 @@ describe.each(getConfiguredTestDialects())(
         const { sent, run } = sending(t);
         await run(item!.id);
         expect(sent).toEqual([]);
+      });
+
+      it("is not sent when the item is read while the email is being prepared", async () => {
+        const { t, who, ctx } = await site();
+        await ctx.record(INVOICE_PAID, { to: [who.admin], ...PAID("1001") });
+        const [item] = await stored(t, INVOICE_PAID.key);
+        // Hold the kind's link, which preparing the email asks.
+        let release = () => undefined as void;
+        let asked = () => undefined as void;
+        const linkAsked = new Promise<void>(resolve => {
+          asked = resolve;
+        });
+        invoiceLinks.gate = new Promise<void>(resolve => {
+          release = resolve;
+        });
+        invoiceLinks.asked = asked;
+        try {
+          const { sent, run } = sending(t);
+          const sending_ = run(item!.id);
+          await linkAsked;
+          // Read after the first check, before the send.
+          await notices().markRead({ userId: who.admin, ids: [item!.id] });
+          release();
+          await sending_;
+          expect(sent).toEqual([]);
+        } finally {
+          invoiceLinks.gate = Promise.resolve();
+          invoiceLinks.asked = () => undefined;
+        }
       });
 
       it("is not sent for an alert fixed by then", async () => {

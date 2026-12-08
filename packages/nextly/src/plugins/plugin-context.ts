@@ -94,7 +94,6 @@ import type { Logger } from "../services/shared";
 import type { UserService } from "../services/users/user-service";
 import type { OpenTransactionProbe } from "../shared/lib/open-transaction";
 import {
-  outsidePluginOwnTransaction,
   runInPluginOwnTransaction,
   runInPluginTransaction,
 } from "../shared/lib/plugin-transaction-scope";
@@ -3369,15 +3368,11 @@ export function createPluginContext(
  * every refusal, so a refused event is never held.
  */
 function emitAfterCommit(
-  deliverInFlow: () => void,
+  deliver: () => void,
   tx: PluginTransaction | undefined,
   adapter: () => Pick<DrizzleAdapter, "afterCommit">,
   logger: Pick<Logger, "error">
 ): void {
-  // Delivered once the transaction is over, so its subscribers are not inside
-  // it, though the async context the delivery was registered in says so: a
-  // subscriber may then write in a transaction of its own (`ctx.notices`).
-  const deliver = () => outsidePluginOwnTransaction(deliverInFlow);
   if (tx !== undefined) {
     try {
       linkedTransaction(tx, "events.emit").afterCommit(deliver);

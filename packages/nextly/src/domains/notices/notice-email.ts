@@ -288,6 +288,11 @@ export async function sendNoticeEmail(
   if (subject.subjectGone && shown.kind.readable !== undefined) return null;
   const message = email.message(shown.notice, subject);
   if (message === null) return null;
+  // Asked again as the email goes: preparing it waited on the kind's `link`,
+  // and the person may have read it, marked it Done, or seen it fixed since.
+  if (email.whileUnread === true && !(await stillUnread(db, noticeId))) {
+    return null;
+  }
   return sender.send({
     to,
     subject: message.subject,

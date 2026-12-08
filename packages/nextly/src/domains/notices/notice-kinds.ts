@@ -609,7 +609,48 @@ export function publishPluginNoticeKinds(
     }
     next.set(kind.key, { plugin, kind });
   }
+  // Held while a dev reload runs (`stagePluginNoticeKinds`): installed only
+  // when it commits, so a reload that is refused leaves the kinds as they were.
+  if (pluginKindsStage !== null) {
+    pluginKindsStage.next = next;
+    return;
+  }
   pluginKinds = next;
+}
+
+/** The plugins' kinds a running dev reload has read, held until it commits. */
+let pluginKindsStage: {
+  next?: Map<string, { plugin: string; kind: NoticeKind<unknown> }>;
+} | null = null;
+
+/**
+ * Hold publication for the length of a dev reload, as webhook event types
+ * and kinds of signed-in person are held.
+ *
+ * Reading the reloaded config publishes its plugins' kinds long before the
+ * reload is accepted, and items are recorded and read while it runs. Without
+ * the hold, a reload that is then refused would have removed a kind the
+ * running plugins still record, or added one no plugin running has. Each
+ * settles once; whichever comes second does nothing.
+ *
+ * @experimental
+ */
+export function stagePluginNoticeKinds(): {
+  commit: () => void;
+  abandon: () => void;
+} {
+  const held: {
+    next?: Map<string, { plugin: string; kind: NoticeKind<unknown> }>;
+  } = {};
+  pluginKindsStage = held;
+  let settled = false;
+  const settle = (install: boolean): void => {
+    if (settled) return;
+    settled = true;
+    if (pluginKindsStage === held) pluginKindsStage = null;
+    if (install && held.next !== undefined) pluginKinds = held.next;
+  };
+  return { commit: () => settle(true), abandon: () => settle(false) };
 }
 
 /**
@@ -702,4 +743,5 @@ export function registeredNoticeKinds(): NoticeKind<unknown>[] {
 export function clearNoticeKindsForTests(): void {
   kinds.clear();
   pluginKinds = new Map();
+  pluginKindsStage = null;
 }
