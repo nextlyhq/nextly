@@ -321,7 +321,6 @@ describe.each(getConfiguredTestDialects())(
         const rows = await t.adapter.select<Record<string, unknown>>(
           "nextly_jobs",
           {
-            columns: ["input", "run_at"],
             where: {
               and: [
                 { column: "slug", op: "=", value: PLUGIN_NOTICE_EMAIL_JOB },
@@ -329,15 +328,22 @@ describe.each(getConfiguredTestDialects())(
             },
           }
         );
-        return rows.map(row => ({
-          noticeId: String(
-            (typeof row.input === "string"
+        return rows.map(row => {
+          const input =
+            typeof row.input === "string"
               ? (JSON.parse(row.input) as { noticeId: unknown })
-              : (row.input as { noticeId: unknown })
-            ).noticeId
-          ),
-          runAt: new Date(String(row.run_at)),
-        }));
+              : (row.input as { noticeId: unknown });
+          // Read as each dialect answers it: a Date, or epoch milliseconds,
+          // or text, under the column's name or the field's.
+          const at = row.runAt ?? row.run_at;
+          return {
+            noticeId: String(input.noticeId),
+            runAt:
+              at instanceof Date
+                ? at
+                : new Date(typeof at === "number" ? at : String(at)),
+          };
+        });
       }
 
       it("is queued with the item to go an hour later, and goes while it is unread", async () => {
