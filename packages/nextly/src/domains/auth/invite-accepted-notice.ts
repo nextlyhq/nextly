@@ -4,8 +4,8 @@
  *
  * Addressed to the inviter alone, and shown only while they may read the users
  * list (its audience): an inviter who loses that permission stops seeing it,
- * and sees it again if it returns. In the app by default, never emailed unless
- * the person turns its email on.
+ * and sees it again if it returns. In the app only: no email job sends it
+ * yet.
  *
  * The item keeps no name. The new account is named when the item is shown,
  * from the account as it is then, so an erased account leaves no name on the
@@ -19,11 +19,7 @@ import { z } from "zod";
 
 import { container } from "../../di/container";
 import { noticeReader } from "../../services/lib/document-notices";
-import {
-  defineNoticeKind,
-  registeredNoticeKind,
-  type NoticeToJudge,
-} from "../notices/notice-kinds";
+import { defineNoticeKind, type NoticeToJudge } from "../notices/notice-kinds";
 import type { NoticesService } from "../notices/notices-service";
 
 /** What an accepted invite's item keeps: nothing beyond its subject, the new account. */
@@ -94,8 +90,10 @@ export const INVITE_ACCEPTED_NOTICE = defineNoticeKind<InviteAcceptedData>({
   subjectType: "user",
   // Only an inviter who may read the users list is told who joined.
   audience: { action: "read", resource: "users" },
-  // In the app; its email is off until the person turns it on.
-  channels: { inApp: true, email: false, emailTiming: "ifUnread" },
+  // In the app only: no email job sends this kind yet, so a person's
+  // settings say it can't be emailed rather than offer a switch that does
+  // nothing. The job that emails it turns email back on here.
+  channels: { inApp: true, email: "never" },
   data: inviteAcceptedData,
   render: data => ({
     title: `${data.name ?? "Someone"} accepted your invite`,
@@ -104,23 +102,6 @@ export const INVITE_ACCEPTED_NOTICE = defineNoticeKind<InviteAcceptedData>({
   readable: namedAcceptances,
   goneText: "The account has since been deleted.",
 });
-
-/**
- * The notices service, where an acceptance can be told: the service
- * registered, this kind registered, and the notices table there. Asked on the
- * pool, before anything is written. Null where nobody can be told, and the
- * acceptance goes ahead without it.
- */
-export async function inviteAcceptedNotices(): Promise<NoticesService | null> {
-  if (!container.has("noticesService")) return null;
-  if (
-    registeredNoticeKind(INVITE_ACCEPTED_NOTICE.key) !== INVITE_ACCEPTED_NOTICE
-  ) {
-    return null;
-  }
-  const service = container.get<NoticesService>("noticesService");
-  return (await service.ready()) ? service : null;
-}
 
 /** One accepted invite: the invite row, the account it was for, and who sent it. */
 export interface AcceptedInvite {

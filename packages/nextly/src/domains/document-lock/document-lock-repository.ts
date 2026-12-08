@@ -79,9 +79,11 @@ import {
 } from "../../database/lease-clock";
 import { NextlyError } from "../../errors/nextly-error";
 import { DOCUMENT_LOCK_TABLE } from "../../schemas/document-lock";
+import { noticesReadyFor } from "../../services/lib/notices-ready";
 import type { NoticesService } from "../notices/notices-service";
 
 import { documentLockKey } from "./lock-key";
+import { DOCUMENT_TAKEOVER_NOTICE } from "./takeover-notice";
 import {
   DOCUMENT_LOCK_RENEW_MARGIN_SECONDS,
   DOCUMENT_LOCK_TTL_SECONDS,
@@ -475,7 +477,7 @@ export async function acquireDocumentLock(
   // Only a takeover displaces anyone, so only a takeover asks.
   const notices =
     options?.takeover === true
-      ? await (await import("./takeover-notice")).takeoverNotices()
+      ? await noticesReadyFor(DOCUMENT_TAKEOVER_NOTICE)
       : null;
 
   return adapter.transaction(async ctx => {

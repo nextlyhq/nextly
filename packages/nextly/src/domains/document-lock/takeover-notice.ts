@@ -3,8 +3,8 @@
  * document gets when someone takes it over.
  *
  * The banner tells whoever still has the document open; this tells the person
- * whose edit it was, wherever they are, in their Inbox. In the app by
- * default, never emailed unless the person turns its email on.
+ * whose edit it was, wherever they are, in their Inbox. In the app only: no
+ * email job sends it yet.
  *
  * The item keeps who took it over and nothing of the document beyond its
  * subject id. The document is named when the item is shown, by its title as
@@ -35,12 +35,7 @@ import {
   noticeReader,
   withActorNamed,
 } from "../../services/lib/document-notices";
-import {
-  defineNoticeKind,
-  registeredNoticeKind,
-  type NoticeToJudge,
-} from "../notices/notice-kinds";
-import type { NoticesService } from "../notices/notices-service";
+import { defineNoticeKind, type NoticeToJudge } from "../notices/notice-kinds";
 
 /** What a takeover item keeps: who took the document over. */
 const takeoverNoticeData = z.object({
@@ -122,8 +117,10 @@ export const DOCUMENT_TAKEOVER_NOTICE = defineNoticeKind<TakeoverNoticeData>({
   intent: "activity",
   label: "Someone took over your edit",
   subjectType: "document",
-  // In the app; its email is off until the person turns it on.
-  channels: { inApp: true, email: false, emailTiming: "ifUnread" },
+  // In the app only: no email job sends this kind yet, so a person's
+  // settings say it can't be emailed rather than offer a switch that does
+  // nothing. The job that emails it turns email back on here.
+  channels: { inApp: true, email: "never" },
   data: takeoverNoticeData,
   render: data => ({
     title: `${data.actor ?? "Someone"} took over your edit of ${data.document ?? "a document"}`,
@@ -132,21 +129,3 @@ export const DOCUMENT_TAKEOVER_NOTICE = defineNoticeKind<TakeoverNoticeData>({
   readable: readableTakeovers,
   goneText: DOCUMENT_GONE,
 });
-
-/**
- * The notices service, where a takeover can be told: the service registered,
- * this kind registered, and the notices table there. Asked on the pool before
- * the takeover's transaction opens, since inside it the service cannot look.
- * Null where nobody can be told, and the takeover goes ahead without it.
- */
-export async function takeoverNotices(): Promise<NoticesService | null> {
-  if (!container.has("noticesService")) return null;
-  if (
-    registeredNoticeKind(DOCUMENT_TAKEOVER_NOTICE.key) !==
-    DOCUMENT_TAKEOVER_NOTICE
-  ) {
-    return null;
-  }
-  const service = container.get<NoticesService>("noticesService");
-  return (await service.ready()) ? service : null;
-}

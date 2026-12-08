@@ -926,21 +926,6 @@ export class UserMutationService extends BaseService {
   private static readonly WRITE_PATH_PRUNE_BATCHES = 2;
 
   /**
-   * Record `user.created` in the SAME transaction that inserts the account.
-   *
-   * One implementation for both creation paths. They had diverged: the local
-   * path recorded and emitted, the external path did nothing, so an account
-   * provisioned by a login provider was invisible to every subscriber that
-   * observes the ordinary one — and a plugin initialising per-user state saw
-   * no such user exist.
-   *
-   * The payload is identity only, never a password or token hash. Roles are
-   * omitted deliberately: the local path assigns them after this transaction
-   * commits, so no committed role state exists to report without a false
-   * claim. Returns whether a row was written, so the caller offers the drain
-   * only for a real event.
-   */
-  /**
    * The person an invite sent by `actor` comes from: a person themselves, and
    * for an API key the account that made it, as the key acts for its maker.
    * Null for the app's own code, a plugin's person, and a key no longer
@@ -958,6 +943,21 @@ export class UserMutationService extends BaseService {
     return typeof key?.userId === "string" ? key.userId : null;
   }
 
+  /**
+   * Record `user.created` in the SAME transaction that inserts the account.
+   *
+   * One implementation for both creation paths. They had diverged: the local
+   * path recorded and emitted, the external path did nothing, so an account
+   * provisioned by a login provider was invisible to every subscriber that
+   * observes the ordinary one — and a plugin initialising per-user state saw
+   * no such user exist.
+   *
+   * The payload is identity only, never a password or token hash. Roles are
+   * omitted deliberately: the local path assigns them after this transaction
+   * commits, so no committed role state exists to report without a false
+   * claim. Returns whether a row was written, so the caller offers the drain
+   * only for a real event.
+   */
   private async recordUserCreatedInTx(
     txDb: DrizzleTransactionLike,
     created: {

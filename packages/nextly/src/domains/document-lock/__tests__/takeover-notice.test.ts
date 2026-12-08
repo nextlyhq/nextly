@@ -1,7 +1,6 @@
 /**
  * The takeover item's declaration: a For-you item, never critical, in the app
- * and not emailed unless the person turns its email on, in the words the
- * Inbox shows.
+ * only (no email job sends it yet), in the words the Inbox shows.
  */
 import { describe, expect, it } from "vitest";
 
@@ -12,13 +11,12 @@ import {
 } from "../takeover-notice";
 
 describe("the takeover item's kind", () => {
-  it("is a For-you item, not critical, with its email off", () => {
+  it("is a For-you item, not critical, and never emailed yet", () => {
     expect(DOCUMENT_TAKEOVER_NOTICE.intent).toBe("activity");
     expect(isCriticalKind(DOCUMENT_TAKEOVER_NOTICE)).toBe(false);
     expect(DOCUMENT_TAKEOVER_NOTICE.channels).toEqual({
       inApp: true,
-      email: false,
-      emailTiming: "ifUnread",
+      email: "never",
     });
     expect(DOCUMENT_TAKEOVER_NOTICE.label).toBe("Someone took over your edit");
     expect(DOCUMENT_TAKEOVER_NOTICE.subjectType).toBe("document");

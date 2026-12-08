@@ -19,6 +19,7 @@ import { emitAuthEvent } from "../../../events/domain-events";
 import { env } from "../../../lib/env";
 import { BaseService } from "../../../services/base-service";
 import type { EmailService } from "../../../services/email/email-service";
+import { noticesReadyFor } from "../../../services/lib/notices-ready";
 import type { Logger } from "../../../services/shared";
 import { affectedRowCount } from "../../../shared/lib/affected-row-count";
 import { requireFilterValue } from "../../../shared/lib/require-filter-value";
@@ -1334,17 +1335,19 @@ export class AuthService extends BaseService {
 
   /**
    * How an accepted invite is told to the person who sent it, where it can be:
-   * the notices service registered and its table there. Null otherwise, and
-   * the acceptance goes ahead without telling anyone. Loaded when an invite
-   * names its sender, not with the service.
+   * the notices service registered, the kind registered and its table there.
+   * Null otherwise, and the acceptance goes ahead without telling anyone.
    */
   private async inviterTelling(): Promise<{
     tell: (invite: AcceptedInvite) => Promise<void>;
   } | null> {
-    const { inviteAcceptedNotices, tellInviter } = await import(
+    // Loaded here rather than at the top: the notice's module reaches this
+    // service again through the shared document-notice module it finds its
+    // reader with, an import cycle a static import would close.
+    const { INVITE_ACCEPTED_NOTICE, tellInviter } = await import(
       "../invite-accepted-notice"
     );
-    const notices = await inviteAcceptedNotices();
+    const notices = await noticesReadyFor(INVITE_ACCEPTED_NOTICE);
     if (notices === null) return null;
     return { tell: invite => tellInviter(this.adapter, notices, invite) };
   }
