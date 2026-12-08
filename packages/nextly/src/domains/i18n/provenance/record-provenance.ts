@@ -1288,7 +1288,11 @@ export async function recordUnrecordedBehind(args: {
           !recorded.has(path)
       )
     ),
-  ];
+  ].filter(
+    // A path the provenance table cannot hold is left out, as an ordinary
+    // write leaves it out (`withTexts`), rather than failing the save.
+    path => path.length <= TRANSLATION_PROVENANCE_FIELD_PATH_LENGTH
+  );
   if (unrecorded.length === 0) return;
   const sourceLocale = await args.behindOf();
   if (sourceLocale === null || sourceLocale === locale) return;
