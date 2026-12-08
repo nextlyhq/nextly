@@ -123,7 +123,7 @@ import {
   grantTo,
   userWhoMay,
 } from "../../__tests__/fixtures/permission-holders";
-import { defineCollection, defineSingle, text } from "../../config";
+import { defineCollection, defineSingle, repeater, text } from "../../config";
 import { createTestNextly, type TestNextly } from "../../plugins/test-nextly";
 import type { CollectionsHandler } from "../../services/collections-handler";
 
@@ -943,6 +943,59 @@ describe("the translation queue, per field", () => {
     // Neither holds a field the caller may read, so neither is work: the
     // count is trusted for a page only that kept every row it read.
     expect(meta.total).toBe(0);
+  });
+
+  it("keeps a repeater a save leaves out in the out-of-date work, as a field kept whole", async () => {
+    current = await createTestNextly({
+      collections: [
+        defineCollection({
+          slug: "guides",
+          localized: true,
+          access: { read: () => true },
+          fields: [
+            text({ name: "title", localized: true }),
+            repeater({ name: "steps", fields: [text({ name: "caption" })] }),
+          ],
+        }),
+      ],
+      localization: { locales: ["en", "de"], defaultLocale: "en" },
+    });
+    const t = current;
+    await userWhoMay(t, "u1", "read", ["guides"]);
+    const { entry } = writerOf(t, "guides");
+    const id = await createIn(t, "guides", {
+      title: "Start",
+      steps: [{ id: "r1", caption: "Open" }],
+    });
+    await entry(id, "de", {
+      title: "Anfang",
+      steps: [{ id: "r1", caption: "Öffnen" }],
+    });
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    await entry(id, "en", {
+      title: "Begin",
+      steps: [{ id: "r1", caption: "Open it" }],
+    });
+    // Every record forgotten, as values written before any was kept: the
+    // German is out of date by its stamp alone.
+    await (
+      t.adapter as unknown as {
+        executeQuery(statement: string): Promise<unknown>;
+      }
+    ).executeQuery(
+      `DELETE FROM nextly_translation_provenance WHERE entry_id = '${id}'`
+    );
+    // The title alone is saved, which moves the language's stamp and leaves
+    // the repeater out.
+    await entry(id, "de", { title: "Anfang" });
+
+    const { items } = await queue("locale=de&state=outOfDate");
+    // The title is current now. The repeater was never looked at: each of its
+    // texts is recorded as made from a source that moved, so it stays in the
+    // out-of-date work rather than leaving it with the stamp.
+    expect(items.find(d => d.id === id)?.fields).toEqual([
+      expect.objectContaining({ name: "steps", state: "mayBeOutOfDate" }),
+    ]);
   });
 
   it("leaves a field a held draft stands in out of the missing work", async () => {

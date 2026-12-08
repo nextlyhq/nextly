@@ -258,8 +258,8 @@ type SingleWrittenLanguage = Pick<
  * Before a live write of one language of a Single moves its stamp: each value of that language from
  * before origins were recorded, which the write gives no value, is recorded as made from a source
  * that has since changed, where the stamp says the language is behind (`recordUnrecordedBehind`),
- * as a collection's write records them. Nothing is recorded for a site without languages, or until
- * the table is there.
+ * as a collection's write records them, a group or repeater by each of its texts. Nothing is
+ * recorded for a site without languages, or until the table is there.
  *
  * @experimental
  */
@@ -294,11 +294,19 @@ export async function recordSingleUnrecordedBehind(
     document: { ...scope, entryId: write.entryId },
     locale: write.locale,
     defaultLocale,
-    // A container's text is recorded by its own paths, never read whole.
+    // A container is not read whole: each of its texts is recorded by its own
+    // path.
     fields: write.localizedFields
       .filter(
         field =>
           field.sharedStructure === undefined &&
+          !Object.hasOwn(write.values, field.column)
+      )
+      .map(field => field.name),
+    containers: write.localizedFields
+      .filter(
+        field =>
+          field.sharedStructure !== undefined &&
           !Object.hasOwn(write.values, field.column)
       )
       .map(field => field.name),

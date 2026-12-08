@@ -15898,7 +15898,9 @@ export class CollectionMutationService extends BaseService {
    * value, is recorded as made from a source that has since changed, where
    * the stamp says the language is behind (`recordUnrecordedBehind`). Saving
    * one field then leaves the others out of date until each is saved or
-   * reviewed. Nothing is recorded until the table is there.
+   * reviewed. A group or repeater the write gives no value is taken by its
+   * texts, each recorded by its own path. Nothing is recorded until the table
+   * is there.
    */
   private async recordUnrecordedBehindOf(
     tx: TransactionContext,
@@ -15954,11 +15956,19 @@ export class CollectionMutationService extends BaseService {
       document: { ...scope, entryId: args.entryId },
       locale,
       defaultLocale,
-      // A container's text is recorded by its own paths, never read whole.
+      // A container is not read whole: each of its texts is recorded by its
+      // own path.
       fields: companion.localizedFields
         .filter(
           field =>
             field.sharedStructure === undefined &&
+            !Object.hasOwn(translation.companionData, field.column)
+        )
+        .map(field => field.name),
+      containers: companion.localizedFields
+        .filter(
+          field =>
+            field.sharedStructure !== undefined &&
             !Object.hasOwn(translation.companionData, field.column)
         )
         .map(field => field.name),

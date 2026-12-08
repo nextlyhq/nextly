@@ -119,6 +119,19 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
           }),
         ],
       }),
+      // A translated field beside a repeater: one language's field saved on
+      // its own leaves the repeater out.
+      defineCollection({
+        slug: "guides",
+        localized: true,
+        fields: [
+          text({ name: "title", localized: true }),
+          repeater({
+            name: "steps",
+            fields: [text({ name: "caption" })],
+          }),
+        ],
+      }),
     ],
     singles: [
       // Drafts on a Single: a publish over a held draft may give values of its own.
@@ -150,6 +163,18 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
         fields: [
           text({ name: "headline", localized: true }),
           text({ name: "blurb", localized: true }),
+        ],
+      }),
+      // A translated field beside a repeater, as the guides collection has.
+      defineSingle({
+        slug: "manual",
+        localized: true,
+        fields: [
+          text({ name: "title", localized: true }),
+          repeater({
+            name: "steps",
+            fields: [text({ name: "caption" })],
+          }),
         ],
       }),
     ],
@@ -1213,6 +1238,158 @@ describe.each(getConfiguredTestDialects())(
         const rows = await rowsOf(id, articles);
         expect(byField(rows.es).map(row => row.fieldPath)).toEqual(["title"]);
         expect(byField(rows.en).map(row => row.fieldPath)).toEqual(["title"]);
+      });
+
+      it("is recorded for each text of a repeater the save leaves out, which no record describes", async () => {
+        await boot(dialect);
+        const guides = { kind: "collection", slug: "guides" };
+        const created = (await t!.nextly.create({
+          collection: "guides",
+          locale: "en",
+          data: {
+            title: "Start",
+            steps: [
+              { id: "r1", caption: "Open" },
+              { id: "r2", caption: "Read" },
+            ],
+          },
+        })) as unknown as { item: { id: string } };
+        const id = created.item.id;
+        const saveGuide = (locale: string, data: Record<string, unknown>) =>
+          save(id, locale, data, undefined, "guides");
+        expect(
+          await saveGuide("es", {
+            title: "Inicio",
+            steps: [
+              { id: "r1", caption: "Abrir" },
+              { id: "r2", caption: "Leer" },
+            ],
+          })
+        ).toMatchObject({ success: true });
+        await aSecondLater();
+        expect(
+          await saveGuide("en", {
+            title: "Begin",
+            steps: [
+              { id: "r1", caption: "Open it" },
+              { id: "r2", caption: "Read it" },
+            ],
+          })
+        ).toMatchObject({ success: true });
+        await forgetRecords(id);
+
+        // Only the title is saved, so the repeater is left out.
+        expect(await saveGuide("es", { title: "Empieza" })).toMatchObject({
+          success: true,
+        });
+
+        // Each text the repeater holds is recorded as behind: judged by the
+        // stamp alone until now, the repeater would leave the out-of-date work
+        // with the stamp this save moved, and nobody would have looked at it.
+        const behind = (caption: string) => ({
+          valueFingerprint: valueFingerprint(caption),
+          origin: "unknown",
+          sourceLocale: "en",
+          sourceFingerprint: SOURCE_FINGERPRINT_MOVED,
+        });
+        const rows = await rowsOf(id, guides);
+        expect(byField(rows.es)).toEqual([
+          expect.objectContaining({
+            partState: "live",
+            fieldPath: "steps#r1.caption",
+            ...behind("Abrir"),
+          }),
+          expect.objectContaining({
+            partState: "live",
+            fieldPath: "steps#r2.caption",
+            ...behind("Leer"),
+          }),
+          expect.objectContaining({
+            fieldPath: "title",
+            valueFingerprint: valueFingerprint("Empieza"),
+            origin: "person",
+            sourceLocale: "en",
+            sourceFingerprint: valueFingerprint("Begin"),
+          }),
+        ]);
+        // The source's texts as they stand, which nothing recorded before.
+        expect(byField(rows.en)).toEqual([
+          expect.objectContaining({
+            fieldPath: "steps#r1.caption",
+            valueFingerprint: valueFingerprint("Open it"),
+            origin: "unknown",
+            sourceLocale: null,
+          }),
+          expect.objectContaining({
+            fieldPath: "steps#r2.caption",
+            valueFingerprint: valueFingerprint("Read it"),
+            origin: "unknown",
+            sourceLocale: null,
+          }),
+          expect.objectContaining({
+            fieldPath: "title",
+            valueFingerprint: valueFingerprint("Begin"),
+            origin: "unknown",
+          }),
+        ]);
+      });
+
+      it("is recorded for each text of a Single's repeater the save leaves out too", async () => {
+        await boot(dialect);
+        const singles = container.get<SingleEntryService>("singleEntryService");
+        const write = (locale: string, data: Record<string, unknown>) =>
+          singles.update(
+            "manual",
+            { ...data, _overwrite: true },
+            { overrideAccess: true, locale }
+          );
+        const steps = (open: string, read: string) => [
+          { id: "r1", caption: open },
+          { id: "r2", caption: read },
+        ];
+        expect(
+          await write("en", { title: "Start", steps: steps("Open", "Read") })
+        ).toMatchObject({ success: true });
+        expect(
+          await write("es", { title: "Inicio", steps: steps("Abrir", "Leer") })
+        ).toMatchObject({ success: true });
+        await aSecondLater();
+        expect(
+          await write("en", {
+            title: "Begin",
+            steps: steps("Open it", "Read it"),
+          })
+        ).toMatchObject({ success: true });
+        const spanish = await singles.get("manual", {
+          overrideAccess: true,
+          locale: "es",
+        });
+        const id = String((spanish.data as Record<string, unknown>).id);
+        await forgetRecords(id);
+
+        expect(await write("es", { title: "Empieza" })).toMatchObject({
+          success: true,
+        });
+
+        expect(
+          byField((await rowsOf(id, { kind: "single", slug: "manual" })).es)
+        ).toEqual([
+          expect.objectContaining({
+            partState: "live",
+            fieldPath: "steps#r1.caption",
+            origin: "unknown",
+            sourceLocale: "en",
+            sourceFingerprint: SOURCE_FINGERPRINT_MOVED,
+          }),
+          expect.objectContaining({
+            partState: "live",
+            fieldPath: "steps#r2.caption",
+            origin: "unknown",
+            sourceLocale: "en",
+            sourceFingerprint: SOURCE_FINGERPRINT_MOVED,
+          }),
+          expect.objectContaining({ fieldPath: "title" }),
+        ]);
       });
 
       it("is not asked of a translations table that predates the stamp column, so a write of only a status succeeds", async () => {
