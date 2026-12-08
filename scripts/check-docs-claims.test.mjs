@@ -37,11 +37,7 @@ async function fixture(files) {
 }
 
 const pkg = (extra = {}) =>
-  JSON.stringify({
-    name: "@nextlyhq/thing",
-    version: "0.0.2-alpha.62",
-    ...extra,
-  });
+  JSON.stringify({ name: "@nextlyhq/thing", version: "0.0.2-alpha.62", ...extra });
 
 const REFS = new Set(["main", "feature/docs-refresh", "v1.2.3"]);
 
@@ -154,9 +150,7 @@ describe("forbidden-status-phrase", () => {
     // means a second copy can be added anywhere in the same file and inherit permission
     // granted to the first.
     const exempt = "returns a coming soon placeholder";
-    const { root, files } = await fixture({
-      "docs/a.mdx": `${exempt}\n${exempt}\n`,
-    });
+    const { root, files } = await fixture({ "docs/a.mdx": `${exempt}\n${exempt}\n` });
     const { findings } = await runChecks({
       repoRoot: root,
       files,
@@ -172,18 +166,14 @@ describe("forbidden-status-phrase", () => {
     expect(phrase).toHaveLength(1);
     expect(phrase[0].line).toBe(2);
     // Said once, naming the budget, rather than repeated beside every surplus occurrence.
-    expect(
-      findings.filter(f => f.check === "allowlist-count-exceeded")
-    ).toHaveLength(1);
+    expect(findings.filter(f => f.check === "allowlist-count-exceeded")).toHaveLength(1);
   });
 
   it("excuses as many occurrences as the count declares", async () => {
     // The positive control for the budget. Without it a helper that spent every exemption
     // immediately would pass the test above just as well.
     const exempt = "returns a coming soon placeholder";
-    const { root, files } = await fixture({
-      "docs/a.mdx": `${exempt}\n${exempt}\n`,
-    });
+    const { root, files } = await fixture({ "docs/a.mdx": `${exempt}\n${exempt}\n` });
     const { findings } = await runChecks({
       repoRoot: root,
       files,
@@ -196,9 +186,7 @@ describe("forbidden-status-phrase", () => {
       },
     });
     expect(findings.map(f => f.check)).not.toContain("forbidden-status-phrase");
-    expect(findings.map(f => f.check)).not.toContain(
-      "allowlist-count-exceeded"
-    );
+    expect(findings.map(f => f.check)).not.toContain("allowlist-count-exceeded");
   });
 
   it("still fires on a DIFFERENT claim in the same allowlisted file", async () => {
@@ -292,9 +280,7 @@ describe("refused-claim", () => {
   it("fires on every refused phrase, each on the line that holds it", async () => {
     // Membership by line rather than a count: a matcher that skipped one phrase and reported
     // another twice would still reach the right total.
-    const page = REFUSED.map(phrase => `Nextly is ${phrase} for you.`).join(
-      "\n"
-    );
+    const page = REFUSED.map(phrase => `Nextly is ${phrase} for you.`).join("\n");
     const hits = refused(await findingsFor({ "docs/a.mdx": `${page}\n` }));
     expect(hits.map(f => f.line).sort((a, b) => a - b)).toEqual(
       REFUSED.map((_, index) => index + 1)
@@ -415,9 +401,7 @@ describe("refused-claim", () => {
 
   it("fires once, on the first line, when a wrap splits the phrase", async () => {
     const hits = refused(
-      await findingsFor({
-        "docs/a.mdx": "Every plugin is free, with no paid\ngates at all.\n",
-      })
+      await findingsFor({ "docs/a.mdx": "Every plugin is free, with no paid\ngates at all.\n" })
     );
     expect(hits).toHaveLength(1);
     expect(hits[0].line).toBe(1);
@@ -426,8 +410,7 @@ describe("refused-claim", () => {
   it("fires once, on the first line, when wraps put each word of a phrase on its own line", async () => {
     const hits = refused(
       await findingsFor({
-        "docs/a.mdx":
-          "All\nfeatures\nfree.\n\nYou can sign\nin\nwith\nGoogle.\n",
+        "docs/a.mdx": "All\nfeatures\nfree.\n\nYou can sign\nin\nwith\nGoogle.\n",
       })
     );
     expect(hits.map(f => f.line)).toEqual([1, 5]);
@@ -436,8 +419,7 @@ describe("refused-claim", () => {
   it("fires when a wrap splits the phrase inside a quotation", async () => {
     const hits = refused(
       await findingsFor({
-        "docs/a.mdx":
-          "> The plugin API is now **stable and\n> semver-protected**.\n",
+        "docs/a.mdx": "> The plugin API is now **stable and\n> semver-protected**.\n",
       })
     );
     expect(hits.map(f => f.line)).toEqual([1]);
@@ -445,10 +427,7 @@ describe("refused-claim", () => {
 
   it("fires through emphasis or a code span inside the phrase", async () => {
     const hits = refused(
-      await findingsFor({
-        "docs/a.mdx":
-          "There are no **paid** gates.\nThere is no `paid` tier.\n",
-      })
+      await findingsFor({ "docs/a.mdx": "There are no **paid** gates.\nThere is no `paid` tier.\n" })
     );
     expect(hits.map(f => f.line)).toEqual([1, 2]);
   });
@@ -488,10 +467,7 @@ describe("refused-claim", () => {
 
   it("reports a surface it could not read rather than passing over it", async () => {
     // The tracked list names a page the disk does not have: its claims went unexamined.
-    const { root, files } = await fixture({
-      "README.md": "x\n",
-      "docs/a.mdx": "x\n",
-    });
+    const { root, files } = await fixture({ "README.md": "x\n", "docs/a.mdx": "x\n" });
     const { findings } = await runChecks({
       repoRoot: root,
       files: [...files, "docs/gone.mdx"],
@@ -499,9 +475,7 @@ describe("refused-claim", () => {
       hasLocalCommit: () => true,
     });
     expect(
-      findings
-        .filter(f => f.check === "refused-claim-unexamined")
-        .map(f => f.file)
+      findings.filter(f => f.check === "refused-claim-unexamined").map(f => f.file)
     ).toEqual(["docs/gone.mdx"]);
   });
 
@@ -512,8 +486,7 @@ describe("refused-claim", () => {
     expect(
       refused(
         await findingsFor({
-          "docs/a.mdx":
-            "- Plans with no paid\n* gates\n\nOur plan has no paid\n> gates here.\n",
+          "docs/a.mdx": "- Plans with no paid\n* gates\n\nOur plan has no paid\n> gates here.\n",
         })
       )
     ).toEqual([]);
@@ -521,18 +494,14 @@ describe("refused-claim", () => {
 
   it("does not fire on an allowlisted line, and spends the exemption", async () => {
     const exempt = 'We never say "production-ready" before 1.0.';
-    const { root, files } = await fixture({
-      "docs/a.mdx": `${exempt}\n${exempt}\n`,
-    });
+    const { root, files } = await fixture({ "docs/a.mdx": `${exempt}\n${exempt}\n` });
     const { findings } = await runChecks({
       repoRoot: root,
       files,
       remoteRefs: REFS,
       hasLocalCommit: () => true,
       allowlist: {
-        "refused-claim": {
-          "docs/a.mdx": { count: 1, digests: [digestLine(exempt)] },
-        },
+        "refused-claim": { "docs/a.mdx": { count: 1, digests: [digestLine(exempt)] } },
       },
     });
     expect(refused(findings).map(f => f.line)).toEqual([2]);
@@ -545,43 +514,31 @@ describe("refused-claim", () => {
     const second = 'ready" before 1.0.';
     const edited = 'ready" before 1.0, and we mean it today.';
     const run = async (lines, digest) => {
-      const { root, files } = await fixture({
-        "docs/a.mdx": `${lines.join("\n")}\n`,
-      });
+      const { root, files } = await fixture({ "docs/a.mdx": `${lines.join("\n")}\n` });
       const { findings } = await runChecks({
         repoRoot: root,
         files,
         remoteRefs: REFS,
         hasLocalCommit: () => true,
-        allowlist: {
-          "refused-claim": { "docs/a.mdx": { count: 1, digests: [digest] } },
-        },
+        allowlist: { "refused-claim": { "docs/a.mdx": { count: 1, digests: [digest] } } },
       });
       return refused(findings).map(f => f.line);
     };
 
     it("is honoured while every line of the passage is unchanged", async () => {
-      expect(
-        await run([first, second], digestLine(`${first}\n${second}`))
-      ).toEqual([]);
+      expect(await run([first, second], digestLine(`${first}\n${second}`))).toEqual([]);
     });
 
     it("stops being honoured when a continuation line is edited", async () => {
-      expect(
-        await run([first, edited], digestLine(`${first}\n${second}`))
-      ).toEqual([1]);
+      expect(await run([first, edited], digestLine(`${first}\n${second}`))).toEqual([1]);
     });
 
     it("ends at the line the phrase ends on, so later lines of the paragraph stay free to change", async () => {
       // A third line continues the sentence after the phrase is complete. The exemption covers
       // the phrase's own lines only, so rewording the third line keeps it.
       const digest = digestLine(`${first}\n${second}`);
-      expect(
-        await run([first, second, "and that is the whole point."], digest)
-      ).toEqual([]);
-      expect(
-        await run([first, second, "which we have said for years."], digest)
-      ).toEqual([]);
+      expect(await run([first, second, "and that is the whole point."], digest)).toEqual([]);
+      expect(await run([first, second, "which we have said for years."], digest)).toEqual([]);
     });
 
     it("is not held by its first line alone", async () => {
@@ -595,20 +552,14 @@ describe("refused-claim", () => {
     // The population is asserted by identity: a tree with only one of the two, or neither, is
     // a run that could not check where the claims are made.
     const examined = async spec =>
-      (await findingsFor(spec))
-        .filter(f => f.check === "refused-claim-unexamined")
-        .map(f => f.file);
+      (await findingsFor(spec)).filter(f => f.check === "refused-claim-unexamined").map(f => f.file);
     expect(await examined({ "docs/a.mdx": "x\n" })).toEqual(["README.md"]);
     expect(await examined({ "README.md": "x\n" })).toEqual(["docs/"]);
-    expect(await examined({ "README.md": "x\n", "docs/a.mdx": "x\n" })).toEqual(
-      []
-    );
+    expect(await examined({ "README.md": "x\n", "docs/a.mdx": "x\n" })).toEqual([]);
   });
 
   it("names the phrase and what to write instead", async () => {
-    const [hit] = refused(
-      await findingsFor({ "README.md": "No SaaS here.\n" })
-    );
+    const [hit] = refused(await findingsFor({ "README.md": "No SaaS here.\n" }));
     expect(hit.message).toContain('"No SaaS"');
     expect(hit.message).toContain("MIT licensed, self-hosted");
   });
@@ -636,20 +587,11 @@ describe("refused-claim in the Activity log's docs", () => {
   // The repository's own exemptions, as the real run reads them: the grants page quotes SQL that
   // names row-level security, which is allowlisted there by its lines.
   const allowlist = async () =>
-    JSON.parse(
-      await readFile(
-        join(repoRoot, "scripts/docs-claims-allowlist.json"),
-        "utf-8"
-      )
-    );
+    JSON.parse(await readFile(join(repoRoot, "scripts/docs-claims-allowlist.json"), "utf-8"));
   const refused = findings => findings.filter(f => f.check === "refused-claim");
 
   it("passes the pages as they are", async () => {
-    expect(
-      refused(
-        await findingsFor(await pages(), { allowlist: await allowlist() })
-      )
-    ).toEqual([]);
+    expect(refused(await findingsFor(await pages(), { allowlist: await allowlist() }))).toEqual([]);
   });
 
   it.each(["The log stays free forever.", "Longer retention is always free."])(
@@ -660,10 +602,7 @@ describe("refused-claim in the Activity log's docs", () => {
         const page = `${tree[rel]}\n${sentence}\n`;
         const line = page.split("\n").length - 1;
         const hits = refused(
-          await findingsFor(
-            { ...tree, [rel]: page },
-            { allowlist: await allowlist() }
-          )
+          await findingsFor({ ...tree, [rel]: page }, { allowlist: await allowlist() })
         );
         expect(hits.map(f => [f.file, f.line])).toEqual([[rel, line]]);
       }
@@ -673,38 +612,32 @@ describe("refused-claim in the Activity log's docs", () => {
 
 describe("naming-rule", () => {
   it("fires on the bare phrase Visual Builder", async () => {
-    expect(
-      await checksFor({ "docs/a.mdx": "The Visual Builder does things.\n" })
-    ).toContain("naming-rule");
+    expect(await checksFor({ "docs/a.mdx": "The Visual Builder does things.\n" })).toContain(
+      "naming-rule"
+    );
   });
 
   it("does not fire on the two qualified forms", async () => {
     expect(
       await checksFor({
-        "docs/a.mdx":
-          "The Visual Schema Builder and the Visual Page Builder.\n",
+        "docs/a.mdx": "The Visual Schema Builder and the Visual Page Builder.\n",
       })
     ).not.toContain("naming-rule");
   });
 });
 
 describe("context7", () => {
-  const core = description =>
+  const core = (description) =>
     JSON.stringify({ name: "nextly", version: "1.0.0", description });
-  const config = description =>
+  const config = (description) =>
     JSON.stringify({ projectTitle: "Nextly", description, folders: ["docs"] });
-  const SENTENCE =
-    "Nextly is an open-source CMS and visual page builder for Next.js.";
+  const SENTENCE = "Nextly is an open-source CMS and visual page builder for Next.js.";
 
   it("holds the committed file to the committed core description", async () => {
     // The real files, not a fixture: this is the parity the check exists for.
-    const { context7Findings, readContext7Config } = await import(
-      "./check-docs-claims.mjs"
-    );
+    const { context7Findings, readContext7Config } = await import("./check-docs-claims.mjs");
     const config = readContext7Config("context7.json");
-    const { description } = JSON.parse(
-      await readFile("packages/nextly/package.json", "utf-8")
-    );
+    const { description } = JSON.parse(await readFile("packages/nextly/package.json", "utf-8"));
     expect(config).not.toBeNull();
     expect(context7Findings(config, description)).toBeNull();
   });
@@ -745,10 +678,7 @@ describe("context7", () => {
   it("fires when the core package has no description to follow", async () => {
     expect(
       await checksFor({
-        "packages/nextly/package.json": JSON.stringify({
-          name: "nextly",
-          version: "1.0.0",
-        }),
+        "packages/nextly/package.json": JSON.stringify({ name: "nextly", version: "1.0.0" }),
         "context7.json": config(SENTENCE),
       })
     ).toContain("context7-description");
@@ -790,13 +720,9 @@ describe("context7", () => {
         }),
       });
       expect(
-        findings
-          .filter(f => f.check === "context7-exclusion")
-          .map(f => f.message),
+        findings.filter(f => f.check === "context7-exclusion").map(f => f.message),
         field
-      ).toEqual([
-        expect.stringContaining(`${field} must be a list of strings`),
-      ]);
+      ).toEqual([expect.stringContaining(`${field} must be a list of strings`)]);
     }
   });
 
@@ -808,12 +734,7 @@ describe("context7", () => {
       projectTitle: "Nextly",
       description: SENTENCE,
       folders: ["docs"],
-      excludeFiles: [
-        "AGENTS.md",
-        "docs/internal/notes.md",
-        "docs\\internal\\draft.md",
-        "*.md",
-      ],
+      excludeFiles: ["AGENTS.md", "docs/internal/notes.md", "docs\\internal\\draft.md", "*.md"],
     });
     const findings = await findingsFor({
       "packages/nextly/package.json": core(SENTENCE),
@@ -821,9 +742,7 @@ describe("context7", () => {
     });
     const exclusion = findings.filter(f => f.check === "context7-exclusion");
     expect(exclusion).toHaveLength(1);
-    expect(exclusion[0].message).toContain(
-      "docs/internal/notes.md, docs\\internal\\draft.md, *.md"
-    );
+    expect(exclusion[0].message).toContain("docs/internal/notes.md, docs\\internal\\draft.md, *.md");
     expect(exclusion[0].message).not.toContain("AGENTS.md");
   });
 
@@ -851,13 +770,8 @@ describe("context7", () => {
         "context7.json": withPattern,
       });
       const exclusion = findings.filter(f => f.check === "context7-exclusion");
-      expect(
-        exclusion.map(f => f.message),
-        entry
-      ).toEqual([
-        expect.stringContaining(
-          `excludeFolders names ${entry}, which is not a plain path`
-        ),
+      expect(exclusion.map(f => f.message), entry).toEqual([
+        expect.stringContaining(`excludeFolders names ${entry}, which is not a plain path`),
       ]);
     }
   });
@@ -873,33 +787,25 @@ describe("retired-category", () => {
 
   it("fires when a surface that states the category uses the retired one", async () => {
     expect(
-      await checksFor({
-        "docs/index.mdx": "Nextly is an app framework for Next.js.\n",
-      })
+      await checksFor({ "docs/index.mdx": "Nextly is an app framework for Next.js.\n" })
     ).toContain("retired-category");
   });
 
   it("fires on the hyphenated spelling", async () => {
     expect(
-      await checksFor({
-        "AGENTS.md": "A TypeScript CMS/app-framework monorepo.\n",
-      })
+      await checksFor({ "AGENTS.md": "A TypeScript CMS/app-framework monorepo.\n" })
     ).toContain("retired-category");
   });
 
   it("fires on the plural, which claims the same category", async () => {
     expect(
-      await checksFor({
-        "README.md": "Nextly is one of several app frameworks.\n",
-      })
+      await checksFor({ "README.md": "Nextly is one of several app frameworks.\n" })
     ).toContain("retired-category");
   });
 
   it("fires through a tag around one word of the phrase", async () => {
     expect(
-      await checksFor({
-        "docs/index.mdx": "Nextly is an app <strong>framework</strong>.\n",
-      })
+      await checksFor({ "docs/index.mdx": "Nextly is an app <strong>framework</strong>.\n" })
     ).toContain("retired-category");
   });
 
@@ -909,17 +815,13 @@ describe("retired-category", () => {
       "Nextly is an app [framework](/x).\n",
       "Nextly is an app [framework][term].\n",
     ]) {
-      expect(await checksFor({ "docs/index.mdx": body })).toContain(
-        "retired-category"
-      );
+      expect(await checksFor({ "docs/index.mdx": body })).toContain("retired-category");
     }
   });
 
   it("fires when a soft wrap splits the phrase", async () => {
     expect(
-      await checksFor({
-        "AGENTS.md": "Nextly is an app\nframework for Next.js.\n",
-      })
+      await checksFor({ "AGENTS.md": "Nextly is an app\nframework for Next.js.\n" })
     ).toContain("retired-category");
   });
 
@@ -937,17 +839,13 @@ describe("retired-category", () => {
 
   it("does not read an mdx comment as prose", async () => {
     expect(
-      await checksFor({
-        "docs/index.mdx": "a\n\n{/* once an app framework */}\n\nb\n",
-      })
+      await checksFor({ "docs/index.mdx": "a\n\n{/* once an app framework */}\n\nb\n" })
     ).not.toContain("retired-category");
   });
 
   it("does not read a code span that spans lines as a claim", async () => {
     expect(
-      await checksFor({
-        "docs/index.mdx": "Compare `an\napp framework\nliteral` here.\n",
-      })
+      await checksFor({ "docs/index.mdx": "Compare `an\napp framework\nliteral` here.\n" })
     ).not.toContain("retired-category");
   });
 
@@ -959,9 +857,7 @@ describe("retired-category", () => {
 
   it("fires when a quotation wraps across its lines", async () => {
     expect(
-      await checksFor({
-        "README.md": "> Nextly is an app\n> framework for Next.js.\n",
-      })
+      await checksFor({ "README.md": "> Nextly is an app\n> framework for Next.js.\n" })
     ).toContain("retired-category");
   });
 
@@ -988,20 +884,13 @@ describe("retired-category", () => {
 
   it("does not read an mdx import as prose", async () => {
     expect(
-      await checksFor({
-        "docs/index.mdx": 'import D from "./x/app-framework.mjs";\n\nHello.\n',
-      })
+      await checksFor({ "docs/index.mdx": 'import D from "./x/app-framework.mjs";\n\nHello.\n' })
     ).not.toContain("retired-category");
   });
 
   it("fires when a space entity stands between the words", async () => {
-    for (const body of [
-      "an app&nbsp;framework.\n",
-      "an app&#160;framework.\n",
-    ]) {
-      expect(await checksFor({ "docs/index.mdx": body })).toContain(
-        "retired-category"
-      );
+    for (const body of ["an app&nbsp;framework.\n", "an app&#160;framework.\n"]) {
+      expect(await checksFor({ "docs/index.mdx": body })).toContain("retired-category");
     }
   });
 
@@ -1017,25 +906,20 @@ describe("retired-category", () => {
     // The other direction is not a boundary: `> Nextly is an app\nframework.`
     // renders as one paragraph inside the quotation.
     expect(
-      await checksFor({
-        "README.md": "> Nextly is an app\nframework for Next.js.\n",
-      })
+      await checksFor({ "README.md": "> Nextly is an app\nframework for Next.js.\n" })
     ).toContain("retired-category");
   });
 
   it("does not leave prose behind when a wide code span holds a shorter run", async () => {
     expect(
-      await checksFor({
-        "docs/index.mdx": "Compare ``foo` app framework `` literally.\n",
-      })
+      await checksFor({ "docs/index.mdx": "Compare ``foo` app framework `` literally.\n" })
     ).not.toContain("retired-category");
   });
 
   it("does not read an mdx import that wraps across lines", async () => {
     expect(
       await checksFor({
-        "docs/index.mdx":
-          'import {\n  Demo,\n} from "./examples/app-framework.mjs";\n\nHello.\n',
+        "docs/index.mdx": 'import {\n  Demo,\n} from "./examples/app-framework.mjs";\n\nHello.\n',
       })
     ).not.toContain("retired-category");
   });
@@ -1055,45 +939,32 @@ describe("retired-category", () => {
 
   it("does not read a heading as running on, wherever it sits in the block", async () => {
     expect(
-      await checksFor({
-        "README.md": "Intro.\n## App\nFramework configuration.\n",
-      })
+      await checksFor({ "README.md": "Intro.\n## App\nFramework configuration.\n" })
     ).not.toContain("retired-category");
   });
 
   it("reads a Markdown line beginning with import as prose, not a statement", async () => {
     expect(
       await checksFor({
-        "AGENTS.md":
-          "Nextly lets developers\nimport Nextly as an app framework today.\n",
+        "AGENTS.md": "Nextly lets developers\nimport Nextly as an app framework today.\n",
       })
     ).toContain("retired-category");
   });
 
   it("fires when a line break carries the space between the words", async () => {
-    for (const body of [
-      "Nextly is an app<br/>framework.\n",
-      "Nextly is an app\\\nframework.\n",
-    ]) {
-      expect(await checksFor({ "README.md": body })).toContain(
-        "retired-category"
-      );
+    for (const body of ["Nextly is an app<br/>framework.\n", "Nextly is an app\\\nframework.\n"]) {
+      expect(await checksFor({ "README.md": body })).toContain("retired-category");
     }
   });
 
   it("does not read an html code element as a claim", async () => {
     expect(
-      await checksFor({
-        "README.md": "Use <code>app framework</code> literally.\n",
-      })
+      await checksFor({ "README.md": "Use <code>app framework</code> literally.\n" })
     ).not.toContain("retired-category");
   });
 
   it("reads a page's published title and description out of its frontmatter", async () => {
-    for (const front of [
-      "title: The app framework",
-      "description: Nextly is an app framework.",
-    ]) {
+    for (const front of ["title: The app framework", "description: Nextly is an app framework."]) {
       expect(
         await checksFor({ "docs/index.mdx": `---\n${front}\n---\n\nHello.\n` })
       ).toContain("retired-category");
@@ -1102,15 +973,10 @@ describe("retired-category", () => {
 
   it("does not read the rest of the frontmatter, but still reads the body", async () => {
     expect(
-      await checksFor({
-        "docs/index.mdx": "---\nlegacy: app framework\n---\n\nHello.\n",
-      })
+      await checksFor({ "docs/index.mdx": "---\nlegacy: app framework\n---\n\nHello.\n" })
     ).not.toContain("retired-category");
     expect(
-      await checksFor({
-        "docs/index.mdx":
-          "---\ntitle: Docs\n---\n\nNextly is an app framework.\n",
-      })
+      await checksFor({ "docs/index.mdx": "---\ntitle: Docs\n---\n\nNextly is an app framework.\n" })
     ).toContain("retired-category");
   });
 
@@ -1120,9 +986,7 @@ describe("retired-category", () => {
       "an app&#45;framework.\n",
       "an app&#x2d;framework.\n",
     ]) {
-      expect(await checksFor({ "docs/index.mdx": body })).toContain(
-        "retired-category"
-      );
+      expect(await checksFor({ "docs/index.mdx": body })).toContain("retired-category");
     }
   });
 
@@ -1145,21 +1009,15 @@ describe("retired-category", () => {
   });
 
   it("recognises frontmatter terminated by CRLF or by end of file", async () => {
-    for (const body of [
-      "---\r\nlegacy: app framework\r\n---\r\n\r\nHi.\n",
-      "---\nlegacy: app framework\n---",
-    ]) {
-      expect(await checksFor({ "docs/index.mdx": body })).not.toContain(
-        "retired-category"
-      );
+    for (const body of ["---\r\nlegacy: app framework\r\n---\r\n\r\nHi.\n", "---\nlegacy: app framework\n---"]) {
+      expect(await checksFor({ "docs/index.mdx": body })).not.toContain("retired-category");
     }
   });
 
   it("reads a diagram's labels, which are drawn for the reader", async () => {
     expect(
       await checksFor({
-        "ARCHITECTURE.md":
-          'Intro.\n\n```mermaid\ngraph TD\n  N["Nextly app framework"]\n```\n\nTail.\n',
+        "ARCHITECTURE.md": 'Intro.\n\n```mermaid\ngraph TD\n  N["Nextly app framework"]\n```\n\nTail.\n',
       })
     ).toContain("retired-category");
   });
@@ -1167,8 +1025,7 @@ describe("retired-category", () => {
   it("reads an indented mdx line as list content, not module syntax", async () => {
     expect(
       await checksFor({
-        "docs/index.mdx":
-          "- Nextly lets developers\n  import Nextly as an app framework.\n",
+        "docs/index.mdx": "- Nextly lets developers\n  import Nextly as an app framework.\n",
       })
     ).toContain("retired-category");
   });
@@ -1176,8 +1033,7 @@ describe("retired-category", () => {
   it("does not read a yaml comment as part of the published value", async () => {
     expect(
       await checksFor({
-        "docs/index.mdx":
-          "---\ndescription: A content platform # formerly an app framework\n---\n\nHi.\n",
+        "docs/index.mdx": "---\ndescription: A content platform # formerly an app framework\n---\n\nHi.\n",
       })
     ).not.toContain("retired-category");
   });
@@ -1185,8 +1041,7 @@ describe("retired-category", () => {
   it("reads a block scalar that has a blank line inside it", async () => {
     expect(
       await checksFor({
-        "docs/index.mdx":
-          "---\ndescription: >-\n  Nextly is an app\n\n  framework for Next.js.\n---\n\nHi.\n",
+        "docs/index.mdx": "---\ndescription: >-\n  Nextly is an app\n\n  framework for Next.js.\n---\n\nHi.\n",
       })
     ).toContain("retired-category");
   });
@@ -1194,32 +1049,25 @@ describe("retired-category", () => {
   it("reads a round mermaid node as well as a square one", async () => {
     expect(
       await checksFor({
-        "ARCHITECTURE.md":
-          "Intro.\n\n```mermaid\ngraph TD\n  N(Nextly app framework)\n```\n\nTail.\n",
+        "ARCHITECTURE.md": "Intro.\n\n```mermaid\ngraph TD\n  N(Nextly app framework)\n```\n\nTail.\n",
       })
     ).toContain("retired-category");
   });
 
   it("reads escaped punctuation as the mark it renders", async () => {
     expect(
-      await checksFor({
-        "docs/index.mdx": "Nextly is an app\\-framework for Next.js.\n",
-      })
+      await checksFor({ "docs/index.mdx": "Nextly is an app\\-framework for Next.js.\n" })
     ).toContain("retired-category");
   });
 
   it("does not read a comment that follows a quoted value", async () => {
     expect(
       await checksFor({
-        "docs/index.mdx":
-          '---\ndescription: "A content platform" # formerly an app framework\n---\n\nHi.\n',
+        "docs/index.mdx": '---\ndescription: "A content platform" # formerly an app framework\n---\n\nHi.\n',
       })
     ).not.toContain("retired-category");
     expect(
-      await checksFor({
-        "docs/index.mdx":
-          '---\ndescription: "Nextly is an app framework"\n---\n\nHi.\n',
-      })
+      await checksFor({ "docs/index.mdx": '---\ndescription: "Nextly is an app framework"\n---\n\nHi.\n' })
     ).toContain("retired-category");
   });
 
@@ -1232,49 +1080,36 @@ describe("retired-category", () => {
       remoteRefs: REFS,
       hasLocalCommit: () => true,
       allowlist: {
-        "retired-category": {
-          "docs/index.mdx": { count: 1, digests: [digestLine(claim)] },
-        },
+        "retired-category": { "docs/index.mdx": { count: 1, digests: [digestLine(claim)] } },
       },
     });
-    expect(findings.filter(f => f.check === "retired-category")).toHaveLength(
-      0
-    );
+    expect(findings.filter(f => f.check === "retired-category")).toHaveLength(0);
   });
 
   it("reads a mermaid edge label", async () => {
     expect(
       await checksFor({
-        "ARCHITECTURE.md":
-          "I.\n\n```mermaid\ngraph TD\n  A -->|Nextly app framework| B\n```\n\nT.\n",
+        "ARCHITECTURE.md": "I.\n\n```mermaid\ngraph TD\n  A -->|Nextly app framework| B\n```\n\nT.\n",
       })
     ).toContain("retired-category");
   });
 
   it("reads the captions a component is given, and only those", async () => {
     expect(
-      await checksFor({
-        "docs/index.mdx": '<Tabs items={["app framework", "cms"]}>\n\nHi.\n',
-      })
+      await checksFor({ "docs/index.mdx": '<Tabs items={["app framework", "cms"]}>\n\nHi.\n' })
     ).toContain("retired-category");
     expect(
-      await checksFor({
-        "docs/index.mdx":
-          '<Callout title="Nextly is an app framework">\n\nHi.\n',
-      })
+      await checksFor({ "docs/index.mdx": '<Callout title="Nextly is an app framework">\n\nHi.\n' })
     ).toContain("retired-category");
     expect(
-      await checksFor({
-        "docs/index.mdx": '<Tabs items={["content platform", "cms"]}>\n\nHi.\n',
-      })
+      await checksFor({ "docs/index.mdx": '<Tabs items={["content platform", "cms"]}>\n\nHi.\n' })
     ).not.toContain("retired-category");
   });
 
   it("does not read a component's configuration as a caption", async () => {
     expect(
       await checksFor({
-        "docs/index.mdx":
-          '<Tabs items={["content platform"]} className="app-framework">\n\nHi.\n',
+        "docs/index.mdx": '<Tabs items={["content platform"]} className="app-framework">\n\nHi.\n',
       })
     ).not.toContain("retired-category");
   });
@@ -1282,25 +1117,21 @@ describe("retired-category", () => {
   it("reads a brace-delimited mermaid node", async () => {
     expect(
       await checksFor({
-        "ARCHITECTURE.md":
-          "I.\n\n```mermaid\ngraph TD\n  A{Nextly app framework}\n```\n\nT.\n",
+        "ARCHITECTURE.md": "I.\n\n```mermaid\ngraph TD\n  A{Nextly app framework}\n```\n\nT.\n",
       })
     ).toContain("retired-category");
   });
 
   it("does not read a link definition, which renders no text", async () => {
     expect(
-      await checksFor({
-        "README.md": "[legacy]: https://example.com/app-framework\n\nHi.\n",
-      })
+      await checksFor({ "README.md": "[legacy]: https://example.com/app-framework\n\nHi.\n" })
     ).not.toContain("retired-category");
   });
 
   it("removes module syntax with a punctuator after the keyword", async () => {
     expect(
       await checksFor({
-        "docs/index.mdx":
-          'export{default as Demo}from "./app-framework.mjs";\n\nHi.\n',
+        "docs/index.mdx": 'export{default as Demo}from "./app-framework.mjs";\n\nHi.\n',
       })
     ).not.toContain("retired-category");
   });
@@ -1308,8 +1139,7 @@ describe("retired-category", () => {
   it("decodes escapes inside a double-quoted frontmatter value", async () => {
     expect(
       await checksFor({
-        "docs/index.mdx":
-          '---\ndescription: "Nextly is an app\\x20framework"\n---\n\nHi.\n',
+        "docs/index.mdx": '---\ndescription: "Nextly is an app\\x20framework"\n---\n\nHi.\n',
       })
     ).toContain("retired-category");
   });
@@ -1317,17 +1147,14 @@ describe("retired-category", () => {
   it("reads a single-quoted yaml value that escapes a quote by doubling it", async () => {
     expect(
       await checksFor({
-        "docs/index.mdx":
-          "---\ndescription: 'Nextly''s app framework for Next.js'\n---\n\nHi.\n",
+        "docs/index.mdx": "---\ndescription: 'Nextly''s app framework for Next.js'\n---\n\nHi.\n",
       })
     ).toContain("retired-category");
   });
 
   it("does not read an array passed to a prop that draws nothing", async () => {
     expect(
-      await checksFor({
-        "docs/index.mdx": '<Widget classNames={["app-framework"]}>\n\nHi.\n',
-      })
+      await checksFor({ "docs/index.mdx": '<Widget classNames={["app-framework"]}>\n\nHi.\n' })
     ).not.toContain("retired-category");
   });
 
@@ -1356,8 +1183,7 @@ describe("retired-category", () => {
   it("does not decode escapes in a single-quoted yaml value, which are literal", async () => {
     expect(
       await checksFor({
-        "docs/index.mdx":
-          "---\ndescription: 'Nextly is an app\\x20framework'\n---\n\nHi.\n",
+        "docs/index.mdx": "---\ndescription: 'Nextly is an app\\x20framework'\n---\n\nHi.\n",
       })
     ).not.toContain("retired-category");
   });
@@ -1380,8 +1206,7 @@ describe("retired-category", () => {
   it("does not continue a quotation into a block that opens its own line", async () => {
     expect(
       await checksFor({
-        "README.md":
-          '> Configure the Nextly app\n<Callout title="Framework settings">\n',
+        "README.md": '> Configure the Nextly app\n<Callout title="Framework settings">\n',
       })
     ).not.toContain("retired-category");
   });
@@ -1397,31 +1222,22 @@ describe("retired-category", () => {
 
   it("does not continue a quotation into an html block, but keeps an inline tag", async () => {
     expect(
-      await checksFor({
-        "README.md":
-          "> Configure the Nextly app\n<div>Framework settings</div>\n",
-      })
+      await checksFor({ "README.md": "> Configure the Nextly app\n<div>Framework settings</div>\n" })
     ).not.toContain("retired-category");
     expect(
-      await checksFor({
-        "README.md": "Configure the Nextly <b>app framework</b> here.\n",
-      })
+      await checksFor({ "README.md": "Configure the Nextly <b>app framework</b> here.\n" })
     ).toContain("retired-category");
   });
 
   it("does not fire on the category that replaced it", async () => {
     expect(
-      await checksFor({
-        "docs/index.mdx": "Nextly is an open-source content platform.\n",
-      })
+      await checksFor({ "docs/index.mdx": "Nextly is an open-source content platform.\n" })
     ).not.toContain("retired-category");
   });
 
   it("does not read a fenced example as the project describing itself", async () => {
     expect(
-      await checksFor({
-        "docs/index.mdx": "intro\n\n```\napp framework\n```\n\ntail\n",
-      })
+      await checksFor({ "docs/index.mdx": "intro\n\n```\napp framework\n```\n\ntail\n" })
     ).not.toContain("retired-category");
   });
 
@@ -1433,24 +1249,19 @@ describe("retired-category", () => {
 
   it("does not read a code span as a claim, at any delimiter width", async () => {
     expect(
-      await checksFor({
-        "ARCHITECTURE.md": "Compare ``app framework`` and `app framework`.\n",
-      })
+      await checksFor({ "ARCHITECTURE.md": "Compare ``app framework`` and `app framework`.\n" })
     ).not.toContain("retired-category");
   });
 
   it("does not read a document that states no category", async () => {
     expect(
-      await checksFor({
-        "docs/guides/tutorial.mdx": "Nextly is an app framework.\n",
-      })
+      await checksFor({ "docs/guides/tutorial.mdx": "Nextly is an app framework.\n" })
     ).not.toContain("retired-category");
   });
 
   it("reports the file rather than a line, and reports it once", async () => {
     const { root, files } = await fixture({
-      "docs/index.mdx":
-        "Nextly is an app framework.\nStill an app framework here.\n",
+      "docs/index.mdx": "Nextly is an app framework.\nStill an app framework here.\n",
     });
     const { findings } = await runChecks({
       repoRoot: root,
@@ -1468,17 +1279,13 @@ describe("retired-category", () => {
 describe("dead-branch-link", () => {
   it("fires when a linked ref does not resolve", async () => {
     expect(
-      await checksFor({
-        "docs/a.mdx": "https://github.com/nextlyhq/nextly/blob/dev/x.ts\n",
-      })
+      await checksFor({ "docs/a.mdx": "https://github.com/nextlyhq/nextly/blob/dev/x.ts\n" })
     ).toContain("dead-branch-link");
   });
 
   it("does not fire for a ref that resolves", async () => {
     expect(
-      await checksFor({
-        "docs/a.mdx": "https://github.com/nextlyhq/nextly/blob/main/x.ts\n",
-      })
+      await checksFor({ "docs/a.mdx": "https://github.com/nextlyhq/nextly/blob/main/x.ts\n" })
     ).not.toContain("dead-branch-link");
   });
 
@@ -1494,16 +1301,14 @@ describe("dead-branch-link", () => {
   it("still fires on a dead multi-segment ref", async () => {
     expect(
       await checksFor({
-        "docs/a.mdx":
-          "https://github.com/nextlyhq/nextly/blob/feature/gone/docs/x.mdx\n",
+        "docs/a.mdx": "https://github.com/nextlyhq/nextly/blob/feature/gone/docs/x.mdx\n",
       })
     ).toContain("dead-branch-link");
   });
 
   it("reports a pinned commit the clone does not hold as unverifiable, not dead", async () => {
     const { root, files } = await fixture({
-      "docs/a.mdx":
-        "https://github.com/nextlyhq/nextly/blob/deadbeef/missing.md\n",
+      "docs/a.mdx": "https://github.com/nextlyhq/nextly/blob/deadbeef/missing.md\n",
     });
     const { findings, unverifiable } = await runChecks({
       repoRoot: root,
@@ -1581,9 +1386,9 @@ describe("unreadable metadata", () => {
   });
 
   it("fires on a package.json that will not parse", async () => {
-    expect(
-      await checksFor({ "packages/thing/package.json": "{ nope" })
-    ).toContain("unreadable-manifest");
+    expect(await checksFor({ "packages/thing/package.json": "{ nope" })).toContain(
+      "unreadable-manifest"
+    );
   });
 });
 
@@ -1598,9 +1403,7 @@ describe("root-readme-present", () => {
   });
 
   it("does not fire when there are no published packages", async () => {
-    expect(await checksFor({ "docs/a.mdx": "# a\n" })).not.toContain(
-      "root-readme-present"
-    );
+    expect(await checksFor({ "docs/a.mdx": "# a\n" })).not.toContain("root-readme-present");
   });
 });
 
@@ -1608,17 +1411,14 @@ describe("changeset scoping", () => {
   it("does not fire the phrase check on a changeset quoting a claim it removed", async () => {
     expect(
       await checksFor({
-        ".changeset/x.md":
-          'The README said "Plugins are not ready for use yet". It no longer does.\n',
+        ".changeset/x.md": 'The README said "Plugins are not ready for use yet". It no longer does.\n',
       })
     ).not.toContain("forbidden-status-phrase");
   });
 
   it("still fires the naming rule on a changeset, which becomes a CHANGELOG entry", async () => {
     expect(
-      await checksFor({
-        ".changeset/x.md": "Reject a field through the visual builder.\n",
-      })
+      await checksFor({ ".changeset/x.md": "Reject a field through the visual builder.\n" })
     ).toContain("naming-rule");
   });
 });
@@ -1626,10 +1426,7 @@ describe("changeset scoping", () => {
 describe("enumeration comes from the injected file list, not the disk", () => {
   it("ignores a file on disk that is not in the list", async () => {
     const { root } = await fixture({ "docs/tracked.mdx": "# fine\n" });
-    await writeFile(
-      join(root, "docs", "untracked.mdx"),
-      "The Visual Builder is here.\n"
-    );
+    await writeFile(join(root, "docs", "untracked.mdx"), "The Visual Builder is here.\n");
     const { findings } = await runChecks({
       repoRoot: root,
       files: ["docs/tracked.mdx"],
@@ -1641,10 +1438,7 @@ describe("enumeration comes from the injected file list, not the disk", () => {
 
   it("reports it once the same file is in the list", async () => {
     const { root } = await fixture({ "docs/tracked.mdx": "# fine\n" });
-    await writeFile(
-      join(root, "docs", "untracked.mdx"),
-      "The Visual Builder is here.\n"
-    );
+    await writeFile(join(root, "docs", "untracked.mdx"), "The Visual Builder is here.\n");
     const { findings } = await runChecks({
       repoRoot: root,
       files: ["docs/tracked.mdx", "docs/untracked.mdx"],
@@ -1736,7 +1530,7 @@ describe("internal-docs-link", () => {
     // a time are all one node: bare, titled, angle-bracketed, and a reference
     // definition.
     const page = [
-      'Bare [n](production-migrations.mdx), titled [t](../guides/next.mdx "Next"),',
+      "Bare [n](production-migrations.mdx), titled [t](../guides/next.mdx \"Next\"),",
       "angled [a](<../x y.mdx>), reference [r][ref].",
       "",
       "[ref]: ../configuration/index.mdx",
@@ -1749,11 +1543,7 @@ describe("internal-docs-link", () => {
       "docs/configuration/index.mdx": "# c\n",
     });
     const links = findings.filter(f => f.check === "internal-docs-link");
-    expect(
-      links.map(f =>
-        f.message.split(" as a file path")[0].replace("links to ", "")
-      )
-    ).toEqual([
+    expect(links.map(f => f.message.split(" as a file path")[0].replace("links to ", ""))).toEqual([
       "production-migrations.mdx",
       "../guides/next.mdx",
       "../x y.mdx",
@@ -1766,16 +1556,13 @@ describe("internal-docs-link", () => {
     const findings = await findingsFor({
       "docs/a.mdx": "---\ntitle: A\n---\n\nSee [gone](/docs/nope).\n",
     });
-    expect(
-      findings.filter(f => f.check === "internal-docs-link").map(f => f.line)
-    ).toEqual([5]);
+    expect(findings.filter(f => f.check === "internal-docs-link").map(f => f.line)).toEqual([5]);
   });
 
   it("fires on a reference definition that points at a file", async () => {
     expect(
       await checksFor({
-        "docs/guides/a.mdx":
-          "See [config][c].\n\n[c]: ../configuration/index.mdx\n",
+        "docs/guides/a.mdx": "See [config][c].\n\n[c]: ../configuration/index.mdx\n",
         "docs/configuration/index.mdx": "# c\n",
       })
     ).toContain("internal-docs-link");
@@ -1792,13 +1579,9 @@ describe("internal-docs-link", () => {
       "Inline: `[local](../README.md)` and {/* [gone](../old.mdx) */} here.",
       "",
     ].join("\n");
-    expect(await checksFor({ "docs/a.mdx": shown })).not.toContain(
-      "internal-docs-link"
-    );
+    expect(await checksFor({ "docs/a.mdx": shown })).not.toContain("internal-docs-link");
     expect(
-      await checksFor({
-        "docs/a.mdx": `${shown}\nBut [this](../b.mdx) is a link.\n`,
-      })
+      await checksFor({ "docs/a.mdx": `${shown}\nBut [this](../b.mdx) is a link.\n` })
     ).toContain("internal-docs-link");
   });
 
@@ -1810,8 +1593,7 @@ describe("internal-docs-link", () => {
         "README.md": "See [contributing](./CONTRIBUTING.md).\n",
         "CONTRIBUTING.md": "# c\n",
         // An `.mdx` outside the docs tree is not a published page either.
-        "packages/example/README.mdx":
-          "See [contributing](./CONTRIBUTING.md).\n",
+        "packages/example/README.mdx": "See [contributing](./CONTRIBUTING.md).\n",
       })
     ).not.toContain("internal-docs-link");
   });
@@ -1836,10 +1618,7 @@ describe("internal-docs-link", () => {
       "![ok](https://example.com/x.png) ![ok](/images/x.png)",
       "",
     ].join("\n");
-    const findings = await findingsFor({
-      "docs/a.mdx": page,
-      "docs/b.mdx": "# b\n",
-    });
+    const findings = await findingsFor({ "docs/a.mdx": page, "docs/b.mdx": "# b\n" });
     expect(
       findings.filter(f => f.check === "internal-docs-link").map(f => f.message)
     ).toEqual([
@@ -1858,7 +1637,7 @@ describe("internal-docs-link", () => {
     // each one is the control that the root stays a valid link destination,
     // and `/docsguide` that a different route is untouched.
     const page = [
-      "![a](/docs) ![b](/docs#intro) ![c](/docs?v=2) ![d](/docsguide.png)",
+      '![a](/docs) ![b](/docs#intro) ![c](/docs?v=2) ![d](/docsguide.png)',
       "[e](/docs) [f](/docs#intro) [g](/docs?v=2)",
       "",
     ].join("\n");
@@ -1885,9 +1664,7 @@ describe("internal-docs-link", () => {
     ].join("\n");
     const findings = await findingsFor({ "docs/a.mdx": page });
     expect(
-      findings
-        .filter(f => f.check === "internal-docs-link")
-        .map(f => f.message.split(";")[0])
+      findings.filter(f => f.check === "internal-docs-link").map(f => f.message.split(";")[0])
     ).toEqual([
       "embeds diagram.png as a file path",
       "links to guide.mdx as a file path",
@@ -1909,13 +1686,8 @@ describe("internal-docs-link", () => {
     ].join("\n");
     const findings = await findingsFor({ "docs/a.mdx": page });
     expect(
-      findings
-        .filter(f => f.check === "internal-docs-link")
-        .map(f => `${f.line} ${f.message.split(";")[0]}`)
-    ).toEqual([
-      "3 embeds ./missing.png as a file path",
-      "3 links to ../guide.mdx as a file path",
-    ]);
+      findings.filter(f => f.check === "internal-docs-link").map(f => `${f.line} ${f.message.split(";")[0]}`)
+    ).toEqual(["3 embeds ./missing.png as a file path", "3 links to ../guide.mdx as a file path"]);
   });
 
   it("reads past an element named like an Object.prototype key, and a page that does not parse yields nothing", async () => {
@@ -1924,10 +1696,8 @@ describe("internal-docs-link", () => {
     // and must not throw inside the compiler, where the catch would read a
     // fault of this scan as the page not compiling and pass every link in it.
     const findings = await findingsFor({
-      "docs/a.mdx":
-        "<toString>x</toString> <constructor>y</constructor>\n\nSee [gone](/docs/nope).\n",
-      "docs/b.mdx":
-        "<Callout>\n\n1. one\n   </Callout>\n\nSee [gone](/docs/nope).\n",
+      "docs/a.mdx": "<toString>x</toString> <constructor>y</constructor>\n\nSee [gone](/docs/nope).\n",
+      "docs/b.mdx": "<Callout>\n\n1. one\n   </Callout>\n\nSee [gone](/docs/nope).\n",
     });
     const links = findings.filter(f => f.check === "internal-docs-link");
     expect(links.map(f => f.file)).toEqual(["docs/a.mdx"]);
@@ -1939,16 +1709,11 @@ describe("internal-docs-link", () => {
     // after it is still held. The line is the file's own, since nothing was
     // taken off.
     const findings = await findingsFor({
-      "README.md":
-        "---\ntitle: [unterminated\n---\n\nSee [gone](/docs/nope).\n",
-      "docs/a.mdx":
-        "---\ntitle: [unterminated\n---\n\nSee [gone](/docs/nope).\n",
+      "README.md": "---\ntitle: [unterminated\n---\n\nSee [gone](/docs/nope).\n",
+      "docs/a.mdx": "---\ntitle: [unterminated\n---\n\nSee [gone](/docs/nope).\n",
     });
     const links = findings.filter(f => f.check === "internal-docs-link");
-    expect(links.map(f => `${f.file}:${f.line}`)).toEqual([
-      "README.md:5",
-      "docs/a.mdx:5",
-    ]);
+    expect(links.map(f => `${f.file}:${f.line}`)).toEqual(["README.md:5", "docs/a.mdx:5"]);
   });
 });
 
@@ -1990,9 +1755,7 @@ describe("readme-skeleton", () => {
     });
     const skeleton = findings.filter(f => f.check === "readme-skeleton");
     expect(skeleton).toHaveLength(4);
-    expect(skeleton.map(f => f.message).join(" ")).toContain(
-      "alpha or stability note"
-    );
+    expect(skeleton.map(f => f.message).join(" ")).toContain("alpha or stability note");
     expect(skeleton.map(f => f.message).join(" ")).toContain("License section");
   });
 
@@ -2071,9 +1834,7 @@ describe("readme-skeleton reads only what npm renders", () => {
   });
 
   it("strips fences and comments but keeps the surrounding prose", () => {
-    const out = renderedProse(
-      "before\n\n```\n## Install\n```\n\n<!-- ## License -->\n\nafter\n"
-    );
+    const out = renderedProse("before\n\n```\n## Install\n```\n\n<!-- ## License -->\n\nafter\n");
     expect(out).toContain("before");
     expect(out).toContain("after");
     expect(out).not.toContain("## Install");
@@ -2083,9 +1844,7 @@ describe("readme-skeleton reads only what npm renders", () => {
   it("treats an unclosed fence as code through to the end of the file", () => {
     // Markdown does. Stopping at paired fences would leave the tail in prose, so a
     // truncated example could satisfy the sections this is looking for.
-    const out = renderedProse(
-      "intro\n\n```md\nNextly is in alpha.\n## Install\n"
-    );
+    const out = renderedProse("intro\n\n```md\nNextly is in alpha.\n## Install\n");
     expect(out).toContain("intro");
     expect(out).not.toContain("## Install");
     expect(out).not.toContain("in alpha");
@@ -2128,9 +1887,7 @@ describe("a fence marker inside a comment is not a fence", () => {
   it("does not let a commented-out fence swallow the rest of the file", () => {
     // Running the fence rules before comment removal made `<!--\n```\n-->` eat
     // everything after it, reporting real sections as missing on a correct README.
-    const out = renderedProse(
-      "# t\n\n<!--\n```\n-->\n\n## Status\n\nAlpha.\n\n## License\n"
-    );
+    const out = renderedProse("# t\n\n<!--\n```\n-->\n\n## Status\n\nAlpha.\n\n## License\n");
     expect(out).toContain("## Status");
     expect(out).toContain("## License");
   });
@@ -2167,8 +1924,7 @@ describe("retired-category-keyword", () => {
           name: "@nextlyhq/thing",
           keywords: ["cms", "framework"],
         }),
-        "packages/thing/README.md":
-          "# t\n\nin alpha\n\n## Install\n\n## Related packages\n\n## License\n",
+        "packages/thing/README.md": "# t\n\nin alpha\n\n## Install\n\n## Related packages\n\n## License\n",
       })
     ).toContain("retired-category-keyword");
   });
@@ -2209,9 +1965,7 @@ describe("retired-category-keyword", () => {
     expect(
       await checksFor({
         "README.md": "# nextly\n\n@nextlyhq/thing\n",
-        "packages/thing/package.json": JSON.stringify({
-          name: "@nextlyhq/thing",
-        }),
+        "packages/thing/package.json": JSON.stringify({ name: "@nextlyhq/thing" }),
         "packages/thing/README.md":
           "# t\n\nin alpha\n\n## Install\n\n## Related packages\n\n## License\n",
       })
@@ -2225,8 +1979,7 @@ describe("retired-category-keyword", () => {
     expect(
       await checksFor({
         "README.md": "# nextly\n\n@nextlyhq/thing\n",
-        "packages/thing/package.json":
-          '{"name":"@nextlyhq/thing","keywords":"framework"}',
+        "packages/thing/package.json": '{"name":"@nextlyhq/thing","keywords":"framework"}',
         "packages/thing/README.md":
           "# t\n\nin alpha\n\n## Install\n\n## Related packages\n\n## License\n",
       })
@@ -2239,8 +1992,7 @@ describe("retired-category-keyword", () => {
     expect(
       await checksFor({
         "README.md": "# nextly\n\n@nextlyhq/thing\n",
-        "packages/thing/package.json":
-          '{"name":"@nextlyhq/thing","keywords":"cms, framework"}',
+        "packages/thing/package.json": '{"name":"@nextlyhq/thing","keywords":"cms, framework"}',
         "packages/thing/README.md":
           "# t\n\nin alpha\n\n## Install\n\n## Related packages\n\n## License\n",
       })
@@ -2251,8 +2003,7 @@ describe("retired-category-keyword", () => {
     expect(
       await checksFor({
         "README.md": "# nextly\n\n@nextlyhq/thing\n",
-        "packages/thing/package.json":
-          '{"name":"@nextlyhq/thing","keywords":"page-builder"}',
+        "packages/thing/package.json": '{"name":"@nextlyhq/thing","keywords":"page-builder"}',
         "packages/thing/README.md":
           "# t\n\nin alpha\n\n## Install\n\n## Related packages\n\n## License\n",
       })
@@ -2261,23 +2012,22 @@ describe("retired-category-keyword", () => {
 });
 
 describe("one classifier owns keywords", () => {
-  const manifest = keyword => ({
-    "README.md": "# nextly\n\n@nextlyhq/thing\n",
-    "packages/thing/package.json": JSON.stringify({
-      name: "@nextlyhq/thing",
-      keywords: [keyword],
-    }),
-    "packages/thing/README.md":
-      "# t\n\nin alpha\n\n## Install\n\n## Related packages\n\n## License\n",
-  });
+  const manifest = keyword =>
+    ({
+      "README.md": "# nextly\n\n@nextlyhq/thing\n",
+      "packages/thing/package.json": JSON.stringify({
+        name: "@nextlyhq/thing",
+        keywords: [keyword],
+      }),
+      "packages/thing/README.md":
+        "# t\n\nin alpha\n\n## Install\n\n## Related packages\n\n## License\n",
+    });
 
   it("reports a keyword once, not once per overlapping check", async () => {
     // `app-framework` matched the whole-tag pattern AND the prose pattern, so the same
     // manifest was reported under two check names by two classifiers free to drift apart.
     const checks = await checksFor(manifest("app-framework"));
-    expect(checks.filter(c => c === "retired-category-keyword")).toHaveLength(
-      1
-    );
+    expect(checks.filter(c => c === "retired-category-keyword")).toHaveLength(1);
     expect(checks).not.toContain("retired-category");
   });
 
@@ -2306,12 +2056,7 @@ describe("one classifier owns keywords", () => {
 
 describe("namesRetiredCategory", () => {
   it("answers for a whole tag and for the phrase inside one", () => {
-    for (const tag of [
-      "framework",
-      "frameworks",
-      "app-framework",
-      "nextjs-app-framework",
-    ]) {
+    for (const tag of ["framework", "frameworks", "app-framework", "nextjs-app-framework"]) {
       expect(namesRetiredCategory(tag)).toBe(true);
     }
   });
@@ -2340,23 +2085,13 @@ describe("documented-key-prefix", () => {
     // `sk_` is Stripe's prefix, so a Nextly page documenting it sends a reader
     // a header that cannot authenticate against this service.
     expect(
-      await checksFor(
-        tree({
-          "docs/guides/authentication.mdx":
-            "Use `Authorization: Bearer sk_...`\n",
-        })
-      )
+      await checksFor(tree({ "docs/guides/authentication.mdx": "Use `Authorization: Bearer sk_...`\n" }))
     ).toContain("documented-key-prefix");
   });
 
   it("accepts the prefix the source declares", async () => {
     expect(
-      await checksFor(
-        tree({
-          "docs/guides/authentication.mdx":
-            "Use `Authorization: Bearer nx_live_...`\n",
-        })
-      )
+      await checksFor(tree({ "docs/guides/authentication.mdx": "Use `Authorization: Bearer nx_live_...`\n" }))
     ).not.toContain("documented-key-prefix");
   });
 
@@ -2366,10 +2101,7 @@ describe("documented-key-prefix", () => {
     expect(
       await checksFor(
         tree(
-          {
-            "docs/guides/authentication.mdx":
-              "Use `Authorization: Bearer nx_live_...`\n",
-          },
+          { "docs/guides/authentication.mdx": "Use `Authorization: Bearer nx_live_...`\n" },
           'const KEY_PREFIX = "nx_prod_";'
         )
       )
@@ -2380,10 +2112,7 @@ describe("documented-key-prefix", () => {
     // `Bearer <key>` is something a reader substitutes, not a format claim.
     expect(
       await checksFor(
-        tree({
-          "docs/api-reference/rest-api.mdx":
-            "Send `Authorization: Bearer <key>` or `Bearer <token>`.\n",
-        })
+        tree({ "docs/api-reference/rest-api.mdx": "Send `Authorization: Bearer <key>` or `Bearer <token>`.\n" })
       )
     ).not.toContain("documented-key-prefix");
   });
@@ -2392,10 +2121,7 @@ describe("documented-key-prefix", () => {
     // Renaming or moving the constant must not silently leave the docs unchecked.
     const checks = await checksFor(
       tree(
-        {
-          "docs/guides/authentication.mdx":
-            "Use `Authorization: Bearer sk_...`\n",
-        },
+        { "docs/guides/authentication.mdx": "Use `Authorization: Bearer sk_...`\n" },
         'const SOMETHING_ELSE = "nx_live_";'
       )
     );
@@ -2410,10 +2136,7 @@ describe("documented-key-prefix", () => {
     expect(
       await checksFor(
         tree(
-          {
-            "docs/guides/authentication.mdx":
-              "Use `Authorization: Bearer nx_live_...`\n",
-          },
+          { "docs/guides/authentication.mdx": "Use `Authorization: Bearer nx_live_...`\n" },
           'const OTHER_KEY_PREFIX = "sk_";\nconst KEY_PREFIX = "nx_live_";'
         )
       )
@@ -2429,13 +2152,10 @@ describe("documented-key-prefix", () => {
     expect(
       await checksFor(
         tree(
-          {
-            "docs/guides/authentication.mdx":
-              "Use Authorization: Bearer nx_live_EXAMPLE\n",
-          },
-          '// const KEY_PREFIX = "nx_live_";\nconst API_KEY_PREFIX = "nx_v2_";'
-        )
-      )
+          { "docs/guides/authentication.mdx": "Use Authorization: Bearer nx_live_EXAMPLE\n" },
+          '// const KEY_PREFIX = "nx_live_";\nconst API_KEY_PREFIX = "nx_v2_";',
+        ),
+      ),
     ).toContain("key-prefix-undeclared");
   });
 
@@ -2443,13 +2163,10 @@ describe("documented-key-prefix", () => {
     expect(
       await checksFor(
         tree(
-          {
-            "docs/guides/authentication.mdx":
-              "Use Authorization: Bearer nx_live_EXAMPLE\n",
-          },
-          'const KEY_PREFIX = "nx_live_";\nconst KEY_PREFIX = "sk_";'
-        )
-      )
+          { "docs/guides/authentication.mdx": "Use Authorization: Bearer nx_live_EXAMPLE\n" },
+          'const KEY_PREFIX = "nx_live_";\nconst KEY_PREFIX = "sk_";',
+        ),
+      ),
     ).toContain("key-prefix-undeclared");
   });
 
@@ -2458,13 +2175,10 @@ describe("documented-key-prefix", () => {
     expect(
       await checksFor(
         tree(
-          {
-            "docs/guides/authentication.mdx":
-              "Use Authorization: Bearer nx_live_EXAMPLE\n",
-          },
-          'export const KEY_PREFIX = "nx_live_";'
-        )
-      )
+          { "docs/guides/authentication.mdx": "Use Authorization: Bearer nx_live_EXAMPLE\n" },
+          'export const KEY_PREFIX = "nx_live_";',
+        ),
+      ),
     ).not.toContain("key-prefix-undeclared");
   });
 
@@ -2472,8 +2186,7 @@ describe("documented-key-prefix", () => {
     expect(
       await checksFor({
         "README.md": "# nextly\n\n@nextlyhq/thing\n",
-        "docs/guides/authentication.mdx":
-          "Use `Authorization: Bearer sk_...`\n",
+        "docs/guides/authentication.mdx": "Use `Authorization: Bearer sk_...`\n",
       })
     ).toContain("key-prefix-source-missing");
   });
@@ -2489,8 +2202,8 @@ describe("documented-key-prefix", () => {
         tree({
           "docs/guides/authentication.mdx":
             "Use Authorization: Bearer sk_test_EXAMPLE\n",
-        })
-      )
+        }),
+      ),
     ).toContain("documented-key-prefix");
   });
 
@@ -2505,8 +2218,8 @@ describe("documented-key-prefix", () => {
           tree({
             "docs/guides/authentication.mdx":
               "Use Authorization: " + scheme + " sk_EXAMPLE\n",
-          })
-        )
+          }),
+        ),
       ).toContain("documented-key-prefix");
     }
   });
@@ -2520,10 +2233,9 @@ describe("documented-key-prefix", () => {
       expect(
         await checksFor(
           tree({
-            "docs/guides/authentication.mdx":
-              "Use Authorization: Bearer " + token + "\n",
-          })
-        )
+            "docs/guides/authentication.mdx": "Use Authorization: Bearer " + token + "\n",
+          }),
+        ),
       ).toContain("documented-key-prefix");
     }
   });
@@ -2534,11 +2246,8 @@ describe("documented-key-prefix", () => {
     // `docs/` would leave it unguarded.
     expect(
       await checksFor(
-        tree({
-          "ARCHITECTURE.md":
-            "API keys: Authorization: Bearer sk_live_EXAMPLE\n",
-        })
-      )
+        tree({ "ARCHITECTURE.md": "API keys: Authorization: Bearer sk_live_EXAMPLE\n" }),
+      ),
     ).toContain("documented-key-prefix");
   });
 
@@ -2549,10 +2258,9 @@ describe("documented-key-prefix", () => {
     expect(
       await checksFor(
         tree({
-          "docs/guides/authentication.mdx":
-            "Send Authorization: Bearer\nsk_wrapped_EXAMPLE now\n",
-        })
-      )
+          "docs/guides/authentication.mdx": "Send Authorization: Bearer\nsk_wrapped_EXAMPLE now\n",
+        }),
+      ),
     ).toContain("documented-key-prefix");
   });
 
@@ -2567,7 +2275,7 @@ describe("documented-key-prefix", () => {
         tree({
           "docs/guides/authentication.mdx":
             comment + "\nUse Authorization: Bearer nx_live_EXAMPLE\n",
-        })
+        }),
       );
       expect(checks).not.toContain("documented-key-prefix");
       expect(checks).not.toContain("key-prefix-unexamined");
@@ -2581,7 +2289,7 @@ describe("documented-key-prefix", () => {
       tree({
         "docs/guides/authentication.mdx":
           "<!-- a\nmultiline\ncomment -->\nUse Authorization: Bearer sk_EXAMPLE\n",
-      })
+      }),
     );
     const hit = findings.find(f => f.check === "documented-key-prefix");
     expect(hit.line).toBe(4);
@@ -2594,20 +2302,15 @@ describe("documented-key-prefix", () => {
     const example = "Bearer partner_EXAMPLE";
     expect(
       await checksFor(
-        tree({
-          "docs/guides/integrations.mdx": `Use Authorization: ${example}\n`,
-        }),
+        tree({ "docs/guides/integrations.mdx": `Use Authorization: ${example}\n` }),
         {
           allowlist: {
             "documented-key-prefix": {
-              "docs/guides/integrations.mdx": {
-                count: 1,
-                digests: [digestLine(example)],
-              },
+              "docs/guides/integrations.mdx": { count: 1, digests: [digestLine(example)] },
             },
           },
-        }
-      )
+        },
+      ),
     ).toContain("key-prefix-unexamined");
   });
 
@@ -2621,30 +2324,22 @@ describe("documented-key-prefix", () => {
     const wrapped = "Bearer\npartner_EXAMPLE";
     const allowlist = {
       "documented-key-prefix": {
-        "docs/guides/integrations.mdx": {
-          count: 1,
-          digests: [digestLine(wrapped)],
-        },
+        "docs/guides/integrations.mdx": { count: 1, digests: [digestLine(wrapped)] },
       },
     };
     // The example the allowlist was written for is excused.
     expect(
       await checksFor(
-        tree({
-          "docs/guides/integrations.mdx": `Use Authorization: ${wrapped}\n`,
-        }),
-        { allowlist }
-      )
+        tree({ "docs/guides/integrations.mdx": `Use Authorization: ${wrapped}\n` }),
+        { allowlist },
+      ),
     ).not.toContain("documented-key-prefix");
     // The same first line with a different credential is not.
     expect(
       await checksFor(
-        tree({
-          "docs/guides/integrations.mdx":
-            "Use Authorization: Bearer\nsk_EXAMPLE\n",
-        }),
-        { allowlist }
-      )
+        tree({ "docs/guides/integrations.mdx": "Use Authorization: Bearer\nsk_EXAMPLE\n" }),
+        { allowlist },
+      ),
     ).toContain("documented-key-prefix");
   });
 
@@ -2657,13 +2352,10 @@ describe("documented-key-prefix", () => {
     expect(
       await checksFor(
         tree(
-          {
-            "docs/guides/authentication.mdx":
-              "Use Authorization: Bearer nx_live_EXAMPLE\n",
-          },
-          '/*\nconst KEY_PREFIX = "nx_live_";\n*/\nconst API_KEY_PREFIX = "nx_v2_";'
-        )
-      )
+          { "docs/guides/authentication.mdx": "Use Authorization: Bearer nx_live_EXAMPLE\n" },
+          '/*\nconst KEY_PREFIX = "nx_live_";\n*/\nconst API_KEY_PREFIX = "nx_v2_";',
+        ),
+      ),
     ).toContain("key-prefix-undeclared");
   });
 
@@ -2674,13 +2366,10 @@ describe("documented-key-prefix", () => {
     expect(
       await checksFor(
         tree(
-          {
-            "docs/guides/authentication.mdx":
-              "Use Authorization: Bearer nx_live_EXAMPLE\n",
-          },
-          'const DOCS = "https://nextlyhq.com";\nconst KEY_PREFIX = "nx_live_";'
-        )
-      )
+          { "docs/guides/authentication.mdx": "Use Authorization: Bearer nx_live_EXAMPLE\n" },
+          'const DOCS = "https://nextlyhq.com";\nconst KEY_PREFIX = "nx_live_";',
+        ),
+      ),
     ).not.toContain("key-prefix-undeclared");
   });
 
@@ -2690,10 +2379,7 @@ describe("documented-key-prefix", () => {
     // block a correct page. Nothing was judged here, so the refusal is what is
     // owed instead.
     const checks = await checksFor(
-      tree({
-        "docs/guides/authentication.mdx":
-          "Use Authorization: Bearer YOUR_API_KEY\n",
-      })
+      tree({ "docs/guides/authentication.mdx": "Use Authorization: Bearer YOUR_API_KEY\n" }),
     );
     expect(checks).not.toContain("documented-key-prefix");
     expect(checks).toContain("key-prefix-unexamined");
@@ -2706,11 +2392,8 @@ describe("documented-key-prefix", () => {
     // sha256 of the whole string means that header cannot authenticate.
     expect(
       await checksFor(
-        tree({
-          "docs/guides/authentication.mdx":
-            "Use Authorization: Bearer NX_LIVE_KEY\n",
-        })
-      )
+        tree({ "docs/guides/authentication.mdx": "Use Authorization: Bearer NX_LIVE_KEY\n" }),
+      ),
     ).toContain("documented-key-prefix");
   });
 
@@ -2720,11 +2403,10 @@ describe("documented-key-prefix", () => {
     // Nextly key, and judging it would block an always-run job over a correct integration.
     const checks = await checksFor(
       tree({
-        "docs/guides/authentication.mdx":
-          "Use Authorization: Bearer nx_live_EXAMPLE\n",
+        "docs/guides/authentication.mdx": "Use Authorization: Bearer nx_live_EXAMPLE\n",
         "packages/nextly/src/domains/email/provider.ts":
           'const headers = { Authorization: "Bearer vendor_key_LIVE" };\n',
-      })
+      }),
     );
     expect(checks).not.toContain("documented-key-prefix");
   });
@@ -2738,8 +2420,8 @@ describe("documented-key-prefix", () => {
           "docs/guides/authentication.mdx":
             "Supported scheme: Bearer\n\nsk_test_EXAMPLE is Stripe's test key\n" +
             "and here is ours: Authorization: Bearer nx_live_EXAMPLE\n",
-        })
-      )
+        }),
+      ),
     ).not.toContain("documented-key-prefix");
   });
 
@@ -2752,8 +2434,8 @@ describe("documented-key-prefix", () => {
         tree({
           "docs/guides/authentication.mdx":
             "```tsx\n{/* Authorization: Bearer sk_live_EXAMPLE */}\n```\n",
-        })
-      )
+        }),
+      ),
     ).toContain("documented-key-prefix");
   });
 
@@ -2765,8 +2447,8 @@ describe("documented-key-prefix", () => {
         tree({
           "docs/guides/authentication.mdx":
             "<!-- Authorization: Bearer sk_live_EXAMPLE -->\nUse Authorization: Bearer nx_live_EXAMPLE\n",
-        })
-      )
+        }),
+      ),
     ).not.toContain("documented-key-prefix");
   });
 
@@ -2777,13 +2459,10 @@ describe("documented-key-prefix", () => {
     expect(
       await checksFor(
         tree(
-          {
-            "docs/guides/authentication.mdx":
-              "Use Authorization: Bearer nx_live_EXAMPLE\n",
-          },
-          '/** Key format: `nx_old_<base64url-32-bytes>` */\nconst KEY_PREFIX = "nx_live_";'
-        )
-      )
+          { "docs/guides/authentication.mdx": "Use Authorization: Bearer nx_live_EXAMPLE\n" },
+          '/** Key format: `nx_old_<base64url-32-bytes>` */\nconst KEY_PREFIX = "nx_live_";',
+        ),
+      ),
     ).toContain("documented-key-prefix");
   });
 
@@ -2794,13 +2473,10 @@ describe("documented-key-prefix", () => {
     expect(
       await checksFor(
         tree(
-          {
-            "docs/guides/authentication.mdx":
-              "Use Authorization: Bearer nx_live_EXAMPLE\n",
-          },
-          '/** Display prefix: first 16 chars ("sk_live_abcdefgh") for the masked key. */\nconst KEY_PREFIX = "nx_live_";'
-        )
-      )
+          { "docs/guides/authentication.mdx": "Use Authorization: Bearer nx_live_EXAMPLE\n" },
+          '/** Display prefix: first 16 chars ("sk_live_abcdefgh") for the masked key. */\nconst KEY_PREFIX = "nx_live_";',
+        ),
+      ),
     ).toContain("documented-key-prefix");
   });
 
@@ -2810,13 +2486,10 @@ describe("documented-key-prefix", () => {
     expect(
       await checksFor(
         tree(
-          {
-            "docs/guides/authentication.mdx":
-              "Use Authorization: Bearer nx_live_EXAMPLE\n",
-          },
-          '/** Display prefix: first 16 chars ("nx_live_abcdefgh") for the masked key. */\nconst KEY_PREFIX = "nx_live_";'
-        )
-      )
+          { "docs/guides/authentication.mdx": "Use Authorization: Bearer nx_live_EXAMPLE\n" },
+          '/** Display prefix: first 16 chars ("nx_live_abcdefgh") for the masked key. */\nconst KEY_PREFIX = "nx_live_";',
+        ),
+      ),
     ).not.toContain("documented-key-prefix");
   });
 
@@ -2826,13 +2499,10 @@ describe("documented-key-prefix", () => {
     expect(
       await checksFor(
         tree(
-          {
-            "docs/guides/authentication.mdx":
-              "Use Authorization: Bearer nx_live_EXAMPLE\n",
-          },
-          '/** Keys carry the `sk_live_` prefix for identification in logs. */\nconst KEY_PREFIX = "nx_live_";'
-        )
-      )
+          { "docs/guides/authentication.mdx": "Use Authorization: Bearer nx_live_EXAMPLE\n" },
+          '/** Keys carry the `sk_live_` prefix for identification in logs. */\nconst KEY_PREFIX = "nx_live_";',
+        ),
+      ),
     ).toContain("documented-key-prefix");
   });
 
@@ -2843,10 +2513,9 @@ describe("documented-key-prefix", () => {
     expect(
       await checksFor(
         tree({
-          "docs/guides/authentication.mdx":
-            "Send `Authorization: Bearer abcdef` with each call.\n",
-        })
-      )
+          "docs/guides/authentication.mdx": "Send `Authorization: Bearer abcdef` with each call.\n",
+        }),
+      ),
     ).toContain("documented-key-prefix");
   });
 
@@ -2856,7 +2525,7 @@ describe("documented-key-prefix", () => {
       tree({
         "docs/guides/authentication.mdx":
           "Send a Bearer token. A Bearer header was present.\nUse Authorization: Bearer nx_live_EXAMPLE\n",
-      })
+      }),
     );
     expect(checks).not.toContain("documented-key-prefix");
   });
@@ -2870,8 +2539,8 @@ describe("documented-key-prefix", () => {
         tree({
           "docs/guides/authentication.mdx":
             "## API key format\n\n```\nsk_live_<random>...\n```\n",
-        })
-      )
+        }),
+      ),
     ).toContain("documented-key-prefix");
   });
 
@@ -2883,8 +2552,8 @@ describe("documented-key-prefix", () => {
         tree({
           "docs/guides/authentication.mdx":
             "Use Authorization: Bearer nx_live_EXAMPLE\n\nSome unrelated prose here.\n\n```\nidx_comp_<slug>_parent\n```\n",
-        })
-      )
+        }),
+      ),
     ).not.toContain("documented-key-prefix");
   });
 
@@ -2896,12 +2565,11 @@ describe("documented-key-prefix", () => {
     expect(
       await checksFor(
         tree({
-          "docs/guides/authentication.mdx":
-            "Use Authorization: Bearer nx_live_EXAMPLE\n",
+          "docs/guides/authentication.mdx": "Use Authorization: Bearer nx_live_EXAMPLE\n",
           "packages/nextly/src/schema/columns.ts":
             '/** The primary key column is named `"single_pricings_pkey"` by the dialect. */\nexport const x = 1;\n',
-        })
-      )
+        }),
+      ),
     ).not.toContain("documented-key-prefix");
   });
 
@@ -2912,12 +2580,11 @@ describe("documented-key-prefix", () => {
     expect(
       await checksFor(
         tree({
-          "docs/guides/authentication.mdx":
-            "Use Authorization: Bearer nx_live_EXAMPLE\n",
+          "docs/guides/authentication.mdx": "Use Authorization: Bearer nx_live_EXAMPLE\n",
           "packages/nextly/src/api/field-groups.ts":
             "/** The index is named `idx_comp_<slug>_parent`. */\nexport const x = 1;\n",
-        })
-      )
+        }),
+      ),
     ).not.toContain("documented-key-prefix");
   });
 
@@ -2931,8 +2598,8 @@ describe("documented-key-prefix", () => {
         tree({
           "packages/nextly/src/shared/types/config.ts":
             "/** Authenticate with `Authorization: Bearer sk_live_EXAMPLE`. */\nexport type C = {};\n",
-        })
-      )
+        }),
+      ),
     ).toContain("documented-key-prefix");
   });
 
@@ -2943,12 +2610,11 @@ describe("documented-key-prefix", () => {
     expect(
       await checksFor(
         tree({
-          "docs/guides/authentication.mdx":
-            "Use Authorization: Bearer nx_live_EXAMPLE\n",
+          "docs/guides/authentication.mdx": "Use Authorization: Bearer nx_live_EXAMPLE\n",
           "packages/nextly/src/domains/email/provider.ts":
             "// The vendor requires Authorization: Bearer vendor_key_LIVE\nexport const x = 1;\n",
-        })
-      )
+        }),
+      ),
     ).not.toContain("documented-key-prefix");
   });
 
@@ -2956,12 +2622,11 @@ describe("documented-key-prefix", () => {
     expect(
       await checksFor(
         tree({
-          "docs/guides/authentication.mdx":
-            "Use Authorization: Bearer nx_live_EXAMPLE\n",
+          "docs/guides/authentication.mdx": "Use Authorization: Bearer nx_live_EXAMPLE\n",
           "packages/nextly/src/domains/email/provider.ts":
             "/* Vendor wants Authorization: Bearer vendor_key_LIVE */\nexport const x = 1;\n",
-        })
-      )
+        }),
+      ),
     ).not.toContain("documented-key-prefix");
   });
 
@@ -2978,8 +2643,8 @@ describe("documented-key-prefix", () => {
             "export const P = () => <p>don't</p>;\n" +
             "/** Authenticate with `Authorization: Bearer sk_live_EXAMPLE`. */\n" +
             "export const Q = () => <p>won't</p>;\n",
-        })
-      )
+        }),
+      ),
     ).toContain("documented-key-prefix");
   });
 
@@ -2993,11 +2658,11 @@ describe("documented-key-prefix", () => {
     expect(
       await checksFor(
         tree({
-          "docs/guides/authentication.mdx":
-            "Use Authorization: Bearer nx_live_EXAMPLE\n",
-          "packages/nextly/src/cli/templates.ts": `const sample = ${backtick}\n/** Authorization: Bearer sk_live_EXAMPLE */\n${backtick};\n`,
-        })
-      )
+          "docs/guides/authentication.mdx": "Use Authorization: Bearer nx_live_EXAMPLE\n",
+          "packages/nextly/src/cli/templates.ts":
+            `const sample = ${backtick}\n/** Authorization: Bearer sk_live_EXAMPLE */\n${backtick};\n`,
+        }),
+      ),
     ).not.toContain("documented-key-prefix");
   });
 
@@ -3009,8 +2674,8 @@ describe("documented-key-prefix", () => {
         await checksFor(
           tree({
             "docs/guides/authentication.mdx": `Use Authorization: Bearer ${token}\n`,
-          })
-        )
+          }),
+        ),
       ).toContain("documented-key-prefix");
     }
   });
@@ -3022,7 +2687,7 @@ describe("documented-key-prefix", () => {
       tree({
         "docs/guides/authentication.mdx":
           "Send a Bearer token. A Bearer header was present.\nUse Authorization: Bearer nx_live_EXAMPLE\n",
-      })
+      }),
     );
     expect(checks).not.toContain("documented-key-prefix");
   });
@@ -3034,12 +2699,11 @@ describe("documented-key-prefix", () => {
     expect(
       await checksFor(
         tree({
-          "docs/guides/authentication.mdx":
-            "Use Authorization: Bearer nx_live_EXAMPLE\n",
+          "docs/guides/authentication.mdx": "Use Authorization: Bearer nx_live_EXAMPLE\n",
           "packages/nextly/src/domains/email/provider.test.mjs":
             "/** Authenticate with `Authorization: Bearer vendor_bad_KEY`. */\nexport const x = 1;\n",
-        })
-      )
+        }),
+      ),
     ).not.toContain("documented-key-prefix");
   });
 
@@ -3049,15 +2713,14 @@ describe("documented-key-prefix", () => {
       await checksFor({
         "README.md": "# nextly\n\n@nextlyhq/thing\n",
         [SOURCE]: 'const KEY_PREFIX = "nx_live_";\n',
-        "docs/guides/authentication.mdx":
-          "Use Authorization: Bearer nx_live_EXAMPLE\n",
+        "docs/guides/authentication.mdx": "Use Authorization: Bearer nx_live_EXAMPLE\n",
         "packages/tsconfig/package.json": JSON.stringify({
           name: "@nextlyhq/tsconfig",
           private: true,
         }),
         "packages/tsconfig/src/index.ts":
           "/** Authenticate with `Authorization: Bearer vendor_bad_KEY`. */\nexport const x = 1;\n",
-      })
+      }),
     ).not.toContain("documented-key-prefix");
   });
 
@@ -3069,8 +2732,8 @@ describe("documented-key-prefix", () => {
         tree({
           "docs/guides/authentication.mdx":
             "Write `{/* Authorization: Bearer sk_bad_EXAMPLE */}` in the layout.\n",
-        })
-      )
+        }),
+      ),
     ).toContain("documented-key-prefix");
   });
 
@@ -3081,13 +2744,10 @@ describe("documented-key-prefix", () => {
     expect(
       await checksFor(
         tree(
-          {
-            "docs/guides/authentication.mdx":
-              "Use Authorization: Bearer nx_live_EXAMPLE\n",
-          },
-          'const KEY_PREFIX = "nx_";'
-        )
-      )
+          { "docs/guides/authentication.mdx": "Use Authorization: Bearer nx_live_EXAMPLE\n" },
+          'const KEY_PREFIX = "nx_";',
+        ),
+      ),
     ).toContain("documented-key-prefix");
   });
 
@@ -3098,12 +2758,11 @@ describe("documented-key-prefix", () => {
     expect(
       await checksFor(
         tree({
-          "docs/guides/authentication.mdx":
-            "Use Authorization: Bearer nx_live_EXAMPLE\n",
+          "docs/guides/authentication.mdx": "Use Authorization: Bearer nx_live_EXAMPLE\n",
           "packages/nextly/src/direct-api/types/rbac.ts":
             '/** The full raw key value (e.g., `"sk_live_<random>..."`). */\nexport type K = string;\n',
-        })
-      )
+        }),
+      ),
     ).toContain("documented-key-prefix");
   });
 
@@ -3113,12 +2772,11 @@ describe("documented-key-prefix", () => {
     expect(
       await checksFor(
         tree({
-          "docs/guides/authentication.mdx":
-            "Use Authorization: Bearer nx_live_EXAMPLE\n",
+          "docs/guides/authentication.mdx": "Use Authorization: Bearer nx_live_EXAMPLE\n",
           "packages/nextly/src/api/field-groups.ts":
             "/** The index is named `idx_comp_<slug>_parent`, which bounds the slug length. */\nexport const x = 1;\n",
-        })
-      )
+        }),
+      ),
     ).not.toContain("documented-key-prefix");
   });
 
@@ -3133,8 +2791,8 @@ describe("documented-key-prefix", () => {
             "const SLASHES = /[/*]/;\n" +
             "/** Authenticate with `Authorization: Bearer sk_live_EXAMPLE`. */\n" +
             "export const P = SLASHES;\n",
-        })
-      )
+        }),
+      ),
     ).toContain("documented-key-prefix");
   });
 
@@ -3148,8 +2806,8 @@ describe("documented-key-prefix", () => {
             "const half = total / 2;\n" +
             "/** Authenticate with `Authorization: Bearer sk_live_EXAMPLE`. */\n" +
             "export const R = half;\n",
-        })
-      )
+        }),
+      ),
     ).toContain("documented-key-prefix");
   });
 
@@ -3159,10 +2817,9 @@ describe("documented-key-prefix", () => {
     expect(
       await checksFor(
         tree({
-          "docs/guides/authentication.mdx":
-            "Use Authorization: Bearer SK_LIVE_EXAMPLE\n",
-        })
-      )
+          "docs/guides/authentication.mdx": "Use Authorization: Bearer SK_LIVE_EXAMPLE\n",
+        }),
+      ),
     ).toContain("documented-key-prefix");
   });
 
@@ -3172,12 +2829,11 @@ describe("documented-key-prefix", () => {
     expect(
       await checksFor(
         tree({
-          "docs/guides/authentication.mdx":
-            "Use Authorization: Bearer nx_live_EXAMPLE\n",
+          "docs/guides/authentication.mdx": "Use Authorization: Bearer nx_live_EXAMPLE\n",
           ".changeset/brave-otters-shout.md":
             "---\n'@nextlyhq/thing': patch\n---\n\nReplace `Authorization: Bearer sk_old_EXAMPLE` in the auth guide.\n",
-        })
-      )
+        }),
+      ),
     ).not.toContain("documented-key-prefix");
   });
 
@@ -3187,12 +2843,11 @@ describe("documented-key-prefix", () => {
     expect(
       await checksFor(
         tree({
-          "docs/guides/authentication.mdx":
-            "Use Authorization: Bearer nx_live_EXAMPLE\n",
+          "docs/guides/authentication.mdx": "Use Authorization: Bearer nx_live_EXAMPLE\n",
           "docs/reference/field-groups.mdx":
             "## Index names\n\nThe generated index is `idx_comp_<slug>_parent`, which bounds the slug length.\n",
-        })
-      )
+        }),
+      ),
     ).not.toContain("documented-key-prefix");
   });
 
@@ -3203,8 +2858,8 @@ describe("documented-key-prefix", () => {
         tree({
           "docs/guides/authentication.mdx":
             "## Key format\n\nEvery API key looks like `sk_live_<random>...` when issued.\n",
-        })
-      )
+        }),
+      ),
     ).toContain("documented-key-prefix");
   });
 
@@ -3216,8 +2871,8 @@ describe("documented-key-prefix", () => {
         tree({
           "packages/nextly/src/shared/types/config.ts":
             "/** Authenticate with `Authorization: Bearer sk_live_EXAMPLE`. */\nexport type C = {};\n",
-        })
-      )
+        }),
+      ),
     ).toContain("documented-key-prefix");
   });
 
@@ -3227,13 +2882,12 @@ describe("documented-key-prefix", () => {
     // that always runs cannot afford it.
     const checks = await checksFor(
       tree({
-        "docs/guides/authentication.mdx":
-          "Use Authorization: Bearer nx_live_EXAMPLE\n",
+        "docs/guides/authentication.mdx": "Use Authorization: Bearer nx_live_EXAMPLE\n",
         "packages/nextly/src/domains/email/__tests__/resend.test.ts":
           'const headers = { Authorization: "Bearer re_test_key" };\n',
         "packages/nextly/src/utils/validate-url.test.ts":
           'const headers = { authorization: "Bearer sk_test_key" };\n',
-      })
+      }),
     );
     expect(checks).not.toContain("documented-key-prefix");
   });
@@ -3247,12 +2901,7 @@ describe("documented-key-prefix", () => {
 
   it("does not refuse once a real example is present", async () => {
     expect(
-      await checksFor(
-        tree({
-          "docs/guides/authentication.mdx":
-            "Use `Authorization: Bearer nx_live_...`\n",
-        })
-      )
+      await checksFor(tree({ "docs/guides/authentication.mdx": "Use `Authorization: Bearer nx_live_...`\n" }))
     ).not.toContain("key-prefix-unexamined");
   });
 
@@ -3262,8 +2911,7 @@ describe("documented-key-prefix", () => {
       await checksFor(
         tree({
           "CHANGELOG.md": "fixed `Authorization: Bearer sk_...` handling\n",
-          "docs/guides/authentication.mdx":
-            "Use `Authorization: Bearer nx_live_...`\n",
+          "docs/guides/authentication.mdx": "Use `Authorization: Bearer nx_live_...`\n",
         })
       )
     ).not.toContain("documented-key-prefix");
@@ -3272,38 +2920,29 @@ describe("documented-key-prefix", () => {
 
 describe("packageKeywords", () => {
   it("reads both manifest shapes as the same list", () => {
-    expect(packageKeywords({ keywords: ["cms", "framework"] })).toEqual([
-      "cms",
-      "framework",
-    ]);
+    expect(packageKeywords({ keywords: ["cms", "framework"] })).toEqual(["cms", "framework"]);
     expect(packageKeywords({ keywords: "framework" })).toEqual(["framework"]);
   });
 
   it("splits a comma-separated string the way npm does", () => {
     // npm's own normalize-package-data splits on /,\s+/, so this is what the registry
     // publishes and therefore what the guard has to read.
-    expect(packageKeywords({ keywords: "cms, framework" })).toEqual([
+    expect(packageKeywords({ keywords: "cms, framework" })).toEqual(["cms", "framework"]);
+    expect(packageKeywords({ keywords: "cms,  app-framework,  nextjs" })).toEqual([
       "cms",
-      "framework",
+      "app-framework",
+      "nextjs",
     ]);
-    expect(
-      packageKeywords({ keywords: "cms,  app-framework,  nextjs" })
-    ).toEqual(["cms", "app-framework", "nextjs"]);
   });
 
   it("keeps npm's quirk: a comma with no space does not split", () => {
     // Verified against normalize-package-data 8.0.0. Splitting here too would evaluate
     // keywords the registry never derives, which is a different check from the one intended.
-    expect(packageKeywords({ keywords: "cms,framework" })).toEqual([
-      "cms,framework",
-    ]);
+    expect(packageKeywords({ keywords: "cms,framework" })).toEqual(["cms,framework"]);
   });
 
   it("drops empty entries, as npm does", () => {
-    expect(packageKeywords({ keywords: ["cms", "", "framework"] })).toEqual([
-      "cms",
-      "framework",
-    ]);
+    expect(packageKeywords({ keywords: ["cms", "", "framework"] })).toEqual(["cms", "framework"]);
   });
 
   it("returns nothing for a manifest with no usable keywords", () => {
@@ -3314,9 +2953,10 @@ describe("packageKeywords", () => {
   });
 
   it("drops non-string entries rather than passing them to a regex", () => {
-    expect(
-      packageKeywords({ keywords: ["cms", null, 7, "framework"] })
-    ).toEqual(["cms", "framework"]);
+    expect(packageKeywords({ keywords: ["cms", null, 7, "framework"] })).toEqual([
+      "cms",
+      "framework",
+    ]);
   });
 });
 
@@ -3447,9 +3087,7 @@ describe("documented-key-prefix repair", () => {
     // them. If that ever stopped holding, a silent rewrite would corrupt a
     // page, so the write checks what it is replacing and stops instead.
     const { root } = await fixture(
-      tree({
-        "docs/guides/authentication.mdx": "Use `Bearer sk_live_EXAMPLE`\n",
-      })
+      tree({ "docs/guides/authentication.mdx": "Use `Bearer sk_live_EXAMPLE`\n" })
     );
 
     expect(() =>
@@ -3469,13 +3107,9 @@ describe("plugin-route-mount", () => {
   // The mount is read from where the base template keeps its catch-all route. That an existing
   // app gets the same route from create-nextly-app's generator is that package's own test, which
   // runs the generator, so nothing here depends on how the generator's source spells the path.
-  const tree = (
-    route = "templates/base/src/app/admin/api/[[...params]]/route.ts",
-    docs = "/admin/api"
-  ) => ({
+  const tree = (route = "templates/base/src/app/admin/api/[[...params]]/route.ts", docs = "/admin/api") => ({
     [route]: 'import { createDynamicHandlers } from "nextly/runtime";\n',
-    "packages/nextly/src/plugins/routes/route-path.ts":
-      'export const PLUGIN_NAMESPACE_SEGMENT = "plugins";\n',
+    "packages/nextly/src/plugins/routes/route-path.ts": 'export const PLUGIN_NAMESPACE_SEGMENT = "plugins";\n',
     "docs/plugins/routes.mdx": `A plugin route answers at \`${docs}/plugins/@acme/thing/hello\`.\n`,
   });
 
@@ -3486,20 +3120,17 @@ describe("plugin-route-mount", () => {
   });
 
   it("follows the template when its route moves", async () => {
-    const findings = await findingsFor(
-      tree("templates/base/src/app/cms/api/[[...params]]/route.ts")
+    const findings = await findingsFor(tree("templates/base/src/app/cms/api/[[...params]]/route.ts"));
+    expect(findings.find(f => f.check === "plugin-route-mount")?.message).toContain(
+      "the handler is mounted at /cms/api"
     );
-    expect(
-      findings.find(f => f.check === "plugin-route-mount")?.message
-    ).toContain("the handler is mounted at /cms/api");
   });
 
   it("does not read the generator's source", async () => {
     // A generator whose path no reader could follow must not make the mount unreadable.
     const checks = await checksFor({
       ...tree(),
-      "packages/create-nextly-app/src/generators/routes.ts":
-        "await writeNew(cwd, buildRoutePath(projectInfo.appDir), T);\n",
+      "packages/create-nextly-app/src/generators/routes.ts": "await writeNew(cwd, buildRoutePath(projectInfo.appDir), T);\n",
     });
     expect(checks).not.toContain("plugin-route-mount-unreadable");
   });
