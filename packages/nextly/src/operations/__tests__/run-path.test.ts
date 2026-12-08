@@ -675,6 +675,8 @@ describe("the site's data as a boundary, not a default", () => {
         media: {
           find: method("media.find"),
           upload: method("media.upload"),
+          copyOf: method("media.copyOf"),
+          copiesOf: method("media.copiesOf"),
           folders: { create: method("media.folders.create") },
         },
         notices: { find: method("notices.find") },
@@ -1630,11 +1632,20 @@ describe("the site's data as a boundary, not a default", () => {
         document: { collection: "posts", id: "128" },
       });
       await workflows.settings.read({ slug: "editorial" });
+      // An image's copies, by address: nothing is resized or stored.
+      const media = n.media as unknown as {
+        copyOf(a: unknown): Promise<unknown>;
+        copiesOf(a: unknown): Promise<unknown>;
+      };
+      await media.copyOf({ id: "m1", width: 640 });
+      await media.copiesOf({ id: "m1", upTo: 1280 });
     });
     expect(outcome).toMatchObject({ status: "done" });
     expect(fake.calls.map(c => c.method)).toEqual([
       "workflows.reviewState",
       "workflows.settings.read",
+      "media.copyOf",
+      "media.copiesOf",
     ]);
   });
 

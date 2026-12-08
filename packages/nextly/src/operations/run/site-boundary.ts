@@ -100,6 +100,9 @@ const NAMESPACE_READS: ReadonlySet<string> = new Set([
  */
 const NAMED_READS: ReadonlySet<string> = new Set([
   "media.findByIDs",
+  // Addresses of an image's resized copies: nothing is resized or stored.
+  "media.copyOf",
+  "media.copiesOf",
   "versions.compare",
   "translations.sourceChange",
   "translations.units",
