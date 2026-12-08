@@ -16,8 +16,8 @@ import {
 } from "@nextlyhq/blocks-engine";
 import * as React from "react";
 
-import type { LiveDraft } from "../../store/live-draft";
 import { focusAfterUnlink } from "../../panels/design/variable-choice";
+import type { LiveDraft } from "../../store/live-draft";
 import {
   colourVariablesMatching,
   type SiteVariable,

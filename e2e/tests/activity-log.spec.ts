@@ -18,7 +18,7 @@ import { expectNoAxeViolations } from "./support/axe";
 import { signInAsLimitedUser } from "./support/limited-user";
 import { LOCK } from "./support/locks";
 import { createEntry, expectOk } from "./support/runtime-collection";
-import { fileAccount, test } from "./support/test";
+import { fileAccount, includingHidden, test } from "./support/test";
 
 // The limited readers are made as roles and users. Shares state with other
 // specs; see support/locks.ts for what each lock guards.
@@ -145,7 +145,7 @@ test("lists the owner's changes newest first, each with its Type", async ({
     "Sign-ins and security"
   );
   // What the post said is never in the log: only that it changed.
-  await expect(page.getByText("Second words")).toHaveCount(0);
+  await expect(includingHidden(page).getByText("Second words")).toHaveCount(0);
   await expectNoAxeViolations(page);
 });
 
@@ -230,7 +230,7 @@ test("a reader given View activity log finds it in Settings, without owners' det
       page.getByRole("button", { name: new RegExp(`saved “${postTitle}”`) })
     ).toBeVisible({ timeout: 30_000 });
     // Keys and sign-ins are another reader's to see.
-    await expect(page.getByText(keyName)).toHaveCount(0);
+    await expect(includingHidden(page).getByText(keyName)).toHaveCount(0);
     const answer = await page.request.get(`${API}/activity-log?who=user:${me}`);
     const { items } = (await answer.json()) as {
       items: Array<Record<string, unknown>>;

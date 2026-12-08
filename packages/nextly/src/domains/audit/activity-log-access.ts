@@ -34,9 +34,7 @@ import {
 } from "../../auth/access/rule-language";
 import { scopeHoldsSuperAdmin } from "../../auth/authenticated-scope";
 import {
-  callerHoldsPermission,
   callerIsSuperAdminOrRefuse,
-  canReadEntity,
   entityReadVerdicts,
   getRBACService,
   readAccessCaller,
@@ -74,10 +72,8 @@ import {
 } from "./activity-subject";
 import { CORE_DOTTED_AUDIT_KINDS } from "./core-dotted-kinds";
 import { SECURITY_KINDS, type SecurityKind } from "./security-kinds";
-import {
-  SETTINGS_ACTIVITY_NAMESPACES,
-  settingsNamespaceReadWith,
-} from "./settings-activity-namespaces";
+import { SETTINGS_ACTIVITY_NAMESPACES } from "./settings-activity-namespaces";
+import { readableSettingsAreas } from "./settings-area-readers";
 
 /**
  * The permission that opens the Activity log: `read-activity-log`, shown as
@@ -245,28 +241,18 @@ function samePerson(auth: AuthContext, caller: ReadCaller): boolean {
 }
 
 /**
- * The settings areas whose activity a reader may read, each asked of the one
- * entity read decision. Unlike a list of what is readable, a check that fails
- * is not read as a refusal of that area alone: run with lookups that fail, it
- * fails the whole reader, so a reader whose access was only partly worked out
- * is shown no rows and told so.
+ * The settings areas whose activity a reader may read, each asked of the
+ * permission the area states. Unlike a list of what is readable, a check that
+ * fails is not read as a refusal of that area alone: run with lookups that
+ * fail, it fails the whole reader, so a reader whose access was only partly
+ * worked out is shown no rows and told so.
  */
 async function readableAreas(
   access: ReturnType<typeof readAccessCaller>
 ): Promise<ReadonlySet<string>> {
-  const verdicts = await Promise.all(
-    SETTINGS_ACTIVITY_NAMESPACES.map(async area => {
-      // A namespace with no permission of its own (the system runs', the
-      // background jobs') is read with the one its own screen asks.
-      const readWith = settingsNamespaceReadWith(area);
-      const may =
-        readWith === undefined
-          ? await canReadEntity(area, access)
-          : await callerHoldsPermission(readWith, access);
-      return [area, may] as const;
-    })
-  );
-  return new Set(verdicts.filter(([, may]) => may).map(([area]) => area));
+  // Owners pass every area apart (`meetsWithoutContent`), so an owners-only
+  // namespace reads as no one else's here.
+  return readableSettingsAreas(access, false);
 }
 
 /** The system lists `auth` may open, each asked of that list's own gate. */
@@ -344,9 +330,10 @@ type RowNeed =
   | { readonly kind: "document"; readonly ref: DocumentRef };
 
 /**
- * The security rows each list guards. A role change names a person and a
- * role, so it needs both; a key's change needs the API keys' list; every
- * other kind here names a person.
+ * The security rows each list guards. A role given or taken names a person
+ * and a role, so it needs both; a key's change needs the API keys' list; a
+ * role's own change, made or deleted, needs the roles list; every other kind
+ * here names a person.
  */
 const AUDIT_KINDS_BY_LISTS: ReadonlyMap<string, readonly SystemList[]> =
   new Map([
@@ -354,6 +341,20 @@ const AUDIT_KINDS_BY_LISTS: ReadonlyMap<string, readonly SystemList[]> =
     ["login-succeeded", ["users"]],
     ["password-changed", ["users"]],
     ["user-deleted", ["users"]],
+    // An account added, invited, changed, switched off or on, or an
+    // invitation taken up: read on the users list, as its deletion is.
+    ["user-created", ["users"]],
+    ["user-invited", ["users"]],
+    ["user-invite-accepted", ["users"]],
+    ["user-updated", ["users"]],
+    ["user-deactivated", ["users"]],
+    ["user-reactivated", ["users"]],
+    // A role made, changed or deleted, or what it grants: read on the Roles
+    // screen, beside the role itself.
+    ["role-created", ["roles"]],
+    ["role-updated", ["roles"]],
+    ["role-permissions-changed", ["roles"]],
+    ["role-deleted", ["roles"]],
     ["role-assigned", ["users", "roles"]],
     ["role-revoked", ["users", "roles"]],
     // Set on the Roles screen, beside the roles it narrows.

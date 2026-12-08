@@ -15,7 +15,10 @@
  */
 
 import { languageChipFacts } from "@admin/components/features/entries/EntryList/language-chips";
-import type { LocaleTranslationMeta } from "@admin/components/features/entries/translation-meta";
+import type {
+  FieldTranslationMeta,
+  LocaleTranslationMeta,
+} from "@admin/components/features/entries/translation-meta";
 import { languageName } from "@admin/lib/i18n/language-name";
 
 /** One of the site's languages, as `useLocalization` gives it. */
@@ -25,10 +28,16 @@ export interface MenuLanguage {
   rtl: boolean;
 }
 
-/** One language's part of the overview, with the fields whose origin is recorded. */
-export interface LanguageOverview extends LocaleTranslationMeta {
-  /** Each field's origin, by field name; absent where none is recorded. */
-  fields?: Readonly<Record<string, { outOfDate?: boolean }>>;
+/**
+ * One language's part of the overview, with the fields whose origin is recorded.
+ *
+ * Its fields are the translation meta's own, narrowed to the one fact the menu
+ * reads, so a language's meta is an overview as it stands.
+ */
+export interface LanguageOverview
+  extends Omit<LocaleTranslationMeta, "fields"> {
+  /** Each field's record, by field name; absent where none is recorded. */
+  fields?: Readonly<Record<string, Pick<FieldTranslationMeta, "outOfDate">>>;
 }
 
 /** Where a language stands with its readers. */

@@ -13,7 +13,22 @@
  * A command-line argument lands in shell history and in the process list, so
  * the password comes from `NEXTLY_ADMIN_PASSWORD` or from a prompt that does
  * not echo it, and nowhere else. It is held to the same strength rules as
- * setup's.
+ * setup's, and never printed.
+ *
+ * ## Without a password, a one-time sign-in link
+ *
+ * With no password to be had (no variable, and no answer at a prompt, or no
+ * terminal to ask at, as for an agent or a CI job), the account is created
+ * with none and a one-time sign-in link is printed on standard output: it
+ * opens the admin's set-password screen, works once, and lasts an hour. Run
+ * again with the same email while that account still has no password, the
+ * command prints a new link and the earlier one stops working.
+ *
+ * ## Only on a database on this machine
+ *
+ * A live site's first administrator is made on its setup page with its setup
+ * token, so on a database that is not on this machine the command refuses
+ * before it connects, creating nothing.
  *
  * ## One first administrator
  *
@@ -28,8 +43,9 @@
  * @module cli/commands/create-admin
  * @example
  * ```bash
- * nextly users:create-admin --email admin@example.com --name "Ada Admin"
- * NEXTLY_ADMIN_PASSWORD=... nextly users:create-admin --email admin@example.com --name "Ada Admin"
+ * nextly users create --role admin --email admin@example.com
+ * NEXTLY_ADMIN_PASSWORD=... nextly users create-admin --email admin@example.com --name "Ada Admin"
+ * nextly users:create-admin --email admin@example.com
  * ```
  */
 
@@ -40,6 +56,13 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 
 import { normalizeAccountEmail } from "../../auth/credentials/account-email";
+import { firstAdminAwaitingPassword } from "../../auth/first-admin-link/awaiting-password";
+import {
+  firstAdminLinkSecrets,
+  firstAdminLinkUrl,
+  issueFirstAdminLink,
+  type FirstAdminLinkToken,
+} from "../../auth/first-admin-link/first-admin-link";
 import {
   DEFAULT_MIN_PASSWORD_LENGTH,
   setMinPasswordLength,
@@ -64,18 +87,25 @@ import {
   superAdminRoleHeld,
 } from "../../domains/users/services/last-super-admin";
 import { NextlyError } from "../../errors/nextly-error";
+import {
+  databaseTarget,
+  databaseText,
+  type DatabaseTarget,
+} from "../database-target";
 import { reportDryRun, type DryRunPlan } from "../dry-run";
+import { runDatabaseTarget } from "../environment";
 import { failWithError, printCliError, type CliError } from "../errors";
 import {
   adminEmailInUse,
   adminEmailInvalid,
-  adminNameMissing,
-  adminPasswordMissing,
+  adminLiveDatabase,
   adminPasswordsDiffer,
   adminPasswordTooWeak,
   setupAlreadyComplete,
   setupInProgress,
+  userRoleUnsupported,
 } from "../errors/areas/commands";
+import { heldOnThisMachine } from "../local-owner/choice-store";
 // Types only: the program hands this module its context factory, so this
 // module adds no runtime import of the program that registers it.
 import type { CommandContext, GlobalOptions } from "../program";
@@ -99,11 +129,14 @@ export {
   registerCreateAdminCommand,
 } from "./create-admin.command";
 
-/** The first administrator's details, the password among them. */
+/**
+ * The first administrator's details, the password among them: `null` for an
+ * account created with none, which sets its own from a one-time sign-in link.
+ */
 export interface FirstAdminDetails {
   email: string;
   name: string;
-  password: string;
+  password: string | null;
 }
 
 /**
@@ -125,6 +158,13 @@ export interface FirstAdminSetup {
    */
   createAdministrator(details: FirstAdminDetails): Promise<CreationOutcome>;
   spendSetupToken(): Promise<void>;
+  /**
+   * The id of the account with this email while it is an administrator
+   * created without a password and still to choose one; `null` otherwise.
+   */
+  pendingFirstAdmin(email: string): Promise<string | null>;
+  /** Mints the account's one-time sign-in link, voiding any earlier one. */
+  issueLink(userId: string): Promise<FirstAdminLinkToken>;
 }
 
 /** How creating the account itself ended. */
@@ -173,7 +213,25 @@ export async function previewFirstAdministrator(
   setup: FirstAdminSetup,
   details: FirstAdminDetails
 ): Promise<DryRunPlan> {
-  const refusal = (await setup.administratorExists())
+  const administratorExists = await setup.administratorExists();
+  // As the real run does: with no password, an administrator still without one gets a new link,
+  // asked through the same lookup, rather than setup's refusal.
+  if (
+    administratorExists &&
+    details.password === null &&
+    (await setup.pendingFirstAdmin(details.email)) !== null
+  ) {
+    return {
+      changes: [
+        {
+          action: "write",
+          target: `a new one-time sign-in link for ${details.email}, valid for an hour, printed once, voiding the one printed before`,
+        },
+      ],
+      notes: ["A dry run mints no link and prints none."],
+    };
+  }
+  const refusal = administratorExists
     ? REFUSALS["administrator-exists"]()
     : (await setup.accountExists(details.email))
       ? REFUSALS["email-in-use"]()
@@ -183,12 +241,27 @@ export async function previewFirstAdministrator(
     changes: [
       {
         action: "write",
-        target: `the first administrator, ${details.email}, with the super-admin role and its permissions`,
+        target:
+          details.password === null
+            ? `the first administrator, ${details.email}, with no password yet, the super-admin role and its permissions`
+            : `the first administrator, ${details.email}, with the super-admin role and its permissions`,
       },
       { action: "remove", target: "the setup token, spent" },
+      ...(details.password === null
+        ? [
+            {
+              action: "write" as const,
+              target:
+                "a one-time sign-in link to set the password, valid for an hour, printed once",
+            },
+          ]
+        : []),
     ],
     notes: [
       "A dry run takes no setup claim, so a web setup running at the same moment is not seen.",
+      ...(details.password === null
+        ? ["A dry run mints no link and prints none."]
+        : []),
     ],
   };
 }
@@ -198,7 +271,13 @@ interface AccountLookup {
   select(projection: Record<string, unknown>): {
     from(table: unknown): {
       where(condition: unknown): {
-        limit(count: number): Promise<Array<{ id: unknown }>>;
+        limit(count: number): Promise<
+          Array<{
+            id: unknown;
+            passwordHash?: string | null;
+            mustChangePassword?: boolean | null;
+          }>
+        >;
       };
     };
   };
@@ -211,9 +290,13 @@ interface AccountLookup {
  */
 export function firstAdminSetupFor(
   adapter: DrizzleAdapter,
-  meta: SetupTokenMeta
+  meta: SetupTokenMeta,
+  env: Readonly<Record<string, string | undefined>> = process.env
 ): FirstAdminSetup {
   const tables = getDialectTables(adapter.getCapabilities().dialect);
+  // Core's one-purpose secrets over this connection, under the install's own
+  // secret, which the site reads too, so the site spends what this mints.
+  const linkSecrets = firstAdminLinkSecrets({ adapter: () => adapter, env });
   return {
     // The claim web setup takes, so exactly one of them proceeds.
     claim: () => claimFirstSetup(meta),
@@ -247,14 +330,23 @@ export function firstAdminSetupFor(
       // Loaded here, as web setup loads it: the service graph is large, and
       // every other CLI command would pay for it at start.
       const { ServiceContainer } = await import("../../services/index");
+      const users = new ServiceContainer(adapter).users;
+      // Without a password the account is made with none, and must choose
+      // one: the sign-in link's set-password step takes effect only then.
+      const withoutPassword = details.password === null;
       try {
-        await new ServiceContainer(adapter).users.createLocalUser(
+        await users.createLocalUser(
           {
             email: details.email,
             name: details.name,
-            password: details.password,
+            // Left out, not null, without one: the create schema takes a
+            // string or nothing.
+            ...(details.password === null
+              ? {}
+              : { password: details.password }),
             isActive: true,
             emailVerification: "admin-vouched",
+            mustChangePassword: withoutPassword,
           },
           undefined,
           "setup"
@@ -266,9 +358,14 @@ export function firstAdminSetupFor(
         }
         throw error;
       }
+      // An account made with no password is left unverified here; it is
+      // vouched for where its link is issued (`issueLink`), the one step the
+      // first run and a rerun after a lost link both take.
       // The role's permissions; the account already holds the role.
       const result = await seedSuperAdmin(adapter, {
-        ...details,
+        email: details.email,
+        name: details.name,
+        password: details.password,
         silent: true,
         assignRole: false,
       });
@@ -285,12 +382,36 @@ export function firstAdminSetupFor(
     // Web setup spends the stored token once it has its administrator; so
     // does the command, so no token is left to open setup again.
     spendSetupToken: () => spendSetupToken(meta),
+    // The route that redeems a link asks the same question, through the same function.
+    pendingFirstAdmin: email => firstAdminAwaitingPassword(adapter, { email }),
+    async issueLink(userId) {
+      // An account made with no password is left unverified, since nobody
+      // typed a credential for it; the operator chose this address as surely
+      // as one who typed a password, so it is vouched for the same, as the
+      // seeder vouches for its account, and signs in once the password is set
+      // wherever the site requires a verified address. Here, before each
+      // link, so a rerun mends a first run whose vouching failed after the
+      // account was committed, and no link is ever for an account login would
+      // then refuse.
+      const { ServiceContainer } = await import("../../services/index");
+      await new ServiceContainer(adapter).users.updateUser(userId, {
+        emailVerified: new Date(),
+      });
+      return issueFirstAdminLink(linkSecrets, userId);
+    },
   };
 }
 
 /** What the command reads from outside: its environment and its terminal. */
 export interface CreateAdminIo {
   env: Record<string, string | undefined>;
+  /**
+   * The database the run uses, as its first line names it: read before
+   * anything connects.
+   */
+  database(): Readonly<DatabaseTarget>;
+  /** The URL the database is reached by, which the local owner rule reads too. */
+  databaseUrl: string | undefined;
   /** Whether a person can be asked: `canPrompt`'s answer. */
   interactive: boolean;
   /**
@@ -321,7 +442,21 @@ export interface CreateAdminOptions {
   name?: string;
   /** `--dry-run`: run the checks and name what would be created, create nothing. */
   dryRun?: boolean;
+  /**
+   * `--role`, of `nextly users create`, which makes only an administrator.
+   * @experimental
+   */
+  role?: string;
 }
+
+/** How a spelling of the command reads its flags. */
+export interface CreateAdminSpelling {
+  /** Whether `--role` is the spelling's to give: `nextly users create` requires `--role admin`. */
+  takesRole: boolean;
+}
+
+/** The one role `nextly users create` makes. */
+const ADMIN_ROLE = "admin";
 
 const EmailSchema = z.string().trim().email();
 
@@ -338,8 +473,9 @@ async function valueOf(
 
 /**
  * The password from the environment, or from two matching answers at a
- * prompt. `null` when neither can give one, `undefined` when the answers
- * differ.
+ * prompt. `null` when neither can give one (no variable, and no terminal or
+ * no answer at it): the account is then made with none, and a one-time
+ * sign-in link is printed. `undefined` when the answers differ.
  */
 export async function readAdminPassword(
   io: CreateAdminIo
@@ -347,8 +483,10 @@ export async function readAdminPassword(
   const fromEnv = io.env[ADMIN_PASSWORD_ENV];
   if (fromEnv) return fromEnv;
   if (!io.interactive) return null;
-  const first = await io.askSecret("Password");
-  if (first === null) return null;
+  const first = await io.askSecret(
+    "Password (leave empty for a one-time sign-in link)"
+  );
+  if (!first) return null;
   const again = await io.askSecret("Password again");
   return again === first ? first : undefined;
 }
@@ -372,14 +510,19 @@ async function gatherDetails(
   if (email === null || !EmailSchema.safeParse(email).success) {
     return { problem: adminEmailInvalid(email) };
   }
-  const name = await valueOf(options.name, "Name", io);
-  if (name === null) return { problem: adminNameMissing() };
+  // The part of the email before the `@` where no name is given: the
+  // account needs one, and the admin's Users screen changes it.
+  const name =
+    (await valueOf(options.name, "Name (empty for the email's name)", io)) ??
+    defaultNameFor(email);
   const password = await readAdminPassword(io);
   if (password === undefined) return { problem: adminPasswordsDiffer() };
-  if (password === null) {
-    return { problem: adminPasswordMissing(ADMIN_PASSWORD_ENV) };
-  }
   return { email, name, password };
+}
+
+/** The name an administrator is given when none is: the email's part before the `@`. */
+function defaultNameFor(email: string): string {
+  return email.trim().slice(0, email.trim().lastIndexOf("@"));
 }
 
 /**
@@ -387,21 +530,61 @@ async function gatherDetails(
  * command resolves to its exit code rather than exiting, so the shape is
  * printed here and the code is the caller's to set.
  */
-function refuse(logger: CommandContext["logger"], error: CliError): number {
+function refuse(
+  logger: CommandContext["logger"],
+  error: CliError,
+  code: 1 | 2 = 1
+): number {
   printCliError(logger, error);
-  return 1;
+  return code;
+}
+
+/**
+ * The refusal that stops the run before it asks or connects for anything:
+ * `--role` other than `admin` where the spelling takes one, then a database
+ * that is not on this machine. Each ends the run with 2, something named to
+ * fix. An address nobody set (`none`) is left to the connection's own error.
+ */
+function refusalBeforeConnecting(
+  options: CreateAdminOptions,
+  spelling: CreateAdminSpelling,
+  io: CreateAdminIo
+): CliError | undefined {
+  if (spelling.takesRole && options.role?.trim().toLowerCase() !== ADMIN_ROLE) {
+    return userRoleUnsupported(options.role);
+  }
+  const database = io.database();
+  // On this machine exactly where the local owner rule holds a command to a
+  // person (`heldOnThisMachine`): one rule, so a database the command makes a
+  // first administrator on is one the rule then holds every command on. An
+  // address nobody set is left to the connection's own error.
+  if (
+    database.kind !== "none" &&
+    !heldOnThisMachine(database, io.databaseUrl)
+  ) {
+    return adminLiveDatabase(databaseText(database));
+  }
+  return undefined;
 }
 
 /**
  * Run the command; resolves to its exit code. Everything outside the
  * command comes through `io`, so it can be driven without a terminal.
+ * `spelling` says which of the command's names ran: `nextly users create`
+ * takes `--role`, its alias and `users:create-admin` imply it.
  */
 export async function runCreateAdmin(
   options: CreateAdminOptions,
   context: CommandContext,
-  io: CreateAdminIo
+  io: CreateAdminIo,
+  spelling: CreateAdminSpelling = { takesRole: false }
 ): Promise<number> {
   const { logger } = context;
+  // First, before anything is asked or connected: what the command will not
+  // do whatever the details, a dry run included, since nothing it previews
+  // could ever happen.
+  const before = refusalBeforeConnecting(options, spelling, io);
+  if (before !== undefined) return refuse(logger, before, 2);
   const details = await gatherDetails(options, io);
   if ("problem" in details) {
     // A dry run names it as the real run's refusal, and exits 0.
@@ -419,40 +602,125 @@ export async function runCreateAdmin(
     return 0;
   }
   try {
-    // The connect loads the install's config, which publishes the configured
-    // minimum the password rule judges against — so the check runs after it,
-    // not before, or an install that raised its minimum would be judged by
-    // the default.
-    // Judged by the configured hasher the connect published, which hashes
-    // the account: its reach in place of bcrypt's 72 bytes.
-    const strength = validatePasswordStrength(
-      details.password,
-      appPasswordRule()
+    return await createOnConnection(
+      details,
+      dryRun,
+      connection.setup,
+      logger,
+      io.env
     );
-    if (dryRun) {
-      reportDryRun(
-        logger,
-        strength.ok
-          ? await previewFirstAdministrator(connection.setup, details)
-          : {
-              changes: [],
-              refusals: [adminPasswordTooWeak(strength.errors).what],
-            }
-      );
-      return 0;
-    }
-    if (!strength.ok) {
-      return refuse(logger, adminPasswordTooWeak(strength.errors));
-    }
-    const outcome = await createFirstAdministrator(connection.setup, details);
-    if (outcome !== "created") return refuse(logger, REFUSALS[outcome]());
-    logger.success(
-      `Created the first administrator. Sign in as ${details.email}.`
-    );
-    return 0;
   } finally {
     await connection.close();
   }
+}
+
+/**
+ * The run once connected: the password judged, then the preview, or the
+ * creation and what it ends with.
+ */
+async function createOnConnection(
+  details: FirstAdminDetails,
+  dryRun: boolean,
+  setup: FirstAdminSetup,
+  logger: CommandContext["logger"],
+  env: Readonly<Record<string, string | undefined>>
+): Promise<number> {
+  // The connect loads the install's config, which publishes the configured
+  // minimum the password rule judges against — so the check runs after it,
+  // not before, or an install that raised its minimum would be judged by
+  // the default.
+  // Judged by the configured hasher the connect published, which hashes
+  // the account: its reach in place of bcrypt's 72 bytes. No password is
+  // nothing to judge: the person sets one from the link, judged there.
+  const strength =
+    details.password === null
+      ? { ok: true as const }
+      : validatePasswordStrength(details.password, appPasswordRule());
+  if (dryRun) {
+    reportDryRun(
+      logger,
+      strength.ok
+        ? await previewFirstAdministrator(setup, details)
+        : {
+            changes: [],
+            refusals: [adminPasswordTooWeak(strength.errors).what],
+          }
+    );
+    return 0;
+  }
+  if (!strength.ok) {
+    return refuse(logger, adminPasswordTooWeak(strength.errors));
+  }
+  const outcome = await createFirstAdministrator(setup, details);
+  if (outcome === "created" || outcome === "administrator-exists") {
+    if (details.password === null) {
+      return linkForPendingAdmin(setup, details.email, outcome, logger, env);
+    }
+    if (outcome === "created") {
+      logger.success(
+        `Created the first administrator. Sign in as ${details.email}.`
+      );
+      return 0;
+    }
+  }
+  return refuse(logger, REFUSALS[outcome]());
+}
+
+/**
+ * The sign-in link of an administrator made without a password: just made,
+ * or made so by an earlier run whose link was lost, which this voids. Asked
+ * only where no password was given, so a run with one never signs anyone in.
+ * Any other account once an administrator exists is setup already complete.
+ */
+async function linkForPendingAdmin(
+  setup: FirstAdminSetup,
+  email: string,
+  outcome: "created" | "administrator-exists",
+  logger: CommandContext["logger"],
+  env: Readonly<Record<string, string | undefined>>
+): Promise<number> {
+  const pending = await setup.pendingFirstAdmin(email);
+  if (pending !== null) {
+    printSignInLink(
+      logger,
+      email,
+      await setup.issueLink(pending),
+      env,
+      outcome === "created"
+    );
+    return 0;
+  }
+  if (outcome === "created") {
+    // Just made with no password, yet not found as one still to choose it:
+    // a link cannot be issued, and the operator needs to know.
+    throw NextlyError.internal({
+      logContext: { reason: "first-admin-created-without-pending-state" },
+    });
+  }
+  return refuse(logger, REFUSALS[outcome]());
+}
+
+/**
+ * Prints the link: what it is and how long it lasts through the logger, and
+ * the link itself on standard output, once, as the command's result, whatever
+ * `--quiet` says, so an agent or a script running the command can hand it on.
+ */
+function printSignInLink(
+  logger: CommandContext["logger"],
+  email: string,
+  link: FirstAdminLinkToken,
+  env: Readonly<Record<string, string | undefined>>,
+  created: boolean
+): void {
+  logger.success(
+    created
+      ? `Created the first administrator, ${email}, with no password yet.`
+      : `${email} has no password yet: here is a new sign-in link. The one printed before no longer works.`
+  );
+  logger.info(
+    `Start the site, then open this link before ${link.expiresAt.toISOString()} to set the password, then sign in with it. It works once.`
+  );
+  console.log(firstAdminLinkUrl(link.token, env));
 }
 
 /**
@@ -524,15 +792,30 @@ function processIo(context: CommandContext): CreateAdminIo {
     askSecret: async message => answered(await p.password({ message })),
     ask: async message => answered(await p.text({ message })),
     connect: readOnly => connectToInstall(context, readOnly),
+    // The run's one answer, as its first line printed it. A command called
+    // without the program's environment step (a test calling the action
+    // directly) reads the same variables the same way, so no run goes unjudged.
+    database: () =>
+      runDatabaseTarget() ??
+      databaseTarget({
+        url: process.env.DATABASE_URL,
+        dialect: process.env.DB_DIALECT,
+        env: process.env,
+        folder: process.cwd(),
+      }),
+    databaseUrl: process.env.DATABASE_URL,
   };
 }
 
 /**
- * The action of `nextly users:create-admin`, loaded when it runs, building its
- * context with the factory the program hands in.
+ * The action of `nextly users:create-admin`, `nextly users create` and
+ * `nextly users create-admin`, loaded when it runs, building its context with
+ * the factory the program hands in. `spelling` says whether `--role` is the
+ * spelling's to give.
  */
 export function createAdminAction(
-  createContext: (options: GlobalOptions) => CommandContext
+  createContext: (options: GlobalOptions) => CommandContext,
+  spelling: CreateAdminSpelling = { takesRole: false }
 ): (options: CreateAdminOptions, cmd: Command) => Promise<void> {
   return async (options: CreateAdminOptions, cmd: Command) => {
     const context = createContext(cmd.optsWithGlobals());
@@ -540,7 +823,8 @@ export function createAdminAction(
       process.exitCode = await runCreateAdmin(
         options,
         context,
-        processIo(context)
+        processIo(context),
+        spelling
       );
     } catch (error) {
       failWithError(context.logger, error);

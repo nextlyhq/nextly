@@ -277,9 +277,10 @@ export function QueueList({
                         )}
                       >
                         <span className="truncate">{item.fieldLabel}</span>{" "}
+                        {/* A missing value is a filled chip, an out-of-date one an outlined chip. */}
                         <Badge
                           variant={
-                            item.state === "missing" ? "secondary" : "outline"
+                            item.state === "missing" ? "default" : "outline"
                           }
                           className="shrink-0"
                         >

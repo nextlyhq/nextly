@@ -134,7 +134,9 @@ const READ_CALLS = new Set([
   "tableExistsThrough",
   "getTableName",
   "getColumns",
-  "getTableColumns",
+  // Drizzle v1's deprecated table-columns getter is left out: the v1 legacy
+  // gate forbids its name anywhere in the repository, so no code calls it,
+  // and a call the scan does not know is reported as handing the table on.
   "getTableConfig",
 ]);
 

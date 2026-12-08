@@ -43,22 +43,12 @@
 import { createHash, randomBytes, randomUUID } from "crypto";
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
-import {
-  and,
-  desc,
-  eq,
-  inArray,
-  isNull,
-  lt,
-  or,
-  type Column,
-} from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, lt, or } from "drizzle-orm";
 
 import {
   keyCallerHoldsSuperAdmin,
   type GrantedPermission,
 } from "../../../auth/authenticated-scope";
-import type { RequestActor } from "../../../auth/request-actor";
 import { accountIsActive } from "../../../auth/session/session-standing";
 import { loadedDialect } from "../../../database/dialect-tables";
 import { toDbError } from "../../../database/errors";
@@ -104,17 +94,11 @@ import { refreshEpoch, stampIsCurrent } from "../../../services/lib/rbac-epoch";
 import { userRoleAssignmentsInForce } from "../../../services/lib/role-assignments";
 import type { Logger } from "../../../services/shared";
 import { affectedRowCount } from "../../../shared/lib/affected-row-count";
-import {
-  readUnderRowLock,
-  type LockableRead,
-  type RowLockServer,
-} from "../../../shared/lib/row-lock";
+import { readUnderRowLock } from "../../../shared/lib/row-lock";
 import { serializeOnSqlite } from "../../../shared/lib/run-adapter-transaction";
 import {
-  auditActorKindOf,
   buildAuditLogWriter,
   rowLockServer,
-  type AuditEvent,
   type AuditEventKind,
 } from "../../audit/audit-log-writer";
 import type { LastSuperAdminTx } from "../../users/services/last-super-admin";
@@ -123,6 +107,12 @@ import { closeApiKeyExpiryAlert } from "../api-key-expiry-alerts";
 import { mintApiKeyId } from "../lib/api-key-id";
 
 import { refuseLinkingPublicRole } from "./public-role";
+import {
+  lockSecurityActor,
+  securityActorColumns,
+  type ActorLockDb,
+  type SecurityActor,
+} from "./security-actor";
 import { wholeSecondExpiry } from "./token-account-binding";
 
 /** The three token types that determine how permissions are resolved at request time. */
@@ -163,82 +153,10 @@ interface ApiKeyRecorded {
   expiresAt: Date | string | null;
 }
 
-/**
- * Who made a change to people or their access, as its security row names
- * them: the account that made it, which for an API key is the key's maker,
- * and the actor the request resolved, which is the key itself when one was
- * used. Absent for trusted server code (a seed, the CLI, the Direct API with
- * no user), whose rows are recorded as core's.
- */
-export interface SecurityActor {
-  readonly userId: string;
-  readonly actor: RequestActor;
-}
-
-/**
- * The actor columns of a security row about people and their access: a
- * person, a key by its maker with the key's id added to `metadata`, or core
- * for trusted server code. Shared by the role, key and deletion rows, so they
- * name an actor alike. The key's id is added only when the actor carries one
- * that is not its maker's own id, which an actor built without a key id
- * falls back to.
- */
-export function securityActorColumns(
-  by: SecurityActor | undefined,
-  metadata: Record<string, unknown>
-): Pick<AuditEvent, "actorKind" | "actorUserId" | "attribution"> {
-  if (!by || !by.userId || by.actor.type === "system") {
-    return { actorKind: "core" };
-  }
-  const keyId = by.actor.type === "apiKey" ? by.actor.id : undefined;
-  if (keyId !== undefined && keyId !== by.userId) metadata.apiKeyId = keyId;
-  return {
-    actorKind: auditActorKindOf(by.actor),
-    actorUserId: by.userId,
-    ...(by.actor.attribution ? { attribution: by.actor.attribution } : {}),
-  };
-}
-
-/** The Drizzle surface a row is read through under its lock. */
-interface ActorLockDb {
-  select(fields: unknown): {
-    from(table: unknown): {
-      where(condition: unknown): {
-        limit(count: number): LockableRead<unknown[]>;
-      };
-    };
-  };
-}
-
-/**
- * Take the existence-check lock on the actor's account in `tx`, before the
- * change takes any lock of its own.
- *
- * The change's security row reads the actor's account under this lock when
- * it is written, after the change. Taken only then, a change would hold its
- * key or assignment row while waiting for the account, and a deletion of
- * that account holds the account while waiting for the same key or
- * assignment row, which its foreign keys reach: each would wait on the
- * other. Taken first, every one of them locks the account before the rows
- * that belong to it, as a deletion does. SQLite takes no row lock.
- */
-export async function lockSecurityActor(
-  tx: unknown,
-  server: RowLockServer,
-  users: { id: Column },
-  by: SecurityActor | undefined
-): Promise<void> {
-  if (!by?.userId) return;
-  await readUnderRowLock(
-    (tx as ActorLockDb)
-      .select({ id: users.id })
-      .from(users)
-      .where(eq(users.id, by.userId))
-      .limit(1),
-    server,
-    "existence-check"
-  );
-}
+// Re-exported where the key, role and account services have always found
+// them; they live in `security-actor` so those services need not import one
+// another to name who acted.
+export { lockSecurityActor, securityActorColumns, type SecurityActor };
 
 /**
  * Who a key change is recorded as made by. Omitted, `userId` is the person
