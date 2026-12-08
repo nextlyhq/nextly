@@ -36,6 +36,7 @@ import {
 import { buildAuthRouterDeps } from "../../handlers/deps-bridge";
 import { handleFirstAdminLink } from "../../handlers/first-admin-link";
 import { handleLogin } from "../../handlers/login";
+import { makeSuperAdmin } from "../../../cli/__tests__/helpers/local-people";
 import type { SetupTokenMeta } from "../../setup-token/setup-token";
 import {
   FIRST_ADMIN_LINK_LIFETIME_MS,
@@ -148,7 +149,7 @@ describe.each(getConfiguredTestDialects())(
       expect(await signIn(t, "")).not.toBe(200);
     });
 
-    it("sets the password and signs in once, and refuses the same link after", async () => {
+    it("sets the password once, with no session, and refuses the same link after", async () => {
       const t = await emptyInstall();
       const token = await passwordlessAdmin(t);
 
@@ -259,6 +260,51 @@ describe.each(getConfiguredTestDialects())(
         .from(users)
         .where(eq(users.id, "editor-1"));
       expect(editor).toEqual({ hash: "temporary-hash", must: true });
+    });
+
+    it("refuses a link minted for a super-admin holding a temporary password, leaving it unchanged", async () => {
+      // Holds the role and must change its password, but has one: only "no password yet" is the
+      // link's to set, so a check of the role alone would let this through.
+      const t = await emptyInstall();
+      await passwordlessAdmin(t);
+      const { users } = getDialectTables();
+      await (
+        t.adapter.getDrizzle() as unknown as {
+          insert(table: unknown): {
+            values(row: Record<string, unknown>): Promise<unknown>;
+          };
+        }
+      )
+        .insert(users)
+        .values({
+          id: "admin-2",
+          email: "second@example.com",
+          name: "Second",
+          passwordHash: "temporary-hash",
+          mustChangePassword: true,
+          isActive: true,
+          emailVerified: new Date(),
+        });
+      await makeSuperAdmin(t, "admin-2");
+      const minted = await issueFirstAdminLink(secretsOf(t), "admin-2");
+      const res = await redeem(t, minted.token);
+      expect(res.status).toBe(401);
+      expect((await res.json()).error.code).toBe("AUTH_INVALID_CREDENTIALS");
+      const [second] = await (
+        t.adapter.getDrizzle() as unknown as {
+          select(projection: Record<string, unknown>): {
+            from(table: unknown): {
+              where(
+                condition: unknown
+              ): Promise<Array<{ hash: string | null }>>;
+            };
+          };
+        }
+      )
+        .select({ hash: users.passwordHash })
+        .from(users)
+        .where(eq(users.id, "admin-2"));
+      expect(second).toEqual({ hash: "temporary-hash" });
     });
 
     it("refuses a new link for an administrator who has set their password", async () => {

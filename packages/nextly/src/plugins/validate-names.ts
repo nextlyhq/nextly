@@ -31,7 +31,7 @@ export function validatePluginNames(plugins: PluginDefinition[]): void {
     // A name that is not a string is not this check's to judge, and must not
     // fail here as a TypeError before the checks that name it can.
     if (typeof plugin.name !== "string") continue;
-    const reserved = RESERVED_NAMES[plugin.name.toLowerCase()];
+    const reserved = RESERVED_NAMES.get(plugin.name.toLowerCase());
     if (reserved === undefined) continue;
     throw resolutionError(
       "plugin-name-reserved",
@@ -44,9 +44,11 @@ export function validatePluginNames(plugins: PluginDefinition[]): void {
 /**
  * The owner keys no plugin may take, with what each is kept for. `nextly` is core's own: the
  * one-purpose secrets a context built for no plugin keeps, a first administrator's sign-in link
- * among them, which a plugin of that name would otherwise mint and spend through its context.
+ * among them, which a plugin of that name would otherwise mint and spend through its context. A
+ * map, not an object: a plugin's name is anyone's to choose, and one like `constructor` must not
+ * find an object's built-in key.
  */
-const RESERVED_NAMES: Readonly<Record<string, string>> = {
-  [APP_OWNER]: "the site's own permissions",
-  [CORE_SECRETS_OWNER]: "Nextly's own secrets",
-};
+const RESERVED_NAMES: ReadonlyMap<string, string> = new Map([
+  [APP_OWNER, "the site's own permissions"],
+  [CORE_SECRETS_OWNER, "Nextly's own secrets"],
+]);

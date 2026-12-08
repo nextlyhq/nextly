@@ -129,9 +129,9 @@ export async function seedSuperAdmin(
     } else if (!password) {
       // Without a password the caller said the account exists already; a
       // missing one is not made here without the credential it would need.
+      // The code's own status, from its one mapping.
       throw new NextlyError({
         code: "VALIDATION_ERROR",
-        statusCode: 400,
         publicMessage: "Cannot create the super admin account.",
         logMessage:
           "seedSuperAdmin() was given no password for an account that does " +

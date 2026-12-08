@@ -59,6 +59,15 @@ describe("validatePluginNames", () => {
     }
   );
 
+  // The reserved names are looked up by the plugin's name, which is anyone's to choose: one that
+  // is also an object's own built-in key is still an ordinary name.
+  it.each(["constructor", "__proto__", "toString", "hasOwnProperty"])(
+    "accepts a plugin named %s",
+    name => {
+      expect(refusal([plugin(name)])).toBeUndefined();
+    }
+  );
+
   it("accepts names that only contain a reserved one", () => {
     expect(
       refusal([
