@@ -332,7 +332,9 @@ export function neverShippedProblems(rule, base = root) {
       continue;
     }
     for (const file of chunks) {
-      if (carries(readFileSync(file, "utf8"), rule, file)) {
+      // Unlike a boundary, a lazy chunk may not ship it either, so a dynamic import counts.
+      const code = readFileSync(file, "utf8");
+      if (carries(code, rule, file) || loadsLazily(code, rule, file)) {
         problems.push(
           `${relative(base, file).split("\\").join("/")} carries the ${rule.name} (${rule.specifier}), which no browser bundle may ship`
         );
