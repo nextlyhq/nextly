@@ -52,7 +52,13 @@ export function useJournal(): UseInfiniteQueryResult<
         ...(pageParam ? { before: pageParam } : {}),
       }),
     getNextPageParam: last => nextJournalCursor(last),
-    // A save made in another tab shows when this one is looked at again.
+    // Always stale, so each visit to the page reads again: a save made in the
+    // Schema Builder since, on another of the admin's pages, is shown. The
+    // admin's default keeps answers fresh for minutes, which would serve the
+    // list from before the save.
+    staleTime: 0,
+    // The provider turns focus refetch off app-wide; on here, so a save made
+    // in another tab shows when this one is looked at again.
     refetchOnWindowFocus: true,
   });
 }
