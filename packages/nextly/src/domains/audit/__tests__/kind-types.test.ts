@@ -67,8 +67,8 @@ describe("the six Types", () => {
 describe("every core kind declares its Type and label", () => {
   it("walks a kind of every kind of row", () => {
     // The instrument's own control: a walk that found nothing would pass
-    // every case below.
-    expect(CORE_KINDS.length).toBe(Object.keys(SECURITY_KINDS).length + 7 + 2);
+    // every case below. Nine settings namespaces, two content kinds.
+    expect(CORE_KINDS.length).toBe(Object.keys(SECURITY_KINDS).length + 9 + 2);
   });
 
   it.each(CORE_KINDS)("%s has one of the six Types and a label", (_, d) => {
