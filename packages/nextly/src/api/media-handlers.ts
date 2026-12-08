@@ -607,10 +607,10 @@ const mediaIdsSchema = z
  * public mount as every other media read hands them out, without.
  */
 async function forMount<T extends { id: string }>(
-  items: readonly T[],
+  items: T[],
   admin: boolean
 ): Promise<T[]> {
-  if (!admin) return [...items];
+  if (!admin) return items;
   return withAdminThumbnails(getService("adapter"), items);
 }
 
@@ -974,9 +974,13 @@ async function handleGetFolderContents(
 
   // Folder contents is a structured object (folder, subfolders, mediaFiles,
   // breadcrumbs); ship it bare via respondData for non-CRUD reads.
+  // The public mount sends the contents as every read hands them out.
+  if (!admin) {
+    return respondData(contents as unknown as Record<string, unknown>);
+  }
   return respondData({
     ...contents,
-    mediaFiles: await forMount(contents.mediaFiles, admin),
+    mediaFiles: await forMount(contents.mediaFiles, true),
   });
 }
 
@@ -993,9 +997,13 @@ async function handleGetRootContents(
     folderPageQuery(request)
   );
 
+  // The public mount sends the contents as every read hands them out.
+  if (!admin) {
+    return respondData(contents as unknown as Record<string, unknown>);
+  }
   return respondData({
     ...contents,
-    mediaFiles: await forMount(contents.mediaFiles, admin),
+    mediaFiles: await forMount(contents.mediaFiles, true),
   });
 }
 

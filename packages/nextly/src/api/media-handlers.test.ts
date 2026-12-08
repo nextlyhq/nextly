@@ -6,6 +6,8 @@ import { createMediaHandlers } from "./media-handlers";
 
 const mocks = vi.hoisted(() => {
   return {
+    // The database the admin mount reads its own media fields from: none here.
+    adapter: { select: vi.fn(async () => []) },
     mediaService: {
       listMedia: vi.fn(),
       findByIds: vi.fn(),
@@ -58,7 +60,9 @@ vi.mock("../auth/resource-readable", async importOriginal => {
 });
 
 vi.mock("../di", () => ({
-  getService: vi.fn(() => mocks.mediaService),
+  getService: vi.fn((name: string) =>
+    name === "adapter" ? mocks.adapter : mocks.mediaService
+  ),
 }));
 
 // Partial mock: keep the real ErrorResponse helpers (pure functions) and only

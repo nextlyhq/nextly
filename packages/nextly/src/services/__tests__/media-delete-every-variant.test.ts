@@ -612,8 +612,9 @@ describe("a file another item also refers to", () => {
         return result;
       }
     );
-    // The search reads exactly the columns `storedFilesOf` needs, and the
-    // type the resized copies an item can have are read from.
+    // The search reads exactly the columns `storedFilesOf` needs (the
+    // admin thumbnails' URLs among them), and the type the resized copies an
+    // item can have are read from.
     vi.spyOn(db.adapter, "getDrizzle").mockImplementation(relations => {
       const drizzle = getDrizzle(relations);
       return new Proxy(drizzle, {
@@ -625,7 +626,10 @@ describe("a file another item also refers to", () => {
             const read = Object.keys(fields ?? {})
               .sort()
               .join(",");
-            if (read === "filename,mimeType,sizes,thumbnailUrl,url") {
+            if (
+              read ===
+              "filename,mimeType,sizes,thumbnail320Url,thumbnail96Url,thumbnailUrl,url"
+            ) {
               lookedAfterCommit.push(committed);
             }
             return target.select(fields as never);

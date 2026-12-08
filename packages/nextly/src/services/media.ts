@@ -734,7 +734,16 @@ export class MediaService extends BaseService {
       // that later rolls back. The positional adapter transaction is required
       // because recordMutationEvent writes through the adapter's
       // TransactionContext, not the Drizzle fluent transaction.
-      const insertRow = keysToSnakeCase(mediaRecord) as Record<string, unknown>;
+      // The admin's fields by their column names: snake-casing their keys
+      // would not split the number from the word (`thumbnail96_url`).
+      const { thumbnail96Url, thumbnail320Url, mainColor, ...named } =
+        mediaRecord;
+      const insertRow = {
+        ...(keysToSnakeCase(named) as Record<string, unknown>),
+        thumbnail_96_url: thumbnail96Url,
+        thumbnail_320_url: thumbnail320Url,
+        main_color: mainColor,
+      };
 
       let recorded = false;
       await this.adapter.transaction(async tx => {

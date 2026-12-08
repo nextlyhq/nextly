@@ -499,6 +499,12 @@ describe("MediaService", () => {
     });
 
     it("records the admin thumbnails and main color, and hands none of them out", async () => {
+      mockStorageUpload.mockImplementation(
+        async (_buffer: Buffer, options: { filename: string }) => ({
+          url: `https://test.com/${options.filename}`,
+          path: options.filename,
+        })
+      );
       const result = await mediaService.uploadMedia({
         file: Buffer.from("image-data"),
         filename: "photo.jpg",
