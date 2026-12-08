@@ -83,7 +83,6 @@ import { noticesReadyFor } from "../../services/lib/notices-ready";
 import type { NoticesService } from "../notices/notices-service";
 
 import { documentLockKey } from "./lock-key";
-import { DOCUMENT_TAKEOVER_NOTICE } from "./takeover-notice";
 import {
   DOCUMENT_LOCK_RENEW_MARGIN_SECONDS,
   DOCUMENT_LOCK_TTL_SECONDS,
@@ -334,6 +333,17 @@ async function recordIfDisplaced(
   );
 }
 
+/**
+ * The notices service, where a takeover can tell the person it displaces.
+ * The kind is loaded when a takeover is asked for, not with the repository,
+ * for the reason `recordIfDisplaced` loads the takeover's event lazily: its
+ * reads of documents and people are heavy, and a takeover is rare.
+ */
+async function takeoverNotices(): Promise<NoticesService | null> {
+  const { DOCUMENT_TAKEOVER_NOTICE } = await import("./takeover-notice");
+  return noticesReadyFor(DOCUMENT_TAKEOVER_NOTICE);
+}
+
 /** Whether this existing claim may be replaced by the caller's. */
 function isTakeable(
   existing: LockRow,
@@ -475,10 +485,7 @@ export async function acquireDocumentLock(
   // Whether a takeover can tell the person it displaces, asked on the pool
   // before the transaction opens: inside it, the notices service cannot look.
   // Only a takeover displaces anyone, so only a takeover asks.
-  const notices =
-    options?.takeover === true
-      ? await noticesReadyFor(DOCUMENT_TAKEOVER_NOTICE)
-      : null;
+  const notices = options?.takeover === true ? await takeoverNotices() : null;
 
   return adapter.transaction(async ctx => {
     // 🔴 INSERT FIRST, then lock. `lockRow` issues `SELECT ... FOR UPDATE`, and

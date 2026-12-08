@@ -17,7 +17,7 @@ process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
   "test-secret-must-be-at-least-32-characters-long!!";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { defineCollection, defineSingle, text } from "../../../config";
 import { container } from "../../../di/container";
@@ -40,6 +40,7 @@ import type { DocumentRef } from "../types";
 let current: TestNextly | undefined;
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await current?.destroy();
   current = undefined;
 });
@@ -253,6 +254,65 @@ describe.each(getConfiguredTestDialects())(
         subject: { link: null, gone: true },
       });
       expect(JSON.stringify(shown)).not.toContain("Homepage");
+    });
+
+    it("takes the document over when nobody can be told", async () => {
+      await boot(dialect);
+      await person(app(), "ada", EDITS);
+      await person(app(), "grace", EDITS);
+      const ref = await post("Homepage");
+      await claim(ref, asPerson("ada"));
+      // The notices table is not there (a site before its schema step).
+      vi.spyOn(
+        container.get<NoticesService>("noticesService"),
+        "ready"
+      ).mockResolvedValue(false);
+
+      await claim(ref, asPerson("grace"), { takeover: true });
+
+      expect((await readDocumentLock(app().adapter, ref))?.ownerId).toBe(
+        "grace"
+      );
+      expect(await storedTakeovers()).toEqual([]);
+    });
+
+    it("rolls the takeover back when its item cannot be written", async () => {
+      await boot(dialect);
+      await person(app(), "ada", EDITS);
+      await person(app(), "grace", EDITS);
+      const ref = await post("Homepage");
+      await claim(ref, asPerson("ada"));
+      // The item stands or falls with the takeover, as its history event does.
+      vi.spyOn(
+        container.get<NoticesService>("noticesService"),
+        "record"
+      ).mockRejectedValue(new Error("notices are down"));
+
+      await expect(
+        acquireDocumentLock(app().adapter, ref, asPerson("grace"), {
+          takeover: true,
+        })
+      ).rejects.toThrow("notices are down");
+
+      expect((await readDocumentLock(app().adapter, ref))?.ownerId).toBe("ada");
+    });
+
+    it("takes the document from a holder whose account is gone, telling nobody", async () => {
+      await boot(dialect);
+      await person(app(), "ada", EDITS);
+      await person(app(), "grace", EDITS);
+      const ref = await post("Homepage");
+      await claim(ref, asPerson("ada"));
+      await app().adapter.delete("users", {
+        and: [{ column: "id", op: "=", value: "ada" }],
+      });
+
+      await claim(ref, asPerson("grace"), { takeover: true });
+
+      expect((await readDocumentLock(app().adapter, ref))?.ownerId).toBe(
+        "grace"
+      );
+      expect(await storedTakeovers()).toEqual([]);
     });
   }
 );

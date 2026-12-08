@@ -11,7 +11,7 @@
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
 import { container } from "../../di/container";
-import { databaseRunAs } from "../../domains/jobs/jobs-runner";
+import { databaseRunAs } from "../../domains/jobs/job-run-as";
 import { NextlyError } from "../../errors";
 import { resolveRunAs } from "../../shared/lib/resolve-run-as";
 import type { ReadCaller } from "../dashboard/readable-resources";

@@ -33,6 +33,7 @@ import {
 import { UserAccountService } from "../../users/services/user-account-service";
 import { UserQueryService } from "../../users/services/user-query-service";
 import type { AcceptedInvite } from "../invite-accepted-notice";
+import { senderOfInvite } from "../invite-sender";
 import { generateInviteTokenValue, hashInviteToken } from "../lib/invite-token";
 
 import {
@@ -1228,10 +1229,12 @@ export class AuthService extends BaseService {
 
     const passwordHash = await this.passwordDigester.hash(newPassword);
 
-    // Whether the person who sent the invite can be told it was accepted,
-    // asked on the pool before anything is written.
-    const telling =
-      invite.invitedBy === null ? null : await this.inviterTelling();
+    // Who sent the invite, and whether they can be told it was accepted,
+    // asked on the pool before anything is written. Read apart from the
+    // token's lookup, so a site that has not run the schema step adding the
+    // sender still accepts every invite, and tells nobody.
+    const invitedBy = await senderOfInvite(this.adapter, invite.id);
+    const telling = invitedBy === null ? null : await this.inviterTelling();
 
     // Claim the token before touching the account. Two acceptances can both
     // pass the read above; the conditional update lets exactly one flip
@@ -1304,11 +1307,11 @@ export class AuthService extends BaseService {
     // carries "an established password was rotated" semantics and its listeners
     // (e.g. a security-notification email) would be wrong for a first set.
 
-    if (telling !== null && invite.invitedBy !== null) {
+    if (telling !== null && invitedBy !== null) {
       const accepted = {
         inviteId: invite.id,
         userId: invite.userId,
-        invitedBy: invite.invitedBy,
+        invitedBy,
       };
       // Once the acceptance is durable, and on the pool: the transaction above
       // is Drizzle's own and cannot carry the notices write. A failure here
@@ -1565,16 +1568,13 @@ export class AuthService extends BaseService {
   /** The unused invite stored for `token`, if any. */
   private async findUnusedInviteToken(
     token: string
-  ): Promise<
-    | { id: number; userId: string; expires: Date; invitedBy: string | null }
-    | undefined
-  > {
+  ): Promise<{ id: number; userId: string; expires: Date } | undefined> {
     const tokenHash = hashInviteToken(token);
     try {
       return await this.db.query.userInviteTokens.findFirst({
         // rqb v2 object filter (drizzle v1): unused invite for this hash.
         where: { tokenHash, usedAt: { isNull: true } },
-        columns: { id: true, userId: true, expires: true, invitedBy: true },
+        columns: { id: true, userId: true, expires: true },
       });
     } catch (error) {
       throw NextlyError.fromDatabaseError(toDbError(this.dialect, error));

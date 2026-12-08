@@ -935,6 +935,9 @@ export class UserMutationService extends BaseService {
     if (actor?.id === undefined) return null;
     if (actor.type === "user") return actor.id;
     if (actor.type !== "apiKey") return null;
+    // A key request whose key id was not resolved carries its maker's user id
+    // instead (`actorFromAuthContext`); no key has that id, so it keeps no
+    // sender, and nobody is told rather than someone guessed.
     const [key] = await this.adapter.select<{ userId: unknown }>("api_keys", {
       columns: ["userId"],
       where: { and: [{ column: "id", op: "=", value: actor.id }] },

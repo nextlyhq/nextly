@@ -95,6 +95,27 @@ async function senderOf(userId: string): Promise<unknown> {
   return row?.invitedBy;
 }
 
+/** Whether the invite for `userId` has been spent. */
+async function inviteUsed(userId: string): Promise<boolean> {
+  const [row] = await app().adapter.select<{ usedAt: unknown }>(
+    "user_invite_tokens",
+    {
+      columns: ["usedAt"],
+      where: { and: [{ column: "userId", op: "=", value: userId }] },
+    }
+  );
+  return row?.usedAt !== null && row?.usedAt !== undefined;
+}
+
+/** Whether the account `userId` has a password set. */
+async function hasPassword(userId: string): Promise<boolean> {
+  const [row] = await app().adapter.select<{ passwordHash: unknown }>("users", {
+    columns: ["passwordHash"],
+    where: { and: [{ column: "id", op: "=", value: userId }] },
+  });
+  return typeof row?.passwordHash === "string" && row.passwordHash !== "";
+}
+
 /** The person's Inbox, as the list shows it. */
 async function inboxOf(userId: string) {
   return (
@@ -222,6 +243,25 @@ describe.each(getConfiguredTestDialects())(
       expect(warn).not.toHaveBeenCalled();
     });
 
+    it("accepts an invite before the schema step adds the sender, telling nobody", async () => {
+      await boot(dialect);
+      await person(app(), "sara", [["read", "users"]]);
+      // An invite sent before the upgrade, accepted on the new code before its
+      // schema step has run: the invites table has no sender column.
+      const pending = await invite("Lin", { type: "user", id: "sara" });
+      await app().adapter.executeQuery(
+        "ALTER TABLE user_invite_tokens DROP COLUMN invited_by"
+      );
+
+      await expect(
+        auth().acceptInvite(pending.token, PASSWORD)
+      ).resolves.toEqual({ userId: pending.userId });
+
+      expect(await inviteUsed(pending.userId)).toBe(true);
+      expect(await hasPassword(pending.userId)).toBe(true);
+      expect(await storedAcceptances()).toEqual([]);
+    });
+
     it("keeps the acceptance when the item cannot be written, and logs it", async () => {
       await boot(dialect);
       await person(app(), "sara", [["read", "users"]]);
@@ -238,6 +278,9 @@ describe.each(getConfiguredTestDialects())(
       await expect(auth().acceptInvite(token, PASSWORD)).resolves.toEqual({
         userId,
       });
+      // The acceptance committed: the link is spent and the password set.
+      expect(await inviteUsed(userId)).toBe(true);
+      expect(await hasPassword(userId)).toBe(true);
 
       expect(warn).toHaveBeenCalledWith(
         "The inviter could not be told their invite was accepted",
