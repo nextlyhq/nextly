@@ -180,6 +180,27 @@ describe("plugins' kinds across a dev reload", () => {
     expect(registeredNoticeKind(NEW.key)).toBeDefined();
   });
 
+  it("refuses a reload that keeps a key and changes what it is about, keeping the old kind", () => {
+    publishPluginNoticeKinds([{ plugin: "@acme/billing", kind: OLD }]);
+    const reload = stagePluginNoticeKinds();
+    const moved = definePluginNoticeKind({
+      ...OLD,
+      subjectType: "payment",
+    });
+    expect(() =>
+      publishPluginNoticeKinds([{ plugin: "@acme/billing", kind: moved }])
+    ).toThrow(
+      expect.objectContaining({
+        logContext: expect.objectContaining({
+          reason: "notice-kind-key-taken",
+        }),
+      })
+    );
+    // The reload is abandoned, as a failed one is.
+    reload.abandon();
+    expect(registeredNoticeKind(OLD.key)?.subjectType).toBe("thing");
+  });
+
   it("keeps the kinds as they were when the reload is refused", () => {
     publishPluginNoticeKinds([{ plugin: "@acme/billing", kind: OLD }]);
     const reload = stagePluginNoticeKinds();

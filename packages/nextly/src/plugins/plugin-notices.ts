@@ -37,9 +37,9 @@ import {
 import type { NoticesService } from "../domains/notices/notices-service";
 import { NextlyError } from "../errors/nextly-error";
 import { getNextlyLogger } from "../observability/logger";
-import { inPluginOwnTransaction } from "../shared/lib/plugin-transaction-scope";
 
 import type { PluginTransaction } from "./database/plugin-database";
+import { pluginTransactionInFlow } from "./database/plugin-transaction-in-flow";
 import { linkedTransaction } from "./database/plugin-transaction-link";
 
 /**
@@ -356,26 +356,38 @@ function assertAddressing(kind: NoticeKind<unknown>, input: RecordInput): void {
 }
 
 /**
- * Refuse a call made inside the plugin's own `ctx.db.transaction` without
- * that transaction's handle, which a record never takes. Its write would
- * otherwise go in a transaction of its own that joins the plugin's, landing
+ * Refuse a call made inside any transaction the calling code runs in, unless
+ * it passes that transaction's handle, which a record never does. That is a
+ * plugin's own `ctx.db.transaction`, a handler bound to a transaction (an
+ * in-transaction hook, a queued email's change), and core's own transaction
+ * a plugin's hook runs in: the flow marker every binding of a plugin's
+ * database sets, and the adapter's own frame for the rest. Its write would
+ * otherwise go in a transaction of its own that joins the open one, landing
  * an item and its email inside work that may roll back; and a record reads
  * whom it reaches on the pool, which on a pool of one connection waits for
- * the connection the plugin's transaction holds. A record is made once the
- * plugin's transaction is over; a fix passes `tx`.
+ * the connection the open transaction holds. A record is made once the
+ * transaction is over; a fix inside one passes its `tx`.
  */
 function outsidePluginTransaction(
   kind: NoticeKind<unknown>,
   operation: "record" | "resolve"
 ): undefined {
-  if (!inPluginOwnTransaction()) return undefined;
+  if (!insideATransaction()) return undefined;
   throw NextlyError.invalidInput({
     message:
       operation === "record"
-        ? `The Inbox kind "${kind.key}" was recorded inside a ctx.db.transaction callback: record it once the transaction is over, as a record reads whom it reaches first.`
-        : `The Inbox kind "${kind.key}" was used inside a ctx.db.transaction callback without its "tx": pass the handle the callback received.`,
+        ? `The Inbox kind "${kind.key}" was recorded inside a transaction: record it once the transaction is over, as a record reads whom it reaches first.`
+        : `The Inbox kind "${kind.key}" was fixed inside a transaction without its "tx": pass the handle the ctx.db.transaction callback or in-transaction handler received, or fix it once the transaction is over.`,
     logContext: { noticeKind: kind.key, operation },
   });
+}
+
+/** Whether the calling code runs inside a transaction it can see. */
+function insideATransaction(): boolean {
+  return (
+    pluginTransactionInFlow() !== undefined ||
+    getService("adapter").inTransaction()
+  );
 }
 
 /**

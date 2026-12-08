@@ -367,6 +367,9 @@ Each kind says:
   and only if the person hasn't read it, marked it Done, or seen the alert fixed by then
   (`emailTiming: "ifUnread"`, the one timing a plugin's kind may use). A repeat that changes it
   brings it back unread in the Inbox, without a second email.
+- **What it is about**, `subjectType`, such as `invoice`. A kind's key and subject type are permanent
+  once items of it exist: stored items keep both, and are fixed by both. A different subject needs a
+  new key, and a dev reload that changes a kind's subject type under the same key is refused.
 - **Its words**: `label`, the name people choose it by, and `render`, its text. In the Inbox its
   items carry the plugin's name as their source.
 - **For an alert, how it is fixed**: the plugin calls `ctx.notices.resolve(kind, { subjectId })`
@@ -385,11 +388,13 @@ it off.
 kind, data its schema refuses, the database) rejects and is logged with the plugin and the kind;
 nothing else is undone. Each person's item is written on its own, so the plugin's own write stands.
 
-A record is never made in the plugin's own transaction: it reads whom it reaches first, and writes
-each person's item on its own. Record once the plugin's `ctx.db.transaction` is over (a subscriber
-to an event the plugin emitted with `tx` runs then); inside the callback, a record is refused. A fix
-may be made in it: pass `tx`, the handle the callback receives, to `ctx.notices.resolve`, and the
-fix stands or falls with the plugin's writes; inside the callback, a fix without `tx` is refused. A
+A record is never made inside a transaction: it reads whom it reaches first, and writes each
+person's item on its own. Inside one (a `ctx.db.transaction` callback, an `onInTransaction` hook,
+or core's own write a hook runs in), a record is refused. Record once the transaction is over: from
+a hook's `afterCommit`, or from a subscriber to an event the plugin emitted with `tx`, which runs
+then. A fix may be made inside one: pass `tx`, the handle the callback or in-transaction hook
+receives, to `ctx.notices.resolve`, and the fix stands or falls with that transaction; without
+`tx`, a fix inside a transaction is refused. A
 plugin's items follow every rule on this page: read state, settings, repeats and groups, Done and how
 long they are kept.
 

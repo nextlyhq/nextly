@@ -28,36 +28,3 @@ export function runInPluginTransaction<T>(work: () => Promise<T>): Promise<T> {
 export function inPluginTransaction(): boolean {
   return pluginTransaction.getStore() === true;
 }
-
-/**
- * The same question asked on every dialect, where the marker above is set on
- * SQLite alone (it answers for side effects only SQLite's single connection
- * makes a plugin's rollback reach). A write a core service would make in a
- * transaction of its own joins the plugin's as a savepoint on PostgreSQL and
- * MySQL too, so a service whose write must not ride on the plugin's
- * transaction asks this one.
- */
-const pluginOwnTransaction = new AsyncLocalStorage<{ open: boolean }>();
-
-/**
- * Run `work` marked as a plugin's `ctx.db.transaction`, on any dialect. The
- * mark is a live scope, closed when `work` settles: work the transaction
- * holds until it commits (an event's delivery, any `afterCommit` effect)
- * keeps the async context it was registered in, and must read as outside
- * once it runs, since by then the transaction is over.
- */
-export async function runInPluginOwnTransaction<T>(
-  work: () => Promise<T>
-): Promise<T> {
-  const scope = { open: true };
-  try {
-    return await pluginOwnTransaction.run(scope, work);
-  } finally {
-    scope.open = false;
-  }
-}
-
-/** True while the caller runs inside a plugin's `ctx.db.transaction`, on any dialect. */
-export function inPluginOwnTransaction(): boolean {
-  return pluginOwnTransaction.getStore()?.open === true;
-}

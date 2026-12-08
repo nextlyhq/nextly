@@ -23,6 +23,8 @@ const fakes = vi.hoisted(() => ({
   snapshot: false,
   /** What the table probe through a plugin's transaction throws, if anything. */
   probeError: null as Error | null,
+  /** Whether the caller runs inside a transaction of core's. */
+  inCoreTransaction: false,
 }));
 
 // A plugin's transaction handle, as the link answers for it: whether it is a
@@ -76,6 +78,9 @@ vi.mock("../di/service-access", () => ({
       return {
         transaction: async (work: (tx: unknown) => unknown) =>
           work("adapter-tx"),
+        // Whether the calling flow is inside a transaction on the adapter:
+        // core's own, which a plugin's ordinary hook may run in.
+        inTransaction: () => fakes.inCoreTransaction,
       };
     }
     throw new Error(`no service ${name}`);
@@ -89,7 +94,7 @@ import {
 } from "../domains/notices/notice-kinds";
 import { NextlyError } from "../errors/nextly-error";
 import { setNextlyLogger } from "../observability/logger";
-import { runInPluginOwnTransaction } from "../shared/lib/plugin-transaction-scope";
+import { runInPluginTransactionFlow } from "./database/plugin-transaction-in-flow";
 
 import { pluginNoticesOf, type PluginNoticesApi } from "./plugin-notices";
 
@@ -137,6 +142,7 @@ beforeEach(() => {
   fakes.migrated = true;
   fakes.snapshot = false;
   fakes.probeError = null;
+  fakes.inCoreTransaction = false;
   warned.length = 0;
   setNextlyLogger({
     error: () => undefined,
@@ -490,11 +496,27 @@ describe("inside the plugin's own transaction", () => {
     ],
   ])("refuses %s, writing nothing", async (_what, call, words) => {
     const error = await rejection(
-      runInPluginOwnTransaction(async () => call())
+      runInPluginTransactionFlow({}, async () => call())
     );
     expect(error.publicMessage).toContain(words);
     expect(fakes.recorded).toEqual([]);
     expect(fakes.resolved).toEqual([]);
+  });
+
+  it("refuses a record inside core's own transaction, which a plugin's hook may run in", async () => {
+    fakes.inCoreTransaction = true;
+    const error = await rejection(
+      notices().record(PAID, {
+        to: ["ana"],
+        subjectId: "inv-1",
+        occurrence: "paid",
+        data: { number: "1001" },
+      })
+    );
+    expect(error.publicMessage).toContain(
+      "record it once the transaction is over"
+    );
+    expect(fakes.recorded).toEqual([]);
   });
 
   it("takes the same calls outside it (positive control)", async () => {

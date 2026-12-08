@@ -607,6 +607,22 @@ export function publishPluginNoticeKinds(
         },
       });
     }
+    // A key is permanent once notices of it exist, and so is what they are
+    // about: stored notices keep the subject type they were written with, and
+    // fixing and reconciling them asks it. A reload that keeps the key and
+    // changes the subject type is refused, as `registerNoticeKind` refuses it,
+    // so the reload is abandoned and the kind stays as it was.
+    const existing = kinds.get(kind.key) ?? pluginKinds.get(kind.key)?.kind;
+    if (existing !== undefined && existing.subjectType !== kind.subjectType) {
+      throw NextlyError.internal({
+        logContext: {
+          detail: `Plugin "${plugin}" declares the Inbox kind "${kind.key}" about "${kind.subjectType}", but it is registered about "${existing.subjectType}". Give the new subject a new key.`,
+          reason: "notice-kind-key-taken",
+          plugin,
+          key: kind.key,
+        },
+      });
+    }
     next.set(kind.key, { plugin, kind });
   }
   // Held while a dev reload runs (`stagePluginNoticeKinds`): installed only

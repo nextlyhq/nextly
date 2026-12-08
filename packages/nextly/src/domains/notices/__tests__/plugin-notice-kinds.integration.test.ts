@@ -15,6 +15,7 @@
  */
 import { afterEach, describe, expect, it } from "vitest";
 
+import { defineCollection, text } from "../../../config";
 import { container } from "../../../di/container";
 import { seedPermissionsAndRolePresets } from "../../../init/seed-permissions";
 import {
@@ -52,6 +53,12 @@ import {
 } from "./fixtures/billing-plugin";
 
 let current: TestNextly | undefined;
+
+/** A collection of the site's, whose writes run a plugin's hooks. */
+const invoices = defineCollection({
+  slug: "pnk_invoices",
+  fields: [text({ name: "number" })],
+});
 
 afterEach(async () => {
   await current?.destroy();
@@ -144,6 +151,7 @@ describe.each(getConfiguredTestDialects())(
       const billing = billingPlugin();
       current = await createTestNextly({
         dialect,
+        collections: [invoices],
         plugins: [billing.plugin, shopPlugin()],
       });
       const who = await people(current);
@@ -155,6 +163,7 @@ describe.each(getConfiguredTestDialects())(
         ctx: ctx!,
         db: billing.context().db,
         events: billing.context().events,
+        hooks: billing.context().hooks,
         settled: billing.settled,
       };
     }
@@ -418,6 +427,67 @@ describe.each(getConfiguredTestDialects())(
         // Delivered after the commit, so not refused as inside the transaction.
         expect(settled).toEqual(["recorded"]);
         expect(await recipients(t, INVOICE_PAID.key)).toEqual([who.admin]);
+      });
+
+      it("refuses a record and an untied fix from an in-transaction hook, fixes with its db, and records after the commit", async () => {
+        const { t, who, ctx, hooks } = await site();
+        await ctx.record(PAYMENTS_FAILING, {
+          subjectId: "stripe",
+          occurrence: "1",
+          data: { gateway: "Stripe" },
+        });
+        const inside: string[] = [];
+        const settle = (call: () => Promise<unknown>) =>
+          call().then(
+            () => "done",
+            (error: unknown) =>
+              error instanceof Error ? error.message : String(error)
+          );
+        hooks.onInTransaction(invoices.slug, async ({ operation, db }) => {
+          if (operation !== "create") return;
+          inside.push(
+            await settle(() =>
+              ctx.record(INVOICE_PAID, { to: [who.admin], ...PAID("1001") })
+            ),
+            await settle(() =>
+              ctx.resolve(PAYMENTS_FAILING, { subjectId: "stripe" })
+            ),
+            await settle(() =>
+              ctx.resolve(PAYMENTS_FAILING, { subjectId: "stripe", tx: db })
+            )
+          );
+        });
+        // An ordinary hook's after-commit work runs once the write is over.
+        const after: string[] = [];
+        hooks.on("afterCreate", invoices.slug, async hook => {
+          await hook.afterCommit?.(async () => {
+            after.push(
+              await settle(() =>
+                ctx.record(INVOICE_PAID, {
+                  to: [who.admin],
+                  ...PAID("1002"),
+                })
+              )
+            );
+          });
+        });
+        await t.nextly.create({
+          collection: invoices.slug,
+          data: { number: "1001" },
+        });
+        await t.events.settle();
+        expect(inside[0]).toContain("record it once the transaction is over");
+        expect(inside[1]).toContain('without its "tx"');
+        expect(inside[2]).toBe("done");
+        await expect.poll(() => after).toEqual(["done"]);
+        // The fix in the hook's transaction committed with the write.
+        expect(
+          (await stored(t, PAYMENTS_FAILING.key)).every(row => !row.open)
+        ).toBe(true);
+        // Only the record from after the commit was stored.
+        expect(
+          (await stored(t, INVOICE_PAID.key)).map(row => row.subjectId)
+        ).toEqual(["inv-1002"]);
       });
 
       it("refuses a fix on a read-only snapshot transaction", async () => {
