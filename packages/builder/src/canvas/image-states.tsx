@@ -63,7 +63,6 @@ import {
 } from "lucide-react";
 import * as React from "react";
 
-import type { EditorState } from "../store/editor-state";
 import type { Rect } from "../geometry";
 import type {
   ContentServices,
@@ -75,6 +74,7 @@ import {
 } from "../inspector/content/gallery-pictures";
 import { lockViewOf, propIsWritable } from "../inspector/inspector";
 import { CANVAS_ROOT_CLASS } from "../shell-state";
+import type { EditorState } from "../store/editor-state";
 
 import { nodeAddressOf, nodeElement } from "./canvas-addressing";
 import { CHROME_ATTRIBUTE } from "./canvas-chrome";

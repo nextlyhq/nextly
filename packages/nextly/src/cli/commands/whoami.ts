@@ -28,6 +28,7 @@ import { readFurtherEnvironment } from "../environment";
 import { exitWithError, printCliError } from "../errors";
 import {
   firstAdminMissing,
+  firstAdminWhere,
   localOwnerExitStatus,
   localOwnerNotFound,
 } from "../errors/areas/local-owner";
@@ -129,6 +130,18 @@ async function choose(
 }
 
 /**
+ * The answer where the database on this machine has no administrator yet: the command line acts
+ * as no one, and where the first one is made. Exit 2, as wherever it acts as no one.
+ */
+function noAdministratorYet(io: Pick<WhoamiIo, "database" | "write">): 2 {
+  io.write(
+    `local · ${databaseText(io.database)} · acts as no one yet: there is no administrator`
+  );
+  io.write(`Next: ${firstAdminWhere()}.`);
+  return 2;
+}
+
+/**
  * Runs the command; resolves to its exit code: 0 with a person, 2 where it acts as no one.
  */
 export async function runWhoami(
@@ -150,10 +163,9 @@ export async function runWhoami(
   const opened = await io.open();
   // A database file not made yet has no one in it.
   if ("missing" in opened) {
-    return refuse(
-      logger,
-      firstAdminMissing(options.set === undefined ? "whoami" : "whoami --set")
-    );
+    return options.set === undefined
+      ? noAdministratorYet(io)
+      : refuse(logger, firstAdminMissing("whoami --set"));
   }
   try {
     if (options.set !== undefined) {
@@ -166,7 +178,12 @@ export async function runWhoami(
       ownersFolder: io.ownersFolder,
       command: "whoami",
     });
-    if (person.kind === "refused") return refuse(logger, person.error);
+    if (person.kind === "refused") {
+      // Before the first administrator whoami runs, as setup work does: no one is an answer.
+      return person.error.code === "FIRST_ADMIN_MISSING"
+        ? noAdministratorYet(io)
+        : refuse(logger, person.error);
+    }
     io.write(whoamiLine(io.database, person));
     return 0;
   } finally {

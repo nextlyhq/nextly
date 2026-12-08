@@ -43,7 +43,6 @@ import { PageRenderer, type PageRendererProps } from "@nextlyhq/blocks-react";
 import * as React from "react";
 import { createPortal } from "react-dom";
 
-import { BlockIconMark } from "./block-icon";
 import { siteSurface } from "../canvas/canvas-site-surface";
 import {
   isDetails,
@@ -55,6 +54,7 @@ import {
   isTextArea,
 } from "../canvas/dom-kind";
 
+import { BlockIconMark } from "./block-icon";
 import {
   MINIATURE_RENDER_WIDTH,
   MiniatureSurface,

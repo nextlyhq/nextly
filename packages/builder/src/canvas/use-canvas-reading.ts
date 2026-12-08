@@ -31,8 +31,8 @@
  */
 import * as React from "react";
 
-import type { EditorState } from "../store/editor-state";
 import { RENDERED_LENGTHS } from "../inspector/style-inspector/rendered-lengths";
+import type { EditorState } from "../store/editor-state";
 import {
   orientationOfElement,
   siteOrientationOf,

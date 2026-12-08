@@ -112,6 +112,13 @@ export interface ProvenanceWrite {
    */
   shapes?: ReadonlyMap<string, SharedStructureShape>;
   /**
+   * The containers among `values` whose value is a patch of what is stored, as a top-level
+   * component's instances are written: only the texts it gives are recorded. A text it leaves out
+   * is stored as it was and keeps its record; one it gives as empty is cleared; and the record of
+   * a text goes only with its instance, where the written list no longer holds that.
+   */
+  patchedContainers?: ReadonlySet<string>;
+  /**
    * Each of the document's languages' counters as they stand, read on the write's transaction:
    * what a copy's `sourceRevision` is compared with. Absent, no copy can be shown to come from
    * the source as it is.
@@ -337,6 +344,11 @@ type WriteWithTexts<T extends ProvenanceWrite = ProvenanceWrite> = T & {
   containers: ReadonlySet<string>;
   /** Every text those hold a place for, by its path. */
   texts: ReadonlySet<string>;
+  /**
+   * Every text a patched container's instances hold a place for, given or left out: what a
+   * patch keeps, so only a text whose instance is gone loses its record.
+   */
+  kept: ReadonlySet<string>;
 };
 
 /**
@@ -352,6 +364,7 @@ function withTexts<T extends ProvenanceWrite>(write: T): WriteWithTexts<T> {
   const values: Record<string, unknown> = { ...write.values };
   const claims: Record<string, ProvenanceClaim> = { ...write.claims };
   const texts = new Set<string>();
+  const kept = new Set<string>();
   const taken = new Set<string>();
   for (const address of documentTexts(write.values, {
     names: containers,
@@ -362,15 +375,27 @@ function withTexts<T extends ProvenanceWrite>(write: T): WriteWithTexts<T> {
     if (path.length > TRANSLATION_PROVENANCE_FIELD_PATH_LENGTH) continue;
     if (taken.has(compared)) continue;
     taken.add(compared);
-    texts.add(path);
     const at = unitValueIn(write.values, address);
+    // A text a patch leaves out is stored as it was: it is neither written nor cleared.
+    if (write.patchedContainers?.has(unitField(address)) === true) {
+      kept.add(path);
+      if (!at.found) continue;
+    }
+    texts.add(path);
     values[path] = at.found ? at.value : null;
     const claim =
       ownEntry(write.claims, path) ??
       ownEntry(write.claims, unitField(address));
     if (claim !== undefined) claims[path] = claim;
   }
-  return { ...write, values, claims, texts, containers: new Set(containers) };
+  return {
+    ...write,
+    values,
+    claims,
+    texts,
+    kept,
+    containers: new Set(containers),
+  };
 }
 
 /**
@@ -419,7 +444,10 @@ async function recordTranslationProvenance(
   ]);
 }
 
-/** Removes the record of each text a container written no longer holds, and answers their paths. */
+/**
+ * Removes the record of each text a container written no longer holds, and answers their paths.
+ * A patched container keeps the record of each text its instances still hold a place for.
+ */
 async function forgetGoneTexts(
   db: ProvenanceDb,
   write: WriteWithTexts,
@@ -431,7 +459,8 @@ async function forgetGoneTexts(
       path =>
         isTextPath(path) &&
         write.containers.has(fieldOfPath(path)) &&
-        !write.texts.has(path)
+        !write.texts.has(path) &&
+        !write.kept.has(path)
     ),
     existing
   );
@@ -503,6 +532,11 @@ async function judgeWritten(
 /**
  * What one field or text's own records say of the value a write gives it: that it loses its record
  * or is recorded, that it keeps the one it has, or that its container's is to say.
+ *
+ * A container written as a patch is never forgotten as a whole, though the patch holds no text of
+ * its own: it leaves out the texts stored in the container, whose values stay live, and their
+ * records stay with them, as does the container's own. A text the patch gives as blank is cleared
+ * on its own, as any text is.
  */
 function judgedByRecords(
   write: WriteWithTexts,
@@ -510,7 +544,9 @@ function judgedByRecords(
   existing: ReadonlyMap<string, RecordedPath>,
   live: ReadonlyMap<string, RecordedPath> | undefined
 ): "forgotten" | "changed" | "kept" | "container" {
-  if (holdsNothingHere(write, field)) return "forgotten";
+  if (holdsNothingHere(write, field)) {
+    return write.patchedContainers?.has(field) === true ? "kept" : "forgotten";
+  }
   if (ownEntry(write.claims, field) !== undefined) return "changed";
   const fingerprint = writtenFingerprint(write, field);
   const isOf = (record: RecordedPath | undefined) =>
@@ -1296,13 +1332,18 @@ function isSourceText(write: ProvenanceWrite, field: string): boolean {
  * Forgets the live record of each translation a published draft cleared, and answers their paths.
  * A cleared value has no record in the draft to put live, so nothing else takes the place of the
  * one that describes the value it replaced. A field the publish does not write has no value here.
+ * A container written as a patch is not a cleared field, whatever its patch holds: the texts the
+ * patch leaves out were not cleared, and their live records stay.
  */
 async function forgetCleared(
   db: ProvenanceDb,
   write: ProvenanceWrite
 ): Promise<string[]> {
   const cleared = Object.keys(write.values).filter(
-    field => write.values[field] !== undefined && holdsNothingHere(write, field)
+    field =>
+      write.values[field] !== undefined &&
+      write.patchedContainers?.has(field) !== true &&
+      holdsNothingHere(write, field)
   );
   if (cleared.length === 0) return [];
   const existing = await recordedPaths(db, { ...write, partState: "live" });
@@ -1482,11 +1523,35 @@ interface WrittenStructure {
   /** The structure written, as stored (JSON text allowed). */
   structure: unknown;
   shape: SharedStructureShape;
+  /**
+   * Whether a structure written as `null` is an instance the write removed, which then holds no
+   * row and no text. A placed component's is: its field is `null` once its instance is deleted.
+   * A container's own structure is one for every language and is `null` where nothing was ever
+   * written in it: its texts are still places to translate, and their records stay.
+   */
+  clearedRemoves?: boolean;
+}
+
+/**
+ * Whether a value a write gives a container is an explicit clear of it: `null`, or an empty list
+ * for a repeater. A clear removes what the container held; it is not a patch of it, so nothing
+ * it held is kept as left out.
+ */
+export function clearsContainer(
+  value: unknown,
+  shape: { kind: string } | undefined
+): boolean {
+  return (
+    value === null ||
+    (shape?.kind === "repeater" && Array.isArray(value) && value.length === 0)
+  );
 }
 
 /** Every path a record of a row or a text in a structure may be kept under. */
 function pathsInStructure(written: WrittenStructure): Set<string> {
   const { field, structure, shape } = written;
+  // An instance the write removed holds no row and no text.
+  if (written.clearedRemoves === true && structure === null) return new Set();
   const texts = documentTexts(
     { [field]: structure },
     { names: [field], shapes: new Map([[field, shape]]) }
@@ -1509,7 +1574,8 @@ function pathsInStructure(written: WrittenStructure): Set<string> {
  * its records go with it everywhere, as its text does (`pruneOverlaysOfRemovedRows`), rather than
  * lingering as those of a row a language no longer has. A held draft's records are its own, and go
  * live or are discarded with it. With `sources` (where the table that keeps source text is there),
- * the text only those records named goes too.
+ * the text only those records named goes too. A structure written `clearedRemoves` and as `null`
+ * is an instance the write removed: every record under its field goes.
  *
  * @experimental
  */
