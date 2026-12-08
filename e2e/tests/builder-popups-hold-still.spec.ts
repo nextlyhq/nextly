@@ -148,7 +148,16 @@ async function holdsThrough(
     popup: Locator;
     using: (
       popup: Locator
-    ) => Promise<{ pointer: Locator; change: () => Promise<void> }>;
+    ) => Promise<{
+      pointer: Locator;
+      change: () => Promise<void>;
+      /**
+       * The height the change moves, where it is not the popup's own: a
+       * popup held to its room gives the change's height up from a part
+       * that scrolls inside it.
+       */
+      height?: () => Promise<number>;
+    }>;
   }
 ): Promise<void> {
   const from = await boxOf(opener);
@@ -164,11 +173,14 @@ async function holdsThrough(
 
   // Asked first: setting up may itself add or take away a row, and the
   // baseline below is what the change is measured from.
-  const { pointer, change } = await using(popup);
+  const used = await using(popup);
+  const { pointer, change } = used;
+  const contentHeight =
+    used.height ?? (() => popup.evaluate(element => element.scrollHeight));
   await settled(page);
   const side = await popup.getAttribute("data-nx-popup-side");
   const before = await boxOf(popup);
-  const height = await popup.evaluate(element => element.scrollHeight);
+  const height = await contentHeight();
   // Scrolled into view first: Playwright scrolls a control into view before
   // it acts on it, which would move it inside a popup that scrolls.
   await pointer.scrollIntoViewIfNeeded();
@@ -176,9 +188,7 @@ async function holdsThrough(
   const at = await boxOf(pointer);
   await change();
   await settled(page);
-  await expect
-    .poll(() => popup.evaluate(element => element.scrollHeight))
-    .not.toBe(height);
+  await expect.poll(contentHeight).not.toBe(height);
   await settled(page);
 
   const after = await boxOf(popup);
@@ -604,6 +614,12 @@ test.describe("a builder popup holds still while its content changes", () => {
             await number.press("Enter");
             await expect(popup.getByRole("alert")).toBeVisible();
           },
+          // Opened low, the popup is held to its room, and its presets give
+          // up the height the refusal takes, scrolling inside themselves.
+          height: () =>
+            popup
+              .locator(".nx-spacing-popover__presets")
+              .evaluate(element => element.clientHeight),
         };
       },
     });
