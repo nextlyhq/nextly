@@ -33,7 +33,9 @@ function install(
     confirm?: "valid" | "invalid";
     save?: () => Promise<void>;
     /** What creating the account does instead of making it. */
-    create?: "throws" | "lost-the-race";
+    create?: "throws" | "lost-the-race" | "commits-then-throws";
+    /** The first token check's verdict, where setup needs a token. */
+    verify?: "valid" | "invalid";
   } = {}
 ) {
   const steps: string[] = [];
@@ -62,6 +64,11 @@ function install(
         throw new Error("the address is already taken");
       }
       if (options.create === "lost-the-race") return null;
+      if (options.create === "commits-then-throws") {
+        // The account and its role are committed, then a later step fails.
+        administrator = true;
+        throw new Error("the database went away while seeding");
+      }
       administrator = true;
       return { id: "u1", email: data.email, name: data.name };
     }
@@ -80,7 +87,7 @@ function install(
     hasAdministrator: async () => administrator,
     setupToken: {
       required: options.tokenRequired ?? false,
-      verify: async () => "valid",
+      verify: async () => options.verify ?? "valid",
       confirm: async () => options.confirm ?? "valid",
       spend: async () => {
         steps.push("spend");
@@ -185,6 +192,48 @@ describe("setup stores the usage data choice", () => {
       handleSetup(setupRequest({ shareUsageData: false }), deps)
     ).rejects.toThrow("the address is already taken");
     expect(steps).toEqual(["save:false", "create", "undo", "release"]);
+  });
+
+  it("keeps the choice when the account was made before a later step failed", async () => {
+    const { deps, steps } = install({ create: "commits-then-throws" });
+    await expect(
+      handleSetup(setupRequest({ shareUsageData: false }), deps)
+    ).rejects.toThrow("the database went away while seeding");
+    // An administrator exists, made with this choice: nothing is taken back.
+    expect(steps).toEqual(["save:false", "create", "release"]);
+  });
+
+  it("stores nothing when the setup token is refused at the first check", async () => {
+    const { deps, usageData, createSuperAdmin } = install({
+      tokenRequired: true,
+      verify: "invalid",
+    });
+    const res = await handleSetup(
+      setupRequest({ shareUsageData: false, setupToken: "wrong" }),
+      deps,
+      { limitWithoutValidToken: async () => null }
+    );
+    expect(res.status).toBe(403);
+    expect(await errorCode(res)).toBe("SETUP_TOKEN_REQUIRED");
+    expect(usageData.save).not.toHaveBeenCalled();
+    expect(createSuperAdmin).not.toHaveBeenCalled();
+  });
+
+  it("stores nothing when the request is rate-limited", async () => {
+    const { deps, usageData, createSuperAdmin } = install({
+      tokenRequired: true,
+      verify: "invalid",
+    });
+    const res = await handleSetup(
+      setupRequest({ shareUsageData: false, setupToken: "wrong" }),
+      deps,
+      {
+        limitWithoutValidToken: async () => new Response(null, { status: 429 }),
+      }
+    );
+    expect(res.status).toBe(429);
+    expect(usageData.save).not.toHaveBeenCalled();
+    expect(createSuperAdmin).not.toHaveBeenCalled();
   });
 
   it("puts the choice back when another setup made the administrator first", async () => {

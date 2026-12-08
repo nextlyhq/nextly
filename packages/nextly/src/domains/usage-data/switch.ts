@@ -61,6 +61,14 @@ const StoredSwitch = z.object({
 type StoredSwitch = z.infer<typeof StoredSwitch>;
 
 /**
+ * The record {@link storeFirstAdminSwitch} wrote, answered so a caller can
+ * later tell whether the stored switch is still the one it wrote.
+ *
+ * @experimental
+ */
+export type FirstAdminSwitchRecord = StoredSwitch;
+
+/**
  * How the switch reads: the stored choice (or where an unset one starts),
  * the variable locking it, and when and how it last changed. Never who: the
  * activity row names them, to whoever may read settings.
@@ -205,7 +213,10 @@ export async function firstAdminUsageStart(
  * @experimental
  */
 export async function saveFirstAdminChoice(
-  meta: Pick<MetaService, "set" | "getEntry" | "delete">,
+  meta: Pick<
+    MetaService,
+    "set" | "getEntry" | "compareAndSet" | "deleteIfEquals"
+  >,
   input: { requested: boolean | undefined; env: Env; now?: Date }
 ): Promise<{ undo: () => Promise<void> }> {
   const lockedBy = await usageLock(input.env);
@@ -214,18 +225,27 @@ export async function saveFirstAdminChoice(
       ? input.requested
       : usageSwitchStart(input.env);
   const before = await meta.getEntry(USAGE_META_KEYS.enabled);
-  await storeFirstAdminSwitch(meta, {
+  const written = await storeFirstAdminSwitch(meta, {
     enabled,
     via: "first-admin",
     now: input.now,
   });
   return {
     // Puts back what was there, or nothing, for a setup whose account was
-    // not made after all: only an administrator's choice is kept.
-    undo: () =>
-      before.present
-        ? meta.set(USAGE_META_KEYS.enabled, before.value)
-        : meta.delete(USAGE_META_KEYS.enabled),
+    // not made after all, and only while the stored switch is still the
+    // record this save wrote (its own `changeId`): a record anyone else has
+    // written since is never overwritten or removed.
+    undo: async () => {
+      if (before.present) {
+        await meta.compareAndSet(
+          USAGE_META_KEYS.enabled,
+          written,
+          before.value
+        );
+      } else {
+        await meta.deleteIfEquals(USAGE_META_KEYS.enabled, written);
+      }
+    },
   };
 }
 
@@ -342,7 +362,7 @@ export async function storeFirstAdminSwitch(
     via: Exclude<UsageSwitchVia, "settings">;
     now?: Date;
   }
-): Promise<void> {
+): Promise<FirstAdminSwitchRecord> {
   const record: StoredSwitch = {
     changeId: randomUUID(),
     enabled: input.enabled,
@@ -351,4 +371,5 @@ export async function storeFirstAdminSwitch(
     via: input.via,
   };
   await meta.set(USAGE_META_KEYS.enabled, record);
+  return record;
 }

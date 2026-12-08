@@ -155,6 +155,42 @@ describe("saveFirstAdminChoice", () => {
     expect(storedSwitch(meta)).toEqual(before);
   });
 
+  it.each([
+    ["no switch before it", undefined],
+    [
+      "a switch before it",
+      {
+        changeId: "earlier",
+        enabled: true,
+        changedAt: "2026-01-01T00:00:00.000Z",
+        changedBy: null,
+        via: "settings",
+      },
+    ],
+  ])(
+    "taken back with %s, leaves a record someone else wrote since untouched",
+    async (_, before) => {
+      const meta = fakeMeta(
+        before === undefined ? {} : { [USAGE_META_KEYS.enabled]: before }
+      );
+      const stored = await saveFirstAdminChoice(meta, {
+        requested: false,
+        env: {},
+        now: AT,
+      });
+      const since = {
+        changeId: "someone-else",
+        enabled: true,
+        changedAt: "2026-12-08T11:00:00.000Z",
+        changedBy: null,
+        via: "first-admin-headless",
+      };
+      meta.rows.set(USAGE_META_KEYS.enabled, JSON.stringify(since));
+      await stored.undo();
+      expect(storedSwitch(meta)).toEqual(since);
+    }
+  );
+
   it("is what the switch then reads", async () => {
     const meta = fakeMeta();
     await saveFirstAdminChoice(meta, { requested: false, env: {}, now: AT });

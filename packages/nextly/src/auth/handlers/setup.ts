@@ -479,7 +479,7 @@ function setupInputRefusal(
  * setup fails with when it cannot be stored, or null once it is.
  */
 async function storeUsageChoice(
-  deps: Pick<SetupHandlerDeps, "usageData">,
+  deps: Pick<SetupHandlerDeps, "usageData" | "hasAdministrator">,
   requested: boolean | undefined,
   request: Request
 ): Promise<{ refused: Response } | { takeBack: () => Promise<void> }> {
@@ -490,6 +490,11 @@ async function storeUsageChoice(
       // a failure to undo is logged, and the setup's own outcome stands.
       takeBack: async () => {
         try {
+          // A failure after the account was committed (a later seeding step)
+          // still left an administrator, made with this choice: it is kept.
+          // Asked again here, under the claim, rather than inferred from how
+          // creation failed.
+          if (await deps.hasAdministrator()) return;
           await stored.undo();
         } catch (err) {
           getNextlyLogger().error({

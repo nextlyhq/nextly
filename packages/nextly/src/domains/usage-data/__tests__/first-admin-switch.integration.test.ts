@@ -9,7 +9,7 @@
  * installer's "no" is read from the server's environment, where the project's
  * `.env` puts it.
  */
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { buildAuthRouterDeps } from "../../../auth/handlers/deps-bridge";
 import { handleSetup, handleSetupStatus } from "../../../auth/handlers/setup";
@@ -23,6 +23,29 @@ import {
 import type { MetaService } from "../../meta/services/meta-service";
 import { USAGE_META_KEYS } from "../keys";
 import { readUsageSwitch } from "../switch";
+
+/**
+ * Whether the super-admin seeding step, which runs after the account and its
+ * role are committed, reports a failure, as it does when the database errors
+ * under it. Off unless a test turns it on.
+ */
+const seeding = vi.hoisted(() => ({ fails: false }));
+vi.mock("../../../database/seeders/super-admin", async importOriginal => {
+  const actual =
+    await importOriginal<
+      typeof import("../../../database/seeders/super-admin")
+    >();
+  return {
+    ...actual,
+    seedSuperAdmin: (...args: Parameters<typeof actual.seedSuperAdmin>) =>
+      seeding.fails
+        ? Promise.resolve({
+            success: false,
+            errorMessages: ["the database went away while seeding"],
+          })
+        : actual.seedSuperAdmin(...args),
+  };
+});
 
 const ORIGIN = "http://localhost:3000";
 /** The variables this file sets on the server's environment, restored after each test. */
@@ -42,6 +65,7 @@ beforeEach(() => {
   }
 });
 afterEach(async () => {
+  seeding.fails = false;
   for (const name of VARIABLES) {
     if (saved[name] === undefined) delete process.env[name];
     else process.env[name] = saved[name];
@@ -186,6 +210,22 @@ describe.each(getConfiguredTestDialects())(
       );
       expect(next.status).toBe(201);
       expect(await stored(t)).toMatchObject({ enabled: false });
+    });
+
+    it("keeps the choice when the account is made and a later step fails", async () => {
+      const t = await boot(dialect);
+      seeding.fails = true;
+      const res = await handleSetup(
+        setupRequest("owner@example.com", { shareUsageData: false }),
+        routes(t)
+      ).catch((error: unknown) => error);
+      expect(res instanceof Response ? res.status : 500).not.toBe(201);
+      // The account exists, made with this choice, so the choice stays.
+      expect(await routes(t).hasAdministrator()).toBe(true);
+      expect(await stored(t)).toMatchObject({
+        enabled: false,
+        via: "first-admin",
+      });
     });
 
     it("leaves the stored choice alone when setup is refused once done", async () => {
