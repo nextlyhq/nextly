@@ -35,9 +35,13 @@ import {
   personSave,
   pluginStart,
   releaseRun,
+  roleRenamed,
+  rolePermissions,
   signIn,
+  siteRenamed,
   systemRetention,
   unrecorded,
+  webhookSwitchedOff,
 } from "./fixtures";
 
 // The History rule itself runs; what it reads is set per test: the document
@@ -494,6 +498,194 @@ describe("what happened", () => {
     expect(
       within(other.dialog).queryByRole("region", { name: "Sign-in details" })
     ).toBeNull();
+  });
+});
+
+/**
+ * What a sighted reader sees of `element`: its text, less what only a screen
+ * reader is read, each visible piece apart.
+ */
+function seen(element: Element): string {
+  const copy = element.cloneNode(true) as Element;
+  copy.querySelectorAll(".sr-only").forEach(node => node.remove());
+  const pieces: string[] = [];
+  const walker = document.createTreeWalker(copy, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const text = node.textContent?.trim();
+    if (text) pieces.push(text);
+  }
+  return pieces.join(" ");
+}
+
+/** The before and after lines, as "term  seen value". */
+function beforeAndAfter(dialog: HTMLElement): string[] {
+  const section = within(dialog).getByRole("region", {
+    name: "Before and after",
+  });
+  return [...section.querySelectorAll("dt")].map(
+    dt => `${dt.textContent}  ${seen(dt.nextElementSibling as Element)}`
+  );
+}
+
+/** The class names a section's elements carry that set a colour. */
+function colourClasses(section: Element): string[] {
+  return [section, ...section.querySelectorAll("*")].flatMap(node =>
+    [...node.classList].filter(name => /^(text|bg|border)-/.test(name))
+  );
+}
+
+/** Tailwind's palette colours, which the theme's light and dark never set. */
+const PALETTE =
+  /^(text|bg|border)-(red|green|gray|slate|zinc|neutral|stone|emerald|rose|blue|amber|yellow|lime|sky|orange|white|black)(-\d+)?$/;
+
+describe("the before and after of a safe setting", () => {
+  it("a role renamed: its name before and after, read to a screen reader as one sentence", () => {
+    const { dialog } = open(roleRenamed());
+    expect(beforeAndAfter(dialog)).toEqual(["Name  Editors → Content editors"]);
+    const section = within(dialog).getByRole("region", {
+      name: "Before and after",
+    });
+    expect(
+      within(section).getByText("changed from Editors to Content editors")
+    ).toBeTruthy();
+    // The arrow and both sides are hidden from a screen reader, which reads
+    // the sentence instead.
+    expect(
+      within(section).getByText("Content editors").closest("[aria-hidden]")
+    ).not.toBeNull();
+    // Drawn once: not again among the row's other facts.
+    expect(
+      terms(within(dialog).getByRole("region", { name: "What happened" }))
+    ).not.toHaveProperty("Values");
+  });
+
+  it("a role's permissions: added and removed, by id where no name is known", () => {
+    const { dialog } = open(rolePermissions());
+    const section = within(dialog).getByRole("region", { name: "Permissions" });
+    expect(
+      within(section)
+        .getAllByRole("listitem")
+        .map(item => seen(item))
+    ).toEqual(["+ read-media", "− delete-posts"]);
+    expect(
+      within(
+        within(section).getByRole("list", { name: "Permissions added" })
+      ).getByRole("listitem").textContent
+    ).toBe("+added read-media");
+    expect(
+      within(
+        within(section).getByRole("list", { name: "Permissions removed" })
+      ).getByRole("listitem").textContent
+    ).toBe("−removed delete-posts");
+    // Not drawn twice as the generic "Added" and "Removed" facts.
+    const what = terms(
+      within(dialog).getByRole("region", { name: "What happened" })
+    );
+    expect(what).not.toHaveProperty("Added");
+    expect(what).not.toHaveProperty("Removed");
+  });
+
+  it("a role's permissions by their names as they read now, where known", () => {
+    const names: Record<string, string> = { "read-media": "Read media" };
+    const { dialog } = open(rolePermissions(), {
+      permission: id => names[id],
+    });
+    const section = within(dialog).getByRole("region", { name: "Permissions" });
+    expect(
+      within(section)
+        .getAllByRole("listitem")
+        .map(item => seen(item))
+    ).toEqual(["+ Read media", "− delete-posts"]);
+  });
+
+  it("an on/off switch", () => {
+    const { dialog } = open(webhookSwitchedOff());
+    expect(beforeAndAfter(dialog)).toEqual(["Enabled  On → Off"]);
+  });
+
+  it("the site name, and a first one that was not set before", () => {
+    let { dialog } = open(siteRenamed());
+    expect(beforeAndAfter(dialog)).toEqual(["Site name  Acme → Acme Studio"]);
+    // The other field of the same save keeps its name only.
+    const fields = within(dialog).getByRole("region", {
+      name: "Changed fields",
+    });
+    expect(
+      within(fields)
+        .getAllByRole("listitem")
+        .map(li => li.textContent)
+    ).toEqual(["Application Name", "Site Url"]);
+    expect(fields.textContent).toContain(
+      "Only the fields’ names are kept here. Before and after are kept only for role names, permissions, on/off switches and the site name."
+    );
+    cleanup();
+    ({ dialog } = open(
+      siteRenamed({
+        facts: {
+          area: "general",
+          values: { applicationName: { before: null, after: "Acme" } },
+        },
+      })
+    ));
+    expect(beforeAndAfter(dialog)).toEqual(["Site name  Not set → Acme"]);
+  });
+
+  it("an unlisted change keeps its field names only, with the plain footnote", () => {
+    const { dialog } = open(personSave({ changedFields: ["title"] }));
+    expect(
+      within(dialog).queryByRole("region", { name: "Before and after" })
+    ).toBeNull();
+    const fields = within(dialog).getByRole("region", {
+      name: "Changed fields",
+    });
+    expect(
+      within(fields)
+        .getAllByRole("listitem")
+        .map(li => li.textContent)
+    ).toEqual(["Title"]);
+    expect(fields.textContent).toContain(
+      "Only the fields’ names are kept here, never what they held."
+    );
+  });
+
+  it("draws nothing for a pair that is not plain on both sides", () => {
+    const { dialog } = open(
+      roleRenamed({
+        facts: {
+          role: "editors",
+          values: {
+            name: { before: { text: "‹MARKER_VALUE_NESTED›" }, after: "B" },
+          },
+        },
+      })
+    );
+    expect(
+      within(dialog).queryByRole("region", { name: "Before and after" })
+    ).toBeNull();
+    expect(dialog.textContent).not.toContain("‹MARKER_VALUE_NESTED›");
+  });
+
+  it("colours both sections with the theme's tokens only, which light and dark both set", () => {
+    const { dialog } = open(rolePermissions());
+    const permissions = within(dialog).getByRole("region", {
+      name: "Permissions",
+    });
+    cleanup();
+    const renamed = open(roleRenamed()).dialog;
+    const values = within(renamed).getByRole("region", {
+      name: "Before and after",
+    });
+    const used = [...colourClasses(permissions), ...colourClasses(values)];
+    // The control: the sections do set colours, so the search is over some.
+    expect(used).toEqual(
+      expect.arrayContaining([
+        "text-success-text",
+        "text-danger-text",
+        "text-muted-foreground",
+        "text-foreground",
+      ])
+    );
+    expect(used.filter(name => PALETTE.test(name))).toEqual([]);
   });
 });
 

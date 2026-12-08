@@ -22,6 +22,7 @@ import {
 } from "./activity-types";
 import { holdsControlCharacter, holdsKnownCredential } from "./attribution";
 import { CORE_DOTTED_AUDIT_KINDS } from "./core-dotted-kinds";
+import { SAFE_VALUES_FACT } from "./safe-values";
 
 /** What every kind a plugin declares says: its name and the keys it may carry. */
 interface PluginAuditKindBase {
@@ -162,6 +163,20 @@ export function collectPluginAuditKinds(
         "plugin-audit-kind-declared-twice",
         `Plugin "${pluginName}" declares the audit kind "${entry.kind}" more than once; declare it once with the full list of metadata keys.`,
         { plugin: pluginName, auditKind: entry.kind }
+      );
+    }
+    // `values` is core's own key for the before and after of a short fixed
+    // list of safe settings, and no plugin's kind is on that list: a plugin
+    // declaring it would promise a fact every row then drops.
+    if (entry.metadataKeys?.includes(SAFE_VALUES_FACT)) {
+      throw resolutionError(
+        "plugin-audit-fact-reserved",
+        `Plugin "${pluginName}" declares the metadata key "${SAFE_VALUES_FACT}" on the audit kind "${entry.kind}", which core keeps for itself.`,
+        {
+          plugin: pluginName,
+          auditKind: entry.kind,
+          metadataKey: SAFE_VALUES_FACT,
+        }
       );
     }
     // A plugin that gives any kind a Type gives every kind one: checked

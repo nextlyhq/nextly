@@ -18,7 +18,9 @@
  * **Names, never values.** An entry says which fields a change touched and
  * carries no value from any of them. An audit row is read by more people than
  * the record it describes, and a trail that leaks what it audits is worse than
- * none.
+ * none. The one exception is a short fixed list of safe settings, an on/off
+ * switch or the site's name, whose before and after a row keeps
+ * (`safe-values.ts`).
  *
  * **An entry means something moved.** A form submits every field whether or not
  * the operator touched it, so an update that changed nothing still arrives here.
@@ -40,6 +42,7 @@ import type {
 
 import { keepDeclaredFacts } from "./activity-types";
 import type { ActorAttribution } from "./attribution";
+import type { SafeValueChanges } from "./safe-values";
 import {
   isSettingsActivityNamespace,
   SETTINGS_ACTIVITY_KINDS,
@@ -131,6 +134,13 @@ export interface SettingsActivityInput {
   changedFields?: ReadonlyArray<string>;
   /** Resource-specific facts worth reading later. Never a secret. */
   metadata?: Record<string, unknown>;
+  /**
+   * The before and after of the fields on the short list of safe settings
+   * that this change moved, built from a before read under the change's lock
+   * (`safeValueChanges`). A field the list does not name here is dropped
+   * when the row is written.
+   */
+  values?: SafeValueChanges;
   actor?: RequestActor | null;
   /**
    * The site itself made the change, on its own, as no person: a webhook it
@@ -315,7 +325,8 @@ async function settleSystemSettingsWrite(
  * (`SETTINGS_ACTIVITY_KINDS`), the changed field names among them, and
  * nothing else. A fact the namespace does not declare is dropped and the drop
  * reported, naming the namespace; the row is still written. A namespace that
- * declares nothing keeps no facts.
+ * declares nothing keeps no facts. The before and after of a safe setting
+ * join them under `values`, where the list decides what stays.
  */
 function settingsRowFacts(
   input: SettingsActivityInput
@@ -327,6 +338,7 @@ function settingsRowFacts(
     keepDeclaredFacts(
       {
         ...input.metadata,
+        ...(input.values ? { values: input.values.pairs } : {}),
         ...(input.changedFields && input.changedFields.length > 0
           ? { changedFields: [...input.changedFields] }
           : {}),

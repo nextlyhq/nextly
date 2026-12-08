@@ -278,6 +278,84 @@ export const signIn = (o: Partial<ActivityLogItem> = {}) =>
     ...o,
   });
 
+/** A person on a role's own row, as a security row names them. */
+const SARA = {
+  kind: "person" as const,
+  variant: "named" as const,
+  source: "people",
+  words: "Sara Malik",
+  person: { id: "u-sara", name: "Sara Malik" },
+};
+
+/** A person renamed a role: its name's before and after kept. */
+export const roleRenamed = (o: Partial<ActivityLogItem> = {}) =>
+  item({
+    id: "security:role-1",
+    record: "security",
+    type: { id: "people", label: "People and access" },
+    kind: { id: "role-updated", label: "Role changed" },
+    what: { action: "role-updated" },
+    actor: SARA,
+    target: null,
+    facts: {
+      role: "editors",
+      changed: ["name"],
+      values: { name: { before: "Editors", after: "Content editors" } },
+    },
+    ...o,
+  });
+
+/** A person gave a role one permission and took another. */
+export const rolePermissions = (o: Partial<ActivityLogItem> = {}) =>
+  item({
+    id: "security:role-2",
+    record: "security",
+    type: { id: "people", label: "People and access" },
+    kind: {
+      id: "role-permissions-changed",
+      label: "Role's permissions changed",
+    },
+    what: { action: "role-permissions-changed" },
+    actor: SARA,
+    target: null,
+    facts: {
+      role: "editors",
+      added: ["read-media"],
+      removed: ["delete-posts"],
+    },
+    ...o,
+  });
+
+/** A person switched a webhook off. */
+export const webhookSwitchedOff = (o: Partial<ActivityLogItem> = {}) =>
+  item({
+    type: { id: "settings", label: "Settings" },
+    kind: { id: "webhooks", label: "Webhooks" },
+    what: { action: "update" },
+    target: { kind: "settings", slug: "webhooks", label: "Order sync" },
+    facts: {
+      operation: "switched-off",
+      values: { enabled: { before: true, after: false } },
+    },
+    changedFields: ["enabled"],
+    ...o,
+  });
+
+/** A person renamed the site, and changed its address in the same save. */
+export const siteRenamed = (o: Partial<ActivityLogItem> = {}) =>
+  item({
+    type: { id: "settings", label: "Settings" },
+    kind: { id: "settings", label: "Settings" },
+    what: { action: "update" },
+    target: { kind: "settings", slug: "settings", label: "Site settings" },
+    facts: {
+      area: "general",
+      values: { applicationName: { before: "Acme", after: "Acme Studio" } },
+    },
+    changedFields: ["applicationName", "siteUrl"],
+    ...o,
+  });
+
 /** A failed sign-in by nobody identified. */
 export const anonymousFailure = (o: Partial<ActivityLogItem> = {}) =>
   item({

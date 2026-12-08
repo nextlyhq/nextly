@@ -16,6 +16,7 @@ import { useSearchParams } from "@admin/hooks/useSearchParams";
 import { resolveLocalTimezone } from "@admin/lib/dates/format";
 import type { SearchParams } from "@admin/lib/search-params";
 
+import { permissionMovesOf } from "./activity-facts";
 import type { ControlNames } from "./activity-filter-options";
 import {
   NO_FILTERS,
@@ -63,6 +64,7 @@ import {
   useTargetHref,
   writeFilters,
 } from "./use-activity-log-page";
+import { usePermissionNames } from "./use-permission-names";
 
 /** The width from which the filters sit inline and rows keep a time column. */
 const WIDE_QUERY = "(min-width: 1024px)";
@@ -189,6 +191,7 @@ function detailContextOf(parts: {
   hrefOf: (ref: TargetRef) => string | undefined;
   collection: (slug: string) => string;
   role: ((id: string) => string | undefined) | undefined;
+  permission: ((id: string) => string | undefined) | undefined;
   choices: ActivityLogFilterChoices | undefined;
   session: string | undefined;
   onWho: (who: string) => void;
@@ -360,6 +363,11 @@ export function ActivityLogScreen({
   const refused = useRefusedFilters(list.error, filters, filterKey, address);
   const more = useLoadMore(list, rows.length, filterKey);
   const row = useOpenRow(openRowOf(address), rows, list.isLoading, rowContext);
+  // The permissions' names, read only while a role's permissions row is open.
+  const permission = usePermissionNames(
+    row.detail?.kind === "row" &&
+      permissionMovesOf(row.detail.row.item) !== undefined
+  );
   // A filter set from the panel replaces the entry opening it added.
   const filterFromPanel = (next: Filters) => {
     row.release();
@@ -372,6 +380,7 @@ export function ActivityLogScreen({
     hrefOf,
     collection,
     role: rowContext.names.role,
+    permission,
     choices,
     session: filters.session,
     onWho: who => filterFromPanel({ ...NO_FILTERS, who }),

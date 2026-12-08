@@ -59,6 +59,31 @@ describe("collectPluginAuditKinds", () => {
     ).toBe(true);
   });
 
+  it("REFUSES a kind declaring `values`, the key core keeps for a safe setting's before and after", () => {
+    // No plugin kind is on the short list of safe settings, so every row
+    // would drop the key: a declaration promising it is refused instead.
+    let caught: unknown;
+    try {
+      collectPluginAuditKinds(SLUG, [
+        { kind: `${SLUG}.linked`, metadataKeys: ["provider", "values"] },
+      ]);
+    } catch (err) {
+      caught = err;
+    }
+    expect(NextlyError.is(caught)).toBe(true);
+    expect((caught as NextlyError).logContext).toMatchObject({
+      reason: "plugin-audit-fact-reserved",
+      auditKind: `${SLUG}.linked`,
+      metadataKey: "values",
+    });
+    // Control: the same kind without it is the plugin's.
+    expect(
+      collectPluginAuditKinds(SLUG, [
+        { kind: `${SLUG}.linked`, metadataKeys: ["provider"] },
+      ]).get(`${SLUG}.linked`)
+    ).toEqual(new Set(["provider"]));
+  });
+
   it("REFUSES a kind outside the prefix, naming the plugin and the kind", () => {
     // Dropping it booted the application with `ctx.audit` present and every
     // write of that kind discarded at runtime, so the operator was missing the
