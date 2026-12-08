@@ -37,16 +37,13 @@ import {
   WhatWeCollectLink,
 } from "./usage-data-words";
 
-/** The confirmation each direction shows once saved. */
-const SAVED = {
-  on: {
-    title: "Usage data turned on",
-    description: "The next summary goes out within a day.",
-  },
-  off: {
-    title: "Usage data turned off",
-    description: "This site sends nothing from now on.",
-  },
+/**
+ * What turning the switch off says once saved. Turning it on only confirms
+ * it, with no word on when a summary goes out: a site sends nothing yet.
+ */
+const TURNED_OFF = {
+  title: "Usage data turned off",
+  description: "This site sends nothing from now on.",
 } as const;
 
 export function UsageDataSection(): JSX.Element {
@@ -62,8 +59,11 @@ export function UsageDataSection(): JSX.Element {
       { enabled },
       {
         onSuccess: () => {
-          const saved = enabled ? SAVED.on : SAVED.off;
-          toast.success(saved.title, { description: saved.description });
+          if (enabled) toast.success("Usage data turned on");
+          else
+            toast.success(TURNED_OFF.title, {
+              description: TURNED_OFF.description,
+            });
         },
         // The cached read is left as it was, so the switch goes back to the
         // stored value; the toast says why it did not change.

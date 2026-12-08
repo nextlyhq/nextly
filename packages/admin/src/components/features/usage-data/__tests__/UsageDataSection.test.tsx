@@ -142,9 +142,10 @@ describe("the Usage data section", () => {
     await waitFor(() =>
       expect(route.changes).toEqual([{ enabled: false }, { enabled: true }])
     );
-    expect(toast.success).toHaveBeenLastCalledWith("Usage data turned on", {
-      description: "The next summary goes out within a day.",
-    });
+    // Turning it on only confirms it: nothing is sent yet, so the toast says
+    // nothing about when a summary goes out.
+    expect(toast.success).toHaveBeenLastCalledWith("Usage data turned on");
+    expect(JSON.stringify(toast.success.mock.calls)).not.toMatch(/summary/i);
   });
 
   it("goes back to the stored value when the change is refused, naming why", async () => {
