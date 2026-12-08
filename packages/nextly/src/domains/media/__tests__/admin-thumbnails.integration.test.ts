@@ -229,8 +229,9 @@ describe.each(getConfiguredTestDialects())(
       const item = await uploadImage();
       const id = String(item.id);
       const fromUpload = item;
-      const one = (await call("GET", [id], { key: editor, gated: true })).json
-        .item as Doc;
+      // One item and folder contents are sent bare; a list as `{ items }`.
+      const one = (await call("GET", [id], { key: editor, gated: true }))
+        .json as Doc;
       const list = (
         (await call("GET", [], { key: editor, gated: true })).json
           .items as Doc[]
@@ -250,7 +251,7 @@ describe.each(getConfiguredTestDialects())(
             key: editor,
             gated: true,
           })
-        ).json.data as { mediaFiles: Doc[] }
+        ).json as unknown as { mediaFiles: Doc[] }
       ).mediaFiles.find(each => each.id === id);
 
       for (const answer of [fromUpload, one, list, byIds, contents]) {
@@ -285,7 +286,7 @@ describe.each(getConfiguredTestDialects())(
       const publicOne = await call("GET", [id], { gated: false });
       expect(publicOne.status).toBe(200);
 
-      for (const answer of [direct, cover, publicOne.json.item as Doc]) {
+      for (const answer of [direct, cover, publicOne.json]) {
         expect(answer).toMatchObject({ id });
         for (const field of ADMIN_FIELDS) {
           expect(field in (answer as Doc)).toBe(false);
