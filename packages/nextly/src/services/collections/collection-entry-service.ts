@@ -862,6 +862,19 @@ export class CollectionEntryService extends BaseService {
   }
 
   /**
+   * Whether this user may update each of these entries, and the same of each
+   * row once a transaction has locked it, read together: the one-entry ask's
+   * answers, keyed by id. See the mutation service.
+   *
+   * @experimental
+   */
+  judgeEntriesUpdate(
+    params: Parameters<CollectionMutationService["judgeEntriesUpdate"]>[0]
+  ): Promise<Map<string, EntryUpdateJudgement>> {
+    return this.mutationService.judgeEntriesUpdate(params);
+  }
+
+  /**
    * Whether this caller may make a write naming `nextStatus` of the entry: the
    * lifecycle gate an update asks, only where it moves the row into or out of
    * published, judged without writing. See the mutation service.

@@ -16,6 +16,11 @@
  * external) or holds its marker, a string literal the dependency's own code always contains (the
  * dependency bundled in, where minifying has removed every module name).
  *
+ * A dependency that is never shipped names the packages whose builds must not carry it at all:
+ * no chunk, eager or lazy, imports it or holds its marker, and no declaration file names it. Its
+ * marker must still be found in the dependency's own build, so a marker that no longer matches it
+ * fails rather than passing on everything.
+ *
  * Run after the packages are built:
  *
  *   node scripts/check-bundle-boundaries.mjs [--root <dir>]
@@ -64,6 +69,27 @@ export const BOUNDARIES = [
     specifier: "@nextlyhq/blocks-react",
     marker: "activity-square",
     declarationDirs: ["packages/admin/dist", "packages/plugin-sdk/dist"],
+  },
+];
+
+/**
+ * What no browser bundle may ship at all.
+ *
+ * The usage-data sender sends a site's usage data from the server alone: never from a browser,
+ * the admin's own code or a site's front end. The admin, the UI kit and the plugin SDK are what
+ * reach a browser, so none of their chunks, eager or lazy, may import `@nextlyhq/telemetry` or
+ * carry its ingest address, and none of their types may name it. `telemetry.nextlyhq.com` is the
+ * host of the address the sender posts to, a string its own build always holds.
+ *
+ * @type {readonly { name: string, packageDirs: readonly string[], specifier: string, marker: string, markerHome: string }[]}
+ */
+export const NEVER_SHIPPED = [
+  {
+    name: "usage-data sender",
+    packageDirs: ["packages/admin", "packages/ui", "packages/plugin-sdk"],
+    specifier: "@nextlyhq/telemetry",
+    marker: "telemetry.nextlyhq.com",
+    markerHome: "packages/telemetry/dist",
   },
 ];
 
@@ -225,15 +251,61 @@ export function boundaryProblems(boundary, base = root) {
     if (declarations.length === 0)
       problems.push(`${dir} holds no declaration file: is it built?`);
     for (const file of declarations) {
-      const text = readFileSync(file, "utf8");
-      if (!text.includes(boundary.specifier)) continue;
-      if (
-        [...specifiersOf(text, file)].some(source =>
-          names(source, boundary.specifier)
-        )
-      ) {
+      if (declarationNames(file, boundary.specifier)) {
         problems.push(
           `${relative(base, file)} names ${boundary.specifier}, so a published type reaches the ${boundary.name}`
+        );
+      }
+    }
+  }
+  return problems;
+}
+
+/** Whether a declaration file's own imports name `specifier`. */
+function declarationNames(file, specifier) {
+  const text = readFileSync(file, "utf8");
+  return (
+    text.includes(specifier) &&
+    [...specifiersOf(text, file)].some(source => names(source, specifier))
+  );
+}
+
+/**
+ * What is wrong with one never-shipped dependency in the checkout at `base`, one line per
+ * problem; empty when no package named carries it anywhere in its build.
+ */
+export function neverShippedProblems(rule, base = root) {
+  const problems = [];
+  const homes = filesUnder(join(base, rule.markerHome), name =>
+    /\.[cm]?js$/.test(name)
+  );
+  if (!homes.some(file => readFileSync(file, "utf8").includes(rule.marker))) {
+    problems.push(
+      `no file under ${rule.markerHome} holds "${rule.marker}": is it built, and is that still the ${rule.name}'s marker?`
+    );
+  }
+  for (const packageDir of rule.packageDirs) {
+    const distDir = join(base, packageDir, "dist");
+    // Sorted, so the report reads the same on every filesystem.
+    const chunks = filesUnder(distDir, name => /\.[cm]?js$/.test(name)).sort();
+    if (chunks.length === 0) {
+      problems.push(`${packageDir}/dist holds no chunk: is it built?`);
+      continue;
+    }
+    for (const file of chunks) {
+      if (carries(readFileSync(file, "utf8"), rule, file)) {
+        problems.push(
+          `${relative(base, file).split("\\").join("/")} carries the ${rule.name} (${rule.specifier}), which no browser bundle may ship`
+        );
+      }
+    }
+    const declarations = filesUnder(distDir, name =>
+      /\.d\.[cm]?ts$/.test(name)
+    ).sort();
+    for (const file of declarations) {
+      if (declarationNames(file, rule.specifier)) {
+        problems.push(
+          `${relative(base, file).split("\\").join("/")} names ${rule.specifier}, so a published type reaches the ${rule.name}`
         );
       }
     }
@@ -343,40 +415,51 @@ export function testEntryProblems(spec, base = root) {
   ];
 }
 
+/**
+ * Prints one check's outcome: its OK line when it found no problem, else its
+ * failure line and each problem under it. Answers whether it failed.
+ */
+function reportCheck(problems, ok, failure) {
+  if (problems.length === 0) {
+    console.log(`bundle-boundaries: OK — ${ok}`);
+    return false;
+  }
+  console.error(`bundle-boundaries: ${failure}:`);
+  for (const problem of problems) console.error(`  ${problem}`);
+  return true;
+}
+
 /** Checks every boundary and returns the exit code: 0 when all hold, 1 when one does not. */
 export function main(
   base = root,
   boundaries = BOUNDARIES,
-  testEntries = TEST_ENTRIES
+  testEntries = TEST_ENTRIES,
+  neverShipped = NEVER_SHIPPED
 ) {
-  let failed = 0;
-  for (const spec of testEntries) {
-    const problems = testEntryProblems(spec, base);
-    if (problems.length === 0) {
-      console.log(
-        `bundle-boundaries: OK — ${spec.packageDir}'s test entries stay out of its production build`
-      );
-      continue;
-    }
-    failed += 1;
-    console.error(
-      `bundle-boundaries: ${spec.packageDir}'s test entries reach production:`
-    );
-    for (const problem of problems) console.error(`  ${problem}`);
-  }
-  for (const boundary of boundaries) {
-    const problems = boundaryProblems(boundary, base);
-    if (problems.length === 0) {
-      console.log(
-        `bundle-boundaries: OK — the ${boundary.name} loads only where a view asks for it`
-      );
-      continue;
-    }
-    failed += 1;
-    console.error(`bundle-boundaries: the ${boundary.name} is out of bounds:`);
-    for (const problem of problems) console.error(`  ${problem}`);
-  }
-  return failed === 0 ? 0 : 1;
+  const outcomes = [
+    ...neverShipped.map(rule =>
+      reportCheck(
+        neverShippedProblems(rule, base),
+        `no browser bundle ships the ${rule.name}`,
+        `the ${rule.name} is shipped`
+      )
+    ),
+    ...testEntries.map(spec =>
+      reportCheck(
+        testEntryProblems(spec, base),
+        `${spec.packageDir}'s test entries stay out of its production build`,
+        `${spec.packageDir}'s test entries reach production`
+      )
+    ),
+    ...boundaries.map(boundary =>
+      reportCheck(
+        boundaryProblems(boundary, base),
+        `the ${boundary.name} loads only where a view asks for it`,
+        `the ${boundary.name} is out of bounds`
+      )
+    ),
+  ];
+  return outcomes.includes(true) ? 1 : 0;
 }
 
 if (isCliEntry(import.meta.url)) {

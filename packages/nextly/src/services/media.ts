@@ -89,6 +89,11 @@ import type {
 } from "../types/media";
 
 import { BaseService } from "./base-service";
+import {
+  recordedDerivatives,
+  storeUploadDerivatives,
+  type StoredDerivatives,
+} from "./media/upload-derivatives";
 import type { Logger } from "./shared";
 
 /**
@@ -587,6 +592,9 @@ export class MediaService extends BaseService {
     input: UploadMediaInput,
     actor?: RequestActor
   ): Promise<MediaResponse> {
+    // The image's derived files once stored, so an upload that fails after
+    // storing them can remove them rather than leave them behind.
+    let derived: StoredDerivatives | null = null;
     try {
       const {
         file,
@@ -624,7 +632,9 @@ export class MediaService extends BaseService {
       const isImage = isImageMimeType(mimeType);
       let width: number | null = null;
       let height: number | null = null;
-      let thumbnailUrl: string | null = null;
+      // Made here rather than at the insert, so a warning about a part of the
+      // image that could not be made names the item it belongs to.
+      const mediaId = crypto.randomUUID();
 
       if (isImage) {
         const validity = await this.imageProcessor.isValidImage(file);
@@ -646,42 +656,19 @@ export class MediaService extends BaseService {
           height = dimensions.height;
         }
 
-        try {
-          const thumbnail = await this.imageProcessor.generateThumbnail(file);
-          // Null means no image processing on this install. The upload keeps
-          // its file and simply carries no thumbnail, rather than failing for
-          // a derived artefact that was never essential to storing it.
-          if (thumbnail) {
-            const thumbnailFilename = `thumb_${filename}`;
-            const thumbnailResult = await withRetry(
-              () =>
-                this.storage.upload(thumbnail.buffer, {
-                  filename: thumbnailFilename,
-                  mimeType: "image/jpeg",
-                  collection: "media",
-                }),
-              {
-                maxAttempts: 3,
-                baseDelayMs: 500,
-                shouldRetry: isTransientError,
-                onRetry: (err, attempt) => {
-                  // A storage error can quote a signed URL; errorForLog
-                  // strips its credentials and query before it is logged.
-                  this.logger.warn(
-                    `[MediaService] Thumbnail upload retry ${attempt}`,
-                    { error: errorForLog(err) }
-                  );
-                },
-              }
-            );
-            thumbnailUrl = thumbnailResult.url;
-          }
-        } catch (error) {
-          this.logger.warn("[MediaService] Thumbnail generation failed", {
-            error: errorForLog(error),
-          });
-          // Continue without thumbnail
-        }
+        // The 480 px thumbnail, the two admin thumbnails and the main color,
+        // from one decode, each stored beside the original. A part that
+        // cannot be made or stored is left out with a warning naming the
+        // item; the upload keeps its file either way.
+        derived = await storeUploadDerivatives(
+          {
+            images: this.imageProcessor,
+            storage: this.storage,
+            logger: this.logger,
+          },
+          { buffer: file, filename },
+          mediaId
+        );
       }
 
       const uploadResult = await withRetry(
@@ -708,7 +695,6 @@ export class MediaService extends BaseService {
       );
 
       const now = new Date();
-      const mediaId = crypto.randomUUID();
 
       const mediaRecord = {
         id: mediaId,
@@ -725,7 +711,10 @@ export class MediaService extends BaseService {
         height,
         duration: null,
         url: uploadResult.url,
-        thumbnailUrl,
+        // The 480 px thumbnail, and the admin's own list and tile thumbnails
+        // and the color a tile holds its space with. Recorded here; every read
+        // strips the admin's, and only its gated mount hands them out.
+        ...recordedDerivatives(derived),
         // The upload's own alt text: writing `null` here dropped what every
         // caller gave.
         altText: altText ?? null,
@@ -745,7 +734,16 @@ export class MediaService extends BaseService {
       // that later rolls back. The positional adapter transaction is required
       // because recordMutationEvent writes through the adapter's
       // TransactionContext, not the Drizzle fluent transaction.
-      const insertRow = keysToSnakeCase(mediaRecord) as Record<string, unknown>;
+      // The admin's fields by their column names: snake-casing their keys
+      // would not split the number from the word (`thumbnail96_url`).
+      const { thumbnail96Url, thumbnail320Url, mainColor, ...named } =
+        mediaRecord;
+      const insertRow = {
+        ...(keysToSnakeCase(named) as Record<string, unknown>),
+        thumbnail_96_url: thumbnail96Url,
+        thumbnail_320_url: thumbnail320Url,
+        main_color: mainColor,
+      };
 
       let recorded = false;
       await this.adapter.transaction(async tx => {
@@ -782,6 +780,9 @@ export class MediaService extends BaseService {
       };
     } catch (error) {
       this.logger.error("[MediaService] Upload media error", { error: error });
+      // No record will name them: the original was not stored, or its row
+      // not written. Removed so a failed upload leaves no thumbnail behind.
+      await this.removeDerivedFiles(derived);
       return {
         success: false,
         statusCode: 500,
@@ -1202,6 +1203,26 @@ export class MediaService extends BaseService {
    * });
    * ```
    */
+  /**
+   * Remove the derived files an upload stored, after it failed. Each is
+   * tried on its own; one storage cannot remove is logged, never thrown, as
+   * the upload's failure is already the answer.
+   */
+  private async removeDerivedFiles(
+    derived: StoredDerivatives | null
+  ): Promise<void> {
+    for (const file of derived?.stored ?? []) {
+      try {
+        await this.storage.delete(file.path, "media");
+      } catch (error) {
+        this.logger.warn(
+          "[MediaService] Could not remove a thumbnail of a failed upload",
+          { path: file.path, error: errorForLog(error) }
+        );
+      }
+    }
+  }
+
   async uploadMediaBulk(
     inputs: UploadMediaInput[]
   ): Promise<BulkUploadOutcome> {

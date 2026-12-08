@@ -72,19 +72,29 @@ const SETUP_EXIT_CODES: Readonly<Record<"setup" | "super-admin", string>> = {
 };
 
 /**
- * The codes `command`, named `words`, ends with beyond the shared ones: its own, and the local
- * owner rule's where it may reach a database (`first-line`'s declaration says whether it may).
+ * What every command that may reach a database adds: settings that name two different databases
+ * are refused before either is opened (`cli/environment`).
+ */
+const SETTINGS_EXIT_CODE =
+  "2 refused before opening a database: DB_DIALECT and DATABASE_URL name different databases";
+
+/**
+ * The codes `command`, named `words`, ends with beyond the shared ones: its own, then, where it
+ * may reach a database (`first-line`'s declaration says whether it may), the refusal of settings
+ * that disagree and the local owner rule's.
  */
 function ownExitCodes(command: Command, words: string): readonly string[] {
   const own = COMMAND_EXIT_CODES[words] ?? [];
-  const kind = COMMAND_KINDS[words];
-  if (kind !== "setup" && kind !== "super-admin") return own;
   const first = declaredFirstLine(command);
   const mayConnect =
     first !== undefined &&
     (first.kind === "database" ||
       (first.kind === "start" && first.database !== "no database"));
-  return mayConnect ? [...own, SETUP_EXIT_CODES[kind]] : own;
+  if (!mayConnect) return own;
+  const kind = COMMAND_KINDS[words];
+  return kind === "setup" || kind === "super-admin"
+    ? [...own, SETTINGS_EXIT_CODE, SETUP_EXIT_CODES[kind]]
+    : [...own, SETTINGS_EXIT_CODE];
 }
 
 /**
