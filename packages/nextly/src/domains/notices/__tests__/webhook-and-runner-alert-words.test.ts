@@ -127,6 +127,15 @@ describe("the scheduled work alert's words", () => {
 });
 
 describe("a kind whose email always goes", () => {
+  it("gives a reason that names no length of time, which the site's retention decides", () => {
+    const reason = WEBHOOK_DISABLED_NOTICE.channels?.emailAlwaysReason ?? "";
+    // True of a day's retention, the default 30 days, and events kept for
+    // good alike: it says they can expire, never for how long.
+    expect(reason).not.toMatch(/\d/);
+    expect(reason).not.toMatch(/\b(days?|hours?|weeks?|months?)\b/);
+    expect(reason).toContain("can expire");
+  });
+
   it("reads Email on and locked, with its reason, over a stored choice to turn it off", async () => {
     registerNoticeKind(WEBHOOK_DISABLED_NOTICE);
     // As the settings are handed it: the kind as registered.
@@ -148,7 +157,7 @@ describe("a kind whose email always goes", () => {
       email: true,
       locked: { inApp: false, email: true },
       emailAlwaysReason:
-        "Always sent: a disabled webhook's missed events are kept 30 days.",
+        "Always sent: a disabled webhook's missed events can expire before they're resent.",
     });
   });
 });

@@ -109,8 +109,8 @@ interface NoticeChannels {
    * Whether its email goes by default, `"never"` for a kind that is never
    * emailed, such as one reporting that email itself is not sending: nobody
    * can turn its email on; or `"always"` for one whose email always goes,
-   * such as a disabled webhook's, whose missed events are kept only for a
-   * while: nobody can turn its email off.
+   * such as a disabled webhook's, whose missed events can expire: nobody
+   * can turn its email off.
    */
   email?: boolean | "never" | "always";
   /**

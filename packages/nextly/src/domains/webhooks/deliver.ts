@@ -29,6 +29,7 @@ import {
   safeFetch,
 } from "../../utils/validate-external-url";
 import { errorForLog } from "../media/remove-stored-files";
+import { webhookDisabledAlerts } from "../notices/webhook-disabled-notice";
 
 import {
   deliveryFailureAlerts,
@@ -714,6 +715,12 @@ async function finalizeFailedForGood(
   failure: Pick<FailedDelivery, "url" | "problem" | "status">,
   reason: FinalFailure
 ): Promise<OutcomeBucket> {
+  // Asked before the transaction opens, on the pool: a failure here may
+  // switch the webhook off, which fixes its open "delivery failed" alerts in
+  // that transaction, and inside it the notices table is only taken as
+  // present once a probe found it. Without this, the first switch-off after
+  // a restart would leave them to the fixing done after the commit.
+  await webhookDisabledAlerts().ready();
   const outcome = await finalizeDeliveryWith(
     deps,
     row,

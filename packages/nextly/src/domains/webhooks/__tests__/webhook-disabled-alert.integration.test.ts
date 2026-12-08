@@ -44,7 +44,8 @@ import { defineEmailProvider } from "../../email/provider-definition";
 import type { EmailProviderAdapter } from "../../email/types";
 import type { JobRegistry } from "../../jobs/job-registry";
 import { runJobNow } from "../../jobs/jobs-runner";
-import type { NoticesService } from "../../notices/notices-service";
+import { audienceHolders } from "../../notices/notice-audience";
+import { NoticesService } from "../../notices/notices-service";
 import { WEBHOOK_DISABLED_NOTICE } from "../../notices/webhook-disabled-notice";
 import { seedLiveAuthor } from "../../releases/__tests__/helpers/live-author";
 import { deliverDueDeliveries, type DeliverTransport } from "../deliver";
@@ -464,6 +465,52 @@ describe.each(getConfiguredTestDialects())(
       ).not.toEqual([]);
     });
 
+    it("fixes them in the switch-off's own transaction on a notices service just started too", async () => {
+      const t = await boot(dialect);
+      const { keeper } = await people(t);
+      const hook = await webhook(t, keeper);
+      await failAt(t, hook, new Date());
+      expect(
+        (await alertsOf(t, WEBHOOK_DELIVERY_FAILED_NOTICE.key, hook)).some(
+          row => row.open
+        )
+      ).toBe(true);
+      await dueToSwitchOff(t, hook);
+      // As after a restart: a notices service that has not seen its table.
+      const fresh = new NoticesService({
+        db: t.adapter as never,
+        audienceHolders: audience =>
+          audienceHolders(t.adapter as never, audience),
+      });
+      container.register("noticesService", () => fresh);
+      await delivery(t, hook, DEFAULT_MAX_ATTEMPTS - 1);
+      // The fixing done once the delivery commits is left out, so only the
+      // switch-off's own transaction can fix them.
+      const fixedAfterCommit: string[] = [];
+      const result = await deliverDueDeliveries({
+        db: t.adapter as never,
+        decryptSecret: ciphertext => decryptWebhookSecret(ciphertext),
+        transport: async () => new Response("answer", { status: 500 }),
+        now: () => new Date(),
+        failureAlerts: {
+          failed: async () => {},
+          fixed: async webhookId => {
+            fixedAfterCommit.push(webhookId);
+          },
+          redelivered: async () => {},
+        },
+      });
+      expect(result).toMatchObject({ failed: 1 });
+      // The control: it was switched off, and what it left out was asked.
+      expect(fixedAfterCommit).toEqual([hook]);
+      expect((await endpointsOf(t).getEndpoint(hook))?.enabled).toBe(false);
+      expect(
+        (await alertsOf(t, WEBHOOK_DELIVERY_FAILED_NOTICE.key, hook)).every(
+          row => !row.open
+        )
+      ).toBe(true);
+    });
+
     it("leaves no alert, and the failure alerts open, for a switch-off rolled back", async () => {
       const t = await boot(dialect);
       const { keeper } = await people(t);
@@ -520,7 +567,7 @@ describe.each(getConfiguredTestDialects())(
       expect(setting).toMatchObject({
         email: true,
         locked: { email: true },
-        emailAlwaysReason: expect.stringContaining("30 days"),
+        emailAlwaysReason: expect.stringContaining("can expire"),
       });
 
       const start = second(Date.now() - 26 * HOUR);

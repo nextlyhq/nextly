@@ -991,9 +991,12 @@ export class NoticesService {
    * identical repeat of an alert already fixed opens it again.
    *
    * The write asks that the row is still as it was read, by its last write
-   * time: when another repeat replaced it in between, the row is read again
-   * and compared with what now stands, so a repeat identical to that one
-   * leaves its read state alone.
+   * time and whether it was fixed: when another repeat replaced it in
+   * between, or a close fixed it (which moves no write time), the row is
+   * read again and compared with what now stands. So a repeat identical to
+   * another leaves its read state alone, and one landing as its alert is
+   * closed is a report anew that opens it again, never a quiet rewrite of a
+   * fixed alert.
    */
   private async replaceIfChanged<TData>(
     writer: NoticesWriter,
@@ -1043,6 +1046,12 @@ export class NoticesService {
             current.updatedAt === null
               ? { column: "updatedAt", op: "IS NULL" }
               : { column: "updatedAt", op: "=", value: current.updatedAt },
+            // Fixed or not, as read: a close landing first makes this write
+            // miss. Every write here moves the row (its data at least), so on
+            // MySQL, which counts changed rows, 0 still means a miss.
+            current.resolvedAt === null || current.resolvedAt === undefined
+              ? { column: "resolvedAt", op: "IS NULL" }
+              : { column: "resolvedAt", op: "=", value: current.resolvedAt },
           ],
         }
       );

@@ -234,7 +234,7 @@ test("Notifications shows the Webhook disabled email locked on, with why", async
   await expect(email).toBeDisabled();
   await expect(
     admin.getByText(
-      "Always sent: a disabled webhook's missed events are kept 30 days."
+      "Always sent: a disabled webhook's missed events can expire before they're resent."
     )
   ).toBeVisible();
   await expect(

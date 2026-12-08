@@ -175,11 +175,13 @@ describe("a repeat of a notice already recorded", () => {
     });
     expect(written.updatedAt).toBeInstanceOf(Date);
     // Only the row that stands for this identity, and only while it is still
-    // the report this repeat compared itself with.
+    // the report this repeat compared itself with: written at that time, and
+    // fixed or not as it was (here, not), so a close landing first misses.
     expect(where).toEqual({
       and: [
         { column: "id", op: "=", value: "earlier" },
         { column: "updatedAt", op: "=", value: WRITTEN },
+        { column: "resolvedAt", op: "IS NULL" },
       ],
     });
   });

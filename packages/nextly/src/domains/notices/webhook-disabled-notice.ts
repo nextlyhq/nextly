@@ -380,13 +380,15 @@ export const WEBHOOK_DISABLED_NOTICE: OperationalNoticeKind<WebhookDisabledNotic
     // A count that moved is the same problem; failing to disabled is not.
     quietRepeat: (standing, next) => standing.state === next.state,
     // Its one email is the switch-off's, sent to everyone who may manage
-    // webhooks whatever they chose, since the events it misses are kept
-    // only for a while.
+    // webhooks whatever they chose, since the events it misses can expire.
+    // The reason names no time: how long events are kept is the site's own
+    // setting (or for good), which this declaration, made before any config
+    // is read, cannot know; the email itself says how long.
     channels: {
       inApp: true,
       email: "always",
       emailAlwaysReason:
-        "Always sent: a disabled webhook's missed events are kept 30 days.",
+        "Always sent: a disabled webhook's missed events can expire before they're resent.",
       emailTiming: "immediate",
     },
   });
