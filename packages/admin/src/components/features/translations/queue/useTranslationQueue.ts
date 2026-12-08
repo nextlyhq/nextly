@@ -17,8 +17,8 @@ import {
   type UseInfiniteQueryResult,
   type InfiniteData,
 } from "@tanstack/react-query";
-
 import type { TranslationQueueResponse } from "nextly/translation-queue-states";
+
 import { protectedApi } from "@admin/lib/api/protectedApi";
 
 import type { QueueWork } from "./queue-params";
