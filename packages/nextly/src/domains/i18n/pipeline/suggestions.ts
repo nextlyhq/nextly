@@ -22,7 +22,10 @@ import { NextlyError } from "../../../errors";
 import { errorFromServiceEnvelope } from "../../../errors/from-service-envelope";
 import { DOCUMENT_VERSION_KEY } from "../../../lib/system-columns";
 import { TRANSLATION_PROVENANCE_TABLE } from "../../../schemas/translation-provenance";
+import { withOnWritten } from "../../../shared/lib/on-written";
 import { isPlainObject } from "../../../shared/lib/plain-copy";
+import { lockActivityActor } from "../../audit/activity-actor-lock";
+import { recordTranslationReview } from "../../audit/record-activity";
 import { transactionTableProbe } from "../../dashboard/table-presence";
 import { componentSourceReaderOf } from "../provenance/component-source-text";
 import {
@@ -274,23 +277,30 @@ export interface AcceptedSuggestion {
   version?: string;
 }
 
-/** The save of `body` in the language, as the caller, with the acceptance told to it. */
+/**
+ * The save of `body` in the language, as the caller, with the acceptance told to it, and
+ * `onWritten` run last in its transaction (the suggestion taken out).
+ */
 async function save(
   document: TranslatedDocument,
   caller: DocumentCaller,
   locale: string,
   body: Record<string, unknown>,
-  acceptance: SuggestionAcceptance
+  acceptance: SuggestionAcceptance,
+  onWritten: (tx: TransactionContext) => Promise<void>
 ): Promise<AcceptedSuggestion> {
-  const options = {
-    user: caller.user,
-    authenticatedScope: caller.authenticatedScope,
-    request: caller.request,
-    context: caller.context,
-    overrideAccess: false,
-    locale,
-    acceptance,
-  };
+  const options = withOnWritten(
+    {
+      user: caller.user,
+      authenticatedScope: caller.authenticatedScope,
+      request: caller.request,
+      context: caller.context,
+      overrideAccess: false,
+      locale,
+      acceptance,
+    },
+    onWritten
+  );
   const answer =
     document.kind === "collection"
       ? await getService("collectionsHandler").updateEntry(
@@ -348,24 +358,30 @@ export async function acceptSuggestion(
   );
   // Asked again of the row by the save itself, as any save asks it.
   await assertFieldsEditable(document, caller, target, body, [pathOf(address)]);
-  return save(document, caller, target, body, {
-    claims: {
-      [unitProvenancePath(address)]: {
-        origin: "suggestion",
-        made: changed ? "person" : suggestion.origin,
-        ...(changed || suggestion.engine === undefined
-          ? {}
-          : { engine: suggestion.engine }),
-        sourceLocale: suggestion.sourceLocale,
-        sourceFingerprint: suggestion.sourceFingerprint,
+  return save(
+    document,
+    caller,
+    target,
+    body,
+    {
+      claims: {
+        [unitProvenancePath(address)]: {
+          origin: "suggestion",
+          made: changed ? "person" : suggestion.origin,
+          ...(changed || suggestion.engine === undefined
+            ? {}
+            : { engine: suggestion.engine }),
+          sourceLocale: suggestion.sourceLocale,
+          sourceFingerprint: suggestion.sourceFingerprint,
+        },
       },
     },
-    onWritten: async tx => {
+    async tx => {
       await takeSuggestion(tx, suggestion);
       // The save's own prune came while the suggestion still named its source.
       await pruneTextSources(reading, tx, address);
-    },
-  });
+    }
+  );
 }
 
 /** Dismisses a suggestion, by whoever may change the text it is for. The text stays as it is. */
@@ -389,11 +405,29 @@ export async function dismissSuggestion(
     { [field]: text === undefined ? written[field] : text.value },
     [text === undefined ? [{ field }] : pathOf(address)]
   );
-  await reading.adapter.transaction(async tx => {
+  const { adapter } = reading;
+  await adapter.transaction(async tx => {
+    // Who dismisses it first, before the document's row (`lockActivityActor`).
+    await lockActivityActor(
+      tx,
+      caller.actor,
+      adapter,
+      adapter.getCapabilities().dialect
+    );
     await holdForChange(reading, tx, assertStillEditable);
     await takeSuggestion(tx, suggestion);
     // The source text it alone was made from goes with it.
     await pruneTextSources(reading, tx, address);
+    // Recorded with the dismissal, naming the field, never the text suggested.
+    await recordTranslationReview(() => tx.getDrizzle(), {
+      kind: document.kind,
+      slug: document.slug,
+      entryId: reading.stored.entryId,
+      locale: reading.languages.target,
+      field,
+      review: "suggestion-dismissed",
+      actor: caller.actor,
+    });
   });
 }
 

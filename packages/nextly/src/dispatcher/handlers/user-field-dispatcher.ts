@@ -26,6 +26,7 @@ import type { UserFieldDefinitionService } from "../../services/users/user-field
 import { isBuilderRoute } from "../../shared/builder-access";
 import { refuseSchemaChangeInProduction } from "../../shared/builder-refusal";
 import { consoleLogger } from "../../shared/types";
+import { readAuthenticatedActor } from "../helpers/authenticated-actor";
 import {
   getAdapterFromDI,
   getConfigFromDI,
@@ -189,12 +190,21 @@ const USER_FIELDS_METHODS: Record<string, MethodHandler<UserFieldsServices>> = {
       const field = await withUserFieldChangeExcluded(
         "create user field",
         svc,
+        // Who the request authenticated as, for the field's activity row.
         () =>
           svc.fieldDefinitionService.createField(
-            body as Parameters<typeof svc.fieldDefinitionService.createField>[0]
+            body as Parameters<
+              typeof svc.fieldDefinitionService.createField
+            >[0],
+            readAuthenticatedActor()
           ),
-        // A field whose column could not be made is not created: its definition goes too.
-        created => svc.fieldDefinitionService.deleteField(created.id)
+        // A field whose column could not be made is not created: its definition goes too, and
+        // its removal is recorded as the same person's, beside the row that recorded it made.
+        created =>
+          svc.fieldDefinitionService.deleteField(
+            created.id,
+            readAuthenticatedActor()
+          )
       );
       return respondMutation("User field created.", field, { status: 201 });
     },
@@ -219,7 +229,10 @@ const USER_FIELDS_METHODS: Record<string, MethodHandler<UserFieldsServices>> = {
         () =>
           svc.fieldDefinitionService.updateField(
             p.fieldId,
-            body as Parameters<typeof svc.fieldDefinitionService.updateField>[1]
+            body as Parameters<
+              typeof svc.fieldDefinitionService.updateField
+            >[1],
+            readAuthenticatedActor()
           )
       );
       return respondMutation("User field updated.", field);
@@ -239,7 +252,11 @@ const USER_FIELDS_METHODS: Record<string, MethodHandler<UserFieldsServices>> = {
       await withUserFieldChangeExcluded(
         `delete user field "${p.fieldId}"`,
         svc,
-        () => svc.fieldDefinitionService.deleteField(p.fieldId)
+        () =>
+          svc.fieldDefinitionService.deleteField(
+            p.fieldId,
+            readAuthenticatedActor()
+          )
       );
       return respondAction("User field deleted.", { fieldId: p.fieldId });
     },
@@ -255,7 +272,10 @@ const USER_FIELDS_METHODS: Record<string, MethodHandler<UserFieldsServices>> = {
     execute: async (svc, _p, body) => {
       requireFieldDefinitionService(svc);
       const { fieldIds } = body as { fieldIds: string[] };
-      const fields = await svc.fieldDefinitionService.reorderFields(fieldIds);
+      const fields = await svc.fieldDefinitionService.reorderFields(
+        fieldIds,
+        readAuthenticatedActor()
+      );
       return respondAction("User fields reordered.", { fields });
     },
   },

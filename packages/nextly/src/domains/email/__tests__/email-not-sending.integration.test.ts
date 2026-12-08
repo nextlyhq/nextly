@@ -34,9 +34,12 @@ import {
 import { EMAIL_QUEUE_TABLE } from "../../../schemas/email-queue/table-name";
 import { NOTICES_TABLE } from "../../../schemas/notices/table-name";
 import type { ReadCaller } from "../../../services/dashboard/readable-resources";
+import { consoleLogger } from "../../../shared/types";
 import { rowLockServer } from "../../audit/audit-log-writer";
+import { recordSiteFirstStarted } from "../../health/scheduled-work-times";
 import type { JobContext, JobRegistry } from "../../jobs/job-registry";
 import { runJobsPass } from "../../jobs/jobs-runner";
+import { MetaService } from "../../meta/services/meta-service";
 import type { NoticesService } from "../../notices/notices-service";
 import { pluginSettingsSecrets } from "../../plugins/settings-service";
 import type { AttentionDigestItem } from "../../widgets/attention/digest-item";
@@ -139,6 +142,13 @@ async function boot(
   withProvider = true
 ): Promise<TestNextly> {
   current = await createTestNextly({ dialect, plugins: [provider] });
+  // Started now, as a production boot records it: scheduled work has its
+  // first hour to be set up, and the scheduled work alert says nothing in
+  // it, so an email stuck within the hour is this alert's to report.
+  await recordSiteFirstStarted(
+    new MetaService(current.adapter, consoleLogger),
+    new Date()
+  );
   if (withProvider) await addProvider(current);
   return current;
 }

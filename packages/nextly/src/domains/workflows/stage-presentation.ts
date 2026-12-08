@@ -10,7 +10,12 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
 import { container } from "../../di/container";
 
-import { attachedWorkflowSummary, workflowAttachedTo } from "./registry";
+import {
+  attachedWorkflowSummary,
+  workflowAttachedTo,
+  workflowFallbackOf,
+  type WorkflowFallback,
+} from "./registry";
 import { primaryAction, stepAction } from "./step-actions";
 import type { Workflow } from "./types";
 import {
@@ -102,6 +107,25 @@ type ShownWorkflowSummary = Omit<AttachedSummary, "steps" | "stages"> & {
     action: string;
   })[];
 };
+
+/**
+ * What every schema read of a collection or Single says of its workflow, the Schema Builder's own
+ * and the standalone schema routes alike: the one attached (`shownWorkflowSummary`), null where
+ * none is; and the one its definition file names that this start could not use
+ * (`workflowFallbackOf`), so the Schema Builder warns of it, null where there is none.
+ */
+export async function schemaReadWorkflow(
+  kind: "collection" | "single",
+  slug: string
+): Promise<{
+  workflow: ShownWorkflowSummary | null;
+  workflowFallback: WorkflowFallback | null;
+}> {
+  return {
+    workflow: await shownWorkflowSummary(kind, slug),
+    workflowFallback: workflowFallbackOf(kind, slug),
+  };
+}
 
 /**
  * The workflow a collection or Single is attached to, as its schema read names it

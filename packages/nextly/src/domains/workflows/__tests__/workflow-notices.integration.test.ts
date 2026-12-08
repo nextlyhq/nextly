@@ -462,12 +462,17 @@ describe.each(getConfiguredTestDialects())(
       const post = await postInLegal();
       // A part brought into review by trusted code: no person is accountable for it.
       const unowned = await entry(app(), "posts");
-      await createReviewState(stateDb(app()), partOf("posts", unowned, "en"), {
-        stage: "legal",
-        enteredAt: AT,
-        enteredBy: null,
-        definitionHash: EDITORIAL,
-      });
+      await createReviewState(
+        stateDb(app()),
+        partOf("posts", unowned, "en"),
+        {
+          stage: "legal",
+          enteredAt: AT,
+          enteredBy: null,
+          definitionHash: EDITORIAL,
+        },
+        "editorial"
+      );
 
       await assign("posts", post, "en", { kind: "role", id: legal }, dave);
       await take("posts", unowned, ["en"], "clear", bob);

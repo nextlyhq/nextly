@@ -7,6 +7,8 @@
  */
 import { randomUUID } from "node:crypto";
 
+import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
+
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
@@ -26,9 +28,29 @@ import { SOURCE_FINGERPRINT_MOVED } from "../../../../schemas/translation-proven
 import { TRANSLATION_SUGGESTIONS_TABLE } from "../../../../schemas/translation-suggestions";
 import type { CollectionsHandler } from "../../../../services/collections-handler";
 import type { SingleEntryService } from "../../../../services/singles/single-entry-service";
+import { withOnWritten } from "../../../../shared/lib/on-written";
 import { VersionConflictError } from "../../../versions/version-conflict";
 import type { LocaleTranslationMeta } from "../../companion-join";
 import type { SuggestionAcceptance } from "../../pipeline/acceptance";
+
+/**
+ * An acceptance as these tests state one: its claims, and what the save runs last in its
+ * transaction (`onWritten`), which the save is handed beside it.
+ */
+type Accepting = SuggestionAcceptance & {
+  onWritten?: (tx: TransactionContext) => Promise<void>;
+};
+
+/** The save options `accepting` stands for: the acceptance, its `onWritten` carried with it. */
+function acceptanceOptions(accepting: Accepting | undefined): {
+  acceptance?: SuggestionAcceptance;
+} {
+  if (accepting === undefined) return {};
+  return withOnWritten(
+    { acceptance: { claims: accepting.claims } },
+    accepting.onWritten
+  );
+}
 import { fieldUnit, unitKey } from "../../pipeline/unit-address";
 import type { SuggestionClaim } from "../provenance-claims";
 import { valueFingerprint } from "../value-fingerprint";
@@ -112,7 +134,7 @@ const singles = () => container.get<SingleEntryService>("singleEntryService");
 
 interface SaveAs {
   apiKey?: string;
-  acceptance?: SuggestionAcceptance;
+  acceptance?: Accepting;
 }
 
 /** A trusted save of an entry in `locale`, by Ann or by an API key. */
@@ -133,7 +155,7 @@ function saveEntry(
       ...(as.apiKey === undefined
         ? {}
         : { actor: { type: "apiKey" as const, id: as.apiKey } }),
-      ...(as.acceptance === undefined ? {} : { acceptance: as.acceptance }),
+      ...acceptanceOptions(as.acceptance),
     },
     { ...data, _overwrite: true }
   );
@@ -151,7 +173,7 @@ function saveSingle(
   slug: string,
   locale: string,
   data: Record<string, unknown>,
-  acceptance?: SuggestionAcceptance
+  acceptance?: Accepting
 ) {
   return singles().update(
     slug,
@@ -160,7 +182,7 @@ function saveSingle(
       overrideAccess: true,
       locale,
       user: { id: "ann" },
-      ...(acceptance === undefined ? {} : { acceptance }),
+      ...acceptanceOptions(acceptance),
     }
   );
 }
@@ -281,8 +303,8 @@ const suggested = (
 function accepting(
   field: string,
   claim: SuggestionClaim,
-  work?: SuggestionAcceptance["onWritten"]
-): SuggestionAcceptance & { runs: () => number } {
+  work?: (tx: TransactionContext) => Promise<void>
+): Accepting & { runs: () => number } {
   let runs = 0;
   return {
     claims: { [field]: claim },

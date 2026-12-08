@@ -338,7 +338,10 @@ test("Enable from the list opens the offer on the page, and Don't resend sends n
 
   await gotoAdmin(page, "/settings/webhooks");
   const row = page.getByRole("row").filter({ hasText: name });
-  await row.getByRole("button", { name: "Row actions" }).click();
+  // The row's actions button is named for its row: "Actions for <name>".
+  await row
+    .getByRole("button", { name: new RegExp(`^Actions for ${name}`) })
+    .click();
   await page.getByRole("menuitem", { name: "Enable" }).click();
 
   await expect(page).toHaveURL(new RegExp(`/settings/webhooks/edit/${id}$`));

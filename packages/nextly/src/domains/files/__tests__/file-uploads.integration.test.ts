@@ -372,17 +372,18 @@ describe.each(getConfiguredTestDialects())(
       }
       storage.browserPut(upload, second);
       const secondConfirm = complete(await staff("uploader"), id);
-      await Promise.all([firstConfirm, secondConfirm]);
+      const answers = await Promise.all([firstConfirm, secondConfirm]);
 
-      // Each confirmed copy under a key of its own, holding its own bytes.
+      // One of them settles the upload and stores its copy; the other finds
+      // it settled and is answered as that one was, storing nothing.
+      expect(answers.map(answer => answer.status)).toEqual([200, 200]);
+      expect(answers[1].body.item).toEqual(answers[0].body.item);
       const added = [...storage.objects.keys()].filter(key => !before.has(key));
-      expect(added).toHaveLength(2);
-      const held = added.map(key => storage.objects.get(key)!.bytes);
-      expect(held.some(bytes => bytes.equals(first))).toBe(true);
-      expect(held.some(bytes => bytes.equals(second))).toBe(true);
-      // And the entry names one of them with that copy's own hash.
       const ready = (await entry(id))!;
+      expect(added).toEqual([String(ready.storageKey)]);
+      // And the entry names that copy with the copy's own hash.
       const kept = storage.objects.get(String(ready.storageKey))!.bytes;
+      expect([first, second].some(bytes => bytes.equals(kept))).toBe(true);
       expect(ready.sha256).toBe(
         createHash("sha256").update(kept).digest("hex")
       );

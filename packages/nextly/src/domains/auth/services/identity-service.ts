@@ -63,8 +63,14 @@ import type { nextlyExternalIdentitiesPg } from "../../../schemas/external-ident
 import type { nextlyExternalIdentitiesSqlite } from "../../../schemas/external-identities/sqlite";
 import { BaseService } from "../../../services/base-service";
 import type { Logger } from "../../../services/shared";
+import { LockedBaseline } from "../../../shared/lib/locked-baseline";
 import { serializeOnSqlite } from "../../../shared/lib/run-adapter-transaction";
 import { isUniqueViolation } from "../../../shared/lib/unique-violation";
+import { rowLockServer } from "../../audit/audit-log-writer";
+
+import { recordPeopleChange } from "./people-change-row";
+import type { RoleChangeBy } from "./role-change-rows";
+import { lockAccountsInOrder } from "./security-actor";
 
 /**
  * Whether a provider key may provision accounts, and with which roles.
@@ -1015,21 +1021,36 @@ export class IdentityService extends BaseService {
    * reads what the first left, and two at once can never remove the last
    * way in together. SQLite's transactions are already serialized, which
    * the same lock call answers there.
+   *
+   * Recorded in the same transaction when `by` names who asked: a person or
+   * a key, or `null` for trusted server code, recorded as core. Omitted, no
+   * row is written. The accounts are locked first, in id order (who asked,
+   * shared, and the account, exclusive), then the account's identities.
    */
   async unlinkExternalIdentity(
     userId: string,
-    identityId: string
+    identityId: string,
+    by?: RoleChangeBy
   ): Promise<void> {
     await this.adapter.transaction(async tx => {
-      await tx.lockRow("users", userId);
-      const held = await tx.select<{ id: unknown; providerKey: unknown }>(
-        EXTERNAL_IDENTITIES_TABLE,
-        {
-          columns: ["id", "providerKey"],
-          where: { and: [{ column: "userId", op: "=", value: userId }] },
-        }
+      await lockAccountsInOrder(
+        tx.getDrizzle(),
+        rowLockServer(this.adapter, this.dialect),
+        this.tables.users,
+        [{ userId: by?.userId }, { userId, exclusive: true }]
       );
-      if (!held.some(row => String(row.id) === identityId)) {
+      const held = (
+        await LockedBaseline.select<{ id: unknown; providerKey: unknown }>(
+          tx,
+          EXTERNAL_IDENTITIES_TABLE,
+          {
+            columns: ["id", "providerKey"],
+            where: { and: [{ column: "userId", op: "=", value: userId }] },
+          }
+        )
+      ).value;
+      const unlinked = held.find(row => String(row.id) === identityId);
+      if (unlinked === undefined) {
         // The one refusal for a row that is absent and a row another
         // account owns alike: the account's own rows are all that was read,
         // so the answer cannot tell the two apart.
@@ -1057,6 +1078,12 @@ export class IdentityService extends BaseService {
           { column: "userId", op: "=", value: userId },
         ],
       });
+      if (by !== undefined) {
+        await recordPeopleChange(tx, "identity-unlinked", by ?? undefined, {
+          targetUserId: userId,
+          metadata: { identityId, provider: String(unlinked.providerKey) },
+        });
+      }
     });
   }
 

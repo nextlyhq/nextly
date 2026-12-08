@@ -35,9 +35,10 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import type { Command } from "commander";
 
 import { registerEntityRuntimeTables } from "../../di/register-runtime-tables";
-import {
-  buildWorkflowRegistry,
-  type RegisteredWorkflow,
+import type { WorkflowTarget } from "../../domains/workflows/attachments";
+import type {
+  ConfiguredComponent,
+  RegisteredWorkflow,
 } from "../../domains/workflows/registry";
 import {
   moveStrandedReviewStates,
@@ -46,6 +47,7 @@ import {
   type MovedStranded,
   type StrandedReviewState,
 } from "../../domains/workflows/stranded-stages";
+import type { Workflow } from "../../domains/workflows/types";
 import { NextlyError } from "../../errors/nextly-error";
 import type { RuleContextConfig } from "../../init/code-rule-context";
 import type { FieldDefinition } from "../../schemas/dynamic-collections";
@@ -145,11 +147,6 @@ async function withStrandedRun<T>(
     configPath: options.config,
     cwd: options.cwd,
   });
-  const registry = await buildWorkflowRegistry(
-    configResult.config,
-    configResult.configPath ?? null,
-    { components: configResult.config.fieldGroups ?? [], readRegistry: false }
-  );
   const dbValidation = requireDatabaseEnv(context.logger);
   const adapter = await connectOrExit(
     {
@@ -160,18 +157,46 @@ async function withStrandedRun<T>(
   );
   try {
     const drizzleAdapter = adapter as unknown as DrizzleAdapter;
-    await installStrandedRunResolver(drizzleAdapter, registry.values());
+    const workflows = await strandedRunWorkflows(drizzleAdapter, configResult);
+    await installStrandedRunResolver(drizzleAdapter, workflows);
     return await work(
-      strandedRunOn(
-        drizzleAdapter,
-        registry.values(),
-        configResult.config,
-        options
-      )
+      strandedRunOn(drizzleAdapter, workflows, configResult.config, options)
     );
   } finally {
     await adapter.disconnect();
   }
+}
+
+/**
+ * The workflows a stranded-parts run reads: the configuration's, checked as boot checks them, and
+ * those the Schema Builder's collections and Singles name, as the database's registry holds them
+ * (`judgeWorkflowsWithBuilderRows`), so a Builder collection's stranded parts are listed and moved
+ * as a code one's are. The components the configuration defines are read from their definitions.
+ */
+export async function strandedRunWorkflows(
+  adapter: DrizzleAdapter,
+  configResult: {
+    config: {
+      collections?: readonly WorkflowTarget[];
+      singles?: readonly WorkflowTarget[];
+      workflows?: readonly Workflow[];
+      fieldGroups?: readonly ConfiguredComponent[];
+    };
+    configPath?: string | null;
+  }
+): Promise<RegisteredWorkflow[]> {
+  // Loaded when the run starts: the registry read reaches the service graph, which no command
+  // loads at import.
+  const { judgeWorkflowsWithBuilderRows } = await import(
+    "../../di/load-dynamic-tables"
+  );
+  const judgement = await judgeWorkflowsWithBuilderRows(
+    adapter,
+    configResult.config,
+    configResult.configPath ?? null,
+    { components: configResult.config.fieldGroups ?? [], readRegistry: false }
+  );
+  return [...judgement.registered.values()];
 }
 
 /**

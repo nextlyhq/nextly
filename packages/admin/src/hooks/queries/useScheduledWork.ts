@@ -28,6 +28,7 @@ import {
 } from "@tanstack/react-query";
 import { useState } from "react";
 
+import { NOTICES_KEY } from "@admin/components/features/notifications/useNotices";
 import { useCan } from "@admin/hooks/useCan";
 import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
 import { fetcher } from "@admin/lib/api/fetcher";
@@ -283,6 +284,12 @@ export function useRunScheduledWork(): UseMutationResult<
       );
       return { result: response.item, stillWarns };
     },
+    // The Inbox is asked again once the pass has answered, either way, so its
+    // count and the "Scheduled work isn't running" alert show what the pass
+    // did. Here rather than in a screen, since the alert holding the button
+    // can be closed before the pass answers, and a hook's own callback still
+    // runs then.
+    onSettled: () => queryClient.invalidateQueries({ queryKey: NOTICES_KEY }),
   });
 }
 

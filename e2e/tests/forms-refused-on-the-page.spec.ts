@@ -277,15 +277,15 @@ test.describe("a Forms form refused on its page", () => {
     );
     expect(created.ok(), `seeding the page: ${created.status()}`).toBe(true);
 
+    // The form's client part, by the export it draws the form with. A
+    // production build names a client module by a number, not its path, so
+    // the export's name is what both builds write the same.
+    const formPart = (reference: string) => reference.endsWith("#SendingForm");
     const onForm = await clientReferencesOf(page, `/${slug}`);
     // The control: the read finds the form's own part where it is drawn.
-    expect(onForm.some(reference => reference.includes("form-state"))).toBe(
-      true
-    );
+    expect(onForm.some(formPart)).toBe(true);
     const withoutForm = await clientReferencesOf(page, `/${plain}`);
     expect(withoutForm.length).toBeGreaterThan(0);
-    expect(
-      withoutForm.filter(reference => reference.includes("form-state"))
-    ).toEqual([]);
+    expect(withoutForm.filter(formPart)).toEqual([]);
   });
 });

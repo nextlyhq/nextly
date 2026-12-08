@@ -72,6 +72,13 @@ describe("settingChanges", () => {
       "off",
     ],
     webhooks: [{ ...base, webhooks: false }, "webhook recording", "on", "off"],
+    // By slug, none empty: the review names each by its label.
+    workflow: [
+      { ...base, workflow: "review" },
+      "review workflow",
+      "",
+      "review",
+    ],
   };
 
   for (const [key, [next, label, from, to]] of Object.entries(changed)) {
@@ -99,6 +106,24 @@ describe("settingChanges", () => {
   it("counts no change of the starting field, which is no setting after create", () => {
     expect(
       settingChanges(base, { ...base, startingFieldType: "blocks" })
+    ).toEqual([]);
+  });
+
+  it("names a change of the review workflow right after drafts and publishing, as the settings draw it", () => {
+    expect(
+      settingChanges(
+        { ...base, workflow: "review" },
+        { ...base, status: false, versions: true, workflow: null }
+      ).map(change => change.key)
+    ).toEqual(["status", "workflow", "versions"]);
+  });
+
+  it("counts no change between no workflow left unset and one chosen as none", () => {
+    expect(
+      settingChanges(
+        { ...base, workflow: undefined },
+        { ...base, workflow: null }
+      )
     ).toEqual([]);
   });
 

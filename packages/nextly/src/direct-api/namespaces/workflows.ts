@@ -1,7 +1,8 @@
 /**
  * `nextly.workflows`: a document's review state, taking a step, assigning, what waits for the
- * caller, steps or assignments over several documents, and the registered workflows and their
- * settings, from server code.
+ * caller, steps or assignments over several documents, the workflows and their settings, the
+ * workflows a Schema Builder collection or Single may name and those it could not use, from
+ * server code.
  *
  * Each runs the operation the REST route runs (`api/workflows`), so one caller gets one answer
  * through either door. A trusted call (`overrideAccess: true`) takes a step as the system, which
@@ -14,6 +15,7 @@
  */
 import type { PaginationMeta } from "../../api/response-shapes";
 import type { NamedRefusal } from "../../api/workflows";
+import type { WorkflowFallback } from "../../domains/workflows/registry";
 import type {
   DocumentReview,
   WaitingPart,
@@ -24,6 +26,7 @@ import type {
   TakeStepResult,
 } from "../../domains/workflows/steps";
 import type {
+  WorkflowCandidateSummary,
   WorkflowSettingsChange,
   WorkflowSettingsView,
   WorkflowSummary,
@@ -107,6 +110,17 @@ export interface WorkflowsNamespace {
   list(
     args?: WorkflowCallArgs
   ): Promise<{ items: WorkflowSummary[]; meta: PaginationMeta }>;
+  /**
+   * The workflows a Schema Builder collection or Single may name, each with its stages as every
+   * surface shows them. A checked call asks what the Builder's schema saves ask.
+   */
+  candidates(
+    args?: WorkflowCallArgs
+  ): Promise<{ items: WorkflowCandidateSummary[]; meta: PaginationMeta }>;
+  /** The Schema Builder collections and Singles whose workflow this start could not use. */
+  fallbacks(
+    args?: WorkflowCallArgs
+  ): Promise<{ items: WorkflowFallback[]; meta: PaginationMeta }>;
   /** A workflow's settings: read them, or change them over the revision read. */
   settings: WorkflowSettingsNamespace;
 }
@@ -258,6 +272,16 @@ export function createWorkflowsNamespace(
       runAsCaller(defaultConfig, args, async a => {
         const { operations, asker } = await prepared(a);
         return operations.list(asker);
+      }),
+    candidates: (args = {}) =>
+      runAsCaller(defaultConfig, args, async a => {
+        const { operations, asker } = await prepared(a);
+        return operations.candidates(asker);
+      }),
+    fallbacks: (args = {}) =>
+      runAsCaller(defaultConfig, args, async a => {
+        const { operations, asker } = await prepared(a);
+        return operations.fallbacks(asker);
       }),
     settings: {
       read: args =>

@@ -117,7 +117,12 @@ test("the Inbox's 'Settings' opens Account settings at its Notifications section
   await gotoAdmin(page, "/");
   await waitForShellAnswers(page);
   await page.getByTestId("inbox-button").click();
-  await page.getByRole("link", { name: "Settings" }).click();
+  // The popover's own link: the rail draws a "Settings" link of its own,
+  // to the site's Settings, beside it.
+  await page
+    .getByRole("dialog", { name: "Inbox", exact: true })
+    .getByRole("link", { name: "Settings", exact: true })
+    .click();
   await expect(page).toHaveURL(/\/admin\/account#notifications$/);
   const section = page.getByRole("region", { name: "Notifications" });
   await expect(section.getByRole("table", { name: "For you" })).toBeVisible();

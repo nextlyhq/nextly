@@ -96,6 +96,11 @@ const SECURITY_TARGETS: Record<string, readonly (ActivityLogTarget | null)[]> =
     ],
     "audit-retention-changed": [null],
     "activity-log-exported": [null],
+    "permission-created": [null],
+    "permission-updated": [null],
+    "permission-deleted": [null],
+    "identity-unlinked": [PERSON],
+    "file.uploaded": [COLLECTION, ENTRY],
   };
 
 const names = {
@@ -167,6 +172,42 @@ describe("a phrase for every kind core declares", () => {
     }
     expect(said(sentenceOf(agentRead(), names))).toBe(
       "read entries in menu-items"
+    );
+  });
+
+  it("says the first start's setup of permissions apart from sample content loaded", () => {
+    const run = (kind: string) =>
+      sentenceOf(
+        item({
+          type: { id: "data", label: "Data and system" },
+          kind: { id: "system-runs", label: "System runs" },
+          what: { action: "run" },
+          target: { kind: "settings", slug: "system-runs" },
+          facts: { run: kind, outcome: "finished" },
+        }),
+        names
+      );
+    expect(said(run("site-setup"))).toBe("set up the site’s permissions");
+    expect(said(run("seed"))).toBe("loaded sample content");
+  });
+
+  it("says a background job's run and a scheduled release's run under their own areas", () => {
+    const runIn = (area: string, label: string, kind: string) =>
+      sentenceOf(
+        item({
+          type: { id: "data", label: "Data and system" },
+          kind: { id: area, label },
+          what: { action: "run" },
+          target: { kind: "settings", slug: area },
+          facts: { run: kind, outcome: "finished" },
+        }),
+        names
+      );
+    expect(said(runIn("background-jobs", "Background jobs", "job"))).toBe(
+      "ran a background job"
+    );
+    expect(said(runIn("content-releases", "Releases", "scheduled-run"))).toBe(
+      "ran a scheduled release"
     );
   });
 
@@ -704,5 +745,72 @@ describe("what a sentence names", () => {
       gone: false,
       ref: { kind: "entry", slug: "posts", id: "post-1" },
     });
+  });
+});
+
+describe("the changes a person makes to access, files and the site's settings", () => {
+  it("names a permission's definition by slug, a sign-in provider unlinked, and an upload's outcome", () => {
+    const security = (
+      kind: string,
+      facts: Record<string, unknown>,
+      target: ActivityLogTarget | null = null
+    ) =>
+      said(
+        sentenceOf(
+          signIn({
+            kind: { id: kind, label: kind },
+            what: { action: kind },
+            target,
+            facts,
+          }),
+          names
+        )
+      );
+    expect(
+      security("permission-created", { permission: "delete-widgets" })
+    ).toBe("created the permission delete-widgets");
+    expect(security("permission-updated", {})).toBe("changed a permission");
+    expect(
+      security("identity-unlinked", { provider: "acme-sso" }, PERSON)
+    ).toBe("unlinked the sign-in provider acme-sso from Omar Haddad");
+    expect(security("file.uploaded", { outcome: "ready" }, COLLECTION)).toBe(
+      "uploaded a private file to Blog posts"
+    );
+    expect(security("file.uploaded", { outcome: "rejected" }, COLLECTION)).toBe(
+      "had a private file rejected in Blog posts"
+    );
+  });
+
+  it("names the user fields and the languages by what changed, not as the site's settings", () => {
+    const setting = (action: string, facts: Record<string, unknown>) =>
+      said(
+        sentenceOf(
+          item({
+            kind: { id: "settings", label: "Settings" },
+            what: { action },
+            target: { kind: "settings", slug: "settings" },
+            facts,
+          }),
+          names
+        )
+      );
+    expect(setting("create", { area: "user-fields" })).toBe(
+      "added a user field"
+    );
+    expect(setting("delete", { area: "user-fields" })).toBe(
+      "removed a user field"
+    );
+    expect(
+      setting("update", {
+        area: "languages",
+        operation: "add",
+        languages: ["de", "en"],
+      })
+    ).toBe("added a language (de, en)");
+    expect(
+      setting("update", { area: "languages", operation: "setDefault" })
+    ).toBe("changed the default language");
+    // The site's general settings keep their own wording.
+    expect(setting("update", { area: "general" })).toBe("changed Settings");
   });
 });

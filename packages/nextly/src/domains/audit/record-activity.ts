@@ -40,13 +40,17 @@ import {
   type RunWriteVerb,
 } from "./system-run";
 
-/** What an entry's or a Single's row may say about its save. */
+/**
+ * What an entry's or a Single's row may say about its save, and, for a
+ * review of its translation, which review it was (`translation`).
+ */
 const CONTENT_ROW_FACTS = [
   "changedFields",
   "published",
   "publishedWithEdits",
   "locales",
   "shared",
+  "translation",
 ] as const;
 
 /**
@@ -597,6 +601,76 @@ export async function recordSingleActivity(
     subjectKind: "single" as const,
     entryId: input.entryId,
     entryTitle: input.label,
+    ...(metadata !== undefined ? { metadata } : {}),
+  });
+}
+
+/**
+ * A review of a document's translation that writes no text of it: a
+ * suggestion dismissed, or a translation kept as it is after its source
+ * changed. Accepting a suggestion is a save of the text, recorded as one.
+ */
+export type TranslationReview = "suggestion-dismissed" | "kept-as-is";
+
+/** What one review of a translation records. */
+export interface RecordTranslationReviewInput {
+  /** An entry of a collection, or a Single. */
+  kind: "collection" | "single";
+  /** The collection's or the Single's slug. */
+  slug: string;
+  /** The entry's id, or the Single's live document id. */
+  entryId: string;
+  /** The language whose translation was reviewed. */
+  locale: string;
+  /** The document's own field the review was of, by name. */
+  field: string;
+  review: TranslationReview;
+  actor?: RequestActor | null;
+}
+
+/**
+ * Record one review of a translation in the activity log, inside the
+ * review's transaction: a row on the document, in the language reviewed,
+ * naming the field by name and the review, never a text. Read as the
+ * document's other rows are, by who may read it in that language.
+ *
+ * A failure propagates, as a save's does, so the review and its row commit
+ * together or not at all.
+ */
+export async function recordTranslationReview(
+  db: () => ActivityWriteDb,
+  input: RecordTranslationReviewInput
+): Promise<void> {
+  if (input.kind === "collection" && collectionViews().hidden.has(input.slug)) {
+    return;
+  }
+  if (
+    await settleSystemWrite(db, {
+      action: "update",
+      collection: input.slug,
+      subject: input.kind,
+      actor: input.actor,
+    })
+  ) {
+    return;
+  }
+  const actor = recordableActor(input.actor);
+  if (!actor) return;
+  const service = registeredActivityLogService();
+  if (!service) return;
+  const metadata = contentRowFacts(input.kind, {
+    changedFields: [input.field],
+    translation: input.review,
+  });
+  await service.logActivityInTx(db(), {
+    actorType: actor.type,
+    userId: actor.id,
+    attribution: actor.attribution,
+    action: "update",
+    collection: input.slug,
+    locale: input.locale,
+    subjectKind: input.kind,
+    entryId: input.entryId,
     ...(metadata !== undefined ? { metadata } : {}),
   });
 }

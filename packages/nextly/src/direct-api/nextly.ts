@@ -1446,6 +1446,10 @@ export const nextly = {
     // Optional, as the namespace declares it (see `releases` above).
     list: async (args?) =>
       (await requireNextlyOnceStarted()).workflows.list(args),
+    candidates: async (args?) =>
+      (await requireNextlyOnceStarted()).workflows.candidates(args),
+    fallbacks: async (args?) =>
+      (await requireNextlyOnceStarted()).workflows.fallbacks(args),
     settings: {
       read: async args =>
         (await requireNextlyOnceStarted()).workflows.settings.read(args),
