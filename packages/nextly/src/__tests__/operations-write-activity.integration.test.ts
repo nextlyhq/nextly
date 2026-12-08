@@ -52,6 +52,10 @@ import { dispatchPluginSettings } from "../dispatcher/handlers/plugin-settings-d
 import { USER_METHOD_NAMES } from "../dispatcher/handlers/user-dispatcher";
 import { USER_FIELDS_METHOD_NAMES } from "../dispatcher/handlers/user-field-dispatcher";
 import { recordSettingsActivity } from "../domains/audit/record-settings-activity";
+import { checkTransaction } from "../domains/audit/retention-window-check";
+import type { MetaService } from "../domains/meta/services/meta-service";
+import { recordUsageSwitchChange } from "../domains/usage-data/activity";
+import { changeUsageSwitch } from "../domains/usage-data/switch";
 import type { WebhookEndpointService } from "../domains/webhooks/services/webhook-endpoint-service";
 import { CORE_OPERATIONS } from "../operations/core";
 import type { OperationDefinition, RiskLevel } from "../operations/definition";
@@ -473,6 +477,21 @@ const LEDGER: Record<string, Entry> = {
       ).updateSettings(
         { applicationName: "Acme" },
         { type: "user", id: site.admin }
+      );
+    },
+  },
+  // The "Share anonymous usage data" switch, turned off as the route turns it
+  // (`api/usage-data`), with no server variable locking it.
+  "usageData.*": {
+    records: ["settings"],
+    run: async site => {
+      await changeUsageSwitch(
+        {
+          meta: site.t.getService("metaService") as unknown as MetaService,
+          transaction: checkTransaction(site.t.adapter),
+          recordChange: recordUsageSwitchChange,
+        },
+        { enabled: false, actor: { type: "user", id: site.admin }, env: {} }
       );
     },
   },

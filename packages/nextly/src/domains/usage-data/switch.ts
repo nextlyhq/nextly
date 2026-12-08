@@ -55,7 +55,7 @@ type StoredSwitch = z.infer<typeof StoredSwitch>;
 /**
  * How the switch reads: the stored choice (or where an unset one starts),
  * the variable locking it, and when and how it last changed. Never who: the
- * stored id of whoever changed it stays on the server.
+ * activity row names them, to whoever may read settings.
  *
  * @experimental
  */
@@ -141,11 +141,11 @@ export interface UsageSwitchChangeDeps {
   /** Runs `work` in one transaction, handing it the transaction's executor. */
   transaction: <T>(work: (executor: unknown) => Promise<T>) => Promise<T>;
   /**
-   * Records a change, on the change's own transaction, so the record commits
-   * with it and one that cannot be written undoes it. Called once per change
-   * that moved the switch, never for one that left it as it was.
+   * Writes the change's activity row, on the change's own transaction, so the
+   * row commits with it and one that cannot be written undoes it. Called once
+   * per change that moved the switch, never for one that left it as it was.
    */
-  recordChange?: (actor: RequestActor, executor: unknown) => Promise<void>;
+  recordChange: (actor: RequestActor, executor: unknown) => Promise<void>;
 }
 
 /**
@@ -155,7 +155,7 @@ export interface UsageSwitchChangeDeps {
  * anything is read or written: the admin cannot change a locked switch, and
  * neither can the API.
  *
- * The switch and its record (`recordChange`) are one transaction. The
+ * The switch and its activity row (`recordChange`) are one transaction. The
  * stored switch is read locked where the database can lock it, and moved by
  * compare-and-set from the exact value read (or inserted only if still
  * absent), so two changes at once cannot both win: the other finds the
@@ -210,7 +210,7 @@ export async function changeUsageSwitch(
         logContext: { key, requested: input.enabled },
       });
     }
-    await deps.recordChange?.(input.actor, tx);
+    await deps.recordChange(input.actor, tx);
     return { changed: true, state: stateOf(next, input.env, null) };
   });
 }

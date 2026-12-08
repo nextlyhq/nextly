@@ -12,6 +12,11 @@
  *   variable; `0` locks nothing.
  * - The read is the state, the lock and when and how it changed: never the
  *   site ID, the install ID or who changed it.
+ * - Each change writes one activity row in its own transaction, under the
+ *   site's settings with the area `usage-data`, naming the person and the
+ *   changed field and no value; a change to what it already is writes none,
+ *   and a row that cannot be written leaves the switch as it was. The row is
+ *   shown to a log reader who may read settings, and not to one who may not.
  *
  * Every refusal is also checked against the stored switch, so a refusal that
  * came after the write would fail here rather than pass on its status.
@@ -47,6 +52,7 @@ import {
   type TestNextly,
 } from "../../plugins/test-nextly";
 import { createDynamicHandlers } from "../../routeHandler";
+import type { ActivityLogService } from "../../services/dashboard/activity-log-service";
 import { ServiceContainer } from "../../services/index";
 import { _resetEnvCache } from "../../shared/lib/env";
 import { consoleLogger } from "../../shared/types";
@@ -56,6 +62,16 @@ const SECRET = process.env.NEXTLY_SECRET ?? "";
 const INSTALL_ID = "0123456789abcdef0123456789abcdef";
 
 type Headers = Record<string, string>;
+
+interface ActivityRow {
+  actorType: string | null;
+  userId: string;
+  collection: string;
+  action: string;
+  entryId: string | null;
+  entryTitle: string | null;
+  metadata: unknown;
+}
 
 interface Answer {
   status: number;
@@ -94,6 +110,20 @@ async function rest(
   return { status: res.status, text, body: parsed };
 }
 
+/** One page of the Activity log as `headers` reads it, as its raw text. */
+async function readLog(
+  headers: Headers
+): Promise<{ status: number; text: string }> {
+  const req = new Request(`${ORIGIN}/api/activity-log`, {
+    method: "GET",
+    headers: { origin: ORIGIN, ...headers },
+  });
+  const res = await createDynamicHandlers().GET(req, {
+    params: Promise.resolve({ params: ["activity-log"] }),
+  });
+  return { status: res.status, text: await res.text() };
+}
+
 const errorOf = (answer: Answer) =>
   (answer.body.error ?? {}) as { code?: string; message?: string };
 
@@ -108,6 +138,10 @@ for (const dialect of getConfiguredTestDialects()) {
     let reader: { headers: Headers; id: string };
     /** May read users and nothing of settings. */
     let stranger: { headers: Headers; id: string };
+    /** May open the Activity log, and read settings. */
+    let settingsLogReader: { headers: Headers; id: string };
+    /** May open the Activity log, and nothing of settings. */
+    let logReader: { headers: Headers; id: string };
     /** A role-based key whose role reads and changes settings. */
     let settingsKey: string;
     /** The super-admin's full-access key. */
@@ -179,6 +213,17 @@ for (const dialect of getConfiguredTestDialects()) {
       return key;
     }
 
+    /** The switch's activity rows, as the database holds them. */
+    async function usageRows(): Promise<ActivityRow[]> {
+      const rows = await t.adapter.select<ActivityRow>("activity_log");
+      return rows.filter(row => row.entryId === "usage-data");
+    }
+
+    const factsOf = (row: ActivityRow): Record<string, unknown> =>
+      (typeof row.metadata === "string"
+        ? JSON.parse(row.metadata)
+        : row.metadata) as Record<string, unknown>;
+
     /** The stored switch, as the database holds it. */
     async function storedSwitch(): Promise<unknown> {
       const entry = await meta.getEntry(USAGE_META_KEYS.enabled);
@@ -203,6 +248,13 @@ for (const dialect of getConfiguredTestDialects()) {
       updater = made;
       reader = await person(services, "ud-reader", ["read-settings"]);
       stranger = await person(services, "ud-stranger", ["read-users"]);
+      settingsLogReader = await person(services, "ud-settings-log-reader", [
+        "read-activity-log",
+        "read-settings",
+      ]);
+      logReader = await person(services, "ud-log-reader", [
+        "read-activity-log",
+      ]);
       settingsKey = await keyOf(made.id, "role-based", made.roleId);
       superAdminKey = await keyOf(rootId, "full-access");
       agentPass = await signAccessToken(
@@ -284,6 +336,78 @@ for (const dialect of getConfiguredTestDialects()) {
       expect(read.text).not.toContain(siteId);
     });
 
+    it("writes one activity row per change, naming the person, the area and the field and no value, and none for a change to what it already is", async () => {
+      const before = (await usageRows()).length;
+      expect(
+        (await rest("PATCH", updater.headers, { enabled: false })).status
+      ).toBe(200);
+      const afterOff = await usageRows();
+      expect(afterOff).toHaveLength(before + 1);
+      const row = afterOff[afterOff.length - 1];
+      expect(row).toMatchObject({
+        actorType: "user",
+        userId: updater.id,
+        collection: "settings",
+        action: "update",
+        entryId: "usage-data",
+        entryTitle: "Usage data",
+      });
+      // The changed field and the area, and nothing that says which way.
+      expect(factsOf(row)).toEqual({
+        area: "usage-data",
+        changedFields: ["enabled"],
+      });
+
+      // Already off: changes and records nothing.
+      const again = await rest("PATCH", updater.headers, { enabled: false });
+      expect(again.status).toBe(200);
+      expect(again.body.message).toBe("Usage data is already off.");
+      expect(await usageRows()).toHaveLength(before + 1);
+
+      expect(
+        (await rest("PATCH", updater.headers, { enabled: true })).status
+      ).toBe(200);
+      expect(await usageRows()).toHaveLength(before + 2);
+    });
+
+    it("leaves the switch as it was when the change's activity row cannot be written", async () => {
+      // The row is written on the change's own transaction; failing it there
+      // undoes the change. A row written after the change committed would
+      // leave the switch moved and unrecorded.
+      const log = t.getService(
+        "activityLogService"
+      ) as unknown as ActivityLogService;
+      const before = (await usageRows()).length;
+      const refuse = vi
+        .spyOn(log, "logActivityInTx")
+        .mockRejectedValueOnce(new Error("the activity log is full"));
+      try {
+        const answer = await rest("PATCH", updater.headers, {
+          enabled: false,
+        });
+        expect(answer.status).toBe(500);
+        expect(refuse).toHaveBeenCalledTimes(1);
+      } finally {
+        refuse.mockRestore();
+      }
+      expect(await storedSwitch()).toBeUndefined();
+      expect(await usageRows()).toHaveLength(before);
+    });
+
+    it("shows the row to a log reader who may read settings, and not to one who may not", async () => {
+      expect(
+        (await rest("PATCH", updater.headers, { enabled: false })).status
+      ).toBe(200);
+      // The control: the reader who may read settings sees it, so the read
+      // reaches the row at all.
+      const seen = await readLog(settingsLogReader.headers);
+      expect(seen.status).toBe(200);
+      expect(seen.text).toContain("usage-data");
+      const unseen = await readLog(logReader.headers);
+      expect(unseen.status).toBe(200);
+      expect(unseen.text).not.toContain("usage-data");
+    });
+
     it("refuses a change from a person who may only read settings, and nothing moves", async () => {
       const answer = await rest("PATCH", reader.headers, { enabled: false });
       expect(answer.status).toBe(403);
@@ -332,6 +456,7 @@ for (const dialect of getConfiguredTestDialects()) {
     );
 
     it("refuses a change from another site's page before anything moves", async () => {
+      const rowsBefore = (await usageRows()).length;
       const answer = await rest(
         "PATCH",
         updater.headers,
@@ -341,18 +466,21 @@ for (const dialect of getConfiguredTestDialects()) {
       expect(answer.status).toBe(403);
       expect(errorOf(answer).code).toBe("CSRF_FAILED");
       expect(await storedSwitch()).toBeUndefined();
+      expect(await usageRows()).toHaveLength(rowsBefore);
     });
 
     it.each(["NEXTLY_TELEMETRY_DISABLED", "DO_NOT_TRACK"])(
       "is locked by %s in both directions, and the read names it",
       async variable => {
         vi.stubEnv(variable, "1");
+        const rowsBefore = (await usageRows()).length;
         for (const enabled of [true, false]) {
           const answer = await rest("PATCH", updater.headers, { enabled });
           expect(answer.status).toBe(409);
           expect(errorOf(answer).message).toContain(variable);
         }
         expect(await storedSwitch()).toBeUndefined();
+        expect(await usageRows()).toHaveLength(rowsBefore);
         expect((await rest("GET", reader.headers)).body).toMatchObject({
           lockedBy: variable,
         });
