@@ -117,7 +117,10 @@ vi.mock(
 
 import { expireCompanionReadiness } from "../../domains/i18n/runtime/companion-readiness";
 import { TRANSLATION_PROVENANCE_TABLE } from "../../schemas/translation-provenance";
-import { userWhoMay } from "../../__tests__/fixtures/permission-holders";
+import {
+  grantTo,
+  userWhoMay,
+} from "../../__tests__/fixtures/permission-holders";
 import { defineCollection, defineSingle, text } from "../../config";
 import { createTestNextly, type TestNextly } from "../../plugins/test-nextly";
 import type { CollectionsHandler } from "../../services/collections-handler";
@@ -865,6 +868,8 @@ describe("the translation queue, per field", () => {
 
   it("leaves a field a held draft stands in out of the missing work", async () => {
     const t = await boot(true);
+    // The caller may change the pages, so the held draft is theirs to see.
+    await grantTo(t, "u1", "update", ["pages"]);
     const { entry } = writerOf(t);
     const id = await createPage(t, { title: "Drafted", summary: "S" });
     // A status-less edit of a drafts-held language is a working draft: the
@@ -880,6 +885,8 @@ describe("the translation queue, per field", () => {
 
   it("lists a field whose held draft is out of date, though its live value is current", async () => {
     const t = await boot();
+    // The caller may change the pages, so the held draft is theirs to see.
+    await grantTo(t, "u1", "update", ["pages"]);
     const { entry } = writerOf(t);
     const id = await createPage(t, { title: "Held", summary: "S" });
     await entry(id, "de", { title: "Gehalten", summary: "S (de)" });
@@ -910,6 +917,86 @@ describe("the translation queue, per field", () => {
         },
       ]);
     }
+  });
+
+  it("names no field by a held draft's record for a caller who may not update the document", async () => {
+    const t = await boot();
+    const { entry } = writerOf(t);
+    const id = await createPage(t, { title: "Held", summary: "S" });
+    await entry(id, "de", { title: "Gehalten", summary: "S (de)" });
+    // As above: the German title's record is a held draft's, left behind by
+    // the English title, while the live German title is current.
+    await (
+      t.adapter as unknown as {
+        executeQuery(statement: string): Promise<unknown>;
+      }
+    ).executeQuery(
+      `UPDATE ${TRANSLATION_PROVENANCE_TABLE} SET part_state = 'draft' WHERE scope_slug = 'pages' AND entry_id = '${id}' AND locale = 'de' AND field_path = 'title'`
+    );
+    await entry(id, "en", { title: "Held, changed" });
+    await entry(id, "de", { title: "Gehalten, neu" });
+
+    // The caller reads the pages and may not change them: the draft is not
+    // theirs to see, and only the live record answers. The live German title
+    // is current, so no field of the document is work, and none is counted.
+    for (const state of ["outOfDate", "all"]) {
+      const { items, meta } = await queue(`locale=de&state=${state}`);
+      expect(items.find(d => d.id === id)).toBeUndefined();
+      expect(meta.total).toBe(0);
+    }
+    // The control: the same document to a caller who may update it.
+    await grantTo(t, "u1", "update", ["pages"]);
+    const { items } = await queue("locale=de&state=outOfDate");
+    expect(items.find(d => d.id === id)?.fields).toEqual([
+      {
+        name: "title",
+        label: "title",
+        state: "outOfDate",
+        origin: "person",
+        sourceLocale: "en",
+      },
+    ]);
+  });
+
+  it("names no field by a Single's held draft record for a caller who may not update it", async () => {
+    const t = await boot(false, true);
+    const single = (locale: string, data: Record<string, unknown>) =>
+      t.nextly.updateSingle({
+        slug: "notice",
+        locale,
+        data: { ...data, _overwrite: true },
+      } as never);
+    await single("en", {
+      headline: "Sale",
+      smallPrint: "While stocks last",
+      status: "published",
+    });
+    await single("de", { headline: "Angebot", status: "published" });
+    // Over the live German, a save with no status is held: the small print is
+    // a working draft, made from the English small print as it stood.
+    await single("de", { smallPrint: "Solange der Vorrat reicht" });
+    // The English small print moves, leaving the draft behind it.
+    await single("en", {
+      smallPrint: "While stocks last, changed",
+      status: "published",
+    });
+
+    // The caller reads the notice and may not change it: the draft is not
+    // theirs to see, and no field is named by its record.
+    const { items } = await queue("locale=de&state=outOfDate");
+    expect(items.find(d => d.collection === "notice")).toBeUndefined();
+    // The control: the same Single to a caller who may update it, who is
+    // told by the draft's record that the small print is behind its source.
+    await grantTo(t, "u1", "update", ["notice"]);
+    const editor = await queue("locale=de&state=outOfDate");
+    expect(editor.items.find(d => d.collection === "notice")?.fields).toEqual([
+      expect.objectContaining({
+        name: "smallPrint",
+        label: "smallPrint",
+        state: "outOfDate",
+        sourceLocale: "en",
+      }),
+    ]);
   });
 
   it("names a source whose held drafts cannot be read as not consulted, rather than offering its drafted fields", async () => {

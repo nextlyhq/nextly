@@ -14,7 +14,9 @@
  * read: the coarse read gate narrows the sources before anything is queried, each
  * collection's own read rules run per row inside `listEntries`, and a field whose read
  * rule refuses it in a language is absent from that language's values (`_allLocales` is
- * stripped per language), so the queue names no field its caller may not see.
+ * stripped per language), so the queue names no field its caller may not see. A held
+ * draft's record is used only for a document the caller may update in the language, as a
+ * read is given a held draft only there: for any other document the live record stands.
  *
  * The pure parts — the cursor, the merge order, the per-field classification — live in
  * `domains/i18n/services/translation-queue-service`. This module is the fan-out around
@@ -29,6 +31,11 @@ import { isBlank } from "../domains/i18n/blank-value";
 import { COMPANION_UPDATED_AT_COLUMN } from "../domains/i18n/companion-columns";
 import { appLocalization } from "../domains/i18n/configured-locales";
 import {
+  mayUpdateIn,
+  type TranslatedDocument,
+} from "../domains/i18n/pipeline/document-access";
+import {
+  documentLanguageKey,
   fieldProvenanceOf,
   provenanceFieldsOf,
 } from "../domains/i18n/provenance/field-status";
@@ -259,7 +266,8 @@ function fieldsOfDocument(args: {
   doc: Record<string, unknown>;
   /**
    * The held drafts of `locale` in the document, by field. Undefined where none
-   * were read, and then the language's own answer stands in for them.
+   * were read or where the caller may not update the document in `locale`, and
+   * then the language's own answer stands in for them.
    */
   drafted: Record<string, FieldAnswer> | undefined;
   /** Each field's label, by name, from its schema. */
@@ -532,6 +540,25 @@ export const getTranslationQueue = withErrorHandler(async (req: Request) => {
           remaining: null,
         };
       }
+      // A held draft is shown only to a caller who may update the document in
+      // this language, so its record is used only there. For any other
+      // document the live record stands.
+      const shown = await draftsShownTo(
+        { kind: "collection", slug: coll.slug },
+        caller,
+        locale,
+        docs.map(doc => worklistId(doc)),
+        drafted
+      );
+      if (shown === null) {
+        return {
+          slug: coll.slug,
+          failed: true,
+          documents: [],
+          readCount: 0,
+          remaining: null,
+        };
+      }
       const documents: QueueDocument[] = [];
       for (const doc of docs) {
         const id = worklistId(doc);
@@ -540,7 +567,7 @@ export const getTranslationQueue = withErrorHandler(async (req: Request) => {
           locale,
           defaultLocale,
           doc,
-          drafted: drafted.get(`${id}::${locale}`),
+          drafted: shown.get(documentLanguageKey(id, locale)),
           labelOf: name => labelOfField(record?.fields, name),
         });
         // A document whose only work is in fields the caller may not read has
@@ -776,6 +803,51 @@ function positionOf(
 }
 
 /**
+ * `read`, the held drafts of `locale` in the documents of `source`, kept to
+ * the documents the caller may update in that language. A held draft is shown
+ * only to such a caller, as `showsHeldDraft` decides for the source change
+ * shown beside a field, so no entry is kept for any other document, and the
+ * live record stands for it.
+ *
+ * Asked only of the documents a draft stands in, so a page with none asks
+ * nothing. Null where the answer could not be had: an undecidable caller is
+ * not one who may see every draft.
+ */
+async function draftsShownTo(
+  source: TranslatedDocument,
+  caller: ReadCaller,
+  locale: string,
+  ids: readonly string[],
+  read: ReadonlyMap<string, Record<string, FieldAnswer>>
+): Promise<Map<string, Record<string, FieldAnswer>> | null> {
+  const shown = new Map<string, Record<string, FieldAnswer>>();
+  const withDraft = ids.filter(id => read.has(documentLanguageKey(id, locale)));
+  try {
+    const mayUpdate = await inBoundedBatches(
+      withDraft,
+      AUTHORIZATION_CONCURRENCY,
+      id =>
+        mayUpdateIn(
+          source.kind === "collection"
+            ? { kind: "collection", slug: source.slug, id }
+            : { kind: "single", slug: source.slug },
+          caller,
+          locale
+        )
+    );
+    withDraft.forEach((id, at) => {
+      const key = documentLanguageKey(id, locale);
+      const record = read.get(key);
+      if (mayUpdate[at] === true && record !== undefined)
+        shown.set(key, record);
+    });
+    return shown;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * One language's outstanding work in Singles, classified per field like a
  * collection's: read in the worked-on language with every language's values and
  * the overview beside them, judged, and either offered or remembered as served.
@@ -936,12 +1008,25 @@ async function singleWork(args: {
         failed.push(single.slug);
         return "failed";
       }
+      // And a draft's record is used only where the caller may update the
+      // Single in this language, as for a collection's document.
+      const shown = await draftsShownTo(
+        { kind: "single", slug: single.slug },
+        caller,
+        locale,
+        [id],
+        drafted
+      );
+      if (shown === null) {
+        failed.push(single.slug);
+        return "failed";
+      }
       const fields = fieldsOfDocument({
         work,
         locale,
         defaultLocale,
         doc,
-        drafted: drafted.get(`${id}::${locale}`),
+        drafted: shown.get(documentLanguageKey(id, locale)),
         labelOf: name => labelOfField(single.fields, name),
       });
       if (fields.length === 0) return null;

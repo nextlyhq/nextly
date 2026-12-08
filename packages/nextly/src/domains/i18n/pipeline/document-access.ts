@@ -236,6 +236,19 @@ async function documentEdit(
 }
 
 /**
+ * Whether the caller may update the document in `locale`, by the gate its update asks. A held
+ * draft is shown on that answer alone: a read is given one only where the caller may update, so
+ * one who may not is answered by the live document and its records.
+ */
+export async function mayUpdateIn(
+  document: TranslatedDocument,
+  caller: DocumentCaller,
+  locale: string
+): Promise<boolean> {
+  return (await documentEdit(document, caller, locale)).allowed;
+}
+
+/**
  * Whether a read of the document that asked for its held draft (`read`) was given it. An entry's
  * read says so. A Single's does not: its draft is given to whoever may update it.
  */
@@ -247,7 +260,7 @@ export async function showsHeldDraft(
 ): Promise<boolean> {
   return document.kind === "collection"
     ? read._isWorkingDraft === true
-    : (await documentEdit(document, caller, locale)).allowed;
+    : mayUpdateIn(document, caller, locale);
 }
 
 /** The refusal, as not found, of a document the caller may not update in `locale`. */
