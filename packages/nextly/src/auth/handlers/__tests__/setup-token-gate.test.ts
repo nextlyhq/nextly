@@ -119,7 +119,7 @@ async function productionInstall(env: Record<string, string | undefined> = {}) {
     // own environment cannot change what setup sees.
     usageData: {
       start: async () => ({ startsOn: true, lockedBy: null }),
-      save: async () => {},
+      save: async () => ({ undo: async () => {} }),
     },
   };
   return { meta, token, deps, createSuperAdmin, limitWithoutValidToken };

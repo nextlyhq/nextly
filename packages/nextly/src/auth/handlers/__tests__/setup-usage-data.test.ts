@@ -32,6 +32,8 @@ function install(
     tokenRequired?: boolean;
     confirm?: "valid" | "invalid";
     save?: () => Promise<void>;
+    /** What creating the account does instead of making it. */
+    create?: "throws" | "lost-the-race";
   } = {}
 ) {
   const steps: string[] = [];
@@ -46,11 +48,20 @@ function install(
     save: vi.fn<SetupUsageData["save"]>(async requested => {
       steps.push(`save:${String(requested)}`);
       await options.save?.();
+      return {
+        undo: async () => {
+          steps.push("undo");
+        },
+      };
     }),
   };
   const createSuperAdmin = vi.fn(
     async (data: { email: string; name: string }) => {
       steps.push("create");
+      if (options.create === "throws") {
+        throw new Error("the address is already taken");
+      }
+      if (options.create === "lost-the-race") return null;
       administrator = true;
       return { id: "u1", email: data.email, name: data.name };
     }
@@ -168,11 +179,37 @@ describe("setup stores the usage data choice", () => {
     expect(usageData.save).toHaveBeenCalledWith(undefined);
   });
 
+  it("puts the choice back when the account cannot be made", async () => {
+    const { deps, steps } = install({ create: "throws" });
+    await expect(
+      handleSetup(setupRequest({ shareUsageData: false }), deps)
+    ).rejects.toThrow("the address is already taken");
+    expect(steps).toEqual(["save:false", "create", "undo", "release"]);
+  });
+
+  it("puts the choice back when another setup made the administrator first", async () => {
+    const { deps, steps } = install({ create: "lost-the-race" });
+    const res = await handleSetup(setupRequest({ shareUsageData: true }), deps);
+    expect(res.status).toBe(403);
+    expect(await errorCode(res)).toBe("SETUP_COMPLETE");
+    expect(steps).toEqual(["save:true", "create", "undo", "release"]);
+  });
+
   it("refuses a choice that is not a boolean, storing and creating nothing", async () => {
     const { deps, usageData, createSuperAdmin } = install();
     const res = await handleSetup(setupRequest({ shareUsageData: "no" }), deps);
     expect(res.status).toBe(400);
-    expect(await errorCode(res)).toBe("VALIDATION_ERROR");
+    const body = (await res.json()) as {
+      error: {
+        code: string;
+        requestId?: string;
+        data?: { errors?: Array<{ path: string }> };
+      };
+    };
+    // The canonical validation refusal: its code, a request id, and the field.
+    expect(body.error.code).toBe("VALIDATION_ERROR");
+    expect(body.error.requestId).toEqual(expect.any(String));
+    expect(body.error.data?.errors?.[0]?.path).toBe("shareUsageData");
     expect(usageData.save).not.toHaveBeenCalled();
     expect(createSuperAdmin).not.toHaveBeenCalled();
   });

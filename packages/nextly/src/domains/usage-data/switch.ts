@@ -197,22 +197,36 @@ export async function firstAdminUsageStart(
  * so it is stored where it starts rather than as the forced off: removing the
  * variable later gives back the person's or the installer's setting.
  *
+ * Answers how to take the choice back, for a setup whose account is then not
+ * made: the record cannot share the account's own transaction, so it is
+ * written first and undone on failure, under the setup claim that keeps any
+ * other first-admin write out meanwhile.
+ *
  * @experimental
  */
 export async function saveFirstAdminChoice(
-  meta: Pick<MetaService, "set">,
+  meta: Pick<MetaService, "set" | "getEntry" | "delete">,
   input: { requested: boolean | undefined; env: Env; now?: Date }
-): Promise<void> {
+): Promise<{ undo: () => Promise<void> }> {
   const lockedBy = await usageLock(input.env);
   const enabled =
     lockedBy === null && input.requested !== undefined
       ? input.requested
       : usageSwitchStart(input.env);
+  const before = await meta.getEntry(USAGE_META_KEYS.enabled);
   await storeFirstAdminSwitch(meta, {
     enabled,
     via: "first-admin",
     now: input.now,
   });
+  return {
+    // Puts back what was there, or nothing, for a setup whose account was
+    // not made after all: only an administrator's choice is kept.
+    undo: () =>
+      before.present
+        ? meta.set(USAGE_META_KEYS.enabled, before.value)
+        : meta.delete(USAGE_META_KEYS.enabled),
+  };
 }
 
 /** What {@link changeUsageSwitch} reads and writes through. */

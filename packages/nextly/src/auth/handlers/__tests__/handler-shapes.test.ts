@@ -181,7 +181,7 @@ const OPEN_SETUP = {
  */
 const PLAIN_USAGE_DATA = {
   start: async () => ({ startsOn: true, lockedBy: null }),
-  save: async () => {},
+  save: async () => ({ undo: async () => {} }),
 };
 
 describe("login handler: respondAction shape", () => {

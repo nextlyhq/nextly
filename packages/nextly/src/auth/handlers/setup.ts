@@ -50,9 +50,12 @@ export interface SetupUsageData {
   start: () => Promise<{ startsOn: boolean; lockedBy: UsageLock | null }>;
   /**
    * Store the choice: `requested` is the screen's, `undefined` when the
-   * request carried none.
+   * request carried none. Answers how to take it back, should the account
+   * then not be made.
    */
-  save: (requested: boolean | undefined) => Promise<void>;
+  save: (
+    requested: boolean | undefined
+  ) => Promise<{ undo: () => Promise<void> }>;
 }
 
 /**
@@ -436,12 +439,18 @@ function setupInputRefusal(
     });
   }
   if (!ShareUsageData.safeParse(body.shareUsageData).success) {
-    return jsonResponse(400, {
-      error: {
-        code: "VALIDATION_ERROR",
-        message: "shareUsageData must be true or false",
-      },
-    });
+    return buildAuthErrorResponse(
+      NextlyError.validation({
+        errors: [
+          {
+            path: "shareUsageData",
+            code: "INVALID_TYPE",
+            message: "Share anonymous usage data must be true or false.",
+          },
+        ],
+      }),
+      readOrGenerateRequestId(request)
+    );
   }
 
   // Judged by the app's hasher, which hashes the first account.
@@ -473,10 +482,24 @@ async function storeUsageChoice(
   deps: Pick<SetupHandlerDeps, "usageData">,
   requested: boolean | undefined,
   request: Request
-): Promise<Response | null> {
+): Promise<{ refused: Response } | { takeBack: () => Promise<void> }> {
   try {
-    await (await usageDataOf(deps)).save(requested);
-    return null;
+    const stored = await (await usageDataOf(deps)).save(requested);
+    return {
+      // Taking the choice back must not hide why the account was not made:
+      // a failure to undo is logged, and the setup's own outcome stands.
+      takeBack: async () => {
+        try {
+          await stored.undo();
+        } catch (err) {
+          getNextlyLogger().error({
+            kind: "setup-usage-data-undo-failed",
+            requestId: readOrGenerateRequestId(request),
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      },
+    };
   } catch (err) {
     const requestId = readOrGenerateRequestId(request);
     const nextlyErr = NextlyError.is(err)
@@ -491,7 +514,7 @@ async function storeUsageChoice(
       kind: "setup-usage-data-failed",
       ...nextlyErr.toLogJSON(requestId),
     });
-    return buildAuthErrorResponse(nextlyErr, requestId);
+    return { refused: buildAuthErrorResponse(nextlyErr, requestId) };
   }
 }
 
@@ -576,13 +599,24 @@ export async function handleSetup(
     // The usage-data choice, stored after every refusal above, so a refused
     // setup never changes a live site's switch, and before the account, so
     // a choice that cannot be stored fails setup with no account made rather
-    // than leaving an administrator whose "no" was lost.
-    const usageStored = await storeUsageChoice(deps, shareUsageData, request);
-    if (usageStored) return usageStored;
+    // than leaving an administrator whose "no" was lost. Should the account
+    // then not be made, the choice is taken back: only an administrator's
+    // choice is kept.
+    const usage = await storeUsageChoice(deps, shareUsageData, request);
+    if ("refused" in usage) return usage.refused;
     // Create super admin (seeds permissions internally, hashes password internally)
-    const created = await deps.createSuperAdmin({ email, name, password });
+    let created: Awaited<ReturnType<SetupHandlerDeps["createSuperAdmin"]>>;
+    try {
+      created = await deps.createSuperAdmin({ email, name, password });
+    } catch (err) {
+      await usage.takeBack();
+      throw err;
+    }
     // Another setup made the administrator while this one was creating it.
-    if (!created) return setupCompleteResponse();
+    if (!created) {
+      await usage.takeBack();
+      return setupCompleteResponse();
+    }
     user = created;
     // Spent with the administrator's creation: no token opens setup again.
     await deps.setupToken.spend();

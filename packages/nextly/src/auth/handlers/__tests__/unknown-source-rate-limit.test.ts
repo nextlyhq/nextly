@@ -1116,7 +1116,7 @@ describe("setup with its token", () => {
     // about the limit, and the site's own switch needs the service container.
     const usageData: SetupUsageData = {
       start: async () => ({ startsOn: true, lockedBy: null }),
-      save: async () => {},
+      save: async () => ({ undo: async () => {} }),
     };
     Object.assign(h.deps, { usageData });
     return h;

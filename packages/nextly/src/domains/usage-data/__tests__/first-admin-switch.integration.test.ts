@@ -170,6 +170,24 @@ describe.each(getConfiguredTestDialects())(
       expect(await stored(t)).toMatchObject({ enabled: true });
     });
 
+    it("takes the choice back when the account is not made", async () => {
+      const t = await boot(dialect);
+      // Past every check setup makes itself, refused where the account is made.
+      const res = await handleSetup(
+        setupRequest("not-an-email", { shareUsageData: false }),
+        routes(t)
+      ).catch((error: unknown) => error);
+      expect(res instanceof Response ? res.status : 500).not.toBe(201);
+      expect(await stored(t)).toBeUndefined();
+      // And the next setup is the one that decides.
+      const next = await handleSetup(
+        setupRequest("owner@example.com", { shareUsageData: false }),
+        routes(t)
+      );
+      expect(next.status).toBe(201);
+      expect(await stored(t)).toMatchObject({ enabled: false });
+    });
+
     it("leaves the stored choice alone when setup is refused once done", async () => {
       const t = await boot(dialect);
       const first = await handleSetup(

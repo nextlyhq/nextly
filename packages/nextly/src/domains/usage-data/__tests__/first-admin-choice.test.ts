@@ -125,6 +125,36 @@ describe("saveFirstAdminChoice", () => {
     });
   });
 
+  it("can be taken back, leaving no switch where there was none", async () => {
+    const meta = fakeMeta();
+    const stored = await saveFirstAdminChoice(meta, {
+      requested: false,
+      env: {},
+      now: AT,
+    });
+    expect(storedSwitch(meta)).toMatchObject({ enabled: false });
+    await stored.undo();
+    expect(storedSwitch(meta)).toBeUndefined();
+  });
+
+  it("can be taken back, leaving the switch that was there", async () => {
+    const before = {
+      changeId: "earlier",
+      enabled: true,
+      changedAt: "2026-01-01T00:00:00.000Z",
+      changedBy: null,
+      via: "settings",
+    };
+    const meta = fakeMeta({ [USAGE_META_KEYS.enabled]: before });
+    const stored = await saveFirstAdminChoice(meta, {
+      requested: false,
+      env: {},
+      now: AT,
+    });
+    await stored.undo();
+    expect(storedSwitch(meta)).toEqual(before);
+  });
+
   it("is what the switch then reads", async () => {
     const meta = fakeMeta();
     await saveFirstAdminChoice(meta, { requested: false, env: {}, now: AT });
