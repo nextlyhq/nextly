@@ -93,14 +93,62 @@ export async function lockSecurityActor(
   by: SecurityActor | undefined,
   options: { writesOwnRow?: boolean } = {}
 ): Promise<void> {
-  if (!by?.userId) return;
-  await readUnderRowLock(
-    (tx as ActorLockDb)
-      .select({ id: users.id })
-      .from(users)
-      .where(eq(users.id, by.userId))
-      .limit(1),
-    server,
-    options.writesOwnRow === true ? "exclusive" : "existence-check"
+  await lockAccountsInOrder(tx, server, users, [
+    { userId: by?.userId, exclusive: options.writesOwnRow === true },
+  ]);
+}
+
+/** An account a change locks, and whether it locks it exclusive. */
+export interface AccountLock {
+  /** The account's id; none (trusted server code) locks nothing. */
+  readonly userId: string | undefined;
+  /** Exclusive where the change writes the account's row; shared else. */
+  readonly exclusive?: boolean;
+}
+
+/**
+ * Lock every account a change names in `tx`, before any other row it takes,
+ * in one order: ascending id. Two changes that each name the same two
+ * accounts, a person editing another while that other edits them, then take
+ * them in the same order and one waits for the other; locked as each change
+ * met them, the actor's first, each would hold one and wait for the other.
+ * An account named twice (the person changing their own account) is locked
+ * once, exclusive if either asks for it. SQLite takes no row lock.
+ *
+ * The order is by id as stored, letters folded, so two spellings of one id
+ * that MySQL matches alike sort as one.
+ */
+export async function lockAccountsInOrder(
+  tx: unknown,
+  server: RowLockServer,
+  users: { id: Column },
+  accounts: readonly AccountLock[]
+): Promise<void> {
+  const exclusiveById = new Map<string, boolean>();
+  for (const { userId, exclusive } of accounts) {
+    if (!userId) continue;
+    const key = [...exclusiveById.keys()].find(
+      id => id.toLowerCase() === userId.toLowerCase()
+    );
+    const id = key ?? userId;
+    exclusiveById.set(id, exclusiveById.get(id) === true || exclusive === true);
+  }
+  const ordered = [...exclusiveById.keys()].sort((a, b) =>
+    a.toLowerCase() < b.toLowerCase()
+      ? -1
+      : a.toLowerCase() > b.toLowerCase()
+        ? 1
+        : 0
   );
+  for (const id of ordered) {
+    await readUnderRowLock(
+      (tx as ActorLockDb)
+        .select({ id: users.id })
+        .from(users)
+        .where(eq(users.id, id))
+        .limit(1),
+      server,
+      exclusiveById.get(id) === true ? "exclusive" : "existence-check"
+    );
+  }
 }

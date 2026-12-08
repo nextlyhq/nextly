@@ -15,8 +15,11 @@ import { canonicalJson } from "./canonical-json";
  * - `date`: the moment. A date column hands back a Date, or text on some
  *   dialects, and a caller may send the same day as a calendar day or a full
  *   instant.
- * - `json`: the value. A JSON column read back as text on SQLite is parsed,
- *   and object keys in another order are the same value.
+ * - `json`: the value, as decoded: types kept, so the number `1` and the
+ *   string `"1"` are two values, and object keys in another order are the
+ *   same value. Both sides arrive decoded; a dialect that hands a JSON
+ *   column back as its text is decoded where it is read
+ *   (`decodedJsonColumn`), never here, since a string is also a JSON value.
  * - `flag`: true or false. SQLite stores a flag as 0 or 1.
  * - `number`: the number. A decimal column may hand back its value as text.
  */
@@ -44,7 +47,7 @@ export function sameStoredValue(
     case "date":
       return momentOf(stored) === momentOf(next);
     case "json":
-      return canonicalJson(parsed(stored)) === canonicalJson(parsed(next));
+      return canonicalJson(stored) === canonicalJson(next);
     case "flag":
       return Number(stored) === Number(next);
     case "number":
@@ -60,9 +63,16 @@ function momentOf(value: unknown): number | string {
   return Number.isNaN(time) ? String(value) : time;
 }
 
-/** A JSON column's value, parsed where the dialect handed it back as text. */
-function parsed(value: unknown): unknown {
-  if (typeof value !== "string") return value;
+/**
+ * A JSON column's value as `dialect` hands it back, decoded: SQLite keeps a
+ * JSON column as its text, which is parsed here; PostgreSQL and MySQL decode
+ * it themselves, so a string from them is a JSON string and is kept.
+ */
+export function decodedJsonColumn(
+  value: unknown,
+  dialect: "postgresql" | "mysql" | "sqlite"
+): unknown {
+  if (dialect !== "sqlite" || typeof value !== "string") return value;
   try {
     return JSON.parse(value) as unknown;
   } catch {

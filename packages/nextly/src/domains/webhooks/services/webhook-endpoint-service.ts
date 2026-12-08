@@ -25,7 +25,10 @@
  * @module domains/webhooks/services/webhook-endpoint-service
  */
 
-import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
+import type {
+  SupportedDialect,
+  TransactionContext,
+} from "@nextlyhq/adapter-drizzle/types";
 import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 
 import type { RequestActor } from "../../../auth/request-actor";
@@ -46,6 +49,11 @@ import type {
 } from "../../../schemas/webhooks/sqlite";
 import { BaseService } from "../../../shared/base-service";
 import { LockedBaseline } from "../../../shared/lib/locked-baseline";
+import {
+  decodedJsonColumn,
+  sameStoredValue,
+  type StoredAs,
+} from "../../../shared/lib/same-stored-value";
 import {
   ExternalUrlError,
   validateExternalUrl,
@@ -272,43 +280,32 @@ async function lockedLiveBaseline<R>(
 }
 
 /**
- * A stored value as it compares: a JSON column read back as text on SQLite is
- * parsed, so an array or object compares by content, not by spelling.
- */
-function storedShape(value: unknown): string {
-  if (typeof value === "string") {
-    try {
-      return JSON.stringify(JSON.parse(value));
-    } catch {
-      return JSON.stringify(value);
-    }
-  }
-  return JSON.stringify(value ?? null);
-}
-
-/**
  * The names of the fields an update moves on `row`, as the request names
  * them. A field sent as it stands moves nothing, as an edit form resends
  * every field. Compared, never recorded: a header's value is a credential.
  */
 function movedFields(
   before: LockedBaseline<WebhookRow>,
-  patch: UpdateWebhookEndpointInput
+  patch: UpdateWebhookEndpointInput,
+  dialect: SupportedDialect
 ): string[] {
   const row = before.value;
-  // Each field as sent beside it as stored: the flag read as a boolean, since
-  // SQLite stores it as 0/1.
-  const sentAndStored: Array<[string, unknown, unknown]> = [
-    ["name", patch.name, row.name],
-    ["url", patch.url, row.url],
-    ["eventTypes", patch.eventTypes, row.eventTypes],
-    ["enabled", patch.enabled, Boolean(row.enabled)],
-    ["headers", patch.headers, row.headers],
+  // Each field as sent beside it as stored, compared as its column holds it
+  // (`sameStoredValue`): the name and the address as text, verbatim; the
+  // event types and headers as JSON, decoded where SQLite hands back their
+  // text; the flag as a flag, since SQLite stores it as 0/1.
+  const json = (value: unknown) => decodedJsonColumn(value, dialect);
+  const sentAndStored: Array<[string, unknown, unknown, StoredAs]> = [
+    ["name", patch.name, row.name, "text"],
+    ["url", patch.url, row.url, "text"],
+    ["eventTypes", patch.eventTypes, json(row.eventTypes), "json"],
+    ["enabled", patch.enabled, row.enabled, "flag"],
+    ["headers", patch.headers, json(row.headers), "json"],
   ];
   return sentAndStored
     .filter(
-      ([, sent, stored]) =>
-        sent !== undefined && storedShape(sent) !== storedShape(stored)
+      ([, sent, stored, storedAs]) =>
+        sent !== undefined && !sameStoredValue(stored, sent, storedAs)
     )
     .map(([name]) => name);
 }
@@ -353,10 +350,11 @@ async function recordUpdate(
   id: string,
   before: LockedBaseline<WebhookRow>,
   patch: UpdateWebhookEndpointInput,
-  actor: RequestActor | null | undefined
+  actor: RequestActor | null | undefined,
+  dialect: SupportedDialect
 ): Promise<void> {
   const row = before.value;
-  const moved = movedFields(before, patch);
+  const moved = movedFields(before, patch, dialect);
   if (moved.length === 0) return;
   const switched = moved.includes("enabled")
     ? patch.enabled
@@ -805,7 +803,7 @@ export class WebhookEndpointService extends BaseService {
         // In the same transaction, under the row's lock, judged against the
         // row as it stood: a switch-off the site committed first is read as
         // off, so turning it on is recorded as turning it on.
-        await recordUpdate(tx, id, before, patch, actor);
+        await recordUpdate(tx, id, before, patch, actor, this.dialect);
         return true;
       })
     );

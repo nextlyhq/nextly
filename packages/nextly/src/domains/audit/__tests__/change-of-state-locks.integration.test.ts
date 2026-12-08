@@ -62,7 +62,7 @@ function anotherRequest() {
  */
 const locks = vi.hoisted(() => ({
   uses: [] as string[],
-  tables: [] as Array<{ use: string; table: string }>,
+  tables: [] as Array<{ use: string; table: string; params?: unknown[] }>,
   beforeExclusive: undefined as
     | undefined
     | { table?: string; run: () => Promise<void> },
@@ -83,8 +83,11 @@ vi.mock("../../../shared/lib/row-lock", async importOriginal => {
       ...args: Parameters<typeof actual.readUnderRowLock>
     ) => {
       const table = tableOf(args[0]);
+      const params =
+        (args[0] as { toSQL?: () => { params: unknown[] } }).toSQL?.().params ??
+        [];
       locks.uses.push(args[2]);
-      locks.tables.push({ use: args[2], table });
+      locks.tables.push({ use: args[2], table, params });
       const before = locks.beforeExclusive;
       if (
         args[2] === "exclusive" &&
@@ -391,12 +394,15 @@ describe.each(getConfiguredTestDialects())(
       expect(locks.uses[0]).toBe("exclusive");
 
       // The control: changing someone else's account shares the actor's,
-      // first. The account changed is then locked exclusive, to read what it
-      // held under the lock its write holds.
-      locks.uses = [];
+      // and locks the account changed exclusive.
+      locks.tables = [];
       await services.users.updateUser(i.person, { name: "Renamed" }, i.by);
-      expect(locks.uses[0]).toBe("existence-check");
-      expect(locks.uses.filter(use => use === "exclusive")).toHaveLength(1);
+      const usesOn = (id: string) =>
+        locks.tables
+          .filter(lock => lock.table === "users" && lock.params?.[0] === id)
+          .map(lock => lock.use);
+      expect(new Set(usesOn(i.admin))).toEqual(new Set(["existence-check"]));
+      expect(new Set(usesOn(i.person))).toEqual(new Set(["exclusive"]));
     });
 
     // Each case below: another request commits a change just before the
@@ -773,6 +779,34 @@ describe.each(getConfiguredTestDialects())(
       // Under the endpoint's lock alone: no person's account was locked.
       expect(at("for-update", "nextly_webhooks")).toBeGreaterThanOrEqual(0);
       expect(locks.tables.filter(lock => lock.table === "users")).toEqual([]);
+    });
+
+    it("locks the two accounts of an edit in one order, whichever edits which", async () => {
+      const i = await boot(dialect);
+      const services = new ServiceContainer(i.t.adapter);
+      const asPerson = {
+        userId: i.person,
+        actor: { type: "user" as const, id: i.person },
+      };
+      /** The accounts an edit locked, in the order it locked them. */
+      const accountsLocked = () =>
+        locks.tables
+          .filter(lock => lock.table === "users")
+          .map(lock => String(lock.params?.[0]))
+          .filter((id, at, all) => all.indexOf(id) === at);
+
+      // The admin renames the person, and the person renames the admin.
+      locks.tables = [];
+      await services.users.updateUser(i.person, { name: "By Admin" }, i.by);
+      const adminEditing = accountsLocked();
+      locks.tables = [];
+      await services.users.updateUser(i.admin, { name: "By Person" }, asPerson);
+      const personEditing = accountsLocked();
+
+      // Each locks both, and in the same order: ascending id.
+      const ascending = [i.admin, i.person].sort();
+      expect(adminEditing).toEqual(ascending);
+      expect(personEditing).toEqual(ascending);
     });
   }
 );

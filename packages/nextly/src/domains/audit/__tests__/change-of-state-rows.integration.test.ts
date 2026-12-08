@@ -875,6 +875,77 @@ describe.each(getConfiguredTestDialects())(
       expect(await seen(logOnly)).toEqual([]);
     });
 
+    it("does not record headers resent with their keys in another order, and records ones that changed", async () => {
+      const i = await boot(dialect);
+      const endpoints = i.t.getService(
+        "webhookEndpointService"
+      ) as unknown as WebhookEndpointService;
+      const person = { type: "user" as const, id: i.admin };
+      const { endpoint } = await endpoints.createEndpoint(
+        {
+          name: "Orders",
+          url: "https://93.184.216.34/hooks",
+          eventTypes: ["entry.updated"],
+          headers: { "x-beta": "two", "x-alpha": "one" },
+        } as never,
+        i.admin,
+        person
+      );
+      // The same headers, keys in another order, as a form may resend them.
+      // The order is one no dialect reads back: SQLite keeps the keys as
+      // created, and PostgreSQL's and MySQL's JSON columns put the shorter
+      // key first, so the stored value and the one sent differ in key order
+      // on every dialect.
+      await endpoints.updateEndpoint(
+        endpoint.id,
+        { headers: { "x-alpha": "one", "x-beta": "two" } },
+        person
+      );
+      // The control: a header's value changed.
+      await endpoints.updateEndpoint(
+        endpoint.id,
+        { headers: { "x-alpha": "one", "x-beta": "three" } },
+        person
+      );
+      const updates = (await activityRows(i.t, "webhooks")).filter(
+        row => row.action === "update"
+      );
+      expect(updates.map(row => row.metadata?.changedFields)).toEqual([
+        ["headers"],
+      ]);
+    });
+
+    it("records a webhook renamed to text that reads as JSON, compared as the text it is", async () => {
+      const i = await boot(dialect);
+      const endpoints = i.t.getService(
+        "webhookEndpointService"
+      ) as unknown as WebhookEndpointService;
+      const person = { type: "user" as const, id: i.admin };
+      const { endpoint } = await endpoints.createEndpoint(
+        {
+          name: "Orders",
+          url: "https://93.184.216.34/hooks",
+          eventTypes: ["entry.updated"],
+        } as never,
+        i.admin,
+        person
+      );
+      // Each a new name, though each reads as the last one as JSON.
+      for (const name of ['"Orders"', "[1]", "[ 1 ]"]) {
+        await endpoints.updateEndpoint(endpoint.id, { name }, person);
+      }
+      // Resent as it stands: nothing moves.
+      await endpoints.updateEndpoint(endpoint.id, { name: "[ 1 ]" }, person);
+      const updates = (await activityRows(i.t, "webhooks")).filter(
+        row => row.action === "update"
+      );
+      expect(updates.map(row => row.metadata?.changedFields)).toEqual([
+        ["name"],
+        ["name"],
+        ["name"],
+      ]);
+    });
+
     it("records the site switching a webhook off as the System, with its failures, and nothing when the switch-off rolls back", async () => {
       const i = await boot(dialect);
       const endpoints = i.t.getService(

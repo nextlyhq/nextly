@@ -30,7 +30,7 @@ import { requireFilterValue } from "../../../shared/lib/require-filter-value";
 import { rowLockServer } from "../../audit/audit-log-writer";
 import { recordPeopleChange } from "../../auth/services/people-change-row";
 import {
-  lockSecurityActor,
+  lockAccountsInOrder,
   type SecurityActor,
 } from "../../auth/services/security-actor";
 import { parseInterfaceLanguage } from "../interface-language";
@@ -345,13 +345,14 @@ export class UserAccountService extends BaseService {
 
     try {
       await this.withTransaction(async tx => {
-        // Exclusive where who sets it is the account it is set on.
-        await lockSecurityActor(
+        // Who sets it and the account it is set on, in ascending id order
+        // (`lockAccountsInOrder`): the account exclusive, as its row is
+        // written next; who sets it shared, unless it is the same account.
+        await lockAccountsInOrder(
           tx,
           rowLockServer(this.adapter, this.dialect),
           this.tables.users,
-          by,
-          { writesOwnRow: by?.userId === String(user.id) }
+          [{ userId: by?.userId }, { userId: String(user.id), exclusive: true }]
         );
         await updateUserEndingSessions(
           tx as PasswordWriteTx,

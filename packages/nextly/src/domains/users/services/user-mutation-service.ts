@@ -122,6 +122,7 @@ import {
   type SecurityActor,
 } from "../../auth/services/api-key-service";
 import { refuseLinkingPublicRole } from "../../auth/services/public-role";
+import { lockAccountsInOrder } from "../../auth/services/security-actor";
 import {
   refuseGrantingSuperAdmin,
   rolesConferSuperAdmin,
@@ -2402,16 +2403,19 @@ export class UserMutationService extends BaseService {
                 txDb
               );
             }
-            // Who is making the change, locked before the account's own row
-            // is written, for the security rows written below; exclusive
-            // where they are changing their own account, whose row is
-            // written next.
-            await lockSecurityActor(
+            // Who is making the change and the account changed, both locked
+            // before the account's row is written, in ascending id order
+            // (`lockAccountsInOrder`): the account changed exclusive, as the
+            // write below holds it; who is making it shared, unless it is
+            // the same account.
+            await lockAccountsInOrder(
               txDb,
               rowLockServer(this.adapter, this.dialect),
               this.tables.users,
-              by,
-              { writesOwnRow: by?.userId === String(currentUser.id) }
+              [
+                { userId: by?.userId },
+                { userId: String(currentUser.id), exclusive: true },
+              ]
             );
             // What the account holds, read under the exclusive lock on its
             // row that the write below then holds, for the security rows: the
@@ -3342,12 +3346,17 @@ export class UserMutationService extends BaseService {
         // every change to people and their access locks in. Taken last,
         // inside the deletion's security row, it would wait behind locks this
         // deletion already holds.
+        // The account removed is locked with it, exclusive, in ascending id
+        // order (`lockAccountsInOrder`), and read again under that lock below.
         const deletedBy = by ?? (await securityActorFor(txDb, actor));
-        await lockSecurityActor(
+        await lockAccountsInOrder(
           txDb,
           rowLockServer(this.adapter, this.dialect),
           users,
-          deletedBy
+          [
+            { userId: deletedBy?.userId },
+            { userId: String(userId), exclusive: true },
+          ]
         );
 
         // Read the removed account's identity INSIDE the transaction, right

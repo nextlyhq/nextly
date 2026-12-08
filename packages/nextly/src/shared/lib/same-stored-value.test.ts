@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { sameStoredValue } from "./same-stored-value";
+import { decodedJsonColumn, sameStoredValue } from "./same-stored-value";
 
 describe("sameStoredValue", () => {
   it("compares text verbatim, however it looks", () => {
@@ -52,10 +52,22 @@ describe("sameStoredValue", () => {
     expect(sameStoredValue(null, false, "flag")).toBe(true);
   });
 
-  it("reads a JSON column's value as the value, keys in any order", () => {
-    expect(sameStoredValue('["a","b"]', ["a", "b"], "json")).toBe(true);
-    expect(sameStoredValue('{"b":1,"a":2}', { a: 2, b: 1 }, "json")).toBe(true);
-    expect(sameStoredValue('["a","b"]', ["b", "a"], "json")).toBe(false);
+  it("compares a JSON column's decoded value with its types kept, keys in any order", () => {
+    expect(sameStoredValue(["a", "b"], ["a", "b"], "json")).toBe(true);
+    expect(sameStoredValue({ b: 1, a: 2 }, { a: 2, b: 1 }, "json")).toBe(true);
+    expect(sameStoredValue(["a", "b"], ["b", "a"], "json")).toBe(false);
+    // A number and the string of it, an array and the text of it: two values.
+    expect(sameStoredValue(1, "1", "json")).toBe(false);
+    expect(sameStoredValue([1], "[1]", "json")).toBe(false);
+  });
+
+  it("decodes a JSON column's text only where SQLite hands it back", () => {
+    expect(decodedJsonColumn('["a"]', "sqlite")).toEqual(["a"]);
+    // PostgreSQL and MySQL decode their own JSON columns: a string from them
+    // is a JSON string.
+    expect(decodedJsonColumn('["a"]', "postgresql")).toBe('["a"]');
+    expect(decodedJsonColumn('["a"]', "mysql")).toBe('["a"]');
+    expect(decodedJsonColumn(["a"], "sqlite")).toEqual(["a"]);
   });
 
   it("reads a number handed back as text as the number", () => {

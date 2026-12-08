@@ -15,6 +15,10 @@ import { provisionUserFieldTables } from "../../../cli/commands/migrate";
 import { date, text } from "../../../collections/fields/helpers";
 import { getDialectTables } from "../../../database/index";
 import {
+  clearFieldTypes,
+  registerFieldType,
+} from "../../schema/field-types/field-type-registry";
+import {
   createTestNextly,
   getConfiguredTestDialects,
   type TestNextly,
@@ -22,6 +26,7 @@ import {
 import { UserExtSchemaService } from "../../users/services/user-ext-schema-service";
 import { UserFieldDefinitionService } from "../../users/services/user-field-definition-service";
 import { UserMutationService } from "../../users/services/user-mutation-service";
+import type { UserConfig } from "../../../users";
 
 import { securityRows } from "./security-rows-fixture";
 
@@ -32,7 +37,12 @@ const silentLogger = {
   error: () => {},
 };
 
-const FIELDS = [text({ name: "note" }), date({ name: "startDate" })];
+const FIELDS = [
+  text({ name: "note" }),
+  date({ name: "startDate" }),
+  // A plugin's type stored as JSON: its value a JSON value of any kind.
+  { name: "blob", type: "blob" },
+] as unknown as UserConfig["fields"];
 
 describe.each(getConfiguredTestDialects())(
   "a custom user field judged as its column stores it (%s)",
@@ -47,6 +57,13 @@ describe.each(getConfiguredTestDialects())(
 
     beforeEach(async () => {
       handle = await createTestNextly(dialect === "sqlite" ? {} : { dialect });
+      // After the app is made, which starts its field types afresh.
+      registerFieldType({
+        type: "blob",
+        storage: "json",
+        component: "@acme/blobs/admin#Blob",
+        surfaces: ["users"],
+      });
       const now = new Date();
       await (
         handle.adapter.getDrizzle() as unknown as {
@@ -83,6 +100,7 @@ describe.each(getConfiguredTestDialects())(
 
     afterEach(async () => {
       await handle?.destroy();
+      clearFieldTypes();
     });
 
     /** The `changed` of each `user-updated` row naming `userId`. */
@@ -122,6 +140,26 @@ describe.each(getConfiguredTestDialects())(
       );
 
       expect(await changes(id)).toEqual([["note"]]);
+    });
+
+    it("records a JSON field's value changed in kind, and not one resent as it is", async () => {
+      const created = await users.createLocalUser({
+        email: "blob@test.local",
+        name: "Blob",
+        password: "TestPassword123!",
+        isActive: true,
+        blob: 1,
+      } as Parameters<UserMutationService["createLocalUser"]>[0]);
+      const id = String(
+        (created as { data?: { id: unknown } }).data?.id ??
+          (created as { id?: unknown }).id
+      );
+      // A number, then the string of it; an array, then the text of it.
+      for (const blob of ["1", [1], "[1]", "[1]"]) {
+        await users.updateUser(id, { blob } as never, "app", by);
+      }
+      // The last resends the value it holds: three moved.
+      expect(await changes(id)).toEqual([["blob"], ["blob"], ["blob"]]);
     });
   }
 );
