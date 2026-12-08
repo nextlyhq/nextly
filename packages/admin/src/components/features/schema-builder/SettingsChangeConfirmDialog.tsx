@@ -58,7 +58,8 @@ export function SettingsChangeConfirmDialog({
   );
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
-      <AlertDialogContent className="max-w-md">
+      {/* Held within the viewport: a tall review scrolls between its header and its buttons. */}
+      <AlertDialogContent className="max-h-[90dvh] max-w-md grid-rows-[auto_minmax(0,1fr)_auto]">
         <AlertDialogHeader>
           <AlertDialogTitle>
             Save {onlyCreates ? "the" : "the settings of the"}{" "}
@@ -73,8 +74,10 @@ export function SettingsChangeConfirmDialog({
                 : "Only these settings change. No field or stored value does."}
           </AlertDialogDescription>
         </AlertDialogHeader>
-        <FieldGroupCreatesList groups={fieldGroupCreates} />
-        <SettingChangesList changes={settingChanges} />
+        <div className="min-h-0 space-y-4 overflow-y-auto">
+          <FieldGroupCreatesList groups={fieldGroupCreates} />
+          <SettingChangesList changes={settingChanges} />
+        </div>
         <AlertDialogFooter>
           <AlertDialogCancel disabled={isApplying}>Cancel</AlertDialogCancel>
           <AlertDialogAction onClick={onConfirm} disabled={isApplying}>

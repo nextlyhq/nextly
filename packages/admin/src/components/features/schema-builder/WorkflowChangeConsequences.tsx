@@ -3,9 +3,11 @@
 /**
  * What a change of a saved collection's or Single's review workflow does to its entries, said in
  * the save's review before Save: published entries stay live in every case; adding a workflow
- * moves the drafts to its first stage; changing it moves them to the new one's first stage,
+ * moves the drafts of entries not yet published to its first stage, and a published entry's
+ * draft to the stage it sets for after a publish; changing it does the same under the new one,
  * leaving where they stood and their approvals behind; removing it removes review state and
- * approvals, so the drafts can be published without approval, recorded in each entry's history.
+ * approvals, so the drafts can be published without approval, recorded in the history of each
+ * entry that held review state (a draft with none stored has nothing to remove).
  * The change is saved to the definition file, so it reaches other environments with a deploy.
  *
  * @module components/features/schema-builder/WorkflowChangeConsequences
@@ -48,6 +50,14 @@ export function WorkflowChangeConsequences({
   ) : (
     <>the first stage of {toLabel}</>
   );
+  // Where the drafts go under the workflow chosen: one never published starts at its first
+  // stage, a published entry's draft at the stage it sets for after a publish.
+  const draftsMove = (
+    <>
+      Drafts of entries not yet published move to {firstStage}; drafts of
+      published entries move to the stage {toLabel} sets for after a publish.
+    </>
+  );
   const warn = kind !== "attach";
   const Icon = warn ? TriangleAlert : Info;
   return (
@@ -71,16 +81,12 @@ export function WorkflowChangeConsequences({
       <ul className="list-disc space-y-1 pl-4">
         <li>Published entries stay live.</li>
         {kind === "attach" && (
-          <li>
-            Drafts move to {firstStage}. Each needs approval before it&rsquo;s
-            published.
-          </li>
+          <li>{draftsMove} Each needs approval before it&rsquo;s published.</li>
         )}
         {kind === "change" && (
           <li>
-            Drafts move to {firstStage}. Where they stood in{" "}
-            {workflowLabelOf(candidates, from)}, and its approvals, aren&rsquo;t
-            kept.
+            {draftsMove} Where they stood in {workflowLabelOf(candidates, from)}
+            , and its approvals, aren&rsquo;t kept.
           </li>
         )}
         {kind === "remove" && (
@@ -89,7 +95,10 @@ export function WorkflowChangeConsequences({
               Review state and approvals are removed from the drafts, so anyone
               who may publish can publish them.
             </li>
-            <li>Each entry&rsquo;s history records the change.</li>
+            <li>
+              The history of each entry that held review state records the
+              change.
+            </li>
           </>
         )}
       </ul>

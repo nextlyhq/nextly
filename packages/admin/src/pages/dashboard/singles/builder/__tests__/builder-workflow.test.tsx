@@ -56,8 +56,13 @@ vi.mock("@admin/hooks/queries/useAuthSession", () => ({
 vi.mock("@admin/services/workflowApi", () => ({
   listWorkflowCandidates: async () => candidatesAnswer(),
 }));
+// The definition file's mirror, recorded among the save's writes.
 vi.mock("@admin/services/schemaFileApi", () => ({
-  schemaFileApi: { writeSingle: vi.fn(async () => undefined) },
+  schemaFileApi: {
+    writeSingle: vi.fn(async () => {
+      writes.push("mirror");
+    }),
+  },
 }));
 
 /** The preview of a save that adds a field. */
@@ -73,7 +78,7 @@ const FIELD_CHANGE = {
   renamed: [],
 };
 
-/** The writes a save made, in the order it made them: its settings write and its apply. */
+/** The writes a save made, in the order they landed: its settings write, its apply, the mirror. */
 const writes: string[] = [];
 
 function json(body: unknown, status = 200): Response {
@@ -87,11 +92,13 @@ beforeEach(() => {
   loaded = HOME;
   writes.length = 0;
   updateSingle.mockReset();
-  // The settings write lands, as the mutation answers it.
+  // The settings write lands a moment later, as a request answers it.
   updateSingle.mockImplementation(
     (_: unknown, options?: { onSuccess?: () => void }) => {
-      writes.push("settings");
-      options?.onSuccess?.();
+      setTimeout(() => {
+        writes.push("settings");
+        options?.onSuccess?.();
+      }, 0);
     }
   );
   vi.stubGlobal(
@@ -127,17 +134,21 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-/**
- * Adds a field and chooses `choice` in the settings, then confirms the save's review: the save
- * that both applies a field and writes the settings.
- */
-async function saveFieldAndWorkflow(choice: string) {
-  const user = userEvent.setup();
+function renderSingle() {
   render(
     <RestartProvider>
       <SingleBuilderEditPage params={{ slug: "home" }} />
     </RestartProvider>
   );
+  return userEvent.setup();
+}
+
+/**
+ * Adds a field and chooses `choice` in the settings, then confirms the save's review: the save
+ * that both applies a field and writes the settings.
+ */
+async function saveFieldAndWorkflow(choice: string) {
+  const user = renderSingle();
   (await screen.findByTestId("field-row-intro")).focus();
   await user.keyboard("{Shift>}{F10}{/Shift}");
   await user.click(await screen.findByRole("menuitem", { name: "Duplicate" }));
@@ -174,7 +185,9 @@ describe("a Builder Single's save of a field with a change of its review workflo
     } as unknown as ApiSingle;
     await saveFieldAndWorkflow("No workflow");
 
-    await waitFor(() => expect(writes).toEqual(["settings", "apply"]));
+    await waitFor(() =>
+      expect(writes).toEqual(["settings", "apply", "mirror"])
+    );
     expect(updateSingle).toHaveBeenCalledTimes(1);
     expect(updateSingle.mock.calls[0]?.[0]).toMatchObject({
       slug: "home",
@@ -185,13 +198,59 @@ describe("a Builder Single's save of a field with a change of its review workflo
     );
   });
 
-  it("applies the fields first and then writes the settings where the stored workflow is in force", async () => {
+  it("applies the fields first and then writes the settings where the stored workflow is in force, mirroring the file once the settings landed", async () => {
     await saveFieldAndWorkflow("No workflow");
 
-    await waitFor(() => expect(writes).toEqual(["apply", "settings"]));
+    // The mirror keeps the workflow the file holds, so it waits for the settings write that
+    // names the new one.
+    await waitFor(() =>
+      expect(writes).toEqual(["apply", "settings", "mirror"])
+    );
     expect(updateSingle).toHaveBeenCalledTimes(1);
     expect(updateSingle.mock.calls[0]?.[0]).toMatchObject({
       updates: { workflow: null },
     });
+  });
+
+  it("writes the switches turned back on before the field apply where the workflow fell back for drafts off, keeping the workflow it names", async () => {
+    loaded = {
+      ...HOME,
+      versions: null,
+      workflow: null,
+      workflowFallback: {
+        kind: "single",
+        slug: "home",
+        workflow: "review",
+        reason: "cannot-attach",
+        why: "it does not keep drafts: turn on Status and Version history for this Single in the Schema Builder.",
+      },
+    } as unknown as ApiSingle;
+    const user = renderSingle();
+    (await screen.findByTestId("field-row-intro")).focus();
+    await user.keyboard("{Shift>}{F10}{/Shift}");
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Duplicate" })
+    );
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("tab", { name: /advanced/i }));
+    await user.click(
+      within(dialog).getByRole("switch", { name: /version history/i })
+    );
+    await user.click(within(dialog).getByRole("button", { name: /^save$/i }));
+    await user.click(screen.getByRole("button", { name: /^save/i }));
+    const review = await screen.findByRole("alertdialog");
+    await user.click(
+      within(review).getByRole("button", { name: /apply and restart/i })
+    );
+
+    // The apply is judged with the stored history, so the switch lands first.
+    await waitFor(() =>
+      expect(writes).toEqual(["settings", "apply", "mirror"])
+    );
+    const updates = updateSingle.mock.calls[0]?.[0].updates;
+    expect(updates).toMatchObject({ versions: true });
+    expect(updates).not.toHaveProperty("workflow");
+    expect(updates).not.toHaveProperty("fields");
   });
 });

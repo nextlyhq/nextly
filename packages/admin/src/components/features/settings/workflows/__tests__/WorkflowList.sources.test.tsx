@@ -100,13 +100,18 @@ const UNUSED: WorkflowSummary = {
 const card = (label: string) =>
   screen.getByRole("heading", { name: label }).closest("li") as HTMLElement;
 
+/** The card's header row: the workflow's name and the badge saying where it comes from. */
+const header = (label: string) =>
+  screen.getByRole("heading", { name: label }).parentElement as HTMLElement;
+
 describe("where each workflow and each use comes from", () => {
   it("labels the built-in Review Built in and a code workflow Defined in code", () => {
     render(<WorkflowList workflows={[REVIEW, MENU]} />);
-    expect(within(card("Review")).getByText("Built in")).toBeInTheDocument();
+    expect(within(header("Review")).getByText("Built in")).toBeInTheDocument();
     expect(within(card("Review")).queryByText("Defined in code")).toBeNull();
+    // The badge itself, not the "Defined in code" a use of it in code is marked with.
     expect(
-      within(card("Menu sign-off")).getAllByText("Defined in code")[0]
+      within(header("Menu sign-off")).getByText("Defined in code")
     ).toBeInTheDocument();
     expect(within(card("Menu sign-off")).queryByText("Built in")).toBeNull();
   });

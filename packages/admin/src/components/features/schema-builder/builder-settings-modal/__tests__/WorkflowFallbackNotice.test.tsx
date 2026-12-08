@@ -37,6 +37,7 @@ describe("the fallback warning on a Builder collection", () => {
         where="builder"
         fallback={MISSING}
         name="Specials"
+        draftsOff={false}
         onChoose={onChoose}
       />
     );
@@ -58,12 +59,13 @@ describe("the fallback warning on a Builder collection", () => {
     expect(onChoose).toHaveBeenCalledTimes(1);
   });
 
-  it("says why in the server's words when the workflow can't be attached", () => {
+  it("says why in the server's words when the workflow can't be attached, and to turn the drafts back on where they are off", () => {
     render(
       <WorkflowFallbackNotice
         where="builder"
         fallback={DRAFTS_OFF}
         name="Specials"
+        draftsOff
         onChoose={vi.fn()}
       />
     );
@@ -73,6 +75,24 @@ describe("the fallback warning on a Builder collection", () => {
     expect(screen.getByRole("status")).toHaveTextContent(
       "Or turn Status and Version history back on in its settings."
     );
+  });
+
+  it("points to the server's reason, not the drafts, where the workflow can't attach with its drafts on", () => {
+    render(
+      <WorkflowFallbackNotice
+        where="builder"
+        fallback={{
+          ...DRAFTS_OFF,
+          why: "its permission `publish-without-review-specials` is also `publish` on the collection `without-review-specials`.",
+        }}
+        name="Specials"
+        draftsOff={false}
+        onChoose={vi.fn()}
+      />
+    );
+    const warning = screen.getByRole("status");
+    expect(warning).toHaveTextContent("Or change what the reason above names.");
+    expect(warning).not.toHaveTextContent("Status and Version history");
   });
 
   it("links to the collection in the Builder where Settings › Workflows shows it", () => {

@@ -1,8 +1,10 @@
 /**
  * Before a saved collection's review workflow changes, the save's review says what happens to
- * its entries: adding one moves the drafts to its first stage; changing it moves them to the new
- * one's first stage and leaves the old approvals behind; removing it removes review state and
- * approvals. Published entries stay live in every case. Each workflow is named by its label and
+ * its entries: adding one moves the drafts of entries not yet published to its first stage, and a
+ * published entry's draft to the stage it sets for after a publish; changing it does the same
+ * under the new one and leaves the old approvals behind; removing it removes review state and
+ * approvals, recorded in the history of each entry that held review state. Published entries
+ * stay live in every case. Each workflow is named by its label and
  * the first stage by the label Settings shows. A create, with no entries yet, says none of it.
  * The plausible broken review: one message for every change, the slugs in place of labels, the
  * code's stage label, or no word about entries at all.
@@ -57,7 +59,7 @@ describe("the save's review of a workflow change", () => {
     );
     expect(consequences()).toHaveTextContent("Published entries stay live.");
     expect(consequences()).toHaveTextContent(
-      "Drafts move to Drafting, the first stage of Review. Each needs approval before it’s published."
+      "Drafts of entries not yet published move to Drafting, the first stage of Review; drafts of published entries move to the stage Review sets for after a publish. Each needs approval before it’s published."
     );
     expect(consequences()).toHaveTextContent(
       "It applies on this site now, and on staging and production with your next deploy."
@@ -78,7 +80,7 @@ describe("the save's review of a workflow change", () => {
     );
     expect(consequences()).toHaveTextContent("Published entries stay live.");
     expect(consequences()).toHaveTextContent(
-      "Drafts move to Drafting, the first stage of Menu sign-off. Where they stood in Review, and its approvals, aren’t kept."
+      "Drafts of entries not yet published move to Drafting, the first stage of Menu sign-off; drafts of published entries move to the stage Menu sign-off sets for after a publish. Where they stood in Review, and its approvals, aren’t kept."
     );
   });
 
@@ -94,9 +96,9 @@ describe("the save's review of a workflow change", () => {
       "Review state and approvals are removed from the drafts, so anyone who may publish can publish them."
     );
     expect(consequences()).toHaveTextContent(
-      "Each entry’s history records the change."
+      "The history of each entry that held review state records the change."
     );
-    expect(consequences()).not.toHaveTextContent("Drafts move to");
+    expect(consequences()).not.toHaveTextContent("move to");
   });
 
   it("says nothing of entries for a change of another setting, or in a create's review", async () => {

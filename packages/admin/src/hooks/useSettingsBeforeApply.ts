@@ -1,12 +1,14 @@
 /**
  * The order of a Schema Builder save that both applies fields and writes the settings.
  *
- * The apply is judged with the review workflow the entity stores, beside the fields it applies.
- * While that workflow has fallen back (it is no longer defined, or it cannot attach), the
- * judgement refuses the apply before a settings write that comes after it could replace the
- * workflow. So a save that changes the workflow of such an entity writes the settings first,
- * judged with the new choice, and applies the fields under it. Every other save keeps the usual
- * order: the fields applied, then the settings written once the apply lands.
+ * The apply is judged with the settings the entity stores (its review workflow, Status and
+ * Version history), beside the fields and translation it applies. While that workflow has fallen
+ * back (it is no longer defined, or it cannot attach), the judgement refuses the apply before a
+ * settings write that comes after it could change what was judged. So a save of such an entity
+ * that changes one of those settings (another workflow, or the switches its drafts need turned
+ * back on) writes the settings first, judged as they will stand, and applies the fields after.
+ * Every other save keeps the usual order: the fields applied, then the settings written once the
+ * apply lands.
  *
  * @module hooks/useSettingsBeforeApply
  */
@@ -14,6 +16,18 @@ import { useCallback, useRef } from "react";
 
 import { toast } from "@admin/components/ui";
 import type { SettingChange } from "@admin/lib/builder/settings-changes";
+
+/**
+ * The settings the apply's judgement reads as stored: the workflow, and the Status and Version
+ * history (with its retention) its drafts need. Translation is not among them: the apply sends
+ * it, and is judged with it.
+ */
+const JUDGED_AS_STORED: ReadonlySet<SettingChange["key"]> = new Set([
+  "workflow",
+  "status",
+  "versions",
+  "versionsMaxPerDoc",
+]);
 
 /** The callbacks a page's settings write answers with, as a mutation's `mutate` takes them. */
 export interface SettingsWriteHandlers {
@@ -32,15 +46,18 @@ export interface UseSettingsBeforeApplyOptions {
 
 export interface UseSettingsBeforeApplyReturn {
   /**
-   * Run before the apply: writes the settings first where the save changes a workflow that fell
-   * back, and rejects with the write's error where it is refused, which stops the save there.
+   * Run before the apply: writes the settings first where the stored workflow fell back and the
+   * save changes a setting the apply is judged with as stored, and rejects with the write's error
+   * where it is refused, which stops the save there.
    */
   beforeApply: () => Promise<void>;
   /**
    * Run once the apply lands: the settings write the apply does not carry, unless this save made
-   * it before the apply. A refused write is told as one, since the schema stands applied.
+   * it before the apply. A refused write is told as one, since the schema stands applied. Settles
+   * once the write does, landed or refused, so the definition file's mirror, which keeps the
+   * workflow the file holds, starts only after the write that names a new one.
    */
-  afterApply: () => void;
+  afterApply: () => Promise<void>;
 }
 
 export function useSettingsBeforeApply({
@@ -53,7 +70,10 @@ export function useSettingsBeforeApply({
 
   const beforeApply = useCallback(async () => {
     landed.current = false;
-    if (!fellBack || !settingChanges.some(change => change.key === "workflow"))
+    if (
+      !fellBack ||
+      !settingChanges.some(change => JUDGED_AS_STORED.has(change.key))
+    )
       return;
     await new Promise<void>((resolve, reject) =>
       write({ onSuccess: resolve, onError: reject })
@@ -61,17 +81,20 @@ export function useSettingsBeforeApply({
     landed.current = true;
   }, [fellBack, settingChanges, write]);
 
-  const afterApply = useCallback(() => {
+  const afterApply = useCallback(async () => {
     if (landed.current) return;
-    write({
-      onSuccess: () => undefined,
-      onError: error => {
-        const message = (error as { message?: string } | null)?.message;
-        toast.error(
-          `Schema applied, but the settings could not be saved${message ? `: ${message}` : ""}.`
-        );
-      },
-    });
+    await new Promise<void>(settled =>
+      write({
+        onSuccess: settled,
+        onError: error => {
+          const message = (error as { message?: string } | null)?.message;
+          toast.error(
+            `Schema applied, but the settings could not be saved${message ? `: ${message}` : ""}.`
+          );
+          settled();
+        },
+      })
+    );
   }, [write]);
 
   return { beforeApply, afterApply };

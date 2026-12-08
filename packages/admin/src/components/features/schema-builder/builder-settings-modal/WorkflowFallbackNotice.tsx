@@ -43,6 +43,11 @@ type WorkflowFallbackNoticeProps = {
       /** On the entity in the Builder: Choose a workflow opens its settings. */
       where: "builder";
       onChoose: () => void;
+      /**
+       * Whether Status or Version history is off in its settings: the one refusal turning them
+       * back on answers. Another (a permission collision, say) is answered as its reason says.
+       */
+      draftsOff: boolean;
     }
   | { where: "settings" }
 );
@@ -78,8 +83,10 @@ export function WorkflowFallbackNotice(
                     Or add <code className="text-xs">{fallback.workflow}</code>{" "}
                     back in code.
                   </>
-                ) : (
+                ) : props.draftsOff ? (
                   "Or turn Status and Version history back on in its settings."
+                ) : (
+                  "Or change what the reason above names."
                 )}{" "}
                 The same warning shows in the start-up log,{" "}
                 <code className="text-xs">nextly build</code>,{" "}

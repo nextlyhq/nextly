@@ -32,7 +32,10 @@ import {
   type ActiveOverlay,
   type BuilderSettingsValues,
 } from "@admin/components/features/schema-builder";
-import { namedWorkflowOf } from "@admin/components/features/schema-builder/builder-settings-modal/workflow-choice";
+import {
+  keepsDrafts,
+  namedWorkflowOf,
+} from "@admin/components/features/schema-builder/builder-settings-modal/workflow-choice";
 import { WorkflowFallbackNotice } from "@admin/components/features/schema-builder/builder-settings-modal/WorkflowFallbackNotice";
 import { checkAddressAgain } from "@admin/components/features/schema-builder/new-entity/useAddressCheck";
 import { toast } from "@admin/components/ui";
@@ -302,8 +305,9 @@ export default function CollectionBuilderEditPage({
     },
     [slug, settings, updateCollection, pinSettings, pending.settingChanges]
   );
-  // A save changing a workflow that fell back writes the settings before its apply, which is
-  // judged with the stored workflow (`useSettingsBeforeApply`).
+  // Where the stored workflow fell back, a save changing what the apply is judged with as stored
+  // (the workflow, or the switches its drafts need) writes the settings first
+  // (`useSettingsBeforeApply`).
   const { beforeApply, afterApply } = useSettingsBeforeApply({
     fellBack: Boolean(collection?.workflowFallback),
     settingChanges: pending.settingChanges,
@@ -320,8 +324,9 @@ export default function CollectionBuilderEditPage({
       pinFields();
       if (!settings) return;
 
-      // The settings the apply does not carry, unless they were written before it.
-      afterApply();
+      // The settings the apply does not carry, unless they were written before it; the mirror
+      // waits for them, as it keeps the workflow the file holds.
+      await afterApply();
 
       await mirrorSchemaFile(
         () =>
@@ -558,6 +563,7 @@ export default function CollectionBuilderEditPage({
           {!unsaved && collection.workflowFallback && (
             <WorkflowFallbackNotice
               where="builder"
+              draftsOff={!keepsDrafts(settings)}
               fallback={collection.workflowFallback}
               name={listedAs?.plural || slug}
               onChoose={() => setActive({ kind: "settings", tab: "advanced" })}
