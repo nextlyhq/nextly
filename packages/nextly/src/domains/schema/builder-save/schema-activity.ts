@@ -15,6 +15,19 @@
  * no caller (a script, the CLI, the site's own start) names no one, and is
  * recorded by its run rather than here.
  *
+ * The row checks the person's account under a lock when it is written,
+ * after the file's statements. Every recorded change locks that account
+ * first, before the rows it changes, as a deletion of the account does
+ * (`lockActivityActor`), so the transaction that runs a save's migration
+ * file and records the save locks it before the file's first statement
+ * (`lockSchemaSaver`). Otherwise the file would hold its table while waiting
+ * for the account, and a deletion of the person would hold the account while
+ * emptying a relationship column of that table. On MySQL each schema
+ * statement commits on its own, which lets go of the lock, so it is taken
+ * again where the transaction opens again after one. A save a push applied is
+ * recorded in a transaction that writes only ledger rows before the row,
+ * which no deletion reaches.
+ *
  * @module domains/schema/builder-save/schema-activity
  */
 
@@ -25,7 +38,9 @@ import type { RequestActor } from "../../../auth/request-actor";
 import { getNextlyLogger } from "../../../observability/logger";
 import { resolveBuilderRevalidate } from "../../../revalidation/builder-revalidate";
 import type { UiSchemaEntity } from "../../../schemas/_zod/ui-schema";
+import { lockActivityActor } from "../../audit/activity-actor-lock";
 import {
+  recordableActor,
   recordSettingsActivity,
   type SettingsActivityInput,
 } from "../../audit/record-settings-activity";
@@ -225,6 +240,27 @@ function schemaSaveRow(
     },
     actor,
   };
+}
+
+/**
+ * Lock, in the transaction `tx` (a Drizzle handle or a transaction context),
+ * the account the save's row will check: the caller's, where the caller is a
+ * person the row names (`recordableActor`). Taken before anything else the
+ * transaction locks. Nothing for a key, the site's own work or no caller,
+ * whose rows check no account; nothing on SQLite, which takes no row lock.
+ */
+export function lockSchemaSaver(
+  adapter: DrizzleAdapter,
+  tx: unknown
+): Promise<void> {
+  const actor = currentRequestCaller()?.actor;
+  if (recordableActor(actor)?.type !== "user") return Promise.resolve();
+  return lockActivityActor(
+    tx,
+    actor,
+    adapter,
+    adapter.getCapabilities().dialect
+  );
 }
 
 /**

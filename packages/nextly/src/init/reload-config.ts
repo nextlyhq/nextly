@@ -41,6 +41,7 @@ import {
 } from "../di/load-dynamic-tables";
 import type { NextlyServiceConfig } from "../di/register";
 import type { ResolvedAuditRetentionConfig } from "../domains/audit/retention-config";
+import type { SeedResult } from "../domains/auth/services/permission-seed-service";
 import type { CollectionDbOptions } from "../domains/collections/services/collection-db-options";
 import {
   publishCollectionDbOptions,
@@ -1771,8 +1772,9 @@ function adoptReloadedWorkflows(
  * the one reconciliation a start, `nextly migrate` and a Builder save run), where the reload
  * changed them: a workflow it removed detaches its collections' review state, recorded, so
  * restoring the workflow later starts afresh rather than making an old approval current again; a
- * stage rename it adds moves the parts left in the old name. The scheduled releases the workflows
- * cover are then checked again, as a start checks them. A reload that leaves every workflow,
+ * stage rename it adds moves the parts left in the old name. The permissions of each entity it
+ * attached or changed are then seeded, and the scheduled releases the workflows cover checked
+ * again, as a start does both. A reload that leaves every workflow,
  * definition, stage rename and attachment as it was (most reloads) reads and writes nothing here
  * (`registriesAlike`). The reload has landed by now, so a failure is logged, not thrown: the next
  * start follows.
@@ -1797,6 +1799,7 @@ async function followReloadedWorkflows(
       container.get<DrizzleAdapter>("adapter"),
       next.registered.values()
     );
+    await seedReloadedAttachments(previous, next);
     // A workflow the reload attached or changed turns the publish gate on, or withdraws approvals,
     // for documents a scheduled release may already hold: checked again now, as a start checks
     // them, so such a release stops before its moment rather than failing at it.
@@ -1805,6 +1808,74 @@ async function followReloadedWorkflows(
     consoleLogger.warn(
       `The reloaded workflows are in force, but their review state was not brought into line with them; the next start does it: ${error instanceof Error ? error.message : String(error)}`
     );
+  }
+}
+
+/**
+ * Each collection and Single `next` attaches to a workflow it was not attached to in `previous`, or
+ * to one whose definition changed: those whose step permissions the reload may have added.
+ */
+function reattachedEntities(
+  previous: WorkflowJudgement,
+  next: WorkflowJudgement
+): Array<{ kind: "collection" | "single"; slug: string }> {
+  const keyed = (judgement: WorkflowJudgement) =>
+    new Map(
+      [...judgement.registered.values()].flatMap(entry => [
+        ...entry.collections.map(
+          slug => [`collection:${slug}`, entry.definitionHash] as const
+        ),
+        ...entry.singles.map(
+          slug => [`single:${slug}`, entry.definitionHash] as const
+        ),
+      ])
+    );
+  const before = keyed(previous);
+  return [...keyed(next)]
+    .filter(([key, hash]) => before.get(key) !== hash)
+    .map(([key]) => {
+      const [kind, ...slug] = key.split(":");
+      return {
+        kind: kind === "single" ? "single" : "collection",
+        slug: slug.join(":"),
+      };
+    });
+}
+
+/**
+ * Seeds the permissions of each entity the reload attached or whose workflow it changed
+ * (`reattachedEntities`), now that its judgement is published: a step's permission, a Builder
+ * entity's above all, which no entity sync of this reload seeds, exists as soon as the step asks
+ * for it, so it can be granted. A failure is logged: the next start seeds every entity.
+ */
+async function seedReloadedAttachments(
+  previous: WorkflowJudgement,
+  next: WorkflowJudgement
+): Promise<void> {
+  if (!container.has("permissionSeedService")) return;
+  const seeder = container.get<{
+    seedCollectionPermissions(
+      slug: string
+    ): Promise<Pick<SeedResult, "errors">>;
+    seedSinglePermissions(slug: string): Promise<Pick<SeedResult, "errors">>;
+  }>("permissionSeedService");
+  const notSeeded = (detail: string) =>
+    consoleLogger.warn(
+      `The reloaded workflows are in force, but the permissions their steps check were not all seeded; the next start seeds them: ${detail}`
+    );
+  try {
+    // The seeder counts a permission it could not insert rather than throwing,
+    // so a failed insert shows only in each result's `errors`.
+    const failed: string[] = [];
+    for (const entity of reattachedEntities(previous, next)) {
+      const result = await (entity.kind === "collection"
+        ? seeder.seedCollectionPermissions(entity.slug)
+        : seeder.seedSinglePermissions(entity.slug));
+      if (result.errors > 0) failed.push(`${entity.kind} ${entity.slug}`);
+    }
+    if (failed.length > 0) notSeeded(`failed for ${failed.join(", ")}`);
+  } catch (error) {
+    notSeeded(error instanceof Error ? error.message : String(error));
   }
 }
 

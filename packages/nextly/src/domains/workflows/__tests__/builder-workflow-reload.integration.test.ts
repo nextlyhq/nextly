@@ -15,6 +15,8 @@
  *   name, though the definition hash leaves `renamedFrom` out.
  * - A reload that attaches a workflow stops a scheduled release that would publish a draft no one
  *   reviewed, before its moment, and its owner is told.
+ * - A reload that changes the permission a step checks seeds it for each entity on the workflow, a
+ *   Builder collection among them, so it can be granted at once.
  *
  * The plausible broken surface: the reload publishes its judgement, but the configuration the
  * services read keeps the workflows the process started with, so a save judges, and refreshes, by
@@ -24,6 +26,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { grantTo } from "../../../__tests__/fixtures/permission-holders";
 import { defineConfig } from "../../../config";
+import { container } from "../../../di/container";
 import { dispatchCollections } from "../../../dispatcher/handlers/collection-dispatcher";
 import { reloadNextlyConfig } from "../../../init/reload-config";
 import {
@@ -34,6 +37,7 @@ import {
 } from "../../../plugins/test-nextly";
 import type { ServiceContainer } from "../../../services";
 import type { CollectionsHandler } from "../../../services/collections-handler";
+import { consoleLogger } from "../../../shared/types";
 import { seedPlainAuthor } from "../../releases/__tests__/helpers/live-author";
 import { defineWorkflow } from "../define-workflow";
 import { workflowAttachedTo, workflowFallbackOf } from "../registry";
@@ -63,25 +67,29 @@ vi.mock("../../../cli/utils/config-loader", async importOriginal => ({
   }),
 }));
 
+/** Copy edit, its one step checking `permission`. */
+const copyeditChecking = (permission: string) =>
+  defineWorkflow({
+    slug: "copyedit",
+    label: "Copy edit",
+    stages: [
+      { name: "draft", label: "Draft" },
+      { name: "edited", label: "Edited", allowsPublish: true },
+    ],
+    steps: [
+      {
+        name: "edit",
+        label: "Edit",
+        kind: "approve",
+        from: "draft",
+        to: "edited",
+        permission,
+      },
+    ],
+  });
+
 /** A workflow the configuration lists and attaches nowhere. */
-const copyedit = defineWorkflow({
-  slug: "copyedit",
-  label: "Copy edit",
-  stages: [
-    { name: "draft", label: "Draft" },
-    { name: "edited", label: "Edited", allowsPublish: true },
-  ],
-  steps: [
-    {
-      name: "edit",
-      label: "Edit",
-      kind: "approve",
-      from: "draft",
-      to: "edited",
-      permission: "copyedit",
-    },
-  ],
-});
+const copyedit = copyeditChecking("copyedit");
 
 /**
  * Draft → review → done, its review stage named `review`, then `checking` with no hint, then
@@ -336,6 +344,73 @@ describe.each(getConfiguredTestDialects())(
       });
       await reloadNextlyConfig();
       expect((await stateOf(current!, part))?.stage).toBe("checking");
+    });
+
+    it("a reload that changes a step's permission seeds it for the Builder collection on the workflow", async () => {
+      await boot(dialect, [copyedit]);
+      await builderCreate({
+        status: true,
+        versions: true,
+        workflow: "copyedit",
+      });
+      const seeded = async (slug: string) =>
+        (
+          await current!.adapter.select<{ slug: string }>("permissions", {
+            columns: ["slug"],
+            where: { and: [{ column: "slug", op: "=", value: slug }] },
+          })
+        ).length;
+      expect(await seeded(`copyedit-${NEWS}`)).toBe(1);
+      expect(await seeded(`proofread-${NEWS}`)).toBe(0);
+
+      loaded.config = defineConfig({
+        workflows: [copyeditChecking("proofread")],
+      });
+      await reloadNextlyConfig();
+
+      expect(await seeded(`proofread-${NEWS}`)).toBe(1);
+    });
+
+    it("a reload whose seeding reports a failed permission warns, and the reload still lands", async () => {
+      await boot(dialect, [copyedit]);
+      await builderCreate({
+        status: true,
+        versions: true,
+        workflow: "copyedit",
+      });
+      // The seeder catches each insert's failure and counts it rather than
+      // throwing, so only its returned count can tell the reload one failed.
+      const seeder = container.get<{
+        seedCollectionPermissions(slug: string): Promise<unknown>;
+      }>("permissionSeedService");
+      const seeding = vi
+        .spyOn(seeder, "seedCollectionPermissions")
+        .mockResolvedValue({
+          created: 0,
+          skipped: 0,
+          errors: 1,
+          total: 1,
+          newPermissionIds: [],
+        });
+      const warn = vi.spyOn(consoleLogger, "warn");
+      try {
+        loaded.config = defineConfig({
+          workflows: [copyeditChecking("proofread")],
+        });
+        await reloadNextlyConfig();
+        expect(seeding).toHaveBeenCalledWith(NEWS);
+        expect(
+          warn.mock.calls.some(([message]) =>
+            String(message).includes("were not all seeded")
+          )
+        ).toBe(true);
+        expect(workflowAttachedTo("collection", NEWS)?.workflow.slug).toBe(
+          "copyedit"
+        );
+      } finally {
+        seeding.mockRestore();
+        warn.mockRestore();
+      }
     });
 
     it("a reload adds a listed workflow: a Builder collection may name it at once", async () => {

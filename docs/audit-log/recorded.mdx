@@ -77,6 +77,8 @@ These records keep the request's IP address and browser, which only owners see.
 | A collection, Single or component saved or deleted in the Schema Builder, or through the REST API or the Direct API | The collection, Single or component, and the fields added, removed and changed, by name; or which of the type's own settings changed. Only owners read it |
 | A system run: a database upgrade, a schema sync, a seed or a plugin's start-up | What ran, how it ended and what it changed, counted (see [System runs](#system-runs)) |
 | System writes | The site's own write outside any run, once per place per start (see [System runs](#system-runs)) |
+| A background job's run | What ran, how it ended, its attempts and what they changed, counted (see [System runs](#system-runs)) |
+| A scheduled release's run | Which release, how it ended and what its passes changed, counted (see [System runs](#system-runs)) |
 
 ## System runs
 
@@ -88,15 +90,21 @@ never one per document it changed. A run is:
 - a schema sync (`nextly db:sync`);
 - a seed: sample content loaded from the dashboard, or the permissions and first account the
   bootstrap seed creates;
-- a plugin's start-up: what its `init` and `onReady` write.
+- a plugin's start-up: what its `init` and `onReady` write;
+- a background job, other than the site's recurring sweeps: every attempt at it, until it
+  ends;
+- a scheduled release: the documents it publishes and takes down, until it is published or
+  stopped.
 
 | Run | Recorded as | Reads as |
 |---|---|---|
 | A database upgrade | System | "System upgraded the database" |
 | A schema sync | System | "System applied schema changes" |
 | Sample content loaded from the dashboard | The person who loaded it | "Sara Malik loaded sample content" |
-| The bootstrap seed | System | "System loaded sample content" |
+| The bootstrap seed | System | "System set up the site’s permissions" |
 | A plugin's start-up | The plugin, by name | "Plugin acme-seo wrote its start-up settings" |
+| A background job | The job, for the person it runs as; System for a job that runs as nobody | "Nightly import, for Sara Malik ran a background job" |
+| A scheduled release | The release, for the person who last scheduled it, or its creator when an API key or the site scheduled it | "Release Spring launch ran a scheduled release" |
 
 A deployment is not named on a database upgrade's or a schema sync's record yet: both read as
 System.
@@ -104,11 +112,12 @@ System.
 | Fact | What it says |
 |---|---|
 | Run | Which kind of run it was |
-| Outcome | How it ended: `finished`, `failed` or `stopped` |
-| Started, duration | When it started and how long it took |
+| Outcome | How it ended: `finished`, `failed`, `stopped` or `cancelled` |
+| Started, duration | When it started and how long it worked. For a job or a release, the time its attempts or passes worked, summed: not the waits between them, or the days a release was held |
+| Attempts | For a background job, how many attempts it took |
 | Counts | What it changed: created, updated, published, unpublished and deleted, in total and, for up to 20 collections, per collection. Beyond 20 collections, the totals alone |
 | Files | For a database upgrade, how many migration files it applied, a plugin's migration modules included |
-| Failed reason | For a failed run, the error's code, never its message |
+| Failed reason | For a failed run, the error's code, never its message; for a stopped release, why it stopped (`document-problem`, `not-approved`, `shares-documents`) |
 
 A record counts only writes that were kept: a write rolled back changed nothing the record may
 claim.
@@ -146,9 +155,33 @@ Run records and System writes records name the collections they changed, by name
 to people holding **Read settings**, whether or not they may read those collections. The
 dashboard's Team activity card leaves them out: it shows what people changed.
 
-{/* Job and scheduled-release runs: describe them here once they are recorded. A job's run is
-filed under its own area, read with Manage background jobs; a scheduled release's run beside the
-release's own records, read with Read releases. */}
+### Background jobs and scheduled releases
+
+A background job is recorded once, when it ends: done, failed for good after its last attempt, or
+cancelled. Its record counts what every attempt changed, so an attempt that failed and was retried is
+in the job's one record rather than one of its own. The recurring sweeps the site keeps queued
+(expired keys, the webhook and release drains, pruning) get no record: they run every pass, and what
+they do is recorded by the work they find.
+
+A scheduled release is recorded once, when it settles: `finished` once it is published, `failed`
+with why it stopped when it can never run. A pass that leaves it scheduled, because a document failed
+and will be tried again or the pass ran out of time, records nothing yet, and the pass that settles
+it counts what every pass changed. Each document it publishes still has its own entry in that
+document's History, as its author, and no activity record of its own.
+
+A job cancelled by a person, or withdrawn, while it waits for its next attempt is recorded then as
+`cancelled`, with what its attempts changed; a release stopped or cancelled from its own screen after
+part of it went live is recorded then too. One that had changed nothing gets no record. Neither keeps
+a marker while it runs: its own state says it is unfinished, and the next pass finishes it. What a
+job or release kept between attempts or passes, if it is deleted before it ends, is recorded as
+`stopped` by a start of the site a week later; while it is still waiting or held, nothing is.
+
+A job's or release's record never holds up its end: if the database refuses it, the job or release
+still ends, and the error log names the job or release and the error's code. A job is never run
+again for its record.
+
+A job's record is shown to people who may manage background jobs, and a scheduled release's to
+people who may read releases. The Team activity card leaves both out.
 
 ## Agents
 
@@ -170,15 +203,7 @@ content or settings change.
 
 ## What is not recorded
 
-<Callout type="warn">
-**Some of Nextly's own work has no record of its own yet.** A background job's run and a release
-published on schedule are not recorded as runs. If you rely on this log, that gap is the thing to
-know: the absence of a record does not mean nothing happened.
-</Callout>
-
-{/* Job and scheduled-release runs: remove them from the callout above once they are recorded. */}
-
-The log also leaves out:
+The log leaves out:
 
 - **Runs that changed nothing**, such as a database upgrade with nothing to apply (see
   [System runs](#system-runs)).

@@ -40,9 +40,15 @@ import type { JobState } from "../../schemas/jobs/types";
 import { isUniqueViolation } from "../../shared/lib/unique-violation";
 
 import { normalizeJobSlug } from "./job-registry";
+import {
+  endSetAsideJobIn,
+  recordJobRunIn,
+  type JobRunEnd,
+} from "./job-run-row";
+import { JOBS_TABLE } from "./jobs-table";
 import { MAX_PORTABLE_KEY_LENGTH } from "./portable-key";
 
-const JOBS = "nextly_jobs";
+const JOBS = JOBS_TABLE;
 
 /** The longest value every supported dialect can store in an indexed column. */
 
@@ -54,8 +60,17 @@ const JOBS = "nextly_jobs";
  * the adapter constrains the operator and the parameter, so a hand-written copy
  * is a different type that the real transaction context does not satisfy —
  * which the compiler reports at the call site, a long way from the mistake.
+ *
+ * `getDrizzle` is the transaction's own Drizzle handle: what a job's activity
+ * row is written on, beside the write that ends the job, in the transaction
+ * that write already holds (`job-run-row`), inside one of its savepoints
+ * where it takes them, so a row that cannot be written never fails the end.
  */
-export interface JobsTx {
+export interface JobsTx
+  extends Pick<
+    TransactionContext,
+    "getDrizzle" | "savepoint" | "rollbackToSavepoint" | "releaseSavepoint"
+  > {
   select<T = unknown>(table: string, options?: SelectOptions): Promise<T[]>;
   update<T = unknown>(
     table: string,
@@ -258,6 +273,12 @@ export interface FinalizeInput {
    * the same key back. Absent or `null`: nothing to keep.
    */
   dedupeKey?: string | null;
+  /**
+   * The attempt's run, for the job's activity row: given, the write and the
+   * row (or, for a retry, what the attempt changed so far) land in one
+   * transaction (`job-run-row`). Absent (a sweep), the write is made alone.
+   */
+  run?: JobRunEnd;
 }
 
 /**
@@ -603,7 +624,9 @@ export class JobsRepository {
     id: string,
     runnerId: string,
     now: Date,
-    leaseMs: number
+    leaseMs: number,
+    /** The job's run, recorded as ended should the claim finish a cancel. */
+    run?: JobRunEnd
   ): Promise<ClaimForRun> {
     return this.db.transaction(async (tx): Promise<ClaimForRun> => {
       const rows = await tx.select<JobRow>(JOBS, {
@@ -625,6 +648,9 @@ export class JobsRepository {
         await tx.update(JOBS, cancelledRow(now), {
           and: [{ column: "id", op: "=", value: id }],
         });
+        // The job ends here: its row, under the same lock, with the attempts
+        // it had.
+        await recordJobRunIn(tx, run, "cancelled", row.attemptCount);
         return { kind: "cancelled", job: row };
       }
 
@@ -697,7 +723,21 @@ export class JobsRepository {
     runnerId: string;
     attemptCount: number;
     now: Date;
+    /** The job's run: given, its row is written in the cancel's transaction. */
+    run?: JobRunEnd;
   }): Promise<boolean> {
+    const { run } = input;
+    if (run !== undefined) {
+      return this.db.transaction(async tx => {
+        const ended = await new JobsRepository(
+          jobsDatabaseIn(tx)
+        ).cancelBeforeStart({ ...input, run: undefined });
+        if (ended) {
+          await recordJobRunIn(tx, run, "cancelled", input.attemptCount);
+        }
+        return ended;
+      });
+    }
     const affected = await this.db.updateCount(
       JOBS,
       { ...cancelledRow(input.now), attempt_count: input.attemptCount },
@@ -749,14 +789,19 @@ export class JobsRepository {
    * already is no longer pending.
    */
   async withdrawUnclaimed(id: string): Promise<boolean> {
-    const removed = await this.db.delete(JOBS, {
-      and: [
-        { column: "id", op: "=", value: id },
-        { column: "state", op: "=", value: "pending" },
-        { column: "lockedBy", op: "IS NULL", value: null },
-      ],
+    // With the run row of a job that ran before (an attempt that changed
+    // something, then waited for a retry), in the same transaction.
+    return this.db.transaction(async tx => {
+      const removed = await tx.delete(JOBS, {
+        and: [
+          { column: "id", op: "=", value: id },
+          { column: "state", op: "=", value: "pending" },
+          { column: "lockedBy", op: "IS NULL", value: null },
+        ],
+      });
+      if (removed > 0) await endSetAsideJobIn(tx, id, "cancelled");
+      return removed > 0;
     });
-    return removed > 0;
   }
 
   /**
@@ -769,12 +814,35 @@ export class JobsRepository {
     keys: readonly string[]
   ): Promise<number> {
     if (keys.length === 0) return 0;
-    return this.db.delete(JOBS, {
-      and: [
-        { column: "dedupeKey", op: "IN", value: [...keys] },
-        { column: "state", op: "=", value: "pending" },
-        { column: "lockedBy", op: "IS NULL", value: null },
-      ],
+    const unclaimed = [
+      { column: "dedupeKey", op: "IN" as const, value: [...keys] },
+      { column: "state", op: "=" as const, value: "pending" },
+      { column: "lockedBy", op: "IS NULL" as const, value: null },
+    ];
+    // The jobs removed are read first, under the same conditions, so each
+    // one's run row (where an earlier attempt kept one) is written with the
+    // delete, in its transaction.
+    return this.db.transaction(async tx => {
+      const rows = await tx.select<{ id: string; attemptCount: number }>(JOBS, {
+        columns: ["id", "attemptCount"],
+        where: { and: unclaimed },
+        forUpdate: true,
+      });
+      if (rows.length === 0) return 0;
+      const removed = await tx.delete(JOBS, {
+        and: [
+          { column: "id", op: "IN", value: rows.map(row => row.id) },
+          ...unclaimed,
+        ],
+      });
+      // Only a job an attempt ran can have kept anything: one with none
+      // charged is skipped, without a savepoint or a read of its own.
+      for (const row of rows) {
+        if (row.attemptCount > 0) {
+          await endSetAsideJobIn(tx, row.id, "cancelled");
+        }
+      }
+      return removed;
     });
   }
 
@@ -866,6 +934,28 @@ export class JobsRepository {
    * write is honoured, and both writes stay fenced to this runner's lease.
    */
   async finalizeOutcome(input: FinalizeInput): Promise<RecordedOutcome | null> {
+    const { run } = input;
+    if (run !== undefined) {
+      // The same write on the transaction's connection, with the job's run
+      // recorded beside what it recorded: a fence that refused records
+      // nothing.
+      return this.db.transaction(async tx => {
+        const recorded = await new JobsRepository(
+          jobsDatabaseIn(tx)
+        ).finalizeOutcome({ ...input, run: undefined });
+        if (recorded !== null) {
+          await recordJobRunIn(
+            tx,
+            run,
+            recorded,
+            recorded === "cancelled"
+              ? (input.attemptCountIfCancelled ?? run.attempts)
+              : run.attempts
+          );
+        }
+        return recorded;
+      });
+    }
     const fence = [
       { column: "id", op: "=" as const, value: input.id },
       { column: "lockedBy", op: "=" as const, value: input.runnerId },
@@ -1075,32 +1165,37 @@ export class JobsRepository {
     readPersonActions: string | null;
     now: Date;
   }): Promise<boolean> {
-    const affected = await this.db.updateCount(
-      JOBS,
-      { ...cancelledRow(input.now), person_actions: input.personActions },
-      {
-        and: [
-          { column: "id", op: "=", value: input.id },
-          { column: "state", op: "=", value: input.from },
-          historyIs(input.readPersonActions),
-          ...(input.from === "pending"
-            ? [
-                {
-                  or: [
-                    { column: "lockedUntil", op: "IS NULL" as const },
-                    {
-                      column: "lockedUntil",
-                      op: "<=" as const,
-                      value: input.now,
-                    },
-                  ],
-                },
-              ]
-            : []),
-        ],
-      }
-    );
-    return affected > 0;
+    // With the run row of a job that ran before (an attempt that changed
+    // something, then waited for a retry), in the same transaction.
+    return this.db.transaction(async tx => {
+      const affected = await tx.updateCount(
+        JOBS,
+        { ...cancelledRow(input.now), person_actions: input.personActions },
+        {
+          and: [
+            { column: "id", op: "=", value: input.id },
+            { column: "state", op: "=", value: input.from },
+            historyIs(input.readPersonActions),
+            ...(input.from === "pending"
+              ? [
+                  {
+                    or: [
+                      { column: "lockedUntil", op: "IS NULL" as const },
+                      {
+                        column: "lockedUntil",
+                        op: "<=" as const,
+                        value: input.now,
+                      },
+                    ],
+                  },
+                ]
+              : []),
+          ],
+        }
+      );
+      if (affected > 0) await endSetAsideJobIn(tx, input.id, "cancelled");
+      return affected > 0;
+    });
   }
 
   /**

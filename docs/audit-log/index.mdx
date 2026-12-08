@@ -183,6 +183,8 @@ reader may see. A record is shown only to someone who may read what it is about:
 | An export of the log | Owners, and the person who exported, for their own exports only |
 | A plugin's own record | Read settings |
 | A system run (a database upgrade, a schema sync, a seed, a plugin's start-up), or the site's own writes outside a run | Read settings, whether or not they may read the collections it names |
+| A background job's run | Manage background jobs |
+| A scheduled release's run | Read releases |
 | A request blocked as cross-site, or a change of retention window | Owners only |
 | Anything else | Owners only |
 
@@ -231,7 +233,7 @@ about: no sign-ins or other security records, no system runs, and no IP addresse
 | Actor | Who or what acted, as above, with its kind and Source |
 | Type and kind | The Type, and what kind of record it is: an entry, a Single, a settings area, or a security record's own kind |
 | Action | What happened: created, saved, published, deleted, signed in, … |
-| Target | What it was about: the collection and entry, the Single, the settings area, the person or the key |
+| Target | What it was about: the collection and entry, the Single, the settings area with the name its record kept (a webhook's name, a content type's label), the person or the key |
 | Changed fields | The names of the fields a change touched, computed from the write itself |
 | Facts | The few details its kind declares, such as a role's name, a key's access, a retention window or what a system run changed, counted. A kind keeps only the facts it declares, and none that holds a credential |
 | Language | The content language a change was made in, where it has one |
@@ -262,9 +264,10 @@ Each activity and audit record can also hold:
 The Agents box's Door filter offers "On their own machine" (`local`), "Command line"
 (`command`), "AI app" (`chat-app`) and "API key (agent’s)" (`rest-key`). A deploy pipeline's
 door isn't an agent's, so it has no choice there: find a deployment's records under Source
-System. A record of work through the `local` door reads "Sara Malik, from the command line":
-find those records under **On their own machine**, not **Command line**, which is the site's
-command door.
+System. A record of work through the `local` door reads "Sara Malik, on their own machine", the
+words the filter offers that door with, apart from **Command line**, which is the site's command
+door. An agent that worked through an API key whose maker and key have both been deleted reads
+"Claude Code, for a deleted API key".
 
 Records hold ids only: a uuid, a short id of at most 32 letters, digits and hyphens, or a
 command-line sign-in's or agent pass's own id (`ncc_` and 32 lowercase hex digits). A value

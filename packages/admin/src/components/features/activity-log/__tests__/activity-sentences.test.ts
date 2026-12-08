@@ -170,6 +170,42 @@ describe("a phrase for every kind core declares", () => {
     );
   });
 
+  it("says the first start's setup of permissions apart from sample content loaded", () => {
+    const run = (kind: string) =>
+      sentenceOf(
+        item({
+          type: { id: "data", label: "Data and system" },
+          kind: { id: "system-runs", label: "System runs" },
+          what: { action: "run" },
+          target: { kind: "settings", slug: "system-runs" },
+          facts: { run: kind, outcome: "finished" },
+        }),
+        names
+      );
+    expect(said(run("site-setup"))).toBe("set up the site’s permissions");
+    expect(said(run("seed"))).toBe("loaded sample content");
+  });
+
+  it("says a background job's run and a scheduled release's run under their own areas", () => {
+    const runIn = (area: string, label: string, kind: string) =>
+      sentenceOf(
+        item({
+          type: { id: "data", label: "Data and system" },
+          kind: { id: area, label },
+          what: { action: "run" },
+          target: { kind: "settings", slug: area },
+          facts: { run: kind, outcome: "finished" },
+        }),
+        names
+      );
+    expect(said(runIn("background-jobs", "Background jobs", "job"))).toBe(
+      "ran a background job"
+    );
+    expect(said(runIn("content-releases", "Releases", "scheduled-run"))).toBe(
+      "ran a scheduled release"
+    );
+  });
+
   it("reads any other kind by the label the read sent, never blank or a code", () => {
     const sentence = sentenceOf(
       signIn({
@@ -417,6 +453,75 @@ describe("a change to a webhook", () => {
       })
     ).toBe("changed a webhook: URL");
   });
+
+  describe("named by the name its row stored", () => {
+    const NAMED = {
+      target: { kind: "settings", slug: "webhooks", label: "Order sync" },
+    } as const;
+    const saidNamed = (
+      action: string,
+      extra: Partial<Parameters<typeof item>[0]> = {}
+    ) => saidHook(action, { ...NAMED, ...extra });
+    const byNamed = (operation: string, facts: Record<string, unknown> = {}) =>
+      saidNamed("update", { facts: { operation, ...facts } });
+
+    it("names the endpoint it added, changed or deleted", () => {
+      expect(saidNamed("create")).toBe("added the webhook Order sync");
+      expect(saidNamed("delete")).toBe("deleted the webhook Order sync");
+      expect(saidNamed("update", { changedFields: ["url", "headers"] })).toBe(
+        "changed the webhook Order sync: URL, headers"
+      );
+      expect(saidNamed("update")).toBe("changed the webhook Order sync");
+    });
+
+    it("names the endpoint in each operation", () => {
+      expect(byNamed("switched-off")).toBe(
+        "switched off the webhook Order sync"
+      );
+      expect(byNamed("switched-off", { failures: 5 })).toBe(
+        "switched off the webhook Order sync after 5 failed deliveries in a row"
+      );
+      expect(byNamed("switched-on")).toBe("switched on the webhook Order sync");
+      expect(byNamed("missed-resent", { resent: 12 })).toBe(
+        "resent 12 missed events to the webhook Order sync"
+      );
+      expect(byNamed("missed-resent")).toBe(
+        "resent the missed events of the webhook Order sync"
+      );
+      expect(byNamed("missed-declined")).toBe(
+        "declined to resend the missed events of the webhook Order sync"
+      );
+      expect(byNamed("secret-rotated")).toBe(
+        "rotated the signing secret of the webhook Order sync"
+      );
+      expect(byNamed("old-secrets-expired")).toBe(
+        "expired the old signing secrets of the webhook Order sync"
+      );
+      expect(
+        saidNamed("update", {
+          changedFields: ["enabled", "url"],
+          facts: { operation: "switched-on" },
+        })
+      ).toBe("switched on the webhook Order sync and changed its URL");
+    });
+
+    it("draws the name as the sentence's target, plain, never linked and never gone", () => {
+      const sentence = sentenceOf(webhookRow("delete", NAMED), names);
+      expect(sentence).toEqual({
+        kind: "phrase",
+        verb: "deleted the webhook",
+        target: { text: "Order sync", quoted: false, gone: false },
+      });
+    });
+
+    it("says a webhook where the row stored no name, or an empty one", () => {
+      expect(
+        saidHook("create", {
+          target: { kind: "settings", slug: "webhooks", label: "" },
+        })
+      ).toBe("added a webhook");
+    });
+  });
 });
 
 describe("a Schema Builder save", () => {
@@ -484,6 +589,35 @@ describe("a Schema Builder save", () => {
         facts: { kind: "collection" },
       })
     ).toBe("changed the settings of a collection: versions max per doc");
+  });
+
+  it("names the type by the name its row stored", () => {
+    const named = (label: string) => ({
+      target: { kind: "settings", slug: "schema", label } as const,
+    });
+    expect(
+      saidSave("create", { ...named("Posts"), facts: { kind: "collection" } })
+    ).toBe("created the collection Posts");
+    expect(
+      saidSave("delete", { ...named("Hero"), facts: { kind: "component" } })
+    ).toBe("deleted the component Hero");
+    expect(saidSave("delete", named("Legacy"))).toBe(
+      "deleted the content type Legacy"
+    );
+    expect(
+      saidSave("update", {
+        ...named("Posts"),
+        changedFields: ["fields", "status"],
+        facts: { kind: "collection", fieldsAdded: ["summary"] },
+      })
+    ).toBe("changed the collection Posts: 1 field added; settings: status");
+    expect(
+      saidSave("update", {
+        ...named("Home page"),
+        changedFields: ["status"],
+        facts: { kind: "single" },
+      })
+    ).toBe("changed the settings of the Single Home page: status");
   });
 });
 

@@ -1809,6 +1809,22 @@ const COLLECTIONS_METHODS: Record<
           }
 
           refreshRuntime(storedFields);
+          // The workflow the collection names is judged again with the fields this apply stored,
+          // and the judgement published, as after every schema save (`refreshAfterBuilderSave`): a
+          // field change can make a workflow that fell back attachable again, or the reverse.
+          // Under this apply's lock, so no later save's judgement is published under this one's.
+          await (
+            await import(
+              "../../domains/dynamic-collections/services/builder-workflow-refresh"
+            )
+          ).refreshAfterBuilderSave(
+            {},
+            {
+              kind: "collection",
+              slug: p.collectionName,
+              workflow: (collection as { workflow?: string | null }).workflow,
+            }
+          );
 
           // The dispatcher fires bumpSchemaVersion directly after a
           // successful pipeline apply. The bump only matters for UI-first

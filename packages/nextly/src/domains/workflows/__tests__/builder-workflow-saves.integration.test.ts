@@ -25,7 +25,8 @@
  *   never publishes its older judgement over the later save's attachment;
  * - a confirmed schema change (`applySchemaChanges`, `applySingleSchemaChanges`) is judged as every
  *   schema save is: a password field added to an entity on Review is refused before any DDL, the
- *   row and the table as they were.
+ *   row and the table as they were; and one that removes the field Review fell back for attaches
+ *   it again in the process that made it.
  *
  * On SQLite, where a deploy boots again on the same database: a collection handed to the Schema
  * Builder whose old code entry remains in the configuration is the Builder's, so the workflow its
@@ -42,6 +43,8 @@ process.env.NEXTLY_SECRET =
   "test-secret-must-be-at-least-32-characters-long!!";
 
 import { AsyncLocalStorage } from "node:async_hooks";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -72,7 +75,8 @@ import { DEMOTED_FROM_CODE } from "../../schema/pipeline/demoted-from-code";
 import { SingleRegistryService } from "../../singles/services/single-registry-service";
 import { resolveBuilderVersions } from "../../versions/builder-versions";
 import { setPerLanguageStorage } from "../../i18n/per-language-storage";
-import { workflowAttachedTo } from "../registry";
+import { workflowAttachedTo, workflowFallbackOf } from "../registry";
+import { refreshAfterBuilderSave } from "../../dynamic-collections/services/builder-workflow-refresh";
 
 // Runs on per-language storage, as every installation does; a test standing in for the earlier
 // layout moves the hook itself, and the harness puts it back before the next test.
@@ -633,6 +637,79 @@ describe.each(getConfiguredTestDialects())(
             `SELECT secret FROM ${String(before?.table_name)}`
           )
         ).rejects.toThrow();
+      }
+    );
+
+    it.each(KINDS)(
+      "attaches Review again once a confirmed schema change removes the field it fell back for, on a %s",
+      async kind => {
+        await boot(dialect);
+        await make(kind, {
+          workflow: undefined,
+          fields: [...FIELDS, { name: "secret", type: "password" }],
+        });
+        // Review named in the definition file and on the row, as a definition `nextly migrate`
+        // replayed would leave them: a password field is one its drafts cannot hold, so it falls
+        // back.
+        const file = join(app().basePath, "ui-schema.json");
+        const definition = JSON.parse(readFileSync(file, "utf-8")) as Record<
+          string,
+          Doc[]
+        >;
+        const entry = definition[
+          kind === "collection" ? "collections" : "singles"
+        ]?.find(each => each.slug === SLUG[kind]);
+        if (!entry) throw new Error(`no ${SLUG[kind]} in the definition file`);
+        Object.assign(entry, { workflow: "review", drafts: true });
+        writeFileSync(file, JSON.stringify(definition, null, 2));
+        const versions = JSON.stringify(
+          resolveBuilderVersions(true, undefined, "review")
+        );
+        await (app().adapter as unknown as DrizzleAdapter).executeQuery(
+          `UPDATE ${TABLE[kind]} SET workflow = 'review', versions = '${versions}' WHERE slug = '${SLUG[kind]}'`
+        );
+        clearRegistryRowCache();
+        await refreshAfterBuilderSave(
+          {},
+          { kind, slug: SLUG[kind], workflow: "review" }
+        );
+        expect(workflowFallbackOf(kind, SLUG[kind])?.reason).toBe(
+          "cannot-attach"
+        );
+        const before = await rowOf(kind);
+
+        const confirm = {
+          fields: FIELDS,
+          confirmed: true,
+          schemaVersion: Number(before?.schema_version ?? 1),
+          // The drop of the field's column confirmed, as the dialog confirms it.
+          eventResolutions: [
+            {
+              kind: "confirm_drop",
+              eventId: `destructive_drop:${String(before?.table_name)}.secret`,
+            },
+          ],
+        };
+        await (kind === "collection"
+          ? dispatchCollections(
+              {} as ServiceContainer,
+              "applySchemaChanges",
+              { collectionName: NEWS },
+              confirm
+            )
+          : dispatchSingles(
+              "applySingleSchemaChanges",
+              { slug: HOME },
+              confirm
+            ));
+
+        expect(JSON.stringify((await rowOf(kind))?.fields)).not.toContain(
+          "secret"
+        );
+        expect(workflowAttachedTo(kind, SLUG[kind])?.workflow.slug).toBe(
+          "review"
+        );
+        expect(workflowFallbackOf(kind, SLUG[kind])).toBeNull();
       }
     );
   }

@@ -25,7 +25,6 @@ import {
 import { useEveryNavCollection } from "@admin/hooks/queries/useCollections";
 import { fieldGroupKeys } from "@admin/hooks/queries/useFieldGroups";
 import { useEverySingle } from "@admin/hooks/queries/useSingles";
-import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
 import { useOutlineFieldGroups } from "@admin/hooks/useOutlineFieldGroups";
 import type { LoadedFieldGroup } from "@admin/lib/builder/outline/outline-model";
 import { READ_SETTINGS } from "@admin/lib/permissions/system-policy";
@@ -307,7 +306,6 @@ function BuildersPanelView({
   const [search, setSearch] = useState("");
   const plugins = useBranding()?.plugins;
   const brandingStatus = useBrandingStatus();
-  const { isSuperAdmin } = useCurrentUserPermissions();
   const collectionsRead = useEveryNavCollection();
   const collections = collectionsRead.data;
   const singles = singlesRead.items;
@@ -357,12 +355,6 @@ function BuildersPanelView({
     (Array.isArray(grants) ? grants : [grants]).every(hasPermission) &&
     hasPermission(USER_FIELDS_ALSO_REQUIRE) &&
     (!finding || "user fields".includes(needle));
-  // Drawn only once a page answers at the address, so no release links to
-  // nothing; named by the find box too.
-  const schemaChangesShown =
-    isSuperAdmin &&
-    routeConfig[ROUTES.BUILDER_SCHEMA_CHANGES] !== undefined &&
-    (!finding || "schema changes".includes(needle));
 
   // Which entity a plugin provides is known from the plugins' metadata, so
   // nothing is listed until it has arrived: before then a plugin's entities
@@ -390,7 +382,6 @@ function BuildersPanelView({
     finding &&
     !loading &&
     !userFieldsShown &&
-    !schemaChangesShown &&
     groups.every(
       group => group.entries.length === 0 && group.plugins.length === 0
     );
@@ -447,18 +438,6 @@ function BuildersPanelView({
         search={search}
         asMenu
       />
-      {schemaChangesShown && (
-        <div className="mt-auto border-t border-border pt-2">
-          <EntryLink
-            entry={{
-              slug: "schema-changes",
-              label: "Schema changes",
-              href: ROUTES.BUILDER_SCHEMA_CHANGES,
-            }}
-            active={isActive(ROUTES.BUILDER_SCHEMA_CHANGES)}
-          />
-        </div>
-      )}
     </nav>
   );
 }
