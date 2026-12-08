@@ -22,7 +22,7 @@
  */
 
 import type { RequestActor } from "../../auth/request-actor";
-import type { ActivityLogAction } from "../../services/dashboard/activity-log-service";
+import type { RecordedActivityAction } from "../../services/dashboard/activity-log-service";
 import {
   changedTopLevelFields,
   recordSettingsActivity,
@@ -39,7 +39,7 @@ export const EMAIL_TEMPLATE_ACTIVITY_COLLECTION = "email-templates";
 
 /** One recorded template mutation. */
 export interface EmailTemplateActivityInput {
-  action: ActivityLogAction;
+  action: RecordedActivityAction;
   /** The template row's id. */
   templateId: string;
   /** The template's name at the time of the action, for the feed heading. */

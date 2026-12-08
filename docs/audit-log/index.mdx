@@ -43,6 +43,7 @@ reader may see. A record is shown only to someone who may read what it is about:
 | A collection being closed to, or opened again for, super-admin | Read roles |
 | An export of the log | Owners, and the person who exported, for their own exports only |
 | A plugin's own record | Read settings |
+| A system run: an upgrade, a schema sync, a seed, a plugin's start-up | Read settings |
 | Anything else | Owners only |
 
 A record that isn't shown to someone is left out completely: out of the list, the counts, the
@@ -67,7 +68,7 @@ data, not just hidden on screen.
 
 The dashboard's Team activity card follows its own rule. It needs no permission, and it shows
 only recent changes to content and settings, each to anyone who may read what the change is
-about: no sign-ins or other security records, and no IP addresses or browsers.
+about: no sign-ins or other security records, no system runs, and no IP addresses or browsers.
 
 ## What a record holds
 
@@ -79,15 +80,62 @@ about: no sign-ins or other security records, and no IP addresses or browsers.
 | Target | The collection and document |
 | Changed fields | Which fields differed, computed from the write itself |
 
-<Callout type="warn">
-**System writes are not recorded.** A mutation made by internal or system context, such as a
-seed or a migration, produces no activity entry. If you rely on this log, that gap is the
-thing to know: the absence of an entry does not mean nothing happened.
-</Callout>
-
 Recording the changed field list — rather than the whole document — keeps the log useful
 without turning it into a second copy of your content. [Version
 history](/docs/versions) is where the full before-and-after lives.
+
+## System runs
+
+Work the site does on its own is recorded too, as **one record per run**, never one per
+document it changed. A run is:
+
+- a database upgrade: `nextly migrate`, or the migrations a production start runs with
+  `db.runMigrationsOnBoot`;
+- a schema sync (`nextly db:sync`);
+- a seed: sample content loaded from the dashboard, or the permissions and first account the
+  bootstrap seed creates;
+- a plugin's start-up: what its `init` and `onReady` write.
+
+Each run's record says who or what ran it, what ran, when it started, how long it took, how
+it ended (`finished`, `failed`, or `stopped`) and what it changed, counted: created, updated,
+published, unpublished and deleted, in total and, for up to 20 collections, per collection. A
+database upgrade also says how many migration files it applied, and a failed run gives the
+error's code, never its message.
+
+| Run | Recorded as |
+|---|---|
+| A database upgrade or a schema sync | System. A deployment is not named on these records yet |
+| Sample content loaded from the dashboard | The person who loaded it |
+| The bootstrap seed | System |
+| A plugin's start-up | The plugin, by name |
+
+Runs that change nothing get no record: a database upgrade that found nothing to apply, or
+that refused to start before changing anything (its own output says why), a bootstrap seed
+that found everything there, and a plugin whose start-up wrote nothing. A database upgrade
+whose work after the migrations fails (a plugin's `onMigrate`, the steps over data an earlier
+release stored) is recorded as `failed`, even when no migration file applied. What that work
+writes is counted into the upgrade's record, not recorded beside it.
+
+Nothing is written while a run is going on. A run whose process dies before it ends is
+recorded as `stopped` by the next start of the site, once, with the time it started. This
+covers a schema sync and a seed from their start, an upgrade once it has begun applying a
+plugin's migration module or a migration file, and a plugin's start-up once it has written
+something. While it runs, a run
+keeps a marker that it renews every few minutes, so a run another server is still running is
+left alone. A run that can't renew its marker for five minutes (its database unreachable, or
+its process stalled) is taken for a stopped one, and then also records how it ended.
+
+The site's own write made outside any run (an internal job writing a document, say) is
+recorded as one System record for each place it is written from, each time the site starts,
+rather than one per write or none at all.
+
+Work a run starts and leaves going on its own, such as a timer a plugin sets up in `onReady`,
+is counted into that run until the run ends, and writes as itself after.
+
+A run's record names the collections it changed, by name, and is shown to people with
+**Read settings**, whether or not they may read those collections.
+
+The Team activity card leaves runs out: it shows what people changed.
 
 ## Agents, doors and approvals
 

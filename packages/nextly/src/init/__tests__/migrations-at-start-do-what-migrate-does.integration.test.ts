@@ -498,6 +498,35 @@ describe.each(getConfiguredTestDialects())(
     }
 
     /**
+     * The database upgrades `url` records: each one's outcome and the files
+     * it applied, as the site's own work. In no order: MySQL keeps whole
+     * seconds, so rows written in one second have none.
+     */
+    async function upgradeRows(
+      url: string
+    ): Promise<{ outcome: unknown; files: unknown }[]> {
+      const adapter = await open(url);
+      try {
+        const rows = await rowsOf(
+          adapter,
+          "SELECT actor_type, user_id, metadata FROM activity_log WHERE action = 'run' AND collection = 'system-runs'"
+        );
+        return rows.map(row => {
+          expect(field(row, "actor_type")).toBe("system");
+          expect(field(row, "user_id")).toBe("system");
+          const facts = JSON.parse(String(field(row, "metadata"))) as Record<
+            string,
+            unknown
+          >;
+          expect(facts.run).toBe("database-upgrade");
+          return { outcome: facts.outcome, files: facts.files };
+        });
+      } finally {
+        await adapter.disconnect().catch(() => undefined);
+      }
+    }
+
+    /**
      * One production start of `config` against `url` by the Direct API,
      * recorded until it and the work it leaves running have settled, then a
      * read of `read` through it. The warnings it logged are kept.
@@ -700,6 +729,31 @@ describe.each(getConfiguredTestDialects())(
       expect(
         started.warnings.filter(line => line.includes("Run `nextly migrate`"))
       ).toEqual([]);
+
+      // Each upgrade that applied a file is one activity row, the site's own,
+      // with the files it applied: the command's and the start's alike.
+      for (const url of [viaStart, viaCommand]) {
+        expect(await upgradeRows(url)).toEqual([
+          { outcome: "finished", files: 1 },
+          { outcome: "finished", files: 1 },
+        ]);
+      }
+      // An upgrade that finds nothing to apply writes none, and leaves no
+      // marker for a later start to take for a stopped run.
+      await migrate(viaCommand, migratedByCommand(POSTS, ADDED));
+      expect(await upgradeRows(viaCommand)).toHaveLength(2);
+      const adapter = await open(viaCommand);
+      try {
+        const q = dialect === "mysql" ? "`" : '"';
+        expect(
+          await rowsOf(
+            adapter,
+            `SELECT ${q}key${q} AS k FROM nextly_meta WHERE ${q}key${q} LIKE 'activity.run.%'`
+          )
+        ).toEqual([]);
+      } finally {
+        await adapter.disconnect().catch(() => undefined);
+      }
     }, 600_000);
 
     it("orphans a permission an applied migration drops, as nextly migrate does", async () => {

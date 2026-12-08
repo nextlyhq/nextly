@@ -170,6 +170,13 @@ export interface TransactionSteps<C = TransactionContext> {
    * outermost transaction can answer. Absent, none does.
    */
   dooms?(error: unknown): boolean;
+  /**
+   * For a joined part: true when it sets no savepoint of its own (a flat
+   * join), so its end leaves standing every savepoint the transaction's
+   * context set inside it. Absent, the part's RELEASE or ROLLBACK TO ends
+   * them with its own savepoint.
+   */
+  flat?: boolean;
 }
 
 /**
@@ -324,6 +331,19 @@ export function undone(frame: TransactionFrame, writesBefore: number): boolean {
     if (at.rolledBack) return true;
   }
   return false;
+}
+
+/**
+ * Whether a part `frame` does not run inside is open on its connection now:
+ * one beside it, which a statement sent from `frame`'s context lands in all the
+ * same, savepoints on one connection forming one stack.
+ */
+export function partOpenBeside(frame: TransactionFrame): boolean {
+  const around = new Set<TransactionFrame>();
+  for (let at: TransactionFrame | undefined = frame; at; at = at.parent) {
+    around.add(at);
+  }
+  return frame.open.some(open => !around.has(open));
 }
 
 /** Chain `run` onto a frame's queue, keeping the queue itself unrejected. */
