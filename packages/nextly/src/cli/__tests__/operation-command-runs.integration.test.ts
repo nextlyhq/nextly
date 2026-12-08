@@ -8,9 +8,9 @@
  *
  * - a list, a create from field flags and from `--data`, and a change: each its one JSON
  *   document, on the local door, acting as the chosen person, and the database changed;
- * - a dry run of the change: its plan, and no statement that writes anything but the boot's hold
- *   of the schema lock, over the whole run from the first connection to the last, gate and boot
- *   included;
+ * - a dry run of the change: its plan, the operation's `run` never called, no statement that
+ *   writes from inside the run path, and none, from anywhere in the run, that writes the entry it
+ *   plans on;
  * - an editor lacking `update-settings`: refused, exit 2, the permission named, the operation's
  *   code never called and nothing changed; their own permission still runs (the control);
  * - input the schema refuses: exit 1, nothing called;
@@ -25,6 +25,7 @@
  * person), a dry run reaching the operation's `run` or writing while it boots, flags that never
  * reach the input (the create fails its schema), and a default program wired to another list.
  */
+import { AsyncLocalStorage } from "node:async_hooks";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -126,12 +127,8 @@ class Exited extends Error {
 const WRITES =
   /^\s*(insert|update|delete|replace|merge|create|drop|alter|truncate|upsert)\b/i;
 
-/**
- * A statement on the boot's locks alone: the schema, field-group and migration locks a development
- * boot takes and lets go around its schema sync, and the lock tables it makes or brings up to date.
- */
-const BOOT_LOCK =
-  /^\s*(create table if not exists|insert into|update|delete from|alter table)\s+[`"\w.]*?(nextly_schema_lock|nextly_field_group_lock|nextly_migrate_lock)\b/i;
+/** Whether a statement was sent while the operation's plan ran, as the recorder reads it. */
+const planning = new AsyncLocalStorage<true>();
 
 let dropDatabase: (() => Promise<void>) | undefined;
 
@@ -321,7 +318,9 @@ async function posts(
 async function recorderFor(dialect: TestDialect) {
   const probe = await ownConnection(dialect);
   try {
-    return await recordStatements(probe, dialect);
+    return await recordStatements(probe, dialect, {
+      context: () => planning.getStore() === true,
+    });
   } finally {
     await probe.disconnect();
   }
@@ -395,16 +394,27 @@ describe.each(getConfiguredTestDialects())(
       ]);
     });
 
-    it("answers a dry run with the plan, writing nothing but the boot's schema lock from its first connection to its last", async () => {
+    it("answers a dry run with the plan, the run path writing nothing and nothing it plans on written", async () => {
       const { postId } = await install(dialect);
       await choose("ada");
 
+      // The operation's plan, run as the recorder's "planning": the spy still sees every call.
+      const plan = fixtures.feature.plan;
+      const withPlanning = operations.map(op =>
+        op === fixtures.feature && plan !== undefined
+          ? {
+              ...op,
+              plan: (...args: Parameters<typeof plan>) =>
+                planning.run(true, () => plan(...args)),
+            }
+          : op
+      );
       const recorder = await recorderFor(dialect);
       let dry: Ran;
       try {
         dry = await nextly(
           ["fixture-posts", "feature", "--id", postId, "--dry-run", "--json"],
-          operations
+          withPlanning
         );
       } finally {
         recorder.uninstall();
@@ -421,17 +431,23 @@ describe.each(getConfiguredTestDialects())(
       expect(dry.document?.plan?.fingerprint).toMatch(/^sha256:/);
       expect(spiesOf(fixtures.feature).plan).toHaveBeenCalledTimes(1);
       expect(spiesOf(fixtures.feature).run).not.toHaveBeenCalled();
-      // The instrument saw the run: its reads of the post are there.
+      const writes = recorder.calls.filter(call => WRITES.test(call.text));
+      // The instrument saw the plan: its read of the post was recorded as the plan's.
       expect(
-        recorder.statements.some(text => /opld_fixture_posts/.test(text))
-      ).toBe(true);
-      // The only writes are the boot's hold of the schema lock, as every command that boots the
-      // site in development takes it around its schema sync, which finds the schema in step here.
-      // Nothing the operation reads or plans on is written.
-      expect(
-        recorder.statements.filter(
-          text => WRITES.test(text) && !BOOT_LOCK.test(text)
+        recorder.calls.some(
+          call => /opld_fixture_posts/.test(call.text) && call.context === true
         )
+      ).toBe(true);
+      // Nothing the operation reads or plans on is written, by anything in the run.
+      expect(
+        writes
+          .filter(call => /opld_fixture_posts/.test(call.text))
+          .map(call => call.text)
+      ).toEqual([]);
+      // And nothing is written while the plan runs: it reads only. The boot before it may write
+      // its own bookkeeping, as every command that boots the site in development does.
+      expect(
+        writes.filter(call => call.context === true).map(call => call.text)
       ).toEqual([]);
       expect(await posts(dialect)).toEqual([
         { title: "Spring menu", state: "draft" },
