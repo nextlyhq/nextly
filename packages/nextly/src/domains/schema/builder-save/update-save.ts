@@ -70,10 +70,7 @@ export function entityAfterUpdate(
   // A workflow removed (null) leaves the key out, as the definition records no workflow.
   if (update.workflow !== undefined)
     named.workflow = update.workflow ?? undefined;
-  // Naming a workflow turns drafts on; removing it leaves them on. Only switching history off
-  // turns them off.
-  if (typeof update.workflow === "string") named.drafts = true;
-  if (update.versions === false) named.drafts = undefined;
+  Object.assign(named, draftsAfterUpdate(previous, update));
   const labels =
     update.labels ??
     (update.label === undefined
@@ -89,6 +86,22 @@ export function entityAfterUpdate(
   if (entity.workflow === undefined) delete entity.workflow;
   if (entity.drafts === undefined) delete entity.drafts;
   return entity;
+}
+
+/**
+ * The drafts setting an update writes, where it writes one. Naming a workflow turns drafts on;
+ * removing it leaves them on, whether the definition said drafts or only named the workflow that
+ * kept them (`resolveBuilderVersions`). Only switching history off turns them off.
+ */
+function draftsAfterUpdate(
+  previous: UiSchemaEntity,
+  update: UpdateSettings
+): { drafts?: true | undefined } {
+  if (update.versions === false) return { drafts: undefined };
+  const kept =
+    typeof update.workflow === "string" ||
+    (update.workflow === null && typeof previous.workflow === "string");
+  return kept ? { drafts: true } : {};
 }
 
 /**

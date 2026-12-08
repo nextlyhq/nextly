@@ -51,4 +51,20 @@ describe("entityAfterUpdate and the review workflow", () => {
     const historyOff = entityAfterUpdate(removed, { versions: false }, []);
     expect(historyOff).not.toHaveProperty("drafts");
   });
+
+  it("keeps drafts on when it removes a workflow the definition names without saying drafts", () => {
+    // A definition that names a workflow keeps drafts through it, said or not.
+    expect(named).not.toHaveProperty("drafts");
+
+    const removed = entityAfterUpdate(named, { workflow: null }, []);
+    expect(removed).not.toHaveProperty("workflow");
+    expect(removed.drafts).toBe(true);
+
+    const historyOff = entityAfterUpdate(
+      named,
+      { workflow: null, versions: false },
+      []
+    );
+    expect(historyOff).not.toHaveProperty("drafts");
+  });
 });

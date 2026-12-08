@@ -15,6 +15,8 @@
  *   name, though the definition hash leaves `renamedFrom` out.
  * - A reload that attaches a workflow stops a scheduled release that would publish a draft no one
  *   reviewed, before its moment, and its owner is told.
+ * - A reload that changes the permission a step checks seeds it for each entity on the workflow, a
+ *   Builder collection among them, so it can be granted at once.
  *
  * The plausible broken surface: the reload publishes its judgement, but the configuration the
  * services read keeps the workflows the process started with, so a save judges, and refreshes, by
@@ -63,25 +65,29 @@ vi.mock("../../../cli/utils/config-loader", async importOriginal => ({
   }),
 }));
 
+/** Copy edit, its one step checking `permission`. */
+const copyeditChecking = (permission: string) =>
+  defineWorkflow({
+    slug: "copyedit",
+    label: "Copy edit",
+    stages: [
+      { name: "draft", label: "Draft" },
+      { name: "edited", label: "Edited", allowsPublish: true },
+    ],
+    steps: [
+      {
+        name: "edit",
+        label: "Edit",
+        kind: "approve",
+        from: "draft",
+        to: "edited",
+        permission,
+      },
+    ],
+  });
+
 /** A workflow the configuration lists and attaches nowhere. */
-const copyedit = defineWorkflow({
-  slug: "copyedit",
-  label: "Copy edit",
-  stages: [
-    { name: "draft", label: "Draft" },
-    { name: "edited", label: "Edited", allowsPublish: true },
-  ],
-  steps: [
-    {
-      name: "edit",
-      label: "Edit",
-      kind: "approve",
-      from: "draft",
-      to: "edited",
-      permission: "copyedit",
-    },
-  ],
-});
+const copyedit = copyeditChecking("copyedit");
 
 /**
  * Draft → review → done, its review stage named `review`, then `checking` with no hint, then
@@ -336,6 +342,31 @@ describe.each(getConfiguredTestDialects())(
       });
       await reloadNextlyConfig();
       expect((await stateOf(current!, part))?.stage).toBe("checking");
+    });
+
+    it("a reload that changes a step's permission seeds it for the Builder collection on the workflow", async () => {
+      await boot(dialect, [copyedit]);
+      await builderCreate({
+        status: true,
+        versions: true,
+        workflow: "copyedit",
+      });
+      const seeded = async (slug: string) =>
+        (
+          await current!.adapter.select<{ slug: string }>("permissions", {
+            columns: ["slug"],
+            where: { and: [{ column: "slug", op: "=", value: slug }] },
+          })
+        ).length;
+      expect(await seeded(`copyedit-${NEWS}`)).toBe(1);
+      expect(await seeded(`proofread-${NEWS}`)).toBe(0);
+
+      loaded.config = defineConfig({
+        workflows: [copyeditChecking("proofread")],
+      });
+      await reloadNextlyConfig();
+
+      expect(await seeded(`proofread-${NEWS}`)).toBe(1);
     });
 
     it("a reload adds a listed workflow: a Builder collection may name it at once", async () => {
