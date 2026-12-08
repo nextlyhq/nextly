@@ -27,7 +27,13 @@ import { localCaller } from "../run/local-door";
 import type { OperationRunOutcome } from "../run/request";
 
 import { writeOperation } from "./fixtures";
-import { coreFixtures, newWorld, runFixtures, spiesOf } from "./run-fixtures";
+import {
+  coreFixtures,
+  newWorld,
+  NO_ROWS,
+  runFixtures,
+  spiesOf,
+} from "./run-fixtures";
 
 const database = vi.hoisted(() => ({
   target: undefined as
@@ -95,7 +101,7 @@ function migrateAs(gate: GateAnswer): Promise<OperationRunOutcome> {
       door: "local",
       caller: localCaller(UNREACHED, gate, {}),
     },
-    { approval: LOCAL_AND_DEPLOY_APPROVALS }
+    { activity: NO_ROWS, approval: LOCAL_AND_DEPLOY_APPROVALS }
   );
 }
 

@@ -34,6 +34,7 @@ process.env.NEXTLY_SECRET =
 import { randomUUID } from "node:crypto";
 
 import { afterEach, describe, expect, it } from "vitest";
+import { z } from "zod";
 
 import { buildAuthRouterDeps } from "../../../auth/handlers/deps-bridge";
 import { routeAuthRequest } from "../../../auth/handlers/router";
@@ -49,6 +50,13 @@ import {
   type TestNextly,
 } from "../../../plugins/test-nextly";
 import { createDynamicHandlers } from "../../../routeHandler";
+import { writeOperation } from "../../../operations/__tests__/fixtures";
+import type { OperationRunContext } from "../../../operations/definition";
+import { assembleOperationList } from "../../../operations/list";
+import { SITE_ACTIVITY_LOG } from "../../../operations/run/activity";
+import { LOCAL_AND_DEPLOY_APPROVALS } from "../../../operations/run/approval";
+import { LOCAL_SITE } from "../../../operations/run/local-door";
+import type { RunCaller } from "../../../operations/run/request";
 import { ServiceContainer } from "../../../services/index";
 import { recordAddressSearch } from "../../email/address-search-activity";
 import { recordProviderActivity } from "../../email/provider-activity";
@@ -526,6 +534,56 @@ let madeRole = "";
 /** The admin, as each settings recorder is handed its actor. */
 const adminActor = (i: Install) => ({ type: "user" as const, id: i.admin });
 
+/**
+ * Runs of an operation through the run path, as the local door makes them:
+ * one that writes a marked post as the admin, one refused for a permission
+ * it lacks, and one whose marked input does not parse. None of the input
+ * reaches a row.
+ */
+async function driveOperationRuns(i: Install): Promise<void> {
+  const op = writeOperation({
+    id: "posts.write",
+    command: ["posts", "write"],
+    level: "draft",
+    input: z.object({ body: z.string().max(80) }),
+    examples: [{ summary: "A post", input: { body: "Spring" } }],
+    permission: { kind: "permission", name: "create-posts" },
+    plan: (_context, input) =>
+      Promise.resolve({
+        steps: [`Write "${(input as { body: string }).body}"`],
+        triggers: [],
+        target: { body: (input as { body: string }).body },
+      }),
+    run: async (context: OperationRunContext, input: unknown) => {
+      if (context.site === null) throw new Error("no site data");
+      await context.site.nextly.create({
+        collection: "posts",
+        data: { title: "Run", body: (input as { body: string }).body },
+      });
+      return { id: "written" };
+    },
+  });
+  const list = await assembleOperationList({ core: [op] });
+  const admin = (holds: boolean): RunCaller => ({
+    kind: "person",
+    person: { id: i.admin, name: "Admin" },
+    holds: () => Promise.resolve(holds),
+    isSuperAdmin: () => Promise.resolve(holds),
+  });
+  const deps = {
+    activity: SITE_ACTIVITY_LOG,
+    approval: LOCAL_AND_DEPLOY_APPROVALS,
+    site: LOCAL_SITE,
+  };
+  for (const [caller, input] of [
+    [admin(true), { body: VALUE }],
+    [admin(false), { body: VALUE }],
+    [admin(true), { body: `${VALUE} `.repeat(10) }],
+  ] as const) {
+    await list.run({ operation: op.id, input, door: "local", caller }, deps);
+  }
+}
+
 /** One driver per declared settings namespace, each its real recorder. */
 const SETTINGS_DRIVERS: Record<SettingsActivityNamespace, Driver> = {
   "email-providers": async i => {
@@ -657,6 +715,7 @@ const SETTINGS_DRIVERS: Record<SettingsActivityNamespace, Driver> = {
     });
     await finishSystemRun(run, "finished", { facts: { attempts: 1 } });
   },
+  "operation-runs": driveOperationRuns,
   // Both of its writers: a search by address, and a queued email retried.
   "email-deliveries": async i => {
     await recordAddressSearch({ actor: adminActor(i), found: 2 });

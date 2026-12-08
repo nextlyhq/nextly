@@ -48,6 +48,7 @@ import {
   personCaller,
   recordingRules,
   runFixtures,
+  NO_ROWS,
   spiesOf,
   type RunFixtures,
   type RunWorld,
@@ -117,7 +118,7 @@ describe("a run that goes ahead", () => {
         door: "local",
         caller: personCaller(world, ALL_PERMISSIONS),
       },
-      { approval: rules }
+      { activity: NO_ROWS, approval: rules }
     );
     expect(outcome).toMatchObject({
       status: "done",
@@ -142,7 +143,7 @@ describe("a run that goes ahead", () => {
         door: "site",
         caller,
       },
-      { approval: recordingRules(world) }
+      { activity: NO_ROWS, approval: recordingRules(world) }
     );
     const [context, input] = spiesOf(fixtures.publish).run.mock.calls[0];
     expect(input).toEqual({ id: "128" });
@@ -163,7 +164,7 @@ describe("a run that goes ahead", () => {
         door: "local",
         caller: personCaller(world, ["read-posts"]),
       },
-      { approval: rules }
+      { activity: NO_ROWS, approval: rules }
     );
     expect(outcome).toMatchObject({
       status: "done",
@@ -182,7 +183,7 @@ describe("input that does not parse", () => {
     const rules = recordingRules(world);
     const outcome = await list.run(
       { operation: "posts.publish", input: { id: 128 }, door: "local", caller },
-      { approval: rules }
+      { activity: NO_ROWS, approval: rules }
     );
     expect(outcome).toMatchObject({ status: "invalid", exitCode: 1 });
     expect(wordsOf(outcome)).toContain("id");
@@ -192,7 +193,7 @@ describe("input that does not parse", () => {
   it("names an operation the list does not have, with exit 1", async () => {
     const outcome = await list.run(
       { operation: "posts.nope", input: {}, door: "local", caller: NO_ONE },
-      { approval: recordingRules(world) }
+      { activity: NO_ROWS, approval: recordingRules(world) }
     );
     expect(outcome).toMatchObject({ status: "invalid", exitCode: 1 });
     expect(wordsOf(outcome)).toContain("posts.nope");
@@ -227,7 +228,7 @@ describe("the door", () => {
         world.log.length = 0;
         const outcome = await list.run(
           { operation: op.id, input, door, caller: callerFor(door) },
-          { approval: recordingRules(world) }
+          { activity: NO_ROWS, approval: recordingRules(world) }
         );
         expect(outcome, `${op.id} on ${door}`).toMatchObject({
           status: "refused",
@@ -258,7 +259,7 @@ describe("the door", () => {
       for (const door of op.doors) {
         const outcome = await list.run(
           { operation: op.id, input, door, caller: callerFor(door) },
-          { approval: recordingRules(world) }
+          { activity: NO_ROWS, approval: recordingRules(world) }
         );
         expect(outcome, `${op.id} on ${door}`).toMatchObject({
           status: "done",
@@ -279,7 +280,7 @@ describe("the door", () => {
         door: "chat",
         caller,
       },
-      { approval: recordingRules(world) }
+      { activity: NO_ROWS, approval: recordingRules(world) }
     );
     expect(codeOf(outcome)).toBe("OPERATION_DOOR_REFUSED");
     expect(caller.holds).not.toHaveBeenCalled();
@@ -297,7 +298,7 @@ describe("the permission", () => {
         door: "local",
         caller,
       },
-      { approval: rules }
+      { activity: NO_ROWS, approval: rules }
     );
     expect(outcome).toMatchObject({ status: "refused", exitCode: 2 });
     expect(codeOf(outcome)).toBe("ACTING_PERSON_NOT_PERMITTED");
@@ -317,7 +318,7 @@ describe("the permission", () => {
         caller: personCaller(world, []),
         dryRun: true,
       },
-      { approval: recordingRules(world) }
+      { activity: NO_ROWS, approval: recordingRules(world) }
     );
     expect(outcome).toMatchObject({ status: "refused", exitCode: 2 });
     expect(outcome.plan).toBeUndefined();
@@ -334,7 +335,7 @@ describe("the permission", () => {
       const caller = personCaller(world, []);
       await list.run(
         { operation: op.id, input: op.examples[0].input, door, caller },
-        { approval: recordingRules(world) }
+        { activity: NO_ROWS, approval: recordingRules(world) }
       );
       checked.push(
         ...caller.holds.mock.calls.map(([name]) => `${op.id}:${String(name)}`)
@@ -362,7 +363,7 @@ describe("access checks are never off", () => {
         for (const caller of [NO_ONE, DEPLOYMENT]) {
           const outcome = await list.run(
             { operation: op.id, input: op.examples[0].input, door, caller },
-            { approval: recordingRules(world) }
+            { activity: NO_ROWS, approval: recordingRules(world) }
           );
           expect(outcome, `${op.id} on ${door}`).toMatchObject({
             status: "refused",
@@ -380,13 +381,13 @@ describe("access checks are never off", () => {
   it("runs a plugin's read of its own data only as a person, with no stored permission asked", async () => {
     const refused = await list.run(
       { operation: "seo.report", input: {}, door: "local", caller: NO_ONE },
-      { approval: recordingRules(world) }
+      { activity: NO_ROWS, approval: recordingRules(world) }
     );
     expect(codeOf(refused)).toBe("OPERATION_NEEDS_PERSON");
     const caller = personCaller(world, []);
     const ran = await list.run(
       { operation: "seo.report", input: {}, door: "local", caller },
-      { approval: recordingRules(world) }
+      { activity: NO_ROWS, approval: recordingRules(world) }
     );
     expect(ran).toMatchObject({ status: "done", exitCode: 0 });
     expect(caller.holds).not.toHaveBeenCalled();
@@ -411,7 +412,7 @@ describe("access checks are never off", () => {
           door: "local",
           caller,
         },
-        { approval: recordingRules(world) }
+        { activity: NO_ROWS, approval: recordingRules(world) }
       );
       expect(spiesOf(op).run.mock.calls[0][0].access, op.id).toEqual({
         kind: "person",
@@ -423,11 +424,11 @@ describe("access checks are never off", () => {
   it("runs maintenance without access checks on this machine, as no one before an administrator exists, and in a deploy as the deployment", async () => {
     await list.run(
       { operation: "migrate", input: {}, door: "local", caller: NO_ONE },
-      { approval: recordingRules(world) }
+      { activity: NO_ROWS, approval: recordingRules(world) }
     );
     await list.run(
       { operation: "migrate", input: {}, door: "deploy", caller: DEPLOYMENT },
-      { approval: recordingRules(world) }
+      { activity: NO_ROWS, approval: recordingRules(world) }
     );
     const [onThisMachine, inDeploy] = spiesOf(
       fixtures.migrate
@@ -440,7 +441,7 @@ describe("access checks are never off", () => {
     const editor = personCaller(world, ALL_PERMISSIONS);
     const refused = await list.run(
       { operation: "db.reset", input: {}, door: "local", caller: editor },
-      { approval: recordingRules(world) }
+      { activity: NO_ROWS, approval: recordingRules(world) }
     );
     expect(refused).toMatchObject({ status: "refused", exitCode: 2 });
     expect(codeOf(refused)).toBe("LOCAL_OWNER_NOT_SUPER_ADMIN");
@@ -452,7 +453,7 @@ describe("access checks are never off", () => {
     });
     const ran = await list.run(
       { operation: "db.reset", input: {}, door: "local", caller: admin },
-      { approval: recordingRules(world) }
+      { activity: NO_ROWS, approval: recordingRules(world) }
     );
     expect(ran).toMatchObject({ status: "done", exitCode: 0 });
     expect(spiesOf(fixtures.reset).run.mock.calls[0][0].access).toMatchObject({
@@ -468,7 +469,7 @@ describe("access checks are never off", () => {
         door: "local",
         caller: personCaller(world, []),
       },
-      { approval: recordingRules(world) }
+      { activity: NO_ROWS, approval: recordingRules(world) }
     );
     expect(migrated).toMatchObject({ status: "done", exitCode: 0 });
   });
@@ -476,7 +477,7 @@ describe("access checks are never off", () => {
   it("gives project work no site data and no person, on this machine", async () => {
     const outcome = await list.run(
       { operation: "types.generate", input: {}, door: "local", caller: NO_ONE },
-      { approval: recordingRules(world) }
+      { activity: NO_ROWS, approval: recordingRules(world) }
     );
     expect(outcome).toMatchObject({ status: "done", exitCode: 0 });
     expect(spiesOf(fixtures.types).run.mock.calls[0][0].access).toEqual({
@@ -518,7 +519,7 @@ describe("access checks are never off", () => {
               ? DEPLOYMENT
               : personCaller(world, ALL_PERMISSIONS, { superAdmin: true }),
         },
-        { approval: recordingRules(world) }
+        { activity: NO_ROWS, approval: recordingRules(world) }
       );
       expect(outcome).toMatchObject({ status: "refused", exitCode: 2 });
       expect(codeOf(outcome)).toBe("OPERATION_DOOR_REFUSED");
@@ -565,7 +566,7 @@ describe("the site's data handed to the operation's code", () => {
         door: "local",
         caller,
       },
-      { approval: recordingRules(world), site }
+      { activity: NO_ROWS, approval: recordingRules(world), site }
     );
     expect(outcome).toMatchObject({ status: "done" });
     expect(site.asked).toEqual([{ kind: "person", person: caller.person }]);
@@ -576,11 +577,11 @@ describe("the site's data handed to the operation's code", () => {
     const site = recordingSite();
     await list.run(
       { operation: "migrate", input: {}, door: "local", caller: NO_ONE },
-      { approval: recordingRules(world), site }
+      { activity: NO_ROWS, approval: recordingRules(world), site }
     );
     await list.run(
       { operation: "types.generate", input: {}, door: "local", caller: NO_ONE },
-      { approval: recordingRules(world), site }
+      { activity: NO_ROWS, approval: recordingRules(world), site }
     );
     expect(site.asked).toMatchObject([{ kind: "maintenance", by: null }]);
     expect(spiesOf(fixtures.types).run.mock.calls[0][0].site).toBeNull();
@@ -601,6 +602,7 @@ describe("the site's data handed to the operation's code", () => {
     const outcome = await list.run(
       { operation: "migrate", input: {}, door: "local", caller: NO_ONE },
       {
+        activity: NO_ROWS,
         approval: recordingRules(world),
         site: { forAccess: () => ({ nextly }) },
       }
@@ -618,7 +620,7 @@ describe("the site's data handed to the operation's code", () => {
         door: "local",
         caller: personCaller(world, []),
       },
-      { approval: recordingRules(world), site }
+      { activity: NO_ROWS, approval: recordingRules(world), site }
     );
     expect(site.forAccess).not.toHaveBeenCalled();
   });
@@ -631,7 +633,7 @@ describe("the site's data handed to the operation's code", () => {
         door: "local",
         caller: personCaller(world, ALL_PERMISSIONS),
       },
-      { approval: recordingRules(world) }
+      { activity: NO_ROWS, approval: recordingRules(world) }
     );
     expect(spiesOf(fixtures.publish).run.mock.calls[0][0].site).toBeNull();
   });
@@ -731,6 +733,7 @@ describe("the site's data as a boundary, not a default", () => {
         caller,
       },
       {
+        activity: NO_ROWS,
         approval: recordingRules(world),
         site: { forAccess: () => ({ nextly }) },
       }
@@ -1724,7 +1727,7 @@ describe("who may ask through which door", () => {
           const outcome = await runOperation(
             op,
             { operation: op.id, input: op.examples[0].input, door, caller },
-            { approval: recordingRules(world) }
+            { activity: NO_ROWS, approval: recordingRules(world) }
           );
           expect(outcome, `${op.id}: ${caller.kind} on ${door}`).toMatchObject({
             status: "refused",
@@ -1746,7 +1749,7 @@ describe("who may ask through which door", () => {
       const outcome = await runOperation(
         op,
         { operation: op.id, input: {}, door, caller: personCaller(world, []) },
-        { approval: recordingRules(world) }
+        { activity: NO_ROWS, approval: recordingRules(world) }
       );
       expect(outcome, door).toMatchObject({ status: "done", exitCode: 0 });
     }
@@ -1765,7 +1768,7 @@ describe("who may ask through which door", () => {
         door: "chat",
         caller: personCaller(world, ALL_PERMISSIONS),
       },
-      { approval: recordingRules(world) }
+      { activity: NO_ROWS, approval: recordingRules(world) }
     );
     expect(codeOf(outcome)).toBe("OPERATION_DOOR_REFUSED");
     expect(wordsOf(outcome)).not.toContain("It runs only on this machine, or");
@@ -1782,7 +1785,7 @@ describe("who may ask through which door", () => {
         door: "local",
         caller: personCaller(world, ALL_PERMISSIONS),
       },
-      { approval: recordingRules(world) }
+      { activity: NO_ROWS, approval: recordingRules(world) }
     );
     expect(outcome).toMatchObject({ status: "invalid", exitCode: 1 });
     expect(world.log).toEqual([]);
@@ -1822,7 +1825,7 @@ describe("trust outside the fixed sets", () => {
           door: "local",
           caller: personCaller(world, []),
         },
-        { approval: recordingRules(world) }
+        { activity: NO_ROWS, approval: recordingRules(world) }
       );
       expect(outcome).toMatchObject({ status: "refused", exitCode: 2 });
       expect(codeOf(outcome)).toBe("OPERATION_NOT_TRUSTED");
@@ -1842,7 +1845,7 @@ describe("a dry run", () => {
         caller: personCaller(world, ALL_PERMISSIONS),
         dryRun: true,
       },
-      { approval: rules }
+      { activity: NO_ROWS, approval: rules }
     );
     expect(outcome).toMatchObject({
       status: "planned",
@@ -1883,7 +1886,7 @@ describe("a dry run", () => {
           caller: personCaller(world, ALL_PERMISSIONS),
           dryRun: true,
         },
-        { approval: recordingRules(world, answer) }
+        { activity: NO_ROWS, approval: recordingRules(world, answer) }
       );
     const refused = await dryRun({ kind: "refuse", error });
     expect(refused).toMatchObject({ status: "refused", exitCode: 2, error });
@@ -1904,7 +1907,7 @@ describe("a dry run", () => {
         caller: NO_ONE,
         dryRun: true,
       },
-      { approval: recordingRules(world) }
+      { activity: NO_ROWS, approval: recordingRules(world) }
     );
     expect(outcome).toMatchObject({ status: "invalid", exitCode: 1 });
     expect(wordsOf(outcome)).toContain("dry run");
@@ -1928,7 +1931,7 @@ describe("the approval rules", () => {
     ] as const) {
       await list.run(
         { operation, input, door: "local", caller },
-        { approval: rules }
+        { activity: NO_ROWS, approval: rules }
       );
     }
     expect(
@@ -1963,7 +1966,10 @@ describe("the approval rules", () => {
         door: "site",
         caller: personCaller(world, ALL_PERMISSIONS),
       },
-      { approval: recordingRules(world, { kind: "hold", approval }) }
+      {
+        activity: NO_ROWS,
+        approval: recordingRules(world, { kind: "hold", approval }),
+      }
     );
     expect(outcome).toMatchObject({
       status: "held",
@@ -1990,7 +1996,7 @@ describe("the approval rules", () => {
         door: "site",
         caller: personCaller(world, ALL_PERMISSIONS),
       },
-      { approval: recordingRules(world, answer) }
+      { activity: NO_ROWS, approval: recordingRules(world, answer) }
     );
     expect(outcome).toMatchObject({ status: "refused", exitCode: 2, error });
     expect(outcome.plan).toBeUndefined();
@@ -2011,7 +2017,10 @@ describe("the approval rules", () => {
         door: "local",
         caller: personCaller(world, ALL_PERMISSIONS),
       },
-      { approval: recordingRules(world, answer as unknown as ApprovalAnswer) }
+      {
+        activity: NO_ROWS,
+        approval: recordingRules(world, answer as unknown as ApprovalAnswer),
+      }
     );
     expect(outcome).toMatchObject({ status: "refused", exitCode: 2 });
     expect(codeOf(outcome)).toBe("APPROVALS_NOT_AVAILABLE");
@@ -2043,7 +2052,7 @@ describe("a refusal through the site and chat doors", () => {
             caller: personCaller(world, ALL_PERMISSIONS),
             dryRun,
           },
-          { approval: LOCAL_AND_DEPLOY_APPROVALS }
+          { activity: NO_ROWS, approval: LOCAL_AND_DEPLOY_APPROVALS }
         );
         expect(outcome, `dry run: ${dryRun}`).toMatchObject({
           status: "refused",
@@ -2068,7 +2077,7 @@ describe("a refusal through the site and chat doors", () => {
         caller: personCaller(world, ALL_PERMISSIONS),
         dryRun: true,
       },
-      { approval: LOCAL_AND_DEPLOY_APPROVALS }
+      { activity: NO_ROWS, approval: LOCAL_AND_DEPLOY_APPROVALS }
     );
     expect(outcome).toMatchObject({ status: "planned", exitCode: 0 });
     expect(carriesTarget(outcome)).toBe(true);
@@ -2148,7 +2157,7 @@ describe("a run bound to a plan", () => {
         caller: personCaller(world, ALL_PERMISSIONS),
         dryRun: true,
       },
-      { approval: recordingRules(world) }
+      { activity: NO_ROWS, approval: recordingRules(world) }
     );
     if (!outcome.plan) throw new Error("no plan");
     return outcome.plan;
@@ -2169,7 +2178,7 @@ describe("a run bound to a plan", () => {
           caller: personCaller(world, ALL_PERMISSIONS),
           boundTo: { planId: planned.id, fingerprint: planned.fingerprint },
         },
-        { approval: rules, site: VERSIONED_SITE }
+        { activity: NO_ROWS, approval: rules, site: VERSIONED_SITE }
       ),
     };
   }
@@ -2221,7 +2230,7 @@ describe("a run bound to a plan", () => {
         caller: personCaller(world, ALL_PERMISSIONS),
         boundTo: { planId: "p", fingerprint: "sha256:00" },
       },
-      { approval: LOCAL_AND_DEPLOY_APPROVALS }
+      { activity: NO_ROWS, approval: LOCAL_AND_DEPLOY_APPROVALS }
     );
     expect(outcome).toMatchObject({ status: "refused", exitCode: 2 });
     expect(codeOf(outcome)).toBe("APPROVALS_NOT_AVAILABLE");
@@ -2308,6 +2317,7 @@ describe("a run bound to a plan", () => {
       },
       {
         site: VERSIONED_SITE,
+        activity: NO_ROWS,
         approval: {
           decide: question => {
             questions.push(question);
@@ -2348,6 +2358,7 @@ describe("a run bound to a plan", () => {
       },
       {
         site: VERSIONED_SITE,
+        activity: NO_ROWS,
         approval: {
           decide: () =>
             ++calls === 1
@@ -2380,6 +2391,7 @@ describe("a run bound to a plan", () => {
       },
       {
         site: VERSIONED_SITE,
+        activity: NO_ROWS,
         approval: {
           decide: () =>
             Promise.resolve(
@@ -2413,7 +2425,11 @@ describe("a run bound to a plan", () => {
         caller,
         boundTo: { planId: planned.id, fingerprint: planned.fingerprint },
       },
-      { approval: recordingRules(world), site: VERSIONED_SITE }
+      {
+        activity: NO_ROWS,
+        approval: recordingRules(world),
+        site: VERSIONED_SITE,
+      }
     );
     expect(outcome).toMatchObject({ status: "refused", exitCode: 2 });
     expect(codeOf(outcome)).toBe("OPERATION_STOPPED_AT_CHANGED_TARGET");
@@ -2452,7 +2468,7 @@ describe("a run bound to a plan", () => {
         caller: personCaller(world, ALL_PERMISSIONS),
         boundTo: { planId: "p", fingerprint: "sha256:00" },
       },
-      { approval: recordingRules(world) }
+      { activity: NO_ROWS, approval: recordingRules(world) }
     );
     expect(outcome).toMatchObject({ status: "invalid", exitCode: 1 });
     expect(touched(fixtures.list)).toBe(false);
@@ -2472,7 +2488,7 @@ describe("an operation's own code going wrong", () => {
         door: "local",
         caller: personCaller(world, ALL_PERMISSIONS),
       },
-      { approval: recordingRules(world) }
+      { activity: NO_ROWS, approval: recordingRules(world) }
     );
     expect(outcome).toMatchObject({ status: "failed", exitCode: 1 });
     expect(wordsOf(outcome)).toContain("lost the connection");
@@ -2490,7 +2506,7 @@ describe("an operation's own code going wrong", () => {
         door: "local",
         caller: personCaller(world, ALL_PERMISSIONS),
       },
-      { approval: recordingRules(world) }
+      { activity: NO_ROWS, approval: recordingRules(world) }
     );
     expect(outcome).toMatchObject({ status: "failed", exitCode: 1 });
     expect(spiesOf(fixtures.publish).run).not.toHaveBeenCalled();
@@ -2512,7 +2528,7 @@ describe("an operation's own code going wrong", () => {
           door: "local",
           caller: personCaller(world, ALL_PERMISSIONS),
         },
-        { approval: recordingRules(world) }
+        { activity: NO_ROWS, approval: recordingRules(world) }
       );
       expect(outcome).toMatchObject({ status: "failed", exitCode: 1 });
       expect(spiesOf(fixtures.publish).run).not.toHaveBeenCalled();
@@ -2535,7 +2551,7 @@ describe("an operation's own code going wrong", () => {
         door: "local",
         caller: personCaller(world, ALL_PERMISSIONS),
       },
-      { approval: recordingRules(world) }
+      { activity: NO_ROWS, approval: recordingRules(world) }
     );
     trigger.count = 5000;
     expect(outcome).toMatchObject({ status: "done", exitCode: 0 });
@@ -2554,6 +2570,7 @@ describe("an operation's own code going wrong", () => {
         caller: personCaller(world, ALL_PERMISSIONS),
       },
       {
+        activity: NO_ROWS,
         approval: {
           decide: () => Promise.reject(error),
         },
@@ -2587,7 +2604,7 @@ describe("an operation's own code going wrong", () => {
         door: "local",
         caller: flipping,
       },
-      { approval: recordingRules(world) }
+      { activity: NO_ROWS, approval: recordingRules(world) }
     );
     expect(outcome).toMatchObject({ status: "failed", exitCode: 1 });
     expect(spiesOf(fixtures.publish).run).not.toHaveBeenCalled();
@@ -2609,7 +2626,7 @@ describe("an operation's own code going wrong", () => {
         door: "local",
         caller: personCaller(world, ALL_PERMISSIONS),
       },
-      { approval: recordingRules(world) }
+      { activity: NO_ROWS, approval: recordingRules(world) }
     );
     expect(outcome).toMatchObject({ status: "done", exitCode: 0 });
     expect(Array.from(outcome.plan?.target.hash as Uint8Array)).toEqual([
@@ -2629,7 +2646,7 @@ describe("an operation's own code going wrong", () => {
         door: "local",
         caller: personCaller(world, ALL_PERMISSIONS),
       },
-      { approval: recordingRules(world) }
+      { activity: NO_ROWS, approval: recordingRules(world) }
     );
     expect(outcome).toMatchObject({ status: "failed", exitCode: 1, error });
   });

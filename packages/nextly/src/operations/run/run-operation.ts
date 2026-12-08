@@ -39,7 +39,9 @@ import {
   operationStoppedAtChangedTarget,
 } from "../../cli/errors/areas/operations";
 import { CliError } from "../../cli/errors/cli-error";
+import { failureCode } from "../../domains/audit/system-run";
 import { NextlyError } from "../../errors/nextly-error";
+import { getNextlyLogger } from "../../observability/logger";
 import type {
   Door,
   OperationAccess,
@@ -51,6 +53,7 @@ import type {
 import type { ListedOperation } from "../list";
 
 import { accessFor } from "./access";
+import type { OperationRunActivityOutcome, OperationRunRow } from "./activity";
 import type {
   ApprovalAnswer,
   ApprovalQuestion,
@@ -173,13 +176,16 @@ function requestProblem(
 async function planFor(
   op: RunnableOperation,
   context: OperationContext,
-  input: unknown
+  input: unknown,
+  made: PlansMade
 ): Promise<{ plan: OperationPlan | null } | { outcome: OperationRunOutcome }> {
   if (op.plan === undefined) return { plan: null };
   const phase = inPhase(context, "plan");
   try {
     const draft = await op.plan(phase.context, input);
-    return { plan: makePlan(op, input, draft) };
+    const plan = makePlan(op, input, draft);
+    made.latest = plan;
+    return { plan };
   } catch (error) {
     return { outcome: ended("failed", { error }) };
   } finally {
@@ -239,6 +245,15 @@ function inPhase<C extends OperationContext>(
     ...(plan?.version === undefined ? {} : { version: plan.version }),
   });
   return { context: { ...context, site: handle.site }, close: handle.close };
+}
+
+/**
+ * The latest plan made for one request, whatever its outcome shows: the
+ * run's own, or the fresh one a changed target's refusal made. The run's
+ * Activity log row names it even where the outcome withholds it.
+ */
+interface PlansMade {
+  latest: OperationPlan | null;
 }
 
 /** The plan an outcome carries: none for an operation that makes none. */
@@ -396,14 +411,28 @@ async function changedPlanRefusal(
 }
 
 /**
- * Runs `op` as `request` asks, through every step above, and answers how it
- * ended. Never throws for anything the operation's own code does: a failure
- * comes back as the outcome `failed`.
+ * Runs `op` as `request` asks, through every step above, records the run in
+ * the Activity log (`recordRun`), and answers how it ended. Never throws for
+ * anything the operation's own code does: a failure comes back as the
+ * outcome `failed`.
  */
 export async function runOperation(
   op: RunnableOperation,
   request: OperationRunRequest,
   dependencies: OperationRunDependencies
+): Promise<OperationRunOutcome> {
+  const made: PlansMade = { latest: null };
+  const outcome = await outcomeOf(op, request, dependencies, made);
+  await recordRun(op, request, outcome, made.latest, dependencies);
+  return outcome;
+}
+
+/** How a run of `op` as `request` asks ends, through every step above. */
+async function outcomeOf(
+  op: RunnableOperation,
+  request: OperationRunRequest,
+  dependencies: OperationRunDependencies,
+  made: PlansMade
 ): Promise<OperationRunOutcome> {
   const ready = await checked(op, request);
   if ("outcome" in ready) return ready.outcome;
@@ -411,7 +440,7 @@ export async function runOperation(
   const context = contextFor(request, ready.access, dependencies);
   if ("outcome" in context) return context.outcome;
 
-  const planned = await planFor(op, context, ready.input);
+  const planned = await planFor(op, context, ready.input, made);
   if ("outcome" in planned) return planned.outcome;
   const { plan } = planned;
 
@@ -446,7 +475,14 @@ export async function runOperation(
   if (answer.kind === "hold") {
     return ended("held", { approval: answer.approval, ...withPlan(plan) });
   }
-  return ranToEnd(op, request, { ...context, plan }, ready.input, dependencies);
+  return ranToEnd(
+    op,
+    request,
+    { ...context, plan },
+    ready.input,
+    dependencies,
+    made
+  );
 }
 
 /**
@@ -512,7 +548,8 @@ async function ranToEnd(
   request: OperationRunRequest,
   context: OperationRunContext,
   input: unknown,
-  dependencies: OperationRunDependencies
+  dependencies: OperationRunDependencies,
+  made: PlansMade
 ): Promise<OperationRunOutcome> {
   const phase = inPhase(context, "run");
   let ran: Ran;
@@ -523,7 +560,14 @@ async function ranToEnd(
   }
   const stale = await phase.close();
   if (stale !== undefined) {
-    return stoppedAtChangedTarget(op, request, context, input, dependencies);
+    return stoppedAtChangedTarget(
+      op,
+      request,
+      context,
+      input,
+      dependencies,
+      made
+    );
   }
   return ran.threw
     ? ended("failed", { error: ran.error, ...withPlan(context.plan) })
@@ -540,7 +584,8 @@ async function stoppedAtChangedTarget(
   request: OperationRunRequest,
   context: OperationRunContext,
   input: unknown,
-  dependencies: OperationRunDependencies
+  dependencies: OperationRunDependencies,
+  made: PlansMade
 ): Promise<OperationRunOutcome> {
   const stopped = operationStoppedAtChangedTarget(op.command);
   // The fresh plan goes back only where a dry run of the same request would
@@ -556,7 +601,8 @@ async function stoppedAtChangedTarget(
   const fresh = await planFor(
     op,
     { door: context.door, access: access.access, site: context.site },
-    input
+    input,
+    made
   );
   return changedPlanRefusal(
     op,
@@ -565,4 +611,115 @@ async function stoppedAtChangedTarget(
     stopped,
     dependencies
   );
+}
+
+/** The refusals that say a run's target changed since its plan was made. */
+const OUT_OF_DATE_CODES: ReadonlySet<string> = new Set([
+  "OPERATION_PLAN_CHANGED",
+  "OPERATION_STOPPED_AT_CHANGED_TARGET",
+]);
+
+/**
+ * How `outcome` ends as an Activity log row says it, or undefined for a dry
+ * run's plan, which gets no row. Input that does not parse is a refusal
+ * there: the run was refused before anything was read. A bound run refused
+ * because its fresh plan differs from the one it was bound to is out of
+ * date, even where the rules then withheld that plan and refused it in
+ * their own words.
+ */
+function activityOutcomeOf(
+  outcome: OperationRunOutcome,
+  request: OperationRunRequest,
+  latest: OperationPlan | null
+): OperationRunActivityOutcome | undefined {
+  switch (outcome.status) {
+    case "planned":
+      return undefined;
+    case "done":
+    case "held":
+    case "failed":
+      return outcome.status;
+    case "invalid":
+      return "refused";
+    case "refused": {
+      const code =
+        outcome.error instanceof CliError ? outcome.error.code : undefined;
+      if (code !== undefined && OUT_OF_DATE_CODES.has(code)) {
+        return "out-of-date";
+      }
+      const boundTo = request.boundTo;
+      return boundTo !== undefined &&
+        latest !== null &&
+        latest.fingerprint !== boundTo.fingerprint
+        ? "out-of-date"
+        : "refused";
+    }
+  }
+}
+
+/**
+ * The Activity log row a run gets, or undefined for one that gets none:
+ * - a dry run, whatever it answered: it changes nothing;
+ * - a read: its plan's level, raised by its input and target, or the
+ *   declared one where no plan was made;
+ * - project work, which reaches no site data, so the site's record is not
+ *   where it is kept;
+ * - a run no person asked for: a row names who acted, and only a person's
+ *   run has someone to name. The work a deployment or no one runs is
+ *   maintenance, which records its own system run.
+ *
+ * The plan is the latest one made (the fresh one for a run out of date),
+ * null for a run refused before it was planned. Nothing of the input or of
+ * what the plan read goes into the row.
+ */
+function rowOf(
+  op: RunnableOperation,
+  request: OperationRunRequest,
+  outcome: OperationRunOutcome,
+  latest: OperationPlan | null
+): OperationRunRow | undefined {
+  if (request.dryRun === true) return undefined;
+  if (request.caller.kind !== "person") return undefined;
+  if (op.permission.kind === "project") return undefined;
+  const level = latest?.level ?? op.level;
+  if (level === "read") return undefined;
+  const ended = activityOutcomeOf(outcome, request, latest);
+  if (ended === undefined) return undefined;
+  return {
+    operation: { id: op.id, command: op.command },
+    door: request.door,
+    person: request.caller.person,
+    plan: latest?.id ?? null,
+    outcome: ended,
+    level,
+    reason:
+      ended === "done" || ended === "held" ? null : failureCode(outcome.error),
+  };
+}
+
+/**
+ * Writes the run's row, once the run has ended: after its writes settled,
+ * and after the owning service rolled back a write that failed. A row that
+ * can't be written leaves the outcome as it is, since the run already did
+ * what it did, and is reported in the log instead.
+ */
+async function recordRun(
+  op: RunnableOperation,
+  request: OperationRunRequest,
+  outcome: OperationRunOutcome,
+  latest: OperationPlan | null,
+  dependencies: OperationRunDependencies
+): Promise<void> {
+  const row = rowOf(op, request, outcome, latest);
+  if (row === undefined) return;
+  try {
+    await dependencies.activity.record(row);
+  } catch (error) {
+    getNextlyLogger().warn({
+      kind: "operation-run-activity-failed",
+      operation: op.id,
+      outcome: row.outcome,
+      code: failureCode(error),
+    });
+  }
 }
