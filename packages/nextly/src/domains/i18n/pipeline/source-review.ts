@@ -14,7 +14,6 @@ import { getService } from "../../../di";
 import { NextlyError } from "../../../errors";
 import { getActiveHookRegistry } from "../../../hooks/hook-registry";
 import { storedHookExecutor } from "../../../hooks/stored-hook-executor";
-import { parsedValue } from "../../../shared/lib/json-column-value";
 import {
   getFieldFunctions,
   type FieldFunctions,
@@ -441,7 +440,10 @@ function draftValueOf(
   const top = fieldOfPath(store.field.fieldPath);
   if (!Object.hasOwn(values, top)) return undefined;
   const held = values[top];
-  if (store.shape === undefined) return parsedValue(held);
+  // The draft's snapshot is read back decoded, so a scalar is the text it is:
+  // a literal "null" is a translation, not a cleared one. A container's texts
+  // are read out of the stored representation, which may hold it as JSON text.
+  if (store.shape === undefined) return held;
   const found = overlayTexts(top, held, store.shape).find(
     ([address]) => unitProvenancePath(address) === store.field.fieldPath
   );

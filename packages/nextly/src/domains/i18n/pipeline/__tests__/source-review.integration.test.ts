@@ -1090,6 +1090,24 @@ describe.each(getConfiguredTestDialects())(
       expect(change).not.toHaveProperty("valueFingerprint");
     });
 
+    // Broken by reading a held draft's literal text "null" as the null it is not: the draft's
+    // stored value was JSON-parsed, and a draft holding it was judged a cleared translation.
+    it("names the record of a held draft whose text is the literal \"null\"", async () => {
+      await boot(dialect);
+      const note = await entry("notes", { title: "Hi" });
+      await save(note, "en", { status: "published" });
+      await save(note, "es", { title: "Hola", status: "published" });
+      await save(note, "en", { title: "Hello" });
+      await save(note, "en", { status: "published" });
+      await save(note, "es", { title: "null" });
+      expect(await sourceChange(note, ANN, inSpanish())).toMatchObject({
+        available: true,
+        before: "Hello",
+        valueFingerprint: valueFingerprint("null"),
+        origin: "person",
+      });
+    });
+
     it("is read over REST by a person whose rule matches the entry, and by no other", async () => {
       await boot(dialect);
       const own = await entry("owned", { title: "Hi", owner: "ann" });
@@ -1496,6 +1514,25 @@ describe.each(getConfiguredTestDialects())(
       ).toBe("VALIDATION_ERROR");
       expect((await recordsOf()).map(row => row.sourceFingerprint)).toEqual([
         valueFingerprint("Hi"),
+      ]);
+    });
+
+    // Broken by reading a held draft's literal text "null" as the null it is not: the draft's
+    // stored value was JSON-parsed, and a keep of it was refused as a cleared translation.
+    it("keeps a held draft whose text is the literal \"null\"", async () => {
+      await boot(dialect);
+      const note = await entry("notes", { title: "Hi" });
+      await save(note, "en", { status: "published" });
+      await save(note, "es", { title: "Hola", status: "published" });
+      await save(note, "en", { title: "Hello" });
+      await save(note, "en", { status: "published" });
+      await save(note, "es", { title: "null" });
+      await keepShown(note);
+      expect(
+        (await recordsOf()).map(row => [row.partState, row.sourceFingerprint])
+      ).toEqual([
+        ["live", valueFingerprint("Hi")],
+        ["draft", valueFingerprint("Hello")],
       ]);
     });
 
