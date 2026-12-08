@@ -6,8 +6,9 @@ description: Every kind of record the Activity log keeps, by Type, and what it l
 The Activity log records changes as they happen. A change to content or settings is recorded in
 the same transaction as the change, so a change rolled back leaves no record; a failed sign-in is
 recorded although its request fails. Each record keeps who acted, what it was about, when, and the names
-of the fields a change touched, never what they held. Who may see each record is on
-[Who reads what](/docs/audit-log#who-reads-what).
+of the fields a change touched, never what they held. Work the site does on its own is recorded
+once per run, not once per document it changes (see [System runs](#system-runs)). Who may see each
+record is on [Who reads what](/docs/audit-log#who-reads-what).
 
 ## Content
 
@@ -59,6 +60,80 @@ These records keep the request's IP address and browser, which only owners see.
 | A queued email retried or cancelled | Which was done |
 | Log retention changed | Each window before and after (see [Retention](/docs/audit-log#retention)) |
 | Activity log exported | The format and the filters (see [Exporting the log](/docs/audit-log/export)) |
+| A system run: a database upgrade, a schema sync, a seed or a plugin's start-up | What ran, how it ended and what it changed, counted (see [System runs](#system-runs)) |
+| System writes | The site's own write outside any run, once per place per start (see [System runs](#system-runs)) |
+
+## System runs
+
+Work the site does on its own is recorded as **one record per run**, written when the run ends,
+never one per document it changed. A run is:
+
+- a database upgrade: `nextly migrate`, or the migrations a production start runs with
+  `db.runMigrationsOnBoot`;
+- a schema sync (`nextly db:sync`);
+- a seed: sample content loaded from the dashboard, or the permissions and first account the
+  bootstrap seed creates;
+- a plugin's start-up: what its `init` and `onReady` write.
+
+| Run | Recorded as | Reads as |
+|---|---|---|
+| A database upgrade | System | "System upgraded the database" |
+| A schema sync | System | "System applied schema changes" |
+| Sample content loaded from the dashboard | The person who loaded it | "Sara Malik loaded sample content" |
+| The bootstrap seed | System | "System loaded sample content" |
+| A plugin's start-up | The plugin, by name | "Plugin acme-seo wrote its start-up settings" |
+
+A deployment is not named on a database upgrade's or a schema sync's record yet: both read as
+System.
+
+| Fact | What it says |
+|---|---|
+| Run | Which kind of run it was |
+| Outcome | How it ended: `finished`, `failed` or `stopped` |
+| Started, duration | When it started and how long it took |
+| Counts | What it changed: created, updated, published, unpublished and deleted, in total and, for up to 20 collections, per collection. Beyond 20 collections, the totals alone |
+| Files | For a database upgrade, how many migration files it applied, a plugin's migration modules included |
+| Failed reason | For a failed run, the error's code, never its message |
+
+A record counts only writes that were kept: a write rolled back changed nothing the record may
+claim.
+
+Runs that change nothing get no record: a database upgrade that found nothing to apply, or that
+refused to start before changing anything (its own output says why), a bootstrap seed that found
+everything there, and a plugin whose start-up wrote nothing. A database upgrade whose work after the
+migrations fails (a plugin's `onMigrate`, the steps over data an earlier release stored) is recorded
+as `failed`, even when no migration file applied. What that work writes is counted into the
+upgrade's record, not recorded beside it.
+
+Nothing is written while a run is going on. A run whose process dies before it ends is recorded as
+`stopped` by the next start of the site, once, with the time it started. This covers a schema sync
+and a seed from their start, an upgrade once it has begun applying a plugin's migration module or a
+migration file, and a plugin's start-up once it has written something. While it runs, a run keeps a
+marker that it renews every few minutes, so a run another server is still running is left alone. A
+run that can't renew its marker for five minutes (its database unreachable, or its process stalled)
+is taken for a stopped one, and then also records how it ended.
+
+Work a run starts and leaves going on its own, such as a timer a plugin sets up in `onReady`, is
+counted into that run until the run ends, and writes as itself after.
+
+### System writes
+
+The site's own write made outside any run (an internal job writing a document, say) is recorded as
+one System record, such as "System writes: posts", for each place it is written to, each time the
+site starts. A place is a collection, a Single or a settings area, and the kind of write: created,
+updated, published, unpublished or deleted. The record counts the first such write; later ones to
+the same place aren't recorded again until the next start, so the log says that the site wrote
+there, not how often.
+
+### Who reads them
+
+Run records and System writes records name the collections they changed, by name, and are shown
+to people holding **Read settings**, whether or not they may read those collections. The
+dashboard's Team activity card leaves them out: it shows what people changed.
+
+{/* Job and scheduled-release runs: describe them here once they are recorded. A job's run is
+filed under its own area, read with Manage background jobs; a scheduled release's run beside the
+release's own records, read with Read releases. */}
 
 ## Agents
 
@@ -73,19 +148,25 @@ will be filed, kept 30 days.
 
 A plugin records its own events through `ctx.audit`, as kinds it declares, each with a Type, a
 label and the facts it keeps (see [`ctx.audit`](/docs/plugins/api-reference#ctxaudit)). Its
-records are read under the settings read. A person a plugin signs in, such as a shop's customer,
-appears in the security records, never as the actor of a content or settings change.
+records are read under the settings read. What a plugin's `init` and `onReady` write is recorded
+once per start, as the plugin's start-up run (see [System runs](#system-runs)). A person a plugin
+signs in, such as a shop's customer, appears in the security records, never as the actor of a
+content or settings change.
 
 ## What is not recorded
 
 <Callout type="warn">
-**Work done by Nextly itself is not recorded.** A seed, a migration or database upgrade, a plugin's
-own start-up writes and a background job's run produce no activity record. If you rely on this
-log, that gap is the thing to know: the absence of a record does not mean nothing happened.
+**Some of Nextly's own work has no record of its own yet.** A background job's run and a release
+published on schedule are not recorded as runs. If you rely on this log, that gap is the thing to
+know: the absence of a record does not mean nothing happened.
 </Callout>
+
+{/* Job and scheduled-release runs: remove them from the callout above once they are recorded. */}
 
 The log also leaves out:
 
+- **Runs that changed nothing**, such as a database upgrade with nothing to apply (see
+  [System runs](#system-runs)).
 - **Some changes to people and settings**: an account created, invited, changed, switched off or
   on; a role created, changed or deleted, and changes to what a role grants; webhooks; Schema
   Builder saves; plugins installed or removed.
@@ -95,3 +176,6 @@ The log also leaves out:
   never content, a password, a token or a key. An entry's or a Single's
   [History](/docs/versions) holds its versions.
 - **Changes made outside Nextly**, straight in the database.
+
+{/* state-change rows: move the changes to people and settings listed above into the tables above
+once they are recorded. */}
