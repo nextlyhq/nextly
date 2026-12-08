@@ -482,6 +482,13 @@ exports[`each code, as a command ends with it > ADMIN_EMAIL_INVALID 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/admin-email-invalid  (ADMIN_EMAIL_INVALID)"
 `;
 
+exports[`each code, as a command ends with it > ADMIN_LIVE_DATABASE 1`] = `
+"✗ Nothing was created: db.example.com:5432/shop · PostgreSQL is a live database, not one on this machine.
+  Why:  A live site's first administrator is made on the site's setup page, with its setup token, as before.
+  Next: Open /admin/setup on the site and enter its setup token; \`nextly setup-token\` replaces a lost one.
+  Docs: https://nextlyhq.com/docs/cli/errors/admin-live-database  (ADMIN_LIVE_DATABASE)"
+`;
+
 exports[`each code, as a command ends with it > ADMIN_NAME_MISSING 1`] = `
 "✗ No name was given for the administrator.
   Why:  No name was given with \`--name\` or at the prompt.
@@ -1011,7 +1018,7 @@ exports[`each code, as a command ends with it > FIELDS_LEAVING_TRANSLATION_NOT_M
 exports[`each code, as a command ends with it > FIRST_ADMIN_MISSING 1`] = `
 "✗ Create the first admin first: this database has no active administrator yet.
   Why:  On a database on this machine the command line acts as a person, and \`nextly media orphans\` needs one. Until an administrator exists, only setup commands run, such as \`nextly migrate\`.
-  Next: Create one on the admin's setup page, /admin/setup, or with \`nextly users:create-admin\`, then run the command again.
+  Next: Create one on the admin's setup page, /admin/setup, or with \`nextly users create --role admin\`, then run the command again.
   Docs: https://nextlyhq.com/docs/cli/errors/first-admin-missing  (FIRST_ADMIN_MISSING)"
 `;
 
@@ -2445,6 +2452,13 @@ exports[`each code, as a command ends with it > UPGRADE_WORK_MOVED 1`] = `
   Why:  \`nextly migrate\` now moves the migration records of an earlier release, brings Nextly's own tables up to date, hashes passwords stored before this release, removes passwords kept in version history and converts roles holding a retired manage permission. \`nextly i18n:convert-zoned-dates\` converts translated date columns kept with a time zone. \`nextly upgrade\` moves the project's Nextly packages to a release, and takes none of the flags that work had.
   Next: Run \`nextly migrate\` (\`nextly migrate --backup-confirmed\` where no terminal is attached). Once the release serves every instance, run \`nextly i18n:convert-zoned-dates\` if a start or \`nextly migrate\` named such a column. To move the packages, run \`nextly upgrade\` without the flag.
   Docs: https://nextlyhq.com/docs/cli/errors/upgrade-work-moved  (UPGRADE_WORK_MOVED)"
+`;
+
+exports[`each code, as a command ends with it > USER_ROLE_UNSUPPORTED 1`] = `
+"✗ Nothing was created: \`editor\` is not a role this command makes.
+  Why:  \`nextly users create\` makes the first administrator, so it takes \`--role admin\` alone. Other accounts are added in the admin.
+  Next: Run it with \`--role admin\`, or add the account from the admin's Users screen.
+  Docs: https://nextlyhq.com/docs/cli/errors/user-role-unsupported  (USER_ROLE_UNSUPPORTED)"
 `;
 
 exports[`each code, as a command ends with it > WIDGET_GENERATE_CANCELLED 1`] = `

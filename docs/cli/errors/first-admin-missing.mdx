@@ -7,11 +7,11 @@ description: "The database on this machine has no active administrator yet, so o
 
 The database on this machine has no active administrator yet, so only setup commands run against it.
 
-On a database on this machine, the command line acts as a real person rather than with trusted access: by default the earliest-created active super-admin, or the person chosen with `nextly whoami --set <email>`. A database with no active administrator has no one to act as, so only setup work runs against it: `nextly migrate` and the other `migrate:*` commands, `nextly db:sync`, `nextly build`, the `generate:*` commands, `nextly users:create-admin` and the like. Any other command stops with exit code 2 and changes nothing.
+On a database on this machine, the command line acts as a real person rather than with trusted access: by default the earliest-created active super-admin, or the person chosen with `nextly whoami --set <email>`. A database with no active administrator has no one to act as, so only setup work runs against it: `nextly migrate` and the other `migrate:*` commands, `nextly db:sync`, `nextly build`, the `generate:*` commands, `nextly users create --role admin` and the like. Any other command stops with exit code 2 and changes nothing.
 
 ## Fix
 
-- Open the admin's setup page, `/admin/setup`, and create the first administrator, or run `nextly users:create-admin --email <email> --name <name>`.
+- Open the admin's setup page, `/admin/setup`, and create the first administrator, or run [`nextly users create --role admin --email <email>`](/docs/cli/users-create).
 - Run the command again. Where no one was chosen for this project and database, the first administrator becomes the person the command line acts as, with no further step. Where a choice is still kept from an earlier database at the same address, choose again with `nextly whoami --set <email>`.
 
 ## Example
@@ -19,6 +19,6 @@ On a database on this machine, the command line acts as a real person rather tha
 ```text
 ✗ Create the first admin first: this database has no active administrator yet.
   Why:  On a database on this machine the command line acts as a person, and `nextly media orphans` needs one. Until an administrator exists, only setup commands run, such as `nextly migrate`.
-  Next: Create one on the admin's setup page, /admin/setup, or with `nextly users:create-admin`, then run the command again.
+  Next: Create one on the admin's setup page, /admin/setup, or with `nextly users create --role admin`, then run the command again.
   Docs: https://nextlyhq.com/docs/cli/errors/first-admin-missing  (FIRST_ADMIN_MISSING)
 ```
