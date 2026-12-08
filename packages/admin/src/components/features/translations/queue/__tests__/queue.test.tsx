@@ -767,6 +767,57 @@ describe("the queue's item", () => {
     expect(api.update).not.toHaveBeenCalled();
   });
 
+  it("keeps the item for words typed while Keep current was on its way", async () => {
+    const { QueueItem } = await import("../QueueItem");
+    const onSaved = vi.fn();
+    // The request that marks the translation reviewed answers once the test
+    // lets it, as a slow one would.
+    let answered: () => void = () => {};
+    review.keep.mockImplementationOnce(
+      () =>
+        new Promise<void>(resolve => {
+          answered = resolve;
+        })
+    );
+    renderWithProviders(
+      <QueueItem
+        item={ITEM}
+        target={{ code: "es", label: "Spanish", rtl: false }}
+        defaultLocale="en"
+        onSaved={onSaved}
+        onSkipped={() => {}}
+        onDirtyChange={() => {}}
+      />
+    );
+    const group = await screen.findByRole("group", { name: "Title" });
+    await userEvent.click(
+      within(group).getByRole("button", { name: "What changed: Title" })
+    );
+    await screen.findByRole("group", { name: "Out of date: Title" });
+    await userEvent.click(
+      screen.getByRole("button", { name: "Keep current: Title" })
+    );
+    await waitFor(() => expect(review.keep).toHaveBeenCalledOnce());
+    // The field stays editable while the request is on its way, and the
+    // translator goes on typing into it.
+    const input = within(group).getByRole("textbox", { name: "Title" });
+    await userEvent.type(input, " más");
+    await screen.findByText(
+      "You've changed this translation. Saving it marks it up to date."
+    );
+
+    // Kept, and the document read again for it.
+    const reads = api.findByID.mock.calls.length;
+    answered();
+    await waitFor(() =>
+      expect(api.findByID.mock.calls.length).toBeGreaterThan(reads)
+    );
+    await new Promise(resolve => setTimeout(resolve, 100));
+    // The run stays: the words typed since are not saved.
+    expect(onSaved).not.toHaveBeenCalled();
+    expect(input).toHaveValue("Sobre más");
+  });
+
   it("offers no review under a field that is not out of date", async () => {
     api.entryUnits.mockResolvedValue([
       { ...UNITS[0], outOfDate: false },
