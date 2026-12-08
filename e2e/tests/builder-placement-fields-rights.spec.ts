@@ -148,9 +148,14 @@ async function seed(
   return { pageId, componentId };
 }
 
-/** Whether a response is the builder's answer about what this author may do. */
-const isCapabilityAnswer = (response: { url(): string }) =>
-  new URL(response.url()).pathname.endsWith("/capability");
+/**
+ * Whether a response is the builder's answer about what this author may do:
+ * its own read, or the start-up read the builder opens on, which carries it.
+ */
+const isCapabilityAnswer = (response: { url(): string }) => {
+  const path = new URL(response.url()).pathname;
+  return path.endsWith("/capability") || path.endsWith("/builder/startup");
+};
 
 /**
  * Open the page's builder and wait for the placement to draw and for the
