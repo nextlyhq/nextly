@@ -177,7 +177,25 @@ export function shownTextValues(
   value: unknown,
   shape: SharedStructureShape | undefined
 ): Map<string, unknown> {
-  const shown = new Map<string, unknown>();
+  return new Map(
+    [...shownTextUnits(fieldPath, value, shape)].map(([path, text]) => [
+      path,
+      text.value,
+    ])
+  );
+}
+
+/**
+ * The texts `value` holds as it was shown, by their provenance path: each one's address, the way
+ * down to it from the field, and the value it held. What a review of one text inside a container
+ * reads it by.
+ */
+export function shownTextUnits(
+  fieldPath: string,
+  value: unknown,
+  shape: SharedStructureShape | undefined
+): Map<string, { address: UnitAddress; value: unknown }> {
+  const shown = new Map<string, { address: UnitAddress; value: unknown }>();
   if (shape === undefined || value === null || value === undefined) {
     return shown;
   }
@@ -207,7 +225,8 @@ export function shownTextValues(
   ): void => {
     for (const field of atShape.texts) {
       if (Object.hasOwn(at, field)) {
-        shown.set(unitProvenancePath([...prefix, { field }]), at[field]);
+        const address: UnitAddress = [...prefix, { field }];
+        shown.set(unitProvenancePath(address), { address, value: at[field] });
       }
     }
     for (const [field, inner] of Object.entries(atShape.inner)) {

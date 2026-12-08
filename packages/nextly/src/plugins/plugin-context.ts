@@ -138,6 +138,7 @@ import {
   type PluginJobsNamespace,
 } from "./jobs/plugin-jobs";
 import { createPluginLimits } from "./limits/plugin-limits";
+import { CORE_SECRETS_OWNER } from "./permissions/collect-permissions";
 import { createPluginAudit } from "./plugin-audit-provider";
 import { getPluginAuthApi, getPluginAuthApiFor } from "./plugin-auth-provider";
 import { createPluginCache, type PluginCacheApi } from "./plugin-cache";
@@ -2961,7 +2962,7 @@ export function createPluginContext(
   // core's for a context built without one. The boot-time name, not the
   // mutable one: a plugin renaming itself in `init` onto a listed name must
   // not reach that name's secrets or webhook types.
-  const owner = plugin === undefined ? "nextly" : bootNameOf(plugin);
+  const owner = plugin === undefined ? CORE_SECRETS_OWNER : bootNameOf(plugin);
 
   const filterRegistry = getFilterRegistry();
   filterRegistry.setLogger(logger);

@@ -3,6 +3,7 @@
   "ACTION_NOT_AVAILABLE": "A plugin's declared action was asked of an entry its rule does not hold for, or in a collection it is not offered on, so its route's handler did not run.",
   "ADMIN_EMAIL_INVALID": "`nextly users:create-admin` was given no email, or one that is not an email address.",
   "ADMIN_EMAIL_IN_USE": "An account already uses the email given for the first administrator.",
+  "ADMIN_LIVE_DATABASE": "`nextly users create --role admin` was pointed at a live database, where a site's first administrator is made on its setup page with its setup token.",
   "ADMIN_NAME_MISSING": "`nextly users:create-admin` was given no name for the administrator.",
   "ADMIN_PASSWORDS_DIFFER": "The two passwords typed at the prompt differ.",
   "ADMIN_PASSWORD_MISSING": "No password was given: `NEXTLY_ADMIN_PASSWORD` is not set and none was typed at a prompt.",
@@ -277,6 +278,7 @@
   "UPGRADE_PACKAGE_CANNOT_MOVE": "A Nextly package of the project cannot move to the release `nextly upgrade` was moving to, so no package was moved.",
   "UPGRADE_RELEASE_UNKNOWN": "`nextly upgrade` could not tell which release to move to: the one given is not published, or the installed release's channel names none, so it changed nothing.",
   "UPGRADE_WORK_MOVED": "`nextly upgrade` was run for the database work it used to do, which `nextly migrate` and `nextly i18n:convert-zoned-dates` now do, so it changed nothing.",
+  "USER_ROLE_UNSUPPORTED": "`nextly users create` was given no `--role`, or a role other than `admin`, the one role it makes.",
   "WIDGET_GENERATE_CANCELLED": "A prompt of `nextly generate:widget` was cancelled, so it wrote no widget.",
   "WORKFLOW_CANNOT_ATTACH": "A workflow in the configuration is attached to a collection or Single it cannot run on."
 }

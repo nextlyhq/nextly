@@ -208,7 +208,9 @@ function LanguagesFilter({
   const fieldRef = useRef<HTMLInputElement>(null);
   // The field is where the menu opens on a site whose languages it narrows:
   // whoever opened it starts typing, without having to find it first. A menu
-  // holds its keys to its rows, so nothing else can place this focus.
+  // holds its keys to its rows, so nothing else can place this focus. This
+  // effect runs before the menu's focus scope mounts around it, and the scope
+  // leaves a focus already inside it where it is.
   useEffect(() => {
     fieldRef.current?.focus();
   }, []); /** Puts the keyboard on a row, where the menu's own arrows take it from. */
@@ -523,11 +525,6 @@ export function LanguagesButton({
         align="end"
         collisionPadding={16}
         className="w-[18.75rem] max-w-[calc(100vw-2rem)]"
-        onOpenAutoFocus={event => {
-          // Where the menu narrows its languages, the field is what opens
-          // focused, and the field's own placing of it stands.
-          if (narrows) event.preventDefault();
-        }}
       >
         {heldReason === undefined ? null : (
           <DropdownMenuLabel

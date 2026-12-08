@@ -263,9 +263,11 @@ describe("subscribing to a plugin's event type", () => {
     const res = await create(["acme-shop.order.paid"]);
 
     expect(res.status).toBe(201);
+    // Made by the signed-in person, whose actor names them in its row.
     expect(createEndpoint).toHaveBeenCalledWith(
       expect.objectContaining({ eventTypes: ["acme-shop.order.paid"] }),
-      "user-1"
+      "user-1",
+      expect.objectContaining({ type: "user", id: "user-1" })
     );
   });
 
@@ -623,7 +625,10 @@ describe("resending and declining an endpoint's missed events", () => {
       expect.anything(),
       MANAGE
     );
-    expect(resendMissedEvents).toHaveBeenCalledWith("wh_1");
+    expect(resendMissedEvents).toHaveBeenCalledWith(
+      "wh_1",
+      expect.objectContaining({ type: "user", id: "user-1" })
+    );
     const json = (await res.json()) as {
       message: string;
       item: { resent: number };
@@ -644,7 +649,10 @@ describe("resending and declining an endpoint's missed events", () => {
       expect.anything(),
       MANAGE
     );
-    expect(declineMissedEvents).toHaveBeenCalledWith("wh_1");
+    expect(declineMissedEvents).toHaveBeenCalledWith(
+      "wh_1",
+      expect.objectContaining({ type: "user", id: "user-1" })
+    );
   });
 
   it("refuses a caller who may not manage webhooks, resending nothing", async () => {

@@ -31,6 +31,8 @@ process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
   "test-secret-must-be-at-least-32-characters-long!!";
 
+import { randomUUID } from "node:crypto";
+
 import { afterEach, describe, expect, it } from "vitest";
 
 import { buildAuthRouterDeps } from "../../../auth/handlers/deps-bridge";
@@ -38,6 +40,7 @@ import { routeAuthRequest } from "../../../auth/handlers/router";
 import { defineCollection, defineSingle, text } from "../../../config";
 import { recordDeclaredClosedMarks } from "../../../init/record-declared-closed-marks";
 import { getNextlyLogger } from "../../../observability/logger";
+import { runWithRequestCaller } from "../../../auth/caller-scope";
 import { createPluginAudit } from "../../../plugins/plugin-audit-provider";
 import {
   createTestNextly,
@@ -53,6 +56,8 @@ import { recordQueuedEmailActivity } from "../../email/queued-email-activity";
 import { recordTemplateActivity } from "../../email/template-activity";
 import { announcePluginSettingsChange } from "../../plugins/settings-activity";
 import { recordReleaseActivity } from "../../releases/release-activity";
+import { recordSchemaSave } from "../../schema/builder-save/schema-activity";
+import type { WebhookEndpointService } from "../../webhooks/services/webhook-endpoint-service";
 import { buildAuditLogWriter, type AuditEvent } from "../audit-log-writer";
 import { CONTENT_ACTIVITY_KINDS } from "../record-activity";
 import { recordSettingsActivity } from "../record-settings-activity";
@@ -379,6 +384,110 @@ const SECURITY_DRIVERS: Record<SecurityKind, Driver> = {
       )
     );
   },
+  // An account added and one invited, each with a marked address and name.
+  "user-created": async i => {
+    await expectStatus(
+      await rest({ session: i.admin }, "POST", ["users"], {
+        email: "marker7f3c-added@example.com",
+        name: VALUE,
+        password: PASSWORD,
+      }),
+      201
+    );
+  },
+  "user-invited": async i => {
+    const res = await expectStatus(
+      await rest({ session: i.admin }, "POST", ["users"], {
+        email: "marker7f3c-invited@example.com",
+        name: VALUE,
+      }),
+      201
+    );
+    const { item } = (await res.json()) as {
+      item: { invite: { link: string } };
+    };
+    inviteToken = String(new URL(item.invite.link).searchParams.get("token"));
+  },
+  // The invitation just made, taken up with a marked password.
+  "user-invite-accepted": async i => {
+    await new ServiceContainer(i.t.adapter).auth.acceptInvite(
+      inviteToken,
+      PASSWORD
+    );
+  },
+  "user-updated": async i => {
+    await expectStatus(
+      await rest({ session: i.admin }, "PATCH", ["users", i.person], {
+        name: VALUE,
+      }),
+      200
+    );
+  },
+  "user-deactivated": async i => {
+    await expectStatus(
+      await rest({ session: i.admin }, "PATCH", ["users", i.person], {
+        isActive: false,
+      }),
+      200
+    );
+  },
+  "user-reactivated": async i => {
+    await expectStatus(
+      await rest({ session: i.admin }, "PATCH", ["users", i.person], {
+        isActive: true,
+      }),
+      200
+    );
+  },
+  // A role made with a marked name and description, holding a permission
+  // made for it; changed, its permissions taken, and deleted.
+  "role-created": async i => {
+    const permission = randomUUID();
+    await i.t.adapter.insert("permissions", {
+      id: permission,
+      name: VALUE,
+      slug: "read-widgets",
+      action: "read",
+      resource: "widgets",
+    });
+    const res = await expectStatus(
+      await rest({ session: i.admin }, "POST", ["roles"], {
+        name: VALUE,
+        slug: "desk-lead",
+        description: VALUE,
+        permissionIds: [permission],
+      }),
+      201
+    );
+    madeRole = ((await res.json()) as { item: { id: string } }).item.id;
+  },
+  "role-updated": async i => {
+    await expectStatus(
+      await rest({ session: i.admin }, "PATCH", ["roles", madeRole], {
+        name: `${VALUE} renamed`,
+        description: `${VALUE} changed`,
+        childRoleIds: [i.role],
+      }),
+      200
+    );
+  },
+  "role-permissions-changed": async i => {
+    await expectStatus(
+      await rest(
+        { session: i.admin },
+        "PATCH",
+        ["roles", madeRole, "permissions"],
+        { permissionIds: [] }
+      ),
+      200
+    );
+  },
+  "role-deleted": async i => {
+    await expectStatus(
+      await rest({ session: i.admin }, "DELETE", ["roles", madeRole]),
+      200
+    );
+  },
   // Through the export route, as the admin's Export button asks it. Its
   // facts are the format and the filters, both the reader's own choices.
   "activity-log-exported": async i => {
@@ -409,6 +518,10 @@ const SECURITY_DRIVERS: Record<SecurityKind, Driver> = {
 /** The key the create driver made, searched for in every row. */
 let createdKey = "";
 let createdKeyId = "";
+/** The invitation the invite driver made, taken up by the next driver. */
+let inviteToken = "";
+/** The role the role drivers make, change and delete. */
+let madeRole = "";
 
 /** The admin, as each settings recorder is handed its actor. */
 const adminActor = (i: Install) => ({ type: "user" as const, id: i.admin });
@@ -450,6 +563,55 @@ const SETTINGS_DRIVERS: Record<SettingsActivityNamespace, Driver> = {
       changedFields: ["title"],
       actor: adminActor(i),
     });
+  },
+  // An endpoint made with a marked address and header, changed, switched off
+  // and its secret turned over, through the endpoint service.
+  webhooks: async i => {
+    const endpoints = i.t.getService(
+      "webhookEndpointService"
+    ) as unknown as WebhookEndpointService;
+    const { endpoint } = await endpoints.createEndpoint(
+      {
+        name: "Orders",
+        url: `https://93.184.216.34/marker-7f3c?token=${TOKEN}`,
+        eventTypes: ["entry.updated"],
+        headers: { authorization: TOKEN },
+      } as never,
+      i.admin,
+      adminActor(i)
+    );
+    await endpoints.updateEndpoint(
+      endpoint.id,
+      { url: `https://93.184.216.34/marker-7f3c/next`, enabled: false },
+      adminActor(i)
+    );
+    await endpoints.rotateSecret(endpoint.id, {}, adminActor(i));
+  },
+  // A Builder save of a collection whose fields carry marked values, as the
+  // save writer records it, made as the admin's request.
+  schema: async i => {
+    const field = (name: string, value: string) => ({
+      name,
+      type: "text",
+      defaultValue: value,
+      admin: { description: value },
+    });
+    await runWithRequestCaller({ userId: i.admin, actor: adminActor(i) }, () =>
+      recordSchemaSave(i.t.adapter as never, {
+        slug: "posts",
+        change: "update",
+        previous: {
+          slug: "posts",
+          labels: { singular: "Post", plural: "Posts" },
+          fields: [field("title", VALUE)],
+        } as never,
+        entity: {
+          slug: "posts",
+          labels: { singular: "Post", plural: "Posts" },
+          fields: [field("title", `${VALUE} 2`), field("body", VALUE)],
+        } as never,
+      })
+    );
   },
   // A seed run writing a marked entry, and the site's own write outside any
   // run: both are counted, never copied.

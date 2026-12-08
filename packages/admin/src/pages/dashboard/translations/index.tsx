@@ -18,12 +18,12 @@
 import { PageHeader } from "@nextlyhq/ui";
 import type { JSX } from "react";
 
-import { TranslationQueue } from "@admin/components/features/translations/queue/TranslationQueue";
 import {
   queueDocumentFrom,
   queueFieldFrom,
   queueWorkFrom,
 } from "@admin/components/features/translations/queue/queue-params";
+import { TranslationQueue } from "@admin/components/features/translations/queue/TranslationQueue";
 import { PageContainer } from "@admin/components/layout/page-container";
 import { Breadcrumbs } from "@admin/components/shared/breadcrumbs";
 import { PageErrorFallback } from "@admin/components/shared/error-fallbacks";

@@ -21,11 +21,22 @@ import { permissionName, permissionSlug } from "../../../schemas/_zod/rbac";
 import { BaseService } from "../../../services/base-service";
 import { writingPermissions } from "../../../services/lib/permissions";
 import type { Logger } from "../../../services/shared";
+import { drizzleHandleOf } from "../../../shared/lib/drizzle-handle-of";
+import { LockedBaseline } from "../../../shared/lib/locked-baseline";
+import { rowLockServer } from "../../audit/audit-log-writer";
 
+import {
+  grantsOf,
+  recordRolePermissionsChanged,
+  type RoleChangeBy,
+  type RoleRowTables,
+  roleRowTablesOf,
+} from "./role-change-rows";
 import {
   afterRoleGrantsChanged,
   changingRoleGrants,
 } from "./role-grants-changed";
+import { lockSecurityActor } from "./security-actor";
 
 /**
  * The transaction methods this service calls.
@@ -76,13 +87,16 @@ export class RolePermissionService extends BaseService {
    *
    * @param roleId - Role ID to assign permission to
    * @param perm - Permission specification (action, resource, optional name/slug)
+   * @param by - Who is making the change, named by its security row; see
+   *   `role-change-rows` for `null` and an omitted one
    * @returns Whether the role gained a grant it did not hold: false where it
    *   already held the permission, so a caller counting what it changed (a
    *   seed, say) counts only what this call wrote
    */
   async addPermissionToRole(
     roleId: string,
-    perm: { action: string; resource: string; name?: string; slug?: string }
+    perm: { action: string; resource: string; name?: string; slug?: string },
+    by?: RoleChangeBy
   ): Promise<boolean> {
     // The content expiry this change owes is queued before it is written.
     return changingRoleGrants(async () => {
@@ -96,10 +110,12 @@ export class RolePermissionService extends BaseService {
         let gainedPlain = false;
         await this.adapter.transaction(async tx => {
           gainedPlain = false;
+          await this.lockActor(tx, by);
           await tx.lockRow("roles", roleId);
           const four = await plainFourOnLocked(tx, perm.resource);
           if (four.length === 0) return;
-          const held = await this.heldIn(tx, roleId);
+          const heldBefore = await this.heldIn(tx, roleId);
+          const held = heldBefore.value;
           const missing = four.filter(id => !held.has(id));
           await this.insertAssignments(tx, roleId, missing);
           gainedPlain = missing.length > 0;
@@ -127,6 +143,13 @@ export class RolePermissionService extends BaseService {
               ],
             });
           }
+          await recordRolePermissionsChanged(
+            tx,
+            this.roleRows(),
+            by,
+            roleId,
+            heldBefore
+          );
           added = true;
         });
         if (added) {
@@ -167,9 +190,18 @@ export class RolePermissionService extends BaseService {
         await this.adapter.transaction(async tx => {
           // Judged afresh by each attempt: one tried again sees its own state.
           gained = false;
+          await this.lockActor(tx, by);
           await tx.lockRow("roles", roleId);
-          if (!(await this.heldIn(tx, roleId)).has(assigned)) {
+          const held = await this.heldIn(tx, roleId);
+          if (!held.value.has(assigned)) {
             await this.insertAssignments(tx, roleId, [assigned]);
+            await recordRolePermissionsChanged(
+              tx,
+              this.roleRows(),
+              by,
+              roleId,
+              held
+            );
             gained = true;
           }
         });
@@ -191,6 +223,13 @@ export class RolePermissionService extends BaseService {
         await writingPermissions(this.tables.permissions, permissionsTable =>
           this.withTransaction(async txRaw => {
             const tx = txRaw as TransactionLike;
+            await this.lockActor(txRaw, by);
+            // What the role held before, read under the exclusive lock on
+            // its row that every writer of its grants takes, before this
+            // transaction writes: the permission does not exist yet, so the
+            // role cannot hold it, and no other save of the role's grants
+            // commits between this read and the row recorded below.
+            const held = await grantsOf(txRaw, this.roleRows(), roleId);
             const permissionData = {
               id: newPermId,
               name: permName,
@@ -221,6 +260,13 @@ export class RolePermissionService extends BaseService {
             } else {
               await rpInsert;
             }
+            await recordRolePermissionsChanged(
+              txRaw,
+              this.roleRows(),
+              by,
+              roleId,
+              held
+            );
           })
         );
 
@@ -290,11 +336,13 @@ export class RolePermissionService extends BaseService {
    *
    * @param roleId - Role ID to remove permission from
    * @param perm - Permission specification (action, resource)
+   * @param by - Who is making the change, as for {@link addPermissionToRole}
    * @returns void
    */
   async removePermissionFromRole(
     roleId: string,
-    perm: { action: string; resource: string }
+    perm: { action: string; resource: string },
+    by?: RoleChangeBy
   ): Promise<void> {
     // The content expiry this change owes is queued before it is written.
     return changingRoleGrants(async () => {
@@ -307,6 +355,7 @@ export class RolePermissionService extends BaseService {
       // since is no longer it, and is left on the role.
       let removed = false;
       await this.adapter.transaction(async tx => {
+        await this.lockActor(tx, by);
         await tx.lockRow("roles", roleId);
         const named = await tx.select<{ id: unknown }>("permissions", {
           columns: ["id"],
@@ -325,12 +374,20 @@ export class RolePermissionService extends BaseService {
           ...(retired ? await plainFourOnLocked(tx, perm.resource) : []),
         ];
         if (ids.length === 0) return;
+        const held = await this.heldIn(tx, roleId);
         await tx.delete("role_permissions", {
           and: [
             { column: "roleId", op: "=", value: roleId },
             { column: "permissionId", op: "IN", value: ids },
           ],
         });
+        await recordRolePermissionsChanged(
+          tx,
+          this.roleRows(),
+          by,
+          roleId,
+          held
+        );
         removed = true;
       });
       if (!removed) return;
@@ -364,12 +421,14 @@ export class RolePermissionService extends BaseService {
    * @param roleId - Role ID to set permissions for
    * @param permissionIds - The complete desired set of permission IDs
    * @param options.leaveOrphanedGrants - Leave grants of orphaned permissions as they are
+   * @param options.by - Who is making the change, named by its one security
+   *   row, as for {@link addPermissionToRole}
    * @returns Updated array of permission objects with id, action, resource
    */
   async setRolePermissions(
     roleId: string,
     permissionIds: string[],
-    options: { leaveOrphanedGrants?: boolean } = {}
+    options: { leaveOrphanedGrants?: boolean; by?: RoleChangeBy } = {}
   ): Promise<Array<{ id: string; action: string; resource: string }>> {
     const { settled, before } = await this.readSettled(
       roleId,
@@ -381,9 +440,26 @@ export class RolePermissionService extends BaseService {
     // The content expiry this change owes is queued before it is written; the
     // reads above return before anything is queued when there is nothing to change.
     return changingRoleGrants(async () => {
-      await this.adapter.transaction(tx =>
-        this.replaceOn(tx, roleId, permissionIds, options)
-      );
+      await this.adapter.transaction(async tx => {
+        // Who is making the change, locked first. What the role held is the
+        // replacement's own reading, taken under the role's lock: a reading
+        // taken before it could predate a save that committed while this one
+        // waited, and MySQL would keep answering from it.
+        await this.lockActor(tx, options.by);
+        const { held } = await this.replaceOn(
+          tx,
+          roleId,
+          permissionIds,
+          options
+        );
+        await recordRolePermissionsChanged(
+          tx,
+          this.roleRows(),
+          options.by,
+          roleId,
+          held
+        );
+      });
 
       await afterRoleGrantsChanged(roleId);
 
@@ -421,7 +497,9 @@ export class RolePermissionService extends BaseService {
     permissionIds: string[],
     options: { leaveOrphanedGrants?: boolean } = {}
   ): Promise<boolean> {
-    return this.replaceOn(tx, roleId, permissionIds, options);
+    return this.replaceOn(tx, roleId, permissionIds, options).then(
+      result => result.changed
+    );
   }
 
   /**
@@ -473,14 +551,18 @@ export class RolePermissionService extends BaseService {
 
   /**
    * Replace `roleId`'s grants with `permissionIds` on `tx`, by difference,
-   * under the lock on the role's row. Returns whether anything changed.
+   * under the lock on the role's row. Returns whether anything changed, and
+   * what the role held when the lock was taken, read under it.
    */
   private async replaceOn(
     tx: TransactionContext,
     roleId: string,
     permissionIds: string[],
     options: { leaveOrphanedGrants?: boolean }
-  ): Promise<boolean> {
+  ): Promise<{
+    changed: boolean;
+    held: LockedBaseline<ReadonlySet<string>>;
+  }> {
     // Each statement binds no more parameters than the adapter says one query
     // may: one per id plus the role's for a removal, and up to one per column
     // for each inserted row, defaults included (`insertAssignments`).
@@ -492,7 +574,8 @@ export class RolePermissionService extends BaseService {
     // where clause and returns a row.
     await tx.lockRow("roles", roleId);
     const stored = await storedAsPlainLocked(tx, permissionIds, maxParams);
-    const held = await this.heldIn(tx, roleId);
+    const heldBefore = await this.heldIn(tx, roleId);
+    const held = heldBefore.value;
     // Read under the role's lock, so the grants of orphaned permissions
     // are left exactly as this transaction finds them.
     const desired = options.leaveOrphanedGrants
@@ -536,7 +619,10 @@ export class RolePermissionService extends BaseService {
     }
 
     await this.insertAssignments(tx, roleId, missing);
-    return extra.length > 0 || missing.length > 0;
+    return {
+      changed: extra.length > 0 || missing.length > 0,
+      held: heldBefore,
+    };
   }
 
   /**
@@ -565,18 +651,49 @@ export class RolePermissionService extends BaseService {
     return orphaned;
   }
 
-  /** The permission ids `roleId` holds, read on transaction `tx`. */
+  /**
+   * Lock the account of who is making a change to a role's permissions in
+   * `tx`, before the role's row (see `lockSecurityActor`).
+   */
+  private lockActor(tx: unknown, by: RoleChangeBy): Promise<void> {
+    return lockSecurityActor(
+      drizzleHandleOf(tx),
+      rowLockServer(this.adapter, this.dialect),
+      this.tables.users,
+      by ?? undefined
+    );
+  }
+
+  /**
+   * The tables role rows read names from, with this database's parameter
+   * limit, so a read of many ids is split (`role-change-rows`).
+   */
+  private roleRows(): RoleRowTables {
+    return roleRowTablesOf(this.tables, this.adapter, this.dialect);
+  }
+
+  /**
+   * The permission ids `roleId` holds, read on transaction `tx` after its
+   * writer took the lock on the role's row every writer of its grants takes
+   * first. A locking read of the assignments too, so on MySQL it reads what
+   * is committed now rather than a snapshot fixed before the lock was won:
+   * what a role row says the save gave and took is compared with it.
+   */
   private async heldIn(
     tx: TransactionContext,
     roleId: string
-  ): Promise<Set<string>> {
-    return new Set(
-      (
-        await tx.select<{ permissionId: string }>("role_permissions", {
-          columns: ["permissionId"],
-          where: this.whereEq("roleId", roleId),
-        })
-      ).map(row => String(row.permissionId))
+  ): Promise<LockedBaseline<Set<string>>> {
+    const rows = await LockedBaseline.select<{ permissionId: string }>(
+      tx,
+      "role_permissions",
+      {
+        columns: ["permissionId"],
+        where: this.whereEq("roleId", roleId),
+      }
+    );
+    return LockedBaseline.derive(
+      rows,
+      read => new Set(read.map(row => String(row.permissionId)))
     );
   }
 
@@ -637,7 +754,7 @@ export class RolePermissionService extends BaseService {
       let added: string[] = [];
       await this.adapter.transaction(async tx => {
         await tx.lockRow("roles", roleId);
-        const held = await this.heldIn(tx, roleId);
+        const held = (await this.heldIn(tx, roleId)).value;
         const asWanted = await this.stillAsWanted(tx, wanted);
         const picked = new Set(await pick(asWanted, tx.getDrizzle()));
         added = asWanted.filter(id => picked.has(id) && !held.has(id));
@@ -665,7 +782,7 @@ export class RolePermissionService extends BaseService {
       let changed = false;
       await this.adapter.transaction(async tx => {
         await tx.lockRow("roles", roleId);
-        const held = await this.heldIn(tx, roleId);
+        const held = (await this.heldIn(tx, roleId)).value;
         const desired = await storedAsPlainLocked(tx, [...held], maxParams);
         const removed = [...held].filter(id => !desired.has(id));
         const added = [...desired].filter(id => !held.has(id));
@@ -715,7 +832,7 @@ export class RolePermissionService extends BaseService {
       let removed: string[] = [];
       await this.adapter.transaction(async tx => {
         await tx.lockRow("roles", roleId);
-        const held = await this.heldIn(tx, roleId);
+        const held = (await this.heldIn(tx, roleId)).value;
         const holding = (await this.stillAsWanted(tx, unwanted)).filter(id =>
           held.has(id)
         );
