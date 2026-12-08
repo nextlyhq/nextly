@@ -1241,8 +1241,10 @@ export async function recordWrittenValues(
  * written or reviewed.
  *
  * The source's value of each, where no record describes it, is recorded as of unknown origin, so
- * there is a value to find moved. A field whose source value cannot be recorded (blank, or not
- * reading back as written) is left to the stamp, as before.
+ * there is a value to find moved. A field whose source holds no value is left to the stamp, as
+ * before. One whose source holds a value no record can be made of, because it does not read back
+ * as written, is recorded as behind all the same: the stamp says so here, and it is the stamp this
+ * write moves, so nothing else would say it after.
  *
  * A container is never read whole. One no record of its own describes is taken by its texts: each
  * that no record describes is recorded as a field kept whole is, by its path. Left to the stamp,
@@ -1329,8 +1331,19 @@ export async function recordUnrecordedBehind(args: {
       now
     );
   }
+  const source = await sources.read(sourceLocale);
   for (const [fieldPath, fingerprint] of held) {
-    if (!sourceRecorded.has(fieldPath) && !found.has(fieldPath)) continue;
+    // A source whose value is recorded names a version to find moved. One
+    // that holds a value no record can be made of is a source still: the
+    // stamp says the value is behind it, and the stamp is what this write
+    // moves. Only a source that holds no value leaves its translation to
+    // the stamp.
+    if (
+      !sourceRecorded.has(fieldPath) &&
+      isBlankValue(source.get(fieldPath)?.value)
+    ) {
+      continue;
+    }
     await recordUnknownOrigin(
       sources.db,
       document,

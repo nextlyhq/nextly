@@ -12,6 +12,7 @@ import {
   defineCollection,
   defineSingle,
   json,
+  number,
   repeater,
   text,
 } from "../../../../config";
@@ -130,6 +131,15 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
             name: "steps",
             fields: [text({ name: "caption" })],
           }),
+        ],
+      }),
+      // A translated field beside a number, whose source cannot be recorded.
+      defineCollection({
+        slug: "products",
+        localized: true,
+        fields: [
+          text({ name: "title", localized: true }),
+          number({ name: "price", localized: true }),
         ],
       }),
     ],
@@ -1390,6 +1400,77 @@ describe.each(getConfiguredTestDialects())(
           }),
           expect.objectContaining({ fieldPath: "title" }),
         ]);
+      });
+
+      it("is recorded for a number the save leaves out too, whose source cannot be recorded", async () => {
+        await boot(dialect);
+        const products = { kind: "collection", slug: "products" };
+        const created = (await t!.nextly.create({
+          collection: "products",
+          locale: "en",
+          data: { title: "Pen", price: 3 },
+        })) as unknown as { item: { id: string } };
+        const id = created.item.id;
+        const saveProduct = (locale: string, data: Record<string, unknown>) =>
+          save(id, locale, data, undefined, "products");
+        expect(
+          await saveProduct("es", { title: "Bolígrafo", price: 3 })
+        ).toMatchObject({ success: true });
+        await aSecondLater();
+        expect(
+          await saveProduct("en", { title: "Pen", price: 4 })
+        ).toMatchObject({ success: true });
+        await forgetRecords(id);
+
+        // Only the title is saved, so the number is left out.
+        expect(
+          await saveProduct("es", { title: "Bolígrafo fino" })
+        ).toMatchObject({ success: true });
+
+        // The number is recorded as behind, though its source cannot be: a
+        // number does not read back as it was written, so a fingerprint of it
+        // would say nothing. Left to the stamp, it would leave the out-of-date
+        // work with the stamp this save moved.
+        const rows = await rowsOf(id, products);
+        expect(byField(rows.es)).toEqual([
+          expect.objectContaining({
+            partState: "live",
+            fieldPath: "price",
+            origin: "unknown",
+            sourceLocale: "en",
+            sourceFingerprint: SOURCE_FINGERPRINT_MOVED,
+          }),
+          expect.objectContaining({
+            fieldPath: "title",
+            origin: "person",
+            sourceFingerprint: valueFingerprint("Pen"),
+          }),
+        ]);
+        expect(byField(rows.en).map(row => row.fieldPath)).toEqual(["title"]);
+        // With no record of its source to be compared with, the Spanish
+        // number still reads as out of date, and its language with it.
+        const read = await container
+          .get<CollectionsHandler>("collectionsHandler")
+          .getEntry({
+            collectionName: "products",
+            entryId: id,
+            overrideAccess: true,
+            locale: "es",
+            translationStatus: true,
+          });
+        const overview = (read.data as Record<string, unknown>)._translations as
+          | Record<
+              string,
+              {
+                stale?: boolean;
+                fields?: Record<string, { outOfDate?: boolean }>;
+              }
+            >
+          | undefined;
+        expect(overview?.es).toMatchObject({
+          stale: true,
+          fields: { price: { outOfDate: true } },
+        });
       });
 
       it("is not asked of a translations table that predates the stamp column, so a write of only a status succeeds", async () => {
