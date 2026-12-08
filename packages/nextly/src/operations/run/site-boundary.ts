@@ -3,16 +3,21 @@
  * boundary rather than handed over as a default.
  *
  * Whatever the door made, the run path gives the operation this view of it:
- * - while planning, it only reads: any other call is refused;
- * - for a person's run, a call that asks for trust (`overrideAccess: true`),
- *   names another person, or names a plugin's person is refused, so a handle
- *   checked as the person can't be turned into another one call by call;
- * - its own settings can't be changed;
- * - a write of the entry the plan read, made without a version, is handed the
- *   version the plan read, so the owning service refuses it inside its own
- *   transaction when the entry changed since.
+ * - for a person's run and for every plan, only what `OPEN` names is
+ *   reachable: the Direct API's content calls and the namespaces listed;
+ *   every other property (its own services among them, which check no one)
+ *   is refused;
+ * - while planning, only reads;
+ * - for a person's run, a call that carries `user`, `userId`, `principal`
+ *   or `overrideAccess` at all is refused: the handle names the caller
+ *   itself, and no call may name anyone, or ask for trust;
+ * - a write of the entry or Single the plan read is handed the version the
+ *   plan read, and may not ask to overwrite whatever is stored, so the
+ *   owning service refuses it inside its own transaction when the target
+ *   changed since.
  *
- * A refused call rejects with `FORBIDDEN`, which ends the run as a failure.
+ * A refused call rejects, and a refused property throws, `FORBIDDEN`, which
+ * ends the run as a failure.
  *
  * @module operations/run/site-boundary
  * @experimental
@@ -24,31 +29,62 @@ import type {
   OperationSite,
 } from "../definition";
 
-/**
- * The calls a plan may make: reads, by the Direct API's names for them, at
- * the top level and in its namespaces. Any call not named here is refused
- * while planning, so a new write is refused until someone names it a read.
- */
-const READS: ReadonlySet<string> = new Set([
+/** The Direct API's own calls an operation may make, reads and writes apart. */
+const TOP_READS: ReadonlySet<string> = new Set([
   "find",
   "findByID",
-  "findOne",
-  "findSingles",
   "count",
   "group",
   "timeseries",
-  "publicSiteSettings",
-  "me",
+  // A read only with `createIfMissing: false`: otherwise it creates a missing
+  // Single (`refusalOf`).
+  "findSingle",
+]);
+
+const TOP_WRITES: ReadonlySet<string> = new Set([
+  // Reads every Single, creating any that has no document yet: a write.
+  "findSingles",
+  "create",
+  "createFromSource",
+  "update",
+  "duplicate",
+  "delete",
+  "bulkDelete",
+  "publish",
+  "unpublish",
+  "updateSingle",
+]);
+
+/**
+ * The namespaces an operation may reach: the site's content and what hangs
+ * off it. People, roles, permissions, keys and the Direct API's own services
+ * are not here: an operation that needs one is added by name, with why.
+ */
+const NAMESPACES: ReadonlySet<string> = new Set([
+  "media",
+  "versions",
+  "contentEvents",
+  "translations",
+  "releases",
+  "workflows",
+]);
+
+/** A namespace's calls a plan may make: reads, by the names the Direct API gives them. */
+const NAMESPACE_READS: ReadonlySet<string> = new Set([
+  "find",
+  "findByID",
+  "findOne",
+  "count",
   "list",
   "get",
 ]);
 
-/** The writes that take an entry's version, as `data._rev`. */
-const VERSIONED_WRITES: ReadonlySet<string> = new Set([
-  "update",
-  "publish",
-  "unpublish",
-]);
+/**
+ * The keys that name a caller, an account to act for, or ask for trust:
+ * never a call's own to give. `userId` names the account some namespaces act
+ * for in place of the instance's person.
+ */
+const CALLER_KEYS = ["user", "userId", "principal", "overrideAccess"] as const;
 
 /** What the boundary holds the handle to. */
 interface Bounds {
@@ -67,90 +103,165 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
-/** Why `call` with `args` is refused under `bounds`, or undefined. */
+/** Whether only what `OPEN` names is reachable: a person's run, and every plan. */
+function listed(bounds: Bounds): boolean {
+  return bounds.phase === "plan" || bounds.access.kind === "person";
+}
+
+/** Whether `args` names the plan's own target, for the write `name`. */
+function writesTarget(bounds: Bounds, name: string, args: unknown): boolean {
+  const version = bounds.version;
+  if (version === undefined || !isRecord(args)) return false;
+  if ("single" in version) {
+    return name === "updateSingle" && args.slug === version.single;
+  }
+  return (
+    ["update", "publish", "unpublish", "delete"].includes(name) &&
+    args.collection === version.collection &&
+    String(args.id) === version.id
+  );
+}
+
+/** Why the call `name` with `args` is refused under `bounds`, or undefined. */
 function refusalOf(
   bounds: Bounds,
   name: string,
-  call: string,
-  args: unknown
+  args: unknown,
+  read: boolean
 ): string | undefined {
-  if (bounds.phase === "plan" && !READS.has(name)) {
-    return "a plan only reads";
-  }
-  if (bounds.access.kind !== "person" || !isRecord(args)) return undefined;
-  if (args.overrideAccess === true) return "a person's run asks for no trust";
-  if (args.principal !== undefined)
-    return "a person's run names no other person";
+  if (bounds.phase === "plan" && !read) return "a plan only reads";
   if (
-    args.user !== undefined &&
-    !(isRecord(args.user) && args.user.id === bounds.access.person.id)
+    bounds.phase === "plan" &&
+    name === "findSingle" &&
+    !(isRecord(args) && args.createIfMissing === false)
   ) {
-    return "a person's run names no other person";
+    return "a plan's read of a Single creates nothing: it asks with createIfMissing: false";
+  }
+  if (!isRecord(args)) return undefined;
+  if (
+    bounds.access.kind === "person" &&
+    CALLER_KEYS.some(key => Object.hasOwn(args, key))
+  ) {
+    return "a person's run names no caller and asks for no trust: the handle does";
+  }
+  if (
+    writesTarget(bounds, name, args) &&
+    isRecord(args.data) &&
+    Object.hasOwn(args.data, "_overwrite")
+  ) {
+    return "a write of the plan's own target may not overwrite whatever is stored";
   }
   return undefined;
 }
 
 /**
- * `args` with the plan's version handed to a write of the plan's own entry
- * that names none, and as given otherwise.
+ * `args` with the plan's version handed to a write of the plan's own target
+ * that names none, and as given otherwise. A delete takes no version, so it
+ * is left as it is.
  */
 function versioned(bounds: Bounds, name: string, args: unknown): unknown {
-  const version = bounds.version;
   if (
     bounds.phase !== "run" ||
-    version === undefined ||
-    !VERSIONED_WRITES.has(name) ||
-    !isRecord(args) ||
-    args.collection !== version.collection ||
-    String(args.id) !== version.id
+    bounds.version === undefined ||
+    name === "delete" ||
+    !writesTarget(bounds, name, args) ||
+    !isRecord(args)
   ) {
     return args;
   }
   const data = isRecord(args.data) ? args.data : {};
-  if (data._rev !== undefined || data._overwrite === true) return args;
-  return { ...args, data: { ...data, _rev: version.rev } };
+  if (data._rev !== undefined) return args;
+  return { ...args, data: { ...data, _rev: bounds.version.rev } };
 }
 
-/** `target`, and every object reached through it, held to `bounds`. */
-function bounded<T extends object>(
-  target: T,
+/** `fn`, a call of `on` named `name`, held to `bounds`. */
+function boundedCall(
+  on: object,
+  fn: (...a: unknown[]) => unknown,
   bounds: Bounds,
-  path: string,
-  seen: WeakMap<object, object>
+  name: string,
+  call: string,
+  read: boolean
+): (...args: unknown[]) => unknown {
+  return (...args: unknown[]) => {
+    const why = refusalOf(bounds, name, args[0], read);
+    if (why !== undefined) return Promise.reject(refused(why, call));
+    return fn.apply(on, [versioned(bounds, name, args[0]), ...args.slice(1)]);
+  };
+}
+
+/** A view of `target` whose properties are answered by `answer`, and can't be changed. */
+function viewOf<T extends object>(
+  answer: (key: string) => unknown,
+  call: string
 ): T {
-  const done = seen.get(target);
-  if (done !== undefined) return done as T;
-  // A blank object stands in for `target`, so a frozen namespace's own
-  // properties don't bind what the view may answer; every read goes to
-  // `target` itself.
-  const on: object = target;
-  const view = new Proxy(Object.create(null) as T, {
+  const fixed = (key: string | symbol): never => {
+    throw refused("its settings can't be changed", `${call}.${String(key)}`);
+  };
+  // A blank object stands in for the target, so a frozen namespace's own
+  // properties don't bind what the view may answer.
+  return new Proxy(Object.create(null) as T, {
     get(_blank, key) {
-      const value: unknown = Reflect.get(on, key, on);
-      if (typeof key !== "string") return value;
-      const call = path === "" ? key : `${path}.${key}`;
-      if (typeof value === "function") {
-        return (...args: unknown[]) => {
-          const why = refusalOf(bounds, key, call, args[0]);
-          if (why !== undefined) return Promise.reject(refused(why, call));
-          const given = [versioned(bounds, key, args[0]), ...args.slice(1)];
-          return (value as (...a: unknown[]) => unknown).apply(on, given);
-        };
-      }
-      return isRecord(value) ? bounded(value, bounds, call, seen) : value;
+      // Symbols are how the language itself looks a value over (printing,
+      // iteration): nothing the operation can call.
+      return typeof key === "string" ? answer(key) : undefined;
     },
-    set(_blank, key) {
-      throw refused("its settings can't be changed", String(key));
-    },
-    defineProperty(_blank, key) {
-      throw refused("its settings can't be changed", String(key));
-    },
-    deleteProperty(_blank, key) {
-      throw refused("its settings can't be changed", String(key));
-    },
+    set: (_blank, key) => fixed(key),
+    defineProperty: (_blank, key) => fixed(key),
+    deleteProperty: (_blank, key) => fixed(key),
   });
-  seen.set(target, view);
-  return view;
+}
+
+/** A namespace of the Direct API, held to `bounds`. */
+function boundedNamespace(
+  namespace: object,
+  bounds: Bounds,
+  path: string
+): object {
+  return viewOf(key => {
+    const value: unknown = Reflect.get(namespace, key, namespace);
+    const call = `${path}.${key}`;
+    if (typeof value !== "function") {
+      if (listed(bounds)) throw refused("not on the list", call);
+      return value;
+    }
+    const read = NAMESPACE_READS.has(key);
+    return boundedCall(
+      namespace,
+      value as (...a: unknown[]) => unknown,
+      bounds,
+      key,
+      call,
+      read
+    );
+  }, path);
+}
+
+/** The Direct API, held to `bounds`. */
+function boundedNextly(nextly: object, bounds: Bounds): object {
+  const namespaces = new Map<string, object>();
+  return viewOf(key => {
+    const value: unknown = Reflect.get(nextly, key, nextly);
+    const read = TOP_READS.has(key);
+    const open = read || TOP_WRITES.has(key) || NAMESPACES.has(key);
+    if (listed(bounds) && !open) throw refused("not on the list", key);
+    if (typeof value === "function") {
+      return boundedCall(
+        nextly,
+        value as (...a: unknown[]) => unknown,
+        bounds,
+        key,
+        key,
+        read
+      );
+    }
+    if (!isRecord(value)) return value;
+    const done = namespaces.get(key);
+    if (done !== undefined) return done;
+    const view = boundedNamespace(value, bounds, key);
+    namespaces.set(key, view);
+    return view;
+  }, "nextly");
 }
 
 /** `site` as the operation's code may use it, held to `bounds`. */
@@ -159,6 +270,6 @@ export function boundedSite(
   bounds: Bounds
 ): OperationSite {
   return Object.freeze({
-    nextly: bounded(site.nextly, bounds, "", new WeakMap()),
+    nextly: boundedNextly(site.nextly, bounds) as OperationSite["nextly"],
   });
 }

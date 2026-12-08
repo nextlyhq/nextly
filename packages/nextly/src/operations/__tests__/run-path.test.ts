@@ -530,7 +530,11 @@ describe("the site's data handed to the operation's code", () => {
       asked,
       forAccess: vi.fn((access: OperationAccess) => {
         asked.push(access);
-        return { nextly: { marker: access.kind } as unknown as Nextly };
+        return {
+          nextly: {
+            find: () => Promise.resolve(access.kind),
+          } as unknown as Nextly,
+        };
       }),
     };
   }
@@ -551,8 +555,8 @@ describe("the site's data handed to the operation's code", () => {
     const planContext = spiesOf(fixtures.publish).plan?.mock.calls[0][0];
     const runContext = spiesOf(fixtures.publish).run.mock.calls[0][0];
     // Each phase gets its own view of the one handle the door made.
-    expect(planContext.site.nextly.marker).toBe("person");
-    expect(runContext.site.nextly.marker).toBe("person");
+    await expect(planContext.site.nextly.find({})).resolves.toBe("person");
+    await expect(runContext.site.nextly.find({})).resolves.toBe("person");
   });
 
   it("is asked for maintenance with the maintenance access, and never for project work, which gets none", async () => {
@@ -615,7 +619,17 @@ describe("the site's data as a boundary, not a default", () => {
         findByID: method("findByID"),
         create: method("create"),
         update: method("update"),
+        delete: method("delete"),
+        updateSingle: method("updateSingle"),
         users: { find: method("users.find"), create: method("users.create") },
+        media: { find: method("media.find"), upload: method("media.upload") },
+        notices: { find: method("notices.find") },
+        releases: { find: method("releases.find") },
+        findSingle: method("findSingle"),
+        findSingles: method("findSingles"),
+        // Service getters the Direct API keeps for itself, which check no one.
+        userService: { update: method("userService.update") },
+        rbacRoleService: { assign: method("rbacRoleService.assign") },
       } as unknown as Nextly,
     };
   }
@@ -626,7 +640,7 @@ describe("the site's data as a boundary, not a default", () => {
     plan: (site: Nextly) => Promise<unknown>,
     run: (site: Nextly) => Promise<unknown> = () =>
       Promise.resolve({ id: "128" }),
-    version?: { collection: string; id: string; rev: string }
+    version?: Record<string, string>
   ) {
     spiesOf(fixtures.publish).plan?.mockImplementationOnce(async context => {
       await plan(context.site.nextly);
@@ -664,7 +678,7 @@ describe("the site's data as a boundary, not a default", () => {
     [
       "a namespace's write",
       (n: Nextly) =>
-        (n.users as unknown as { create(a: unknown): Promise<unknown> }).create(
+        (n.media as unknown as { upload(a: unknown): Promise<unknown> }).upload(
           { data: {} }
         ),
     ],
@@ -678,6 +692,31 @@ describe("the site's data as a boundary, not a default", () => {
       expect(spiesOf(fixtures.publish).run).not.toHaveBeenCalled();
     }
   );
+
+  it.each([
+    [
+      "every Single, which creates a missing one",
+      (n: Nextly) => n.findSingles({}),
+    ],
+    [
+      "a Single, which creates it when missing",
+      (n: Nextly) => n.findSingle({ slug: "site-settings" }),
+    ],
+  ])("refuses a read of %s while planning", async (_case, read) => {
+    const fake = fakeNextly();
+    const outcome = await runWith(fake.nextly, read);
+    expect(outcome).toMatchObject({ status: "failed", exitCode: 1 });
+    expect(fake.calls).toEqual([]);
+  });
+
+  it("lets the plan read a Single that it asks not to create (control)", async () => {
+    const fake = fakeNextly();
+    const outcome = await runWith(fake.nextly, n =>
+      n.findSingle({ slug: "site-settings", createIfMissing: false })
+    );
+    expect(outcome).toMatchObject({ status: "done" });
+    expect(fake.calls.map(c => c.method)).toEqual(["findSingle"]);
+  });
 
   it("lets the plan read (control)", async () => {
     const fake = fakeNextly();
@@ -713,7 +752,7 @@ describe("the site's data as a boundary, not a default", () => {
     }
   );
 
-  it("lets a call name the person it acts as (control)", async () => {
+  it("refuses a call naming the person it acts as too, with claims of its own: the handle names the caller itself", async () => {
     const fake = fakeNextly();
     const outcome = await runWith(
       fake.nextly,
@@ -723,13 +762,79 @@ describe("the site's data as a boundary, not a default", () => {
           collection: "posts",
           id: "128",
           data: {},
-          user: { id: "user-1" },
+          user: { id: "user-1", role: "super-admin" },
         })
     );
-    expect(outcome).toMatchObject({ status: "done" });
+    expect(outcome).toMatchObject({ status: "failed", exitCode: 1 });
+    expect(fake.calls).toEqual([]);
   });
 
-  it("refuses a change to the handle's own defaults", async () => {
+  it.each([
+    [
+      "a service the Direct API keeps for itself",
+      (n: Nextly) =>
+        (
+          n as unknown as {
+            userService: { update(a: unknown): Promise<unknown> };
+          }
+        ).userService.update({ id: "user-1", role: "super-admin" }),
+    ],
+    [
+      "another such service, merely reached",
+      (n: Nextly) => {
+        void (n as unknown as { rbacRoleService: unknown }).rbacRoleService;
+        return Promise.resolve();
+      },
+    ],
+    [
+      "another account's notices",
+      (n: Nextly) =>
+        (
+          n as unknown as { notices: { find(a: unknown): Promise<unknown> } }
+        ).notices.find({ userId: "someone-else" }),
+    ],
+    [
+      "a call naming an account by id",
+      (n: Nextly) =>
+        (n.releases as unknown as { find(a: unknown): Promise<unknown> }).find({
+          userId: "someone-else",
+        }),
+    ],
+    [
+      "a namespace not on the list",
+      (n: Nextly) =>
+        (n.users as unknown as { find(a: unknown): Promise<unknown> }).find({}),
+    ],
+  ])("refuses %s during a person's run", async (_case, reach) => {
+    const fake = fakeNextly();
+    const outcome = await runWith(
+      fake.nextly,
+      () => Promise.resolve(),
+      n => reach(n)
+    );
+    expect(outcome).toMatchObject({ status: "failed", exitCode: 1 });
+    expect((outcome.error as NextlyError).code).toBe("FORBIDDEN");
+    expect(fake.calls).toEqual([]);
+  });
+
+  it("lets a person's run use what the list names, at the top and in a namespace (control)", async () => {
+    const fake = fakeNextly();
+    const outcome = await runWith(
+      fake.nextly,
+      () => Promise.resolve(),
+      async n => {
+        await n.find({ collection: "posts" });
+        await (
+          n.media as unknown as { upload(a: unknown): Promise<unknown> }
+        ).upload({});
+        return { id: "128" };
+      }
+    );
+    expect(outcome).toMatchObject({ status: "done" });
+    expect(fake.calls.map(c => c.method)).toEqual(["find", "media.upload"]);
+  });
+
+  it("refuses the handle's own defaults, read or changed", async () => {
     const fake = fakeNextly();
     const outcome = await runWith(
       fake.nextly,
@@ -741,6 +846,41 @@ describe("the site's data as a boundary, not a default", () => {
     );
     expect(outcome).toMatchObject({ status: "failed", exitCode: 1 });
     expect(fake.nextly.defaultConfig.overrideAccess).toBe(false);
+  });
+
+  it("refuses a write of the plan's own entry that asks to overwrite whatever is stored", async () => {
+    const fake = fakeNextly();
+    const outcome = await runWith(
+      fake.nextly,
+      () => Promise.resolve(),
+      n =>
+        n.update({
+          collection: "posts",
+          id: "128",
+          data: { title: "A", _overwrite: true },
+        }),
+      { collection: "posts", id: "128", rev: "7" }
+    );
+    expect(outcome).toMatchObject({ status: "failed", exitCode: 1 });
+    expect(fake.calls).toEqual([]);
+  });
+
+  it("hands a Single's version the plan read to its update", async () => {
+    const fake = fakeNextly();
+    const outcome = await runWith(
+      fake.nextly,
+      () => Promise.resolve(),
+      async n => {
+        await n.updateSingle({ slug: "site-settings", data: { title: "A" } });
+        await n.updateSingle({ slug: "footer", data: { title: "B" } });
+        return { id: "128" };
+      },
+      { single: "site-settings", rev: "4" }
+    );
+    expect(outcome).toMatchObject({ status: "done" });
+    expect(
+      fake.calls.map(c => (c.args.data as { _rev?: string })._rev)
+    ).toEqual(["4", undefined]);
   });
 
   it("hands the version the plan read to the write of the plan's own entry, and to no other", async () => {
@@ -1332,11 +1472,11 @@ describe("a run bound to a plan", () => {
         },
       }
     );
-    expect(outcome).toMatchObject({
-      status: "refused",
-      exitCode: 2,
-      error: refusal,
-    });
+    // Still the stopped run's own refusal, which says earlier writes were
+    // kept; only the plan is withheld.
+    expect(outcome).toMatchObject({ status: "refused", exitCode: 2 });
+    expect(codeOf(outcome)).toBe("OPERATION_STOPPED_AT_CHANGED_TARGET");
+    expect(wordsOf(outcome)).toContain("were kept");
     expect(outcome.plan).toBeUndefined();
     expect(JSON.stringify(outcome)).not.toContain("Edited meanwhile");
     // Asked once for the run, then about the fresh plan as a dry run.
@@ -1344,6 +1484,39 @@ describe("a run bound to a plan", () => {
       ["change", false],
       ["critical", true],
     ]);
+  });
+
+  it("keeps the stopped run's refusal, which says what it kept, where the rules fail on the fresh plan", async () => {
+    const planned = await planOf();
+    spiesOf(fixtures.publish).run.mockImplementationOnce(() =>
+      Promise.reject(
+        new NextlyError({
+          code: "STALE_VERSION",
+          publicMessage: "This entry changed since it was read.",
+        })
+      )
+    );
+    let calls = 0;
+    const outcome = await list.run(
+      {
+        operation: "posts.publish",
+        input: { id: "128" },
+        door: "local",
+        caller: personCaller(world, ALL_PERMISSIONS),
+        boundTo: { planId: planned.id, fingerprint: planned.fingerprint },
+      },
+      {
+        approval: {
+          decide: () =>
+            ++calls === 1
+              ? Promise.resolve({ kind: "run" })
+              : Promise.reject(new Error("rules unreachable")),
+        },
+      }
+    );
+    expect(outcome).toMatchObject({ status: "refused", exitCode: 2 });
+    expect(codeOf(outcome)).toBe("OPERATION_STOPPED_AT_CHANGED_TARGET");
+    expect(outcome.plan).toBeUndefined();
   });
 
   it("ends any other failure of the owning service as a failure, with exit 1 (control)", async () => {
@@ -1472,6 +1645,35 @@ describe("an operation's own code going wrong", () => {
     );
     expect(outcome).toMatchObject({ status: "failed", exitCode: 1, error });
     expect(outcome.plan).toBeUndefined();
+    expect(spiesOf(fixtures.publish).run).not.toHaveBeenCalled();
+  });
+
+  it("ends a run whose asker turns out unresolved by the time the rules are asked as a failure, never a throw", async () => {
+    // A door's caller written in plain JavaScript, whose kind changes once it
+    // has been asked about a permission.
+    let asked = false;
+    const inner = personCaller(world, ALL_PERMISSIONS);
+    const flipping = {
+      get kind() {
+        return asked ? "unresolved" : "person";
+      },
+      person: inner.person,
+      holds: (permission: string) => {
+        asked = true;
+        return inner.holds(permission);
+      },
+      isSuperAdmin: inner.isSuperAdmin,
+    } as unknown as RunCaller;
+    const outcome = await list.run(
+      {
+        operation: "posts.publish",
+        input: { id: "128" },
+        door: "local",
+        caller: flipping,
+      },
+      { approval: recordingRules(world) }
+    );
+    expect(outcome).toMatchObject({ status: "failed", exitCode: 1 });
     expect(spiesOf(fixtures.publish).run).not.toHaveBeenCalled();
   });
 

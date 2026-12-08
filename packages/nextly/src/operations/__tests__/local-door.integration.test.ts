@@ -435,6 +435,9 @@ describe.each(getConfiguredTestDialects())("the local door (%s)", dialect => {
     });
   });
 
+  // SQLite serialises writers: no other save can commit while the operation's
+  // save holds its transaction, so this race can't happen there. Its stale
+  // case is the sequential one above, which runs on SQLite too.
   it.skipIf(dialect === "sqlite")(
     "stops at a write whose entry was changed inside the service's own transaction, returning the fresh plan",
     async () => {

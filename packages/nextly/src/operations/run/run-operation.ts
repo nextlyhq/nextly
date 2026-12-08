@@ -368,7 +368,15 @@ async function changedPlanRefusal(
   dependencies: OperationRunDependencies
 ): Promise<OperationRunOutcome> {
   const answer = await rulesAnswer(op, request, fresh, true, dependencies);
-  if ("outcome" in answer) return answer.outcome;
+  if ("outcome" in answer) {
+    // A run stopped mid-way keeps its own refusal, which says what it kept;
+    // the rules' refusal only withholds the plan. One that changed nothing
+    // reports the rules' refusal, as a dry run of it would.
+    // Whether the rules refused the fresh plan or failed on it.
+    return error.code === "OPERATION_STOPPED_AT_CHANGED_TARGET"
+      ? ended("refused", { error })
+      : answer.outcome;
+  }
   return {
     status: "refused",
     exitCode: RUN_EXIT_CODES.refused,
@@ -447,14 +455,17 @@ async function rulesAnswer(
 ): Promise<
   Exclude<ApprovalAnswer, { kind: "refuse" }> | { outcome: OperationRunOutcome }
 > {
-  const question = approvalQuestion(
-    op,
-    request,
-    plan,
-    request.dryRun === true || stale
-  );
+  let question: ApprovalQuestion;
   let given: unknown;
   try {
+    // Inside the `try`, with the asking itself: a question that can't be put
+    // (an asker the door could not settle) ends the run as a failure.
+    question = approvalQuestion(
+      op,
+      request,
+      plan,
+      request.dryRun === true || stale
+    );
     given = await dependencies.approval.decide(question);
   } catch (error) {
     return { outcome: ended("failed", { error }) };

@@ -26,6 +26,7 @@ import { LOCAL_AND_DEPLOY_APPROVALS } from "../run/approval";
 import { localCaller } from "../run/local-door";
 import type { OperationRunOutcome } from "../run/request";
 
+import { writeOperation } from "./fixtures";
 import { coreFixtures, newWorld, runFixtures, spiesOf } from "./run-fixtures";
 
 const database = vi.hoisted(() => ({
@@ -171,4 +172,29 @@ describe("a permission not spelled as stored", () => {
       await expect(caller.holds(permission)).resolves.toBe(false);
     }
   );
+});
+
+describe("a permission spelled as stored", () => {
+  it("is read by one rule: what the list accepts at start-up, the door asks the gate about", async () => {
+    const permission = "update-blog_posts";
+    // The list's start-up check accepts it.
+    const accepted = await assembleOperationList({
+      core: [
+        writeOperation({
+          permission: { kind: "permission", name: permission },
+        }),
+      ],
+    });
+    expect(accepted.byId("posts.publish")?.permission).toEqual({
+      kind: "permission",
+      name: permission,
+    });
+    // And the door takes it to the gate, which here is the adapter it must
+    // not reach: reaching it is the proof the spelling was accepted.
+    const caller = localCaller(UNREACHED, { kind: "person", person: ADA }, {});
+    if (caller.kind !== "person") throw new Error("no person");
+    await expect(caller.holds(permission)).rejects.toThrow(
+      "the adapter was reached"
+    );
+  });
 });

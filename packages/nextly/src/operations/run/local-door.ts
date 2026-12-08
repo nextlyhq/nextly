@@ -22,6 +22,7 @@ import { Nextly } from "../../direct-api/nextly";
 import type { RuleContextConfig } from "../../init/code-rule-context";
 import type { AccessOperation } from "../../services/access/types";
 import { isSuperAdminOrRefuse } from "../../services/lib/permissions";
+import { isStoredPermission } from "../start-up-checks";
 
 import type { RunCaller, SiteHandles } from "./request";
 
@@ -34,9 +35,6 @@ const ENTITY_ACTIONS: ReadonlySet<string> = new Set<AccessOperation>([
   "publish",
   "unpublish",
 ]);
-
-/** `<action>-<resource>`: an action of lower-case letters, a hyphen, then a resource. */
-const STORED_PERMISSION = /^([a-z]+)-([a-z0-9][a-z0-9-]*)$/;
 
 /**
  * What holding `permission`, spelled as stored (`update-posts`), asks of the
@@ -52,9 +50,12 @@ function needOf(
   permission: string,
   config: RuleContextConfig
 ): CommandNeed | undefined {
-  const spelled = STORED_PERMISSION.exec(permission);
-  if (spelled === null) return undefined;
-  const [, action, resource] = spelled;
+  // The list's own rule for a stored permission's spelling, so the two can't
+  // disagree about what is one.
+  if (!isStoredPermission(permission)) return undefined;
+  const split = permission.indexOf("-");
+  const action = permission.slice(0, split);
+  const resource = permission.slice(split + 1);
   if (ENTITY_ACTIONS.has(action)) {
     const kind = (config.collections ?? []).some(c => c.slug === resource)
       ? "collection"

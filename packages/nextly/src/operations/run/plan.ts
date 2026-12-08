@@ -70,19 +70,21 @@ function draftProblem(draft: unknown): string | undefined {
     return "its target is not an object";
   }
   if (draft.version !== undefined && !isVersion(draft.version)) {
-    return "its version does not name a collection, an entry and a version, each as text";
+    return "its version does not name an entry or a Single, and a version, each as text";
   }
   return undefined;
 }
 
-/** Whether `value` names an entry and the version read of it, each as text. */
+/**
+ * Whether `value` names an entry or a Single, and the version read of it,
+ * each as text, and nothing else.
+ */
 function isVersion(value: unknown): value is OperationPlanVersion {
-  return (
-    isObject(value) &&
-    typeof value.collection === "string" &&
-    typeof value.id === "string" &&
-    typeof value.rev === "string"
-  );
+  if (!isObject(value) || typeof value.rev !== "string") return false;
+  const keys = Object.keys(value).sort().join(",");
+  return keys === "collection,id,rev"
+    ? typeof value.collection === "string" && typeof value.id === "string"
+    : keys === "rev,single" && typeof value.single === "string";
 }
 
 /**

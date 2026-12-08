@@ -252,24 +252,29 @@ export interface OperationPlanDraft {
    */
   readonly target: Readonly<Record<string, unknown>>;
   /**
-   * The entry the run writes and the version (`_rev`) the plan read of it.
-   * The run's handle hands that version to its write of that entry, so the
+   * The entry or Single the run writes, and the version (`_rev`) the plan
+   * read of it. The run's handle hands that version to its update (or
+   * publish, of an entry) and refuses one that asks to overwrite, so the
    * owning service refuses the write, inside its own transaction, when the
-   * entry changed since the plan; an operation need not pass it itself.
+   * target changed since the plan; an operation need not pass it itself. A
+   * delete takes no version.
    */
   readonly version?: OperationPlanVersion;
 }
 
 /**
- * An entry and the version of it a plan read.
+ * What a plan read the version of, and that version: an entry of a
+ * collection, or a Single.
  *
  * @experimental
  */
-export interface OperationPlanVersion {
-  readonly collection: string;
-  readonly id: string;
-  readonly rev: string;
-}
+export type OperationPlanVersion =
+  | {
+      readonly collection: string;
+      readonly id: string;
+      readonly rev: string;
+    }
+  | { readonly single: string; readonly rev: string };
 
 /**
  * A run's plan: what the run would do and set off, the run's level, an ID,
