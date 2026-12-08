@@ -133,6 +133,46 @@ describe("the scheduled work alert in the Inbox", () => {
     ).toHaveLength(1);
   });
 
+  it("has the Inbox asked again when the pass answers after the alert has gone", async () => {
+    let answer: () => void = () => {};
+    fetcher.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === "/jobs/run" && init?.method === "POST") {
+        // Held until the row has gone, as a popover closed mid-pass is.
+        await new Promise<void>(resolve => {
+          answer = resolve;
+        });
+        return {
+          message: "Background job pass completed.",
+          item: { claimed: 1, done: 1, failed: 0, retried: 0, unrecorded: 0 },
+        };
+      }
+      throw new Error(`unexpected request ${path}`);
+    });
+    const client = createTestQueryClient();
+    const askedAgain = vi.spyOn(client, "invalidateQueries");
+    const { unmount } = render(
+      <InboxRow notice={RUNNER} onFollowLink={() => {}} />,
+      { queryClient: client }
+    );
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Run now" }, { timeout: 5000 })
+    );
+    await waitFor(() =>
+      expect(
+        fetcher.mock.calls.filter(([path]) => path === "/jobs/run")
+      ).toHaveLength(1)
+    );
+    unmount();
+    // The control: nothing has asked the Inbox again before the pass answers.
+    expect(askedAgain).not.toHaveBeenCalledWith({ queryKey: NOTICES_KEY });
+
+    answer();
+    await waitFor(
+      () => expect(askedAgain).toHaveBeenCalledWith({ queryKey: NOTICES_KEY }),
+      { timeout: 5000 }
+    );
+  });
+
   it("shows no Run now to someone who may not run background jobs", async () => {
     canFor.mockImplementation(slug => slug !== "manage-background-jobs");
     renderRow(RUNNER);
