@@ -331,7 +331,14 @@ describe("publishing", () => {
 
 describe("assertNoticeAudiencesExist", () => {
   const site = (collected: { action: string; resource: string }[] = []) => ({
-    collections: [{ slug: "invoices" }],
+    collections: [
+      { slug: "invoices" },
+      // A collection with a review workflow, whose step adds `approve`.
+      {
+        slug: "articles",
+        workflow: { steps: [{ permission: "approve" }] } as never,
+      },
+    ],
     singles: [{ slug: "billing-settings" }],
     // Core's own, as the seeder lists them: a few, by action and resource.
     core: [
@@ -367,6 +374,21 @@ describe("assertNoticeAudiencesExist", () => {
     ["core's own", { action: "read", resource: "users" }],
   ])("accepts %s", (_what, audience) => {
     expect(audienceRefusal(audience)).toBeNull();
+  });
+
+  it("accepts a permission an attached workflow adds, as the seeder creates it", () => {
+    expect(
+      audienceRefusal({ action: "approve", resource: "articles" })
+    ).toBeNull();
+    // The workflow adds it to its own collection only.
+    expect(
+      named(
+        audienceRefusal({
+          action: "approve",
+          resource: "invoices",
+        }) as NextlyError
+      ).reason
+    ).toBe("plugin-notice-kind-audience-unknown");
   });
 
   it("accepts a permission a plugin declares", () => {

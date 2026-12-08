@@ -18,10 +18,7 @@
  *
  * @module plugins/validate-notice-kinds
  */
-import {
-  COLLECTION_SEEDED_ACTIONS,
-  SINGLE_SEEDED_ACTIONS,
-} from "../domains/auth/services/entity-permission-spelling";
+import { configuredEntityPermissions } from "../domains/auth/services/entity-permission-spelling";
 import {
   type AnyPluginNoticeKind,
   CORE_NOTICE_NAMESPACES,
@@ -29,6 +26,7 @@ import {
   noticeNamespaceOf,
   type PluginNoticeKind,
 } from "../domains/notices/notice-kinds";
+import type { Workflow } from "../domains/workflows/types";
 import { permissionSlug } from "../schemas/_zod/rbac";
 
 import type { PluginDefinition } from "./plugin-context";
@@ -228,9 +226,9 @@ function refused(
 
 /** The permissions a site has at start, as far as an audience may name one. */
 interface SitePermissions {
-  /** The config's entities, a plugin's included. */
-  collections?: ReadonlyArray<{ slug: string }>;
-  singles?: ReadonlyArray<{ slug: string }>;
+  /** The config's entities, a plugin's included, each with its workflow. */
+  collections?: ReadonlyArray<{ slug: string; workflow?: Workflow }>;
+  singles?: ReadonlyArray<{ slug: string; workflow?: Workflow }>;
   /** Core's own (`SYSTEM_PERMISSIONS`). */
   core: ReadonlyArray<{ action: string; resource: string }>;
   /** Those the app and the plugins declare, as the collector keeps them. */
@@ -266,13 +264,17 @@ export function assertNoticeAudiencesExist(
   const known = new Set<string>([
     ...site.core.map(each => permissionKey(each.action, each.resource)),
     ...site.collected.map(each => permissionKey(each.action, each.resource)),
+    // The entities' own, as the seeder creates them: built-in, and those an
+    // attached workflow adds.
     ...(site.collections ?? []).flatMap(entity =>
-      COLLECTION_SEEDED_ACTIONS.map(action =>
-        permissionKey(action, entity.slug)
+      configuredEntityPermissions("collection", entity).map(each =>
+        permissionKey(each.action, each.resource)
       )
     ),
     ...(site.singles ?? []).flatMap(entity =>
-      SINGLE_SEEDED_ACTIONS.map(action => permissionKey(action, entity.slug))
+      configuredEntityPermissions("single", entity).map(each =>
+        permissionKey(each.action, each.resource)
+      )
     ),
   ]);
   for (const plugin of plugins) {

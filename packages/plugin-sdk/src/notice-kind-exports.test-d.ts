@@ -19,6 +19,7 @@ import {
   type NoticeIntent,
   type NoticeKind,
   type PluginContext,
+  type PluginTransaction,
 } from "@nextlyhq/plugin-sdk";
 
 // The two intents, exactly: there is no third, and so no promotional one.
@@ -149,7 +150,9 @@ if (notices !== undefined) {
   expectTypeOf<RecordPaid>().not.toExtend<
     (
       kind: typeof paid,
-      input: ForYouInput<{ number: string }> & { tx: object }
+      // The handle a `ctx.db.transaction` callback receives, as a caller
+      // would pass it: refused only if `tx` admits no handle at all.
+      input: ForYouInput<{ number: string }> & { tx: PluginTransaction }
     ) => Promise<unknown>
   >();
   // An alert goes to everyone with its audience, and names nobody: `record`
