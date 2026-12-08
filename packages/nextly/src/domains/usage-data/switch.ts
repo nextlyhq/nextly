@@ -316,3 +316,30 @@ async function insertedAs(
   const landed = storedSwitchOf(await meta.getEntry(key, tx));
   return landed?.changeId === value.changeId;
 }
+
+/**
+ * Store the switch as the first administrator's account is made: `enabled`
+ * as given, with `via` saying how that account was made, and no one's id,
+ * since the account does not exist yet. Overwrites any value already there,
+ * because the first administrator is the one who decides. Records no
+ * activity row: a starting value is not a change anyone made.
+ *
+ * @experimental
+ */
+export async function storeFirstAdminSwitch(
+  meta: Pick<MetaService, "set">,
+  input: {
+    enabled: boolean;
+    via: Exclude<UsageSwitchVia, "settings">;
+    now?: Date;
+  }
+): Promise<void> {
+  const record: StoredSwitch = {
+    changeId: randomUUID(),
+    enabled: input.enabled,
+    changedAt: (input.now ?? new Date()).toISOString(),
+    changedBy: null,
+    via: input.via,
+  };
+  await meta.set(USAGE_META_KEYS.enabled, record);
+}

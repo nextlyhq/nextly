@@ -15,6 +15,7 @@ import { parseApiError } from "@admin/lib/api/parseApiError";
 import {
   flattenQueueItems,
   itemKeyOf,
+  nextArrivedItem,
   nextItemAfter,
   withoutItem,
   type QueueDocumentFields,
@@ -259,6 +260,43 @@ describe("the queue's items, as a sequence", () => {
     expect(left.map(i => i.field)).toEqual(["summary", "headline"]);
     expect(withoutItem(items, "no such key")).toHaveLength(3);
   });
+
+  it("goes on at an item a page asked for after its save lists again, and past one that page predates", () => {
+    const items = flattenQueueItems([row, single]);
+    // About's title was saved earlier in the run, once two pages were asked.
+    const savedBefore = new Map([[itemKeyOf(items[0]), 2]]);
+    const saved = "collection:pages:a1#nope";
+    // A page asked for after that save lists the field again: the server says
+    // it is still work, and it is let go, as the list lets it go.
+    expect(
+      nextArrivedItem([{ items: [row, single], asked: 3 }], saved, savedBefore)
+    ).toEqual(items[0]);
+    // A page the save's own count already covers cannot say so: the field
+    // stays held, and the one after it is next.
+    expect(
+      nextArrivedItem([{ items: [row, single], asked: 2 }], saved, savedBefore)
+    ).toEqual(items[1]);
+    // The field just saved is never next, whatever lists it; and a field
+    // saved in no run is asked nothing.
+    expect(
+      nextArrivedItem(
+        [{ items: [row, single], asked: 3 }],
+        itemKeyOf(items[0]),
+        undefined
+      )
+    ).toEqual(items[1]);
+    // A page with nothing to go on at is followed past.
+    expect(
+      nextArrivedItem(
+        [
+          { items: [], asked: 3 },
+          { items: [single], asked: 4 },
+        ],
+        saved,
+        undefined
+      )
+    ).toEqual(items[2]);
+  });
 });
 
 describe("the queue's address", () => {
@@ -358,6 +396,11 @@ describe("the queue's list", () => {
     expect(words(button.getAttribute("aria-label")).startsWith(shown)).toBe(
       true
     );
+    // The state is one of the admin's badges, in a look the badge has: a
+    // variant it does not have would draw as plain words.
+    expect(
+      within(button).getByText("Missing").closest("[data-slot]")
+    ).toHaveAttribute("data-slot", "badge.default");
     await userEvent.click(button);
     expect(onSelect).toHaveBeenCalledWith(
       expect.objectContaining({ field: "title", title: "About" })
@@ -762,6 +805,57 @@ describe("the queue's item", () => {
     expect(api.update).not.toHaveBeenCalled();
   });
 
+  it("keeps the item for words typed while Keep current was on its way", async () => {
+    const { QueueItem } = await import("../QueueItem");
+    const onSaved = vi.fn();
+    // The request that marks the translation reviewed answers once the test
+    // lets it, as a slow one would.
+    let answered: () => void = () => {};
+    review.keep.mockImplementationOnce(
+      () =>
+        new Promise<void>(resolve => {
+          answered = resolve;
+        })
+    );
+    renderWithProviders(
+      <QueueItem
+        item={ITEM}
+        target={{ code: "es", label: "Spanish", rtl: false }}
+        defaultLocale="en"
+        onSaved={onSaved}
+        onSkipped={() => {}}
+        onDirtyChange={() => {}}
+      />
+    );
+    const group = await screen.findByRole("group", { name: "Title" });
+    await userEvent.click(
+      within(group).getByRole("button", { name: "What changed: Title" })
+    );
+    await screen.findByRole("group", { name: "Out of date: Title" });
+    await userEvent.click(
+      screen.getByRole("button", { name: "Keep current: Title" })
+    );
+    await waitFor(() => expect(review.keep).toHaveBeenCalledOnce());
+    // The field stays editable while the request is on its way, and the
+    // translator goes on typing into it.
+    const input = within(group).getByRole("textbox", { name: "Title" });
+    await userEvent.type(input, " más");
+    await screen.findByText(
+      "You've changed this translation. Saving it marks it up to date."
+    );
+
+    // Kept, and the document read again for it.
+    const reads = api.findByID.mock.calls.length;
+    answered();
+    await waitFor(() =>
+      expect(api.findByID.mock.calls.length).toBeGreaterThan(reads)
+    );
+    await new Promise(resolve => setTimeout(resolve, 100));
+    // The run stays: the words typed since are not saved.
+    expect(onSaved).not.toHaveBeenCalled();
+    expect(input).toHaveValue("Sobre más");
+  });
+
   it("offers no review under a field that is not out of date", async () => {
     api.entryUnits.mockResolvedValue([
       { ...UNITS[0], outOfDate: false },
@@ -957,6 +1051,121 @@ describe("the queue's item", () => {
     expect(navigation.setSearchParams).not.toHaveBeenCalledWith({
       document: null,
       field: null,
+    });
+  });
+
+  it("goes on to an item a page asked for after an earlier save lists again, though that save held it", async ({
+    onTestFinished,
+  }) => {
+    const document = (id: string, title: string) => ({
+      kind: "collection",
+      collection: "pages",
+      collectionLabel: "Pages",
+      id,
+      title,
+      updatedAt: "2026-12-06T10:00:00.000Z",
+      fields: [{ name: "title", label: "Title", state: "outOfDate" }],
+    });
+    const page = (
+      items: ReturnType<typeof document>[],
+      nextCursor?: string
+    ) => ({
+      items,
+      meta: {
+        total: 3,
+        limit: 50,
+        ...(nextCursor === undefined ? {} : { nextCursor }),
+      },
+    });
+    // About's title is saved first: the first page, asked for again after
+    // that save, no longer lists it, so it stays held off the list. Contact's
+    // is saved next, which asks for the second page: that lists About again,
+    // still work, and Deals after it.
+    let saved = 0;
+    api.update.mockImplementation(() => {
+      saved += 1;
+      return Promise.resolve({ item: { ...WRITTEN, _rev: "3.es:2" } });
+    });
+    const { protectedApi } = await import("@admin/lib/api/protectedApi");
+    const realGet = protectedApi.get;
+    const get = vi
+      .spyOn(protectedApi, "get")
+      .mockImplementation(
+        <T,>(path: string): Promise<T> =>
+          !path.startsWith("/translations/fields")
+            ? realGet<T>(path)
+            : Promise.resolve(
+                (path.includes("cursor=next")
+                  ? page([document("a1", "About"), document("a3", "Deals")])
+                  : saved === 0
+                    ? page(
+                        [document("a1", "About"), document("a2", "Contact")],
+                        "next"
+                      )
+                    : page([document("a2", "Contact")], "next")) as T
+              )
+      );
+    onTestFinished(() => get.mockRestore());
+    const { TranslationQueue } = await import("../TranslationQueue");
+    const view = renderWithProviders(
+      <TranslationQueue
+        localeParam="es"
+        work="outOfDate"
+        documentParam={{ kind: "collection", slug: "pages", id: "a1" }}
+        fieldParam="title"
+      />
+    );
+    let group = await screen.findByRole("group", { name: "Title" });
+    await userEvent.type(
+      within(group).getByRole("textbox", { name: "Title" }),
+      " (1)"
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Save and next" })
+    );
+    await waitFor(() => expect(api.update).toHaveBeenCalledOnce());
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", {
+          name: "Title, Out of date, About, in Pages",
+        })
+      ).toBeNull()
+    );
+
+    view.rerender(
+      <TranslationQueue
+        localeParam="es"
+        work="outOfDate"
+        documentParam={{ kind: "collection", slug: "pages", id: "a2" }}
+        fieldParam="title"
+      />
+    );
+    group = await screen.findByRole("group", { name: "Title" });
+    await waitFor(() =>
+      expect(within(group).getByRole("textbox", { name: "Title" })).toHaveValue(
+        "Sobre"
+      )
+    );
+    await userEvent.type(
+      within(group).getByRole("textbox", { name: "Title" }),
+      " (2)"
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Save and next" })
+    );
+    // The second page lists About again, asked for after its save: it is the
+    // next item, not one the earlier hold skips in favour of Deals.
+    await waitFor(
+      () =>
+        expect(navigation.setSearchParams).toHaveBeenCalledWith({
+          document: "collection:pages:a1",
+          field: "title",
+        }),
+      { timeout: 5000 }
+    );
+    expect(navigation.setSearchParams).not.toHaveBeenCalledWith({
+      document: "collection:pages:a3",
+      field: "title",
     });
   });
 

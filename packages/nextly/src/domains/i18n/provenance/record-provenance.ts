@@ -1241,8 +1241,16 @@ export async function recordWrittenValues(
  * written or reviewed.
  *
  * The source's value of each, where no record describes it, is recorded as of unknown origin, so
- * there is a value to find moved. A field whose source value cannot be recorded (blank, or not
- * reading back as written) is left to the stamp, as before.
+ * there is a value to find moved. A field whose source holds no value is left to the stamp, as
+ * before. One whose source holds a value no record can be made of, because it does not read back
+ * as written, is recorded as behind all the same: the stamp says so here, and it is the stamp this
+ * write moves, so nothing else would say it after.
+ *
+ * A container is never read whole. One no record of its own describes is taken by its texts: each
+ * that no record describes is recorded as a field kept whole is, by its path. Left to the stamp,
+ * a group or repeater a save gives no value would leave the out-of-date work with the stamp that
+ * save moves, and nobody would have looked at it. A container whose own record stands is left to
+ * it, as its texts are.
  *
  * @experimental
  */
@@ -1253,6 +1261,8 @@ export async function recordUnrecordedBehind(args: {
   defaultLocale: string;
   /** The language's translated fields kept whole, by name, that the write gives no value. */
   fields: readonly string[];
+  /** The language's containers, by name, that the write gives no value. */
+  containers?: readonly string[];
   /** Reads each language's stored values on the write's transaction, before the write. */
   sources: WriteSources;
   /** The language the stamp holds this one behind, or `null` where it is not behind it. */
@@ -1260,13 +1270,32 @@ export async function recordUnrecordedBehind(args: {
   now?: Date;
 }): Promise<void> {
   const { document, locale, sources } = args;
-  if (locale === args.defaultLocale || args.fields.length === 0) return;
+  if (locale === args.defaultLocale) return;
   const recorded = await liveFingerprints(sources.db, document, locale);
-  const unrecorded = args.fields.filter(field => !recorded.has(field));
+  const fields = args.fields.filter(field => !recorded.has(field));
+  const containers = (args.containers ?? []).filter(
+    container => !recorded.has(container)
+  );
+  if (fields.length === 0 && containers.length === 0) return;
+  const own = await sources.read(locale);
+  const unrecorded = [
+    ...fields,
+    ...containers.flatMap(container =>
+      [...own.keys()].filter(
+        path =>
+          isTextPath(path) &&
+          fieldOfPath(path) === container &&
+          !recorded.has(path)
+      )
+    ),
+  ].filter(
+    // A path the provenance table cannot hold is left out, as an ordinary
+    // write leaves it out (`withTexts`), rather than failing the save.
+    path => path.length <= TRANSLATION_PROVENANCE_FIELD_PATH_LENGTH
+  );
   if (unrecorded.length === 0) return;
   const sourceLocale = await args.behindOf();
   if (sourceLocale === null || sourceLocale === locale) return;
-  const own = await sources.read(locale);
   const held = new Map<string, string>();
   for (const field of unrecorded) {
     const stored = own.get(field);
@@ -1306,8 +1335,19 @@ export async function recordUnrecordedBehind(args: {
       now
     );
   }
+  const source = await sources.read(sourceLocale);
   for (const [fieldPath, fingerprint] of held) {
-    if (!sourceRecorded.has(fieldPath) && !found.has(fieldPath)) continue;
+    // A source whose value is recorded names a version to find moved. One
+    // that holds a value no record can be made of is a source still: the
+    // stamp says the value is behind it, and the stamp is what this write
+    // moves. Only a source that holds no value leaves its translation to
+    // the stamp.
+    if (
+      !sourceRecorded.has(fieldPath) &&
+      isBlankValue(source.get(fieldPath)?.value)
+    ) {
+      continue;
+    }
     await recordUnknownOrigin(
       sources.db,
       document,

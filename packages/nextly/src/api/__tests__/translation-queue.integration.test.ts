@@ -116,9 +116,14 @@ vi.mock(
 );
 
 import { expireCompanionReadiness } from "../../domains/i18n/runtime/companion-readiness";
+import { registerHook, unregisterHook } from "../../hooks";
+import type { HookHandler } from "../../hooks/types";
 import { TRANSLATION_PROVENANCE_TABLE } from "../../schemas/translation-provenance";
-import { userWhoMay } from "../../__tests__/fixtures/permission-holders";
-import { defineCollection, defineSingle, text } from "../../config";
+import {
+  grantTo,
+  userWhoMay,
+} from "../../__tests__/fixtures/permission-holders";
+import { defineCollection, defineSingle, repeater, text } from "../../config";
 import { createTestNextly, type TestNextly } from "../../plugins/test-nextly";
 import type { CollectionsHandler } from "../../services/collections-handler";
 
@@ -510,6 +515,83 @@ describe("the translation queue, per field", () => {
     expect(pageIds.sort()).toEqual([...ids].sort());
   });
 
+  it("starts its next page after the last row its read returned, though a read hook turns the page around", async () => {
+    const t = await boot();
+    const [oldest, middle, newest] = [
+      await createPage(t, { title: "C" }),
+      await createPage(t, { title: "B" }),
+      await createPage(t, { title: "A" }),
+    ];
+    // Stamped one after another, ten seconds apart: A is the most recent.
+    const adapter = t.adapter as unknown as {
+      executeQuery(statement: string): Promise<unknown>;
+    };
+    await adapter.executeQuery("UPDATE dc_pages SET updated_at = 1767225600");
+    await adapter.executeQuery(
+      `UPDATE dc_pages SET updated_at = 1767225580 WHERE id = '${oldest}'`
+    );
+    await adapter.executeQuery(
+      `UPDATE dc_pages SET updated_at = 1767225590 WHERE id = '${middle}'`
+    );
+    // A read hook hands each page back oldest first.
+    const turnAround: HookHandler = ctx =>
+      [...(ctx.data as Record<string, unknown>[])].reverse();
+    registerHook("afterRead", "pages", turnAround);
+
+    try {
+      const pages = await wholeQueue("locale=de&state=missing&limit=2");
+      // The first read returns A then B, and the hook turns them around. The
+      // queue sets its page back in its own order, and the next page starts
+      // after B, the last row the read returned: taken after the last row the
+      // hook left, it would start after A and ask for B again.
+      expect(pages.flatMap(p => p.items).map(d => d.id)).toEqual([
+        newest,
+        middle,
+        oldest,
+      ]);
+    } finally {
+      unregisterHook("afterRead", "pages", turnAround);
+    }
+  });
+
+  it("starts its next page after the last row its read returned, though a read hook hands back fewer", async () => {
+    const t = await boot();
+    const [oldest, middle, newest] = [
+      await createPage(t, { title: "C" }),
+      await createPage(t, { title: "B" }),
+      await createPage(t, { title: "A" }),
+    ];
+    const adapter = t.adapter as unknown as {
+      executeQuery(statement: string): Promise<unknown>;
+    };
+    await adapter.executeQuery("UPDATE dc_pages SET updated_at = 1767225600");
+    await adapter.executeQuery(
+      `UPDATE dc_pages SET updated_at = 1767225580 WHERE id = '${oldest}'`
+    );
+    await adapter.executeQuery(
+      `UPDATE dc_pages SET updated_at = 1767225590 WHERE id = '${middle}'`
+    );
+    // A read hook hands back only the first row of each page.
+    const firstOnly: HookHandler = ctx =>
+      (ctx.data as Record<string, unknown>[]).slice(0, 1);
+    registerHook("afterRead", "pages", firstOnly);
+
+    try {
+      const pages = await wholeQueue("locale=de&state=missing&limit=2");
+      // The first read fills its limit with A and B, and the hook hands back A
+      // alone. B stays out, as the hook means it to, and the read is not at
+      // its end: the next page starts after B and reaches C. Counted after the
+      // hook, the read would look too short for its limit, and C would never
+      // be reached.
+      expect(pages.flatMap(p => p.items).map(d => d.id)).toEqual([
+        newest,
+        oldest,
+      ]);
+    } finally {
+      unregisterHook("afterRead", "pages", firstOnly);
+    }
+  });
+
   it("answers in the canonical list envelope, its paging flags agreeing with the cursor", async () => {
     const t = await boot();
     // Notes, whose fields carry no read rule, so their own count is the total.
@@ -830,8 +912,96 @@ describe("the translation queue, per field", () => {
     }
   });
 
+  it("counts no document whose every field a collection read rule withholds, though the collection's own count finds it", async () => {
+    current = await createTestNextly({
+      collections: [
+        defineCollection({
+          slug: "memos",
+          localized: true,
+          // Readable in German, the language worked on, and in no other: the
+          // English source is withheld from every field of every row, so no
+          // field of theirs may be read, though each row itself may be.
+          access: { read: ({ locale }) => locale !== "en" },
+          fields: [text({ name: "body", localized: true })],
+        }),
+      ],
+      localization: { locales: ["en", "de"], defaultLocale: "en" },
+    });
+    const t = current;
+    await userWhoMay(t, "u1", "read", ["memos"]);
+    for (const body of ["Withheld", "Withheld too"]) {
+      await t.nextly.create({
+        collection: "memos",
+        locale: "en",
+        data: { body },
+      });
+    }
+
+    const { items, meta } = await queue("locale=de&state=missing");
+    expect(items).toEqual([]);
+    // The collection's own count finds both documents, whose German is blank.
+    // Neither holds a field the caller may read, so neither is work: the
+    // count is trusted for a page only that kept every row it read.
+    expect(meta.total).toBe(0);
+  });
+
+  it("keeps a repeater a save leaves out in the out-of-date work, as a field kept whole", async () => {
+    current = await createTestNextly({
+      collections: [
+        defineCollection({
+          slug: "guides",
+          localized: true,
+          access: { read: () => true },
+          fields: [
+            text({ name: "title", localized: true }),
+            repeater({ name: "steps", fields: [text({ name: "caption" })] }),
+          ],
+        }),
+      ],
+      localization: { locales: ["en", "de"], defaultLocale: "en" },
+    });
+    const t = current;
+    await userWhoMay(t, "u1", "read", ["guides"]);
+    const { entry } = writerOf(t, "guides");
+    const id = await createIn(t, "guides", {
+      title: "Start",
+      steps: [{ id: "r1", caption: "Open" }],
+    });
+    await entry(id, "de", {
+      title: "Anfang",
+      steps: [{ id: "r1", caption: "Öffnen" }],
+    });
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    await entry(id, "en", {
+      title: "Begin",
+      steps: [{ id: "r1", caption: "Open it" }],
+    });
+    // Every record forgotten, as values written before any was kept: the
+    // German is out of date by its stamp alone.
+    await (
+      t.adapter as unknown as {
+        executeQuery(statement: string): Promise<unknown>;
+      }
+    ).executeQuery(
+      `DELETE FROM nextly_translation_provenance WHERE entry_id = '${id}'`
+    );
+    // The title alone is saved, which moves the language's stamp and leaves
+    // the repeater out.
+    await entry(id, "de", { title: "Anfang" });
+
+    const { items } = await queue("locale=de&state=outOfDate");
+    // The title is current now. The repeater was never looked at: each of its
+    // texts is recorded as made from a source that moved, so it stays in the
+    // out-of-date work rather than leaving it with the stamp.
+    expect(items.find(d => d.id === id)?.fields).toEqual([
+      expect.objectContaining({ name: "steps", state: "mayBeOutOfDate" }),
+    ]);
+  });
+
   it("leaves a field a held draft stands in out of the missing work", async () => {
     const t = await boot(true);
+    // The caller may change the pages, so the held draft is theirs to see.
+    await grantTo(t, "u1", "update", ["pages"]);
     const { entry } = writerOf(t);
     const id = await createPage(t, { title: "Drafted", summary: "S" });
     // A status-less edit of a drafts-held language is a working draft: the
@@ -847,6 +1017,8 @@ describe("the translation queue, per field", () => {
 
   it("lists a field whose held draft is out of date, though its live value is current", async () => {
     const t = await boot();
+    // The caller may change the pages, so the held draft is theirs to see.
+    await grantTo(t, "u1", "update", ["pages"]);
     const { entry } = writerOf(t);
     const id = await createPage(t, { title: "Held", summary: "S" });
     await entry(id, "de", { title: "Gehalten", summary: "S (de)" });
@@ -877,6 +1049,158 @@ describe("the translation queue, per field", () => {
         },
       ]);
     }
+  });
+
+  it("names no field by a held draft's record for a caller who may not update the document", async () => {
+    const t = await boot();
+    const { entry } = writerOf(t);
+    const id = await createPage(t, { title: "Held", summary: "S" });
+    await entry(id, "de", { title: "Gehalten", summary: "S (de)" });
+    // As above: the German title's record is a held draft's, left behind by
+    // the English title, while the live German title is current.
+    await (
+      t.adapter as unknown as {
+        executeQuery(statement: string): Promise<unknown>;
+      }
+    ).executeQuery(
+      `UPDATE ${TRANSLATION_PROVENANCE_TABLE} SET part_state = 'draft' WHERE scope_slug = 'pages' AND entry_id = '${id}' AND locale = 'de' AND field_path = 'title'`
+    );
+    await entry(id, "en", { title: "Held, changed" });
+    await entry(id, "de", { title: "Gehalten, neu" });
+
+    // The caller reads the pages and may not change them: the draft is not
+    // theirs to see, and only the live record answers. The live German title
+    // is current, so no field of the document is work, and none is counted.
+    for (const state of ["outOfDate", "all"]) {
+      const { items, meta } = await queue(`locale=de&state=${state}`);
+      expect(items.find(d => d.id === id)).toBeUndefined();
+      expect(meta.total).toBe(0);
+    }
+    // The control: the same document to a caller who may update it.
+    await grantTo(t, "u1", "update", ["pages"]);
+    const { items } = await queue("locale=de&state=outOfDate");
+    expect(items.find(d => d.id === id)?.fields).toEqual([
+      {
+        name: "title",
+        label: "title",
+        state: "outOfDate",
+        origin: "person",
+        sourceLocale: "en",
+      },
+    ]);
+  });
+
+  it("names a page of three held drafts only by the document the caller may update", async () => {
+    // One collection whose update rule answers a filter: the public pages may
+    // be changed, the private ones may not. The draft check asks the page's
+    // documents together, so this holds it to the one-document answer per
+    // document: one answer for the page would show all three drafts or none.
+    current = await createTestNextly({
+      collections: [
+        defineCollection({
+          slug: "guides",
+          localized: true,
+          access: {
+            read: () => true,
+            update: () =>
+              ({ team: { equals: "public" } }) as unknown as boolean,
+          },
+          fields: [
+            text({ name: "title", localized: true }),
+            text({ name: "summary", localized: true }),
+            text({ name: "team", localized: false }),
+          ],
+        }),
+      ],
+      localization: { locales: ["en", "de"], defaultLocale: "en" },
+    });
+    const t = current;
+    await userWhoMay(t, "u1", "read", ["guides"]);
+    await grantTo(t, "u1", "update", ["guides"]);
+    const { entry } = writerOf(t, "guides");
+    const ids: string[] = [];
+    for (const [title, team] of [
+      ["Public", "public"],
+      ["Held one", "private"],
+      ["Held two", "private"],
+    ] as const) {
+      const id = await createIn(t, "guides", { title, summary: "S", team });
+      await entry(id, "de", { title: `${title} (de)`, summary: "S (de)" });
+      ids.push(id);
+    }
+    // Each German title's record becomes a held draft's, left behind by the
+    // English title, while the live German title is made from the new English
+    // and is current. On all three, only the draft says there is work.
+    const sql = t.adapter as unknown as {
+      executeQuery(statement: string): Promise<unknown>;
+    };
+    for (const id of ids) {
+      await sql.executeQuery(
+        `UPDATE ${TRANSLATION_PROVENANCE_TABLE} SET part_state = 'draft' WHERE scope_slug = 'guides' AND entry_id = '${id}' AND locale = 'de' AND field_path = 'title'`
+      );
+    }
+    for (const id of ids) {
+      await entry(id, "en", { title: "Moved" });
+      await entry(id, "de", { title: "Neu" });
+    }
+
+    const { items, meta } = await queue("locale=de&state=outOfDate");
+    // The public one's draft is the caller's to see, and its title is named
+    // by the draft's record. The private ones the caller may not change, so
+    // their live records stand, and those are current: no field of either is
+    // work, and neither is counted.
+    expect(items.map(d => d.id)).toEqual([ids[0]]);
+    expect(items[0]?.fields).toEqual([
+      {
+        name: "title",
+        label: "title",
+        state: "outOfDate",
+        origin: "person",
+        sourceLocale: "en",
+      },
+    ]);
+    expect(meta.total).toBe(1);
+  });
+
+  it("names no field by a Single's held draft record for a caller who may not update it", async () => {
+    const t = await boot(false, true);
+    const single = (locale: string, data: Record<string, unknown>) =>
+      t.nextly.updateSingle({
+        slug: "notice",
+        locale,
+        data: { ...data, _overwrite: true },
+      } as never);
+    await single("en", {
+      headline: "Sale",
+      smallPrint: "While stocks last",
+      status: "published",
+    });
+    await single("de", { headline: "Angebot", status: "published" });
+    // Over the live German, a save with no status is held: the small print is
+    // a working draft, made from the English small print as it stood.
+    await single("de", { smallPrint: "Solange der Vorrat reicht" });
+    // The English small print moves, leaving the draft behind it.
+    await single("en", {
+      smallPrint: "While stocks last, changed",
+      status: "published",
+    });
+
+    // The caller reads the notice and may not change it: the draft is not
+    // theirs to see, and no field is named by its record.
+    const { items } = await queue("locale=de&state=outOfDate");
+    expect(items.find(d => d.collection === "notice")).toBeUndefined();
+    // The control: the same Single to a caller who may update it, who is
+    // told by the draft's record that the small print is behind its source.
+    await grantTo(t, "u1", "update", ["notice"]);
+    const editor = await queue("locale=de&state=outOfDate");
+    expect(editor.items.find(d => d.collection === "notice")?.fields).toEqual([
+      expect.objectContaining({
+        name: "smallPrint",
+        label: "smallPrint",
+        state: "outOfDate",
+        sourceLocale: "en",
+      }),
+    ]);
   });
 
   it("names a source whose held drafts cannot be read as not consulted, rather than offering its drafted fields", async () => {
