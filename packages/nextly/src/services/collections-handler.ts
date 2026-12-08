@@ -38,7 +38,7 @@ import {
 import type { FieldSources } from "../domains/versions/restored-from";
 import type { WebhookFastDrainScheduler } from "../domains/webhooks/after-drain";
 import type { ResolvedWebhookRetentionConfig } from "../domains/webhooks/retention-config";
-import { shownWorkflowSummary } from "../domains/workflows/stage-presentation";
+import { schemaReadWorkflow } from "../domains/workflows/stage-presentation";
 import type {
   RichTextOutputFormat,
   RichTextStyles,
@@ -47,6 +47,7 @@ import type { CacheRevalidator } from "../revalidation/types";
 import type { FieldDefinition } from "../schemas/dynamic-collections";
 import type { ValidationIssue } from "../shared/lib/entry-validation";
 import type { HiddenFieldPaths } from "../shared/lib/filterable-fields";
+import { onWrittenOf, withOnWritten } from "../shared/lib/on-written";
 import type { DatabaseInstance } from "../types/database-operations";
 
 import { CollectionFileManager } from "./collection-file-manager";
@@ -662,6 +663,8 @@ export class CollectionsHandler {
      * keeps this collection's content out of the outbox and every delivery.
      */
     webhooks?: boolean;
+    /** The review workflow it names, by slug. Absent means none. */
+    workflow?: string;
     fields: FieldDefinition[];
     createdBy?: string;
   }) {
@@ -771,11 +774,16 @@ export class CollectionsHandler {
       Object.assign(data, draftSplitResponseFields(draftSplit));
       // The workflow that holds the collection's publishing, so the editor
       // knows before a document exists that it cannot be created as
-      // published, and leads a new one with Save draft. `null` where none is
-      // attached.
-      data.workflow = await shownWorkflowSummary(
-        "collection",
-        typeof data.slug === "string" ? data.slug : ""
+      // published, and leads a new one with Save draft (`null` where none is
+      // attached); and the one its definition file names that this start could
+      // not use, so the Schema Builder warns of it: as every schema read says
+      // them (`schemaReadWorkflow`).
+      Object.assign(
+        data,
+        await schemaReadWorkflow(
+          "collection",
+          typeof data.slug === "string" ? data.slug : ""
+        )
       );
     }
 
@@ -802,6 +810,8 @@ export class CollectionsHandler {
       revalidate?: boolean;
       /** Toggle webhook recording. Honoured when defined; undefined leaves it unchanged. */
       webhooks?: boolean;
+      /** The review workflow it names, by slug; null removes it, undefined leaves it. */
+      workflow?: string | null;
       fields?: FieldDefinition[];
     }
   ) {
@@ -1251,29 +1261,34 @@ export class CollectionsHandler {
     body: Record<string, unknown>
   ) {
     return this.entryService.updateEntry(
-      {
-        ...this.resolveUserParam(params),
-        locale: params.locale,
-        actor: params.actor,
-        disableRevalidate: params.disableRevalidate,
-        // Named explicitly rather than left to the spread above, because this
-        // facade rebuilds the params object field by field: anything not named
-        // here survives only by passing through `resolveUserParam`'s rest, and
-        // a silently dropped lineage marker would leave a restore
-        // indistinguishable from an ordinary edit.
-        sourceVersionNo: params.sourceVersionNo,
-        // Named for the same reason: dropped, a restore's fields would record
-        // no source.
-        restoredFrom: params.restoredFrom,
-        // Named for the same reason: dropped, an accepted suggestion would be
-        // recorded as typed, and stay open.
-        acceptance: params.acceptance,
-        // Named for the same reason: dropped, a restore could write live.
-        requireHeldDraft: params.requireHeldDraft,
-        // The API-key scope gates the publish transition; naming it explicitly
-        // (like sourceVersionNo) keeps it from being silently dropped.
-        authenticatedScope: params.authenticatedScope,
-      },
+      withOnWritten(
+        {
+          ...this.resolveUserParam(params),
+          locale: params.locale,
+          actor: params.actor,
+          disableRevalidate: params.disableRevalidate,
+          // Named explicitly rather than left to the spread above, because this
+          // facade rebuilds the params object field by field: anything not named
+          // here survives only by passing through `resolveUserParam`'s rest, and
+          // a silently dropped lineage marker would leave a restore
+          // indistinguishable from an ordinary edit.
+          sourceVersionNo: params.sourceVersionNo,
+          // Named for the same reason: dropped, a restore's fields would record
+          // no source.
+          restoredFrom: params.restoredFrom,
+          // Named for the same reason: dropped, an accepted suggestion would be
+          // recorded as typed, and stay open.
+          acceptance: params.acceptance,
+          // Named for the same reason: dropped, a restore could write live.
+          requireHeldDraft: params.requireHeldDraft,
+          // The API-key scope gates the publish transition; naming it explicitly
+          // (like sourceVersionNo) keeps it from being silently dropped.
+          authenticatedScope: params.authenticatedScope,
+        },
+        // Carried over for the same reason: dropped, an accepted suggestion
+        // would stay open, and an upload's row would not be written.
+        onWrittenOf(params)
+      ),
       body,
       params.depth
     );

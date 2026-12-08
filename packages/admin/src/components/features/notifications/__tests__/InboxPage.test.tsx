@@ -386,6 +386,48 @@ describe("the Inbox page", () => {
     expect(server.items.find(entry => entry.id === "b")?.readAt).toBe(null);
   });
 
+  it.each([
+    ["followed", (link: HTMLElement) => fireEvent.click(link)],
+    [
+      "opened in a new browser tab with a middle click",
+      (link: HTMLElement) =>
+        fireEvent(
+          link,
+          new MouseEvent("auxclick", { bubbles: true, button: 1 })
+        ),
+    ],
+  ])(
+    "marks a webhook alert read when its endpoint action is %s, as its title would",
+    async (_how, follow) => {
+      server.items = [
+        item("hook", "Webhook failing: Orders", {
+          kind: "webhooks.disabled",
+          alert: true,
+          link: "/admin/settings/webhooks/edit/ep-1",
+        }),
+        item("other", "Email isn't sending", { alert: true }),
+      ];
+      renderPage();
+      await screen.findByText("Nothing for you right now.");
+      fireEvent.mouseDown(screen.getByRole("tab", { name: /Alerts/ }));
+      const shown = await list("Alerts");
+      const action = within(shown).getByRole("link", {
+        name: "Open the endpoint Orders",
+      });
+      // The control: shown, and listing it read nothing.
+      expect(unreadOnServer()).toBe(2);
+      follow(action);
+      await waitFor(() =>
+        expect(
+          server.items.find(entry => entry.id === "hook")?.readAt
+        ).not.toBeNull()
+      );
+      expect(server.items.find(entry => entry.id === "other")?.readAt).toBe(
+        null
+      );
+    }
+  );
+
   it("keeps a fixed alert in Alerts, marked Fixed with when, after the open ones", async () => {
     server.items = [
       item("open", "Email isn't sending", { alert: true, hoursAgo: 5 }),

@@ -134,13 +134,28 @@ export const SETTINGS_ACTIVITY_KINDS = {
   // The site's settings, a plugin's, and a workflow's (entries
   // `workflow:<slug>`), which share the resource their routes are authorized
   // with. `area` names which of the site's own settings a row is about:
-  // `general`, `sidebar-groups` for the admin's custom sidebar groups, or
-  // `usage-data` for the "Share anonymous usage data" switch.
+  // `general`, `sidebar-groups` for the admin's custom sidebar groups,
+  // `usage-data` for the "Share anonymous usage data" switch, `user-fields`
+  // for the custom user fields (a field by its name, what moved by the names
+  // of its details; a reorder names the fields that moved), or `languages`
+  // for the content languages, whose screens all ask the settings'
+  // permission. A languages row says which change it was (`operation`:
+  // `add`, `update`, `reorder`, `remove`, `setDefault`), the codes of the
+  // `languages` it touched and the names of their details that moved; never
+  // a label.
   settings: {
     type: "settings",
     label: "Settings",
     readWith: "read-settings",
-    facts: ["area", "plugin", "workflow", "grants", CHANGED_FIELDS],
+    facts: [
+      "area",
+      "plugin",
+      "workflow",
+      "grants",
+      "operation",
+      "languages",
+      CHANGED_FIELDS,
+    ],
   },
   // Webhook endpoints made, changed, switched off or on, deleted, and their
   // missed events resent or declined. Read under `read-webhooks`, the

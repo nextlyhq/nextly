@@ -39,10 +39,10 @@ Every record has one Type. The Type filter offers each, and "Content and Setting
 
 | Type | What it covers |
 |---|---|
-| Content | Entries and Singles created, saved, published, unpublished and deleted; releases renamed and deleted |
-| Settings | Email providers, email templates, the site's general settings and custom sidebar groups, plugin and workflow settings, webhooks |
-| People and access | Accounts added, invited, changed, switched off or on, and deleted, and invitations accepted; roles created, changed and deleted, what they grant, and roles given and taken away; API keys made, changed and revoked; owners' access to a collection |
-| Sign-ins and security | Sign-ins, failed sign-ins, password changes, requests blocked as cross-site, preview links, private file downloads |
+| Content | Entries and Singles created, saved, published, unpublished and deleted; releases renamed and deleted; suggested translations dismissed and translations kept as they are |
+| Settings | Email providers, email templates, the site's general settings and custom sidebar groups, user fields, the site's languages, plugin and workflow settings, webhooks |
+| People and access | Accounts added, invited, changed, switched off or on, and deleted, and invitations accepted; login providers unlinked from an account; roles created, changed and deleted, what they grant, and roles given and taken away; permissions created, changed and deleted through the API; API keys made, changed and revoked; owners' access to a collection |
+| Sign-ins and security | Sign-ins, failed sign-ins, password changes, requests blocked as cross-site, preview links, private file uploads and downloads |
 | Agents and AI access | What agents read, once those reads are recorded |
 | Data and system | Schema Builder saves, system runs (database upgrades, schema syncs, seeds, plugins' start-ups) and the site's own writes outside a run, the email delivery log's searches and its queued emails retried or cancelled, the log's own retention changes and exports |
 
@@ -171,13 +171,13 @@ reader may see. A record is shown only to someone who may read what it is about:
 
 | A record about | Is shown to someone who can |
 |---|---|
-| An entry or a Single, a file download, or a preview link for an entry | Read that document |
+| An entry or a Single, a file upload or download, or a preview link for an entry | Read that document |
 | A preview link for a Single | Read that Single; owners see the whole record, and everyone else sees it without the link's id or address |
 | A settings area: email providers, email templates, settings, webhooks, … | The permission that area is read with (below) |
 | A change filed under a settings area's name before records said what they were about | Owners only, without its details (it may be about a collection of that name, since removed) |
-| Sign-ins, password changes, and an account added, invited, changed, switched off or on, or deleted, or an invitation accepted | Read users |
+| Sign-ins, password changes, and an account added, invited, changed, switched off or on, or deleted, an invitation accepted, or a login provider unlinked from an account | Read users |
 | A person's role being given or taken away | Read users **and** read roles |
-| A role created, changed or deleted, or a change to what it grants | Read roles |
+| A role created, changed or deleted, or a change to what it grants, or a permission created, changed or deleted | Read roles |
 | An API key being created, changed or revoked | Read API keys |
 | A collection being closed to, or opened again for, super-admin | Read roles |
 | An export of the log | Owners, and the person who exported, for their own exports only |
@@ -195,7 +195,7 @@ Each settings area is read with the permission its own screen asks, never by its
 |---|---|
 | Email providers | Read email providers |
 | Email templates | Read email templates |
-| Settings: the site's general settings, custom sidebar groups, and plugin and workflow settings | Read settings |
+| Settings: the site's general settings, custom sidebar groups, user fields, languages, and plugin and workflow settings | Read settings |
 | Webhooks | Read webhooks |
 | Releases | Read releases |
 | Email delivery log | Read email deliveries |
@@ -212,9 +212,9 @@ Records about something that no longer exists are shown without it:
 
 - An activity record about an entry that has since been deleted is shown to people who can read
   its collection, without the entry's title, id or details.
-- A file download or preview-link record about a deleted entry, and every record about a
-  collection that has since been removed, is shown to owners only, and without the entry's
-  title, id, file name or link.
+- A file upload, file download or preview-link record about a deleted entry, and every record
+  about a collection that has since been removed, is shown to owners only, and without the
+  entry's title, id, file name or link.
 
 A collection closed to super-admin stays closed in the log too. Owners still see that its
 records exist, with the collection, who acted, what they did, when and which fields changed, but

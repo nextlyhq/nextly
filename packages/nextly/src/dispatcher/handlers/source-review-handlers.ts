@@ -20,7 +20,10 @@ import {
   keepCurrent,
   sourceChange,
 } from "../../domains/i18n/pipeline/source-review";
-import { readAuthenticatedScope } from "../helpers/authenticated-actor";
+import {
+  readAuthenticatedActor,
+  readAuthenticatedScope,
+} from "../helpers/authenticated-actor";
 import { readAuthenticatedUser } from "../helpers/authenticated-user";
 import type { Params } from "../types";
 
@@ -50,6 +53,8 @@ export function requestCaller(request: Request | undefined): DocumentCaller {
   return {
     user: readAuthenticatedUser(),
     authenticatedScope: readAuthenticatedScope(),
+    // Who a review is recorded as.
+    actor: readAuthenticatedActor(),
     request,
     overrideAccess: false,
   };

@@ -213,6 +213,19 @@ export const SECURITY_KINDS = {
     facts: ["collection", "id", "delivery", "apiKeyId"],
   },
   /**
+   * A private file's upload was settled by its confirm: the bytes were
+   * checked and the file made ready, or rejected. Names who confirmed it, as
+   * `file.downloaded` names who opened one, and in metadata `collection`,
+   * `id`, `outcome` (`"ready"` or `"rejected"`), `reason` for a rejection
+   * (`size-mismatch`, `type-mismatch`, `abandoned`), and `apiKeyId` for a
+   * key. Never the file's name, its digest or where it is stored.
+   */
+  "file.uploaded": {
+    type: "security",
+    label: "Private file uploaded",
+    facts: ["collection", "id", "outcome", "reason", "apiKeyId"],
+  },
+  /**
    * An account was created ready to sign in. Names who created it and the
    * account, never its address. Facts: `via`, how it came to be (`admin` for
    * a person or a key in the admin or the API, `signup` for a person
@@ -314,6 +327,45 @@ export const SECURITY_KINDS = {
     type: "people",
     label: "Role deleted",
     facts: ["roleId", "role", "holders", "apiKeyId"],
+  },
+  /**
+   * A permission's own definition was made through the API: one a role can
+   * then be given. Facts: the permission by `permissionId` and `permission`
+   * (its slug), and `apiKeyId` when a key did it. Never its name or
+   * description, which are text a person wrote. The site's own seeding of
+   * the permissions it declares writes none.
+   */
+  "permission-created": {
+    type: "people",
+    label: "Permission created",
+    facts: ["permissionId", "permission", "apiKeyId"],
+  },
+  /**
+   * A permission's own definition was changed through the API. Facts: the
+   * permission, `changed`, the names of the details that moved, and
+   * `apiKeyId`.
+   */
+  "permission-updated": {
+    type: "people",
+    label: "Permission changed",
+    facts: ["permissionId", "permission", "changed", "apiKeyId"],
+  },
+  /** A permission's own definition was deleted through the API. */
+  "permission-deleted": {
+    type: "people",
+    label: "Permission deleted",
+    facts: ["permissionId", "permission", "apiKeyId"],
+  },
+  /**
+   * An account's sign-in through a login provider was unlinked from it.
+   * Names who unlinked it and the account. Facts: `identityId`, the link's
+   * own id, `provider`, the provider's key as the site configures it, and
+   * `apiKeyId`. Never the provider's subject or the address it named.
+   */
+  "identity-unlinked": {
+    type: "people",
+    label: "Sign-in provider unlinked",
+    facts: ["identityId", "provider", "apiKeyId"],
   },
   /**
    * An account was deleted. Names who deleted it and the deleted account's

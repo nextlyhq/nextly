@@ -347,6 +347,11 @@ export interface CreateTestNextlyOptions {
   singles?: SingleConfig[];
   /** Code-first field groups. */
   fieldGroups?: FieldGroupConfig[];
+  /**
+   * The workflows the configuration lists (`defineConfig({ workflows })`), which a Schema Builder
+   * collection or Single may name whether or not the code attaches them.
+   */
+  workflows?: NonNullable<NextlyServiceConfig["workflows"]>;
   /** Content-localization config (i18n). Normalized and wired so localized reads resolve. */
   localization?: LocalizationConfig;
   /** How each language's public address is formed, as an app declares it. */
@@ -1028,6 +1033,7 @@ async function bootServices(
         : {}),
       singles: opts.singles,
       fieldGroups: opts.fieldGroups,
+      ...(opts.workflows === undefined ? {} : { workflows: opts.workflows }),
       ...(opts.db === undefined && opts.postgresSchema === undefined
         ? {}
         : {
