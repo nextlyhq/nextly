@@ -1,7 +1,10 @@
 /**
  * What a start keeps of the site's usage-data identity: its site ID, made by
  * the first start, and the install ID the project's environment names, kept
- * by the first start that finds one.
+ * by the first start that finds one. The first start of a site with no
+ * administrator also keeps the site notice version in force then, so the
+ * people of a site made on a release are not told that release's notice as
+ * news: its first administrator chose the switch on the setup screen.
  *
  * Each is its own step and neither throws: a database whose `nextly_meta` is
  * not there yet, or a write that fails, leaves it for the next start, and
@@ -14,18 +17,61 @@
 import type { MetaService } from "../meta/services/meta-service";
 
 import { keepInstallId } from "./install-id";
+import { USAGE_META_KEYS } from "./keys";
+import { siteNoticeVersionInForce } from "./notice-version";
 import { ensureSiteId } from "./site-id";
 
 /**
+ * Whether the site has an administrator: the question setup asks, on the
+ * site's own database. Loaded only when asked, which is only on a site's
+ * first start while a notice version is in force.
+ */
+async function siteHasAdministrator(): Promise<boolean> {
+  const [{ administratorExists }, { getService }, { getDialectTables }] =
+    await Promise.all([
+      import("../users/services/administrator-known"),
+      import("../../di/service-access"),
+      import("../../database/index"),
+    ]);
+  return administratorExists(getService("adapter"), getDialectTables());
+}
+
+/**
+ * Keep the site notice version in force as the site's baseline, when this is
+ * its first start (no site ID yet) and it has no administrator. Run before
+ * the site ID is made, so a start that stops between the two leaves a first
+ * start for the next one to finish rather than an ID with no baseline. An
+ * existing site upgrading has an administrator and keeps none, so its people
+ * are told. Nothing is kept while no version is in force.
+ */
+async function keepNoticeBaseline(
+  meta: Pick<MetaService, "getEntry" | "insertIfAbsent">,
+  hasAdministrator: () => Promise<boolean>
+): Promise<void> {
+  const inForce = await siteNoticeVersionInForce();
+  if (inForce < 1) return;
+  if ((await meta.getEntry(USAGE_META_KEYS.siteId)).present) return;
+  if (await hasAdministrator()) return;
+  await meta.insertIfAbsent(USAGE_META_KEYS.noticeBaseline, inForce);
+}
+
+/**
  * Make the site ID if the database has none, and keep the install ID `env`
- * names if none is kept. Never throws.
+ * names if none is kept; on a site's first start with no administrator, keep
+ * the notice version in force as its baseline first. Never throws.
  *
  * @experimental
  */
 export async function recordUsageIdentity(
   meta: Pick<MetaService, "getEntry" | "insertIfAbsent">,
-  env: Readonly<Record<string, string | undefined>>
+  env: Readonly<Record<string, string | undefined>>,
+  hasAdministrator: () => Promise<boolean> = siteHasAdministrator
 ): Promise<void> {
+  try {
+    await keepNoticeBaseline(meta, hasAdministrator);
+  } catch {
+    // Its people are told at their next visit instead: the safe side.
+  }
   try {
     await ensureSiteId(meta);
   } catch {

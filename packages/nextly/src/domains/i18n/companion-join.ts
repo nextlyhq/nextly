@@ -46,6 +46,7 @@ import {
   resolveCompanionColumn,
   type CompanionReadiness,
 } from "./runtime/companion-readiness";
+import { buildCompanionSchema } from "./runtime/companion-schema-build";
 import { buildCompanionStampTable } from "./runtime/companion-stamp-table";
 import {
   componentFieldShapesOf,
@@ -1901,7 +1902,6 @@ export async function placedComponentTranslations(
   const out: PlacedComponentTranslations[] = [];
   const shapes = await componentFieldShapesOf(fields);
   if (shapes.size === 0) return out;
-  const { buildCompanionSchema } = await import("./runtime/companion-io");
   for (const field of shapes.keys()) {
     const def = fields.find(
       (each): each is StructuredField =>

@@ -147,8 +147,9 @@ import {
   clampLimit,
   calculateOffset,
   PAGINATION_DEFAULTS,
+  rowsReadOf,
 } from "../../../types/pagination";
-import type { PaginatedResponse } from "../../../types/pagination";
+import type { PaginatedResponse, RowsRead } from "../../../types/pagination";
 import type { DynamicCollectionService } from "../../dynamic-collections";
 import {
   liveFieldGroupReadPass,
@@ -5262,6 +5263,16 @@ export class CollectionQueryService extends BaseService {
       // Use geo-filtered entries for the rest of the pipeline
       expandedEntries = geoFilteredEntries;
 
+      // The rows the query returned, as it returned them, taken before the
+      // read's hooks: a hook may turn the page around or hand back fewer rows,
+      // and neither may move where a caller pages from. Carried beside the
+      // rows the hooks hand back for the reads that page from where the last
+      // row read stands, which are the translation queue's.
+      const rowsRead: RowsRead | undefined =
+        params.translationQueueFilter === undefined
+          ? undefined
+          : rowsReadOf(expandedEntries);
+
       // The read-response pipeline. `getEntry` runs the same one over its
       // single document.
       const finalData = await this.finalizeReadRows({
@@ -5299,6 +5310,7 @@ export class CollectionQueryService extends BaseService {
         // An offset read reports its paging from where it started.
         ...(params.offset === undefined ? {} : { offset: params.offset }),
       });
+      if (rowsRead !== undefined) paginatedResponse.rowsRead = rowsRead;
       // Paged from the rows counted, but reported as the cap: the list says
       // "more than this many", and its pages beyond the cap stay reachable.
       if (totalCapped && cappedAt !== undefined) {

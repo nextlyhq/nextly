@@ -100,6 +100,7 @@ import {
   fieldGroupWriteAccessOf,
   type FieldGroupWriteAccess,
 } from "../../field-groups/services/field-group-mutation-service";
+import { COMPANION_UPDATED_AT_COLUMN } from "../../i18n/companion-columns";
 import { readCompanionLocaleStatusAll } from "../../i18n/companion-join";
 import type { SanitizedLocalizationConfig } from "../../i18n/config/types";
 import {
@@ -133,6 +134,7 @@ import {
   companionFoundMissing,
   companionNotReadyMessage,
   isCompanionReady,
+  resolveCompanionColumn,
 } from "../../i18n/runtime/companion-readiness";
 import { withComponentShapesOf } from "../../i18n/runtime/component-shapes";
 import { captureInTx } from "../../versions/capture-in-tx";
@@ -1899,6 +1901,15 @@ export class SinglePublishAllService extends BaseService {
     const companionReady =
       !!companion &&
       (await isCompanionReady(this.adapter, companion.companionTableName));
+    // The stamp column's verdict beside the table's own, for the recovery a
+    // publish of a held draft makes before it moves the language's stamp.
+    if (companionReady) {
+      await resolveCompanionColumn(
+        this.adapter,
+        companion.companionTableName,
+        COMPANION_UPDATED_AT_COLUMN
+      );
+    }
     const companionPublishable =
       !!companion && companion.hasStatus && companionReady;
     // A localized Single whose translations table isn't there has nowhere to

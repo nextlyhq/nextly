@@ -9,6 +9,7 @@ import {
   type TestDb,
 } from "../../__tests__/fixtures/db";
 import { addRetiredImageSizes } from "../../__tests__/helpers/retired-image-sizes";
+import { resetNoImageProcessingWarningForTests } from "../../storage/image-processor";
 import { MediaService } from "../media";
 
 const mockStorageUpload = vi.fn().mockResolvedValue({
@@ -30,6 +31,26 @@ const mockGenerateThumbnail = vi.fn().mockResolvedValue({
   buffer: Buffer.from("thumbnail"),
   metadata: { width: 300, height: 300, format: "jpeg" },
 });
+/** What a processor derives from an image: every part made. */
+const allDerived = () => ({
+  thumbnail: {
+    buffer: Buffer.from("thumbnail"),
+    metadata: { width: 300, height: 300, format: "jpeg", size: 9 },
+  },
+  adminThumbnails: {
+    96: {
+      buffer: Buffer.from("thumbnail-96"),
+      metadata: { width: 96, height: 54, format: "webp", size: 12 },
+    },
+    320: {
+      buffer: Buffer.from("thumbnail-320"),
+      metadata: { width: 320, height: 180, format: "webp", size: 13 },
+    },
+  },
+  mainColor: "#336699",
+  failed: [] as string[],
+});
+const mockUploadDerivatives = vi.fn().mockResolvedValue(allDerived());
 const mockOptimizeImage = vi.fn().mockResolvedValue({
   buffer: Buffer.from("optimized"),
   metadata: { width: 1920, height: 1080, format: "webp" },
@@ -72,6 +93,7 @@ vi.mock("@nextly/storage", () => ({
     isValidImage: mockIsValidImage,
     getDimensions: mockGetDimensions,
     generateThumbnail: mockGenerateThumbnail,
+    uploadDerivatives: mockUploadDerivatives,
     optimizeImage: mockOptimizeImage,
   })),
   // Pass-through retry utilities (don't mock, use real implementation)
@@ -105,6 +127,8 @@ describe("MediaService", () => {
       buffer: Buffer.from("thumbnail"),
       metadata: { width: 300, height: 300, format: "jpeg" },
     });
+    mockUploadDerivatives.mockClear();
+    mockUploadDerivatives.mockResolvedValue(allDerived());
     mockOptimizeImage.mockClear();
 
     testDb = await createTestDb();
@@ -303,11 +327,12 @@ describe("MediaService", () => {
       expect(result.data!.height).toBe(1080);
       expect(result.data!.thumbnailUrl).toBeDefined();
 
-      expect(mockStorageUpload).toHaveBeenCalledTimes(2);
+      // The original, its 480 px thumbnail and the two admin thumbnails.
+      expect(mockStorageUpload).toHaveBeenCalledTimes(4);
 
       expect(mockIsValidImage).toHaveBeenCalledWith(buffer);
       expect(mockGetDimensions).toHaveBeenCalledWith(buffer);
-      expect(mockGenerateThumbnail).toHaveBeenCalledWith(buffer);
+      expect(mockUploadDerivatives).toHaveBeenCalledWith(buffer);
     });
 
     it("should upload non-image files without thumbnail", async () => {
@@ -328,7 +353,7 @@ describe("MediaService", () => {
 
       expect(mockIsValidImage).not.toHaveBeenCalled();
       expect(mockGetDimensions).not.toHaveBeenCalled();
-      expect(mockGenerateThumbnail).not.toHaveBeenCalled();
+      expect(mockUploadDerivatives).not.toHaveBeenCalled();
     });
 
     it("should reject files exceeding size limit", async () => {
@@ -429,7 +454,7 @@ describe("MediaService", () => {
     });
 
     it("should continue upload if thumbnail generation fails", async () => {
-      mockGenerateThumbnail.mockRejectedValueOnce(
+      mockUploadDerivatives.mockRejectedValueOnce(
         new Error("Thumbnail generation failed")
       );
 
@@ -451,7 +476,7 @@ describe("MediaService", () => {
       // A storage error commonly quotes the signed URL it was refused at; the
       // warning keeps the location and drops the key and signature.
       const warn = vi.spyOn(testLogger, "warn");
-      mockGenerateThumbnail.mockRejectedValueOnce(
+      mockUploadDerivatives.mockRejectedValueOnce(
         new Error(
           "refused https://key-id:key-secret@bucket.example/t.jpg?X-Amz-Signature=signed-secret"
         )
@@ -473,14 +498,130 @@ describe("MediaService", () => {
       warn.mockRestore();
     });
 
-    it("should handle storage upload errors", async () => {
-      // Fail on second upload (original file, not thumbnail)
-      mockStorageUpload
-        .mockResolvedValueOnce({
-          url: "https://test.com/thumb.jpg",
-          path: "thumb.jpg",
+    it("records the admin thumbnails and main color, and hands none of them out", async () => {
+      mockStorageUpload.mockImplementation(
+        async (_buffer: Buffer, options: { filename: string }) => ({
+          url: `https://test.com/${options.filename}`,
+          path: options.filename,
         })
-        .mockRejectedValueOnce(new Error("Storage upload failed"));
+      );
+      const result = await mediaService.uploadMedia({
+        file: Buffer.from("image-data"),
+        filename: "photo.jpg",
+        mimeType: "image/jpeg",
+        size: 1024,
+        uploadedBy: testUserId,
+      });
+
+      expect(result.success).toBe(true);
+      const row = testDb.sqlite
+        .prepare(
+          'SELECT "thumbnail_96_url" AS a, "thumbnail_320_url" AS b, "main_color" AS c FROM "media" WHERE "id" = ?'
+        )
+        .get(result.data!.id) as { a: unknown; b: unknown; c: unknown };
+      expect(row).toEqual({
+        a: "https://test.com/thumb_96_photo.webp",
+        b: "https://test.com/thumb_320_photo.webp",
+        c: "#336699",
+      });
+      // The answer is the published media shape: the admin's fields are its own.
+      for (const field of ["thumbnail96Url", "thumbnail320Url", "mainColor"]) {
+        expect(field in (result.data as object)).toBe(false);
+      }
+    });
+
+    it("stores the upload without a part that could not be made, naming the item", async () => {
+      mockStorageUpload.mockImplementation(
+        async (_buffer: Buffer, options: { filename: string }) => ({
+          url: `https://test.com/${options.filename}`,
+          path: options.filename,
+        })
+      );
+      const made = allDerived();
+      mockUploadDerivatives.mockResolvedValueOnce({
+        ...made,
+        adminThumbnails: { 320: made.adminThumbnails[320] },
+        failed: ["thumbnail96"],
+      });
+      const warn = vi.spyOn(testLogger, "warn");
+
+      const result = await mediaService.uploadMedia({
+        file: Buffer.from("image-data"),
+        filename: "photo.jpg",
+        mimeType: "image/jpeg",
+        size: 1024,
+        uploadedBy: testUserId,
+      });
+
+      expect(result.success).toBe(true);
+      const stored = mockStorageUpload.mock.calls.map(
+        call => (call[1] as { filename: string }).filename
+      );
+      expect(stored.sort()).toEqual([
+        "photo.jpg",
+        "thumb_320_photo.webp",
+        "thumb_photo.jpg",
+      ]);
+      const row = testDb.sqlite
+        .prepare(
+          'SELECT "thumbnail_96_url" AS a, "thumbnail_320_url" AS b FROM "media" WHERE "id" = ?'
+        )
+        .get(result.data!.id) as { a: unknown; b: unknown };
+      expect(row).toEqual({
+        a: null,
+        b: "https://test.com/thumb_320_photo.webp",
+      });
+      const warned = warn.mock.calls.map(call => String(call[0]));
+      expect(
+        warned.some(
+          line =>
+            line.includes("96 px admin thumbnail") &&
+            line.includes(result.data!.id)
+        )
+      ).toBe(true);
+      warn.mockRestore();
+    });
+
+    it("says once per server start that no thumbnails are made without image processing", async () => {
+      resetNoImageProcessingWarningForTests();
+      mockUploadDerivatives.mockResolvedValue(null);
+      const warn = vi.spyOn(testLogger, "warn");
+
+      for (const filename of ["one.jpg", "two.jpg"]) {
+        const result = await mediaService.uploadMedia({
+          file: Buffer.from("image-data"),
+          filename,
+          mimeType: "image/jpeg",
+          size: 1024,
+          uploadedBy: testUserId,
+        });
+        expect(result.success).toBe(true);
+        expect(result.data!.thumbnailUrl).toBeNull();
+      }
+
+      const said = warn.mock.calls.filter(call =>
+        String(call[0]).includes("No image processing")
+      );
+      expect(said).toHaveLength(1);
+      expect(String(said[0][0])).toContain("load their originals");
+      expect(String(said[0][0])).toContain("npm install sharp");
+      warn.mockRestore();
+      resetNoImageProcessingWarningForTests();
+    });
+
+    it("should handle storage upload errors", async () => {
+      // The original's upload fails; its thumbnails stored before it do not.
+      mockStorageUpload.mockImplementation(
+        async (_buffer: Buffer, options: { filename: string }) => {
+          if (options.filename === "photo.jpg") {
+            throw new Error("Storage upload failed");
+          }
+          return {
+            url: `https://test.com/${options.filename}`,
+            path: options.filename,
+          };
+        }
+      );
 
       const buffer = Buffer.from("image-data");
       const result = await mediaService.uploadMedia({
@@ -495,6 +636,70 @@ describe("MediaService", () => {
       expect(result.statusCode).toBe(500);
       expect(result.message).toBe("Failed to upload media");
       expect(result.data).toBeNull();
+      // The thumbnails it stored before the original are removed again.
+      expect(
+        mockStorageDelete.mock.calls.map(call => String(call[0])).sort()
+      ).toEqual([
+        "thumb_320_photo.webp",
+        "thumb_96_photo.webp",
+        "thumb_photo.jpg",
+      ]);
+    });
+
+    it("removes the stored thumbnails when the record cannot be written", async () => {
+      mockStorageUpload.mockImplementation(
+        async (_buffer: Buffer, options: { filename: string }) => ({
+          url: `https://test.com/${options.filename}`,
+          path: options.filename,
+        })
+      );
+      const insert = vi
+        .spyOn(testDb.adapter, "transaction")
+        .mockRejectedValueOnce(new Error("database refused the insert"));
+
+      const result = await mediaService.uploadMedia({
+        file: Buffer.from("image-data"),
+        filename: "photo.jpg",
+        mimeType: "image/jpeg",
+        size: 1024,
+        uploadedBy: testUserId,
+      });
+
+      expect(result.success).toBe(false);
+      expect(
+        mockStorageDelete.mock.calls.map(call => String(call[0])).sort()
+      ).toEqual([
+        "thumb_320_photo.webp",
+        "thumb_96_photo.webp",
+        "thumb_photo.jpg",
+      ]);
+      insert.mockRestore();
+    });
+
+    it("says once, not once a part, that an image could not be made into anything", async () => {
+      mockUploadDerivatives.mockResolvedValueOnce({
+        thumbnail: null,
+        adminThumbnails: {},
+        mainColor: null,
+        failed: ["thumbnail", "thumbnail96", "thumbnail320", "mainColor"],
+      });
+      const warn = vi.spyOn(testLogger, "warn");
+
+      const result = await mediaService.uploadMedia({
+        file: Buffer.from("image-data"),
+        filename: "photo.jpg",
+        mimeType: "image/jpeg",
+        size: 1024,
+        uploadedBy: testUserId,
+      });
+
+      expect(result.success).toBe(true);
+      const said = warn.mock.calls
+        .map(call => String(call[0]))
+        .filter(line => line.includes("Could not make"));
+      expect(said).toHaveLength(1);
+      expect(said[0]).toContain(result.data!.id);
+      warn.mockRestore();
     });
   });
 
@@ -595,7 +800,7 @@ describe("MediaService", () => {
         | undefined;
     }
 
-    it("stores an uploaded image's original and one thumbnail, and no sizes", async () => {
+    it("stores an uploaded image's original, its thumbnail and two admin thumbnails, and no sizes", async () => {
       const result = await mediaService.uploadMedia({
         file: Buffer.from("fake-image-data"),
         filename: "photo.jpg",
@@ -608,7 +813,12 @@ describe("MediaService", () => {
       const stored = mockStorageUpload.mock.calls.map(
         call => (call[1] as { filename: string }).filename
       );
-      expect(stored.sort()).toEqual(["photo.jpg", "thumb_photo.jpg"]);
+      expect(stored.sort()).toEqual([
+        "photo.jpg",
+        "thumb_320_photo.webp",
+        "thumb_96_photo.webp",
+        "thumb_photo.jpg",
+      ]);
       expect(mockGenerateImageSizes).not.toHaveBeenCalled();
       expect("sizes" in (result.data as object)).toBe(false);
       expect((await storedRow(result.data!.id))?.sizes ?? null).toBeNull();
