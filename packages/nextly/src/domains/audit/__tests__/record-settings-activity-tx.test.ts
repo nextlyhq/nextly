@@ -2,11 +2,24 @@
  * A settings row handed its change's transaction is written in it, and a
  * failure to write it reaches the change; the site's own change is recorded
  * as the System, never as the actor it was handed.
+ *
+ * A person's change recorded strictly (`recordSettingsActivityIn`) writes its
+ * row under the transaction's own savepoint, never a nested transaction: a
+ * row the log refuses for any reason but a missing column refuses the
+ * change, and a log behind the code keeps the change with a warning.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { container } from "../../../di/container";
-import { recordSettingsActivity } from "../record-settings-activity";
+import {
+  getNextlyLogger,
+  setNextlyLogger,
+} from "../../../observability/logger";
+import { isWriteIntegrityFailure } from "../../../shared/write-integrity";
+import {
+  recordSettingsActivity,
+  recordSettingsActivityIn,
+} from "../record-settings-activity";
 
 const service = {
   logActivity: vi.fn(async (_row: unknown) => {}),
@@ -64,5 +77,128 @@ describe("recordSettingsActivity with the change's transaction", () => {
       actorType: "system",
       userId: "system",
     });
+  });
+});
+
+/** A transaction context that records what was asked of it. */
+function context(options: { savepoints?: boolean } = {}) {
+  const calls: string[] = [];
+  const drizzle = { marker: "the context's own handle" };
+  const base = {
+    getDrizzle: () => drizzle,
+    transaction: vi.fn(async () => {
+      calls.push("transaction");
+    }),
+  };
+  const savepoints = {
+    savepoint: async (name: string) => {
+      calls.push(`savepoint ${name.replace(/_\d+$/, "")}`);
+    },
+    rollbackToSavepoint: async () => {
+      calls.push("rollback");
+    },
+    releaseSavepoint: async () => {
+      calls.push("release");
+    },
+  };
+  return {
+    tx: options.savepoints === false ? base : { ...base, ...savepoints },
+    calls,
+    drizzle,
+  };
+}
+
+/** An error as a driver reports a column the table does not have. */
+function missingColumn(): Error {
+  return Object.assign(new Error("query failed"), {
+    cause: Object.assign(
+      new Error(
+        'column "entry_title" of relation "activity_log" does not exist'
+      ),
+      { code: "42703" }
+    ),
+  });
+}
+
+describe("recordSettingsActivityIn, a person's change recorded strictly", () => {
+  const saved = getNextlyLogger();
+  afterEach(() => setNextlyLogger(saved));
+
+  it("writes the row under the context's own savepoint, through its own handle, never a nested transaction", async () => {
+    const { tx, calls, drizzle } = context();
+    await recordSettingsActivityIn(tx, input);
+    expect(calls).toEqual(["savepoint nextly_activity_row", "release"]);
+    expect(service.logActivityInTx).toHaveBeenCalledTimes(1);
+    expect(service.logActivityInTx.mock.calls[0]?.[0]).toBe(drizzle);
+    expect(tx.transaction).not.toHaveBeenCalled();
+  });
+
+  it("refuses the change when the row is refused for any reason but a missing column, after undoing the row alone", async () => {
+    const { tx, calls } = context();
+    service.logActivityInTx.mockRejectedValueOnce(
+      Object.assign(new Error("relation does not exist"), { code: "42P01" })
+    );
+    await expect(recordSettingsActivityIn(tx, input)).rejects.toThrow(
+      "relation does not exist"
+    );
+    expect(calls).toEqual([
+      "savepoint nextly_activity_row",
+      "rollback",
+      "release",
+    ]);
+  });
+
+  it("keeps the change when the log is behind the code, and says so with the code, never the database's words", async () => {
+    const warnings: object[] = [];
+    setNextlyLogger({
+      error: () => {},
+      warn: payload => warnings.push(payload as object),
+      info: () => {},
+      debug: () => {},
+    });
+    const { tx, calls } = context();
+    service.logActivityInTx.mockRejectedValueOnce(missingColumn());
+    await expect(recordSettingsActivityIn(tx, input)).resolves.toBeUndefined();
+    expect(calls).toContain("rollback");
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatchObject({
+      kind: "activity-row-lost",
+      collection: "webhooks",
+      entityId: "w1",
+    });
+    expect(JSON.stringify(warnings[0])).not.toContain("entry_title");
+  });
+
+  it("refuses the change when its savepoint is gone with the transaction, whatever the cause", async () => {
+    const { tx } = context();
+    const failing = {
+      ...tx,
+      rollbackToSavepoint: async () => {
+        throw new Error("no such savepoint");
+      },
+    };
+    service.logActivityInTx.mockRejectedValueOnce(missingColumn());
+    const error = await recordSettingsActivityIn(failing, input).catch(
+      (thrown: unknown) => thrown
+    );
+    expect(isWriteIntegrityFailure(error)).toBe(true);
+  });
+
+  it("writes plainly where the server takes no savepoints, and refuses on any failure but a missing column", async () => {
+    const { tx, calls } = context({ savepoints: false });
+    service.logActivityInTx.mockRejectedValueOnce(new Error("deadlock"));
+    await expect(recordSettingsActivityIn(tx, input)).rejects.toThrow(
+      "deadlock"
+    );
+    expect(calls).toEqual([]);
+  });
+
+  it("writes nothing for an actor it names no one by, nor where the host keeps no log", async () => {
+    const { tx } = context();
+    await recordSettingsActivityIn(tx, { ...input, actor: null });
+    expect(service.logActivityInTx).not.toHaveBeenCalled();
+    container.clear();
+    await recordSettingsActivityIn(tx, input);
+    expect(service.logActivityInTx).not.toHaveBeenCalled();
   });
 });

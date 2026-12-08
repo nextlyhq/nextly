@@ -40,6 +40,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 
 import { runWithRequestCaller } from "../auth/caller-scope";
+import { defineCollection, text } from "../config";
+import { container } from "../di/container";
 import { appPasswordDigester } from "../di/password-digester";
 import { ServiceDispatcher } from "../dispatcher";
 import { DISPATCHED_SERVICES } from "../dispatcher/dispatcher";
@@ -52,6 +54,8 @@ import { dispatchPluginSettings } from "../dispatcher/handlers/plugin-settings-d
 import { USER_METHOD_NAMES } from "../dispatcher/handlers/user-dispatcher";
 import { USER_FIELDS_METHOD_NAMES } from "../dispatcher/handlers/user-field-dispatcher";
 import { recordSettingsActivity } from "../domains/audit/record-settings-activity";
+import { defineJob, type JobRegistry } from "../domains/jobs/job-registry";
+import { JobsRepository } from "../domains/jobs/jobs-repository";
 import type { MetaService } from "../domains/meta/services/meta-service";
 import { recordUsageSwitchChange } from "../domains/usage-data/activity";
 import {
@@ -203,8 +207,7 @@ const records = (
 });
 
 /** What every pending entry follows. */
-const FOLLOW_UP =
-  "the follow-up change that brings the job Retry and Cancel rows";
+const FOLLOW_UP = "the follow-up change that records these areas";
 
 /** No transport reaches the auth method map: no REST route, Direct API call or operation names its service. */
 const NO_DOOR =
@@ -555,18 +558,31 @@ const LEDGER: Record<string, Entry> = {
     "A workflow's settings saved are recorded under `settings`.",
     "src/domains/workflows/__tests__/workflow-settings-api.integration.test.ts"
   ),
-  "jobs.*": pending(
-    FOLLOW_UP,
-    "A person's Retry or Cancel of a background job is recorded once the jobs change that adds them lands, in the same transaction as the attempt that succeeds."
-  ),
+  // A person's Retry of a failed job, through the Direct API as REST calls
+  // it; the Cancel is probed on its own below.
+  "jobs.*": {
+    records: ["background-jobs"],
+    run: async site => {
+      const id = await failedJob(site);
+      await site.t.nextly.jobs.retry({ id, ...checkedAs(site.admin) });
+    },
+  },
   "languages.*": pending(
     FOLLOW_UP,
     "The site's languages saved are not recorded yet: their door does not pass the actor."
   ),
-  "releases.*": pending(
-    FOLLOW_UP,
-    "A release renamed or deleted is recorded; one made, scheduled or given a member is not yet."
-  ),
+  // A release made by a person; every other change to one is probed on its
+  // own below.
+  "releases.*": {
+    records: ["content-releases"],
+    run: async site => {
+      await site.t.nextly.releases.create({
+        title: "Ledger launch",
+        userId: site.admin,
+        overrideAccess: false,
+      });
+    },
+  },
   "translations.*": pending(
     FOLLOW_UP,
     "A translation's suggestions kept or dismissed are not yet run by this check."
@@ -648,6 +664,51 @@ const LEDGER: Record<string, Entry> = {
     "src/domains/audit/__tests__/no-values-in-rows.integration.test.ts"
   ),
 };
+
+/** A collection with a publish lifecycle, whose entries a release can hold. */
+const LEDGER_POSTS = "ledger-posts";
+
+/** A job type of the check's own, which does nothing. */
+const LEDGER_JOB = "test:ledger-job";
+
+/** Checked as the person `userId` is, through the Direct API. */
+const checkedAs = (userId: string) => ({
+  user: { id: userId },
+  overrideAccess: false as const,
+});
+
+/** A job of the check's own type, queued, as `state` leaves it. */
+async function queuedJob(
+  site: Site,
+  state: "pending" | "failed",
+  runAt: Date | null = null
+): Promise<string> {
+  const registry = container.get<JobRegistry>("jobRegistry");
+  if (registry.get(LEDGER_JOB) === undefined) {
+    registry.register(defineJob({ slug: LEDGER_JOB, handler: async () => {} }));
+  }
+  const { id } = await new JobsRepository(site.t.adapter).enqueue({
+    slug: LEDGER_JOB,
+    input: {},
+    runAt,
+    runAsUserId: null,
+    dedupeKey: null,
+    now: new Date(),
+  });
+  if (state === "failed") {
+    // Failed as a run leaves it, without running it: a run writes the job's
+    // own row, which would read as the person's.
+    await site.t.adapter.update(
+      "nextly_jobs",
+      { state: "failed", attempt_count: 1, last_error: "refused" },
+      { and: [{ column: "id", op: "=", value: id }] }
+    );
+  }
+  return id;
+}
+
+/** A job that failed for good, for a person to retry. */
+const failedJob = (site: Site) => queuedJob(site, "failed");
 
 /** A plugin with settings, for the plugin settings route to save. */
 const settingsPlugin = definePlugin({
@@ -794,10 +855,17 @@ function runnable(
 }
 
 async function boot(dialect: TestDialect): Promise<Site> {
+  const collections = [
+    defineCollection({
+      slug: LEDGER_POSTS,
+      status: true,
+      fields: [text({ name: "title" })],
+    }),
+  ];
   const t = await createTestNextly(
     dialect === "sqlite"
-      ? { plugins: [settingsPlugin] }
-      : { dialect, plugins: [settingsPlugin] }
+      ? { plugins: [settingsPlugin], collections }
+      : { dialect, plugins: [settingsPlugin], collections }
   );
   handle = t;
   const admin = await makeUser(t, "admin@example.com");
@@ -1038,10 +1106,86 @@ describe.each(getConfiguredTestDialects())(
       expect(findings).toEqual([]);
     });
 
-    // Recorded once the jobs change lands, beside the job's own record of
-    // the person's action, in the transaction of the attempt that succeeds.
-    it.todo(
-      "records a person's Retry or Cancel of a background job here, as well as on the job"
-    );
+    it("records each person's Retry and Cancel of a job, and each change to a release, one by one", async () => {
+      const site = await boot(dialect);
+      const as = { userId: site.admin, overrideAccess: false as const };
+      const created = (await site.t.nextly.create({
+        collection: LEDGER_POSTS as never,
+        data: { title: "Held", status: "draft" } as never,
+      })) as unknown as { item?: { id?: string }; id?: string };
+      const entryId = String(created.item?.id ?? created.id);
+      const held: { release: string; member: string } = {
+        release: "",
+        member: "",
+      };
+      const later = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+      const jobs = (name: string, run: () => Promise<void>) => ({
+        name,
+        declared: { records: ["background-jobs"] },
+        run,
+      });
+      const releases = (name: string, run: () => Promise<void>) => ({
+        name,
+        declared: { records: ["content-releases"] },
+        run,
+      });
+      const ops: ProbedOperation[] = [
+        jobs("jobs.retry", async () => {
+          const id = await failedJob(site);
+          await site.t.nextly.jobs.retry({ id, ...checkedAs(site.admin) });
+        }),
+        jobs("jobs.cancel", async () => {
+          const id = await queuedJob(site, "pending", later);
+          await site.t.nextly.jobs.cancel({ id, ...checkedAs(site.admin) });
+        }),
+        releases("releases.create", async () => {
+          held.release = (
+            await site.t.nextly.releases.create({ title: "Probed", ...as })
+          ).id;
+        }),
+        releases("releases.addMember", async () => {
+          held.member = (
+            await site.t.nextly.releases.addMember({
+              releaseId: held.release,
+              scopeKind: "collection",
+              scopeSlug: LEDGER_POSTS,
+              entryId,
+              locale: null,
+              action: "publish",
+              ...as,
+            })
+          ).id;
+        }),
+        releases("releases.changeMemberAction", async () => {
+          await site.t.nextly.releases.changeMemberAction({
+            releaseId: held.release,
+            memberId: held.member,
+            action: "unpublish",
+            ...as,
+          });
+        }),
+        releases("releases.schedule", async () => {
+          await site.t.nextly.releases.schedule({
+            id: held.release,
+            at: later,
+            timezone: "UTC",
+            ...as,
+          });
+        }),
+        releases("releases.removeMember", async () => {
+          await site.t.nextly.releases.removeMember({
+            releaseId: held.release,
+            memberId: held.member,
+            ...as,
+          });
+        }),
+        releases("releases.cancel", async () => {
+          await site.t.nextly.releases.cancel({ id: held.release, ...as });
+        }),
+      ];
+      const { observations, findings } = await probeOperations(site.t, ops);
+      expect(observations.map(o => o.name)).toEqual(ops.map(op => op.name));
+      expect(findings).toEqual([]);
+    });
   }
 );

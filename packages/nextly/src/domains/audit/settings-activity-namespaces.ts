@@ -171,16 +171,23 @@ export const SETTINGS_ACTIVITY_KINDS = {
       CHANGED_FIELDS,
     ],
   },
-  // Renamed and deleted releases. Read under `read-content-releases`, the
-  // permission the release list itself asks. Content, as a release is what
-  // publishes content.
+  // Releases made, renamed, deleted, scheduled, rescheduled, published now
+  // or cancelled, and a document added to one, taken out of it or set to
+  // the other action. Read under `read-content-releases`, the permission the
+  // release list itself asks. Content, as a release is what publishes
+  // content. `operation` names what a person did beyond a rename
+  // (`scheduled`, `rescheduled`, `publish-now`, `cancelled`,
+  // `member-added`, `member-removed`, `member-action-changed`);
+  // `member` names the document such a change was about, by its collection
+  // or Single and its id, never by anything it holds, and a row naming one
+  // is shown only to a reader who may also read that document.
   // A scheduled release's run (`run: scheduled-run`) is filed here too, so
   // it is read with the release list's own permission.
   "content-releases": {
     type: "content",
     label: "Releases",
     readWith: "read-content-releases",
-    facts: ["state", CHANGED_FIELDS, ...RUN_FACTS],
+    facts: ["state", "operation", "member", CHANGED_FIELDS, ...RUN_FACTS],
   },
   // Searches of the delivery log by address, and a queued email retried or
   // cancelled: work on the delivery log, not a settings change, so Data and
@@ -201,13 +208,16 @@ export const SETTINGS_ACTIVITY_KINDS = {
     facts: RUN_FACTS,
     readWith: "read-settings",
   },
-  // One row per background job that is not a recurring sweep. Read by
-  // whoever may open the jobs list, which asks `manage-background-jobs`:
+  // One row per background job that is not a recurring sweep, and one per
+  // person's Retry or Cancel of a job, its `operation` saying which
+  // (`retried`, `cancelled`, or `cancel-requested` for a job an attempt was
+  // running) and `attempts` how many attempts the job had made by then. Read
+  // by whoever may open the jobs list, which asks `manage-background-jobs`:
   // there is no `read-background-jobs`.
   "background-jobs": {
     type: "data",
     label: "Background jobs",
-    facts: [...RUN_FACTS, "attempts"],
+    facts: [...RUN_FACTS, "attempts", "operation"],
     readWith: "manage-background-jobs",
   },
 } as const satisfies Record<

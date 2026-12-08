@@ -50,6 +50,9 @@ import {
 } from "../../../plugins/test-nextly";
 import { createDynamicHandlers } from "../../../routeHandler";
 import { ServiceContainer } from "../../../services/index";
+import { container } from "../../../di/container";
+import { defineJob, type JobRegistry } from "../../jobs/job-registry";
+import { JobsRepository } from "../../jobs/jobs-repository";
 import { recordAddressSearch } from "../../email/address-search-activity";
 import { recordProviderActivity } from "../../email/provider-activity";
 import { recordQueuedEmailActivity } from "../../email/queued-email-activity";
@@ -111,6 +114,8 @@ interface Install {
   role: string;
   /** An entry a preview link is made for. */
   page: { collection: string; entryId: string };
+  /** A page whose fields are marked, for a release to hold. */
+  marked: { collection: string; entryId: string };
 }
 
 async function boot(dialect: TestDialect): Promise<Install> {
@@ -158,9 +163,22 @@ async function boot(dialect: TestDialect): Promise<Install> {
     },
     { slug: "about", title: "About" }
   );
+  const marked = await t.getService("collectionsHandler").createEntry(
+    {
+      collectionName: "pages",
+      overrideAccess: true,
+      user: { id: admin, email: "admin@example.com" },
+      actor: { type: "user", id: admin },
+    },
+    { slug: VALUE, title: "Marked page" }
+  );
   return {
     t,
     admin,
+    marked: {
+      collection: "pages",
+      entryId: (marked.data as { id: string }).id,
+    },
     person: String(person.id),
     personEmail,
     role: await makeRole(t, "desk-editor"),
@@ -556,12 +574,41 @@ const SETTINGS_DRIVERS: Record<SettingsActivityNamespace, Driver> = {
       actor: adminActor(i),
     });
   },
+  // A rename recorded after its commit; and a release a person makes with a
+  // marked description, gives a page whose fields are marked, schedules and
+  // takes the page out of, each recorded in its own transaction.
   "content-releases": async i => {
     await recordReleaseActivity({
       action: "update",
       release: { id: "r1", title: "Spring launch", state: "draft" },
       changedFields: ["title"],
       actor: adminActor(i),
+    });
+    const as = { userId: i.admin, overrideAccess: false as const };
+    const release = await i.t.nextly.releases.create({
+      title: "Autumn launch",
+      description: VALUE,
+      ...as,
+    });
+    const member = await i.t.nextly.releases.addMember({
+      releaseId: release.id,
+      scopeKind: "collection",
+      scopeSlug: i.marked.collection,
+      entryId: i.marked.entryId,
+      locale: null,
+      action: "publish",
+      ...as,
+    });
+    await i.t.nextly.releases.schedule({
+      id: release.id,
+      at: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+      timezone: "UTC",
+      ...as,
+    });
+    await i.t.nextly.releases.removeMember({
+      releaseId: release.id,
+      memberId: member.id,
+      ...as,
     });
   },
   // An endpoint made with a marked address and header, changed, switched off
@@ -656,6 +703,30 @@ const SETTINGS_DRIVERS: Record<SettingsActivityNamespace, Driver> = {
       );
     });
     await finishSystemRun(run, "finished", { facts: { attempts: 1 } });
+    // A person's Retry of a job whose input and last error are marked, and
+    // their Cancel of it.
+    const registry = container.get<JobRegistry>("jobRegistry");
+    if (registry.get("test:marked-job") === undefined) {
+      registry.register(
+        defineJob({ slug: "test:marked-job", handler: async () => {} })
+      );
+    }
+    const { id } = await new JobsRepository(i.t.adapter).enqueue({
+      slug: "test:marked-job",
+      input: { note: VALUE, token: TOKEN },
+      runAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+      runAsUserId: null,
+      dedupeKey: null,
+      now: new Date(),
+    });
+    await i.t.adapter.update(
+      "nextly_jobs",
+      { state: "failed", attempt_count: 1, last_error: VALUE },
+      { and: [{ column: "id", op: "=", value: id }] }
+    );
+    const checked = { user: { id: i.admin }, overrideAccess: false as const };
+    await i.t.nextly.jobs.retry({ id, ...checked });
+    await i.t.nextly.jobs.cancel({ id, ...checked });
   },
   // Both of its writers: a search by address, and a queued email retried.
   "email-deliveries": async i => {
@@ -1003,6 +1074,42 @@ describe.each(getConfiguredTestDialects())(
       // its declared keys, and none on a kind that declared none.
       expect(metadataOf(OLDER_KIND)).toEqual({ provider: "github" });
       expect(metadataOf(OLDER_BARE_KIND) ?? {}).toEqual({});
+
+      // A person's change to a release keeps the document it names, by id,
+      // and a person's action on a job keeps the action and its attempts.
+      const kept = (
+        await i.t.adapter.select<{
+          collection: string;
+          action: string;
+          metadata: unknown;
+        }>("activity_log")
+      ).map(row => ({ ...row, facts: decoded(row.metadata) ?? {} }));
+      expect(
+        kept.find(
+          row =>
+            row.collection === "content-releases" &&
+            row.facts.operation === "member-added"
+        )?.facts
+      ).toMatchObject({
+        member: {
+          scopeSlug: i.marked.collection,
+          entryId: i.marked.entryId,
+        },
+      });
+      expect(
+        kept
+          .filter(
+            row =>
+              row.collection === "background-jobs" && row.action === "update"
+          )
+          .map(row => row.facts)
+          .sort((a, b) =>
+            String(a.operation).localeCompare(String(b.operation))
+          )
+      ).toEqual([
+        { operation: "cancelled", attempts: 0 },
+        { operation: "retried", attempts: 1 },
+      ]);
     });
   }
 );

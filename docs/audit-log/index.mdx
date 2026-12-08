@@ -39,7 +39,7 @@ Every record has one Type. The Type filter offers each, and "Content and Setting
 
 | Type | What it covers |
 |---|---|
-| Content | Entries and Singles created, saved, published, unpublished and deleted; releases renamed and deleted |
+| Content | Entries and Singles created, saved, published, unpublished and deleted; releases made, changed, scheduled, cancelled and deleted, and the entries they hold |
 | Settings | Email providers, email templates, the site's general settings and custom sidebar groups, plugin and workflow settings, webhooks |
 | People and access | Accounts added, invited, changed, switched off or on, and deleted, and invitations accepted; roles created, changed and deleted, what they grant, and roles given and taken away; API keys made, changed and revoked; owners' access to a collection |
 | Sign-ins and security | Sign-ins, failed sign-ins, password changes, requests blocked as cross-site, preview links, private file downloads |
@@ -183,8 +183,9 @@ reader may see. A record is shown only to someone who may read what it is about:
 | An export of the log | Owners, and the person who exported, for their own exports only |
 | A plugin's own record | Read settings |
 | A system run (a database upgrade, a schema sync, a seed, a plugin's start-up), or the site's own writes outside a run | Read settings, whether or not they may read the collections it names |
-| A background job's run | Manage background jobs |
+| A background job's run, or a person retrying or cancelling one | Manage background jobs |
 | A scheduled release's run | Read releases |
+| A change to a release that names one of its entries or Singles | Read releases **and** read that entry or Single |
 | A request blocked as cross-site, or a change of retention window | Owners only |
 | Anything else | Owners only |
 

@@ -16,10 +16,15 @@ record is on [Who reads what](/docs/audit-log#who-reads-what).
 |---|---|
 | An entry created, saved, published, unpublished or deleted | A change by a person, an API key or an agent, through the admin, the REST API, or the Direct API on someone's behalf |
 | A Single saved, published or unpublished | Any change to a Single |
-| A release renamed or deleted | In the admin or through the API |
+| A release made, renamed, scheduled, rescheduled, published now, cancelled or deleted | In the admin or through the API, by a person or an API key |
+| An entry or a Single added to a release, taken out of it, or set to be published or unpublished by it | The same. The record names the release, and the entry by its collection and id, never what it holds |
 
 A record about an entry deleted since is kept, without the entry's title or id (see
 [Who reads what](/docs/audit-log#who-reads-what)).
+
+A release's records are shown to people who may read releases. One that names an entry or a Single
+of the release is shown only to those who may also read that entry or Single, as the release's own
+History shows it.
 
 ## Settings
 
@@ -78,6 +83,7 @@ These records keep the request's IP address and browser, which only owners see.
 | A system run: a database upgrade, a schema sync, a seed or a plugin's start-up | What ran, how it ended and what it changed, counted (see [System runs](#system-runs)) |
 | System writes | The site's own write outside any run, once per place per start (see [System runs](#system-runs)) |
 | A background job's run | What ran, how it ended, its attempts and what they changed, counted (see [System runs](#system-runs)) |
+| A background job retried or cancelled by a person | The job by its id and type, which was done (retried, cancelled, or asked to stop after the attempt running it), and how many attempts it had made. Never its input or its error |
 | A scheduled release's run | Which release, how it ended and what its passes changed, counted (see [System runs](#system-runs)) |
 
 ## System runs
@@ -183,6 +189,13 @@ again for its record.
 A job's record is shown to people who may manage background jobs, and a scheduled release's to
 people who may read releases. The Team activity card leaves both out.
 
+A person's Retry or Cancel of a job has a record of its own, as theirs, written with the action: the
+action is kept with its record or not at all. One Cancel can leave two records side by side: the
+person's, saying who cancelled the job, and the job's run, saying how it ended and what its attempts
+changed. A Retry or Cancel asked again after it took effect writes nothing. A Cancel of a running
+job is recorded as the person asking the attempt running it to be its last; the job's run is
+recorded when that attempt ends.
+
 ## Agents
 
 When an agent acts for a person, its change is recorded like any other, as the person's, and the
@@ -213,8 +226,6 @@ The log leaves out:
   - a permission's own definition made, changed or deleted through the API (roles and what they
     grant are recorded);
   - the site's languages saved;
-  - a release made, scheduled or given an entry (one renamed or deleted is recorded);
-  - a person retrying or cancelling a background job;
   - a plugin added to or removed from your configuration.
 - **What anyone reads.** Opening an entry, a list or a setting writes nothing, and neither does
   reading the log.

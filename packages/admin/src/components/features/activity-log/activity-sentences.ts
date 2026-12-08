@@ -713,26 +713,149 @@ const AREA_SENTENCES: Readonly<
   schema: schemaSentence,
 };
 
-/** A settings area's row: a run, a search, or a change to the area. */
-function settingsSentence(
+/** " after 3 attempts", from the count a job's row keeps; none without one. */
+function attemptsTail(
+  facts: Record<string, unknown> | undefined
+): string | undefined {
+  const attempts = countFact(facts, "attempts");
+  return attempts === undefined || attempts === 0
+    ? undefined
+    : ` after ${counted(attempts, "attempt", "attempts")}`;
+}
+
+/** A person's Retry or Cancel of a background job, by the row's `operation`. */
+const JOB_OPERATIONS: Readonly<
+  Record<string, (facts: Record<string, unknown> | undefined) => Sentence>
+> = {
+  retried: facts =>
+    phrase("retried a background job", undefined, attemptsTail(facts)),
+  cancelled: facts =>
+    phrase("cancelled a background job", undefined, attemptsTail(facts)),
+  "cancel-requested": () =>
+    phrase("asked a running background job to stop after this attempt"),
+};
+
+/**
+ * The member a release's row names (`member`): "an entry in Blog posts", or a
+ * Single by its name. Never its title: the row keeps none.
+ */
+function releaseMemberWords(
+  facts: Record<string, unknown> | undefined,
+  names: SentenceNames
+): string {
+  const named = facts?.member;
+  const member =
+    named !== null && typeof named === "object"
+      ? (named as Record<string, unknown>)
+      : {};
+  const slug = textFact(member, "scopeSlug");
+  if (textFact(member, "scopeKind") === "single") {
+    return slug ? names.collection(slug) : "a Single";
+  }
+  return entryIn(slug ? names.collection(slug) : undefined);
+}
+
+/** A person's change to a release, by the row's `operation`. */
+const RELEASE_OPERATIONS: Readonly<
+  Record<
+    string,
+    (
+      facts: Record<string, unknown> | undefined,
+      names: SentenceNames
+    ) => Sentence
+  >
+> = {
+  scheduled: () => phrase("scheduled a release"),
+  rescheduled: () => phrase("rescheduled a release"),
+  "publish-now": () => phrase("asked for a release to publish now"),
+  cancelled: () => phrase("cancelled a release"),
+  "member-added": (facts, names) =>
+    phrase(`added ${releaseMemberWords(facts, names)} to a release`),
+  "member-removed": (facts, names) =>
+    phrase(`took ${releaseMemberWords(facts, names)} out of a release`),
+  "member-action-changed": (facts, names) => {
+    const named = facts?.member;
+    const action =
+      named !== null && typeof named === "object"
+        ? textFact(named as Record<string, unknown>, "action")
+        : undefined;
+    return phrase(
+      action === "unpublish"
+        ? `set ${releaseMemberWords(facts, names)} to be unpublished by a release`
+        : `set ${releaseMemberWords(facts, names)} to be published by a release`
+    );
+  },
+};
+
+/**
+ * The settings areas whose rows a person's named `operation` words: a job's
+ * Retry or Cancel, and a change to a release. A row with no operation this
+ * build knows reads as any change to its area.
+ */
+const OPERATION_SENTENCES: Readonly<
+  Record<
+    string,
+    (item: ActivityLogItem, names: SentenceNames) => Sentence | undefined
+  >
+> = {
+  "background-jobs": item => {
+    const operation = textFact(item.facts, "operation");
+    return operation !== undefined && Object.hasOwn(JOB_OPERATIONS, operation)
+      ? JOB_OPERATIONS[operation](item.facts)
+      : undefined;
+  },
+  "content-releases": (item, names) => {
+    if (item.what.action === "create") return phrase("created a release");
+    const operation = textFact(item.facts, "operation");
+    return operation !== undefined &&
+      Object.hasOwn(RELEASE_OPERATIONS, operation)
+      ? RELEASE_OPERATIONS[operation](item.facts, names)
+      : undefined;
+  },
+};
+
+/** A run's phrase, by the kind of run its row names. */
+function runSentence(item: ActivityLogItem): Sentence | undefined {
+  const run = textFact(item.facts, "run");
+  return run !== undefined && Object.hasOwn(RUN_PHRASES, run)
+    ? phrase(RUN_PHRASES[run])
+    : undefined;
+}
+
+/** A person's named `operation` in an area that words one, else nothing. */
+function operationSentence(
+  item: ActivityLogItem,
+  names: SentenceNames
+): Sentence | undefined {
+  return Object.hasOwn(OPERATION_SENTENCES, item.kind.id)
+    ? OPERATION_SENTENCES[item.kind.id](item, names)
+    : undefined;
+}
+
+/** "changed <area>", "added to <area>": any other change to a settings area. */
+function areaChangeSentence(
   item: ActivityLogItem,
   target: SentenceTarget | undefined
 ): Sentence | undefined {
-  const { action } = item.what;
-  if (action === "run") {
-    const run = textFact(item.facts, "run");
-    return run !== undefined && Object.hasOwn(RUN_PHRASES, run)
-      ? phrase(RUN_PHRASES[run])
-      : undefined;
-  }
-  if (Object.hasOwn(AREA_SENTENCES, item.kind.id)) {
-    return AREA_SENTENCES[item.kind.id](item);
-  }
   if (!SETTINGS_AREAS.has(item.kind.id)) return undefined;
+  const { action } = item.what;
   const verb = Object.hasOwn(SETTINGS_VERBS, action)
     ? SETTINGS_VERBS[action]
     : undefined;
   return verb === undefined ? undefined : phrase(verb, target);
+}
+
+/** A settings area's row: a run, a search, or a change to the area. */
+function settingsSentence(
+  item: ActivityLogItem,
+  target: SentenceTarget | undefined,
+  names: SentenceNames
+): Sentence | undefined {
+  if (item.what.action === "run") return runSentence(item);
+  if (Object.hasOwn(AREA_SENTENCES, item.kind.id)) {
+    return AREA_SENTENCES[item.kind.id](item);
+  }
+  return operationSentence(item, names) ?? areaChangeSentence(item, target);
 }
 
 /** A content row's phrase: its event's verb and its entry or Single. */
@@ -763,7 +886,7 @@ export function sentenceOf(
         ? phrase("read entries in", target)
         : item.kind.id === "collection" || item.kind.id === "single"
           ? contentSentence(item, target)
-          : settingsSentence(item, target);
+          : settingsSentence(item, target, names);
   return found ?? { kind: "label", label: item.kind.label };
 }
 

@@ -327,7 +327,18 @@ type RowNeed =
       readonly linkForOwnersOnly?: true;
     }
   /** The read rule of this document. */
-  | { readonly kind: "document"; readonly ref: DocumentRef };
+  | { readonly kind: "document"; readonly ref: DocumentRef }
+  /**
+   * The read of this settings area AND the read rule of the document the
+   * row names: a change to one of a release's documents, shown to a reader
+   * of releases who may also read that document, as the release's own
+   * history is shown (`historyVisibleTo`).
+   */
+  | {
+      readonly kind: "areaDocument";
+      readonly area: string;
+      readonly ref: DocumentRef;
+    };
 
 /**
  * The security rows each list guards. A role given or taken names a person
@@ -600,7 +611,7 @@ function installLevelNeed(
     // before rows stated their kind may be a document of a collection of that
     // name, since removed, so nothing judges it.
     return statedKindOf(row) === "settings"
-      ? { kind: "area", area: slug }
+      ? areaNeed(slug, row, documents)
       : { kind: "unjudgeable" };
   }
   const registered = documents.kinds.get(slug);
@@ -614,6 +625,44 @@ function installLevelNeed(
     languageKnown(locale, documents)
     ? { kind: "entity", slug, locale, expected: registered }
     : { kind: "unjudgeable" };
+}
+
+/**
+ * What a settings area's row needs of its reader: the area's read, and the
+ * read rule of the document it names where it names one (a release's
+ * member, by its declared `member` fact). A document that can no longer
+ * be judged (its collection removed, its language gone) leaves the row an
+ * owner's.
+ */
+function areaNeed(
+  area: string,
+  row: Record<string, unknown>,
+  documents: DocumentVisibilityScope
+): RowNeed {
+  const ref = areaDocumentOf(row);
+  if (ref === undefined) return { kind: "area", area };
+  return documentNeed(ref, documents).kind === "document"
+    ? { kind: "areaDocument", area, ref }
+    : { kind: "owner" };
+}
+
+/**
+ * The document a settings row's `member` fact names (a release's member, as
+ * its history event names it): a collection's entry or a Single, by id, in
+ * the language it records. `undefined` where the row names none.
+ */
+function areaDocumentOf(row: Record<string, unknown>): DocumentRef | undefined {
+  const named = activityMetadataOf(row.metadata)?.member;
+  if (named === null || typeof named !== "object") return undefined;
+  const { scopeKind, scopeSlug, entryId, locale } = named as Record<
+    string,
+    unknown
+  >;
+  if (scopeKind !== "collection" && scopeKind !== "single") return undefined;
+  const slug = textOf(scopeSlug);
+  const id = textOf(entryId);
+  if (slug === undefined || id === undefined) return undefined;
+  return { kind: scopeKind, slug, entryId: id, locale: textOf(locale) ?? null };
 }
 
 /** What an activity row needs of its reader, by what it is about. */
@@ -902,10 +951,16 @@ async function contentVerdicts<T extends ActivityLogRow>(
   viewer: ResolvedViewer
 ): Promise<ContentVerdicts<T>> {
   const documentRows: DocumentRow<T>[] = [];
+  // Rows a reader of their area is shown only with their document's read:
+  // asked with the document rows, but never kept redacted when refused.
+  const areaDocumentRows: DocumentRow<T>[] = [];
   const asked: { slug: string; locale: string | null }[] = [];
   for (const { entry, need } of judged) {
     if (need.kind === "entity") {
       asked.push({ slug: need.slug, locale: need.locale });
+    }
+    if (need.kind === "areaDocument" && viewer.areas.has(need.area)) {
+      areaDocumentRows.push({ entry, ref: need.ref });
     }
     if (need.kind === "document") {
       // In the row's language: a deleted document's history is kept for a
@@ -930,7 +985,7 @@ async function contentVerdicts<T extends ActivityLogRow>(
   };
   const documentsFailed = new Map<string, string>();
   const readable = await readableDocuments(
-    documentRows,
+    [...documentRows, ...areaDocumentRows],
     viewer,
     failed,
     documentsFailed
@@ -1196,6 +1251,23 @@ function shownForEntity<T extends ActivityLogRow>(
     : [entry];
 }
 
+/**
+ * A settings area's row naming a document, as `viewer` is shown it: whole to
+ * an owner, and to a reader of the area who may read the document; to no one
+ * else, and never kept redacted, since the area's read is what it is about.
+ */
+function shownForAreaDocument<T extends ActivityLogRow>(
+  entry: T,
+  need: Extract<RowNeed, { kind: "areaDocument" }>,
+  viewer: ResolvedViewer,
+  content: ContentVerdicts<T>
+): T[] {
+  if (viewer.owner) return [entry];
+  if (!viewer.areas.has(need.area)) return [];
+  if (documentCheckFailed(need.ref, content)) return [];
+  return content.shown.has(entry) ? [entry] : [];
+}
+
 /** `entry` as `viewer` is shown it, or nothing. */
 function shownAs<T extends ActivityLogRow>(
   { entry, need }: Judged<T>,
@@ -1213,6 +1285,8 @@ function shownAs<T extends ActivityLogRow>(
       return content.shown.has(entry)
         ? [entry]
         : refusedContent(entry, need.ref.slug, content);
+    case "areaDocument":
+      return shownForAreaDocument(entry, need, viewer, content);
     default:
       return meetsWithoutContent(need, viewer) ? [entry] : [];
   }
@@ -1324,14 +1398,14 @@ function withheldBy<T extends ActivityLogRow>(
   const slug =
     need.kind === "entity"
       ? need.slug
-      : need.kind === "document"
+      : need.kind === "document" || need.kind === "areaDocument"
         ? need.ref.slug
         : undefined;
   if (slug === undefined) return [];
   const codes = [
     content.unanswered.get(slug),
     content.failed.has(slug) ? "RULE_COULD_NOT_RUN" : undefined,
-    need.kind === "document"
+    need.kind === "document" || need.kind === "areaDocument"
       ? content.documentsFailed.get(groupKeyOf(need.ref))
       : undefined,
   ];
