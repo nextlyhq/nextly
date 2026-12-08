@@ -79,6 +79,7 @@ import {
 } from "../../database/lease-clock";
 import { NextlyError } from "../../errors/nextly-error";
 import { DOCUMENT_LOCK_TABLE } from "../../schemas/document-lock";
+import type { NoticesService } from "../notices/notices-service";
 
 import { documentLockKey } from "./lock-key";
 import {
@@ -311,7 +312,8 @@ async function recordIfDisplaced(
   adapter: DrizzleAdapter,
   ref: DocumentRef,
   claimant: DocumentLockClaimant,
-  existing: LockRow
+  existing: LockRow,
+  notices: NoticesService | null
 ): Promise<void> {
   if (!existing.live || existing.ownerId === claimant.ownerId) return;
   // Loaded when a takeover happens, not with the repository: the service
@@ -320,7 +322,14 @@ async function recordIfDisplaced(
   // table. Every boot and every lock claim would otherwise load both for an
   // act that is rare.
   const { recordTakeoverEvent } = await import("./takeover-event");
-  await recordTakeoverEvent(ctx, adapter, ref, claimant, existing.ownerId);
+  await recordTakeoverEvent(
+    ctx,
+    adapter,
+    ref,
+    claimant,
+    existing.ownerId,
+    notices
+  );
 }
 
 /** Whether this existing claim may be replaced by the caller's. */
@@ -461,6 +470,13 @@ export async function acquireDocumentLock(
   const key = keyFor(ref);
   const claimToken = randomUUID();
   const requestAccess = options?.requestAccess === true;
+  // Whether a takeover can tell the person it displaces, asked on the pool
+  // before the transaction opens: inside it, the notices service cannot look.
+  // Only a takeover displaces anyone, so only a takeover asks.
+  const notices =
+    options?.takeover === true
+      ? await (await import("./takeover-notice")).takeoverNotices()
+      : null;
 
   return adapter.transaction(async ctx => {
     // 🔴 INSERT FIRST, then lock. `lockRow` issues `SELECT ... FOR UPDATE`, and
@@ -507,7 +523,7 @@ export async function acquireDocumentLock(
     if (after.claimToken !== claimToken || !after.usable) {
       return await refuse(ctx, dialect, key, after, requestAccess);
     }
-    await recordIfDisplaced(ctx, adapter, ref, claimant, existing);
+    await recordIfDisplaced(ctx, adapter, ref, claimant, existing, notices);
     return { status: "acquired", holder: toHolder(after), claimToken };
   });
 }
@@ -528,7 +544,7 @@ export async function renewDocumentLock(
   const dialect = adapter.getCapabilities().dialect;
   const key = keyFor(ref);
 
-  return adapter.transaction(async ctx => {
+  return await adapter.transaction(async ctx => {
     await ctx.lockRow(DOCUMENT_LOCK_TABLE, key);
     await ctx.runStatement(
       sql`UPDATE ${sql.identifier(DOCUMENT_LOCK_TABLE)}

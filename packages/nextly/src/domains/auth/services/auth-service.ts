@@ -31,6 +31,7 @@ import {
 } from "../../users/services/password-write";
 import { UserAccountService } from "../../users/services/user-account-service";
 import { UserQueryService } from "../../users/services/user-query-service";
+import type { AcceptedInvite } from "../invite-accepted-notice";
 import { generateInviteTokenValue, hashInviteToken } from "../lib/invite-token";
 
 import {
@@ -1117,7 +1118,12 @@ export class AuthService extends BaseService {
    * The raw token is returned to the caller and never persisted. There is no
    * way to recover it afterwards; mint a new one instead.
    */
-  async generateInviteToken(userId: string): Promise<InviteTokenResult> {
+  async generateInviteToken(
+    userId: string,
+    // Who sends it, told when it is accepted: a person, or for an API key its
+    // maker. Absent for the app's own code, which nobody is told about.
+    invitedBy?: string | null
+  ): Promise<InviteTokenResult> {
     const user = await this.db.query.users.findFirst({
       // rqb v2 object filter (drizzle v1)
       where: { id: requireFilterValue(userId, "userId") },
@@ -1160,6 +1166,7 @@ export class AuthService extends BaseService {
           userId,
           tokenHash,
           expires: expiresAt,
+          invitedBy: invitedBy ?? null,
         });
       });
     } catch (error) {
@@ -1219,6 +1226,11 @@ export class AuthService extends BaseService {
     this.assertPasswordMeetsPolicy(newPassword, "newPassword");
 
     const passwordHash = await this.passwordDigester.hash(newPassword);
+
+    // Whether the person who sent the invite can be told it was accepted,
+    // asked on the pool before anything is written.
+    const telling =
+      invite.invitedBy === null ? null : await this.inviterTelling();
 
     // Claim the token before touching the account. Two acceptances can both
     // pass the read above; the conditional update lets exactly one flip
@@ -1291,7 +1303,50 @@ export class AuthService extends BaseService {
     // carries "an established password was rotated" semantics and its listeners
     // (e.g. a security-notification email) would be wrong for a first set.
 
+    if (telling !== null && invite.invitedBy !== null) {
+      const accepted = {
+        inviteId: invite.id,
+        userId: invite.userId,
+        invitedBy: invite.invitedBy,
+      };
+      // Once the acceptance is durable, and on the pool: the transaction above
+      // is Drizzle's own and cannot carry the notices write. A failure here
+      // loses only the inviter's item, never the acceptance, so it is logged
+      // and not thrown.
+      await this.afterCommit(async () => {
+        try {
+          await telling.tell(accepted);
+        } catch (error) {
+          this.logger.warn(
+            "The inviter could not be told their invite was accepted",
+            {
+              event: "auth.invite_accepted.notice_failed",
+              inviteId: invite.id,
+              error: error instanceof Error ? error.message : String(error),
+            }
+          );
+        }
+      });
+    }
+
     return { userId: invite.userId };
+  }
+
+  /**
+   * How an accepted invite is told to the person who sent it, where it can be:
+   * the notices service registered and its table there. Null otherwise, and
+   * the acceptance goes ahead without telling anyone. Loaded when an invite
+   * names its sender, not with the service.
+   */
+  private async inviterTelling(): Promise<{
+    tell: (invite: AcceptedInvite) => Promise<void>;
+  } | null> {
+    const { inviteAcceptedNotices, tellInviter } = await import(
+      "../invite-accepted-notice"
+    );
+    const notices = await inviteAcceptedNotices();
+    if (notices === null) return null;
+    return { tell: invite => tellInviter(this.adapter, notices, invite) };
   }
 
   /**
@@ -1507,13 +1562,16 @@ export class AuthService extends BaseService {
   /** The unused invite stored for `token`, if any. */
   private async findUnusedInviteToken(
     token: string
-  ): Promise<{ id: number; userId: string; expires: Date } | undefined> {
+  ): Promise<
+    | { id: number; userId: string; expires: Date; invitedBy: string | null }
+    | undefined
+  > {
     const tokenHash = hashInviteToken(token);
     try {
       return await this.db.query.userInviteTokens.findFirst({
         // rqb v2 object filter (drizzle v1): unused invite for this hash.
         where: { tokenHash, usedAt: { isNull: true } },
-        columns: { id: true, userId: true, expires: true },
+        columns: { id: true, userId: true, expires: true, invitedBy: true },
       });
     } catch (error) {
       throw NextlyError.fromDatabaseError(toDbError(this.dialect, error));
