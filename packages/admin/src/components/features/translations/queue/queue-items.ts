@@ -105,6 +105,42 @@ export function nextItemAfter(
   return undefined;
 }
 
+/** A page as the run reads it: what it lists, and when it was asked for. */
+export interface ArrivedPage {
+  items: readonly QueueDocumentFields[];
+  /** The count of queue pages asked for, this one included, as it was asked. */
+  asked: number;
+}
+
+/**
+ * The first item of the pages a save's run has just brought that the run may
+ * go on at: not the field just saved, and not one the list still holds off it.
+ *
+ * Each page judges the items it lists by its own time. A field saved earlier
+ * in the run is held while no page asked for after its save lists it again;
+ * one that does says the field is still work, and its item is let go, as the
+ * list lets it go. A page asked for before the save cannot say so.
+ *
+ * `savedBefore` holds each earlier save's key with the count of queue pages
+ * asked for when it took.
+ */
+export function nextArrivedItem(
+  pages: readonly ArrivedPage[],
+  saved: string,
+  savedBefore: ReadonlyMap<string, number> | undefined
+): QueueItemKey | undefined {
+  for (const page of pages) {
+    const listed = flattenQueueItems(page.items);
+    const next = listed.find(item => {
+      const key = itemKeyOf(item);
+      const savedAt = savedBefore?.get(key);
+      return key !== saved && (savedAt === undefined || savedAt < page.asked);
+    });
+    if (next !== undefined) return next;
+  }
+  return undefined;
+}
+
 /** The list once `gone` has been served: the same order, one item fewer. */
 export function withoutItem(
   items: readonly QueueItemKey[],

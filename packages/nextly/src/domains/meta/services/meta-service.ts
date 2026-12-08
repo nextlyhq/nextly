@@ -169,6 +169,44 @@ export class MetaService extends BaseService {
   }
 
   /**
+   * Store `value` under `key` in one statement, whether or not a row for it
+   * exists, on `executor` where given.
+   *
+   * {@link set} reads the row and then inserts or updates, so two writers of
+   * the same new key both see nothing and both insert: on PostgreSQL the loser
+   * fails on the primary key, on MySQL the two can deadlock. Here the database
+   * settles it, as {@link insertIfAbsent} does: `ON CONFLICT DO UPDATE` on
+   * PostgreSQL and SQLite, `ON DUPLICATE KEY UPDATE` on MySQL. The builder is
+   * feature-detected for the same reason, and with no fallback.
+   */
+  async upsert(key: string, value: unknown, executor?: unknown): Promise<void> {
+    const serialised = JSON.stringify(value);
+    const now = new Date();
+    const insert = this.on(executor)
+      .insert(this.table)
+      .values({ key, value: serialised, updatedAt: now });
+    if (typeof insert.onConflictDoUpdate === "function") {
+      await insert.onConflictDoUpdate({
+        target: this.table.key,
+        set: { value: serialised, updatedAt: now },
+      });
+      return;
+    }
+    if (typeof insert.onDuplicateKeyUpdate === "function") {
+      await insert.onDuplicateKeyUpdate({
+        set: { value: serialised, updatedAt: now },
+      });
+      return;
+    }
+    throw NextlyError.internal({
+      logContext: {
+        reason: "no conflict clause available for an upsert",
+        dialect: this.dialect,
+      },
+    });
+  }
+
+  /**
    * Write a key only if no row for it exists yet, leaving any existing row untouched.
    *
    * `set` reads the row and then inserts or updates, so two processes writing the same new key both

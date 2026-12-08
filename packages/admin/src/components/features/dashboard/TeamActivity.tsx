@@ -114,7 +114,7 @@ function repeatText(activity: Activity): string {
 /**
  * The width from which a person's row says the whole phrase in its title: Tailwind's `xl`. Below
  * it the title keeps who acted and what they did ("Ana saved Doc 1"), and what stood behind them
- * (from the command line, approved in the admin) moves to the meta line, so the sentence's verb
+ * (on their own machine, approved in the admin) moves to the meta line, so the sentence's verb
  * is not pushed past what the row shows. An agent's row is split at every width (`isAgentRow`).
  */
 const WHOLE_PHRASE_QUERY = "(min-width: 80rem)";
@@ -152,7 +152,7 @@ function isSplit(row: ActivityRow, layout: ActivityLayout): boolean {
 
 /**
  * The door an agent's row came through, in words ("Command line"); nothing on any other row, and
- * nothing where the phrase's clauses already name it: "from the command line", or "with" the key
+ * nothing where the phrase's clauses already name it: "on their own machine", or "with" the key
  * the agent used.
  */
 function doorWordOf(row: ActivityRow): string | undefined {
@@ -226,7 +226,7 @@ function activitySubject(activity: Activity, settings: boolean): string {
 /**
  * What a row's title says: who did what to which document, and how many times. A split row says
  * only the phrase's lead ("Docs Agent saved Doc 1"), the clauses going to the meta line; an
- * unsplit one says the actor with what stood behind them ("Ana, from the command line,") as the
+ * unsplit one says the actor with what stood behind them ("Ana, on their own machine,") as the
  * sentence's subject.
  */
 function activityTitle(row: ActivityRow, layout: ActivityLayout): string {

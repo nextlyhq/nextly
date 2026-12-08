@@ -51,6 +51,7 @@
     "database-dialect-invalid",
     "database-dialect-unknown",
     "database-not-baselined",
+    "database-settings-disagree",
     "database-unreachable",
     "database-url-missing",
     "database-version-unsupported",

@@ -274,7 +274,13 @@ export type ActivityLogTarget =
    */
   | { kind: "entry"; slug: string; exists: false }
   | { kind: "single"; slug: string; label?: string | null }
-  | { kind: "collection" | "settings"; slug: string }
+  | { kind: "collection"; slug: string }
+  /**
+   * A settings area. `label` is the name its row stored for what it is
+   * about (a webhook's name, a type's label, a release's title), kept once
+   * that thing is gone; absent on a row that stored none.
+   */
+  | { kind: "settings"; slug: string; label?: string }
   /** A person or key, and whether they still exist. */
   | { kind: "user" | "key"; id: string; label: string | null; exists: boolean };
 
@@ -1095,7 +1101,14 @@ function activityTargetOf(row: Record<string, unknown>): ActivityLogTarget {
     subject === "settings" ||
     (subject === null && isSettingsActivityNamespace(slug))
   ) {
-    return { kind: "settings", slug };
+    // The name the row's writer stored for what it is about: the area's
+    // readers are the readers of that screen, which shows the same name. A
+    // row from before rows stated their kind reaches here without it, taken
+    // out with its other details by the visibility pass.
+    const label = textOf(row.entryTitle);
+    return label === null
+      ? { kind: "settings", slug }
+      : { kind: "settings", slug, label };
   }
   if (subject === "single") {
     return { kind: "single", slug, label: textOf(row.entryTitle) };

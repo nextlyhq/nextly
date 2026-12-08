@@ -38,6 +38,14 @@
  * {@link FirstAdminSetup}, so the command's own logic is the same whatever
  * backs it.
  *
+ * ## The site's usage data
+ *
+ * No screen shows the "Share anonymous usage data" switch here, so the
+ * command stores where it starts (off where a person said no for the
+ * installer run that made the project or for this machine, on otherwise)
+ * under the same claim, before the account, and says in one line where the
+ * site's usage data stands and how to change it.
+ *
  * **Runtime restriction:** CLI-only. Do NOT import from runtime code.
  *
  * @module cli/commands/create-admin
@@ -82,18 +90,23 @@ import {
 import { getFieldGroupRegistryAliases } from "../../domains/field-groups/storage/registry-schemas";
 import { MetaService } from "../../domains/meta/services/meta-service";
 import { canPrompt } from "../../domains/schema/migrate/can-prompt";
+import { storeFirstAdminSwitch } from "../../domains/usage-data/switch";
 import {
   isFirstAdministratorTaken,
   superAdminRoleHeld,
 } from "../../domains/users/services/last-super-admin";
 import { NextlyError } from "../../errors/nextly-error";
 import {
+  consoleLogger,
+  type Logger as ServiceLogger,
+} from "../../shared/types";
+import {
   databaseTarget,
   databaseText,
   type DatabaseTarget,
 } from "../database-target";
 import { reportDryRun, type DryRunPlan } from "../dry-run";
-import { runDatabaseTarget } from "../environment";
+import { runDatabaseTarget, runSettingsRefusal } from "../environment";
 import { failWithError, printCliError, type CliError } from "../errors";
 import {
   adminEmailInUse,
@@ -137,6 +150,11 @@ export interface FirstAdminDetails {
   email: string;
   name: string;
   password: string | null;
+  /**
+   * Where the site's "Share anonymous usage data" switch starts, stored as
+   * the account is made: {@link CreateAdminIo.usageDataStart}'s answer.
+   */
+  shareUsageData: boolean;
 }
 
 /**
@@ -157,6 +175,11 @@ export interface FirstAdminSetup {
    * meanwhile.
    */
   createAdministrator(details: FirstAdminDetails): Promise<CreationOutcome>;
+  /**
+   * Store the site's usage-data switch as the first administrator's account
+   * is made, as on or off: a plain value Settings can change, never a lock.
+   */
+  storeUsageData(enabled: boolean): Promise<void>;
   spendSetupToken(): Promise<void>;
   /**
    * The id of the account with this email while it is an administrator
@@ -191,6 +214,12 @@ export async function createFirstAdministrator(
     // An existing account would be given the role and keep its own password,
     // so the password just typed would be ignored without a word.
     if (await setup.accountExists(details.email)) return "email-in-use";
+    // The site's usage-data switch, stored after every refusal above, so a
+    // refused run never changes a site's switch, and before the account, so
+    // a switch that cannot be stored fails the run with no account made
+    // rather than leaving an administrator whose "no" was lost. As web setup
+    // stores the screen's choice.
+    await setup.storeUsageData(details.shareUsageData);
     // The checks above answer the common case without writing; creation
     // still refuses for itself, since an administrator or an account can
     // appear between them and the insert.
@@ -246,6 +275,10 @@ export async function previewFirstAdministrator(
             ? `the first administrator, ${details.email}, with no password yet, the super-admin role and its permissions`
             : `the first administrator, ${details.email}, with the super-admin role and its permissions`,
       },
+      {
+        action: "write",
+        target: `the site's usage data switch, ${onOff(details.shareUsageData)} (Settings › General › Usage data changes it)`,
+      },
       { action: "remove", target: "the setup token, spent" },
       ...(details.password === null
         ? [
@@ -265,6 +298,28 @@ export async function previewFirstAdministrator(
     ],
   };
 }
+
+/** A switch's state in the words the command prints it in. */
+function onOff(enabled: boolean): "on" | "off" {
+  return enabled ? "on" : "off";
+}
+
+/**
+ * The one line saying where the site's usage data stands once its first
+ * administrator is made, and how to change it.
+ */
+function usageDataLine(enabled: boolean): string {
+  return enabled
+    ? "Usage data is on for this site. Turn it off in Settings › General › Usage data, or set NEXTLY_TELEMETRY_DISABLED=1 on the server."
+    : "Usage data is off for this site, as you chose. Turn it on in Settings › General › Usage data.";
+}
+
+/**
+ * The `nextly_meta` row store the first-administrator steps go through: the
+ * setup claim and token web setup keeps there, and the site's usage-data
+ * switch.
+ */
+export type FirstAdminMeta = SetupTokenMeta & Pick<MetaService, "set">;
 
 /** The narrow view of the query builder the email check reads through. */
 interface AccountLookup {
@@ -286,17 +341,34 @@ interface AccountLookup {
 /**
  * The first-administrator steps over the CLI's own connection. `meta` is the
  * install's `nextly_meta` row store, where web setup keeps its claim and its
- * token, so the command and a web setup arriving together share one claim.
+ * token, so the command and a web setup arriving together share one claim,
+ * and where the site keeps its usage-data switch.
+ * `logger` is the command's own, which the services its writes go through log
+ * with.
  */
 export function firstAdminSetupFor(
   adapter: DrizzleAdapter,
-  meta: SetupTokenMeta,
-  env: Readonly<Record<string, string | undefined>> = process.env
+  meta: FirstAdminMeta,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  logger: ServiceLogger = consoleLogger
 ): FirstAdminSetup {
   const tables = getDialectTables(adapter.getCapabilities().dialect);
   // Core's one-purpose secrets over this connection, under the install's own
   // secret, which the site reads too, so the site spends what this mints.
   const linkSecrets = firstAdminLinkSecrets({ adapter: () => adapter, env });
+  // The writes below go through the account and permission services, which
+  // reach the service container for the adapter (to empty the retired stored
+  // permission answers and publish the role version, as web setup does) and
+  // for a logger. A CLI process has neither registered, so the connection and
+  // the command's logger are lent to it for each write, and taken back after.
+  const lent = async <T>(run: () => Promise<T>): Promise<T> => {
+    // Loaded with the write, as the services are: every other CLI command
+    // would pay for the registry services it reaches at start.
+    const { withCommandServicesLent } = await import(
+      "../utils/lend-command-services"
+    );
+    return withCommandServicesLent(adapter, logger, run);
+  };
   return {
     // The claim web setup takes, so exactly one of them proceeds.
     claim: () => claimFirstSetup(meta),
@@ -311,95 +383,109 @@ export function firstAdminSetupFor(
         .limit(1);
       return rows.length > 0;
     },
-    async createAdministrator(details) {
-      // The path web setup creates its administrator through. The permission
-      // rows first, which the role's grant needs. The seeders are loaded
-      // here, with the services below: both reach the service graph, which
-      // every other CLI command would pay for at start.
-      const { seedPermissions } = await import(
-        "../../database/seeders/permissions"
-      );
-      const { seedSuperAdmin } = await import(
-        "../../database/seeders/super-admin"
-      );
-      await seedPermissions(adapter, { silent: true });
-      // Then the account, as setup's: it becomes the first administrator
-      // through the grant made under the role row's lock, inside the insert's
-      // transaction, or is not created at all, so a command that loses to
-      // another setup leaves no account and announces none.
-      // Loaded here, as web setup loads it: the service graph is large, and
-      // every other CLI command would pay for it at start.
-      const { ServiceContainer } = await import("../../services/index");
-      const users = new ServiceContainer(adapter).users;
-      // Without a password the account is made with none, and must choose
-      // one: the sign-in link's set-password step takes effect only then.
-      const withoutPassword = details.password === null;
-      try {
-        await users.createLocalUser(
-          {
-            email: details.email,
-            name: details.name,
-            // Left out, not null, without one: the create schema takes a
-            // string or nothing.
-            ...(details.password === null
-              ? {}
-              : { password: details.password }),
-            isActive: true,
-            emailVerification: "admin-vouched",
-            mustChangePassword: withoutPassword,
-          },
-          undefined,
-          "setup"
-        );
-      } catch (error) {
-        if (isFirstAdministratorTaken(error)) return "administrator-exists";
-        if (NextlyError.is(error) && error.code === "DUPLICATE") {
-          return "email-in-use";
-        }
-        throw error;
-      }
-      // An account made with no password is left unverified here; it is
-      // vouched for where its link is issued (`issueLink`), the one step the
-      // first run and a rerun after a lost link both take.
-      // The role's permissions; the account already holds the role.
-      const result = await seedSuperAdmin(adapter, {
-        email: details.email,
-        name: details.name,
-        password: details.password,
-        silent: true,
-        assignRole: false,
+    createAdministrator: details =>
+      lent(() => createAdministratorOn(adapter, details)),
+    // Stored as made headless, the one way this command makes the account.
+    storeUsageData: async enabled => {
+      await storeFirstAdminSwitch(meta, {
+        enabled,
+        via: "first-admin-headless",
       });
-      if (!result.success) {
-        throw NextlyError.internal({
-          logContext: {
-            reason: "first-admin-create-failed",
-            detail: result.errorMessages?.[0],
-          },
-        });
-      }
-      return "created";
     },
     // Web setup spends the stored token once it has its administrator; so
     // does the command, so no token is left to open setup again.
     spendSetupToken: () => spendSetupToken(meta),
     // The route that redeems a link asks the same question, through the same function.
     pendingFirstAdmin: email => firstAdminAwaitingPassword(adapter, { email }),
-    async issueLink(userId) {
-      // An account made with no password is left unverified, since nobody
-      // typed a credential for it; the operator chose this address as surely
-      // as one who typed a password, so it is vouched for the same, as the
-      // seeder vouches for its account, and signs in once the password is set
-      // wherever the site requires a verified address. Here, before each
-      // link, so a rerun mends a first run whose vouching failed after the
-      // account was committed, and no link is ever for an account login would
-      // then refuse.
-      const { ServiceContainer } = await import("../../services/index");
-      await new ServiceContainer(adapter).users.updateUser(userId, {
-        emailVerified: new Date(),
-      });
-      return issueFirstAdminLink(linkSecrets, userId);
-    },
+    issueLink: userId =>
+      lent(async () => {
+        // An account made with no password is left unverified, since nobody
+        // typed a credential for it; the operator chose this address as surely
+        // as one who typed a password, so it is vouched for the same, as the
+        // seeder vouches for its account, and signs in once the password is set
+        // wherever the site requires a verified address. Here, before each
+        // link, so a rerun mends a first run whose vouching failed after the
+        // account was committed, and no link is ever for an account login would
+        // then refuse.
+        const { ServiceContainer } = await import("../../services/index");
+        await new ServiceContainer(adapter).users.updateUser(userId, {
+          emailVerified: new Date(),
+        });
+        return issueFirstAdminLink(linkSecrets, userId);
+      }),
   };
+}
+
+/**
+ * Creates the first administrator on `adapter`, as web setup does: the
+ * permission rows, the account, then the role's grants.
+ */
+async function createAdministratorOn(
+  adapter: DrizzleAdapter,
+  details: FirstAdminDetails
+): Promise<CreationOutcome> {
+  // The path web setup creates its administrator through. The permission
+  // rows first, which the role's grant needs. The seeders are loaded
+  // here, with the services below: both reach the service graph, which
+  // every other CLI command would pay for at start.
+  const { seedPermissions } = await import(
+    "../../database/seeders/permissions"
+  );
+  const { seedSuperAdmin } = await import("../../database/seeders/super-admin");
+  await seedPermissions(adapter, { silent: true });
+  // Then the account, as setup's: it becomes the first administrator
+  // through the grant made under the role row's lock, inside the insert's
+  // transaction, or is not created at all, so a command that loses to
+  // another setup leaves no account and announces none.
+  // Loaded here, as web setup loads it: the service graph is large, and
+  // every other CLI command would pay for it at start.
+  const { ServiceContainer } = await import("../../services/index");
+  const users = new ServiceContainer(adapter).users;
+  // Without a password the account is made with none, and must choose
+  // one: the sign-in link's set-password step takes effect only then.
+  const withoutPassword = details.password === null;
+  try {
+    await users.createLocalUser(
+      {
+        email: details.email,
+        name: details.name,
+        // Left out, not null, without one: the create schema takes a
+        // string or nothing.
+        ...(details.password === null ? {} : { password: details.password }),
+        isActive: true,
+        emailVerification: "admin-vouched",
+        mustChangePassword: withoutPassword,
+      },
+      undefined,
+      "setup"
+    );
+  } catch (error) {
+    if (isFirstAdministratorTaken(error)) return "administrator-exists";
+    if (NextlyError.is(error) && error.code === "DUPLICATE") {
+      return "email-in-use";
+    }
+    throw error;
+  }
+  // An account made with no password is left unverified here; it is
+  // vouched for where its link is issued (`issueLink`), the one step the
+  // first run and a rerun after a lost link both take.
+  // The role's permissions; the account already holds the role.
+  const result = await seedSuperAdmin(adapter, {
+    email: details.email,
+    name: details.name,
+    password: details.password,
+    silent: true,
+    assignRole: false,
+  });
+  if (!result.success) {
+    throw NextlyError.internal({
+      logContext: {
+        reason: "first-admin-create-failed",
+        detail: result.errorMessages?.[0],
+      },
+    });
+  }
+  return "created";
 }
 
 /** What the command reads from outside: its environment and its terminal. */
@@ -424,6 +510,12 @@ export interface CreateAdminIo {
    * with exit 130 rather than returning.
    */
   ask(message: string): Promise<string | null>;
+  /**
+   * Where the site's usage-data switch starts for the first administrator
+   * made here: off where a person said no for the installer run that made
+   * the project or for this machine, on otherwise.
+   */
+  usageDataStart(): Promise<boolean>;
   /**
    * Connect to the install's database: its steps, and how to let it go.
    * `readOnly` opens it as a dry run does, and a database that is not there
@@ -517,7 +609,7 @@ async function gatherDetails(
     defaultNameFor(email);
   const password = await readAdminPassword(io);
   if (password === undefined) return { problem: adminPasswordsDiffer() };
-  return { email, name, password };
+  return { email, name, password, shareUsageData: await io.usageDataStart() };
 }
 
 /** The name an administrator is given when none is: the email's part before the `@`. */
@@ -541,8 +633,9 @@ function refuse(
 
 /**
  * The refusal that stops the run before it asks or connects for anything:
- * `--role` other than `admin` where the spelling takes one, then a database
- * that is not on this machine. Each ends the run with 2, something named to
+ * `--role` other than `admin` where the spelling takes one, then settings
+ * naming two different databases, then a database that is not on this
+ * machine. Each ends the run with 2, something named to
  * fix. An address nobody set (`none`) is left to the connection's own error.
  */
 function refusalBeforeConnecting(
@@ -553,6 +646,10 @@ function refusalBeforeConnecting(
   if (spelling.takesRole && options.role?.trim().toLowerCase() !== ADMIN_ROLE) {
     return userRoleUnsupported(options.role);
   }
+  // Settings naming two different databases are refused before anything is
+  // asked: neither is the one the first administrator would be made on.
+  const settings = runSettingsRefusal();
+  if (settings !== undefined) return settings;
   const database = io.database();
   // On this machine exactly where the local owner rule holds a command to a
   // person (`heldOnThisMachine`): one rule, so a database the command makes a
@@ -654,12 +751,13 @@ async function createOnConnection(
   const outcome = await createFirstAdministrator(setup, details);
   if (outcome === "created" || outcome === "administrator-exists") {
     if (details.password === null) {
-      return linkForPendingAdmin(setup, details.email, outcome, logger, env);
+      return linkForPendingAdmin(setup, details, outcome, logger, env);
     }
     if (outcome === "created") {
       logger.success(
         `Created the first administrator. Sign in as ${details.email}.`
       );
+      logger.info(usageDataLine(details.shareUsageData));
       return 0;
     }
   }
@@ -674,16 +772,16 @@ async function createOnConnection(
  */
 async function linkForPendingAdmin(
   setup: FirstAdminSetup,
-  email: string,
+  details: FirstAdminDetails,
   outcome: "created" | "administrator-exists",
   logger: CommandContext["logger"],
   env: Readonly<Record<string, string | undefined>>
 ): Promise<number> {
-  const pending = await setup.pendingFirstAdmin(email);
+  const pending = await setup.pendingFirstAdmin(details.email);
   if (pending !== null) {
     printSignInLink(
       logger,
-      email,
+      details,
       await setup.issueLink(pending),
       env,
       outcome === "created"
@@ -704,19 +802,24 @@ async function linkForPendingAdmin(
  * Prints the link: what it is and how long it lasts through the logger, and
  * the link itself on standard output, once, as the command's result, whatever
  * `--quiet` says, so an agent or a script running the command can hand it on.
+ * The usage-data line follows the line saying the account was made, only
+ * when this run made it: a new link for an earlier run's account stored
+ * nothing.
  */
 function printSignInLink(
   logger: CommandContext["logger"],
-  email: string,
+  details: FirstAdminDetails,
   link: FirstAdminLinkToken,
   env: Readonly<Record<string, string | undefined>>,
   created: boolean
 ): void {
+  const { email } = details;
   logger.success(
     created
       ? `Created the first administrator, ${email}, with no password yet.`
       : `${email} has no password yet: here is a new sign-in link. The one printed before no longer works.`
   );
+  if (created) logger.info(usageDataLine(details.shareUsageData));
   logger.info(
     `Start the site, then open this link before ${link.expiresAt.toISOString()} to set the password, then sign in with it. It works once.`
   );
@@ -776,7 +879,12 @@ export async function connectToInstall(
   });
   adapter.setTableResolver(registry);
   return {
-    setup: firstAdminSetupFor(adapter, new MetaService(adapter, logger)),
+    setup: firstAdminSetupFor(
+      adapter,
+      new MetaService(adapter, logger),
+      process.env,
+      logger
+    ),
     close: () => cli.disconnect(),
   };
 }
@@ -791,6 +899,12 @@ function processIo(context: CommandContext): CreateAdminIo {
     // Ctrl+C at either prompt ends the run with exit 130 (`answered`).
     askSecret: async message => answered(await p.password({ message })),
     ask: async message => answered(await p.text({ message })),
+    // Loaded when asked, with the usage-data package it reads this
+    // machine's setting through.
+    usageDataStart: async () =>
+      (await import("../../domains/usage-data/headless")).headlessUsageStart({
+        env: process.env,
+      }),
     connect: readOnly => connectToInstall(context, readOnly),
     // The run's one answer, as its first line printed it. A command called
     // without the program's environment step (a test calling the action

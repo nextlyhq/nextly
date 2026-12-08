@@ -134,7 +134,8 @@ export const SETTINGS_ACTIVITY_KINDS = {
   // The site's settings, a plugin's, and a workflow's (entries
   // `workflow:<slug>`), which share the resource their routes are authorized
   // with. `area` names which of the site's own settings a row is about:
-  // `general`, or `sidebar-groups` for the admin's custom sidebar groups.
+  // `general`, `sidebar-groups` for the admin's custom sidebar groups, or
+  // `usage-data` for the "Share anonymous usage data" switch.
   settings: {
     type: "settings",
     label: "Settings",

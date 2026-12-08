@@ -36,6 +36,12 @@ site reads a page of records only once the previous one has been sent, so a long
 need the whole file in memory. A refusal or a failure before the first record comes back as an
 ordinary error answer, never as a file.
 
+## From the command line
+
+There is no `nextly activity` command yet: export from **Settings › Activity log**. A script with
+an API key can page through [`GET /api/activity-log`](/docs/audit-log#reading-the-log) instead,
+which records nothing.
+
 ## Who may export
 
 A person signed in to the admin, holding **View activity log**. An API key is refused with

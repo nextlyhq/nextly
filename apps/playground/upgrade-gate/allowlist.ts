@@ -159,6 +159,10 @@ const FORM_USAGE_KEPT =
 const FORM_VISITOR_WORDS_KEPT =
   "The words visitors see on forms (their buttons and messages), edited per language, are kept in a hidden Single from the first edit after the upgrade; until then forms show today's words. The table is new, so nothing an installation held lives in it.";
 
+/** Why each person's choices of how notices reach them get a table (#5619). */
+const NOTICE_SETTINGS_KEPT =
+  "Each person can choose how each kind of notice reaches them, in the app and by email, and a row is kept only where they changed a kind's default. The table is new, so nothing an installation held lives in it, and everyone follows each kind's default until they change it.";
+
 /**
  * Why the webhooks table gains its failure-run and switch-off columns: how
  * many deliveries in a row failed for good and since when, and when and why
@@ -175,7 +179,59 @@ const MEDIA_FINGERPRINT_ADDED =
 const MEDIA_FINGERPRINT_INDEXED =
   "Finds the records of one stored file by its fingerprint. Not unique, since two records may share one file, so it refuses no existing row; an index changes no stored value.";
 
+/** Why an invite gains the person who sent it. */
+const INVITE_SENDER_ADDED =
+  "An invite gains the id of the person who sent it, so they can be told when it is accepted. The column is new and nullable, so every invite an installation holds keeps every value it had and reads as sent by nobody, which tells nobody when it is accepted.";
+
+/** Why a media record gains its admin thumbnails and main color. */
+const MEDIA_ADMIN_THUMBNAILS_ADDED =
+  "A media record gains the URLs of its two admin-only thumbnails and the picture's main color, made at upload and on Replace. Each column is new and nullable, so every record an installation holds keeps every value it had and reads as having none, and the library keeps loading its 480 px thumbnail for it.";
+
 export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
+  {
+    operation: "add column media.thumbnail_96_url: text null",
+    dialects: ["postgresql", "sqlite"],
+    reason: MEDIA_ADMIN_THUMBNAILS_ADDED,
+  },
+  {
+    operation:
+      "add column media.thumbnail_96_url: text null collate utf8mb4_0900_ai_ci",
+    dialects: ["mysql"],
+    reason: MEDIA_ADMIN_THUMBNAILS_ADDED,
+  },
+  {
+    operation: "add column media.thumbnail_320_url: text null",
+    dialects: ["postgresql", "sqlite"],
+    reason: MEDIA_ADMIN_THUMBNAILS_ADDED,
+  },
+  {
+    operation:
+      "add column media.thumbnail_320_url: text null collate utf8mb4_0900_ai_ci",
+    dialects: ["mysql"],
+    reason: MEDIA_ADMIN_THUMBNAILS_ADDED,
+  },
+  {
+    operation: "add column media.main_color: text null",
+    dialects: ["postgresql", "sqlite"],
+    reason: MEDIA_ADMIN_THUMBNAILS_ADDED,
+  },
+  {
+    operation:
+      "add column media.main_color: varchar(7) null collate utf8mb4_0900_ai_ci",
+    dialects: ["mysql"],
+    reason: MEDIA_ADMIN_THUMBNAILS_ADDED,
+  },
+  {
+    operation: "add column user_invite_tokens.invited_by: text null",
+    dialects: ["postgresql", "sqlite"],
+    reason: INVITE_SENDER_ADDED,
+  },
+  {
+    operation:
+      "add column user_invite_tokens.invited_by: varchar(191) null collate utf8mb4_0900_ai_ci",
+    dialects: ["mysql"],
+    reason: INVITE_SENDER_ADDED,
+  },
   {
     operation: "add column media.sha256: text null",
     dialects: ["sqlite"],
@@ -1390,5 +1446,9 @@ export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
   {
     operation: "create table single_form_visitor_words",
     reason: FORM_VISITOR_WORDS_KEPT,
+  },
+  {
+    operation: "create table nextly_notice_settings",
+    reason: NOTICE_SETTINGS_KEPT,
   },
 ];

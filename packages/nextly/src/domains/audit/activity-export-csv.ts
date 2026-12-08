@@ -165,7 +165,11 @@ function targetWordsOf(target: Target): string {
       return target.exists
         ? (target.label ?? target.id)
         : `Deleted entry in ${target.slug}`;
+    // A Single by its label, and a settings area by the name its row stored
+    // for what it is about; either by its slug where it has none, as an old
+    // settings row that stored no name reads.
     case "single":
+    case "settings":
       return target.label ?? target.slug;
     case "user":
     case "key":

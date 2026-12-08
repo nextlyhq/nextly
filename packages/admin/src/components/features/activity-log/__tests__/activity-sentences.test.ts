@@ -80,6 +80,17 @@ const SECURITY_TARGETS: Record<string, readonly (ActivityLogTarget | null)[]> =
     "api-key-revoked": [KEY],
     "collection-super-admin-access-changed": [COLLECTION],
     "file.downloaded": [COLLECTION, ENTRY],
+    "user-created": [PERSON],
+    "user-invited": [PERSON],
+    "user-invite-accepted": [PERSON],
+    "user-updated": [PERSON],
+    "user-deactivated": [PERSON],
+    "user-reactivated": [PERSON],
+    // A role is named by its facts, never as a target.
+    "role-created": [null],
+    "role-updated": [null],
+    "role-permissions-changed": [null],
+    "role-deleted": [null],
     "user-deleted": [
       { kind: "user", id: "u-gone", label: null, exists: false },
     ],
@@ -159,6 +170,42 @@ describe("a phrase for every kind core declares", () => {
     );
   });
 
+  it("says the first start's setup of permissions apart from sample content loaded", () => {
+    const run = (kind: string) =>
+      sentenceOf(
+        item({
+          type: { id: "data", label: "Data and system" },
+          kind: { id: "system-runs", label: "System runs" },
+          what: { action: "run" },
+          target: { kind: "settings", slug: "system-runs" },
+          facts: { run: kind, outcome: "finished" },
+        }),
+        names
+      );
+    expect(said(run("site-setup"))).toBe("set up the site’s permissions");
+    expect(said(run("seed"))).toBe("loaded sample content");
+  });
+
+  it("says a background job's run and a scheduled release's run under their own areas", () => {
+    const runIn = (area: string, label: string, kind: string) =>
+      sentenceOf(
+        item({
+          type: { id: "data", label: "Data and system" },
+          kind: { id: area, label },
+          what: { action: "run" },
+          target: { kind: "settings", slug: area },
+          facts: { run: kind, outcome: "finished" },
+        }),
+        names
+      );
+    expect(said(runIn("background-jobs", "Background jobs", "job"))).toBe(
+      "ran a background job"
+    );
+    expect(said(runIn("content-releases", "Releases", "scheduled-run"))).toBe(
+      "ran a scheduled release"
+    );
+  });
+
   it("reads any other kind by the label the read sent, never blank or a code", () => {
     const sentence = sentenceOf(
       signIn({
@@ -169,6 +216,408 @@ describe("a phrase for every kind core declares", () => {
     );
     expect(sentence).toEqual({ kind: "label", label: "Sitemap rebuilt" });
     expect(said(sentence)).toBe("· Sitemap rebuilt");
+  });
+});
+
+/** A security row of `kind`, by Sara Malik, about `target`, keeping `facts`. */
+function securityRow(
+  kind: string,
+  target: ActivityLogTarget | null,
+  facts?: Record<string, unknown>
+) {
+  return signIn({
+    kind: { id: kind, label: `label of ${kind}` },
+    what: { action: kind },
+    target,
+    ...(facts ? { facts } : { facts: undefined }),
+  });
+}
+
+const saidOf = (
+  kind: string,
+  target: ActivityLogTarget | null,
+  facts?: Record<string, unknown>
+) => said(sentenceOf(securityRow(kind, target, facts), names));
+
+describe("a change to a person's account", () => {
+  it("adds a person, or names one who made their own account once, by how it came to be", () => {
+    expect(saidOf("user-created", PERSON, { via: "admin" })).toBe(
+      "added Omar Haddad"
+    );
+    expect(saidOf("user-created", PERSON, { via: "plugin" })).toBe(
+      "added Omar Haddad"
+    );
+    expect(saidOf("user-created", null)).toBe("added a user");
+    // Who signed up is also the account: never "Omar Haddad added Omar Haddad".
+    expect(saidOf("user-created", PERSON, { via: "signup" })).toBe("signed up");
+    expect(saidOf("user-created", PERSON, { via: "external" })).toBe(
+      "joined through a login provider"
+    );
+    expect(saidOf("user-created", PERSON, { via: "setup" })).toBe(
+      "set up the site’s first account"
+    );
+  });
+
+  it("invites a person, and the person takes the invitation up", () => {
+    expect(saidOf("user-invited", PERSON)).toBe("invited Omar Haddad");
+    expect(saidOf("user-invited", null)).toBe("invited a user");
+    expect(saidOf("user-invite-accepted", PERSON)).toBe(
+      "accepted their invitation"
+    );
+  });
+
+  it("lists the details a change moved by name, never a value", () => {
+    expect(
+      saidOf("user-updated", PERSON, { changed: ["name", "emailVerified"] })
+    ).toBe("changed the details of Omar Haddad: name, email verified");
+    expect(saidOf("user-updated", PERSON)).toBe(
+      "changed the details of Omar Haddad"
+    );
+    expect(saidOf("user-updated", null, { changed: ["image"] })).toBe(
+      "changed a user’s details: image"
+    );
+  });
+
+  it("switches an account off and on", () => {
+    expect(saidOf("user-deactivated", PERSON)).toBe("deactivated Omar Haddad");
+    expect(saidOf("user-reactivated", PERSON)).toBe("reactivated Omar Haddad");
+    expect(saidOf("user-deactivated", null)).toBe("deactivated a user");
+    expect(saidOf("user-reactivated", null)).toBe("reactivated a user");
+  });
+});
+
+describe("a change to a role", () => {
+  const EDITOR = { roleId: "r-7", role: "content-editor" };
+
+  it("names the role it made, by its name where the reader may list roles", () => {
+    expect(saidOf("role-created", null, EDITOR)).toBe(
+      "created the role Content editor"
+    );
+    expect(
+      said(
+        sentenceOf(securityRow("role-created", null, EDITOR), {
+          ...names,
+          role: id => (id === "r-7" ? "Content Editor (EU)" : undefined),
+        })
+      )
+    ).toBe("created the role Content Editor (EU)");
+    expect(saidOf("role-created", null)).toBe("created a role");
+  });
+
+  it("lists a role's details that moved, and says its inherited roles moved without naming them", () => {
+    expect(
+      saidOf("role-updated", null, {
+        ...EDITOR,
+        changed: ["name", "description"],
+        inheritsAdded: ["author"],
+      })
+    ).toBe(
+      "changed the role Content editor: name, description, inherited roles"
+    );
+    expect(
+      saidOf("role-updated", null, { ...EDITOR, inheritsRemoved: ["author"] })
+    ).toBe("changed the role Content editor: inherited roles");
+  });
+
+  it("counts the permissions a save gave and took", () => {
+    expect(
+      saidOf("role-permissions-changed", null, {
+        ...EDITOR,
+        added: ["read-posts", "update-posts", "create-posts"],
+        removed: ["delete-posts"],
+      })
+    ).toBe(
+      "changed the permissions of the role Content editor: 3 permissions given, 1 permission taken away"
+    );
+    expect(
+      saidOf("role-permissions-changed", null, {
+        ...EDITOR,
+        added: [],
+        removed: ["delete-posts", "publish-posts"],
+      })
+    ).toBe(
+      "changed the permissions of the role Content editor: 2 permissions taken away"
+    );
+  });
+
+  it("says how many held a role it deleted", () => {
+    expect(saidOf("role-deleted", null, { ...EDITOR, holders: 4 })).toBe(
+      "deleted the role Content editor, held by 4 people"
+    );
+    expect(saidOf("role-deleted", null, { ...EDITOR, holders: 1 })).toBe(
+      "deleted the role Content editor, held by 1 person"
+    );
+    expect(saidOf("role-deleted", null, { ...EDITOR, holders: 0 })).toBe(
+      "deleted the role Content editor, held by nobody"
+    );
+    expect(saidOf("role-deleted", null, EDITOR)).toBe(
+      "deleted the role Content editor"
+    );
+  });
+});
+
+describe("a change to a webhook", () => {
+  /** A webhook row as the read sends it: the area, never the endpoint's name. */
+  const webhookRow = (
+    action: string,
+    extra: Partial<Parameters<typeof item>[0]> = {}
+  ) =>
+    item({
+      type: { id: "settings", label: "Settings" },
+      kind: { id: "webhooks", label: "Webhooks" },
+      what: { action },
+      target: { kind: "settings", slug: "webhooks" },
+      ...extra,
+    });
+  const saidHook = (
+    action: string,
+    extra: Partial<Parameters<typeof item>[0]> = {}
+  ) => said(sentenceOf(webhookRow(action, extra), names));
+
+  it("adds and deletes a webhook", () => {
+    expect(saidHook("create")).toBe("added a webhook");
+    expect(saidHook("delete")).toBe("deleted a webhook");
+  });
+
+  it("lists the fields a change moved by name", () => {
+    expect(saidHook("update", { changedFields: ["url", "headers"] })).toBe(
+      "changed a webhook: URL, headers"
+    );
+    expect(saidHook("update", { changedFields: ["name", "eventTypes"] })).toBe(
+      "changed a webhook: name, events"
+    );
+    expect(saidHook("update")).toBe("changed a webhook");
+  });
+
+  it("says each operation in words", () => {
+    const by = (operation: string, facts: Record<string, unknown> = {}) =>
+      saidHook("update", { facts: { operation, ...facts } });
+    expect(by("switched-off")).toBe("switched off a webhook");
+    expect(by("switched-on")).toBe("switched on a webhook");
+    expect(by("missed-resent", { resent: 12 })).toBe(
+      "resent 12 missed events to a webhook"
+    );
+    expect(by("missed-resent", { resent: 1 })).toBe(
+      "resent 1 missed event to a webhook"
+    );
+    expect(by("missed-resent")).toBe("resent a webhook’s missed events");
+    expect(by("missed-declined")).toBe(
+      "declined to resend a webhook’s missed events"
+    );
+    expect(by("secret-rotated")).toBe("rotated a webhook’s signing secret");
+    expect(by("old-secrets-expired")).toBe(
+      "expired a webhook’s old signing secrets"
+    );
+  });
+
+  it("says the other fields a switch moved with it, never the switch twice", () => {
+    expect(
+      saidHook("update", {
+        changedFields: ["enabled", "url"],
+        facts: { operation: "switched-on" },
+      })
+    ).toBe("switched on a webhook and changed its URL");
+    expect(
+      saidHook("update", {
+        changedFields: ["enabled"],
+        facts: { operation: "switched-off" },
+      })
+    ).toBe("switched off a webhook");
+  });
+
+  it("says why the site switched a webhook off, from the failures it kept, never the status", () => {
+    const off = (facts: Record<string, unknown>) =>
+      saidHook("update", {
+        actor: {
+          kind: "system",
+          variant: "named",
+          source: "system",
+          words: "System",
+        },
+        changedFields: ["enabled"],
+        facts: { operation: "switched-off", ...facts },
+      });
+    expect(off({ failures: 5, status: 503 })).toBe(
+      "switched off a webhook after 5 failed deliveries in a row"
+    );
+    expect(off({ failures: 1 })).toBe(
+      "switched off a webhook after 1 failed delivery in a row"
+    );
+  });
+
+  it("reads an operation this build does not know as a change", () => {
+    expect(
+      saidHook("update", {
+        changedFields: ["url"],
+        facts: { operation: "paused-for-review" },
+      })
+    ).toBe("changed a webhook: URL");
+  });
+
+  describe("named by the name its row stored", () => {
+    const NAMED = {
+      target: { kind: "settings", slug: "webhooks", label: "Order sync" },
+    } as const;
+    const saidNamed = (
+      action: string,
+      extra: Partial<Parameters<typeof item>[0]> = {}
+    ) => saidHook(action, { ...NAMED, ...extra });
+    const byNamed = (operation: string, facts: Record<string, unknown> = {}) =>
+      saidNamed("update", { facts: { operation, ...facts } });
+
+    it("names the endpoint it added, changed or deleted", () => {
+      expect(saidNamed("create")).toBe("added the webhook Order sync");
+      expect(saidNamed("delete")).toBe("deleted the webhook Order sync");
+      expect(saidNamed("update", { changedFields: ["url", "headers"] })).toBe(
+        "changed the webhook Order sync: URL, headers"
+      );
+      expect(saidNamed("update")).toBe("changed the webhook Order sync");
+    });
+
+    it("names the endpoint in each operation", () => {
+      expect(byNamed("switched-off")).toBe(
+        "switched off the webhook Order sync"
+      );
+      expect(byNamed("switched-off", { failures: 5 })).toBe(
+        "switched off the webhook Order sync after 5 failed deliveries in a row"
+      );
+      expect(byNamed("switched-on")).toBe("switched on the webhook Order sync");
+      expect(byNamed("missed-resent", { resent: 12 })).toBe(
+        "resent 12 missed events to the webhook Order sync"
+      );
+      expect(byNamed("missed-resent")).toBe(
+        "resent the missed events of the webhook Order sync"
+      );
+      expect(byNamed("missed-declined")).toBe(
+        "declined to resend the missed events of the webhook Order sync"
+      );
+      expect(byNamed("secret-rotated")).toBe(
+        "rotated the signing secret of the webhook Order sync"
+      );
+      expect(byNamed("old-secrets-expired")).toBe(
+        "expired the old signing secrets of the webhook Order sync"
+      );
+      expect(
+        saidNamed("update", {
+          changedFields: ["enabled", "url"],
+          facts: { operation: "switched-on" },
+        })
+      ).toBe("switched on the webhook Order sync and changed its URL");
+    });
+
+    it("draws the name as the sentence's target, plain, never linked and never gone", () => {
+      const sentence = sentenceOf(webhookRow("delete", NAMED), names);
+      expect(sentence).toEqual({
+        kind: "phrase",
+        verb: "deleted the webhook",
+        target: { text: "Order sync", quoted: false, gone: false },
+      });
+    });
+
+    it("says a webhook where the row stored no name, or an empty one", () => {
+      expect(
+        saidHook("create", {
+          target: { kind: "settings", slug: "webhooks", label: "" },
+        })
+      ).toBe("added a webhook");
+    });
+  });
+});
+
+describe("a Schema Builder save", () => {
+  const saidSave = (
+    action: string,
+    extra: Partial<Parameters<typeof item>[0]> = {}
+  ) =>
+    said(
+      sentenceOf(
+        item({
+          type: { id: "data", label: "Data and system" },
+          kind: { id: "schema", label: "Schema" },
+          what: { action },
+          target: { kind: "settings", slug: "schema" },
+          ...extra,
+        }),
+        names
+      )
+    );
+
+  it("names the kind of type a save created or deleted", () => {
+    expect(saidSave("create", { facts: { kind: "collection" } })).toBe(
+      "created a collection"
+    );
+    expect(saidSave("create", { facts: { kind: "single" } })).toBe(
+      "created a Single"
+    );
+    expect(saidSave("delete", { facts: { kind: "component" } })).toBe(
+      "deleted a component"
+    );
+    expect(saidSave("delete")).toBe("deleted a content type");
+  });
+
+  it("counts the fields a save added, removed and changed, and names the settings it moved", () => {
+    expect(
+      saidSave("update", {
+        changedFields: ["fields", "status"],
+        facts: {
+          kind: "collection",
+          fieldsAdded: ["summary", "heroImage"],
+          fieldsRemoved: ["legacyId"],
+        },
+      })
+    ).toBe(
+      "changed a collection: 2 fields added, 1 field removed; settings: status"
+    );
+    expect(
+      saidSave("update", {
+        changedFields: ["fields"],
+        facts: { kind: "single", fieldsChanged: ["title"] },
+      })
+    ).toBe("changed a Single: 1 field changed");
+  });
+
+  it("says a save that only moved fields changed their order, and one that only moved settings names them", () => {
+    expect(
+      saidSave("update", {
+        changedFields: ["fields"],
+        facts: { kind: "collection" },
+      })
+    ).toBe("changed a collection: field order");
+    expect(
+      saidSave("update", {
+        changedFields: ["versionsMaxPerDoc"],
+        facts: { kind: "collection" },
+      })
+    ).toBe("changed the settings of a collection: versions max per doc");
+  });
+
+  it("names the type by the name its row stored", () => {
+    const named = (label: string) => ({
+      target: { kind: "settings", slug: "schema", label } as const,
+    });
+    expect(
+      saidSave("create", { ...named("Posts"), facts: { kind: "collection" } })
+    ).toBe("created the collection Posts");
+    expect(
+      saidSave("delete", { ...named("Hero"), facts: { kind: "component" } })
+    ).toBe("deleted the component Hero");
+    expect(saidSave("delete", named("Legacy"))).toBe(
+      "deleted the content type Legacy"
+    );
+    expect(
+      saidSave("update", {
+        ...named("Posts"),
+        changedFields: ["fields", "status"],
+        facts: { kind: "collection", fieldsAdded: ["summary"] },
+      })
+    ).toBe("changed the collection Posts: 1 field added; settings: status");
+    expect(
+      saidSave("update", {
+        ...named("Home page"),
+        changedFields: ["status"],
+        facts: { kind: "single" },
+      })
+    ).toBe("changed the settings of the Single Home page: status");
   });
 });
 

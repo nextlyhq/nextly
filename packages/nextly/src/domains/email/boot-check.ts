@@ -24,6 +24,24 @@ export interface UnusableProviderCheckDeps {
 export async function warnAboutUnusableProviders(
   deps: UnusableProviderCheckDeps
 ): Promise<void> {
+  await warnInLog(deps);
+  // Boot is also where the "Email isn't sending" alert is first checked, so
+  // an outage that began while the site was down is said at once. Loaded
+  // when it runs, from the running install's own services; with none
+  // registered, as in a test of the warning above, it checks nothing.
+  try {
+    const { checkEmailSendingQuietly } = await import("./email-not-sending");
+    await checkEmailSendingQuietly();
+  } catch {
+    // The check is not loadable here; the queue's next attempt makes it.
+    deps.warn(
+      "[nextly/email] Whether email is sending could not be checked at boot."
+    );
+  }
+}
+
+/** The server log's warning about providers this install cannot run. */
+async function warnInLog(deps: UnusableProviderCheckDeps): Promise<void> {
   let types: string[];
 
   try {
