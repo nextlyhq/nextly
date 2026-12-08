@@ -11,7 +11,8 @@
  * or `DO_NOT_TRACK` locks the switch on the server.
  *
  * The read is the stored choice, the variable locking it, and when and how it
- * last changed: never the site ID, the install ID or who changed it.
+ * last changed: never the site ID, the install ID or who changed it (each
+ * change's activity row names them, to whoever may read settings).
  *
  * @module api/usage-data
  * @experimental
@@ -28,14 +29,15 @@ import {
 import { toNextlyAuthError } from "../auth/middleware/to-nextly-error";
 import { actorFromAuthContext } from "../auth/request-actor";
 import { getService } from "../di/service-access";
-import { checkTransaction } from "../domains/audit/retention-window-check";
 import {
   SYSTEM_READ_POLICY,
   SYSTEM_WRITE_POLICY,
 } from "../domains/auth/system-write-policy";
+import { recordUsageSwitchChange } from "../domains/usage-data/activity";
 import {
   changeUsageSwitch,
   readUsageSwitch,
+  usageSwitchTransaction,
 } from "../domains/usage-data/switch";
 import { NextlyError } from "../errors/nextly-error";
 import { getCachedNextly } from "../init";
@@ -108,9 +110,11 @@ export const updateUsageData = withErrorHandler(async (req: Request) => {
   const { changed, state } = await changeUsageSwitch(
     {
       meta: getService("metaService"),
-      // One transaction for the switch, so whatever records the change can
-      // write on it and commit or roll back with it (`recordChange`).
-      transaction: checkTransaction(getService("adapter")),
+      // One transaction for the switch and its activity row, so the row
+      // commits with the change and one that cannot be written undoes it,
+      // run again by the adapter when it loses a deadlock.
+      transaction: usageSwitchTransaction(getService("adapter")),
+      recordChange: recordUsageSwitchChange,
     },
     {
       enabled: parsed.data.enabled,

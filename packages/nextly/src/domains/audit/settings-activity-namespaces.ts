@@ -22,13 +22,12 @@
  * silently. Each is declared with its Type, its label and the facts its rows
  * may carry.
  *
- * This is a list of CANDIDATES, never of grants. Every consumer still asks
- * `canReadEntity` per name, and each has a real answer: `read-email-providers`,
- * `read-email-templates`, `read-settings`, `read-content-releases` and
- * `read-email-deliveries` are
- * seeded permissions (`permission-seed-service`) that `routeHandler` already
- * authorizes the corresponding routes with. Appending a name here widens what may be CONSIDERED, never what is
- * allowed.
+ * This is a list of CANDIDATES, never of grants. Each namespace states the
+ * permission its rows are read with (`readWith`), the seeded one its own
+ * screen's route is authorized with, or `null` for owners only; a reader is
+ * asked for that permission, never for the namespace's name, which no
+ * content type is kept from taking. Appending a name here widens what may be
+ * CONSIDERED, never what is allowed.
  *
  * A new `recordSettingsActivity` namespace belongs in this list: a namespace
  * not declared here keeps no facts on its rows. It is deliberately
@@ -43,8 +42,14 @@ import type { EMAIL_PROVIDER_ACTIVITY_COLLECTION } from "../email/provider-activ
 import type { EMAIL_TEMPLATE_ACTIVITY_COLLECTION } from "../email/template-activity";
 import type { PLUGIN_SETTINGS_ACTIVITY_COLLECTION } from "../plugins/settings-activity";
 import type { RELEASE_ACTIVITY_COLLECTION } from "../releases/release-activity";
+import type { SCHEMA_ACTIVITY_COLLECTION } from "../schema/builder-save/schema-activity";
+import type { WEBHOOK_ACTIVITY_COLLECTION } from "../webhooks/webhook-activity";
 
 import type { ActivityKindDeclaration } from "./activity-types";
+import type {
+  BACKGROUND_JOB_ACTIVITY_COLLECTION,
+  SYSTEM_RUN_ACTIVITY_COLLECTION,
+} from "./system-run";
 
 /**
  * Every non-content `activity_log.collection` a production writer emits, as
@@ -63,10 +68,48 @@ export type SettingsActivityNamespace =
   | typeof EMAIL_TEMPLATE_ACTIVITY_COLLECTION
   | typeof PLUGIN_SETTINGS_ACTIVITY_COLLECTION
   | typeof RELEASE_ACTIVITY_COLLECTION
-  | typeof EMAIL_DELIVERY_ACTIVITY_COLLECTION;
+  | typeof EMAIL_DELIVERY_ACTIVITY_COLLECTION
+  | typeof WEBHOOK_ACTIVITY_COLLECTION
+  | typeof SCHEMA_ACTIVITY_COLLECTION
+  | typeof SYSTEM_RUN_ACTIVITY_COLLECTION
+  | typeof BACKGROUND_JOB_ACTIVITY_COLLECTION;
 
 /** The field names a settings change touched, which every namespace may carry. */
 const CHANGED_FIELDS = "changedFields";
+
+/**
+ * What one system run's row says (`system-run.ts`): which kind of run, how it
+ * ended, when it started and how long it took, what it changed, counted by
+ * action and, for up to 20 of them, by collection, the migration files it
+ * applied, and a code for why it failed, never an error's text.
+ */
+const RUN_FACTS = [
+  "run",
+  "outcome",
+  "startedAt",
+  "durationMs",
+  "counts",
+  "collections",
+  "files",
+  "failedReason",
+] as const;
+
+/**
+ * A settings namespace's declaration: its Type, label and facts, and who may
+ * read its rows.
+ */
+export interface SettingsActivityKindDeclaration
+  extends ActivityKindDeclaration {
+  /**
+   * The permission, spelled as stored, a reader needs for this namespace's
+   * rows: the one its own screen asks. `null` for rows only owners read.
+   *
+   * Always stated, never inferred from the namespace's name: a namespace's
+   * name is not a reserved one, so a content type of the same name would
+   * otherwise hand its own read rule to these rows.
+   */
+  readonly readWith: string | null;
+}
 
 /**
  * Each settings namespace with its Type, its label and the facts its rows may
@@ -77,27 +120,67 @@ export const SETTINGS_ACTIVITY_KINDS = {
   "email-providers": {
     type: "settings",
     label: "Email providers",
+    readWith: "read-email-providers",
     facts: ["providerType", CHANGED_FIELDS],
   },
   "email-templates": {
     type: "settings",
     label: "Email templates",
+    readWith: "read-email-templates",
     facts: ["templateKind", "operation", CHANGED_FIELDS],
   },
-  // A plugin's settings, and a workflow's (entries `workflow:<slug>`), which
-  // share the resource their routes are authorized with.
+  // The site's settings, a plugin's, and a workflow's (entries
+  // `workflow:<slug>`), which share the resource their routes are authorized
+  // with. `area` names which of the site's own settings a row is about:
+  // `general`, `sidebar-groups` for the admin's custom sidebar groups, or
+  // `usage-data` for the "Share anonymous usage data" switch.
   settings: {
     type: "settings",
-    label: "Plugin and workflow settings",
-    facts: ["plugin", "workflow", "grants", CHANGED_FIELDS],
+    label: "Settings",
+    readWith: "read-settings",
+    facts: ["area", "plugin", "workflow", "grants", CHANGED_FIELDS],
+  },
+  // Webhook endpoints made, changed, switched off or on, deleted, and their
+  // missed events resent or declined. Read under `read-webhooks`, the
+  // permission the webhooks screen asks. `operation` names what happened
+  // beyond a plain change (`switched-off`, `switched-on`, `missed-resent`,
+  // `missed-declined`, `secret-rotated`, `old-secrets-expired`); the site's
+  // own switch-off adds `failures`, the failures in a row that ended it, and
+  // `status`, the last answer's HTTP status; a resend adds `resent`, how many
+  // events were queued again. Never an address, a header or an error's text.
+  webhooks: {
+    type: "settings",
+    label: "Webhooks",
+    readWith: "read-webhooks",
+    facts: ["operation", "failures", "status", "resent", CHANGED_FIELDS],
+  },
+  // Schema Builder saves: a collection's, a Single's or a component's fields
+  // saved or the type deleted. One row per save, naming the type and the
+  // fields it added, removed and changed, by name; `changedFields` says
+  // whether its fields or which of its own settings moved. Owners alone read
+  // it: no permission guards the Builder's record.
+  schema: {
+    type: "data",
+    label: "Schema",
+    readWith: null,
+    facts: [
+      "kind",
+      "fieldsAdded",
+      "fieldsRemoved",
+      "fieldsChanged",
+      CHANGED_FIELDS,
+    ],
   },
   // Renamed and deleted releases. Read under `read-content-releases`, the
   // permission the release list itself asks. Content, as a release is what
   // publishes content.
+  // A scheduled release's run (`run: scheduled-run`) is filed here too, so
+  // it is read with the release list's own permission.
   "content-releases": {
     type: "content",
     label: "Releases",
-    facts: ["state", CHANGED_FIELDS],
+    readWith: "read-content-releases",
+    facts: ["state", CHANGED_FIELDS, ...RUN_FACTS],
   },
   // Searches of the delivery log by address, and a queued email retried or
   // cancelled: work on the delivery log, not a settings change, so Data and
@@ -106,9 +189,43 @@ export const SETTINGS_ACTIVITY_KINDS = {
   "email-deliveries": {
     type: "data",
     label: "Email delivery log",
+    readWith: "read-email-deliveries",
     facts: ["found", "operation", CHANGED_FIELDS],
   },
-} as const satisfies Record<SettingsActivityNamespace, ActivityKindDeclaration>;
+  // One row per database upgrade, seed, schema sync, import and plugin
+  // start-up, and one per call site per start for a system write made
+  // outside any run. Read by whoever may read the site's settings.
+  "system-runs": {
+    type: "data",
+    label: "System runs",
+    facts: RUN_FACTS,
+    readWith: "read-settings",
+  },
+  // One row per background job that is not a recurring sweep. Read by
+  // whoever may open the jobs list, which asks `manage-background-jobs`:
+  // there is no `read-background-jobs`.
+  "background-jobs": {
+    type: "data",
+    label: "Background jobs",
+    facts: [...RUN_FACTS, "attempts"],
+    readWith: "manage-background-jobs",
+  },
+} as const satisfies Record<
+  SettingsActivityNamespace,
+  SettingsActivityKindDeclaration
+>;
+
+/**
+ * The permission a namespace's rows are read with, or `null` for rows only
+ * owners read (`readWith`).
+ */
+export function settingsNamespaceReadWith(
+  namespace: SettingsActivityNamespace
+): string | null {
+  const declared: SettingsActivityKindDeclaration =
+    SETTINGS_ACTIVITY_KINDS[namespace];
+  return declared.readWith;
+}
 
 /**
  * Every non-content `activity_log.collection` a production writer emits:

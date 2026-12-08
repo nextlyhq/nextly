@@ -22,9 +22,7 @@
 import type { BlockDocument } from "@nextlyhq/blocks-engine";
 import * as React from "react";
 
-import { BlockIconMark } from "../shared/block-icon";
 import { useSelectionActions } from "../canvas/selection-actions";
-import type { EditorState } from "../store/editor-state";
 import {
   InsertAnnouncement,
   placementWords,
@@ -39,6 +37,8 @@ import {
   type ComponentTitleOf,
   type LayerNode,
 } from "../panels/layers/layers";
+import { BlockIconMark } from "../shared/block-icon";
+import type { EditorState } from "../store/editor-state";
 
 import { builderCommands } from "./builder-commands";
 import {

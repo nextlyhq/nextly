@@ -22,6 +22,9 @@
  * @experimental
  */
 
+import { randomUUID } from "node:crypto";
+
+import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { z } from "zod";
 
 import type { RequestActor } from "../../auth/request-actor";
@@ -43,8 +46,13 @@ export type UsageLock = "DO_NOT_TRACK" | "NEXTLY_TELEMETRY_DISABLED";
 const VIA = ["settings", "first-admin", "first-admin-headless"] as const;
 type UsageSwitchVia = (typeof VIA)[number];
 
-/** The stored record, parsed at the database boundary. */
+/**
+ * The stored record, parsed at the database boundary. `changeId` is the
+ * change that wrote it, random per attempt, so a request can tell its own
+ * write from another's that stored the same values in the same instant.
+ */
 const StoredSwitch = z.object({
+  changeId: z.string(),
   enabled: z.boolean(),
   changedAt: z.string(),
   changedBy: z.object({ type: z.string(), id: z.string() }).nullable(),
@@ -55,7 +63,7 @@ type StoredSwitch = z.infer<typeof StoredSwitch>;
 /**
  * How the switch reads: the stored choice (or where an unset one starts),
  * the variable locking it, and when and how it last changed. Never who: the
- * stored id of whoever changed it stays on the server.
+ * activity row names them, to whoever may read settings.
  *
  * @experimental
  */
@@ -136,6 +144,35 @@ export async function readUsageSwitch(
 }
 
 /**
+ * How many times a change that lost to one made at the same moment is run
+ * again. Each runs after the adapter's wait, longer each time, by when the
+ * winner has committed and the run again finds its row.
+ */
+const LOST_RACE_RETRIES = 3;
+
+/**
+ * The transaction a switch change runs in: the adapter's own, so a deadlock
+ * or a serialization failure is run again under the adapter's one retry
+ * policy, handing the work the transaction's Drizzle handle, on which the
+ * switch and its activity row are both written.
+ *
+ * Two first changes of an unset switch have no row to lock, and on MySQL
+ * each locked read takes a gap lock the other's insert then waits on: one is
+ * ended as a deadlock. Run again, it finds the winner's row and changes and
+ * records nothing, or is told to reload.
+ *
+ * @experimental
+ */
+export function usageSwitchTransaction(
+  adapter: Pick<DrizzleAdapter, "transaction">
+): UsageSwitchChangeDeps["transaction"] {
+  return work =>
+    adapter.transaction(tx => work(tx.getDrizzle()), {
+      retryCount: LOST_RACE_RETRIES,
+    });
+}
+
+/**
  * Where the first-admin screen's switch starts, and the server variable
  * locking it. `startsOn` is the same answer an unset switch reads as, so the
  * screen shows what is stored when the person leaves it alone.
@@ -188,11 +225,11 @@ export interface UsageSwitchChangeDeps {
   /** Runs `work` in one transaction, handing it the transaction's executor. */
   transaction: <T>(work: (executor: unknown) => Promise<T>) => Promise<T>;
   /**
-   * Records a change, on the change's own transaction, so the record commits
-   * with it and one that cannot be written undoes it. Called once per change
-   * that moved the switch, never for one that left it as it was.
+   * Writes the change's activity row, on the change's own transaction, so the
+   * row commits with it and one that cannot be written undoes it. Called once
+   * per change that moved the switch, never for one that left it as it was.
    */
-  recordChange?: (actor: RequestActor, executor: unknown) => Promise<void>;
+  recordChange: (actor: RequestActor, executor: unknown) => Promise<void>;
 }
 
 /**
@@ -202,7 +239,7 @@ export interface UsageSwitchChangeDeps {
  * anything is read or written: the admin cannot change a locked switch, and
  * neither can the API.
  *
- * The switch and its record (`recordChange`) are one transaction. The
+ * The switch and its activity row (`recordChange`) are one transaction. The
  * stored switch is read locked where the database can lock it, and moved by
  * compare-and-set from the exact value read (or inserted only if still
  * absent), so two changes at once cannot both win: the other finds the
@@ -233,6 +270,7 @@ export async function changeUsageSwitch(
       return { changed: false, state: current };
     }
     const next: StoredSwitch = {
+      changeId: randomUUID(),
       enabled: input.enabled,
       changedAt: (input.now ?? new Date()).toISOString(),
       changedBy:
@@ -257,12 +295,16 @@ export async function changeUsageSwitch(
         logContext: { key, requested: input.enabled },
       });
     }
-    await deps.recordChange?.(input.actor, tx);
+    await deps.recordChange(input.actor, tx);
     return { changed: true, state: stateOf(next, input.env, null) };
   });
 }
 
-/** Insert `value` under `key` if absent, and whether it is what landed. */
+/**
+ * Insert `value` under `key` if absent, and whether this insert is the one
+ * that landed: judged by its own `changeId`, since another request's insert
+ * can store the very same values in the same instant.
+ */
 async function insertedAs(
   meta: Pick<MetaService, "getEntry" | "insertIfAbsent">,
   key: string,
@@ -270,8 +312,6 @@ async function insertedAs(
   tx: unknown
 ): Promise<boolean> {
   await meta.insertIfAbsent(key, value, tx);
-  const landed = await meta.getEntry(key, tx);
-  return (
-    landed.present && JSON.stringify(landed.value) === JSON.stringify(value)
-  );
+  const landed = storedSwitchOf(await meta.getEntry(key, tx));
+  return landed?.changeId === value.changeId;
 }

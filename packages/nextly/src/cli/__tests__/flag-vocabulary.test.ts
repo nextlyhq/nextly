@@ -174,6 +174,8 @@ const WRITES = [
   "telemetry enable",
   "telemetry reset",
   "upgrade",
+  "users create",
+  "users create-admin",
   "users:create-admin",
   "webhooks:prune",
   "workflow:move-stranded",
@@ -199,6 +201,8 @@ const READS = [
   "plugins list",
   "telemetry",
   "telemetry status",
+  "users",
+  "whoami",
   "workflow:stranded",
 ];
 

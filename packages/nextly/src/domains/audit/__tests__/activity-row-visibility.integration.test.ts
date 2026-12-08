@@ -299,6 +299,32 @@ vi.mock("../../../auth/access/entity-read", async importOriginal => {
   };
 });
 
+/**
+ * A settings area's permission lookup, made to fail on demand: the area is
+ * asked for the permission it states, so this is how its check cannot be
+ * answered.
+ */
+const permissionCheck = vi.hoisted(() => ({
+  failsFor: undefined as string | undefined,
+}));
+
+vi.mock("../../../auth/access/route-gate-adapters", async importOriginal => {
+  const actual =
+    await importOriginal<
+      typeof import("../../../auth/access/route-gate-adapters")
+    >();
+  return {
+    ...actual,
+    holdsPermissionAnswer: (
+      ...args: Parameters<typeof actual.holdsPermissionAnswer>
+    ) =>
+      permissionCheck.failsFor !== undefined &&
+      args[0] === permissionCheck.failsFor
+        ? Promise.reject(new Error("the permission lookup failed"))
+        : actual.holdsPermissionAnswer(...args),
+  };
+});
+
 const POSTS = "av_posts";
 const PAGES = "av_pages";
 /** Closed to super-admin in code: health or pay records, say. */
@@ -331,6 +357,7 @@ let current: TestNextly | undefined;
 afterEach(async () => {
   scopeLookup.fails = undefined;
   areaCheck.failsFor = undefined;
+  permissionCheck.failsFor = undefined;
   probe.failsFor = undefined;
   ruleFailure.on = false;
   ownerCheck.failNext = 0;
@@ -543,6 +570,11 @@ async function boot(dialect: TestDialect): Promise<Fixture> {
     // The fragile collection's rows.
     ["fragile-entry", FRAGILE, "collection", fragile],
     ["fragile-read", FRAGILE, "collection", undefined],
+    // A system run's row, read with the site's settings, and a background
+    // job's, read with the jobs list's own permission: neither namespace has
+    // a `read-<name>` permission of its own.
+    ["system-run", "system-runs", "settings", "run-1"],
+    ["job-run", "background-jobs", "settings", "job-1"],
   ];
   const service = t.getService("activityLogService");
   for (const [label, collection, subjectKind, entryId] of activity) {
@@ -691,10 +723,33 @@ async function boot(dialect: TestDialect): Promise<Fixture> {
       ...(label === "sign-in" ? SIGN_IN : {}),
     });
   }
+  // Exports of the log, one by each of four readers: a kind an owner and its
+  // own actor read, whatever lists anyone else holds.
+  const exports: [label: string, actor: string][] = [
+    ["export-by-owner", owner],
+    ["export-by-admin", admin],
+    ["export-by-custom", custom],
+    ["export-by-editor", editor],
+  ];
+  for (const [label, actor] of exports) {
+    await db.insert(tables.auditLog).values({
+      id: `av-${label}`,
+      kind: "activity-log-exported",
+      actorKind: "staff",
+      actorUserId: actor,
+      metadata: encode({ format: "csv", filters: { types: [] } }),
+      createdAt: new Date(),
+      ...SIGN_IN,
+    });
+  }
 
   const labels = new Map<string, string>();
   const rows: ActivityLogRow[] = [];
   for (const row of await db.select().from(tables.activityLog)) {
+    // The fixture's own rows: setting the site up writes the site's own
+    // rows too (a System row per place it writes from), which are not
+    // what each reader is judged on here.
+    if (row.userId !== owner) continue;
     labels.set(String(row.id), String(row.entryTitle));
     rows.push({ source: "activity", row });
   }
@@ -704,7 +759,7 @@ async function boot(dialect: TestDialect): Promise<Fixture> {
     labels.set(id, id.slice("av-".length));
     rows.push({ source: "audit", row });
   }
-  expect(rows).toHaveLength(activity.length + audit.length);
+  expect(rows).toHaveLength(activity.length + audit.length + exports.length);
 
   return {
     t,
@@ -760,6 +815,13 @@ const CONTENT = [
 const CLOSED_ROWS = ["closed", "download-closed", "preview-closed"];
 /** The API key changes. */
 const API_KEY_ROWS = ["api-key-created", "api-key-updated", "api-key-revoked"];
+/** The exports of the log, by the owner, the custom reader and the Editor. */
+const EXPORT_ROWS = [
+  "export-by-owner",
+  "export-by-admin",
+  "export-by-custom",
+  "export-by-editor",
+];
 /** Rows nothing can judge any more, shown to an owner without the document. */
 const UNJUDGEABLE = [
   "collection-row-under-single",
@@ -790,15 +852,18 @@ describe.each(getConfiguredTestDialects())(
         // A super admin is not held to a collection's or a Single's read rule.
         "rule-hidden",
         "preview-locked",
-        // Settings, people, roles, keys, a plugin's row.
+        // Settings, people, roles, keys, a plugin's row, the system's runs.
         "providers",
         "plugin-settings",
+        "system-run",
+        "job-run",
         "sign-in",
         "user-deleted",
         "role-assigned",
         "closure",
         "plugin",
         ...API_KEY_ROWS,
+        ...EXPORT_ROWS,
         // Nothing here can judge these, so they are an owner's alone.
         ...UNJUDGEABLE,
         "csrf",
@@ -809,12 +874,20 @@ describe.each(getConfiguredTestDialects())(
         ...CONTENT,
         "providers",
         "plugin-settings",
+        // Read with `read-settings` and `manage-background-jobs`, which the
+        // Admin preset holds.
+        "system-run",
+        "job-run",
         "sign-in",
         "user-deleted",
         "role-assigned",
         "closure",
         "plugin",
         ...API_KEY_ROWS,
+        // Its own export alone, though it reads people: an export's filters
+        // may name what an admin may not read, so only an owner and the
+        // exporter read one.
+        "export-by-admin",
       ].sort();
       const custom = [
         "post",
@@ -824,8 +897,11 @@ describe.each(getConfiguredTestDialects())(
         "download-post",
         "rule-open",
         ...CLOSED_ROWS,
+        // Its own export alone: it may not read people.
+        "export-by-custom",
       ].sort();
-      const editor = [...CONTENT].sort();
+      // Its own export alone, the same.
+      const editor = [...CONTENT, "export-by-editor"].sort();
 
       expect(await seenBy(f, f.owner)).toEqual(owner);
       expect(await seenBy(f, f.admin)).toEqual(admin);
@@ -2166,7 +2242,7 @@ describe.each(getConfiguredTestDialects())(
       const f = await boot(dialect);
       // The control: the same owner, with every check answering.
       expect((await viewerOf(f.owner)).kind).toBe("resolved");
-      areaCheck.failsFor = "email-providers";
+      permissionCheck.failsFor = "read-email-providers";
       for (const reader of [f.owner, f.admin]) {
         const viewer = await viewerOf(reader);
         expect(viewer).toEqual({ kind: "none", reason: "unresolved" });
@@ -2370,6 +2446,7 @@ describe.each(getConfiguredTestDialects())(
         "activity-log",
         "api-keys",
       ]);
+      // No export: a reader of people who made none reads none of them.
       expect(await seenBy(f, users)).toEqual(["sign-in", "user-deleted"]);
       expect(await seenBy(f, roles)).toEqual(["closure"]);
       expect(await seenBy(f, keys)).toEqual([...API_KEY_ROWS].sort());

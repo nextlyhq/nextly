@@ -27,6 +27,12 @@ import { NextlyError } from "../../../errors";
 import { BaseService } from "../../../services/base-service";
 import type { Logger } from "../../../services/shared";
 import { requireFilterValue } from "../../../shared/lib/require-filter-value";
+import { rowLockServer } from "../../audit/audit-log-writer";
+import { recordPeopleChange } from "../../auth/services/people-change-row";
+import {
+  lockAccountsInOrder,
+  type SecurityActor,
+} from "../../auth/services/security-actor";
 import { parseInterfaceLanguage } from "../interface-language";
 
 import { isPasswordSet } from "./password-presence";
@@ -36,6 +42,7 @@ import {
   updateUserEndingSessions,
   type PasswordWriteTx,
 } from "./password-write";
+import { accountUnderLock, recordUserUpdate } from "./user-change-rows";
 import { UserQueryService } from "./user-query-service";
 
 /**
@@ -173,6 +180,11 @@ export class UserAccountService extends BaseService {
    * @throws NextlyError(DUPLICATE) on unique-violation collisions (e.g.
    *   email already belongs to another user).
    * @throws NextlyError on other DB errors via fromDatabaseError.
+   *
+   * @param by - Who the request authenticated as, named by the edit's
+   *   security row: an API key acting for the person is recorded as the key.
+   *   Absent, as for trusted server code acting for the person, the person
+   *   is named.
    */
   async updateCurrentUser(
     userId: number | string,
@@ -180,7 +192,8 @@ export class UserAccountService extends BaseService {
       name?: string;
       image?: string;
       interfaceLanguage?: string | null;
-    }
+    },
+    by?: SecurityActor
   ): Promise<GetUserResponse> {
     assertProfileTextFits(changes);
     const interfaceLanguage = parseInterfaceLanguage(changes);
@@ -208,8 +221,51 @@ export class UserAccountService extends BaseService {
     }
 
     try {
-      await this.db.update(users).set(updateData).where(eq(users.id, userId));
+      // The edit and its row in one transaction, the person named as who
+      // made it: the row commits with the edit, or neither does.
+      await this.withTransaction(async tx => {
+        // The account's details as they stand, read under its lock, taken
+        // exclusive from the start since the edit writes this same row
+        // next. Read before the lock, an edit committed while this one
+        // waited would be missed: this one changing it back would then
+        // compare equal to the old reading and record nothing.
+        const before = await accountUnderLock(
+          tx,
+          users,
+          rowLockServer(this.adapter, this.dialect),
+          String(userId)
+        );
+        if (before.value === null) {
+          throw NextlyError.notFound({
+            logContext: { entity: "user", userId },
+          });
+        }
+        // The person, as the account the row reads it from, by its stored id.
+        const self = String(before.value.id);
+        await (tx as typeof this.db)
+          .update(users)
+          .set(updateData)
+          .where(eq(users.id, userId));
+        // The person's own details that moved, as an administrator's edit
+        // records them. Their interface language is a preference of their
+        // own, which changes nothing anyone else sees, so it is not among
+        // them.
+        await recordUserUpdate(
+          tx,
+          by ?? { userId: self, actor: { type: "user", id: self } },
+          self,
+          {
+            before,
+            written: {
+              ...(changes.name !== undefined ? { name: changes.name } : {}),
+              ...(changes.image !== undefined ? { image: changes.image } : {}),
+            },
+          }
+        );
+      });
     } catch (error) {
+      // An account gone by the time its lock was taken is answered as gone.
+      if (NextlyError.is(error)) throw error;
       // Pattern B: unique-violation on (email) → DUPLICATE; everything else
       // routes through fromDatabaseError. §13.8: no identifiers in the
       // public message; the user id + a routing reason go to logContext.
@@ -245,7 +301,8 @@ export class UserAccountService extends BaseService {
    */
   async updatePasswordHash(
     userId: number | string,
-    passwordHash: string
+    passwordHash: string,
+    by?: SecurityActor
   ): Promise<void> {
     // Before any read: the one password write whose hash comes from outside,
     // so it must be one. A raw password sent here was stored as given; it is
@@ -288,12 +345,25 @@ export class UserAccountService extends BaseService {
 
     try {
       await this.withTransaction(async tx => {
+        // Who sets it and the account it is set on, in ascending id order
+        // (`lockAccountsInOrder`): the account exclusive, as its row is
+        // written next; who sets it shared, unless it is the same account.
+        await lockAccountsInOrder(
+          tx,
+          rowLockServer(this.adapter, this.dialect),
+          this.tables.users,
+          [{ userId: by?.userId }, { userId: String(user.id), exclusive: true }]
+        );
         await updateUserEndingSessions(
           tx as PasswordWriteTx,
           this.tables,
           this.dialect,
           { userId, set, adapter: this.adapter }
         );
+        // Who set it and for whom, in the same transaction.
+        await recordPeopleChange(tx, "password-changed", by, {
+          targetUserId: String(user.id),
+        });
       });
     } catch (err) {
       // Normalise raw driver errors so the kind is preserved.

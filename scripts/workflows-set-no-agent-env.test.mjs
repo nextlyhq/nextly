@@ -49,7 +49,10 @@ const ROOT = fileURLToPath(new URL("../", import.meta.url));
  * Files that READ these variables to tell which coding agent ran a command: the
  * usage-data detector, the catalog that documents its answers, and the docs page
  * that lists them, and their tests, which hand the detector a plain object as
- * its environment. None sets a
+ * its environment; the `nextly` command line's output-mode detector, which
+ * reads one to choose its defaults, and its tests; and create-nextly-app's
+ * usage answers, which name a coding tool (`claude_code`) as a value a person
+ * picks, matched only because names are compared in any case. None sets a
  * variable a build would see. Named one by one, so any other file naming a
  * variable is still found, and each must still exist and name one, so a moved
  * or emptied entry fails here rather than excusing nothing.
@@ -61,6 +64,13 @@ const AGENT_DETECTOR_FILES = [
   "packages/telemetry/src/__tests__/base-properties.test.ts",
   "packages/telemetry/src/__tests__/no-markers.test.ts",
   "docs/telemetry.mdx",
+  "packages/nextly/src/cli/render/terminal.ts",
+  "packages/nextly/src/cli/render/__tests__/terminal.test.ts",
+  "packages/nextly/src/cli/render/__tests__/output-mode.test.ts",
+  "packages/nextly/src/cli/__tests__/agent-defaults.test.ts",
+  "packages/nextly/src/cli/__tests__/never-waits-for-input.test.ts",
+  "packages/nextly/src/cli/__tests__/permission-path-ignores-detection.test.ts",
+  "packages/create-nextly-app/src/usage-data/answers.ts",
 ];
 
 // Room for a listing past the 1 MiB a spawn may print by default.

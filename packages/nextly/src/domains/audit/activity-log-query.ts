@@ -70,7 +70,7 @@ import {
 } from "./settings-activity-namespaces";
 
 /** The longest page a read returns, and the page it returns unasked. */
-const ACTIVITY_LOG_MAX_LIMIT = 100;
+export const ACTIVITY_LOG_MAX_LIMIT = 100;
 const ACTIVITY_LOG_DEFAULT_LIMIT = 50;
 
 /** What happened to a document, as an activity row's event names it. */

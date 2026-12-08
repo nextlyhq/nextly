@@ -54,11 +54,27 @@ vi.mock("../../domains/schema/extension/publish", async importOriginal => {
     },
   };
 });
+/** What each upgrade run was ended with, as the start hands it its record. */
+const upgradeEnds = vi.hoisted(() => ({ calls: [] as unknown[] }));
+vi.mock("../../domains/audit/system-run", async importOriginal => {
+  const actual =
+    await importOriginal<typeof import("../../domains/audit/system-run")>();
+  return {
+    ...actual,
+    databaseUpgradeRun: () => ({
+      beforeFirstFile: async () => undefined,
+      finish: async (ended: unknown) => {
+        upgradeEnds.calls.push(ended);
+      },
+    }),
+  };
+});
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { appliedFilesOf } from "../../domains/audit/system-run";
 import { runProdMigrationsIfEnabled } from "../prod-migrations";
 
 const ORIG = process.env.NODE_ENV;
@@ -734,5 +750,62 @@ describe("after the migrations, what nextly migrate does, before the gate opens"
     // that simply never opens the gate.
     await expect(awaitBootMigrations()).resolves.toBeUndefined();
     expect(openedEarly).toBe(true);
+  });
+});
+
+describe("the upgrade a start's migrations record", () => {
+  beforeEach(() => {
+    _resetBootMigrationsGateForTest();
+    upgradeEnds.calls.length = 0;
+  });
+
+  const ran = (applied: number, pluginModulesApplied?: number) =>
+    vi.fn(async () => ({
+      applied,
+      ...(pluginModulesApplied === undefined ? {} : { pluginModulesApplied }),
+      coreChanged: false,
+      ran: true,
+    }));
+
+  it("counts a plugin's modules as files, alone or beside the app's, as nextly migrate counts them", async () => {
+    await runProdMigrationsIfEnabled(args({ migrateCore: ran(0, 2) }) as never);
+    await runProdMigrationsIfEnabled(args({ migrateCore: ran(1, 2) }) as never);
+    expect(upgradeEnds.calls).toEqual([
+      { files: 2, coreChanged: false },
+      { files: 3, coreChanged: false },
+    ]);
+    // The command counts them through the same rule.
+    expect(appliedFilesOf({ applied: 1, pluginModulesApplied: 2 })).toBe(3);
+  });
+
+  it("records a failure after the migration run returned, and not a refusal before it", async () => {
+    const late = new NextlyError({
+      code: "INTERNAL_ERROR",
+      publicMessage: "user fields could not be provisioned",
+    });
+    await runProdMigrationsIfEnabled(
+      args({
+        migrateCore: ran(0),
+        afterMigrations: vi.fn(async () => {
+          throw late;
+        }),
+      }) as never
+    );
+    _resetBootMigrationsGateForTest();
+    const refused = new CliError(
+      "MIGRATION_MISSING",
+      "an older build's folder lacks a migration"
+    );
+    await runProdMigrationsIfEnabled(
+      args({
+        migrateCore: vi.fn(async () => {
+          throw refused;
+        }),
+      }) as never
+    ).catch(() => undefined);
+    expect(upgradeEnds.calls).toEqual([
+      { files: 0, coreChanged: false, error: late, afterRun: true },
+      { error: refused, afterRun: false },
+    ]);
   });
 });

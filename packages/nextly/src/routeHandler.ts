@@ -119,6 +119,7 @@ import {
 import { getRolesScreen, setClosedToSuperAdmin } from "./api/roles-screen";
 import { handleScheduledWorkRequest } from "./api/scheduled-work";
 import { getSchemaJournal } from "./api/schema-journal";
+import { getTranslationQueue } from "./api/translation-queue";
 import { getTranslationWorklist } from "./api/translations";
 import { getUsageData, updateUsageData } from "./api/usage-data";
 import {
@@ -447,8 +448,9 @@ async function handleApiKeyRequest(
  * Services whose handlers own their auth and body parsing and therefore return
  * before the shared dispatcher path. Kept beside those branches: a service
  * added there without being added here silently loses cold-boot initialisation.
+ * Exported, read-only, for a check over every operation a request reaches.
  */
-const DIRECT_DISPATCH_SERVICES = new Set<string>([
+export const DIRECT_DISPATCH_SERVICES: ReadonlySet<string> = new Set<string>([
   "apiKeys",
   "files",
   "webhooks",
@@ -719,6 +721,8 @@ async function handleTranslationsRequest(
   switch (method) {
     case "getTranslationWorklist":
       return getTranslationWorklist(req);
+    case "getTranslationQueue":
+      return getTranslationQueue(req);
     default:
       return new Response(
         JSON.stringify({ error: "Unknown translations operation" }),
@@ -2908,7 +2912,10 @@ async function handleAdminMetaSidebarGroups(req: Request): Promise<Response> {
       );
     }
     const svc = container.get<GeneralSettingsService>("generalSettingsService");
-    const updated = await svc.updateCustomSidebarGroups(validated);
+    const updated = await svc.updateCustomSidebarGroups(
+      validated,
+      actorFromAuthContext(authResult)
+    );
 
     // respondMutation. The updated groups array is the
     // mutation `item` and the toast message is server-authored.

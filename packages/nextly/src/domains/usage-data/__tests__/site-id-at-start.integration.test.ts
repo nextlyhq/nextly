@@ -119,7 +119,13 @@ async function copyOf(
     const { Pool } = await import("pg");
     const admin = new Pool({ connectionString: adminUrl });
     const name = `nextly_usid_copy_${randomBytes(8).toString("hex")}`;
-    await admin.query(`CREATE DATABASE ${name} TEMPLATE ${sourceName}`);
+    try {
+      await admin.query(`CREATE DATABASE ${name} TEMPLATE ${sourceName}`);
+    } catch (error) {
+      // No copy to hand back, so nothing else would close the pool.
+      await admin.end().catch(() => {});
+      throw error;
+    }
     const url = new URL(adminUrl);
     url.pathname = `/${name}`;
     return {
@@ -132,8 +138,25 @@ async function copyOf(
   }
   const to = await createScratchDatabase("mysql", "nextly_usid_copy");
   const targetName = new URL(to.url).pathname.slice(1);
+  try {
+    await copyMysqlTables(from.url, sourceName, targetName);
+  } catch (error) {
+    // The copy is handed to the caller's clean-up only once it is made, so a
+    // copy that failed part way drops itself here.
+    await to.drop();
+    throw error;
+  }
+  return to;
+}
+
+/** Every table of `sourceName`, with its rows, into `targetName`. */
+async function copyMysqlTables(
+  sourceUrl: string,
+  sourceName: string,
+  targetName: string
+): Promise<void> {
   const { createConnection } = await import("mysql2/promise");
-  const conn = await createConnection({ uri: from.url });
+  const conn = await createConnection({ uri: sourceUrl });
   try {
     await conn.query("SET FOREIGN_KEY_CHECKS = 0");
     const [tables] = await conn.query(
@@ -151,7 +174,6 @@ async function copyOf(
   } finally {
     await conn.end();
   }
-  return to;
 }
 
 describe.each(getConfiguredTestDialects())(

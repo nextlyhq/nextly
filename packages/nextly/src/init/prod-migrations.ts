@@ -14,6 +14,11 @@
 import { resolve } from "node:path";
 
 import type { NextlyServiceConfig } from "../di/register";
+import {
+  appliedFilesOf,
+  databaseUpgradeRun,
+  type DatabaseUpgradeRun,
+} from "../domains/audit/system-run";
 import type { RecordedEntities } from "../domains/i18n/migration/recorded-before";
 import {
   busyTableBounds,
@@ -104,7 +109,15 @@ interface MigrateCoreLike {
     beforeMetadata?: DeployStepDeps["beforeMetadata"];
     /** See `MigrateCoreDeps.busyTable`. */
     busyTable?: { bounds: BusyTableBounds; notify: (line: string) => void };
-  }): Promise<{ applied: number; coreChanged: boolean; ran: boolean }>;
+    /** See `MigrateCoreDeps.beforeFirstFile`. */
+    beforeFirstFile?: () => Promise<void>;
+  }): Promise<{
+    applied: number;
+    /** The plugins' migration modules it applied; see `MigrateCoreResult`. */
+    pluginModulesApplied?: number;
+    coreChanged: boolean;
+    ran: boolean;
+  }>;
 }
 
 export interface RunProdMigrationsArgs {
@@ -338,7 +351,9 @@ interface BootMigrationRun {
  */
 async function applyBootMigrations(
   args: RunProdMigrationsArgs,
-  run: BootMigrationRun
+  run: BootMigrationRun,
+  upgrade: Pick<DatabaseUpgradeRun, "beforeFirstFile">,
+  progress: BootUpgradeProgress
 ): Promise<void> {
   const { adapter, logger } = args;
   // The busy-table bounds from the environment, checked first: a value outside its range refuses
@@ -417,7 +432,9 @@ async function applyBootMigrations(
     config: args.config,
     logger: { warn: m => logger.warn(m) },
   });
-  const { applied, ran } = await run.core({
+  const { applied, pluginModulesApplied, ran, coreChanged } = await run.core({
+    // The upgrade's activity run starts before its first file.
+    beforeFirstFile: () => upgrade.beforeFirstFile(),
     // A Builder save left part-way refuses the start before its first file. A production start
     // settles nothing: it removes no file and rewrites no definition. `nextly migrate`, or a
     // development start, settles the save.
@@ -524,6 +541,16 @@ async function applyBootMigrations(
   if (!ran) {
     throw bootMigrationsNotRun();
   }
+  // What the migration run did, which the upgrade's row records whatever
+  // follows: the app's files and the plugins' modules, as the command counts
+  // them.
+  progress.applied = {
+    files: appliedFilesOf({
+      applied,
+      ...(pluginModulesApplied === undefined ? {} : { pluginModulesApplied }),
+    }),
+    coreChanged,
+  };
   // After the migrations, as `nextly migrate` does: the translation tables
   // and the user fields follow the configuration's final schema.
   await run.afterMigrations(recordedBefore);
@@ -741,11 +768,33 @@ export async function runProdMigrationsIfEnabled(
         )),
   };
 
+  // One activity row for the upgrade, as `nextly migrate` records one: when
+  // it changed the database or a step after its migration run failed, never
+  // for a start that found nothing to do or stood down before changing
+  // anything. Ended outside the migrations' `try`, and never throwing, so its
+  // record cannot turn an upgrade that applied into a failed start.
+  const upgrade = databaseUpgradeRun(args.adapter);
+  const progress: BootUpgradeProgress = {};
+  let failure: { error: unknown } | undefined;
   try {
-    await applyBootMigrations(args, run);
-    return true;
+    await applyBootMigrations(args, run, upgrade, progress);
   } catch (err) {
-    await settleFailedBootMigrations(err, args);
+    failure = { error: err };
+  }
+  await upgrade.finish({
+    ...progress.applied,
+    ...(failure === undefined
+      ? {}
+      : { error: failure.error, afterRun: progress.applied !== undefined }),
+  });
+  if (failure !== undefined) {
+    await settleFailedBootMigrations(failure.error, args);
     return false;
   }
+  return true;
+}
+
+/** What a start's migration run did, once it has returned. */
+interface BootUpgradeProgress {
+  applied?: { files: number; coreChanged: boolean };
 }

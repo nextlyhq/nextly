@@ -18,7 +18,7 @@ import { expectNoAxeViolations } from "./support/axe";
 import { signInAsLimitedUser } from "./support/limited-user";
 import { LOCK } from "./support/locks";
 import { createEntry, expectOk } from "./support/runtime-collection";
-import { fileAccount, test } from "./support/test";
+import { fileAccount, includingHidden, test } from "./support/test";
 
 // The limited readers are made as roles and users. Shares state with other
 // specs; see support/locks.ts for what each lock guards.
@@ -133,15 +133,19 @@ test("lists the owner's changes newest first, each with its Type", async ({
   const times = instants.flatMap(each => (each ? [Date.parse(each)] : []));
   expect(times.length).toBe(order.length);
   expect([...times].sort((x, y) => y - x)).toEqual(times);
-  // The sign-in that made this file's account came before its changes.
-  expect(at(signedIn)).toBeGreaterThan(at(saved));
+  // The sign-in that made this file's account came no later than its
+  // changes. Compared by time, not by place: rows written in one second hold
+  // the same instant on SQLite and MySQL, which keep whole seconds, and the
+  // read orders a tie by record (the security record first) and then by id,
+  // never by when each was written.
+  expect(times[at(signedIn)]).toBeLessThanOrEqual(times[at(saved)]);
   await expect(row(page, saved)).toContainText("Content");
   await expect(row(page, created)).toContainText("People and access");
   await expect(row(page, signedIn).first()).toContainText(
     "Sign-ins and security"
   );
   // What the post said is never in the log: only that it changed.
-  await expect(page.getByText("Second words")).toHaveCount(0);
+  await expect(includingHidden(page).getByText("Second words")).toHaveCount(0);
   await expectNoAxeViolations(page);
 });
 
@@ -226,7 +230,7 @@ test("a reader given View activity log finds it in Settings, without owners' det
       page.getByRole("button", { name: new RegExp(`saved “${postTitle}”`) })
     ).toBeVisible({ timeout: 30_000 });
     // Keys and sign-ins are another reader's to see.
-    await expect(page.getByText(keyName)).toHaveCount(0);
+    await expect(includingHidden(page).getByText(keyName)).toHaveCount(0);
     const answer = await page.request.get(`${API}/activity-log?who=user:${me}`);
     const { items } = (await answer.json()) as {
       items: Array<Record<string, unknown>>;

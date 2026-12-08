@@ -52,12 +52,15 @@ import { registerRepairColumnsCommand } from "./commands/repair-columns.command"
 import { registerSetupTokenCommand } from "./commands/setup-token.command";
 import { registerTelemetryCommand } from "./commands/telemetry.command";
 import { registerUpgradeCommand } from "./commands/upgrade.command";
+import { createUsersCommand } from "./commands/users-create.command";
 import { registerWebhooksPruneCommand } from "./commands/webhooks-prune.command";
+import { registerWhoamiCommand } from "./commands/whoami.command";
 import { registerWorkflowStrandedCommands } from "./commands/workflow-stranded.command";
 import { createContext, type CommandContext } from "./context";
 import { CLI_MODES, setModeLineWriter } from "./environment";
 import { addExitCodesHelp } from "./exit-codes";
 import { declareFirstLine, ownLine, printFirstLine } from "./first-line";
+import { beginLocalOwnerRun } from "./local-owner/setup-only";
 import { outputModeOf } from "./render/output-mode";
 import { agentDetectedIn, jsonHintFor, promptsOff } from "./render/terminal";
 import { refuseHelpForUnknownCommands } from "./unknown-command-help";
@@ -207,6 +210,12 @@ ${pc.bold("Documentation:")}
     // seconds, and the run should say at once what it is doing.
     printFirstLine(actionCommand);
     await applyRunDefaults(thisCommand, actionCommand);
+    // Which command runs, so that one needing a person meets the local owner rule at its first
+    // connection to a database on this machine, and setup work never does.
+    beginLocalOwnerRun(
+      actionCommand,
+      thisCommand.opts<{ verbose?: boolean; color?: boolean }>()
+    );
     currentCommand = thisCommand.name();
     // A telemetry command handles its own init, and its dry run must open no
     // consent store at all.
@@ -326,12 +335,18 @@ function registerCommands(program: Command): void {
   // Permissions commands
   attachCommand(program, createPermissionsCleanupCommand());
   attachCommand(program, createMediaCommand());
+  // `users create --role admin` and its alias `users create-admin`: the first
+  // administrator from the terminal, as `users:create-admin` makes it (experimental).
+  attachCommand(program, createUsersCommand(createContext));
 
   // Plugin introspection (D48) — `nextly plugins list` / `info`.
   registerPluginsCommand(program);
 
   // Telemetry sub-command (status/enable/disable/reset)
   registerTelemetryCommand(program);
+
+  // Who the command line acts as on this project's database, and choosing them (experimental).
+  registerWhoamiCommand(program);
 }
 
 /**

@@ -1,0 +1,1047 @@
+/**
+ * Every operation that changes the site's state writes a row saying so.
+ *
+ * The population is read from the structures that route a request, never
+ * from a list kept here:
+ *
+ * - the one operation list (`CORE_OPERATIONS`): every operation whose level,
+ *   or a level it raises to, is `draft` or above, by its id;
+ * - every service the REST dispatcher serves (`DISPATCHED_SERVICES`) and every
+ *   one the route handler serves itself (`DIRECT_DISPATCH_SERVICES`): by
+ *   method where the service dispatches from a map that names its methods
+ *   (`*_METHOD_NAMES`), and as the service where it branches in code;
+ * - the few writers a request reaches outside both, named in
+ *   {@link ROUTE_WRITERS}: the one hand-kept part, said so.
+ *
+ * Every member must be in {@link LEDGER}, and every ledger entry a member, so
+ * a new operation, method or service fails here until it says what it
+ * records. An entry that records or reads is run against a fixture site by
+ * the probe (`helpers/operation-records-probe`), which compares every table
+ * before and after: one that changed a table must have written a row of what
+ * it declares, and one declared to read must have changed nothing. An entry
+ * not run is exempt, with a category from {@link EXEMPT_CATEGORIES} and its
+ * reason, or pending, with what it follows.
+ *
+ * The check's own controls run on members and operations planted for it: a
+ * service the ledger does not name, an operation list holding one operation
+ * that records and one that does not, and the probe's own verdicts.
+ */
+
+// Sessions sign with `env.NEXTLY_SECRET`; set before any module reads env.
+process.env.NEXTLY_SECRET =
+  process.env.NEXTLY_SECRET ??
+  "test-secret-must-be-at-least-32-characters-long!!";
+
+import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+
+import { afterEach, describe, expect, it } from "vitest";
+import { z } from "zod";
+
+import { runWithRequestCaller } from "../auth/caller-scope";
+import { appPasswordDigester } from "../di/password-digester";
+import { ServiceDispatcher } from "../dispatcher";
+import { DISPATCHED_SERVICES } from "../dispatcher/dispatcher";
+import {
+  AUTH_METHOD_NAMES,
+  IDENTITY_METHOD_NAMES,
+  RBAC_METHOD_NAMES,
+} from "../dispatcher/handlers/auth-dispatcher";
+import { dispatchPluginSettings } from "../dispatcher/handlers/plugin-settings-dispatcher";
+import { USER_METHOD_NAMES } from "../dispatcher/handlers/user-dispatcher";
+import { USER_FIELDS_METHOD_NAMES } from "../dispatcher/handlers/user-field-dispatcher";
+import { recordSettingsActivity } from "../domains/audit/record-settings-activity";
+import type { MetaService } from "../domains/meta/services/meta-service";
+import { recordUsageSwitchChange } from "../domains/usage-data/activity";
+import {
+  changeUsageSwitch,
+  usageSwitchTransaction,
+} from "../domains/usage-data/switch";
+import type { WebhookEndpointService } from "../domains/webhooks/services/webhook-endpoint-service";
+import { CORE_OPERATIONS } from "../operations/core";
+import type { OperationDefinition, RiskLevel } from "../operations/definition";
+import { levelRank } from "../operations/levels";
+import { definePlugin } from "../plugins/plugin-context";
+import {
+  createTestNextly,
+  getConfiguredTestDialects,
+  type TestDialect,
+  type TestNextly,
+} from "../plugins/test-nextly";
+import {
+  createDynamicHandlers,
+  DIRECT_DISPATCH_SERVICES,
+} from "../routeHandler";
+import { ServiceContainer } from "../services";
+import type { GeneralSettingsService } from "../services/general-settings/general-settings-service";
+import type { ServiceType } from "../dispatcher/types";
+
+import {
+  probeOperations,
+  type Declared,
+  type ProbedOperation,
+} from "./helpers/operation-records-probe";
+import {
+  makeRole,
+  makeUser,
+  sessionCookie,
+} from "../domains/audit/__tests__/security-rows-fixture";
+
+let handle: TestNextly | undefined;
+afterEach(async () => {
+  await handle?.destroy();
+  handle = undefined;
+});
+
+const PASSWORD = "Str0ng-P@ssw0rd!";
+const PLUGIN = "acme-settings";
+
+/** The fixture site every runner acts on. */
+interface Site {
+  t: TestNextly;
+  admin: string;
+  person: string;
+  /** An account a runner deletes. */
+  doomed: string;
+  role: string;
+  otherRole: string;
+  read: string;
+  update: string;
+}
+
+/**
+ * Why an operation is not run by this check:
+ * - `read-only`: it changes nothing;
+ * - `no-door`: no request, Direct API call or operation reaches it;
+ * - `personal`: it changes only the caller's own view (pins, a layout, a
+ *   notice read), which no one else sees;
+ * - `transient`: a claim that lapses on its own (an advisory lock);
+ * - `own-suite`: it records, and `suite` holds it to that.
+ */
+const EXEMPT_CATEGORIES = [
+  "read-only",
+  "no-door",
+  "personal",
+  "transient",
+  "own-suite",
+] as const;
+
+type ExemptCategory = (typeof EXEMPT_CATEGORIES)[number];
+
+/** What one operation does, as this check holds it to. */
+type Entry =
+  | (Declared & { readonly run: (site: Site) => Promise<void> })
+  | {
+      readonly exempt: {
+        readonly category: ExemptCategory;
+        readonly reason: string;
+        /** For `own-suite`: the suite, from the package root. */
+        readonly suite?: string;
+      };
+    }
+  | { readonly pending: { readonly follows: string; readonly reason: string } };
+
+const exempt = (
+  category: ExemptCategory,
+  reason: string,
+  suite?: string
+): Entry => ({
+  exempt: suite ? { category, reason, suite } : { category, reason },
+});
+
+const pending = (follows: string, reason: string): Entry => ({
+  pending: { follows, reason },
+});
+
+/** Dispatch one method as the admin's request, as REST dispatches it. */
+async function dispatch(
+  site: Site,
+  service: ServiceType,
+  method: string,
+  params: Record<string, string> = {},
+  body?: unknown
+): Promise<void> {
+  await runWithRequestCaller(
+    { userId: site.admin, actor: { type: "user", id: site.admin } },
+    async () => {
+      const result = await new ServiceDispatcher().dispatch({
+        service,
+        operation: "update",
+        method,
+        params,
+        body,
+      });
+      if (!result.success) {
+        throw new Error(
+          `${service}.${method} answered ${result.status}: ${String(result.error?.message ?? result.message)}`
+        );
+      }
+    }
+  );
+}
+
+const reads = (
+  service: ServiceType,
+  method: string,
+  params: (site: Site) => Record<string, string> = () => ({}),
+  body?: (site: Site) => unknown
+): Entry => ({
+  reads: true,
+  run: site => dispatch(site, service, method, params(site), body?.(site)),
+});
+
+const records = (
+  rows: readonly string[],
+  service: ServiceType,
+  method: string,
+  params: (site: Site) => Record<string, string> = () => ({}),
+  body?: (site: Site) => unknown
+): Entry => ({
+  records: rows,
+  run: site => dispatch(site, service, method, params(site), body?.(site)),
+});
+
+/** What every pending entry follows. */
+const FOLLOW_UP =
+  "the follow-up change that brings the job Retry and Cancel rows";
+
+/** No transport reaches the auth method map: no REST route, Direct API call or operation names its service. */
+const NO_DOOR =
+  "No door reaches it: the route parser maps no request to the `auth` service, so only server code calling the dispatcher itself does, as the site's own work. A person's sign-up, password change, reset and verification go through the auth router, whose handlers record them.";
+
+/**
+ * What each operation records, keyed `<service>.<method>`, or why it is
+ * exempt or pending. Runners act on the fixture site in this order.
+ */
+const LEDGER: Record<string, Entry> = {
+  // A person's account.
+  "users.listUsers": reads("users", "listUsers"),
+  "users.getUserById": reads("users", "getUserById", s => ({
+    userId: s.person,
+  })),
+  "users.getCurrentUser": reads("users", "getCurrentUser", s => ({
+    userId: s.admin,
+  })),
+  "users.findByEmail": reads("users", "findByEmail", () => ({
+    email: "person@example.com",
+  })),
+  "users.hasPassword": reads("users", "hasPassword", s => ({
+    userId: s.person,
+  })),
+  "users.getUserPasswordHashById": reads(
+    "users",
+    "getUserPasswordHashById",
+    s => ({ userId: s.person })
+  ),
+  "users.getCurrentUserPermissions": reads(
+    "users",
+    "getCurrentUserPermissions",
+    s => ({ userId: s.admin })
+  ),
+  "users.getCurrentUserCapabilities": reads(
+    "users",
+    "getCurrentUserCapabilities",
+    s => ({ userId: s.admin })
+  ),
+  "users.createLocalUser": records(
+    ["user-created"],
+    "users",
+    "createLocalUser",
+    () => ({}),
+    () => ({ email: "made@example.com", name: "Made", password: PASSWORD })
+  ),
+  "users.updateUser": records(
+    ["user-updated"],
+    "users",
+    "updateUser",
+    s => ({ userId: s.person }),
+    () => ({ name: "Person Renamed" })
+  ),
+  "users.updateCurrentUser": records(
+    ["user-updated"],
+    "users",
+    "updateCurrentUser",
+    s => ({ userId: s.admin }),
+    () => ({ name: "Admin Renamed" })
+  ),
+  "users.updatePasswordHash": {
+    records: ["password-changed"],
+    run: async site =>
+      dispatch(
+        site,
+        "users",
+        "updatePasswordHash",
+        { userId: site.person },
+        { passwordHash: await appPasswordDigester().hash(`${PASSWORD}-x`) }
+      ),
+  },
+  "users.deleteUser": records(["user-deleted"], "users", "deleteUser", s => ({
+    userId: s.doomed,
+  })),
+
+  // Roles and what they grant.
+  "rbac.listRoles": reads("rbac", "listRoles"),
+  "rbac.getRoleById": reads("rbac", "getRoleById", s => ({ roleId: s.role })),
+  "rbac.getRoleByName": reads("rbac", "getRoleByName", () => ({
+    name: "desk-editor",
+  })),
+  "rbac.listPermissions": reads("rbac", "listPermissions"),
+  "rbac.getPermissionById": reads("rbac", "getPermissionById", s => ({
+    permissionId: s.read,
+  })),
+  "rbac.listRolePermissions": reads("rbac", "listRolePermissions", s => ({
+    roleId: s.role,
+  })),
+  "rbac.listUserRoles": reads("rbac", "listUserRoles", s => ({
+    userId: s.person,
+  })),
+  "rbac.listUserRoleNames": reads("rbac", "listUserRoleNames", s => ({
+    userId: s.person,
+  })),
+  "rbac.listAncestorRoles": reads("rbac", "listAncestorRoles", s => ({
+    roleId: s.role,
+  })),
+  "rbac.listDescendantRoles": reads("rbac", "listDescendantRoles", s => ({
+    roleId: s.role,
+  })),
+  "rbac.createRole": records(
+    ["role-created"],
+    "rbac",
+    "createRole",
+    () => ({}),
+    s => ({ name: "Desk lead", slug: "desk-lead", permissionIds: [s.read] })
+  ),
+  "rbac.updateRole": records(
+    ["role-updated"],
+    "rbac",
+    "updateRole",
+    s => ({ roleId: s.otherRole }),
+    () => ({ description: "Reviews the desk" })
+  ),
+  "rbac.setRolePermissions": records(
+    ["role-permissions-changed"],
+    "rbac",
+    "setRolePermissions",
+    s => ({ roleId: s.role }),
+    s => ({ permissionIds: [s.read] })
+  ),
+  "rbac.addPermissionToRole": records(
+    ["role-permissions-changed"],
+    "rbac",
+    "addPermissionToRole",
+    s => ({ roleId: s.role }),
+    () => ({ action: "update", resource: "widgets" })
+  ),
+  "rbac.removePermissionFromRole": records(
+    ["role-permissions-changed"],
+    "rbac",
+    "removePermissionFromRole",
+    s => ({ roleId: s.role, permissionId: s.update })
+  ),
+  "rbac.addRoleInheritance": records(
+    ["role-updated"],
+    "rbac",
+    "addRoleInheritance",
+    s => ({ parentRoleId: s.role }),
+    s => ({ childRoleId: s.otherRole })
+  ),
+  "rbac.removeRoleInheritance": records(
+    ["role-updated"],
+    "rbac",
+    "removeRoleInheritance",
+    s => ({ parentRoleId: s.role, childRoleId: s.otherRole })
+  ),
+  "rbac.assignRoleToUser": records(
+    ["role-assigned"],
+    "rbac",
+    "assignRoleToUser",
+    s => ({ userId: s.person }),
+    s => ({ roleId: s.role })
+  ),
+  "rbac.unassignRoleFromUser": records(
+    ["role-revoked"],
+    "rbac",
+    "unassignRoleFromUser",
+    s => ({ userId: s.person, roleId: s.role })
+  ),
+  "rbac.deleteRole": records(["role-deleted"], "rbac", "deleteRole", s => ({
+    roleId: s.otherRole,
+  })),
+  "rbac.ensurePermission": pending(
+    FOLLOW_UP,
+    "A permission's own definition made through the API is not recorded yet; permissions are declared in code and seeded, and these doors get a kind of their own."
+  ),
+  "rbac.updatePermission": pending(
+    FOLLOW_UP,
+    "As `rbac.ensurePermission`: a permission's definition edited."
+  ),
+  "rbac.deletePermission": pending(
+    FOLLOW_UP,
+    "As `rbac.ensurePermission`: a permission's definition deleted."
+  ),
+  "rbac.deletePermissionById": pending(
+    FOLLOW_UP,
+    "As `rbac.ensurePermission`: a permission's definition deleted."
+  ),
+
+  // A person's external identities.
+  "identities.listUserIdentities": reads(
+    "identities",
+    "listUserIdentities",
+    s => ({ userId: s.person })
+  ),
+  "identities.unlinkUserIdentity": pending(
+    FOLLOW_UP,
+    "An external identity unlinked from an account is not recorded yet."
+  ),
+
+  // The auth method map, which no door reaches.
+  "auth.registerUser": exempt("no-door", NO_DOOR),
+  "auth.verifyCredentials": exempt("no-door", NO_DOOR),
+  "auth.changePassword": exempt("no-door", NO_DOOR),
+  "auth.generatePasswordResetToken": exempt("no-door", NO_DOOR),
+  "auth.resetPasswordWithToken": exempt("no-door", NO_DOOR),
+  "auth.generateEmailVerificationToken": exempt("no-door", NO_DOOR),
+  "auth.verifyEmail": exempt("no-door", NO_DOOR),
+  "auth.cleanupExpiredTokens": exempt("no-door", NO_DOOR),
+
+  // The user fields, a settings area of their own.
+  "userFields.listUserFields": exempt("read-only", "Lists the user fields."),
+  "userFields.getField": exempt("read-only", "Reads one user field."),
+  "userFields.createField": pending(
+    FOLLOW_UP,
+    "User fields are a settings area whose doors do not pass the actor yet."
+  ),
+  "userFields.updateField": pending(FOLLOW_UP, "As `userFields.createField`."),
+  "userFields.deleteField": pending(FOLLOW_UP, "As `userFields.createField`."),
+  "userFields.reorderFields": pending(
+    FOLLOW_UP,
+    "As `userFields.createField`."
+  ),
+
+  // A plugin's settings, saved by a person through the plugin settings route.
+  "pluginSettings.updatePluginSettings": {
+    records: ["settings"],
+    run: async site =>
+      runWithRequestCaller(
+        { userId: site.admin, actor: { type: "user", id: site.admin } },
+        async () => {
+          await dispatchPluginSettings(
+            { adapter: site.t.adapter } as unknown as ServiceContainer,
+            { plugins: [settingsPlugin] } as never,
+            "updatePluginSettings",
+            { plugin: PLUGIN },
+            { apiKey: "changed" }
+          );
+        }
+      ),
+  },
+  "pluginSettings.getPluginSettings": {
+    reads: true,
+    run: async site => {
+      await dispatchPluginSettings(
+        { adapter: site.t.adapter } as unknown as ServiceContainer,
+        { plugins: [settingsPlugin] } as never,
+        "getPluginSettings",
+        { plugin: PLUGIN },
+        undefined
+      );
+    },
+  },
+
+  // The services the route handler serves itself, and the dispatcher's that
+  // branch in code rather than from a named map: one entry each.
+  "webhooks.*": {
+    records: ["webhooks"],
+    run: async site => {
+      const endpoints = site.t.getService(
+        "webhookEndpointService"
+      ) as unknown as WebhookEndpointService;
+      await endpoints.createEndpoint(
+        {
+          name: "Orders",
+          url: "https://93.184.216.34/hooks",
+          eventTypes: ["entry.updated"],
+        } as never,
+        site.admin,
+        { type: "user", id: site.admin }
+      );
+    },
+  },
+  "generalSettings.*": {
+    records: ["settings"],
+    run: async site => {
+      await (
+        site.t.getService(
+          "generalSettingsService"
+        ) as unknown as GeneralSettingsService
+      ).updateSettings(
+        { applicationName: "Acme" },
+        { type: "user", id: site.admin }
+      );
+    },
+  },
+  // The "Share anonymous usage data" switch, turned off as the route turns it
+  // (`api/usage-data`), with no server variable locking it.
+  "usageData.*": {
+    records: ["settings"],
+    run: async site => {
+      await changeUsageSwitch(
+        {
+          meta: site.t.getService("metaService") as unknown as MetaService,
+          transaction: usageSwitchTransaction(site.t.adapter),
+          recordChange: recordUsageSwitchChange,
+        },
+        { enabled: false, actor: { type: "user", id: site.admin }, env: {} }
+      );
+    },
+  },
+  "adminMeta.sidebarGroups": {
+    records: ["settings"],
+    run: async site => {
+      await (
+        site.t.getService(
+          "generalSettingsService"
+        ) as unknown as GeneralSettingsService
+      ).updateCustomSidebarGroups([{ slug: "shop", name: "Shop" }], {
+        type: "user",
+        id: site.admin,
+      });
+    },
+  },
+  "collections.*": exempt(
+    "own-suite",
+    "An entry's writes are recorded by the content trail, and a collection's Schema Builder save by the save writer, each held by its suite.",
+    "src/domains/audit/__tests__/mutation-activity.integration.test.ts"
+  ),
+  "singles.*": exempt(
+    "own-suite",
+    "As `collections.*`, for a Single.",
+    "src/domains/audit/__tests__/single-save-activity.integration.test.ts"
+  ),
+  "field-groups.*": exempt(
+    "own-suite",
+    "A component's Schema Builder save goes through the save writer, which records every save of the three kinds.",
+    "src/domains/schema/builder-save/__tests__/schema-save-activity.integration.test.ts"
+  ),
+  "schema.*": exempt(
+    "own-suite",
+    "As `field-groups.*`: every Schema Builder save, through the save writer.",
+    "src/domains/schema/builder-save/__tests__/schema-save-activity.integration.test.ts"
+  ),
+  "emailProviders.*": exempt(
+    "own-suite",
+    "A provider made, changed or deleted is recorded after it commits.",
+    "src/domains/email/__tests__/provider-activity.test.ts"
+  ),
+  "emailTemplates.*": exempt(
+    "own-suite",
+    "A template changed or reset is recorded after it commits.",
+    "src/domains/email/__tests__/template-activity.test.ts"
+  ),
+  "apiKeys.*": exempt(
+    "own-suite",
+    "A key made, changed or revoked writes its security row in its transaction.",
+    "src/domains/auth/__tests__/api-key-audit-rows.integration.test.ts"
+  ),
+  "previewLinks.*": exempt(
+    "own-suite",
+    "A preview link made or revoked writes its security row.",
+    "src/api/__tests__/preview-links-recorded.integration.test.ts"
+  ),
+  "workflows.*": exempt(
+    "own-suite",
+    "A workflow's settings saved are recorded under `settings`.",
+    "src/domains/workflows/__tests__/workflow-settings-api.integration.test.ts"
+  ),
+  "jobs.*": pending(
+    FOLLOW_UP,
+    "A person's Retry or Cancel of a background job is recorded once the jobs change that adds them lands, in the same transaction as the attempt that succeeds."
+  ),
+  "languages.*": pending(
+    FOLLOW_UP,
+    "The site's languages saved are not recorded yet: their door does not pass the actor."
+  ),
+  "releases.*": pending(
+    FOLLOW_UP,
+    "A release renamed or deleted is recorded; one made, scheduled or given a member is not yet."
+  ),
+  "translations.*": pending(
+    FOLLOW_UP,
+    "A translation's suggestions kept or dismissed are not yet run by this check."
+  ),
+  "files.*": pending(
+    FOLLOW_UP,
+    "A private file's upload is not yet run by this check."
+  ),
+  "notices.*": exempt(
+    "personal",
+    "A notice read or dismissed is the reader's own; no one else sees it."
+  ),
+  "dashboard.*": exempt(
+    "personal",
+    "Pins, the widget layout and the setup card are the person's own view."
+  ),
+  "documentLock.*": exempt(
+    "transient",
+    "An advisory claim on a document that lapses on its own and refuses no write."
+  ),
+  "ai.*": exempt(
+    "read-only",
+    "Answers whether AI is configured and what the caller may do with it."
+  ),
+  "previewUrl.*": exempt("read-only", "Answers a document's preview address."),
+  "contentEvents.*": exempt("read-only", "Reads a subject's content events."),
+  "activityLogRead.listActivityLog": exempt(
+    "read-only",
+    "The activity log's one read of activity and security rows together."
+  ),
+  "activityLogRead.getActivityLogFilters": exempt(
+    "read-only",
+    "The choices the activity log's filters offer this reader."
+  ),
+  "activityLogRead.getActivityLogRow": exempt(
+    "read-only",
+    "One row of the activity log, as its reader may see it."
+  ),
+  // A read of the log that records it was made, as the admin's Export button
+  // asks for it: it changes no table, and writes its own security row.
+  "activityLogRead.exportActivityLog": {
+    reads: true,
+    recordsItself: ["activity-log-exported"],
+    run: async site => {
+      const path = ["activity-log", "export"];
+      const response = await createDynamicHandlers().POST(
+        new Request(`http://localhost/api/${path.join("/")}`, {
+          method: "POST",
+          headers: {
+            cookie: await sessionCookie(site.admin),
+            origin: "http://localhost",
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ format: "csv", filters: {} }),
+        }),
+        { params: Promise.resolve({ params: path }) }
+      );
+      if (response.status !== 200) {
+        throw new Error(`the export answered ${response.status}`);
+      }
+      await response.text();
+    },
+  },
+  "scheduledWork.*": exempt(
+    "read-only",
+    "Answers whether scheduled work runs."
+  ),
+  "rolesScreen.*": exempt(
+    "read-only",
+    "Answers what the roles screen shows for each collection and Single."
+  ),
+  "email.*": exempt(
+    "read-only",
+    "The Email hub's delivery log reads; a search by address records itself."
+  ),
+  "authRouter.*": exempt(
+    "own-suite",
+    "Sign-ins, sign-ups, password changes and refused cross-site requests are recorded by the auth router's handlers.",
+    "src/domains/audit/__tests__/no-values-in-rows.integration.test.ts"
+  ),
+};
+
+/** A plugin with settings, for the plugin settings route to save. */
+const settingsPlugin = definePlugin({
+  name: PLUGIN,
+  version: "1.0.0",
+  nextly: ">=0.0.0",
+  contributes: { settings: z.object({ apiKey: z.string().default("") }) },
+});
+
+/**
+ * The methods of the plugin settings route, which branches on them rather
+ * than dispatching from a map: named here as the route names them, so the
+ * check holds the two it serves.
+ */
+const PLUGIN_SETTINGS_METHODS = ["getPluginSettings", "updatePluginSettings"];
+
+/**
+ * The methods of the Activity log's route, which branches on them in code
+ * as the plugin settings route does: named as the route parser names them.
+ */
+const ACTIVITY_LOG_METHODS = [
+  "listActivityLog",
+  "getActivityLogFilters",
+  "exportActivityLog",
+  "getActivityLogRow",
+];
+
+/**
+ * The writers a request reaches outside both service tables: the custom
+ * sidebar groups' admin route and the auth router. The one hand-kept part of
+ * the population, because neither is routed through a table.
+ */
+const ROUTE_WRITERS = ["adminMeta.sidebarGroups", "authRouter.*"] as const;
+
+/** The services whose methods are dispatched from a map naming them. */
+const METHOD_MAPS: Readonly<Record<string, readonly string[]>> = {
+  users: USER_METHOD_NAMES,
+  rbac: RBAC_METHOD_NAMES,
+  auth: AUTH_METHOD_NAMES,
+  identities: IDENTITY_METHOD_NAMES,
+  userFields: USER_FIELDS_METHOD_NAMES,
+  pluginSettings: PLUGIN_SETTINGS_METHODS,
+  activityLogRead: ACTIVITY_LOG_METHODS,
+};
+
+/** The structures a request is routed through, for the population. */
+interface Routing {
+  dispatched: readonly string[];
+  direct: Iterable<string>;
+  operations: readonly Pick<OperationDefinition, "id" | "level" | "raise">[];
+}
+
+const ROUTING: Routing = {
+  dispatched: DISPATCHED_SERVICES,
+  direct: DIRECT_DISPATCH_SERVICES,
+  operations: CORE_OPERATIONS,
+};
+
+/**
+ * Every operation a request reaches: each service the dispatcher or the route
+ * handler serves, by method where a map names its methods and as the service
+ * where it does not, the route writers outside both, and every operation on
+ * the list that can change state.
+ */
+function population(routing: Routing): string[] {
+  const members = new Set<string>(ROUTE_WRITERS);
+  for (const service of [...routing.dispatched, ...routing.direct]) {
+    const methods = METHOD_MAPS[service];
+    if (methods === undefined) members.add(`${service}.*`);
+    else for (const method of methods) members.add(`${service}.${method}`);
+  }
+  for (const id of writingOperations(routing.operations)) members.add(id);
+  return [...members].sort();
+}
+
+/**
+ * The operations on `list` that can change state: their own level, or one a
+ * case raises them to, is `draft` or above. Read from the levels' order.
+ */
+function writingOperations(
+  list: readonly Pick<OperationDefinition, "id" | "level" | "raise">[]
+): string[] {
+  const writes = (level: RiskLevel) => levelRank(level) >= levelRank("draft");
+  return list
+    .filter(
+      op => writes(op.level) || (op.raise ?? []).some(r => writes(r.level))
+    )
+    .map(op => op.id)
+    .sort();
+}
+
+/** What the ledger lacks of `members`, and what it holds beyond them. */
+function membership(
+  members: readonly string[],
+  ledger: Readonly<Record<string, Entry>>
+) {
+  const named = Object.keys(ledger);
+  return {
+    missing: members.filter(name => !named.includes(name)),
+    extra: named.filter(name => !members.includes(name)),
+  };
+}
+
+/** Each entry whose exemption or pending mark does not say why, by name. */
+function unexplained(ledger: Readonly<Record<string, Entry>>): string[] {
+  return Object.entries(ledger)
+    .filter(([, entry]) => {
+      if ("exempt" in entry) {
+        const { category, reason, suite } = entry.exempt;
+        if (!(EXEMPT_CATEGORIES as readonly string[]).includes(category)) {
+          return true;
+        }
+        if (reason.trim() === "") return true;
+        if (category === "own-suite") {
+          return suite === undefined || !existsSync(join(PACKAGE_ROOT, suite));
+        }
+        return false;
+      }
+      if ("pending" in entry) {
+        return (
+          entry.pending.follows.trim() === "" ||
+          entry.pending.reason.trim() === ""
+        );
+      }
+      return false;
+    })
+    .map(([name]) => name)
+    .sort();
+}
+
+/** The package root, where an `own-suite` exemption's suite is named from. */
+const PACKAGE_ROOT = join(__dirname, "..", "..");
+
+/** The ledger's entries the probe runs: those that record or read. */
+function runnable(
+  ledger: Readonly<Record<string, Entry>>,
+  site: Site
+): ProbedOperation[] {
+  return Object.entries(ledger).flatMap(([name, entry]) =>
+    "run" in entry
+      ? [{ name, declared: entry, run: () => entry.run(site) }]
+      : []
+  );
+}
+
+async function boot(dialect: TestDialect): Promise<Site> {
+  const t = await createTestNextly(
+    dialect === "sqlite"
+      ? { plugins: [settingsPlugin] }
+      : { dialect, plugins: [settingsPlugin] }
+  );
+  handle = t;
+  const admin = await makeUser(t, "admin@example.com");
+  const person = await makeUser(t, "person@example.com");
+  const doomed = await makeUser(t, "doomed@example.com");
+  const permission = async (action: string) => {
+    const id = randomUUID();
+    await t.adapter.insert("permissions", {
+      id,
+      name: `${action} widgets`,
+      slug: `${action}-widgets`,
+      action,
+      resource: "widgets",
+    });
+    return id;
+  };
+  return {
+    t,
+    admin,
+    person,
+    doomed,
+    role: await makeRole(t, "desk-editor"),
+    otherRole: await makeRole(t, "desk-reviewer"),
+    read: await permission("read"),
+    update: await permission("update"),
+  };
+}
+
+describe("the population the check reads", () => {
+  it("holds every operation a request reaches in the ledger, and nothing else", () => {
+    const members = population(ROUTING);
+    // Read from each source: a method map, a dispatched service that
+    // branches in code, a service the route handler serves, a route writer.
+    expect(members).toEqual(
+      expect.arrayContaining([
+        "rbac.setRolePermissions",
+        "collections.*",
+        "webhooks.*",
+        "jobs.*",
+        "adminMeta.sidebarGroups",
+      ])
+    );
+    expect(membership(members, LEDGER)).toEqual({ missing: [], extra: [] });
+  });
+
+  it("finds a service added to the dispatcher that the ledger does not name", () => {
+    const planted = population({
+      ...ROUTING,
+      dispatched: [...ROUTING.dispatched, "backups"],
+    });
+    expect(membership(planted, LEDGER).missing).toEqual(["backups.*"]);
+  });
+
+  it("finds a method added to a map that the ledger does not name", () => {
+    const planted = [...population(ROUTING), "rbac.renameEveryRole"].sort();
+    expect(membership(planted, LEDGER).missing).toEqual([
+      "rbac.renameEveryRole",
+    ]);
+  });
+
+  it("says why for every entry it does not run, in a category it knows", () => {
+    expect(unexplained(LEDGER)).toEqual([]);
+    // The control: an unknown category, an empty reason, a missing suite.
+    expect(
+      unexplained({
+        "planted.unknown": {
+          exempt: { category: "because" as never, reason: "x" },
+        },
+        "planted.empty": exempt("read-only", " "),
+        "planted.suite": exempt("own-suite", "x", "src/no-such-suite.test.ts"),
+        "planted.pending": pending("", "x"),
+      })
+    ).toEqual([
+      "planted.empty",
+      "planted.pending",
+      "planted.suite",
+      "planted.unknown",
+    ]);
+  });
+
+  it("selects the list's operations by level, a raised one included", () => {
+    const raise = (level: RiskLevel) =>
+      [{ when: "w", level, applies: () => true }] as never;
+    expect(
+      writingOperations([
+        { id: "fixture.read", level: "read" },
+        { id: "fixture.raised", level: "read", raise: raise("change") },
+        { id: "fixture.draft", level: "draft" },
+        { id: "fixture.critical", level: "critical" },
+      ])
+    ).toEqual(["fixture.critical", "fixture.draft", "fixture.raised"]);
+  });
+});
+
+describe.each(getConfiguredTestDialects())(
+  "every operation that changes state records it (%s)",
+  dialect => {
+    it("reports an operation planted to change a table without a row, and passes one that records", async () => {
+      const site = await boot(dialect);
+      const rename = (name: string) => () =>
+        site.t.adapter
+          .update(
+            "roles",
+            { name },
+            { and: [{ column: "id", op: "=", value: site.role }] }
+          )
+          .then(() => undefined);
+      const { observations, findings } = await probeOperations(site.t, [
+        {
+          name: "planted.silent",
+          declared: { records: ["role-updated"] },
+          run: rename("Silent"),
+        },
+        {
+          name: "planted.recorded",
+          declared: { records: ["settings"] },
+          run: async () => {
+            await rename("Recorded")();
+            await recordSettingsActivity({
+              action: "update",
+              collection: "settings",
+              entityId: "planted",
+              entityTitle: "Planted",
+              changedFields: ["name"],
+              actor: { type: "user", id: site.admin },
+              required: true,
+            });
+          },
+        },
+        {
+          name: "planted.nothing",
+          declared: { records: ["role-updated"] },
+          run: async () => {},
+        },
+        {
+          name: "planted.read-that-writes",
+          declared: { reads: true },
+          run: rename("Written"),
+        },
+        {
+          name: "planted.read-unrecorded",
+          declared: { reads: true, recordsItself: ["activity-log-exported"] },
+          run: async () => {},
+        },
+        {
+          name: "planted.read-recorded",
+          declared: { reads: true, recordsItself: ["settings"] },
+          run: async () => {
+            await recordSettingsActivity({
+              action: "update",
+              collection: "settings",
+              entityId: "planted-read",
+              entityTitle: "Planted read",
+              changedFields: ["name"],
+              actor: { type: "user", id: site.admin },
+              required: true,
+            });
+          },
+        },
+      ]);
+      // Each planted operation was run and read.
+      expect(observations.map(o => o.name)).toEqual([
+        "planted.silent",
+        "planted.recorded",
+        "planted.nothing",
+        "planted.read-that-writes",
+        "planted.read-unrecorded",
+        "planted.read-recorded",
+      ]);
+      expect(findings.map(f => [f.name, f.verdict, f.changedTables])).toEqual([
+        ["planted.silent", "unrecorded", ["roles"]],
+        ["planted.nothing", "inert", []],
+        ["planted.read-that-writes", "wrote", ["roles"]],
+        ["planted.read-unrecorded", "unrecorded", []],
+      ]);
+    });
+
+    it("runs a planted operation list through the same path, reporting the operation that records nothing", async () => {
+      const site = await boot(dialect);
+      // An operation list of two that change state, as the one list will
+      // hold them, each with its ledger entry.
+      const routing: Routing = {
+        dispatched: [],
+        direct: [],
+        operations: [
+          { id: "planted.roles.describe", level: "change" },
+          { id: "planted.roles.rename", level: "change" },
+        ],
+      };
+      const ledger: Record<string, Entry> = {
+        "adminMeta.sidebarGroups": LEDGER["adminMeta.sidebarGroups"]!,
+        "authRouter.*": LEDGER["authRouter.*"]!,
+        "planted.roles.describe": {
+          records: ["role-updated"],
+          run: async s => {
+            await new ServiceContainer(s.t.adapter).roles.updateRole(
+              s.role,
+              { description: "Described" },
+              { userId: s.admin, actor: { type: "user", id: s.admin } }
+            );
+          },
+        },
+        "planted.roles.rename": {
+          records: ["role-updated"],
+          run: async s => {
+            await s.t.adapter.update(
+              "roles",
+              { name: "Renamed" },
+              { and: [{ column: "id", op: "=", value: s.role }] }
+            );
+          },
+        },
+      };
+      // The list's members are what the ledger names, and both are run.
+      expect(membership(population(routing), ledger)).toEqual({
+        missing: [],
+        extra: [],
+      });
+      const ran = runnable(ledger, site).filter(op =>
+        op.name.startsWith("planted.")
+      );
+      const { observations, findings } = await probeOperations(site.t, ran);
+      expect(observations.map(o => o.name)).toEqual([
+        "planted.roles.describe",
+        "planted.roles.rename",
+      ]);
+      expect(findings.map(f => [f.name, f.verdict])).toEqual([
+        ["planted.roles.rename", "unrecorded"],
+      ]);
+    });
+
+    it("finds a row for every operation that changed state, and no change from any read", async () => {
+      const site = await boot(dialect);
+      const ran = runnable(LEDGER, site);
+      const { observations, findings } = await probeOperations(site.t, ran);
+      // Every runnable entry was run and read, in full.
+      expect(observations.map(o => o.name)).toEqual(ran.map(op => op.name));
+      expect(findings).toEqual([]);
+    });
+
+    // Recorded once the jobs change lands, beside the job's own record of
+    // the person's action, in the transaction of the attempt that succeeds.
+    it.todo(
+      "records a person's Retry or Cancel of a background job here, as well as on the job"
+    );
+  }
+);

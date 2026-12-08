@@ -111,6 +111,7 @@ describe("readUsageSwitch", () => {
   it("reads the stored switch, with when and how it changed and no one's id", async () => {
     const meta = fakeMeta({
       [USAGE_META_KEYS.enabled]: {
+        changeId: "seeded",
         enabled: false,
         changedAt: AT.toISOString(),
         changedBy: PERSON,
@@ -129,6 +130,7 @@ describe("readUsageSwitch", () => {
   it("reports a lock beside the stored choice, never folded into it", async () => {
     const meta = fakeMeta({
       [USAGE_META_KEYS.enabled]: {
+        changeId: "seeded",
         enabled: true,
         changedAt: AT.toISOString(),
         changedBy: PERSON,
@@ -196,6 +198,7 @@ describe("changeUsageSwitch", () => {
       },
     });
     expect(storedSwitch(meta)).toEqual({
+      changeId: expect.any(String),
       enabled: false,
       changedAt: AT.toISOString(),
       changedBy: { type: "user", id: "user-1" },
@@ -254,6 +257,7 @@ describe("changeUsageSwitch", () => {
   it("changes nothing when another request moved it the same way first", async () => {
     const meta = fakeMeta({
       [USAGE_META_KEYS.enabled]: {
+        changeId: "seeded",
         enabled: true,
         changedAt: AT.toISOString(),
         changedBy: PERSON,
@@ -266,6 +270,7 @@ describe("changeUsageSwitch", () => {
       meta.rows.set(
         key,
         JSON.stringify({
+          changeId: "other",
           enabled: false,
           changedAt: AT.toISOString(),
           changedBy: { type: "user", id: "other" },
@@ -284,9 +289,30 @@ describe("changeUsageSwitch", () => {
     expect(deps.recordChange).not.toHaveBeenCalled();
   });
 
+  it("records one change when two first changes of an unset switch race in the same instant", async () => {
+    // Nothing to lock while the row is absent, and the same clock reading
+    // gives both the same record: whether a request's own insert landed must
+    // not be judged by the stored value matching what it meant to write.
+    const meta = fakeMeta();
+    const deps = depsFor(meta);
+    const change = () =>
+      changeUsageSwitch(deps, {
+        enabled: false,
+        actor: PERSON,
+        env: {},
+        now: AT,
+      });
+    const results = await Promise.all([change(), change()]);
+    expect(meta.insertIfAbsent).toHaveBeenCalledTimes(2);
+    expect(results.filter(result => result.changed)).toHaveLength(1);
+    expect(deps.recordChange).toHaveBeenCalledTimes(1);
+    expect(storedSwitch(meta)).toMatchObject({ enabled: false });
+  });
+
   it("refuses when another request moved it the other way first", async () => {
     const meta = fakeMeta({
       [USAGE_META_KEYS.enabled]: {
+        changeId: "seeded",
         enabled: true,
         changedAt: AT.toISOString(),
         changedBy: PERSON,
