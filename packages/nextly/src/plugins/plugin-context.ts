@@ -160,7 +160,7 @@ import {
   type PluginFilesApi,
 } from "./plugin-files";
 import { mediaForPlugin, type PluginMediaService } from "./plugin-media";
-import { createPluginNotices, type PluginNoticesApi } from "./plugin-notices";
+import { pluginNoticesOf, type PluginNoticesApi } from "./plugin-notices";
 import {
   pluginPublicAddresses,
   type PluginPublicAddresses,
@@ -3343,9 +3343,7 @@ export function createPluginContext(
     ...(plugin?.contributes?.audit ? { audit: createPluginAudit(plugin) } : {}),
     // Only for a plugin that declares Inbox kinds, bound to them: it records
     // and fixes its own, never core's or another plugin's.
-    ...(plugin?.contributes?.notices?.length
-      ? { notices: createPluginNotices(plugin.name) }
-      : {}),
+    ...pluginNoticesOf(plugin),
     // Only for a plugin with a collection of files, bound to the collections
     // `self` names, so `ctx.files` reaches exactly the plugin's own.
     ...(declaresFiles(plugin) ? { files: createPluginFiles(self, owner) } : {}),

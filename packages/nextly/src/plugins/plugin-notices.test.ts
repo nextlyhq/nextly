@@ -89,7 +89,7 @@ import { NextlyError } from "../errors/nextly-error";
 import { setNextlyLogger } from "../observability/logger";
 import { runInPluginOwnTransaction } from "../shared/lib/plugin-transaction-scope";
 
-import { createPluginNotices } from "./plugin-notices";
+import { pluginNoticesOf, type PluginNoticesApi } from "./plugin-notices";
 
 const PLUGIN = "@acme/billing";
 
@@ -153,7 +153,16 @@ afterEach(() => {
   clearNoticeKindsForTests();
 });
 
-const notices = () => createPluginNotices(PLUGIN);
+/** The billing plugin's `ctx.notices`, as its server context carries it. */
+const notices = (): PluginNoticesApi => {
+  // Without kinds, a plugin has no ctx.notices (positive control below).
+  const { notices: api } = pluginNoticesOf({
+    name: PLUGIN,
+    contributes: { notices: [PAID, FAILING] },
+  });
+  if (api === undefined) throw new Error("a plugin with kinds has ctx.notices");
+  return api;
+};
 
 /** The rejection of `call`, which the test fails without. */
 async function rejection(call: Promise<unknown>): Promise<NextlyError> {
@@ -518,5 +527,19 @@ describe("before the site has run nextly migrate", () => {
       })
     ).toEqual({ recorded: 0 });
     expect(fakes.recorded).toEqual([]);
+  });
+});
+
+describe("which plugins have ctx.notices", () => {
+  it("only one that declares Inbox kinds", () => {
+    expect(pluginNoticesOf({ name: PLUGIN, contributes: {} })).toEqual({});
+    expect(
+      pluginNoticesOf({ name: PLUGIN, contributes: { notices: [] } })
+    ).toEqual({});
+    expect(pluginNoticesOf(undefined)).toEqual({});
+    expect(
+      pluginNoticesOf({ name: PLUGIN, contributes: { notices: [PAID] } })
+        .notices
+    ).toBeDefined();
   });
 });

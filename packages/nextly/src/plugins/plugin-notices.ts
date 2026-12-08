@@ -33,6 +33,7 @@ import {
   type PluginActivityNoticeKind,
   type PluginOperationalNoticeKind,
 } from "../domains/notices/notice-kinds";
+import type { NoticesService } from "../domains/notices/notices-service";
 import { NextlyError } from "../errors/nextly-error";
 import { getNextlyLogger } from "../observability/logger";
 import { inPluginOwnTransaction } from "../shared/lib/plugin-transaction-scope";
@@ -127,8 +128,26 @@ export interface PluginNoticesApi {
   ): Promise<number>;
 }
 
+/**
+ * The `notices` a plugin's server context carries: present only for a plugin
+ * that declares Inbox kinds, as `ctx.audit` is only for one that declares
+ * audit kinds.
+ */
+export function pluginNoticesOf(
+  plugin:
+    | {
+        name: string;
+        contributes?: { notices?: readonly unknown[] };
+      }
+    | undefined
+): { notices?: PluginNoticesApi } {
+  return plugin?.contributes?.notices?.length
+    ? { notices: createPluginNotices(plugin.name) }
+    : {};
+}
+
 /** The `ctx.notices` of the plugin booted as `plugin`. */
-export function createPluginNotices(plugin: string): PluginNoticesApi {
+function createPluginNotices(plugin: string): PluginNoticesApi {
   function record<TData>(
     kind: PluginActivityNoticeKind<TData>,
     input: PluginActivityNoticeInput<TData>
@@ -361,10 +380,7 @@ function outsidePluginTransaction(
  * transaction is open.
  */
 async function readyOn(
-  service: {
-    ready(): Promise<boolean>;
-    readyWithin(tx: TransactionContext): Promise<true>;
-  },
+  service: NoticesService,
   link: ReturnType<typeof writableLink> | undefined
 ): Promise<boolean> {
   if (link === undefined) return service.ready();
