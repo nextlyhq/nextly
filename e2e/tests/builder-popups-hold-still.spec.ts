@@ -41,7 +41,11 @@ import { test } from "./support/test";
 
 // The homepage Single is reseeded, and the site's text styles are changed
 // and put back.
-test.describe.configure({ lock: [LOCK.homepage, LOCK.siteStyle] });
+// The starter header's links are waited for on the canvas, and specs
+// editing headers swap the site default for a while: its lock as well.
+test.describe.configure({
+  lock: [LOCK.homepage, LOCK.siteStyle, LOCK.siteDefaultLayout],
+});
 
 const WINDOW = { width: 1568, height: 737 };
 const SITE_STYLE = "/admin/api/singles/site-style";

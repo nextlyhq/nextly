@@ -195,8 +195,10 @@ async function strap(page: Page): Promise<Locator> {
 /** Select the placement by clicking its headline, and wait for its panel. */
 async function selectPlacement(page: Page): Promise<void> {
   await (await headline(page)).click();
+  // The block's card, by its exact name: the panel's own heading below it
+  // names the component too, with its property count.
   await expect(
-    page.getByRole("heading", { name: new RegExp(COMPONENT_TITLE) })
+    page.getByRole("heading", { name: COMPONENT_TITLE, exact: true })
   ).toBeVisible();
 }
 

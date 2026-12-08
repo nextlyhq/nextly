@@ -203,7 +203,12 @@ export async function pressBlockMenu(page: Page, id: string): Promise<void> {
   const button = await more.boundingBox();
   if (button === null) throw new Error("[e2e] the block menu drew no box");
   const selected = await boxOf(page, id);
-  await page.mouse.move(button.x + button.width / 2, selected.y + 2);
+  // Under the button where the block reaches that far, else its nearest edge.
+  const x = Math.min(
+    Math.max(button.x + button.width / 2, selected.x + 2),
+    selected.x + selected.width - 2
+  );
+  await page.mouse.move(x, selected.y + 2);
   await more.click();
 }
 

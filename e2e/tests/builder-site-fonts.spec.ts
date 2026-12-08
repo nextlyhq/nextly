@@ -34,7 +34,9 @@ import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 import { countEveryPage, writeHeaders } from "./support/usage-count";
 
-test.describe.configure({ lock: [LOCK.siteStyle] });
+// The site's starter header is read on the canvas, which specs editing
+// headers swap for a while: the site default's lock as well.
+test.describe.configure({ lock: [LOCK.siteStyle, LOCK.siteDefaultLayout] });
 
 const SITE_STYLE = "/admin/api/singles/site-style";
 const PAGES = "/admin/api/collections/pages/entries";
