@@ -53,7 +53,12 @@ import type { PrincipalRef } from "../../plugins/principals/types";
 import { drizzleHandleOf } from "../../shared/lib/drizzle-handle-of";
 import type { RowLockServer } from "../../shared/lib/row-lock";
 import type { SerializingAdapter } from "../../shared/lib/run-adapter-transaction";
-import type { SavepointHolder } from "../../shared/lib/under-savepoint";
+import {
+  mysqlErrorIn,
+  strictRowRefusesChange,
+  writeInContextSavepoint,
+  type SavepointHolder,
+} from "../../shared/lib/under-savepoint";
 import { isWriteIntegrityFailure } from "../../shared/write-integrity";
 import { isValidUUID } from "../auth/services/role/utils";
 import { pluginSettingsSecrets } from "../plugins/settings-service";
@@ -83,11 +88,6 @@ import {
   securityKindDeclaration,
   type SecurityKind,
 } from "./security-kinds";
-import {
-  mysqlErrorIn,
-  strictRowRefusesChange,
-  writeInContextSavepoint,
-} from "./strict-row";
 
 /**
  * A kind of row core writes to the security log. Declared, with its Type, its

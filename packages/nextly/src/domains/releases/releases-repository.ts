@@ -15,6 +15,7 @@
  */
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
+import type { RequestActor } from "../../auth/request-actor";
 import { getDialectTables } from "../../database/index";
 import { NextlyError } from "../../errors";
 import { getNextlyLogger } from "../../observability/logger";
@@ -39,6 +40,7 @@ import type { VersionScopeKind } from "../../schemas/versions/types";
 import type { RowLockServer } from "../../shared/lib/row-lock";
 import { uuidV7 } from "../../utils/uuid-v7";
 import { rowLockServer } from "../audit/audit-log-writer";
+import { recordSettingsActivityIn } from "../audit/record-settings-activity";
 import type { OperationalNoticeKind } from "../notices/notice-kinds";
 import {
   NoticesService,
@@ -53,7 +55,7 @@ import type {
   VersionsWhereCondition,
 } from "../versions/db-api";
 
-import { recordReleaseChangeIn } from "./release-activity";
+import type { RELEASE_ACTIVITY_COLLECTION } from "./release-activity";
 import {
   tallyByDay,
   placedWithinCondition,
@@ -68,6 +70,7 @@ import {
   keptAsRecord,
   readOneUnderLock,
   recordReleaseEvent,
+  type ReleaseContentEventKind,
   runHistoryOf,
   SYSTEM_RELEASE_EVENT_ACTOR,
   type ReleaseEventActor,
@@ -904,6 +907,131 @@ async function recordChange(
 ): Promise<void> {
   await recordReleaseEvent(tx, releaseId, event, server);
   await recordReleaseChangeIn(tx, releaseId, event);
+}
+
+/**
+ * The namespace a release's activity rows are filed under
+ * (`RELEASE_ACTIVITY_COLLECTION`), spelled here so the repository loads no
+ * more modules for it; the type holds it to the writer's constant.
+ */
+const RELEASE_ROWS_NAMESPACE: typeof RELEASE_ACTIVITY_COLLECTION =
+  "content-releases";
+
+/**
+ * What each release event a person's change records says in the activity
+ * log: the row's action and the `operation` it names, or nothing for an
+ * event recorded another way. A rename, a new description and a deletion are
+ * recorded after their commit (`recordReleaseActivity`); a run started,
+ * published or stopped by the drain is the release's run row
+ * (`release-run-rows`).
+ */
+const CHANGE_ROWS: Readonly<
+  Partial<
+    Record<
+      ReleaseContentEventKind,
+      { action: "create" } | { action: "update"; operation: string }
+    >
+  >
+> = {
+  created: { action: "create" },
+  scheduled: { action: "update", operation: "scheduled" },
+  rescheduled: { action: "update", operation: "rescheduled" },
+  publishNow: { action: "update", operation: "publish-now" },
+  cancelled: { action: "update", operation: "cancelled" },
+  documentAdded: { action: "update", operation: "member-added" },
+  documentRemoved: { action: "update", operation: "member-removed" },
+  documentActionChanged: {
+    action: "update",
+    operation: "member-action-changed",
+  },
+};
+
+/** Who a release event's row names: a person, a key, or no one. */
+function requestActorOf(actor: ReleaseEventActor): RequestActor | null {
+  switch (actor.kind) {
+    case "person":
+      return { type: "user", id: actor.userId };
+    case "apiKey":
+      return { type: "apiKey", id: actor.keyId };
+    case "system":
+      return null;
+  }
+}
+
+/**
+ * Record, in `tx`, the activity row of the release event `event` about
+ * release `releaseId`, written in the same transaction just before. The row
+ * names the release by its id and its title as the transaction now reads it,
+ * the state it is in, and for a change to one of its documents that
+ * document, as the event names it: its collection or Single, its id, its
+ * language and the action it is set to, never anything it holds.
+ *
+ * Nothing for an event the system recorded (the drain, or trusted code that
+ * names no one), or one recorded another way ({@link CHANGE_ROWS}). A row the
+ * log refuses fails the change, unless the log is behind the code
+ * (`recordSettingsActivityIn`).
+ */
+async function recordReleaseChangeIn(
+  tx: ReleasesTxApi,
+  releaseId: string,
+  event: ReleaseEventInput
+): Promise<void> {
+  const row = CHANGE_ROWS[event.kind];
+  const actor = requestActorOf(event.actor);
+  if (row === undefined || actor === null) return;
+  const [release] = await tx.select<{ title: string; state: string }>(
+    RELEASES,
+    {
+      columns: ["title", "state"],
+      where: { and: [{ column: "id", op: "=", value: releaseId }] },
+    }
+  );
+  if (release === undefined) return;
+  await recordSettingsActivityIn(tx, {
+    action: row.action,
+    collection: RELEASE_ROWS_NAMESPACE,
+    entityId: releaseId,
+    entityTitle: release.title,
+    metadata: {
+      state: release.state,
+      ...("operation" in row ? { operation: row.operation } : {}),
+      ...memberOf(event),
+    },
+    actor,
+  });
+}
+
+/** What a member's row keeps of the document an event names: who it is, never what it holds. */
+const MEMBER_KEYS = [
+  "scopeKind",
+  "scopeSlug",
+  "entryId",
+  "locale",
+  "action",
+  "from",
+] as const;
+
+/**
+ * The document a membership event names (`documentEventPayload`), by the
+ * keys {@link MEMBER_KEYS} lists and no other, so a key the event's payload
+ * gains later reaches no row unreviewed; nothing for an event about none.
+ */
+function memberOf(event: ReleaseEventInput): {
+  member?: Record<string, unknown>;
+} {
+  const payload = event.payload;
+  if (
+    payload === undefined ||
+    payload === null ||
+    typeof payload.entryId !== "string"
+  ) {
+    return {};
+  }
+  const member: Record<string, unknown> = {};
+  for (const key of MEMBER_KEYS) {
+    if (key in payload) member[key] = payload[key];
+  }
+  return { member };
 }
 
 /**

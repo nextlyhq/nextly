@@ -38,7 +38,11 @@ import type {
   ActivityWriteDb,
   LogActivityInput,
 } from "../../services/dashboard/activity-log-service";
-import type { SavepointHolder } from "../../shared/lib/under-savepoint";
+import {
+  strictRowRefusesChange,
+  writeInContextSavepoint,
+  type SavepointHolder,
+} from "../../shared/lib/under-savepoint";
 import { isWriteIntegrityFailure } from "../../shared/write-integrity";
 
 import { keepDeclaredFacts } from "./activity-types";
@@ -48,7 +52,6 @@ import {
   SETTINGS_ACTIVITY_KINDS,
   type SettingsActivityNamespace,
 } from "./settings-activity-namespaces";
-import { strictRowRefusesChange, writeInContextSavepoint } from "./strict-row";
 import {
   countRunWrite,
   currentSystemRun,
