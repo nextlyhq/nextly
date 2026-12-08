@@ -40,6 +40,7 @@ const MARK: Partial<
 > = {
   failed: { label: "Failed", variant: "destructive" },
   running: { label: "In progress", variant: "info" },
+  interrupted: { label: "Interrupted", variant: "destructive" },
   undone: { label: "Undone", variant: "default" },
 };
 

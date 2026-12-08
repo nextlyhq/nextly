@@ -105,6 +105,8 @@ describe("readJournal", () => {
         db,
         dialect: "postgresql",
         limit: 20,
+        // A second after the row started: an open one is still running.
+        now: new Date("2026-04-29T18:00:01.000Z"),
       });
       expect(result.rows[0].status).toBe(apiStatus);
     }
@@ -179,6 +181,31 @@ describe("readJournal", () => {
     expect(result.rows.map(row => row.appliedBy)).toEqual([null, null, null]);
   });
 
+  it("reads a change still open past the stale bound as interrupted, as System health does", async () => {
+    const now = new Date("2026-04-29T18:30:00.000Z");
+    const db = makeFakeDb([
+      // Started 30 minutes before `now`, never ended.
+      baseRow({ id: "old", status: "in_progress", endedAt: null }),
+      // Started a minute before `now`: still running.
+      baseRow({
+        id: "new",
+        status: "in_progress",
+        startedAt: new Date("2026-04-29T18:29:00.000Z"),
+        endedAt: null,
+      }),
+    ]);
+    const result = await readJournal({
+      db,
+      dialect: "postgresql",
+      limit: 20,
+      now,
+    });
+    expect(result.rows.map(row => row.status)).toEqual([
+      "interrupted",
+      "in_progress",
+    ]);
+  });
+
   it("converts Date columns to ISO strings", async () => {
     const db = makeFakeDb([baseRow()]);
     const result = await readJournal({ db, dialect: "postgresql", limit: 20 });
@@ -190,7 +217,12 @@ describe("readJournal", () => {
     const db = makeFakeDb([
       baseRow({ status: "in_progress", endedAt: null, durationMs: null }),
     ]);
-    const result = await readJournal({ db, dialect: "postgresql", limit: 20 });
+    const result = await readJournal({
+      db,
+      dialect: "postgresql",
+      limit: 20,
+      now: new Date("2026-04-29T18:00:01.000Z"),
+    });
     expect(result.rows[0].status).toBe("in_progress");
     expect(result.rows[0].endedAt).toBeNull();
     expect(result.rows[0].durationMs).toBeNull();

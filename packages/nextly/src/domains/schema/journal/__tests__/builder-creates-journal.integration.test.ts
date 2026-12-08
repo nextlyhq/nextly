@@ -28,7 +28,9 @@ import {
 } from "../../../../plugins/test-nextly";
 import { _recordRegisteredLocalizationForTest } from "../../../../route-handler/auth-handler";
 import { createDynamicHandlers } from "../../../../routeHandler";
+import type { ServiceContainer } from "../../../../services";
 import { sanitizeConfig } from "../../../../shared/types/config";
+import { dispatchCollections } from "../../../../dispatcher/handlers/collection-dispatcher";
 import { readSchemaProblems } from "../../events/schema-problems";
 import { readJournal, type JournalRowApi } from "../read-journal";
 
@@ -224,6 +226,7 @@ describe.each(getConfiguredTestDialects())(
       expect(row?.appliedBy, JSON.stringify(body.rows)).toEqual({
         kind: "person",
         name: "Owner",
+        standing: "found",
       });
     });
 
@@ -247,6 +250,90 @@ describe.each(getConfiguredTestDialects())(
       // same rows: a create that failed is no "last change failed" of its own.
       const problems = await readSchemaProblems(ledger());
       expect(problems.failedCollectionChanges).not.toContain("authors");
+    });
+
+    /** Add a field to `authors` as the Schema Builder's Save does. */
+    async function addSummary(send: typeof attempt): Promise<Response> {
+      const schema = await attempt("GET", "collections/schema/authors");
+      const { schemaVersion } = (await schema.json()) as {
+        schemaVersion: number;
+      };
+      return send("POST", "collections/schema/authors/apply", {
+        fields: [
+          { name: "name", type: "text" },
+          { name: "summary", type: "text" },
+        ],
+        confirmed: true,
+        schemaVersion,
+      });
+    }
+
+    const authorsRows = async () =>
+      (await journalRows()).filter(
+        row => row.scope?.kind === "collection" && row.scope.slug === "authors"
+      );
+
+    it("writes a row for an edit as for a create, each ending after it starts", async () => {
+      await send("POST", "collections", {
+        name: "authors",
+        label: "Author",
+        fields: [{ name: "name", type: "text" }],
+      });
+      const edited = await addSummary(attempt);
+      expect(edited.status, await edited.clone().text()).toBeLessThan(300);
+
+      const rows = await authorsRows();
+      expect(rows, JSON.stringify(rows)).toHaveLength(2);
+      for (const row of rows) {
+        expect(row).toMatchObject({
+          event: "ui_save",
+          status: "success",
+          appliedBy: { kind: "person", userId: ownerId },
+        });
+        expect(row.endedAt, JSON.stringify(row)).not.toBeNull();
+        expect(
+          Date.parse(row.startedAt),
+          JSON.stringify(row)
+        ).toBeLessThanOrEqual(Date.parse(row.endedAt!));
+      }
+    });
+
+    it("writes no row for an edit that failed after its file ran, whatever the database committed", async () => {
+      await send("POST", "collections", {
+        name: "authors",
+        label: "Author",
+        fields: [{ name: "name", type: "text" }],
+      });
+      // The edit's file ends in a column added, which MySQL commits at once.
+      activityFails.now = true;
+      const refused = await addSummary(attempt);
+
+      // The control: the edit did fail, after its file.
+      expect(refused.status).toBeGreaterThanOrEqual(400);
+      const rows = await authorsRows();
+      // The create's row alone.
+      expect(rows, JSON.stringify(rows)).toHaveLength(1);
+    });
+
+    it("writes no row for a save no request made (a plugin's or a seed's)", async () => {
+      // As a plugin's collections service or the site's own code calls it:
+      // no request, so no one to name and no Schema Builder save to list.
+      await dispatchCollections(
+        {} as ServiceContainer,
+        "createCollection",
+        {},
+        {
+          name: "seeded",
+          label: "Seeded",
+          fields: [{ name: "name", type: "text" }],
+        }
+      );
+
+      const rows = await journalRows();
+      expect(
+        rows.filter(row => row.scope?.kind === "collection"),
+        JSON.stringify(rows)
+      ).toEqual([]);
     });
   }
 );

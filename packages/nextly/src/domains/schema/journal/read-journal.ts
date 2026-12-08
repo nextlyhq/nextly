@@ -16,6 +16,7 @@ import { and, desc, inArray, lt } from "drizzle-orm";
 
 import { schemaEventsTables } from "../../../schemas/schema-events";
 import { STORAGE_FORMAT } from "../../../schemas/storage-format";
+import { SCHEMA_CHANGE_STALE_MS } from "../events/schema-problems";
 
 import { readAppliedBy, type JournalAppliedBy } from "./applied-by";
 
@@ -40,7 +41,11 @@ export interface JournalRowApi {
   event: JournalEvent;
   /** Who made the change, where a request did; null for code and db:sync. */
   appliedBy: JournalAppliedBy | null;
-  status: "in_progress" | "success" | "failed" | "aborted";
+  /**
+   * `interrupted`: still open past the bound System health reads a change as
+   * running for (`SCHEMA_CHANGE_STALE_MS`), so it never ended.
+   */
+  status: "in_progress" | "interrupted" | "success" | "failed" | "aborted";
   scope: JournalScopeApi | null;
   summary: {
     added: number;
@@ -63,6 +68,8 @@ export interface ReadJournalArgs {
   // Optional ISO 8601 cursor: when set, only rows strictly older than
   // this timestamp are returned. Used for "load more" pagination.
   before?: string;
+  // When an open change is judged from; now, unless a test says.
+  now?: Date;
 }
 
 export interface ReadJournalResult {
@@ -121,14 +128,15 @@ export async function readJournal(
   const raw = await chain.limit(limit + 1);
   const trimmed = raw.slice(0, limit);
   const hasMore = raw.length > limit;
-  return { rows: trimmed.map(mapRow), hasMore };
+  const now = args.now ?? new Date();
+  return { rows: trimmed.map(row => mapRow(row, now)), hasMore };
 }
 
 function clamp(n: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, n));
 }
 
-function mapRow(r: Record<string, unknown>): JournalRowApi {
+function mapRow(r: Record<string, unknown>, now: Date): JournalRowApi {
   const scopeKind = r.scopeKind as string | null | undefined;
   const scopeSlug = r.scopeSlug as string | null | undefined;
   let scope: JournalScopeApi | null = null;
@@ -157,7 +165,7 @@ function mapRow(r: Record<string, unknown>): JournalRowApi {
     source: r.eventType === "ui_save" ? "ui" : "code",
     event: journalEvent(r.eventType),
     appliedBy: readAppliedBy(r.appliedBy),
-    status: mapStatus(r.status as string),
+    status: mapStatus(r.status as string, r.startedAt, now),
     scope,
     // The events table does not persist per-kind counts (only renames_applied);
     // the admin DTO summary is therefore always null. See Plan C1 scope notes.
@@ -178,14 +186,23 @@ function journalEvent(eventType: unknown): JournalEvent {
     : "dev_push";
 }
 
-function mapStatus(status: string): JournalRowApi["status"] {
+function mapStatus(
+  status: string,
+  startedAt: unknown,
+  now: Date
+): JournalRowApi["status"] {
   switch (status) {
     case "applied":
       return "success";
     case "failed":
       return "failed";
     case "in_progress":
-      return "in_progress";
+      // Past the bound System health reads a change as running for, the
+      // change was interrupted: so the page and the card say the same.
+      return now.getTime() - new Date(toIso(startedAt)).getTime() >
+        SCHEMA_CHANGE_STALE_MS
+        ? "interrupted"
+        : "in_progress";
     default:
       // rolled_back / superseded → "aborted" for the admin feed.
       return "aborted";

@@ -32,7 +32,7 @@ function row(overrides: Partial<JournalRow>): JournalRow {
     event: "ui_save",
     status: "success",
     scope: { kind: "collection", slug: "posts" },
-    appliedBy: { kind: "person", name: "Sara" },
+    appliedBy: { kind: "person", name: "Sara", standing: "found" },
     startedAt: "2026-12-08T11:58:00.000Z",
     endedAt: "2026-12-08T11:58:00.199Z",
     durationMs: 199,
@@ -119,6 +119,21 @@ describe("SchemaChangesList", () => {
     expect(
       within(failed).getByText('column "title" already exists')
     ).toBeTruthy();
+  });
+
+  it("marks a change that never ended as interrupted", () => {
+    render(
+      <SchemaChangesList
+        rows={[row({ id: "stuck", status: "interrupted", endedAt: null })]}
+        names={NAMES}
+        now={NOW}
+        hasMore={false}
+        loadingMore={false}
+        onLoadMore={() => {}}
+      />
+    );
+    const stuck = item("Change to the Posts collection was interrupted");
+    expect(within(stuck).getByText("Interrupted")).toBeTruthy();
   });
 
   it("never shows the journal's own terms", () => {

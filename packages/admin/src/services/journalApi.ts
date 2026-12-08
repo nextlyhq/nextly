@@ -21,17 +21,23 @@ export type JournalScope =
 /** Which way a change came: a Schema Builder save, code, or `db:sync`. */
 export type JournalEvent = "ui_save" | "dev_push" | "db_sync";
 
-/** Who made a change: a person, or an API key by its maker; name null if gone. */
+/**
+ * Who made a change: a person, or an API key by its maker. `standing` is what
+ * the read of users found: the person (`name` null where they set none), no
+ * one by that id (`deleted`), or nothing, the read having failed (`unknown`).
+ */
 export interface JournalAppliedBy {
   kind: "person" | "apiKey";
   name: string | null;
+  standing: "found" | "deleted" | "unknown";
 }
 
 export interface JournalRow {
   id: string;
   source: "ui" | "code";
   event: JournalEvent;
-  status: "in_progress" | "success" | "failed" | "aborted";
+  /** `interrupted`: still open past the bound System health reads it as running for. */
+  status: "in_progress" | "interrupted" | "success" | "failed" | "aborted";
   scope: JournalScope | null;
   /** Null where no request made the change, and on rows from before people were recorded. */
   appliedBy: JournalAppliedBy | null;

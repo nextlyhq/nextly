@@ -584,8 +584,9 @@ async function writeCollectionSaveHeld(
   // where one is open around it (`withSaveRecords`), as its outcome allows.
   return withSaveRecords(async () => {
     const bounds = boundsFor(deps);
-    // When the save began, for its journal row's duration on the file road.
-    const saveStarted = Date.now();
+    // The save's journal row on the file road: its id, chosen once so a write tried again
+    // writes it once, and when the save began, the row's start.
+    const journalEvent = { id: randomUUID(), startedAt: Date.now() };
     // The save's activity row, written with the caller's registry write in the
     // transaction that records the files where they run in one, so the row
     // commits with the save or not at all (`schema-activity`).
@@ -653,10 +654,11 @@ async function writeCollectionSaveHeld(
             written.table,
             bounds,
             // A save that runs its file writes no journal row through a push, so its own is
-            // written here, in the file's last transaction, and lists a create as an edit is.
+            // written here, in the file's last transaction, and lists a create as an edit is:
+            // after the save's other writes there, so one that fails leaves no row behind it.
             async () => {
-              await recordFileRoadSave(deps.adapter, save, saveStarted);
               await inLastTransaction();
+              await recordFileRoadSave(deps.adapter, save, journalEvent);
             },
             hold
           )

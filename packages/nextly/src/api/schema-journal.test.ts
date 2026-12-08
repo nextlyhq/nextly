@@ -386,11 +386,62 @@ describe("getSchemaJournal", () => {
         rows: Array<{ id: string; appliedBy: unknown }>;
       };
       expect(json.rows.map(r => r.appliedBy)).toEqual([
-        { kind: "person", name: "Sara" },
-        { kind: "apiKey", name: "Omar" },
-        { kind: "person", name: "Sara" },
+        { kind: "person", name: "Sara", standing: "found" },
+        { kind: "apiKey", name: "Omar", standing: "found" },
+        { kind: "person", name: "Sara", standing: "found" },
         null,
       ]);
+    });
+
+    it("tells a person found with no name apart from one who is gone", async () => {
+      (readJournal as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+        rows: [
+          row("a", { kind: "person", userId: "user-nameless" }),
+          row("b", { kind: "person", userId: "user-gone" }),
+        ],
+        hasMore: false,
+      });
+      // A user whose name was never set is still a user.
+      listUsersByIds.mockResolvedValueOnce([
+        { id: "user-nameless", name: null },
+      ]);
+
+      const res = await getSchemaJournal(
+        makeReq("http://x/api/schema/journal")
+      );
+
+      const json = (await res.json()) as {
+        rows: Array<{ appliedBy: unknown }>;
+      };
+      expect(json.rows.map(r => r.appliedBy)).toEqual([
+        { kind: "person", name: null, standing: "found" },
+        { kind: "person", name: null, standing: "deleted" },
+      ]);
+    });
+
+    it("claims no deletion when the users could not be read", async () => {
+      (readJournal as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+        rows: [row("a", { kind: "person", userId: "user-sara" })],
+        hasMore: false,
+      });
+      listUsersByIds.mockRejectedValueOnce(
+        new Error("the users table is busy")
+      );
+
+      const res = await getSchemaJournal(
+        makeReq("http://x/api/schema/journal")
+      );
+
+      // The journal still answers; who made the change is unknown, not gone.
+      expect(res.status).toBe(200);
+      const json = (await res.json()) as {
+        rows: Array<{ appliedBy: unknown }>;
+      };
+      expect(json.rows[0].appliedBy).toEqual({
+        kind: "person",
+        name: null,
+        standing: "unknown",
+      });
     });
 
     it("keeps a row whose person is gone, naming no one", async () => {
@@ -406,7 +457,11 @@ describe("getSchemaJournal", () => {
       const json = (await res.json()) as {
         rows: Array<{ appliedBy: unknown }>;
       };
-      expect(json.rows[0].appliedBy).toEqual({ kind: "person", name: null });
+      expect(json.rows[0].appliedBy).toEqual({
+        kind: "person",
+        name: null,
+        standing: "deleted",
+      });
     });
 
     it("reads no users when no row names anyone", async () => {

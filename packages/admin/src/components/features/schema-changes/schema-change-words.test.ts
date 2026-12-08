@@ -16,7 +16,7 @@ function row(overrides: Partial<JournalRow> = {}): JournalRow {
     event: "ui_save",
     status: "success",
     scope: { kind: "collection", slug: "posts" },
-    appliedBy: { kind: "person", name: "Sara" },
+    appliedBy: { kind: "person", name: "Sara", standing: "found" },
     startedAt: "2026-12-08T10:00:00.000Z",
     endedAt: "2026-12-08T10:00:00.199Z",
     durationMs: 199,
@@ -117,16 +117,47 @@ describe("schemaChangeWords", () => {
     ).toBe("old-news collection changed");
   });
 
-  it("says who for an API key, a deleted person, and a row that names no one", () => {
+  it("says who for a person found without a name, one deleted, and one the users read missed", () => {
     const how = (appliedBy: JournalRow["appliedBy"]) =>
       schemaChangeWords(row({ appliedBy }), NAMES).how;
-    expect(how({ kind: "apiKey", name: "Omar" })).toBe("By Omar's API key");
-    expect(how({ kind: "apiKey", name: null })).toBe("By an API key");
-    expect(how({ kind: "person", name: null })).toBe(
+    expect(how({ kind: "person", name: null, standing: "found" })).toBe(
+      "By a user in the Schema Builder"
+    );
+    expect(how({ kind: "person", name: null, standing: "deleted" })).toBe(
       "By a deleted user in the Schema Builder"
+    );
+    // The read of users failed: no claim that anyone was deleted.
+    expect(how({ kind: "person", name: null, standing: "unknown" })).toBe(
+      "By someone in the Schema Builder"
     );
     // A save from before people were recorded.
     expect(how(null)).toBe("In the Schema Builder");
+  });
+
+  it("says who for an API key, by its maker as the read found them", () => {
+    const how = (appliedBy: JournalRow["appliedBy"]) =>
+      schemaChangeWords(row({ appliedBy }), NAMES).how;
+    expect(how({ kind: "apiKey", name: "Omar", standing: "found" })).toBe(
+      "By Omar's API key"
+    );
+    expect(how({ kind: "apiKey", name: null, standing: "found" })).toBe(
+      "By a user's API key"
+    );
+    expect(how({ kind: "apiKey", name: null, standing: "deleted" })).toBe(
+      "By a deleted user's API key"
+    );
+    expect(how({ kind: "apiKey", name: null, standing: "unknown" })).toBe(
+      "By an API key"
+    );
+  });
+
+  it("says a change that never ended was interrupted", () => {
+    expect(
+      schemaChangeWords(row({ status: "interrupted", endedAt: null }), NAMES)
+    ).toMatchObject({
+      title: "Change to the Posts collection was interrupted",
+      state: "interrupted",
+    });
   });
 
   it("never reads like a log line: no duration, no apply jargon", () => {
