@@ -35,6 +35,11 @@ vi.mock("@admin/components/features/dashboard/WelcomeHeader", () => ({
 vi.mock("@admin/components/features/widgets/WidgetGrid", () => ({
   WidgetGrid: () => <section data-testid="widgets">the cards</section>,
 }));
+// The usage data notice under the greeting asks the server through a query
+// client these renders do not provide; it has its own tests.
+vi.mock("@admin/components/features/usage-data/UsageDataNotice", () => ({
+  UsageDataNotice: () => null,
+}));
 
 import DashboardPage from "./index";
 
