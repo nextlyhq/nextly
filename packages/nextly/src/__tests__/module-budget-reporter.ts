@@ -209,6 +209,13 @@ export const JUDGED_PROJECT = "nextly (isolated)";
  * and through `schema-version` and `create-admin`'s database entry to the
  * dialects' tables. They crossed the line on modules those chains gained,
  * none of them an import of their own: each now loads 1,263 to 1,367.
+ * The tail mean's pin rose to 1,603 when the registry gained the Inbox's
+ * alerts for a disabled webhook and for scheduled work that stops: two kind
+ * declarations and the address reader core's staff emails share, loaded
+ * with every registration, on chains the heavy files already held. The code
+ * before them measured 1,568 locally, already over 1,564 on growth since the
+ * last pin, and 1,570 with them. The heavy files measured 125 on both, the
+ * same set; their pin is left to the change that accounts for that growth.
  * Each
  * pin is the higher measurement plus its margin, at
  * most the lower measurement plus it, so it holds on both. A run that
@@ -216,7 +223,7 @@ export const JUDGED_PROJECT = "nextly (isolated)";
  * the list is refreshed with them. The pins are edited by hand so that a
  * change to one is a line a reviewer reads; only the list has a command.
  */
-export const BUDGET = { heavyFiles: 107, tailMeanModules: 1_564 };
+export const BUDGET = { heavyFiles: 107, tailMeanModules: 1_603 };
 const MARGIN = { heavyFiles: 3, tailMeanModules: 35 };
 const PINNED_HEAVY_FILES = new URL(
   "./module-budget-heavy-files.json",
