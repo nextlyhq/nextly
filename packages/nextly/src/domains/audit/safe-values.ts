@@ -347,7 +347,7 @@ function plainValue(value: unknown): SafeValue {
 }
 
 /** `text` cut to {@link SAFE_TEXT_MAX} characters, ending in "…" when cut. */
-export function cutText(text: string): string {
+function cutText(text: string): string {
   const characters = [...text];
   return characters.length > SAFE_TEXT_MAX
     ? `${characters.slice(0, SAFE_TEXT_MAX - 1).join("")}…`

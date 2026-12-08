@@ -15,6 +15,9 @@ import { useMemo } from "react";
 
 import { fetchPermissionsFromApi } from "@admin/services/realPermissionsApi";
 
+import { permissionMovesOf } from "./activity-facts";
+import type { DetailState } from "./ActivityDetailPanel";
+
 /** How many permissions one read asks for, the list's own largest page. */
 const PAGE_SIZE = 200;
 
@@ -39,11 +42,14 @@ async function permissionNames(): Promise<ReadonlyMap<string, string>> {
 
 /**
  * A permission's name by its id, once read, or undefined while it is not
- * known. `wanted` is whether a role's permissions row is open.
+ * known. Read only while `open`, the details panel's row, is a role's
+ * permissions row.
  */
 export function usePermissionNames(
-  wanted: boolean
+  open: DetailState | null
 ): ((id: string) => string | undefined) | undefined {
+  const wanted =
+    open?.kind === "row" && permissionMovesOf(open.row.item) !== undefined;
   // Under the permissions' own key, so a permission renamed in this session
   // is read again with the rest of them.
   const { data } = useQuery({

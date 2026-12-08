@@ -16,7 +16,6 @@ import { useSearchParams } from "@admin/hooks/useSearchParams";
 import { resolveLocalTimezone } from "@admin/lib/dates/format";
 import type { SearchParams } from "@admin/lib/search-params";
 
-import { permissionMovesOf } from "./activity-facts";
 import type { ControlNames } from "./activity-filter-options";
 import {
   NO_FILTERS,
@@ -364,10 +363,7 @@ export function ActivityLogScreen({
   const more = useLoadMore(list, rows.length, filterKey);
   const row = useOpenRow(openRowOf(address), rows, list.isLoading, rowContext);
   // The permissions' names, read only while a role's permissions row is open.
-  const permission = usePermissionNames(
-    row.detail?.kind === "row" &&
-      permissionMovesOf(row.detail.row.item) !== undefined
-  );
+  const permission = usePermissionNames(row.detail);
   // A filter set from the panel replaces the entry opening it added.
   const filterFromPanel = (next: Filters) => {
     row.release();

@@ -165,26 +165,30 @@ export function collectPluginAuditKinds(
         { plugin: pluginName, auditKind: entry.kind }
       );
     }
-    // `values` is core's own key for the before and after of a short fixed
-    // list of safe settings, and no plugin's kind is on that list: a plugin
-    // declaring it would promise a fact every row then drops.
-    if (entry.metadataKeys?.includes(SAFE_VALUES_FACT)) {
-      throw resolutionError(
-        "plugin-audit-fact-reserved",
-        `Plugin "${pluginName}" declares the metadata key "${SAFE_VALUES_FACT}" on the audit kind "${entry.kind}", which core keeps for itself.`,
-        {
-          plugin: pluginName,
-          auditKind: entry.kind,
-          metadataKey: SAFE_VALUES_FACT,
-        }
-      );
-    }
+    assertNoReservedFact(entry, pluginName);
     // A plugin that gives any kind a Type gives every kind one: checked
     // after the name, so a refusal names a kind that is otherwise valid.
     if (declaresTypes) assertTypeAndLabel(entry, pluginName);
     kinds.set(entry.kind, new Set(entry.metadataKeys ?? []));
   }
   return kinds;
+}
+
+/**
+ * Refuse a kind declaring `values`: core's own key for the before and after
+ * of a short fixed list of safe settings, and no plugin's kind is on that
+ * list, so a plugin declaring it would promise a fact every row then drops.
+ */
+function assertNoReservedFact(
+  entry: PluginAuditKind,
+  pluginName: string
+): void {
+  if (!entry.metadataKeys?.includes(SAFE_VALUES_FACT)) return;
+  throw resolutionError(
+    "plugin-audit-fact-reserved",
+    `Plugin "${pluginName}" declares the metadata key "${SAFE_VALUES_FACT}" on the audit kind "${entry.kind}", which core keeps for itself.`,
+    { plugin: pluginName, auditKind: entry.kind, metadataKey: SAFE_VALUES_FACT }
+  );
 }
 
 /**
