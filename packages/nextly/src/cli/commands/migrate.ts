@@ -360,6 +360,7 @@ import type { UserConfig } from "../../users/config/types";
 import { busyTableNotices } from "../busy-table-options";
 import { reportDryRun } from "../dry-run";
 import { CliError, exitWithError } from "../errors";
+import { runPersonRef } from "../local-owner/setup-only";
 import type { CommandContext } from "../program";
 import {
   openCommandAdapter,
@@ -5654,12 +5655,15 @@ async function retirementContextOf(
       splitSqlStatements(file.upSql, run.dialect, file)
     );
   }
+  const by = runPersonRef();
   return {
     entities: judged?.retired ?? [],
     kept: ({ kind, slug }) =>
       run.logger.warn(keptDespiteItsDrop(`${kind} ${slug}`)),
     unheld: (source, reason) =>
       run.logger.warn(unheldWhileDropped(source, reason)),
+    // The person the command line acts as, whom the deletion events of what the file drops name.
+    ...(by === undefined ? {} : { by }),
   };
 }
 

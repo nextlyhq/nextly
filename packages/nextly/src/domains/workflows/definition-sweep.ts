@@ -6,6 +6,8 @@
  *   removed, all in one transaction or none, with one `workflow-detached` event per document and
  *   the versions workflows pinned for it released, so attaching a workflow again starts afresh
  *   and never revives an approval.
+ * - Switched. So are the states of a collection or Single now attached to a workflow of another
+ *   slug than the one they were written under, whatever the two definitions hash to.
  * - Renamed. A part in the name a stage was `renamedFrom` moves to the stage's name, keeping its
  *   approval, recorded. A rename moves no part from one stage to another, so a state written
  *   under the definition the workflow was renamed from (`definitionHashBeforeRenames`) is pointed
@@ -148,6 +150,32 @@ async function removeDetachedReviewStates(
   });
 }
 
+/**
+ * Removes, as a detachment removes it, the review state of each part written under a workflow of
+ * another slug than the one its collection or Single is attached to now (`ReviewState.workflow`):
+ * a change of workflow is a detachment and an attachment, whatever the two definitions hash to,
+ * so an approval given under one workflow never stands under another. A state written before the
+ * slug was recorded (NULL) reads as the current workflow's, so an upgrade removes nothing.
+ */
+async function removeSwitchedReviewStates(
+  adapter: DrizzleAdapter,
+  workflows: readonly RegisteredWorkflow[]
+): Promise<void> {
+  await adapter.transaction(async tx => {
+    for (const registered of workflows) {
+      for (const scope of scopesOf(registered)) {
+        const switched = await readEntityReviewStates(tx, scope, [
+          { column: "workflow", op: "IS NOT NULL" },
+          { column: "workflow", op: "!=", value: registered.workflow.slug },
+        ]);
+        for (const states of byDocument(switched)) {
+          await detachDocument(tx, states);
+        }
+      }
+    }
+  });
+}
+
 /** One kind of move a deploy makes: from the names it lists, to where each goes. */
 interface DeployMove {
   targets: ReadonlyMap<string, string>;
@@ -212,12 +240,18 @@ async function movePart(
   beforeRenames: string
 ): Promise<boolean> {
   const to = move.targets.get(state.stage) ?? state.stage;
-  await updateReviewState(tx, state, state.revision, {
-    stage: to,
-    definitionHash: hashAfterMove(registered, move, state, beforeRenames),
-    ...(move.withdraws ? { approval: null, enteredAt: new Date() } : {}),
-  });
   const { workflow } = registered;
+  await updateReviewState(
+    tx,
+    state,
+    state.revision,
+    {
+      stage: to,
+      definitionHash: hashAfterMove(registered, move, state, beforeRenames),
+      ...(move.withdraws ? { approval: null, enteredAt: new Date() } : {}),
+    },
+    workflow.slug
+  );
   // A removed stage read as the first stage, so its part enters review as though from there.
   if (move.withdraws && entersReview(workflow, workflow.firstStage, to)) {
     await pinEnteredReview(tx, documentOf(state), state.part);
@@ -294,7 +328,8 @@ async function followWorkflow(
         tx,
         scope,
         beforeRenames,
-        registered.definitionHash
+        registered.definitionHash,
+        registered.workflow.slug
       );
     }
   }
@@ -315,10 +350,14 @@ export async function followWorkflowDefinitions(
     adapter.getCapabilities().dialect,
     [REVIEW_STATES_TABLE]
   );
-  if (!live.has(REVIEW_STATES_TABLE)) return;
+  // Nothing on a database the table is not on yet, nor on one `nextly migrate` has not brought up
+  // to this release (no `workflow` column): every read of the table names that column, and the
+  // start already warns of a database behind the code. The next start after the migration follows.
+  if (live.get(REVIEW_STATES_TABLE)?.has("workflow") !== true) return;
   ensureReviewStateEventKinds();
   const registered = [...workflows];
   await removeDetachedReviewStates(adapter, registered);
+  await removeSwitchedReviewStates(adapter, registered);
   for (const each of registered) {
     await adapter.transaction(tx => followWorkflow(tx, each));
   }

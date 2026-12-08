@@ -932,17 +932,6 @@ const COLLECTIONS_METHODS: Record<
       const [marked] = await withRemovedFromCodeMarks("collection", [
         collectionWithViews as unknown as Record<string, unknown>,
       ]);
-      // The workflow its definition file names that this start could not use, so the Schema
-      // Builder warns of it on the collection; null where there is none.
-      const { workflowFallbackOf } = await import(
-        "../../domains/workflows/registry"
-      );
-      if (marked !== undefined) {
-        marked.workflowFallback = workflowFallbackOf(
-          "collection",
-          p.collectionName
-        );
-      }
       // As the Builder's editor reads it: a relationship the earlier Builder stored gets the
       // target and the Unique mark the editor reads (`withEditorRelationshipShape`).
       const { withEditorRelationshipShape } = await import(
@@ -1398,6 +1387,25 @@ const COLLECTIONS_METHODS: Record<
           if (!wasLocalized && isLocalized) {
             assertLocalizationConfigured("collection", p.collectionName);
           }
+          // The workflow it names, judged with the fields and localization this apply stores, as
+          // every schema save is (`judgeBuilderSave`): under this apply's lock and before its
+          // first write, so a field the workflow's drafts cannot hold is refused, not applied.
+          await (
+            await import(
+              "../../domains/dynamic-collections/services/builder-workflow-refresh"
+            )
+          ).judgeBuilderSave(
+            "collection",
+            p.collectionName,
+            {
+              status: collection.status === true,
+              versions: collection.versions,
+              localized: wasLocalized,
+              fields: collection.fields ?? [],
+              workflow: (collection as { workflow?: string | null }).workflow,
+            },
+            { fields, localized: isLocalized }
+          );
 
           const adapter = getAdapterFromDI();
           if (!adapter) {

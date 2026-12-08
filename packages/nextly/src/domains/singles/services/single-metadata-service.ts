@@ -526,13 +526,18 @@ export class SingleMetadataService {
         migrationsDir: this.builderSave?.migrationsDir,
         issuesDdl: true,
       },
-      () => this.createSingleExcluded(input)
-    );
-    // The workflow it names takes effect in this process, for every caller of this service.
-    await workflowsFollowSave(
-      { workflow: input.workflow },
-      input.slug,
-      created.record
+      // The workflow it names takes effect in this process, for every caller of this service, in
+      // the same critical section as the write: refreshes serialize with saves, so an older one
+      // never publishes over a newer save's.
+      async () => {
+        const made = await this.createSingleExcluded(input);
+        await workflowsFollowSave(
+          { workflow: input.workflow },
+          input.slug,
+          made.record
+        );
+        return made;
+      }
     );
     return created;
   }
@@ -1046,14 +1051,18 @@ export class SingleMetadataService {
         // whose DDL would then run with no claim held.
         issuesDdl: mayIssueSchemaDdl(input),
       },
-      () => this.updateSingleSchemaExcluded(input)
-    );
-    // A change to its workflow, or to what the workflow needs, takes effect in this process, for
-    // every caller of this service.
-    await workflowsFollowSave(
-      { workflow: input.updateData.workflow },
-      input.slug,
-      saved.record
+      // A change to its workflow, or to what the workflow needs, takes effect in this process, for
+      // every caller of this service, in the same critical section as the write: refreshes
+      // serialize with saves, so an older one never publishes over a newer save's.
+      async () => {
+        const updated = await this.updateSingleSchemaExcluded(input);
+        await workflowsFollowSave(
+          { workflow: input.updateData.workflow },
+          input.slug,
+          updated.record
+        );
+        return updated;
+      }
     );
     return saved;
   }
@@ -3791,6 +3800,7 @@ async function refuseFillsTheirFieldsRefuse(
  * After a Single save this service made, its workflow takes effect in this process
  * (`refreshAfterBuilderSave`): the one place every Single create and schema update reaches, the
  * Builder's and the exported services' alike, so none has to ask for it and none asks twice.
+ * Called holding the save's schema lock.
  */
 async function workflowsFollowSave(
   sent: { workflow?: unknown },

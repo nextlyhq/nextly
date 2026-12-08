@@ -485,6 +485,7 @@ export function generateSqliteCoreTableStatements(): string[] {
       "approved_by" TEXT,
       "approved_at" INTEGER,
       "definition_hash" TEXT NOT NULL,
+      "workflow" TEXT,
       "revision" INTEGER NOT NULL,
       "created_at" INTEGER NOT NULL,
       "updated_at" INTEGER NOT NULL

@@ -163,6 +163,7 @@ import {
   publishWorkflowJudgement,
   workflowFallbackWarning,
   type ConfiguredComponent,
+  type RegisteredWorkflow,
   type WorkflowJudgement,
 } from "../domains/workflows/registry";
 import { describeError } from "../errors/index";
@@ -1767,6 +1768,60 @@ function adoptReloadedWorkflows(
 }
 
 /**
+ * Bring review state into line with the workflows a reload landed (`followRegisteredWorkflows`,
+ * the one reconciliation a start, `nextly migrate` and a Builder save run), where the reload
+ * changed them: a workflow it removed detaches its collections' review state, recorded, so
+ * restoring the workflow later starts afresh rather than making an old approval current again.
+ * A reload that leaves every workflow, definition and attachment as it was (most reloads) reads
+ * and writes nothing here. The reload has landed by now, so a failure is logged, not thrown: the
+ * next start follows.
+ */
+async function followReloadedWorkflows(
+  previous: WorkflowJudgement,
+  next: WorkflowJudgement
+): Promise<void> {
+  if (registriesAlike(previous.registered, next.registered)) return;
+  if (!container.has("adapter")) return;
+  try {
+    // Loaded when a reload changed the workflows: the sweep reaches the review-state graph, which
+    // a reload that changes none never needs.
+    const { followRegisteredWorkflows } = await import(
+      "../domains/workflows/follow-registered"
+    );
+    await followRegisteredWorkflows(
+      container.get<DrizzleAdapter>("adapter"),
+      next.registered.values()
+    );
+  } catch (error) {
+    consoleLogger.warn(
+      `The reloaded workflows are in force, but their review state was not brought into line with them; the next start does it: ${error instanceof Error ? error.message : String(error)}`
+    );
+  }
+}
+
+/**
+ * Whether two registries attach the same workflows, each by the same definition, to the same
+ * collections and Singles: nothing a reconciliation would act on differs.
+ */
+function registriesAlike(
+  a: ReadonlyMap<string, RegisteredWorkflow>,
+  b: ReadonlyMap<string, RegisteredWorkflow>
+): boolean {
+  if (a.size !== b.size) return false;
+  const sameSet = (x: readonly string[], y: readonly string[]) =>
+    x.length === y.length && x.every(each => y.includes(each));
+  return [...a].every(([slug, entry]) => {
+    const other = b.get(slug);
+    return (
+      other !== undefined &&
+      other.definitionHash === entry.definitionHash &&
+      sameSet(entry.collections, other.collections) &&
+      sameSet(entry.singles, other.singles)
+    );
+  });
+}
+
+/**
  * One kind's entities after a reload: the loaded list in its order, with each held-back entity
  * replaced by the definition held before, or left out where there was none (an entity the reload
  * added and then held back has no table or row to describe). An entity the save removed is gone,
@@ -2325,7 +2380,7 @@ async function applyReloadHolding(
     if (loadedConfig !== undefined)
       adoptCommittedEntities(loadedConfig, heldBack);
   };
-  const commitReload = (): void => {
+  const commitReload = async (): Promise<void> => {
     if (committed) return;
     committed = true;
     if (loadedConfig !== undefined) adoptCommittedEntities(loadedConfig);
@@ -2371,6 +2426,10 @@ async function applyReloadHolding(
     publishRetentionPolicies(newConfig);
     if (stagedWorkflows !== undefined) {
       adoptReloadedWorkflows(stagedWorkflows, loadedConfig);
+      // Review state follows the workflows the reload landed, as a start's and a Builder save's
+      // does: a workflow the reload removed ends its review cycles, so restoring it later revives
+      // no approval (`followReloadedWorkflows`).
+      await followReloadedWorkflows(previousWorkflows, stagedWorkflows);
     }
   };
 
@@ -2711,7 +2770,7 @@ async function applyReloadHolding(
     componentTargets.every(t => unchangedSinceLastStart("fieldGroup", t.slug))
   ) {
     republishRecordingPolicies(newConfig, { collections: true, singles: true });
-    commitReload();
+    await commitReload();
     return;
   }
 
@@ -2739,7 +2798,7 @@ async function applyReloadHolding(
     // Nothing was managed, so there is no schema change to wait for and the new
     // config IS the live one -- this is a landing, and its hooks belong in
     // place.
-    commitReload();
+    await commitReload();
     return;
   }
 
@@ -3341,7 +3400,7 @@ async function applyReloadHolding(
         failedSingles: synced.failedSingles,
       };
       if (reloadAdvancedEverything(dimensions)) {
-        commitReload();
+        await commitReload();
       } else {
         // The handlers wait for a reload that lands whole, but the entities whose rows this sync
         // wrote have advanced all the same, and a later reload of the definitions must find them
@@ -4068,7 +4127,7 @@ async function applyReloadHolding(
       failedSingles: failedSingleMetadata,
     };
     if (reloadAdvancedEverything(dimensions)) {
-      commitReload();
+      await commitReload();
     } else {
       // Withheld handlers do not hold the definitions back with them: an entity whose table and
       // registry row both moved is described by its new definition from here on, and one held

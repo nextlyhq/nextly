@@ -174,6 +174,10 @@ const WEBHOOK_SWITCH_OFF_COLUMN_ADDED =
 const BUILDER_WORKFLOW_COLUMN_ADDED =
   "The collection and Single registries gain a nullable column for the review workflow a collection or Single made in the Schema Builder names. It is new and NULL on every row an installation holds, which reads as no workflow, so no collection or Single gets one on upgrade and nothing it held changes.";
 
+/** Why a review state's workflow column is added. */
+const REVIEW_STATE_WORKFLOW_ADDED =
+  "A part's review state gains a nullable column for the slug of the workflow it was written under. It is new and NULL on every row an installation holds, which reads as the workflow its collection or Single has now, so the upgrade withdraws no approval and nothing a state held changes.";
+
 /** Why a media record's fingerprint column is added. */
 const MEDIA_FINGERPRINT_ADDED =
   "A media record gains the SHA-256 of its stored file. The column is new and nullable, so every existing record keeps every value it had and reads as having no fingerprint until the background job fills it.";
@@ -195,6 +199,17 @@ export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
       reason: BUILDER_WORKFLOW_COLUMN_ADDED,
     },
   ]),
+  {
+    operation: "add column nextly_review_states.workflow: text null",
+    dialects: ["postgresql", "sqlite"],
+    reason: REVIEW_STATE_WORKFLOW_ADDED,
+  },
+  {
+    operation:
+      "add column nextly_review_states.workflow: varchar(100) null collate utf8mb4_0900_ai_ci",
+    dialects: ["mysql"],
+    reason: REVIEW_STATE_WORKFLOW_ADDED,
+  },
   {
     operation: "add column media.sha256: text null",
     dialects: ["sqlite"],

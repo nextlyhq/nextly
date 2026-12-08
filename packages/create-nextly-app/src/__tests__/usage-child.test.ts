@@ -198,3 +198,33 @@ describe("Ctrl+C while the dependencies install, sending for real", () => {
     }
   }, 60_000);
 });
+
+describe("a receiver that never answers, sending for real", () => {
+  it("the process still ends by itself about 2 s after its closing event, with its own code", async () => {
+    const receiver = await startReceiver({ silent: true });
+    try {
+      const { NEXTLY_TELEMETRY_DEBUG: _debug, ...sending } = env;
+      const result = await runChild(YES, {
+        cwd: work,
+        env: {
+          ...sending,
+          NEXTLY_TELEMETRY_DEBUG: "",
+          NEXTLY_TEST_RECEIVER: receiver.endpoint,
+        },
+        preload: TO_RECEIVER,
+      });
+      const exitedAt = Date.now();
+      expect(result.code, result.stderr).toBe(0);
+      // Every send reached the receiver and none was answered. The end
+      // waited its 2 seconds from the closing event, then gave up on them all
+      // rather than leaving their sockets to hold the process open.
+      const closing = receiver
+        .arrivals()
+        .find(({ event }) => event === "install_completed");
+      expect(closing, JSON.stringify(receiver.arrivals())).toBeDefined();
+      expect(exitedAt - (closing?.at ?? 0)).toBeLessThan(3500);
+    } finally {
+      await receiver.close();
+    }
+  }, 60_000);
+});

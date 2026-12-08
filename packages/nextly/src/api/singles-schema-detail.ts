@@ -33,8 +33,7 @@ import {
   schemaDraftSplit,
 } from "../domains/versions/draft-split-eligibility";
 import { resolveBuilderWebhooks } from "../domains/webhooks/builder-webhooks";
-import { workflowFallbackOf } from "../domains/workflows/registry";
-import { shownWorkflowSummary } from "../domains/workflows/stage-presentation";
+import { schemaReadWorkflow } from "../domains/workflows/stage-presentation";
 import { NextlyError } from "../errors/nextly-error";
 import { getCachedNextly } from "../init";
 import { getNextlyLogger } from "../observability/logger";
@@ -130,18 +129,12 @@ export const GET = withErrorHandler(
       // Which of `title` and `slug` are the author's own fields, as the
       // dispatcher's read names them.
       ownIdentityFields: registry.getOwnIdentityFields(slug),
-      // The workflow that holds this Single's publishing, as the dispatcher's
-      // read names it.
-      workflow: await shownWorkflowSummary(
+      // The workflow that holds its publishing, and the one its definition file names that this
+      // start could not use, as every schema read says them (`schemaReadWorkflow`).
+      ...(await schemaReadWorkflow(
         "single",
         String((single as { slug?: string }).slug ?? "")
-      ),
-      // The workflow its definition file names that this start could not use, so the Schema
-      // Builder warns of it on the Single; null where there is none.
-      workflowFallback: workflowFallbackOf(
-        "single",
-        String((single as { slug?: string }).slug ?? "")
-      ),
+      )),
       // Whether a preview link names a language, as the mint decides it, so
       // the admin never mints one the route refuses.
       previewLinkLanguage: await singlePreviewLinkLanguage(slug),
@@ -304,24 +297,25 @@ export const PATCH = withErrorHandler(
         ).settleSchemaRouteSave("single", slug, body, existing, updateData);
 
         // Update Single (source: "ui" to enforce locking rules)
-        return registry.updateSingle(slug, updateData, {
+        const written = await registry.updateSingle(slug, updateData, {
           source: "ui",
         });
-      }
-    );
-
-    // The workflow it names takes effect in this process, as after the Builder's own save. The
-    // route takes no workflow, so none is passed as sent.
-    await (
-      await import(
-        "../domains/dynamic-collections/services/builder-workflow-refresh"
-      )
-    ).refreshAfterBuilderSave(
-      {},
-      {
-        kind: "single",
-        slug,
-        workflow: (updated as { workflow?: unknown } | null)?.workflow,
+        // The workflow it names takes effect in this process, as after the Builder's own save, in
+        // the same critical section as the write, so refreshes serialize with saves. The route
+        // takes no workflow, so none is passed as sent.
+        await (
+          await import(
+            "../domains/dynamic-collections/services/builder-workflow-refresh"
+          )
+        ).refreshAfterBuilderSave(
+          {},
+          {
+            kind: "single",
+            slug,
+            workflow: (written as { workflow?: unknown } | null)?.workflow,
+          }
+        );
+        return written;
       }
     );
 

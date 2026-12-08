@@ -1,8 +1,8 @@
 /**
- * The guided setup's two questions that follow an answer rather than
- * standing in the list: what to do with a folder that has files, and what
- * to do when the connection test fails. Both are asked through the flow's
- * own prompts, so their keys are the questions' keys: Enter chooses, Esc
+ * The guided setup's questions that follow an answer rather than standing
+ * in the list: what to do with a folder that has files, what to do when the
+ * connection test fails, and whether Save as preset replaces a preset of
+ * the same name. Each is asked through the flow's own prompts, so their keys are the questions' keys: Enter chooses, Esc
  * goes Back to the answer before them, Ctrl+C cancels the run.
  */
 import type { ConnectionPromptIO } from "../connection-test/prompt";
@@ -65,6 +65,43 @@ export async function askFolderConflict(
   const chosen = chosenOf(outcome);
   if ("left" in chosen) return chosen.left === "esc" ? "back" : "interrupt";
   return chosen.value as FolderAnswer;
+}
+
+/** What the replace question answered; `back` is Go back or Esc, `interrupt` Ctrl+C. */
+export type ReplaceAnswer = "replace" | "back" | "interrupt";
+
+/**
+ * Asked by Save as preset when a preset of that name is saved already,
+ * starting on Go back so a stray Enter writes nothing.
+ */
+export async function askReplacePreset(
+  ask: Asker,
+  name: string
+): Promise<ReplaceAnswer> {
+  const outcome = await ask(
+    {
+      id: "preset-replace",
+      section: "Project",
+      kind: "select",
+      title: `A preset named "${name}" already exists. Replace it?`,
+      default: "back",
+      options: [
+        { value: "replace", label: "Replace" },
+        { value: "back", label: "Go back" },
+      ],
+    },
+    {
+      progress: "PRESET",
+      first: false,
+      skippable: false,
+      before: [],
+      answers: {},
+      value: "back",
+    }
+  );
+  const chosen = chosenOf(outcome);
+  if ("left" in chosen) return chosen.left === "esc" ? "back" : "interrupt";
+  return chosen.value === "replace" ? "replace" : "back";
 }
 
 /**

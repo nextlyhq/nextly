@@ -8,6 +8,9 @@
  *   a later save that changes only its description does not put it back: the save is judged by the
  *   workflows the reload landed, which no longer define it, so it is refused.
  * - A reload that adds one lets a Builder collection name it at once.
+ * - A reload that removes a listed workflow ends its review cycles: an approval given under it is
+ *   gone, so a reload that restores the workflow makes no old approval current again, and the
+ *   draft cannot be published without another review.
  *
  * The plausible broken surface: the reload publishes its judgement, but the configuration the
  * services read keeps the workflows the process started with, so a save judges, and refreshes, by
@@ -25,8 +28,12 @@ import {
   type TestNextly,
 } from "../../../plugins/test-nextly";
 import type { ServiceContainer } from "../../../services";
+import type { CollectionsHandler } from "../../../services/collections-handler";
 import { defineWorkflow } from "../define-workflow";
 import { workflowAttachedTo, workflowFallbackOf } from "../registry";
+import { takeWorkflowStep } from "../steps";
+
+import { partOf, person, stateOf, versionOf } from "./helpers/step-harness";
 
 const loaded = vi.hoisted(() => ({
   config: undefined as unknown,
@@ -131,6 +138,62 @@ describe.each(getConfiguredTestDialects())(
       });
       expect(workflowAttachedTo("collection", NEWS)).toBeUndefined();
       expect(workflowFallbackOf("collection", NEWS)?.reason).toBe("missing");
+    });
+
+    it("a reload that removes a listed workflow ends its approvals, so restoring it revives none", async () => {
+      await boot(dialect, [copyedit]);
+      await builderCreate({
+        status: true,
+        versions: true,
+        workflow: "copyedit",
+      });
+      const handler = current!.getService(
+        "collectionsHandler"
+      ) as CollectionsHandler;
+      const created = await handler.createEntry(
+        { collectionName: NEWS, overrideAccess: true },
+        { title: "Held" }
+      );
+      const id = (created.data as { id?: string } | undefined)?.id as string;
+      const part = partOf(NEWS, id, null);
+      const editor = await person(current!, "edith", [["copyedit", NEWS]]);
+      await takeWorkflowStep(current!.adapter, {
+        document: { scopeKind: "collection", scopeSlug: NEWS, entryId: id },
+        step: "edit",
+        parts: [null],
+        seen: [
+          {
+            part: null,
+            revision: 0,
+            version: await versionOf(current!, NEWS, id, null),
+          },
+        ],
+        caller: editor,
+      });
+      expect((await stateOf(current!, part))?.approval).not.toBeNull();
+
+      loaded.config = defineConfig({ workflows: [] });
+      await reloadNextlyConfig();
+      loaded.config = defineConfig({ workflows: [copyedit] });
+      await reloadNextlyConfig();
+
+      expect(workflowAttachedTo("collection", NEWS)?.workflow.slug).toBe(
+        "copyedit"
+      );
+      expect(await stateOf(current!, part)).toBeNull();
+      let refused = false;
+      try {
+        const answer = (await current!.nextly.publish({
+          collection: NEWS as never,
+          id,
+          locales: "all",
+          data: { _overwrite: true },
+        } as never)) as { success?: unknown } | null;
+        refused = answer !== null && answer.success === false;
+      } catch {
+        refused = true;
+      }
+      expect(refused).toBe(true);
     });
 
     it("a reload adds a listed workflow: a Builder collection may name it at once", async () => {

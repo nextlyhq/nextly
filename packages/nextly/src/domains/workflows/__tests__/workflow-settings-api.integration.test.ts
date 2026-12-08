@@ -692,7 +692,8 @@ describe.each(getConfiguredTestDialects())(
           createReviewState(
             stateDb(app()),
             { scopeKind, scopeSlug, entryId, part },
-            { stage, enteredAt: AT, enteredBy: "seeder", definitionHash }
+            { stage, enteredAt: AT, enteredBy: "seeder", definitionHash },
+            "editorial"
           );
         // Two parts of one post in the legal check: one document.
         await seed("collection", "posts", "a", "en", "legal");

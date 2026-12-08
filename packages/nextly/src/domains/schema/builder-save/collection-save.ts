@@ -2701,7 +2701,13 @@ function withEntity(
 ): UiSchemaManifest {
   return entity === null
     ? mutateManifest(manifest, { type: "delete", kind: kind.manifest, slug })
-    : mutateManifest(manifest, { type: "upsert", kind: kind.manifest, entity });
+    : mutateManifest(manifest, {
+        type: "upsert",
+        kind: kind.manifest,
+        entity,
+        // The Builder's own save, which judged the workflow it names before writing it.
+        ownsWorkflowKeys: true,
+      });
 }
 
 /** Whether `path` reads as `text` now; a file that cannot be read does not. */

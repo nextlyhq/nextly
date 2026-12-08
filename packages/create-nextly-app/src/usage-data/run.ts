@@ -2,9 +2,11 @@
  * One installer run's usage data: whether it is on, decided once before
  * anything could open a connection; the line said about it before the first
  * question; and the events, each sent as it happens. An event is sent at
- * once without waiting for it, each on its own short wait, so the questions
- * never wait on the network. The closing event is sent by `end`, which is
- * the only wait: at most 2 seconds, which no earlier send can use up.
+ * once without waiting for it, and never cut off while the run goes on, so
+ * the questions never wait on the network and a slow first connection still
+ * gets through. The closing event is sent by `end`, which is the only wait:
+ * at most 2 seconds for it and every send still in flight together, after
+ * which whatever is unanswered is given up on.
  *
  * Turned off part-way (the review's row), the run sends nothing more, its
  * closing event included. `--no-telemetry` opens no session at all, so
@@ -71,7 +73,7 @@ export interface UsageDeps {
   endpoint?: string;
   /** The network call. */
   fetch?: typeof fetch;
-  /** A shorter send budget than the 2 seconds. */
+  /** A shorter wait at the end than the 2 seconds. */
   timeoutMs?: number;
   /** The folder the machine's setting is kept in, instead of the person's. */
   settingsFolder?: string;
@@ -174,15 +176,16 @@ function openInstall(version: string, deps: UsageDeps): InstallUsage {
           personSaidNo: decision.personSaidNo,
         },
     deps.settingsFolder ? { cwd: deps.settingsFolder } : {},
-    debugMode(deps.env ?? process.env)
+    debugMode(deps.env ?? process.env),
+    endWaitOf(deps.timeoutMs)
   );
 }
 
 /**
  * Whether `NEXTLY_TELEMETRY_DEBUG` asks to print each event instead of
  * sending it: `1` or `true`, as the session reads it (a test holds the two
- * together). A debug run sends nothing, so it keeps no install ID and the
- * done screen says nothing was sent.
+ * together). A debug run sends nothing, so the done screen says nothing was
+ * sent; its project still keeps its install ID, as every new project does.
  *
  * @experimental
  */
@@ -233,11 +236,16 @@ function machineSetting(deps: UsageDeps): {
 }
 
 /**
- * The longest a send made as the run goes waits for its answer. It never
- * holds the run up, and spends none of the 2 seconds the end has for the
- * closing event.
+ * The longest the end of a run waits, for its closing event and every send
+ * still in flight together. A send made as the run goes has no wait of its
+ * own: it never holds the run up, so it is left to finish until then.
  */
-const SEND_AS_YOU_GO_MS = 1500;
+const END_WAIT_MS = 2000;
+
+/** The end's wait: the 2 seconds, or a test's shorter one. */
+function endWaitOf(timeoutMs: number | undefined): number {
+  return Math.min(Math.max(0, timeoutMs ?? END_WAIT_MS), END_WAIT_MS);
+}
 
 type InstallerEvent =
   | "install_started"
@@ -253,8 +261,11 @@ type InstallerEvent =
  */
 export class InstallUsage {
   private stateNow: UsageState;
-  /** Made only for a run that sends: a run that was off makes none. */
-  readonly installId: string | undefined;
+  /**
+   * A random ID for this install, made for every run, on or off: kept in the
+   * new project's `.env` either way, and sent only while usage data is on.
+   */
+  readonly installId: string;
   private readonly startedAt = Date.now();
   private step: InstallStep = "project";
   private readonly sent = new Set<InstallSection>();
@@ -262,16 +273,20 @@ export class InstallUsage {
   private ending: Promise<void> | undefined;
   /** Sends started and not yet answered (or given up on). */
   private readonly sending = new Set<Promise<void>>();
+  /** Aborted once the end has waited: every send still unanswered stops. */
+  private readonly giveUp = new AbortController();
 
   constructor(
     private readonly session: ToolsUsageSession<"installer"> | undefined,
     state: UsageState,
     private readonly store: { cwd?: string } = {},
     /** Debug mode: each event is printed, none sent. */
-    private readonly debug = false
+    private readonly debug = false,
+    /** How long `end` waits, at most. */
+    private readonly endWaitMs: number = END_WAIT_MS
   ) {
     this.stateNow = state;
-    this.installId = state.on ? newRandomId() : undefined;
+    this.installId = newRandomId();
   }
 
   /** Whether usage data is sent for this run now, and if not, why not. */
@@ -285,8 +300,9 @@ export class InstallUsage {
   }
 
   /**
-   * Captures an event with the install ID and starts sending it now, on its
-   * own short wait, which leaves the run's 2 seconds for its closing event.
+   * Captures an event with the install ID and starts sending it now. It has
+   * no timer of its own, so a slow first connection is not cut off part-way;
+   * only the end gives up on it, once its 2 seconds are spent.
    */
   send<K extends InstallerEvent>(
     event: K,
@@ -295,7 +311,7 @@ export class InstallUsage {
     if (!this.capture(event, properties) || !this.session) return;
     // Not awaited: the questions go on while it is sent. The end waits for
     // it too, since a flush finds nothing queued once an earlier one took it.
-    const sent = this.session.flush({ timeoutMs: SEND_AS_YOU_GO_MS });
+    const sent = this.session.flush({ until: this.giveUp.signal });
     this.sending.add(sent);
     void sent.then(() => this.sending.delete(sent));
   }
@@ -306,10 +322,7 @@ export class InstallUsage {
     properties: UsageEventProperties<K>
   ): boolean {
     if (!this.stateNow.on || !this.session) return false;
-    this.session.capture(event, {
-      ...properties,
-      ...(this.installId ? { install_id: this.installId } : {}),
-    });
+    this.session.capture(event, { ...properties, install_id: this.installId });
     return true;
   }
 
@@ -349,19 +362,18 @@ export class InstallUsage {
   }
 
   /**
-   * The lines the new project's `.env` gets: the install ID while usage
-   * data is on, and the "no" of a person who said it (`--no-telemetry`, the
-   * review's row, the machine's setting or either variable). A run turned
-   * off on the review keeps no ID: it links nothing from then on. Nothing
-   * for a run off only because it ran in CI or a deploy build.
+   * The lines the new project's `.env` gets: always the install ID, on or
+   * off, debug mode included, and beside it the "no" of a person who said
+   * it (`--no-telemetry`, the review's row, the machine's setting or either
+   * variable). A run off only because it ran in CI or a deploy build is no
+   * one's "no", so it gets the ID alone. The ID is sent only while usage
+   * data is on, by the installer and later by the site.
    */
-  envLines(): UsageEnvLines | undefined {
-    const startOff = switchStartsOff(this.stateNow);
-    // A debug run sent nothing for a site's milestones to join.
-    const installId =
-      this.stateNow.on && !this.debug ? this.installId : undefined;
-    if (!startOff && !installId) return undefined;
-    return { ...(installId ? { installId } : {}), startOff };
+  envLines(): UsageEnvLines {
+    return {
+      installId: this.installId,
+      startOff: switchStartsOff(this.stateNow),
+    };
   }
 
   /**
@@ -398,13 +410,24 @@ export class InstallUsage {
 
   /**
    * Sends the closing event and waits for it and anything still being sent,
-   * at most 2 seconds, then ends the run's usage data. Never rejects; said
-   * nothing about, whatever the network did.
+   * at most 2 seconds in all, then gives up on whatever is unanswered, so no
+   * request keeps the process open, and ends the run's usage data. Never
+   * rejects; said nothing about, whatever the network did.
    */
   end(): Promise<void> {
     this.ending ??= (async () => {
       if (this.session) {
-        await Promise.all([...this.sending, this.session.flush()]);
+        const closing = this.session.flush({ until: this.giveUp.signal });
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const outOfTime = new Promise<void>(resolve => {
+          timer = setTimeout(resolve, this.endWaitMs);
+        });
+        await Promise.race([
+          Promise.all([...this.sending, closing]),
+          outOfTime,
+        ]);
+        clearTimeout(timer);
+        this.giveUp.abort();
       }
       if (active === this) active = undefined;
     })();

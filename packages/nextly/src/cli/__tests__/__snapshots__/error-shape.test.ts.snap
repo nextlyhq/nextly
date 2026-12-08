@@ -454,6 +454,13 @@ exports[`each cause a documented code covers, as a command ends with it > SQLITE
   Docs: https://nextlyhq.com/docs/cli/errors/nextly-migration-foreign-key-violation  (NEXTLY_MIGRATION_FOREIGN_KEY_VIOLATION)"
 `;
 
+exports[`each code, as a command ends with it > ACTING_PERSON_NOT_PERMITTED 1`] = `
+"✗ Ed Editor may not run \`nextly workflow:move-stranded\` here: it needs \`update-posts\`. Nothing was changed.
+  Why:  On a database on this machine the command line acts as the person \`nextly whoami\` names, with the permissions their roles give them in the admin.
+  Next: Give the permission to one of their roles in the admin, or act as someone who holds it with \`nextly whoami --set <email>\`.
+  Docs: https://nextlyhq.com/docs/cli/errors/acting-person-not-permitted  (ACTING_PERSON_NOT_PERMITTED)"
+`;
+
 exports[`each code, as a command ends with it > ACTION_NOT_AVAILABLE 1`] = `
 "✗ This action isn't available for this entry.
   Why:  An action runs only on the entries its plugin declared it for, judged on each entry as its caller reads it. Nothing was run.
@@ -994,6 +1001,13 @@ exports[`each code, as a command ends with it > FIELDS_LEAVING_TRANSLATION_NOT_M
   Docs: https://nextlyhq.com/docs/cli/errors/fields-leaving-translation-not-moved  (FIELDS_LEAVING_TRANSLATION_NOT_MOVED)"
 `;
 
+exports[`each code, as a command ends with it > FIRST_ADMIN_MISSING 1`] = `
+"✗ Create the first admin first: this database has no active administrator yet.
+  Why:  On a database on this machine the command line acts as a person, and \`nextly media orphans\` needs one. Until an administrator exists, only setup commands run, such as \`nextly migrate\`.
+  Next: Create one on the admin's setup page, /admin/setup, or with \`nextly users:create-admin\`, then run the command again.
+  Docs: https://nextlyhq.com/docs/cli/errors/first-admin-missing  (FIRST_ADMIN_MISSING)"
+`;
+
 exports[`each code, as a command ends with it > FOREIGN_ELEMENT_REMOVED 1`] = `
 "✗ Migration 20261021_100000_remove_code.sql: this change would remove what another owner built on its tables, so nothing was changed.
   Why:  Removing "code" removes the column code, which plugin "@acme/search"'s index "posts_code_idx" on dc_posts stands on.
@@ -1062,6 +1076,34 @@ exports[`each code, as a command ends with it > LEGACY_BOOKKEEPING_FOUND 1`] = `
   Why:  They hold the history an earlier release recorded, which this release keeps in \`nextly_schema_events\`.
   Next: Back up the database, then run \`nextly migrate --backup-confirmed\` once to move them into nextly_schema_events before continuing.
   Docs: https://nextlyhq.com/docs/cli/errors/legacy-bookkeeping-found  (LEGACY_BOOKKEEPING_FOUND)"
+`;
+
+exports[`each code, as a command ends with it > LOCAL_OWNER_GONE 1`] = `
+"✗ The command line acts as ed@example.com on this database, and ed@example.com is deactivated.
+  Why:  The person chosen with \`nextly whoami --set\` is the only one the command line acts as here: it never falls back to someone else.
+  Next: Choose an active person with \`nextly whoami --set <email>\`, or reactivate this one in the admin.
+  Docs: https://nextlyhq.com/docs/cli/errors/local-owner-gone  (LOCAL_OWNER_GONE)"
+`;
+
+exports[`each code, as a command ends with it > LOCAL_OWNER_NOT_FOUND 1`] = `
+"✗ No active person on this database has the email ed@example.com. Nothing was changed.
+  Why:  The command line acts only as an active person of this database: one who has finished signing up and is not deactivated.
+  Next: Check the email on the admin's Users screen, then run \`nextly whoami --set <email>\` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/local-owner-not-found  (LOCAL_OWNER_NOT_FOUND)"
+`;
+
+exports[`each code, as a command ends with it > LOCAL_OWNER_NOT_SUPER_ADMIN 1`] = `
+"✗ Ed Editor may not run \`nextly migrate:fresh\` here: it drops or rewrites the site's data or accounts, which needs the super-admin role. Nothing was changed.
+  Why:  On a database on this machine the command line acts as the person \`nextly whoami\` names, and a command that drops or rewrites data or accounts runs only as a super-admin.
+  Next: Act as a super-admin with \`nextly whoami --set <email>\`, or give this person the super-admin role in the admin.
+  Docs: https://nextlyhq.com/docs/cli/errors/local-owner-not-super-admin  (LOCAL_OWNER_NOT_SUPER_ADMIN)"
+`;
+
+exports[`each code, as a command ends with it > LOCAL_OWNER_SETTINGS_UNREADABLE 1`] = `
+"✗ The record of who the command line acts as could not be read: /home/you/.config/nextly-nodejs/local-owners/5e1c0b9d2f4a6e8c1b3d5f7a9c0e2b4d.json.
+  Why:  It is not valid JSON. No command acts as anyone on a database on this machine until it can be read, rather than guess.
+  Next: Move the file aside, then choose again with \`nextly whoami --set <email>\`.
+  Docs: https://nextlyhq.com/docs/cli/errors/local-owner-settings-unreadable  (LOCAL_OWNER_SETTINGS_UNREADABLE)"
 `;
 
 exports[`each code, as a command ends with it > LOCALIZATION_NOT_PROVISIONED 1`] = `
@@ -1313,6 +1355,13 @@ exports[`each code, as a command ends with it > MISSING_SNAPSHOT 1`] = `
   Why:  Nothing is at \`20261020_120000_add_posts.snapshot.json\`, which \`migrate:create\` writes beside every migration it generates, and the file does not say it is a blank migration, which has none; a migration generated before snapshots were written has none either.
   Next: Restore the snapshot if it was deleted. For SQL you wrote yourself: if no database has applied the file, re-create it with \`nextly migrate:create --blank\` and copy the SQL across; if one has, add the line \`-- This is a blank migration file for custom SQL.\` to its header instead, then accept the edit with \`nextly migrate:resolve --applied '20261020_120000_add_posts' --skip-verify\` on every database that has applied it. Otherwise delete the file.
   Docs: https://nextlyhq.com/docs/cli/errors/missing-snapshot  (MISSING_SNAPSHOT)"
+`;
+
+exports[`each code, as a command ends with it > MOVER_NOT_LOCAL_OWNER 1`] = `
+"✗ \`--as\` names ed@example.com, but the command line acts as ada@example.com on this database. Nothing was moved.
+  Why:  Each move is recorded as the person the command line acts as, so it cannot be recorded as someone else.
+  Next: Leave out \`--as\`, or run \`nextly whoami --set ed@example.com\` first to act as them.
+  Docs: https://nextlyhq.com/docs/cli/errors/mover-not-local-owner  (MOVER_NOT_LOCAL_OWNER)"
 `;
 
 exports[`each code, as a command ends with it > NEXTLY_CORE_DESTRUCTIVE_REFUSED 1`] = `

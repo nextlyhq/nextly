@@ -4,7 +4,7 @@
  * message, no project name in it, no part of a connection string with a
  * password, and `--preset` making the same plan from it.
  */
-import { mkdir, readFile, readdir } from "node:fs/promises";
+import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -123,6 +123,8 @@ describe("Save as preset", () => {
     });
     // Nothing of the project was written.
     expect(await readdir(work)).toEqual([]);
+    // No preset of that name yet, and no presets folder: nothing is asked.
+    expect(screens.join("\n")).not.toContain("already exists");
   });
 
   it("is read back by --preset as the same plan", async () => {
@@ -191,6 +193,92 @@ describe("Save as preset", () => {
       expect(screens.join("\n")).not.toContain(part);
     }
     expect(JSON.parse(text).answers.db).toBe("postgres");
+  });
+});
+
+describe("Save as preset over a preset of the same name", () => {
+  const QUESTION =
+    'A preset named "my-nextly-site" already exists. Replace it?';
+  const OLD = `${JSON.stringify({ version: 1, answers: { start: "website" } })}\n`;
+
+  beforeEach(async () => {
+    await mkdir(path.join(settings.folder, "presets"), { recursive: true });
+    await writeFile(presetFile(), OLD);
+  });
+
+  it("asks first, on Go back, and Replace saves over it", async () => {
+    const { result, screens } = await guidedRun(
+      [],
+      [
+        { on: "◆ Project name", keys: [KEYS.tab] },
+        save,
+        { on: QUESTION, keys: [KEYS.up, KEYS.enter] },
+        { on: MESSAGE, keys: [KEYS.enter] },
+      ]
+    );
+    expect(result.code, result.stderr).toBe(0);
+    // Go back is the answer it starts on, under Replace.
+    const asked = screens[2] as string;
+    const question = asked.slice(asked.lastIndexOf(QUESTION));
+    expect(question).toContain("○ Replace");
+    expect(question).toContain("● Go back");
+    expect(screens[3]).toContain(REVIEW);
+    expect(JSON.parse(await readFile(presetFile(), "utf8"))).toEqual({
+      version: 1,
+      answers: {
+        start: "website",
+        host: "unsure",
+        db: "sqlite",
+        features: ["page-builder", "seo", "forms"],
+        images: "local",
+        agents: ["claude-code", "cursor", "codex"],
+        agentRules: "yes",
+      },
+    });
+  });
+
+  for (const [how, keys] of [
+    ["Go back", [KEYS.enter]],
+    ["Esc", [KEYS.esc]],
+  ] as const) {
+    it(`${how} returns to the review with nothing written`, async () => {
+      const { result, screens } = await guidedRun(
+        [],
+        [
+          { on: "◆ Project name", keys: [KEYS.tab] },
+          save,
+          { on: QUESTION, keys },
+          // Back on the review: Create project, a dry run.
+          { on: REVIEW, keys: [KEYS.enter] },
+        ]
+      );
+      expect(result.code, result.stderr).toBe(0);
+      const after = screens[3] as string;
+      expect(after.lastIndexOf(REVIEW)).toBeGreaterThan(
+        after.lastIndexOf(QUESTION)
+      );
+      expect(screens.join("\n")).not.toContain(MESSAGE);
+      expect(await readFile(presetFile(), "utf8")).toBe(OLD);
+      expect(await readdir(path.join(settings.folder, "presets"))).toEqual([
+        "my-nextly-site.json",
+      ]);
+      // Nothing was saved, so the run never says a preset stays saved.
+      expect(ui.out.join("\n")).not.toContain("stays saved");
+    });
+  }
+
+  it("Ctrl+C cancels the run with nothing written", async () => {
+    const { result } = await guidedRun(
+      [],
+      [
+        { on: "◆ Project name", keys: [KEYS.tab] },
+        save,
+        { on: QUESTION, keys: [KEYS.ctrlC] },
+      ]
+    );
+    expect(result.code).toBe(130);
+    expect(await readFile(presetFile(), "utf8")).toBe(OLD);
+    expect(ui.out.join("\n")).not.toContain("stays saved");
   });
 });
 
