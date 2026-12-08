@@ -9,6 +9,9 @@
  *   once approved;
  * - a Single may name a workflow the code attaches;
  * - a save naming a workflow the site does not define is refused and writes nothing.
+ * - a save that attaches a workflow stops a scheduled release holding a draft no one reviewed;
+ * - a review state that records no workflow (written before the slug was recorded) is stamped
+ *   with its collection's at reconciliation, approval kept, so a later change of slug withdraws it.
  *
  * On SQLite, where a deploy boots again on the same database (the harness releases a
  * server-backed one when the next instance boots):
@@ -17,7 +20,9 @@
  * - a workflow the code no longer defines, or a collection that no longer keeps drafts: the site
  *   starts, the collection has no workflow, its review state is removed and recorded, and the
  *   fallback is logged and kept for the admin;
- * - an upgrade from a release whose registry has no workflow column attaches nothing.
+ * - an upgrade from a release whose registry has no workflow column attaches nothing;
+ * - an upgrade's review states, which record no workflow, are stamped at the start, so a later
+ *   change of slug withdraws their approvals.
  */
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -36,6 +41,8 @@ import { _resetEnvCache } from "../../../shared/lib/env";
 import { refreshAfterBuilderSave } from "../../dynamic-collections/services/builder-workflow-refresh";
 import { resolveBuilderVersions } from "../../versions/builder-versions";
 import { reviewWorkflow } from "../preset";
+import { grantTo } from "../../../__tests__/fixtures/permission-holders";
+import { seedPlainAuthor } from "../../releases/__tests__/helpers/live-author";
 import { clearServices, shutdownServices } from "../../../di/register";
 import { reconcileCore } from "../../schema/migrate/core-reconcile";
 import { dispatchCollections } from "../../../dispatcher/handlers/collection-dispatcher";
@@ -54,8 +61,10 @@ import { defineWorkflow } from "../define-workflow";
 import { followWorkflowsAfterMigrate } from "../../../cli/commands/follow-workflows";
 import { workflowDefinitionHash } from "../hash";
 import { restampReviewStates } from "../review-state-repository";
+import { followRegisteredWorkflows } from "../follow-registered";
 import {
   publishWorkflows,
+  registeredWorkflows,
   workflowAttachedTo,
   workflowFallbackOf,
   type WorkflowFallback,
@@ -63,6 +72,13 @@ import {
 import type { Workflow } from "../types";
 import { takeWorkflowStep, type WorkflowCaller } from "../steps";
 
+import {
+  arrange,
+  hardCodes,
+  LATER,
+  releaseState,
+  stoppedNotices,
+} from "./helpers/release-approval-harness";
 import {
   partOf,
   person,
@@ -404,6 +420,30 @@ async function stampOf(slug: string, id: string): Promise<unknown> {
   return rows[0]?.workflow;
 }
 
+/**
+ * A release, scheduled far ahead, that publishes `id` of `slug`, its member added by an author
+ * who may write it.
+ */
+async function arrangeRelease(slug: string, id: string) {
+  const author = await seedPlainAuthor(app());
+  for (const action of ["read", "update", "publish", "unpublish"]) {
+    await grantTo(app(), author, action, [slug]);
+  }
+  return arrange(
+    app(),
+    [
+      {
+        scopeKind: "collection",
+        scopeSlug: slug,
+        entryId: id,
+        action: "publish",
+      },
+    ],
+    LATER,
+    { author }
+  );
+}
+
 /** Each door the publish gate guards, publishing a whole document of `slug`. */
 const DOORS: ReadonlyArray<{
   name: string;
@@ -609,6 +649,54 @@ describe.each(getConfiguredTestDialects())(
       ).not.toBeNull();
       await DOORS[0]!.publish(NEWS, id);
       expect(await storedStatus(NEWS, id)).toBe("published");
+    });
+
+    it("stamps a state that records no workflow with its collection's at reconciliation, approval kept, so a later change of slug withdraws it", async () => {
+      await boot(dialect, { workflows: [echo] });
+      await builderCollection(NEWS, {
+        status: true,
+        versions: true,
+        workflow: "review",
+      });
+      const id = await approvedDraft(NEWS);
+      // A review state written before the release that records the workflow.
+      await (app().adapter as unknown as DrizzleAdapter).executeQuery(
+        "UPDATE nextly_review_states SET workflow = NULL"
+      );
+
+      // The reconciliation a start runs, on the workflows it registered.
+      await followRegisteredWorkflows(
+        app().adapter as unknown as DrizzleAdapter,
+        registeredWorkflows()
+      );
+
+      expect(await stampOf(NEWS, id)).toBe("review");
+      expect(
+        (await stateOf(app(), partOf(NEWS, id, null)))?.approval
+      ).not.toBeNull();
+
+      // The same definition under another slug: the approval is withdrawn.
+      await builderUpdate(NEWS, { workflow: "echo" });
+
+      expect(await stateOf(app(), partOf(NEWS, id, null))).toBeNull();
+      expect(await refusedBy(() => DOORS[0]!.publish(NEWS, id))).toBe(true);
+      expect(await storedStatus(NEWS, id)).not.toBe("published");
+    });
+
+    it("stops a scheduled release holding an unreviewed draft when a save attaches a workflow", async () => {
+      await boot(dialect);
+      await builderCollection(NEWS, { status: true, versions: true });
+      const id = await draftOf(NEWS);
+      const arranged = await arrangeRelease(NEWS, id);
+      expect(await hardCodes(app(), arranged.releaseId)).toEqual([]);
+
+      await builderUpdate(NEWS, { workflow: "review" });
+
+      expect(await releaseState(app(), arranged.releaseId)).toBe("blocked");
+      expect(await stoppedNotices(app(), arranged)).toBe(1);
+      expect(await hardCodes(app(), arranged.releaseId)).toEqual([
+        "NOT_APPROVED",
+      ]);
     });
 
     it("records on every review-state write the workflow it was written under", async () => {
@@ -896,6 +984,29 @@ describe.skipIf(!getConfiguredTestDialects().includes("sqlite"))(
       ).not.toBeNull();
       await DOORS[0]!.publish(NEWS, id);
       expect(await storedStatus(NEWS, id)).toBe("published");
+    });
+
+    it("stamps an upgraded state at the start, approval kept, so a later change of slug withdraws it", async () => {
+      const desk = reviewWorkflow({ slug: "desk" });
+      await boot("sqlite", { alsoCollections: [coded(desk)] });
+      const id = await approvedDraft(CODED);
+      // A review state written before the release that records the workflow.
+      await (app().adapter as unknown as DrizzleAdapter).executeQuery(
+        "UPDATE nextly_review_states SET workflow = NULL"
+      );
+
+      await redeploy({ alsoCollections: [coded(desk)] });
+
+      expect(await stampOf(CODED, id)).toBe("desk");
+      expect(
+        (await stateOf(app(), partOf(CODED, id, null)))?.approval
+      ).not.toBeNull();
+
+      // The same definition under another slug, at the next start: the approval is withdrawn.
+      await redeploy({ alsoCollections: [coded(echo)] });
+
+      expect(await stateOf(app(), partOf(CODED, id, null))).toBeNull();
+      expect(await refusedBy(() => DOORS[0]!.publish(CODED, id))).toBe(true);
     });
 
     it("starts with no workflow where the collection no longer keeps drafts", async () => {

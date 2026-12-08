@@ -13,6 +13,8 @@
  *   draft cannot be published without another review.
  * - A reload that adds `renamedFrom` to a stage renamed earlier moves the parts left in the old
  *   name, though the definition hash leaves `renamedFrom` out.
+ * - A reload that attaches a workflow stops a scheduled release that would publish a draft no one
+ *   reviewed, before its moment, and its owner is told.
  *
  * The plausible broken surface: the reload publishes its judgement, but the configuration the
  * services read keeps the workflows the process started with, so a save judges, and refreshes, by
@@ -20,6 +22,7 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { grantTo } from "../../../__tests__/fixtures/permission-holders";
 import { defineConfig } from "../../../config";
 import { dispatchCollections } from "../../../dispatcher/handlers/collection-dispatcher";
 import { reloadNextlyConfig } from "../../../init/reload-config";
@@ -31,11 +34,19 @@ import {
 } from "../../../plugins/test-nextly";
 import type { ServiceContainer } from "../../../services";
 import type { CollectionsHandler } from "../../../services/collections-handler";
+import { seedPlainAuthor } from "../../releases/__tests__/helpers/live-author";
 import { defineWorkflow } from "../define-workflow";
 import { workflowAttachedTo, workflowFallbackOf } from "../registry";
 import { takeWorkflowStep } from "../steps";
 import type { Workflow } from "../types";
 
+import {
+  arrange,
+  hardCodes,
+  LATER,
+  releaseState,
+  stoppedNotices,
+} from "./helpers/release-approval-harness";
 import { partOf, person, stateOf, versionOf } from "./helpers/step-harness";
 
 const loaded = vi.hoisted(() => ({
@@ -233,6 +244,58 @@ describe.each(getConfiguredTestDialects())(
         refused = true;
       }
       expect(refused).toBe(true);
+    });
+
+    it("a reload that attaches a workflow stops a scheduled release holding an unreviewed draft", async () => {
+      await boot(dialect, [copyedit]);
+      await builderCreate({
+        status: true,
+        versions: true,
+        workflow: "copyedit",
+      });
+      // Removed by a reload: the collection has no workflow, and its draft no publish gate.
+      loaded.config = defineConfig({ workflows: [] });
+      await reloadNextlyConfig();
+      expect(workflowAttachedTo("collection", NEWS)).toBeUndefined();
+      const handler = current!.getService(
+        "collectionsHandler"
+      ) as CollectionsHandler;
+      const created = await handler.createEntry(
+        { collectionName: NEWS, overrideAccess: true },
+        { title: "Unreviewed" }
+      );
+      const id = (created.data as { id?: string } | undefined)?.id as string;
+      const author = await seedPlainAuthor(current!);
+      for (const action of ["read", "update", "publish", "unpublish"]) {
+        await grantTo(current!, author, action, [NEWS]);
+      }
+      const arranged = await arrange(
+        current!,
+        [
+          {
+            scopeKind: "collection",
+            scopeSlug: NEWS,
+            entryId: id,
+            action: "publish",
+          },
+        ],
+        LATER,
+        { author }
+      );
+      expect(await hardCodes(current!, arranged.releaseId)).toEqual([]);
+
+      // Restored: the Builder collection's choice is attached again.
+      loaded.config = defineConfig({ workflows: [copyedit] });
+      await reloadNextlyConfig();
+
+      expect(workflowAttachedTo("collection", NEWS)?.workflow.slug).toBe(
+        "copyedit"
+      );
+      expect(await releaseState(current!, arranged.releaseId)).toBe("blocked");
+      expect(await stoppedNotices(current!, arranged)).toBe(1);
+      expect(await hardCodes(current!, arranged.releaseId)).toEqual([
+        "NOT_APPROVED",
+      ]);
     });
 
     it("a reload that adds `renamedFrom` to a stage renamed earlier moves the parts left in the old name", async () => {

@@ -1771,7 +1771,8 @@ function adoptReloadedWorkflows(
  * the one reconciliation a start, `nextly migrate` and a Builder save run), where the reload
  * changed them: a workflow it removed detaches its collections' review state, recorded, so
  * restoring the workflow later starts afresh rather than making an old approval current again; a
- * stage rename it adds moves the parts left in the old name. A reload that leaves every workflow,
+ * stage rename it adds moves the parts left in the old name. The scheduled releases the workflows
+ * cover are then checked again, as a start checks them. A reload that leaves every workflow,
  * definition, stage rename and attachment as it was (most reloads) reads and writes nothing here
  * (`registriesAlike`). The reload has landed by now, so a failure is logged, not thrown: the next
  * start follows.
@@ -1784,14 +1785,22 @@ async function followReloadedWorkflows(
   try {
     // Loaded when a reload lands workflows: the sweep reaches the review-state graph, which the
     // process holds once loaded.
-    const { followRegisteredWorkflows, registriesAlike } = await import(
-      "../domains/workflows/follow-registered"
-    );
+    const [
+      { followRegisteredWorkflows, registriesAlike },
+      { recheckReleasesInWorkflowScopes },
+    ] = await Promise.all([
+      import("../domains/workflows/follow-registered"),
+      import("../domains/workflows/release-recheck-signal"),
+    ]);
     if (registriesAlike(previous.registered, next.registered)) return;
     await followRegisteredWorkflows(
       container.get<DrizzleAdapter>("adapter"),
       next.registered.values()
     );
+    // A workflow the reload attached or changed turns the publish gate on, or withdraws approvals,
+    // for documents a scheduled release may already hold: checked again now, as a start checks
+    // them, so such a release stops before its moment rather than failing at it.
+    await recheckReleasesInWorkflowScopes();
   } catch (error) {
     consoleLogger.warn(
       `The reloaded workflows are in force, but their review state was not brought into line with them; the next start does it: ${error instanceof Error ? error.message : String(error)}`

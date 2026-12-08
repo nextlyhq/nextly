@@ -47,7 +47,8 @@ async function saveTouchesWorkflow(
 
 /**
  * Judge the workflows again with the Builder's rows, publish the judgement, seed `slug`'s
- * permissions and bring review state into line. Warns of each Builder entity that falls back.
+ * permissions, bring review state into line, and, where the workflows changed, check the
+ * scheduled releases they cover again. Warns of each Builder entity that falls back.
  * The configuration's own attachments were judged when it loaded, so they refuse nothing here.
  */
 async function refreshBuilderWorkflows(
@@ -59,12 +60,14 @@ async function refreshBuilderWorkflows(
     { container },
     { judgeWorkflowsWithBuilderRows },
     registry,
-    { followRegisteredWorkflows },
+    { followRegisteredWorkflows, registriesAlike },
+    { recheckReleasesInWorkflowScopes },
   ] = await Promise.all([
     import("../../../di/container"),
     import("../../../di/load-dynamic-tables"),
     import("../../workflows/registry"),
     import("../../workflows/follow-registered"),
+    import("../../workflows/release-recheck-signal"),
   ]);
   if (!container.has("config")) return;
   const config = container.get<
@@ -94,9 +97,18 @@ async function refreshBuilderWorkflows(
       )
     );
   }
+  const previous = registry.currentWorkflowJudgement().registered;
   registry.publishWorkflowJudgement(judgement);
   await seedEntityPermissions(container, entity);
   await followRegisteredWorkflows(adapter, judgement.registered.values());
+  // A workflow attached, changed or switched turns the publish gate on, or withdraws approvals,
+  // for documents a scheduled release may already hold: those releases are checked again now, as
+  // a start checks them, so one that would publish an unapproved draft stops before its moment
+  // and its owner is told. Once the judgement is published and review state follows it, which is
+  // what the checks read; nothing where the save left every workflow and attachment as it was.
+  if (!registriesAlike(previous, judgement.registered)) {
+    await recheckReleasesInWorkflowScopes();
+  }
 }
 
 /**
