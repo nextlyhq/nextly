@@ -830,6 +830,39 @@ describe("the translation queue, per field", () => {
     }
   });
 
+  it("counts no document whose every field a collection read rule withholds, though the collection's own count finds it", async () => {
+    current = await createTestNextly({
+      collections: [
+        defineCollection({
+          slug: "memos",
+          localized: true,
+          // Readable in German, the language worked on, and in no other: the
+          // English source is withheld from every field of every row, so no
+          // field of theirs may be read, though each row itself may be.
+          access: { read: ({ locale }) => locale !== "en" },
+          fields: [text({ name: "body", localized: true })],
+        }),
+      ],
+      localization: { locales: ["en", "de"], defaultLocale: "en" },
+    });
+    const t = current;
+    await userWhoMay(t, "u1", "read", ["memos"]);
+    for (const body of ["Withheld", "Withheld too"]) {
+      await t.nextly.create({
+        collection: "memos",
+        locale: "en",
+        data: { body },
+      });
+    }
+
+    const { items, meta } = await queue("locale=de&state=missing");
+    expect(items).toEqual([]);
+    // The collection's own count finds both documents, whose German is blank.
+    // Neither holds a field the caller may read, so neither is work: the
+    // count is trusted for a page only that kept every row it read.
+    expect(meta.total).toBe(0);
+  });
+
   it("leaves a field a held draft stands in out of the missing work", async () => {
     const t = await boot(true);
     const { entry } = writerOf(t);

@@ -566,14 +566,19 @@ export const getTranslationQueue = withErrorHandler(async (req: Request) => {
         documents,
         readCount: docs.length,
         // The collection's own count, where every document it finds holds
-        // work the caller is shown. Otherwise the documents this page found,
-        // which the caller is shown: the count would also find documents
-        // whose only work is in a field the caller may not read. The rest of
-        // such a collection's work is counted as each later page finds it.
+        // work the caller is shown, and this page kept every row it read: a
+        // row the read's own rules left no readable field of is left out
+        // here while the count still finds it, and its count would say work
+        // is left that no page offers. Otherwise the documents this page
+        // found, which the caller is shown: the count would also find
+        // documents whose only work is in a field the caller may not read.
+        // The rest of such a collection's work is counted as each later page
+        // finds it.
         remaining:
           typeof result.data.totalDocs !== "number"
             ? null
-            : countShowsOnlyReadableWork(coll.slug)
+            : countShowsOnlyReadableWork(coll.slug) &&
+                documents.length === docs.length
               ? result.data.totalDocs
               : documents.length,
         ...(lastRow === undefined
