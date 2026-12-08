@@ -146,9 +146,7 @@ async function holdsThrough(
   }: {
     opener: Locator;
     popup: Locator;
-    using: (
-      popup: Locator
-    ) => Promise<{
+    using: (popup: Locator) => Promise<{
       pointer: Locator;
       change: () => Promise<void>;
       /**

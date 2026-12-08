@@ -65,7 +65,10 @@ export const placing = (ids: readonly string[]) => ({
 });
 
 /** A component's status, read in any status. */
-export async function statusOf(api: APIRequestContext, id: string): Promise<unknown> {
+export async function statusOf(
+  api: APIRequestContext,
+  id: string
+): Promise<unknown> {
   const read = await api.get(
     `${API}/collections/components/entries/${id}?status=all`
   );

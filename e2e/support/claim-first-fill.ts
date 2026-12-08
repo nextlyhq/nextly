@@ -57,7 +57,8 @@ function sameAreas(
   if (a === undefined) return false;
   const keys = Object.keys(b);
   return (
-    Object.keys(a).length === keys.length && keys.every(key => a[key] === b[key])
+    Object.keys(a).length === keys.length &&
+    keys.every(key => a[key] === b[key])
   );
 }
 

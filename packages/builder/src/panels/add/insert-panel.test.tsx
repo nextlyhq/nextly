@@ -2208,7 +2208,11 @@ describe("the component tier", () => {
     });
     expect(groups).toEqual([
       { heading: "Layout", mark: undefined, options: ["Box"] },
-      { heading: "Your components", mark: "Linked", options: ["Header, Linked"] },
+      {
+        heading: "Your components",
+        mark: "Linked",
+        options: ["Header, Linked"],
+      },
       { heading: "More blocks", mark: undefined, options: ["Text"] },
     ]);
     const header = tile("Header, Linked");

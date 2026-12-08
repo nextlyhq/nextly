@@ -1151,7 +1151,9 @@ describe("a Menu's row in Layers", () => {
     register();
     if (hasBlock("core/menu")) return;
     registerBlocks(
-      [{ ...base, name: "core/menu", editor: { label: "Menu", icon: "link" } }] as never,
+      [
+        { ...base, name: "core/menu", editor: { label: "Menu", icon: "link" } },
+      ] as never,
       { source: "layers-panel-test-menu" }
     );
   }
@@ -1159,7 +1161,7 @@ describe("a Menu's row in Layers", () => {
   const label = (id: string) =>
     readName(window.document.querySelector(`[data-nx-layer="${id}"]`));
 
-  it("is one row, \"Menu · 5 links\", whatever its links hold", () => {
+  it('is one row, "Menu · 5 links", whatever its links hold', () => {
     registerMenu();
     render(
       <Host
@@ -1186,7 +1188,9 @@ describe("a Menu's row in Layers", () => {
 
   it("counts one link as one, and says a menu with none has none", () => {
     registerMenu();
-    const { unmount } = render(<Host document={menuDocument([link("home")])} />);
+    const { unmount } = render(
+      <Host document={menuDocument([link("home")])} />
+    );
     expect(label("nav")).toBe("Menu · 1 link");
     unmount();
     render(<Host document={menuDocument([])} />);
@@ -1196,13 +1200,16 @@ describe("a Menu's row in Layers", () => {
   it("keeps a name the author gave it, with its count after", () => {
     registerMenu();
     render(
-      <Host document={menuDocument([link("home"), link("about")], "Main nav")} />
+      <Host
+        document={menuDocument([link("home"), link("about")], "Main nav")}
+      />
     );
     expect(label("nav")).toBe("Main nav · 2 links");
     // Cut where the count starts, so a narrow row keeps the count in view.
     expect(
-      window.document.querySelector('[data-nx-layer="nav"] .nx-layer-row__label-end')
-        ?.textContent
+      window.document.querySelector(
+        '[data-nx-layer="nav"] .nx-layer-row__label-end'
+      )?.textContent
     ).toBe(" · 2 links");
   });
 });

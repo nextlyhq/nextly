@@ -274,10 +274,7 @@ test.describe("a site with one header & footer", () => {
         canvas.y + canvas.height - 16
       );
     }
-    await expect(named).toHaveText(
-      "Site header & footer",
-      { timeout: 30_000 }
-    );
+    await expect(named).toHaveText("Site header & footer", { timeout: 30_000 });
     await expect
       .poll(async () => stored(page, "layouts", first ?? ""))
       .toBeNull();

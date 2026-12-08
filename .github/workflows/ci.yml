@@ -1974,10 +1974,30 @@ jobs:
           - { part: "suite 1 of 3", id: suite-1, specs: without, shard: 1/3 }
           - { part: "suite 2 of 3", id: suite-2, specs: without, shard: 2/3 }
           - { part: "suite 3 of 3", id: suite-3, specs: without, shard: 3/3 }
-          - { part: "page builder 1 of 3", id: page-builder-1, specs: only, shard: 1/3 }
-          - { part: "page builder 2 of 3", id: page-builder-2, specs: only, shard: 2/3 }
-          - { part: "page builder 3 of 3", id: page-builder-3, specs: only, shard: 3/3 }
-          - { part: "dev server and site modes", id: modes, specs: modes, shard: "" }
+          - {
+              part: "page builder 1 of 3",
+              id: page-builder-1,
+              specs: only,
+              shard: 1/3,
+            }
+          - {
+              part: "page builder 2 of 3",
+              id: page-builder-2,
+              specs: only,
+              shard: 2/3,
+            }
+          - {
+              part: "page builder 3 of 3",
+              id: page-builder-3,
+              specs: only,
+              shard: 3/3,
+            }
+          - {
+              part: "dev server and site modes",
+              id: modes,
+              specs: modes,
+              shard: "",
+            }
 
     # Job-wide, so every turbo here reads the cache the Restore step put in
     # `.turbo`, including the one `pnpm dev:app` runs inside the webServer.
@@ -2392,9 +2412,24 @@ jobs:
           - { part: "suite 1 of 3", id: suite-1, specs: without, shard: 1/3 }
           - { part: "suite 2 of 3", id: suite-2, specs: without, shard: 2/3 }
           - { part: "suite 3 of 3", id: suite-3, specs: without, shard: 3/3 }
-          - { part: "page builder 1 of 3", id: page-builder-1, specs: only, shard: 1/3 }
-          - { part: "page builder 2 of 3", id: page-builder-2, specs: only, shard: 2/3 }
-          - { part: "page builder 3 of 3", id: page-builder-3, specs: only, shard: 3/3 }
+          - {
+              part: "page builder 1 of 3",
+              id: page-builder-1,
+              specs: only,
+              shard: 1/3,
+            }
+          - {
+              part: "page builder 2 of 3",
+              id: page-builder-2,
+              specs: only,
+              shard: 2/3,
+            }
+          - {
+              part: "page builder 3 of 3",
+              id: page-builder-3,
+              specs: only,
+              shard: 3/3,
+            }
           - { part: "dev server", id: dev-server, specs: modes, shard: "" }
     env:
       TURBO_TOKEN: ${{ secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY != '' && secrets.TURBO_TOKEN || '' }}
