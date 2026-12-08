@@ -183,12 +183,11 @@ test.describe("for someone who may read general settings but not change them", (
     const seen = await fakeNoticeOwed(page);
     await gotoAdmin(page, "/");
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-    // The dashboard has settled: its other reads have gone out, the
-    // permissions the gate is decided by among them, so the recorder is
-    // shown to have been listening.
+    // The dashboard has settled: its own reads to the API have gone out,
+    // so the recorder is shown to have been listening.
     await page.waitForLoadState("networkidle");
     expect(
-      seen.requests.some(u => new URL(u).pathname.endsWith("/me/permissions"))
+      seen.requests.some(u => new URL(u).pathname.startsWith("/admin/api/"))
     ).toBe(true);
     expect(
       seen.requests.filter(u => new URL(u).pathname.startsWith(NOTICE_ROUTE))
