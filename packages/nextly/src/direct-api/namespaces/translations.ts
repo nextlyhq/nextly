@@ -28,6 +28,7 @@ import type { MutationResult } from "../types/shared";
 import type { NextlyContext } from "./context";
 import {
   accessOptions,
+  directApiActor,
   mergeConfig,
   runAsCaller,
   suppliedByCall,
@@ -133,7 +134,19 @@ function callerOf(ctx: NextlyContext, args: DirectAPIConfig): DocumentCaller {
     // A trusted call may still ask for the field rules, as whoever it names.
     enforceFieldAccess: fields.enforceFieldAccess,
     fieldAccessUser: fields.fieldAccessUser,
+    // Who a review is recorded as, where the call names someone, as a
+    // content write through the Direct API is (`directApiActor`).
+    ...actorOf(ctx, args),
   };
+}
+
+/** The actor the call names for a review's row, where it names one. */
+function actorOf(
+  ctx: NextlyContext,
+  args: DirectAPIConfig
+): Pick<DocumentCaller, "actor"> {
+  const actor = directApiActor(ctx.defaultConfig, args);
+  return actor === undefined ? {} : { actor };
 }
 
 export function createTranslationsNamespace(

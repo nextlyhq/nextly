@@ -551,7 +551,7 @@ function rowOf(row: Record<string, unknown>): NoticeRow {
 }
 
 /** A timestamp as a Date, whichever form the driver answered it in. */
-function dateOf(value: unknown): Date | null {
+export function dateOf(value: unknown): Date | null {
   if (value === null || value === undefined) return null;
   if (value instanceof Date) return value;
   if (typeof value === "string" || typeof value === "number") {

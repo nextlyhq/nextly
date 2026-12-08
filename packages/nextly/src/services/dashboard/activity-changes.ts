@@ -94,6 +94,16 @@ export function isStatusOnlyChange(metadata: unknown): boolean {
 }
 
 /**
+ * Whether the row records a review of a translation that wrote no text of it
+ * (`translation`: a suggestion dismissed, a translation kept as it is). It
+ * names the field it was of, but it is not a save of the document, so it is
+ * never read as one, joined to a run of saves or named as an entry's latest.
+ */
+export function isTranslationReview(metadata: unknown): boolean {
+  return typeof activityMetadataOf(metadata)?.translation === "string";
+}
+
+/**
  * Whether the row is a save of the document's content by whoever wrote it, the
  * row Continue where you left off names as the document's latest save, rather
  * than only a change to whether it is live.
@@ -112,6 +122,7 @@ export function isStatusOnlyChange(metadata: unknown): boolean {
 export function isContentSave(action: unknown, metadata: unknown): boolean {
   if (action === "create") return true;
   if (action !== "update") return false;
+  if (isTranslationReview(metadata)) return false;
   if (
     publishes(metadata) &&
     !changesStatus(metadata) &&
@@ -225,6 +236,8 @@ export function activityEventOf(
   if (row.action === "create") return "created";
   if (row.action === "delete") return "deleted";
   if (row.action !== "update") return undefined;
+  // A review of a translation is no save: it says what it was itself.
+  if (isTranslationReview(row.metadata)) return undefined;
   if (publishes(row.metadata)) return "published";
   if (changesStatus(row.metadata)) return "unpublished";
   if (updateLeavesOperationOpen(row)) return undefined;

@@ -41,8 +41,15 @@ const LOG_TABLES = ["activity_log", "audit_log"] as const;
 
 /** What one operation declares about itself. */
 export type Declared =
-  /** It changes state and writes one of these rows: kinds or namespaces. */
-  | { readonly records: readonly string[] }
+  /**
+   * It changes state and writes one of these rows: kinds or namespaces,
+   * where `withFacts` is given, with those facts among the row's own (a
+   * settings row's `area`, a content row's `translation`).
+   */
+  | {
+      readonly records: readonly string[];
+      readonly withFacts?: Readonly<Record<string, unknown>>;
+    }
   /**
    * It changes nothing; where `recordsItself` names rows, it writes one of
    * them, the record that it was made.
@@ -54,6 +61,12 @@ export interface ProbedOperation {
   readonly name: string;
   readonly declared: Declared;
   readonly run: () => Promise<void>;
+  /**
+   * What the operation needs made first, run before the tables are read, so
+   * the operation alone is judged: an upload started, before the confirm of
+   * it is run. What it writes is no part of the operation's verdict.
+   */
+  readonly prepare?: () => Promise<void>;
 }
 
 /** One operation's verdict, with what was seen. */
@@ -69,6 +82,14 @@ export interface Observation {
   readonly name: string;
   readonly changedTables: readonly string[];
   readonly rowsWritten: readonly string[];
+  /** The facts each row written keeps, beside what it records. */
+  readonly factsWritten: readonly WrittenRow[];
+}
+
+/** One log row an operation wrote: what it records, and its facts. */
+export interface WrittenRow {
+  readonly what: string;
+  readonly facts: Readonly<Record<string, unknown>>;
 }
 
 interface RawDb {
@@ -130,18 +151,33 @@ async function digests(
   return out;
 }
 
-/** Every log row by id, with what it records. */
-async function logRows(t: TestNextly): Promise<Map<string, string>> {
-  const out = new Map<string, string>();
+/** A stored row's metadata, decoded: JSON on PostgreSQL and MySQL, text on SQLite. */
+function factsOf(metadata: unknown): Record<string, unknown> {
+  const decoded: unknown =
+    typeof metadata === "string" ? JSON.parse(metadata) : metadata;
+  return decoded !== null && typeof decoded === "object"
+    ? (decoded as Record<string, unknown>)
+    : {};
+}
+
+/** Every log row by id, with what it records and its facts. */
+async function logRows(t: TestNextly): Promise<Map<string, WrittenRow>> {
+  const out = new Map<string, WrittenRow>();
   for (const row of await t.adapter.select<Record<string, unknown>>(
     "audit_log"
   )) {
-    out.set(`audit:${String(row.id)}`, String(row.kind));
+    out.set(`audit:${String(row.id)}`, {
+      what: String(row.kind),
+      facts: factsOf(row.metadata),
+    });
   }
   for (const row of await t.adapter.select<Record<string, unknown>>(
     "activity_log"
   )) {
-    out.set(`activity:${String(row.id)}`, String(row.collection));
+    out.set(`activity:${String(row.id)}`, {
+      what: String(row.collection),
+      facts: factsOf(row.metadata),
+    });
   }
   return out;
 }
@@ -157,15 +193,16 @@ export async function observe(
   await op.run();
   const stateAfter = await digests(t, tables);
   const logsAfter = await logRows(t);
+  const written = [...logsAfter]
+    .filter(([id]) => !logsBefore.has(id))
+    .map(([, row]) => row);
   return {
     name: op.name,
     changedTables: tables.filter(
       table => stateBefore.get(table) !== stateAfter.get(table)
     ),
-    rowsWritten: [...logsAfter]
-      .filter(([id]) => !logsBefore.has(id))
-      .map(([, what]) => what)
-      .sort(),
+    rowsWritten: written.map(row => row.what).sort(),
+    factsWritten: written,
   };
 }
 
@@ -184,8 +221,11 @@ export function judge(
       : { ...seen, verdict: "unrecorded" };
   }
   if (!changed) return { ...seen, verdict: "inert" };
-  const recorded = seen.rowsWritten.some(what =>
-    declared.records.includes(what)
+  const facts = Object.entries(declared.withFacts ?? {});
+  const recorded = seen.factsWritten.some(
+    row =>
+      declared.records.includes(row.what) &&
+      facts.every(([key, value]) => row.facts[key] === value)
   );
   return recorded ? undefined : { ...seen, verdict: "unrecorded" };
 }
@@ -202,6 +242,7 @@ export async function probeOperations(
   const observations: Observation[] = [];
   const findings: Finding[] = [];
   for (const op of ops) {
+    await op.prepare?.();
     const seen = await observe(t, tables, op);
     observations.push(seen);
     const finding = judge(op.declared, seen);

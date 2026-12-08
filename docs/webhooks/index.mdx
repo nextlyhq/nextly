@@ -347,7 +347,13 @@ good in a row. The run starts with its first failure, and any delivery that arri
   is queued with the switch-off and sent by the next background jobs run
   ([background jobs](/docs/jobs)); it needs an email provider
   ([email](/docs/guides/email)). It names the host only, because many webhook addresses
-  carry their secret in the path.
+  carry their secret in the path. It always goes: its switch in notification settings is
+  locked on.
+- **One Inbox alert.** The same people get one alert per endpoint, "Webhook failing" from
+  hour 12 and "Webhook disabled" once it is, which can't be dismissed and clears itself when
+  the endpoint is enabled or deleted, or a delivery arrives while it is only failing. The
+  endpoint's failed delivery alerts are fixed when it is disabled (see
+  [Who a disabled webhook alert reaches](/docs/notices#who-a-disabled-webhook-alert-reaches)).
 
 These limits are fixed. A delivery that was never sent doesn't count: a test send, one to an
 endpoint that is already disabled or deleted, and one whose event can't be sent.

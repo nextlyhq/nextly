@@ -9,12 +9,13 @@
  * written for. Handed the change's transaction, it is part of the change. A
  * failed sign-in, which hands none, keeps its row though its request fails.
  *
- * A row that cannot be stored never takes the change with it, on any dialect:
- * PostgreSQL's savepoint and SQLite's undo the insert alone, and on MySQL,
- * whose nested transactions join flat, the insert runs as a plain statement
- * of the change, which InnoDB undoes alone when it fails. So a database whose
- * security log is behind the code, as one deployed before `nextly migrate`
- * ran, still gives and takes roles, revokes keys and deletes users.
+ * A row that cannot be stored never takes the change with it where the write
+ * is not strict, on any dialect: PostgreSQL's savepoint and SQLite's undo the
+ * insert alone, and on MySQL the writer sets a savepoint of its own. A strict
+ * row (a person's change to people and their access) refuses its change,
+ * except where the security log is behind the code, as one deployed before
+ * `nextly migrate` ran: that database still gives and takes roles, revokes
+ * keys and deletes users.
  */
 import { randomUUID } from "node:crypto";
 
@@ -298,6 +299,42 @@ describe.each(getConfiguredTestDialects())(
         "user-created",
         "user-created",
       ]);
+    });
+
+    // A person's change to people and their access commits with its row or
+    // not at all: a log behind the code (above) is the one failure that keeps
+    // the change. Any other, here a log the database cannot find, refuses it.
+    it("refuses giving a role whose row the security log refuses for any other reason", async () => {
+      handle = await createTestNextly(dialect === "sqlite" ? {} : { dialect });
+      const admin = await makeUser(handle, "admin@example.com");
+      const person = await makeUser(handle, "person@example.com");
+      const role = await makeRole(handle, "desk-editor");
+      const services = new ServiceContainer(handle.adapter);
+      const by = { userId: admin, actor: { type: "user" as const, id: admin } };
+      await handle.adapter.executeQuery(
+        "ALTER TABLE audit_log RENAME TO audit_log_aside"
+      );
+      let outcome: unknown;
+      try {
+        outcome = await services.userRoles
+          .assignRoleToUser(person, role, { by })
+          .then(
+            given => (given.success ? "given" : "refused"),
+            () => "refused"
+          );
+      } finally {
+        await handle.adapter.executeQuery(
+          "ALTER TABLE audit_log_aside RENAME TO audit_log"
+        );
+      }
+      expect(outcome).toBe("refused");
+      const { userRoles } = getDialectTables();
+      expect(
+        await db()
+          .select({ id: userRoles.id })
+          .from(userRoles)
+          .where(eq(userRoles.userId, person))
+      ).toEqual([]);
     });
   }
 );

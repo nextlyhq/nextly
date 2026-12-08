@@ -329,7 +329,6 @@ const accepting = (path: string, source: string): SuggestionAcceptance => ({
       sourceFingerprint: valueFingerprint(source),
     },
   },
-  onWritten: async () => undefined,
 });
 
 /** Changes one row's values in one language, sending the whole list as a form does. */

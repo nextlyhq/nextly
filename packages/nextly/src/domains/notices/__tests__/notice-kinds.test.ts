@@ -10,9 +10,12 @@ import { z } from "zod";
 import { RELEASE_OVERDUE_NOTICE } from "../../releases/release-overdue-notice";
 import { RELEASE_STOPPED_NOTICE } from "../../releases/release-stopped-notice";
 import { WORKFLOW_NOTICE_KINDS } from "../../workflows/workflow-notices";
+import { SCHEDULED_WORK_NOTICE } from "../scheduled-work-notice";
+import { WEBHOOK_DISABLED_NOTICE } from "../webhook-disabled-notice";
 import {
   clearNoticeKindsForTests,
   defineNoticeKind,
+  isCriticalItem,
   registeredNoticeKind,
   registerNoticeKind,
   type NoticeKind,
@@ -108,6 +111,23 @@ describe("a kind's declared intent", () => {
       "a site email switch on a critical alert",
       { intent: "operational", critical: true, siteEmail: async () => "on" },
     ],
+    // Which items are critical is asked only of a critical kind.
+    [
+      "criticalWhen on an alert that is not critical",
+      { intent: "operational", criticalWhen: (): boolean => true },
+    ],
+    ["criticalWhen on an activity kind", { criticalWhen: (): boolean => true }],
+    ["quietRepeat on an activity kind", { quietRepeat: (): boolean => true }],
+    ["check on an activity kind", { check: async () => {} }],
+    // A switch nobody can turn off says why.
+    [
+      "email always on with no reason",
+      { intent: "operational", channels: { email: "always" } },
+    ],
+    [
+      "a reason for an email that is not always on",
+      { intent: "operational", channels: { emailAlwaysReason: "because" } },
+    ],
   ])("refuses %s, even cast past the types", (_what, fields) => {
     expect(() => defineNoticeKind(cast(fields))).toThrow();
   });
@@ -131,10 +151,30 @@ describe("a kind's declared intent", () => {
     expect(defineNoticeKind(alert)).toBe(alert);
   });
 
+  it("accepts an alert critical only for some items, and tells them apart", () => {
+    const alert = defineNoticeKind<{ late: boolean }>({
+      ...kind("test.items"),
+      intent: "operational",
+      critical: true,
+      criticalWhen: data => !data.late,
+      data: z.object({ late: z.boolean() }),
+    });
+    expect(isCriticalItem(alert, { late: true })).toBe(false);
+    expect(isCriticalItem(alert, { late: false })).toBe(true);
+    // Without criticalWhen, every item of a critical kind is critical.
+    const every = defineNoticeKind<{ late: boolean }>({
+      ...alert,
+      criticalWhen: undefined,
+    });
+    expect(isCriticalItem(every, { late: true })).toBe(true);
+  });
+
   // Every kind core registers today, by the registrations that register them.
   it.each([
     [RELEASE_STOPPED_NOTICE, "operational", true],
     [RELEASE_OVERDUE_NOTICE, "operational", true],
+    [WEBHOOK_DISABLED_NOTICE, "operational", false],
+    [SCHEDULED_WORK_NOTICE, "operational", true],
     ...WORKFLOW_NOTICE_KINDS.map(
       each =>
         [each, "activity", false] as [NoticeKind<unknown>, string, boolean]

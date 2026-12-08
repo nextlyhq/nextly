@@ -342,6 +342,24 @@ describe("the rest of the wording", () => {
     );
   });
 
+  it("names an agent through a key whose maker and key are both gone for a deleted API key", () => {
+    const actor = rowActor({
+      actorType: "apiKey",
+      actorId: "0123456789abcdef01234567",
+      agentName: "Cursor",
+    });
+    // Neither a maker nor a key name is left: the key is what is gone, not a
+    // person, so the row does not say a user was deleted.
+    expect(actorWording(actor, {})).toBe("Cursor, for a deleted API key");
+    expect(actorWording(actor, { name: null, forPerson: null })).toBe(
+      "Cursor, for a deleted API key"
+    );
+    // The control: while the key stands, it is named.
+    expect(actorWording(actor, { name: "Website build" })).toBe(
+      "Cursor, for API key Website build"
+    );
+  });
+
   it("words a deployment with no commit, and a machine", () => {
     expect(
       actorWording(
