@@ -186,7 +186,9 @@ export async function firstAdminUsageStart(
 }
 
 /**
- * Store the first administrator's choice, as the account is made.
+ * Store the first administrator's choice from the first-admin screen, as the
+ * account is made, through {@link storeFirstAdminSwitch}, the one writer of a
+ * first administrator's switch.
  *
  * The choice sent is kept as given: the installer's "no" only set where the
  * switch started, so a person who ticked it again is stored on. With no
@@ -194,10 +196,6 @@ export async function firstAdminUsageStart(
  * starts. While a server variable locks it, the screen could not change it,
  * so it is stored where it starts rather than as the forced off: removing the
  * variable later gives back the person's or the installer's setting.
- *
- * Overwrites any value already there: the first administrator is the one
- * who decides. Who made the choice is not stored, since the account does not
- * exist yet; `via` records that it was the first administrator.
  *
  * @experimental
  */
@@ -210,14 +208,11 @@ export async function saveFirstAdminChoice(
     lockedBy === null && input.requested !== undefined
       ? input.requested
       : usageSwitchStart(input.env);
-  const record: StoredSwitch = {
-    changeId: randomUUID(),
+  await storeFirstAdminSwitch(meta, {
     enabled,
-    changedAt: (input.now ?? new Date()).toISOString(),
-    changedBy: null,
     via: "first-admin",
-  };
-  await meta.set(USAGE_META_KEYS.enabled, record);
+    now: input.now,
+  });
 }
 
 /** What {@link changeUsageSwitch} reads and writes through. */
