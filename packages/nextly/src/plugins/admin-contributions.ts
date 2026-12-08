@@ -152,25 +152,29 @@ export type PluginHeaderContributions =
   | PluginHeaderUserMenuContributions;
 
 /**
- * @experimental Where a plugin's admin surfaces appear in the sidebar.
+ * @experimental Where one of a plugin's menu items, or one of its pages,
+ * appears in the admin menu: `"standalone"` in the main menu, as the plugin's
+ * own item and panel (drawn with the icon it declares in
+ * `contributes.admin.appearance`); inside `"collections"`, `"singles"`,
+ * `"users"` (the Users group of the Settings menu) or `"settings"`; or
+ * `"none"`, in no menu, by choice.
  *
  * A closed vocabulary rather than a free string, so a typo is a compile error
- * instead of a page that quietly appears nowhere. `"standalone"` gives the
- * plugin its own top-level entry, drawn with the icon it declares in
- * `contributes.admin.appearance`.
+ * instead of a page that quietly appears nowhere. There is no Plugins place.
  *
  * Omitting it is the common case and is not the same as choosing a default:
  * an absent value defers to the plugin's own `placement`, so a plugin that has
- * already said where it lives does not repeat itself per page.
+ * already said where it lives does not repeat itself per item. An item whose
+ * plugin names no place either gets no menu link, and a development start
+ * warns about its page.
  */
 export type PluginNavSection =
-  | "dashboard"
+  | "standalone"
   | "collections"
   | "singles"
-  | "media"
-  | "plugins"
+  | "users"
   | "settings"
-  | "standalone";
+  | "none";
 
 /**
  * @experimental A heading in a standalone plugin's own panel, which the items
@@ -304,8 +308,11 @@ export interface PluginMenuItemFields {
   /** Hide the item unless the current user holds this permission (client-gated, D36). */
   requiredPermission?: PermissionSlug;
   /**
-   * @experimental Which sidebar section lists this item. Defers to the
-   * plugin's own `placement` when omitted.
+   * @experimental The place this item is drawn in (`PluginNavSection`),
+   * chosen per item. Defers to the plugin's own `placement` when omitted. A
+   * site can move it in `admin.pluginOverrides[<plugin>].items[<to>]`. A
+   * place never grants access: `requiredPermission` and the page's own
+   * permission decide who sees it.
    */
   section?: PluginNavSection;
   /**
@@ -332,7 +339,11 @@ export interface PluginAdminPage {
   requiredPermission?: PermissionSlug;
   /**
    * @experimental Which sidebar section is selected while this page is open.
-   * Defers to the plugin's own `placement` when omitted.
+   * When omitted, the page takes the place of a menu item linking to it, and
+   * without one, the plugin's own `placement`. A page that lands in no place
+   * this way, and does not name `"none"`, is warned about at a development
+   * start: it opens only by its address, from links inside the plugin's own
+   * pages, and, as the plugin's main page, from its "Open".
    *
    * The page's URL is namespaced under the plugin, so without this the rail
    * could only ever say "Plugins" — a plugin that lives under Settings would

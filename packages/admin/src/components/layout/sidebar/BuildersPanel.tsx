@@ -13,7 +13,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useId, useMemo, useState, type JSX } from "react";
 
-import { PluginMenuItems } from "@admin/components/features/dashboard/PluginMenuItems";
 import { ChevronRight, Lock, Plus } from "@admin/components/icons";
 import { SectionErrorFallback } from "@admin/components/shared/error-fallbacks/SectionErrorFallback";
 import { Link } from "@admin/components/ui/link";
@@ -440,13 +439,6 @@ function BuildersPanelView({
           />
         </section>
       )}
-      {/* The plugin menu items placed in the builders. */}
-      <PluginMenuItems
-        isActive={isActive}
-        section="builders"
-        search={search}
-        asMenu
-      />
       {schemaChangesShown && (
         <div className="mt-auto border-t border-border pt-2">
           <EntryLink

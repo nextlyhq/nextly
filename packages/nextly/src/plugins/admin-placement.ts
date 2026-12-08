@@ -1,9 +1,9 @@
 /**
  * Admin Placement Constants
  *
- * Typed constants for valid admin sidebar placement sections.
- * Plugin developers use these to declare where their plugin
- * renders in the admin sidebar with full TypeScript autocomplete.
+ * Typed constants for the places a plugin's admin menu items can be drawn.
+ * Plugin developers use these to declare where their items appear in the
+ * admin menu with full TypeScript autocomplete.
  *
  * @module plugins/admin-placement
  * @since 1.0.0
@@ -24,40 +24,50 @@
  */
 
 /**
- * Valid sidebar placement sections for plugins.
+ * The places a plugin's menu items can be drawn.
  *
- * Use these constants when specifying `admin.placement` in a plugin definition.
- * Each value maps to a built-in sidebar section in the admin UI.
+ * Use these constants for `admin.placement` (the place of every item that
+ * names none of its own) and for a menu item's own `section`.
+ *
+ * There is no Plugins place: an item that names no place, and whose plugin
+ * names none, gets no menu link. Its page still opens by its address, from
+ * links inside the plugin's own pages, and, when it is the plugin's main page,
+ * from the plugin's "Open"; a development start warns about it.
  *
  * @example
  * ```typescript
  * // Place plugin items alongside collections
  * admin: { placement: AdminPlacement.COLLECTIONS }
  *
- * // Place plugin items in the Users inner sidebar
+ * // Place plugin items in the Users group of the Settings menu
  * admin: { placement: AdminPlacement.USERS }
  * ```
  */
 export const AdminPlacement = {
-  /** Plugin items appear in the Collections sidebar section */
-  COLLECTIONS: "collections",
-  /** Plugin items appear in the Singles sidebar section */
-  SINGLES: "singles",
-  /** Plugin items appear in the Users inner sidebar (alongside Users, User Fields, Roles) */
-  USERS: "users",
-  /** Plugin items appear in the Settings inner sidebar (alongside General, API Keys, etc.) */
-  SETTINGS: "settings",
-  /** Plugin items appear in the dedicated Plugins sidebar section (default) */
-  PLUGINS: "plugins",
-  /** Plugin gets its own top-level icon in the sidebar (requires appearance.icon) */
+  /** In the main menu, as the plugin's own item and panel, after `admin.after`. */
   STANDALONE: "standalone",
+  /** Inside Collections. */
+  COLLECTIONS: "collections",
+  /** Inside Singles. */
+  SINGLES: "singles",
+  /** Inside Users (the Users group of the Settings menu). */
+  USERS: "users",
+  /** Inside Settings. */
+  SETTINGS: "settings",
+  /**
+   * In no menu, by choice. The page still opens by its address and from
+   * links inside the plugin's own pages, and no start-up warning is given.
+   *
+   * @experimental
+   */
+  NONE: "none",
 } as const;
 
 /**
- * Type representing valid admin sidebar placement values.
+ * Type representing valid admin menu places.
  *
  * Derived from the `AdminPlacement` constants object.
- * Accepts: `"collections"` | `"singles"` | `"users"` | `"settings"` | `"plugins"` | `"standalone"`
+ * Accepts: `"standalone"` | `"collections"` | `"singles"` | `"users"` | `"settings"` | `"none"`
  */
 export type AdminPlacement =
   (typeof AdminPlacement)[keyof typeof AdminPlacement];

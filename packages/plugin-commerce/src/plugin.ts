@@ -233,6 +233,8 @@ export function commerce(options: CommerceOptions): PluginDefinition {
     // build carries every API it calls.
     nextly: `>=${PLUGIN_VERSION}`,
     schemaVersion: SCHEMA_VERSION,
+    // Its catalogue is content, listed with the site's collections.
+    admin: { placement: "collections" },
     init(ctx) {
       installed = ctx;
       rememberInstalled(ctx);

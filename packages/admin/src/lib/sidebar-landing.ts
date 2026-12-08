@@ -14,6 +14,7 @@ import {
   filterCollectionItems,
   filterSingleItems,
 } from "@admin/lib/permissions/authorization";
+import { resolveCollectionPlacement } from "@admin/lib/plugins/collection-placement";
 import type { AdminBranding, PluginMetadata } from "@admin/types/branding";
 import type { ApiCollection, ApiSingle } from "@admin/types/entities";
 import type { AdminCapabilities } from "@admin/types/permissions";
@@ -50,7 +51,9 @@ interface SinglesLandingDeps {
  *     the section (`lib/content-groups`), so it never takes a collection out
  *   - is a plugin AND its plugin metadata `placement === "collections"`
  *
- * Hidden collections (`admin.hidden === true`) are always excluded.
+ * A plugin collection placed anywhere else, or nowhere, is not: no Plugins
+ * panel lists it instead. Hidden collections (`admin.hidden === true`) are
+ * always excluded.
  */
 function isInCollectionsSection(
   collection: ApiCollection,
@@ -60,14 +63,10 @@ function isInCollectionsSection(
   const group = collection.admin?.sidebarGroup;
   if (group === "collections") return true;
   if (!collection.admin?.isPlugin) return true;
-  if (collection.admin?.isPlugin) {
-    const meta = pluginMetadata?.find(p =>
-      (p.collections ?? []).includes(collection.name)
-    );
-    const placement = meta?.placement ?? meta?.group;
-    return placement === "collections";
-  }
-  return false;
+  return (
+    resolveCollectionPlacement(collection.name, pluginMetadata) ===
+    "collections"
+  );
 }
 
 /**

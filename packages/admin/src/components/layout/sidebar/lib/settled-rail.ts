@@ -46,8 +46,9 @@ export function railEntryDecided(
     case CONTENT_RAIL_ID:
       return !pending.content;
     case "plugins":
-      // The settings grant shows it, and otherwise a visible plugin-owned collection.
-      return !pending.permissions && !pending.content;
+      // The settings grant shows it, and otherwise a plugin settings page the reader may open,
+      // which the plugins in the workspace answer name.
+      return !pending.permissions && !pending.workspace;
     case "media":
     case "settings":
       return !pending.permissions;

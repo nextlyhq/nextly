@@ -3,8 +3,13 @@ import { describe, expect, it, vi } from "vitest";
 import type { PluginDefinition } from "./plugin-context";
 import {
   pluginLandingWarnings,
+  pluginPlaceWarnings,
   reportPluginLandingWarnings,
   resolvePluginLanding,
+  resolvePluginSettingsPage,
+  resolvedItemPlace,
+  resolvedPagePlace,
+  resolvedPluginPlacement,
 } from "./plugin-landing";
 
 /**
@@ -288,5 +293,411 @@ describe("reportPluginLandingWarnings", () => {
       host
     );
     expect(host.warn).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * `@acme/places` (admin slug `acme-places`), with the pages `overview`,
+ * `settings` and `import`, a `notes` collection, and whatever placement and
+ * menu a test gives it.
+ */
+function placesPlugin(
+  extra: Partial<{
+    placement: string;
+    menu: Array<{
+      label: string;
+      to: string;
+      section?: string;
+      collection?: string;
+      children?: Array<{ label: string; to: string }>;
+    }>;
+    pageSections: Record<string, string>;
+    settingsPage: string;
+    landing: string;
+    enabled: boolean;
+  }> = {}
+): PluginDefinition {
+  return {
+    name: "@acme/places",
+    version: "1.0.0",
+    nextly: "*",
+    ...(extra.enabled === undefined ? {} : { enabled: extra.enabled }),
+    admin: {
+      ...(extra.placement === undefined ? {} : { placement: extra.placement }),
+      ...(extra.settingsPage === undefined
+        ? {}
+        : { settingsPage: extra.settingsPage }),
+      ...(extra.landing === undefined ? {} : { landing: extra.landing }),
+    },
+    contributes: {
+      collections: [{ slug: "notes" } as never],
+      admin: {
+        pages: ["overview", "settings", "import"].map(path => ({
+          path,
+          component: "@acme/places/admin#Page",
+          ...(extra.pageSections?.[path] === undefined
+            ? {}
+            : { section: extra.pageSections[path] }),
+        })),
+        ...(extra.menu ? { menu: extra.menu } : {}),
+      },
+    },
+  } as unknown as PluginDefinition;
+}
+
+const OVERVIEW = "/admin/plugins/acme-places/overview";
+const SETTINGS = "/admin/plugins/acme-places/settings";
+
+describe("resolvedPluginPlacement", () => {
+  it("names no place when neither the site nor the plugin names one", () => {
+    expect(resolvedPluginPlacement(placesPlugin(), undefined)).toBe("none");
+  });
+
+  it("reads the retired Plugins place as no place", () => {
+    expect(
+      resolvedPluginPlacement(placesPlugin({ placement: "plugins" }), undefined)
+    ).toBe("none");
+    expect(
+      resolvedPluginPlacement(placesPlugin({ placement: "settings" }), {
+        placement: "plugins" as never,
+      })
+    ).toBe("none");
+  });
+
+  it("keeps each named place, the site's override winning", () => {
+    for (const place of [
+      "standalone",
+      "collections",
+      "singles",
+      "users",
+      "settings",
+      "none",
+    ]) {
+      expect(
+        resolvedPluginPlacement(placesPlugin({ placement: place }), undefined)
+      ).toBe(place);
+    }
+    expect(
+      resolvedPluginPlacement(placesPlugin({ placement: "standalone" }), {
+        placement: "users",
+      })
+    ).toBe("users");
+  });
+});
+
+describe("resolvedItemPlace", () => {
+  const item = { label: "Settings", to: SETTINGS };
+
+  it("takes the item's own place over its plugin's", () => {
+    expect(
+      resolvedItemPlace(
+        placesPlugin({ placement: "standalone" }),
+        { ...item, section: "settings" },
+        undefined
+      )
+    ).toEqual({ place: "settings", named: true });
+  });
+
+  it("defers to the plugin's place, and to no place without one", () => {
+    expect(
+      resolvedItemPlace(placesPlugin({ placement: "users" }), item, undefined)
+    ).toEqual({ place: "users", named: true });
+    expect(resolvedItemPlace(placesPlugin(), item, undefined)).toEqual({
+      place: "none",
+      named: false,
+    });
+  });
+
+  it("reads Plugins, and a section no longer offered, as no place", () => {
+    for (const section of ["plugins", "dashboard", "media"]) {
+      expect(
+        resolvedItemPlace(
+          placesPlugin({ placement: "standalone" }),
+          // A value a JavaScript plugin or an older one may still write.
+          { ...item, section: section as never },
+          undefined
+        )
+      ).toEqual({ place: "none", named: false });
+    }
+  });
+
+  it("counts an explicit none as a named place", () => {
+    expect(
+      resolvedItemPlace(
+        placesPlugin({ placement: "standalone" }),
+        { ...item, section: "none" },
+        undefined
+      )
+    ).toEqual({ place: "none", named: true });
+  });
+
+  it("lets the site move one item, by its address, over everything else", () => {
+    const plugin = placesPlugin({ placement: "standalone" });
+    const override = {
+      placement: "settings" as const,
+      items: { [SETTINGS]: { placement: "standalone" as const } },
+    };
+    expect(
+      resolvedItemPlace(plugin, { ...item, section: "users" }, override)
+    ).toEqual({ place: "standalone", named: true });
+    // Another item follows the whole-plugin override.
+    expect(resolvedItemPlace(plugin, { to: OVERVIEW }, override)).toEqual({
+      place: "settings",
+      named: true,
+    });
+  });
+
+  it("lets the site move the whole plugin, where an item names no place of its own", () => {
+    expect(
+      resolvedItemPlace(placesPlugin({ placement: "standalone" }), item, {
+        placement: "singles",
+      })
+    ).toEqual({ place: "singles", named: true });
+  });
+});
+
+describe("resolvedPagePlace", () => {
+  it("takes the place of a menu item linking to the page", () => {
+    const plugin = placesPlugin({
+      placement: "standalone",
+      menu: [{ label: "Settings", to: SETTINGS, section: "settings" }],
+    });
+    expect(resolvedPagePlace(plugin, { path: "settings" }, undefined)).toEqual({
+      place: "settings",
+      named: true,
+    });
+  });
+
+  it("follows a child item's parent", () => {
+    const plugin = placesPlugin({
+      menu: [
+        {
+          label: "Places",
+          to: OVERVIEW,
+          section: "users",
+          children: [{ label: "Settings", to: `${SETTINGS}?tab=general` }],
+        },
+      ],
+    });
+    expect(resolvedPagePlace(plugin, { path: "settings" }, undefined)).toEqual({
+      place: "users",
+      named: true,
+    });
+  });
+
+  it("without a placed item, takes its own section, then its plugin's place", () => {
+    const plugin = placesPlugin({
+      placement: "standalone",
+      pageSections: { import: "settings" },
+    });
+    expect(
+      resolvedPagePlace(
+        plugin,
+        { path: "import", section: "settings" },
+        undefined
+      )
+    ).toEqual({
+      place: "settings",
+      named: true,
+    });
+    expect(resolvedPagePlace(plugin, { path: "overview" }, undefined)).toEqual({
+      place: "standalone",
+      named: true,
+    });
+  });
+
+  it("has no place when nothing names one", () => {
+    expect(
+      resolvedPagePlace(placesPlugin(), { path: "overview" }, undefined)
+    ).toEqual({ place: "none", named: false });
+  });
+});
+
+describe("pluginPlaceWarnings", () => {
+  const noCollectionPlace = (slug: string) =>
+    `Plugin @acme/places's collection ${slug} has no place in the menu. ` +
+    `Name a place in its admin config (admin.placement) to show it.`;
+  const noPlace = (page: string) =>
+    `Plugin @acme/places's page ${page} has no place in the menu. ` +
+    `It opens only from Installed. Name a place in its admin menu to show it.`;
+
+  it("warns in development for each page with no place, in the words developers see", () => {
+    const plugin = placesPlugin({
+      menu: [{ label: "Settings", to: SETTINGS, section: "settings" }],
+    });
+    expect(pluginPlaceWarnings([plugin], undefined, "development")).toEqual([
+      {
+        kind: "plugin-page-no-place",
+        plugin: "@acme/places",
+        message: noPlace("overview"),
+      },
+      {
+        kind: "plugin-page-no-place",
+        plugin: "@acme/places",
+        message: noPlace("import"),
+      },
+      {
+        kind: "plugin-collection-no-place",
+        plugin: "@acme/places",
+        message: noCollectionPlace("notes"),
+      },
+    ]);
+  });
+
+  it("warns for a page whose only place was Plugins, from the site's override too", () => {
+    const named = placesPlugin({ placement: "standalone" });
+    const warnings = pluginPlaceWarnings(
+      [named],
+      { "acme-places": { placement: "plugins" as never } },
+      "development"
+    );
+    expect(warnings.map(w => w.message)).toEqual([
+      noPlace("overview"),
+      noPlace("settings"),
+      noPlace("import"),
+      noCollectionPlace("notes"),
+    ]);
+  });
+
+  it("is silent for pages that have a place, or are put nowhere by choice", () => {
+    const quiet = [
+      placesPlugin({ placement: "standalone" }),
+      placesPlugin({ placement: "none" }),
+      placesPlugin({
+        placement: "settings",
+        menu: [{ label: "Overview", to: OVERVIEW, section: "none" }],
+      }),
+      placesPlugin({ enabled: false }),
+    ];
+    for (const plugin of quiet) {
+      expect(pluginPlaceWarnings([plugin], undefined, "development")).toEqual(
+        []
+      );
+    }
+  });
+
+  it("warns for an item that names a retired place, though its page has a place", () => {
+    const plugin = placesPlugin({
+      placement: "standalone",
+      menu: [{ label: "Overview", to: OVERVIEW, section: "plugins" }],
+    });
+    expect(pluginPlaceWarnings([plugin], undefined, "development")).toEqual([
+      {
+        kind: "plugin-item-retired-place",
+        plugin: "@acme/places",
+        message:
+          `Plugin @acme/places's menu item ${OVERVIEW} names "plugins", which ` +
+          `is not a place, so it has no menu link. Name a place for it: ` +
+          `standalone, collections, singles, users, settings or none.`,
+      },
+    ]);
+    // The site's override for the item, too.
+    const overridden = pluginPlaceWarnings(
+      [
+        placesPlugin({
+          placement: "standalone",
+          menu: [{ label: "Overview", to: OVERVIEW }],
+        }),
+      ],
+      {
+        "acme-places": {
+          items: { [OVERVIEW]: { placement: "plugins" as never } },
+        },
+      },
+      "development"
+    );
+    expect(overridden.map(w => w.kind)).toEqual(["plugin-item-retired-place"]);
+  });
+
+  it("does not warn about a collection a placed menu item links to, or one put nowhere by choice", () => {
+    const linked = placesPlugin({
+      menu: [
+        { label: "Notes", to: "/admin/collections/notes", section: "settings" },
+        { label: "Overview", to: OVERVIEW, section: "settings" },
+        { label: "Settings", to: SETTINGS, section: "settings" },
+        {
+          label: "Import",
+          to: "/admin/plugins/acme-places/import",
+          section: "settings",
+        },
+      ],
+    });
+    expect(pluginPlaceWarnings([linked], undefined, "development")).toEqual([]);
+    const nowhere = placesPlugin({ placement: "none" });
+    expect(pluginPlaceWarnings([nowhere], undefined, "development")).toEqual(
+      []
+    );
+  });
+
+  it("is silent outside development", () => {
+    expect(
+      pluginPlaceWarnings([placesPlugin()], undefined, "production")
+    ).toEqual([]);
+  });
+
+  it("refuses a settings page the plugin does not register, and says so", () => {
+    const plugin = placesPlugin({
+      placement: "standalone",
+      settingsPage: "/admin/plugins/acme-places/preferences",
+    });
+    expect(pluginPlaceWarnings([plugin], undefined, "development")).toEqual([
+      {
+        kind: "plugin-settings-page-unknown",
+        plugin: "@acme/places",
+        message:
+          `Plugin "@acme/places"'s admin.settingsPage names ` +
+          `"/admin/plugins/acme-places/preferences", which is not one of its ` +
+          `pages (/admin/plugins/acme-places/<path>). It is ignored.`,
+      },
+    ]);
+  });
+});
+
+describe("resolvePluginSettingsPage", () => {
+  it("resolves one of the plugin's own pages, wherever it is placed", () => {
+    expect(
+      resolvePluginSettingsPage(placesPlugin({ settingsPage: SETTINGS }))
+    ).toEqual({ kind: "resolved", href: SETTINGS });
+  });
+
+  it("refuses a page the plugin does not register, or a collection", () => {
+    for (const declared of [
+      "/admin/plugins/acme-places/preferences",
+      "/admin/plugins/other/settings",
+      "/admin/collections/notes",
+    ]) {
+      expect(
+        resolvePluginSettingsPage(placesPlugin({ settingsPage: declared }))
+      ).toEqual({ kind: "unknown", declared, source: "plugin" });
+    }
+  });
+
+  it("is unset when the plugin names none", () => {
+    expect(resolvePluginSettingsPage(placesPlugin())).toEqual({
+      kind: "unset",
+    });
+  });
+});
+
+describe("reportPluginLandingWarnings, with places", () => {
+  it("reports the place warnings beside the landing warnings", () => {
+    const host = {
+      debug: vi.fn(),
+      info: vi.fn(),
+      warn: vi.fn(),
+      error: vi.fn(),
+    };
+    reportPluginLandingWarnings(
+      [placesPlugin()],
+      undefined,
+      "development",
+      host
+    );
+    expect(host.warn.mock.calls.map(call => call[1])).toEqual([
+      { kind: "plugin-page-no-place", plugin: "@acme/places" },
+      { kind: "plugin-page-no-place", plugin: "@acme/places" },
+      { kind: "plugin-page-no-place", plugin: "@acme/places" },
+      { kind: "plugin-collection-no-place", plugin: "@acme/places" },
+    ]);
   });
 });

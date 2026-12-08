@@ -168,6 +168,25 @@ describe("getSidebarCollectionsForLanding", () => {
     });
     expect(withMeta.map(c => c.name).sort()).toEqual(["forms", "posts"]);
   });
+
+  it.each(["none", "plugins"])(
+    "excludes a plugin collection whose plugin is placed %s",
+    placement => {
+      const result = getSidebarCollectionsForLanding(
+        [makeCollection("posts"), makeCollection("forms", { isPlugin: true })],
+        {
+          branding: {
+            plugins: [
+              { name: "form-builder", collections: ["forms"], placement },
+            ],
+          },
+          capabilities: superAdmin,
+          pinnedCollections: new Set(),
+        }
+      );
+      expect(result.map(c => c.name)).toEqual(["posts"]);
+    }
+  );
 });
 
 describe("getSidebarCollectionsForLanding with Content menu groups", () => {
