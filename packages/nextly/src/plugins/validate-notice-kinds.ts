@@ -131,6 +131,14 @@ function assertPluginKind(plugin: string, kind: AnyPluginNoticeKind): void {
       { expectedPrefix: prefix }
     );
   }
+  assertReachesPeople(plugin, kind);
+}
+
+/**
+ * How a plugin's kind reaches people, for `assertPluginKind`: an email timing
+ * core keeps for a plugin's item, and an audience always.
+ */
+function assertReachesPeople(plugin: string, kind: AnyPluginNoticeKind): void {
   // Core sends a plugin's item an hour after it if it is still unread; it
   // sends nothing at once, which is for critical alerts, and no hourly or
   // daily summaries yet. A kind saying otherwise would be shown to people

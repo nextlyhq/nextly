@@ -128,49 +128,6 @@ export interface PluginNoticesApi {
 
 /** The `ctx.notices` of the plugin booted as `plugin`. */
 export function createPluginNotices(plugin: string): PluginNoticesApi {
-  /** Run one call, logging its failure with the plugin and kind. */
-  async function logged<R>(
-    operation: "record" | "resolve",
-    kind: unknown,
-    work: () => Promise<R>
-  ): Promise<R> {
-    try {
-      return await work();
-    } catch (error) {
-      getNextlyLogger().warn({
-        kind: "plugin-notice-failed",
-        message: `Plugin "${plugin}" could not ${operation} an Inbox item; its own work is not undone`,
-        plugin,
-        operation,
-        noticeKind: keyOf(kind),
-        error: error instanceof Error ? error.message : String(error),
-      });
-      throw error;
-    }
-  }
-
-  /**
-   * The registered kind behind `kind`, refused unless this plugin declared
-   * it. The registered one is used from here on, so what is written is
-   * judged by the declaration the start checked.
-   */
-  function ownKind(kind: unknown): NoticeKind<unknown> {
-    const key = keyOf(kind);
-    const registered =
-      key === undefined ? undefined : registeredNoticeKind(key);
-    if (
-      key === undefined ||
-      registered === undefined ||
-      noticeKindPlugin(key) !== plugin
-    ) {
-      throw NextlyError.invalidInput({
-        message: `The Inbox kind "${String(key)}" isn't one plugin "${plugin}" declares in contributes.notices.`,
-        logContext: { plugin, noticeKind: key },
-      });
-    }
-    return registered;
-  }
-
   function record<TData>(
     kind: PluginActivityNoticeKind<TData>,
     input: PluginActivityNoticeInput<TData>
@@ -183,35 +140,85 @@ export function createPluginNotices(plugin: string): PluginNoticesApi {
     kind: unknown,
     input: RecordInput
   ): Promise<PluginNoticeRecordResult> {
-    return logged("record", kind, () => recordOwn(ownKind(kind), input));
+    return logged(plugin, "record", kind, () =>
+      recordOwn(ownKind(plugin, kind), input)
+    );
   }
 
   return {
     record,
     resolve: (kind, input) =>
-      logged("resolve", kind, async () => {
-        const own = ownKind(kind);
-        if (own.intent !== "operational") {
-          throw NextlyError.invalidInput({
-            message: `The Inbox kind "${own.key}" isn't an alert, so nothing of it is fixed.`,
-            logContext: { plugin, noticeKind: own.key },
-          });
-        }
-        const service = getService("noticesService");
-        if (!(await service.ready())) return 0;
-        const target = {
-          kind: own,
-          subjectId: input.subjectId,
-          ...(input.occurrence === undefined
-            ? {}
-            : { occurrence: input.occurrence }),
-        };
-        if (input.tx === undefined) return service.resolve(target);
-        return linkedTransaction(input.tx, "notices.resolve").run(tx =>
-          service.resolve(target, tx)
-        );
-      }),
+      logged(plugin, "resolve", kind, () =>
+        resolveOwn(ownKind(plugin, kind), input)
+      ),
   };
+}
+
+/** Run one of `plugin`'s calls, logging its failure with the plugin and kind. */
+async function logged<R>(
+  plugin: string,
+  operation: "record" | "resolve",
+  kind: unknown,
+  work: () => Promise<R>
+): Promise<R> {
+  try {
+    return await work();
+  } catch (error) {
+    getNextlyLogger().warn({
+      kind: "plugin-notice-failed",
+      message: `Plugin "${plugin}" could not ${operation} an Inbox item; its own work is not undone`,
+      plugin,
+      operation,
+      noticeKind: keyOf(kind),
+      error: error instanceof Error ? error.message : String(error),
+    });
+    throw error;
+  }
+}
+
+/**
+ * The registered kind behind `kind`, refused unless `plugin` declared it.
+ * The registered one is used from here on, so what is written is judged by
+ * the declaration the start checked.
+ */
+function ownKind(plugin: string, kind: unknown): NoticeKind<unknown> {
+  const key = keyOf(kind);
+  const registered = key === undefined ? undefined : registeredNoticeKind(key);
+  if (
+    key === undefined ||
+    registered === undefined ||
+    noticeKindPlugin(key) !== plugin
+  ) {
+    throw NextlyError.invalidInput({
+      message: `The Inbox kind "${String(key)}" isn't one plugin "${plugin}" declares in contributes.notices.`,
+      logContext: { plugin, noticeKind: key },
+    });
+  }
+  return registered;
+}
+
+/** Fix an alert of a kind already found to be the plugin's own. */
+async function resolveOwn(
+  kind: NoticeKind<unknown>,
+  input: { subjectId: string; occurrence?: string; tx?: PluginTransaction }
+): Promise<number> {
+  if (kind.intent !== "operational") {
+    throw NextlyError.invalidInput({
+      message: `The Inbox kind "${kind.key}" isn't an alert, so nothing of it is fixed.`,
+      logContext: { noticeKind: kind.key },
+    });
+  }
+  const service = getService("noticesService");
+  if (!(await service.ready())) return 0;
+  const target = {
+    kind,
+    subjectId: input.subjectId,
+    ...(input.occurrence === undefined ? {} : { occurrence: input.occurrence }),
+  };
+  if (input.tx === undefined) return service.resolve(target);
+  return linkedTransaction(input.tx, "notices.resolve").run(tx =>
+    service.resolve(target, tx)
+  );
 }
 
 /** Either record input, as a call from plain JavaScript may pass it. */
@@ -240,30 +247,7 @@ async function recordOwn(
   const service = getService("noticesService");
   // Without the table (before `nextly migrate`), nothing is written.
   if (!(await service.ready())) return { recorded: 0 };
-  let people: string[];
-  if (kind.intent === "operational") {
-    if (input.to !== undefined || input.tx !== undefined) {
-      throw NextlyError.invalidInput({
-        message: `The Inbox kind "${kind.key}" is an alert: it reaches everyone who holds its audience, so it takes neither "to" nor "tx".`,
-        logContext: { noticeKind: kind.key },
-      });
-    }
-    people = await holdersOf(kind);
-  } else {
-    if (!Array.isArray(input.to)) {
-      throw NextlyError.invalidInput({
-        message: `The Inbox kind "${kind.key}" is for named people: pass them as "to".`,
-        logContext: { noticeKind: kind.key },
-      });
-    }
-    // Read on the pool, before any transaction: the same question the list
-    // asks of each person, the kind's audience and its `visible`.
-    people = [];
-    for (const userId of new Set(input.to)) {
-      if (userId === fields.actor) continue;
-      if (await kindVisibleTo(kind, userId)) people.push(userId);
-    }
-  }
+  const people = await recipientsOf(kind, input, kindVisibleTo);
   const { enqueuePluginNoticeEmail } = await import(
     "../domains/notices/plugin-notice-email"
   );
@@ -289,6 +273,40 @@ async function recordOwn(
     if (await adapter.transaction(writeFor(userId))) recorded += 1;
   }
   return { recorded };
+}
+
+/**
+ * Who an item reaches: for an alert, everyone who holds its audience now; for
+ * a For-you item, the people named who hold it and whom the kind's `visible`
+ * lets see it, never the actor. Read on the pool, before any transaction:
+ * the same question the list asks of each person.
+ */
+async function recipientsOf(
+  kind: NoticeKind<unknown>,
+  input: RecordInput,
+  visibleTo: (kind: NoticeKind<unknown>, userId: string) => Promise<boolean>
+): Promise<string[]> {
+  if (kind.intent === "operational") {
+    if (input.to !== undefined || input.tx !== undefined) {
+      throw NextlyError.invalidInput({
+        message: `The Inbox kind "${kind.key}" is an alert: it reaches everyone who holds its audience, so it takes neither "to" nor "tx".`,
+        logContext: { noticeKind: kind.key },
+      });
+    }
+    return holdersOf(kind);
+  }
+  if (!Array.isArray(input.to)) {
+    throw NextlyError.invalidInput({
+      message: `The Inbox kind "${kind.key}" is for named people: pass them as "to".`,
+      logContext: { noticeKind: kind.key },
+    });
+  }
+  const people: string[] = [];
+  for (const userId of new Set(input.to)) {
+    if (userId === (input.actor ?? null)) continue;
+    if (await visibleTo(kind, userId)) people.push(userId);
+  }
+  return people;
 }
 
 /** Everyone who holds an alert's audience now. */
