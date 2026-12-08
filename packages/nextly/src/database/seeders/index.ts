@@ -83,7 +83,9 @@ export async function seedAll(
   await loadDialectTables(target.adapter.getCapabilities().dialect);
   const run = await openSystemRun(
     {
-      kind: "seed",
+      // Its own kind, apart from sample content: it loads none, and its row
+      // reads as the site's setup rather than as content loaded.
+      kind: "site-setup",
       title: "Permissions and first account",
       actor: { kind: "system" },
     },

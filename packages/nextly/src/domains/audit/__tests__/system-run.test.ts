@@ -285,8 +285,29 @@ describe("a run ended in the caller's transaction", () => {
 
 describe("why a run failed", () => {
   it("is an error's own code, never its message", () => {
+    // A SQLSTATE is a code, and a query error's own is read from its cause.
     expect(
       failureCode(Object.assign(new Error("relation x"), { code: "42P01" }))
+    ).toBe("42P01");
+    expect(
+      failureCode(
+        Object.assign(new Error("Failed query: select secret"), {
+          cause: Object.assign(new Error("Unknown column"), {
+            code: "ER_BAD_FIELD_ERROR",
+            errno: 1054,
+          }),
+        })
+      )
+    ).toBe("ER_BAD_FIELD_ERROR");
+    expect(
+      failureCode(
+        Object.assign(new Error("Failed query"), {
+          cause: { errno: 1054 },
+        })
+      )
+    ).toBe("1054");
+    expect(
+      failureCode(Object.assign(new Error("x"), { code: "has spaces in it" }))
     ).toBe("Error");
     expect(
       failureCode(

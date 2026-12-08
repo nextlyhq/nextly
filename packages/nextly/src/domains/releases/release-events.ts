@@ -458,23 +458,45 @@ function webhookActorOfRelease(actor: ReleaseEventActor): ReleaseWebhookActor {
  * Publish now, when the release's last schedule was that request; otherwise
  * the release itself, for a run at its scheduled time. Read from the
  * release's own history on the publish's transaction, since the run that
- * publishes is the same for both and names neither.
- *
- * A locked read, so it sees the history as last committed. A settle publishes
- * a component's releases in one transaction, and on MySQL a plain read answers
- * from the snapshot its first read took: a Publish now on a later release of
- * the component, committed after that read and before the settle locked the
- * release, would be missed, and the release named instead of who asked. Publish
- * now on a due release moves nothing, so no fence catches it. Exclusive, the
- * one locked read this transaction offers on every server; the rows are this
- * release's own history, and a release change records its history under the
- * release's row lock, which the settle already holds. SQLite takes no lock and
- * needs none: its one writer is this transaction.
+ * publishes is the same for both and names neither ({@link latestScheduleOf}).
  */
 async function publishActorOf(
   tx: Pick<ReleaseEventTx, "select">,
   releaseId: string
 ): Promise<ReleaseWebhookActor> {
+  const latest = await latestScheduleOf(tx, releaseId);
+  if (
+    latest?.kind === RELEASE_CONTENT_EVENT_KINDS.publishNow.name &&
+    latest.actorId !== null &&
+    (latest.actorKind === "person" || latest.actorKind === "apiKey")
+  ) {
+    return { kind: latest.actorKind, id: latest.actorId };
+  }
+  return { kind: "release", id: releaseId };
+}
+
+/**
+ * Release `releaseId`'s latest schedule, as its history recorded it: a
+ * schedule, a reschedule or a Publish now, with who made it; `undefined` for
+ * a release never scheduled.
+ *
+ * A locked read, so it sees the history as last committed. A settle publishes
+ * a component's releases in one transaction, and on MySQL a plain read answers
+ * from the snapshot its first read took: a Publish now on a later release of
+ * the component, committed after that read and before the settle locked the
+ * release, would be missed. Publish now on a due release moves nothing, so no
+ * fence catches it. Exclusive, the one locked read this transaction offers on
+ * every server; the rows are this release's own history, and a release change
+ * records its history under the release's row lock, which the settle already
+ * holds. SQLite takes no lock and needs none: its one writer is this
+ * transaction.
+ */
+export async function latestScheduleOf(
+  tx: Pick<ReleaseEventTx, "select">,
+  releaseId: string
+): Promise<
+  { kind: string; actorKind: string; actorId: string | null } | undefined
+> {
   const rows = await tx.select<{
     id: string;
     kind: string;
@@ -501,18 +523,10 @@ async function publishActorOf(
     forUpdate: true,
   });
   // Event ids are time-ordered, so the greatest is the latest schedule.
-  const latest = rows.reduce<(typeof rows)[number] | undefined>(
+  return rows.reduce<(typeof rows)[number] | undefined>(
     (found, row) => (found === undefined || row.id > found.id ? row : found),
     undefined
   );
-  if (
-    latest?.kind === RELEASE_CONTENT_EVENT_KINDS.publishNow.name &&
-    latest.actorId !== null &&
-    (latest.actorKind === "person" || latest.actorKind === "apiKey")
-  ) {
-    return { kind: latest.actorKind, id: latest.actorId };
-  }
-  return { kind: "release", id: releaseId };
 }
 
 /**

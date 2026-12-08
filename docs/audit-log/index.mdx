@@ -183,6 +183,8 @@ reader may see. A record is shown only to someone who may read what it is about:
 | An export of the log | Owners, and the person who exported, for their own exports only |
 | A plugin's own record | Read settings |
 | A system run (a database upgrade, a schema sync, a seed, a plugin's start-up), or the site's own writes outside a run | Read settings, whether or not they may read the collections it names |
+| A background job's run | Manage background jobs |
+| A scheduled release's run | Read releases |
 | A request blocked as cross-site, or a change of retention window | Owners only |
 | Anything else | Owners only |
 
@@ -262,9 +264,10 @@ Each activity and audit record can also hold:
 The Agents box's Door filter offers "On their own machine" (`local`), "Command line"
 (`command`), "AI app" (`chat-app`) and "API key (agent’s)" (`rest-key`). A deploy pipeline's
 door isn't an agent's, so it has no choice there: find a deployment's records under Source
-System. A record of work through the `local` door reads "Sara Malik, from the command line":
-find those records under **On their own machine**, not **Command line**, which is the site's
-command door.
+System. A record of work through the `local` door reads "Sara Malik, on their own machine", the
+words the filter offers that door with, apart from **Command line**, which is the site's command
+door. An agent that worked through an API key whose maker and key have both been deleted reads
+"Claude Code, for a deleted API key".
 
 Records hold ids only: a uuid, a short id of at most 32 letters, digits and hyphens, or a
 command-line sign-in's or agent pass's own id (`ncc_` and 32 lowercase hex digits). A value

@@ -453,7 +453,7 @@ describe("the Team activity card", () => {
       "Claude Code saved Doc 1",
       // A person's own clauses stay in the title, closed with a comma, so the verb reads as
       // theirs.
-      expect.stringContaining("Ana, from the command line, saved Doc 2"),
+      expect.stringContaining("Ana, on their own machine, saved Doc 2"),
       // A deployment's own commas are inside its name.
       expect.stringContaining(
         "Deployment (Vercel build, commit 3f2a1c9) saved Doc 3"
@@ -495,7 +495,7 @@ describe("the Team activity card", () => {
     );
     expect(rowsSaid().map(r => r.meta)).toEqual([
       "for Ana · approved on phone · AI app · posts",
-      "for Ana · from the command line · approved on phone · posts",
+      "for Ana · on their own machine · approved on phone · posts",
       "for Ana · approved on phone · posts",
       "for Ana · posts",
     ]);
@@ -569,7 +569,7 @@ describe("the Team activity card", () => {
       expect(said.map(r => r.meta)).toEqual([
         // The same order as at every other width.
         "for Ana · approved on phone · Command line · posts",
-        "from the command line · posts",
+        "on their own machine · posts",
         "approved in the admin · posts",
         "posts",
       ]);
@@ -578,7 +578,7 @@ describe("the Team activity card", () => {
       // have said.
       expect(said.map(r => withWhen(r.spoken))).toEqual([
         "Claude Code, for Ana, approved on phone, saved Doc 1, Command line, posts, <when>",
-        "Ana, from the command line, saved Doc 2, posts, <when>",
+        "Ana, on their own machine, saved Doc 2, posts, <when>",
         "Deployment (Vercel build, commit 3f2a1c9), approved in the admin, saved Doc 3, posts, <when>",
         undefined,
       ]);
@@ -588,9 +588,9 @@ describe("the Team activity card", () => {
       draw([row(1, { door: "local", count: 3 })]);
       const [said] = rowsSaid();
       expect(said?.title).toContain("Ana saved Doc 1 · 3 times");
-      expect(said?.meta).toBe("from the command line · posts");
+      expect(said?.meta).toBe("on their own machine · posts");
       expect(said?.spoken).toMatch(
-        /^Ana, from the command line, saved Doc 1, 3 times, posts, \S/
+        /^Ana, on their own machine, saved Doc 1, 3 times, posts, \S/
       );
     });
   });
@@ -610,7 +610,7 @@ describe("the Team activity card", () => {
       });
       expect(cellsSaid().map(cells => cells.slice(0, 2))).toEqual([
         [
-          "AAna, from the command line, approved in the admin, saved Doc 1",
+          "AAna, on their own machine, approved in the admin, saved Doc 1",
           "posts",
         ],
         ["AAna saved Doc 2", "posts"],
@@ -634,7 +634,7 @@ describe("the Team activity card", () => {
           "for Ana · approved on phone · Command line",
           "posts",
         ],
-        ["AAna saved Doc 2", "from the command line", "posts"],
+        ["AAna saved Doc 2", "on their own machine", "posts"],
         ["AAna saved Doc 3", "—", "posts"],
       ]);
       // A table's cells are read one by one, so each title is named by its own text, with no

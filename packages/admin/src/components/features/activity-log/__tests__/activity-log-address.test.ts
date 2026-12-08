@@ -6,9 +6,11 @@
  */
 import { describe, expect, it } from "vitest";
 
+import { actorPhraseParts } from "../../versions/history-story-attribution";
 import {
   NO_FILTERS,
   activityLogHref,
+  doorChoiceLabel,
   filterChips,
   filterSummary,
   openRowOf,
@@ -283,5 +285,18 @@ describe("the chips", () => {
     expect(filterSummary(parse("type=security&date=30d"), names)).toBe(
       "Type: Sign-ins and security · Last 30 days"
     );
+  });
+});
+
+describe("a door, as its rows say it and as the Door filter offers it", () => {
+  it("names work done on a person's own machine the same way in both", () => {
+    // A row from the `local` door says where it ran in its phrase; choosing
+    // that door in the filter must read as the same place, or the rows a
+    // reader sees are not the ones the filter's word leads them to.
+    const label = doorChoiceLabel("local");
+    expect(label).toBe("On their own machine");
+    expect(actorPhraseParts("Sara Malik", { door: "local" }).clauses).toEqual([
+      label?.toLowerCase(),
+    ]);
   });
 });
