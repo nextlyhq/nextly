@@ -138,6 +138,7 @@ import {
   type PluginJobsNamespace,
 } from "./jobs/plugin-jobs";
 import { createPluginLimits } from "./limits/plugin-limits";
+import { CORE_SECRETS_OWNER } from "./permissions/collect-permissions";
 import { createPluginAudit } from "./plugin-audit-provider";
 import { getPluginAuthApi, getPluginAuthApiFor } from "./plugin-auth-provider";
 import { createPluginCache, type PluginCacheApi } from "./plugin-cache";
@@ -177,7 +178,6 @@ import {
 } from "./plugin-workflows";
 import { createPluginPrincipals } from "./principals/api";
 import type { PluginPrincipalsApi, PrincipalRef } from "./principals/types";
-import { CORE_SECRETS_OWNER } from "./security/core-secrets-owner";
 import type { PluginReceivedWebhooks } from "./security/inbound-webhooks";
 import {
   createKeyedDigests,

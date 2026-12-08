@@ -14,7 +14,7 @@
  * @module auth/first-admin-link/first-admin-link
  * @experimental
  */
-import { CORE_SECRETS_OWNER } from "../../plugins/security/core-secrets-owner";
+import { CORE_SECRETS_OWNER } from "../../plugins/permissions/collect-permissions";
 import {
   createOneTimeSecrets,
   type OneTimeSecrets,

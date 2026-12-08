@@ -1,7 +1,9 @@
-import { APP_OWNER } from "./permissions/collect-permissions";
+import {
+  APP_OWNER,
+  CORE_SECRETS_OWNER,
+} from "./permissions/collect-permissions";
 import type { PluginDefinition } from "./plugin-context";
 import { resolutionError } from "./resolution-error";
-import { CORE_SECRETS_OWNER } from "./security/core-secrets-owner";
 
 /**
  * Boot-check that no plugin is named after the owner key the site's own
