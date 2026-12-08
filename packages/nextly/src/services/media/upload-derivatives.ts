@@ -65,7 +65,7 @@ export function recordedDerivatives(
 }
 
 /** The 480 px thumbnail's stored name: `thumb_` before the original's. */
-export function thumbnailName(filename: string): string {
+function thumbnailName(filename: string): string {
   return `thumb_${filename}`;
 }
 
@@ -75,10 +75,7 @@ export function thumbnailName(filename: string): string {
  * `thumb_96_photo.webp`. The storage makes each name unique as it makes the
  * original's.
  */
-export function adminThumbnailName(
-  box: AdminThumbnailBox,
-  filename: string
-): string {
+function adminThumbnailName(box: AdminThumbnailBox, filename: string): string {
   const dot = filename.lastIndexOf(".");
   const stem = dot > 0 ? filename.slice(0, dot) : filename;
   return `thumb_${box}_${stem}.webp`;

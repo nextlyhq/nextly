@@ -82,12 +82,3 @@ export async function withAdminThumbnails<T extends { id: string }>(
     }),
   }));
 }
-
-/** One item with its admin fields: `withAdminThumbnails` of one. */
-export async function withAdminThumbnailsOf<T extends { id: string }>(
-  adapter: Pick<DrizzleAdapter, "select">,
-  item: T
-): Promise<T & AdminThumbnailFields> {
-  const [withFields] = await withAdminThumbnails(adapter, [item]);
-  return withFields;
-}
