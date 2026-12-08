@@ -37,6 +37,10 @@ import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
 import { container } from "../../di/container";
 import {
+  appliedFilesOf,
+  databaseUpgradeRun,
+} from "../../domains/audit/system-run";
+import {
   storageNamesFor,
   type FieldGroupNaming,
 } from "../../domains/field-groups/services/field-group-storage-names";
@@ -1052,92 +1056,100 @@ export async function runMigrate(
     // done, and the failure a hook of theirs ends the command with.
     let appliedThisRun = 0;
     let hooksFailed: NextlyError | null = null;
+    // The upgrade's one activity row, written as it ends: with the files it
+    // applied, or the code it failed with. It starts before the first file, so
+    // a run refused before it changed anything, or with nothing to do, leaves
+    // none.
+    const upgrade = databaseUpgradeRun(adapter, serviceLoggerOf(logger));
+    let coreChangedThisRun = false;
     try {
-      const { applied, pluginModulesApplied, metadata } = await migrateCore({
-        // Asked again under the run's lock, before its first file.
-        recheckSaveRecords: recheckBeforeFiles(saveSettle, leftSaves),
-        extensionSchema,
-        dialect,
-        db,
-        adapter,
-        migrationsDir: appMigrationsDir,
-        logger,
-        ...(await pluginMigrationArgs(configResult.config.plugins ?? [])),
-        // Where a live sync keeps the registry rows in step with the code as
-        // it is edited (`next dev`), only absent rows are inserted, so a hand
-        // run does not put unmigrated edits back to the snapshot. Everywhere
-        // else the rows are brought to the newest applied snapshot.
-        registryRows: configWatchAllowed() ? "insert-missing" : "write",
-        // A deleted entity's field-group values are read through the ORM, which this command's
-        // resolver of Nextly's own tables cannot address: every field group's table is added to
-        // it first, as `prune` adds them (`registerComponentSchemas`).
-        judgeLeftoverTranslations: true,
-        prepareLeftoverTables: async () => {
-          const drizzleAdapter = adapter as unknown as DrizzleAdapter;
-          await registerComponentSchemas({
-            adapter: drizzleAdapter,
-            registry: installRegistryResolver(drizzleAdapter),
-            dialect,
-            logger,
-          });
-        },
-        // An app file or a plugin module waits for a busy table in tries; each try's notice goes
-        // to standard error, so a run with --json keeps one document on standard output, and is
-        // kept back under --quiet.
-        busyTable: {
-          bounds,
-          notify: busyTableNotices(logger),
-        },
-        // A run that finds the schema lock held waits about a minute for it, then stops naming
-        // what holds it.
-        lockMode: "wait",
-        // The command's interrupt ends the process, so the lock is released first rather than
-        // left for the next run to wait out.
-        lockReleaseOnInterrupt: true,
-        ttlSeconds: configResult.config.db.migrateLockTtlSeconds,
-        // A custom `options.junctionTable` name cannot be inferred from any
-        // convention, and such a table is in no snapshot — so the drift check
-        // has to be told about it or it reports a difference no migration can
-        // resolve.
-        // A file with a Builder name the signature does not recognise is
-        // refused, never run as written.
-        refuseUnrecognisedBuilderFiles: true,
-        refuseUnwrittenChanges: refuseUnwritten,
-        // A database that lacks what its applied migrations made is never reported up to date.
-        refuseDatabaseBehind: true,
-        knownJunctions: resolvedSchema.knownJunctions,
-        declared,
-        // What the core upgrade deletes is judged with the files' deletions,
-        // by the run's one consent (`--accept-data-loss`, with
-        // NEXTLY_ALLOW_CORE_DESTRUCTIVE honoured as deprecated for Nextly's own
-        // tables), never by a boolean of its own.
-        ...lineConsent,
-        dropRetiredAuthTables,
-        allowDropNonEmptyRetired,
-        ensureLedger: () => ensureSchemaEventsTable(dz),
-        step: options.step,
-        // The first run's record, the orphan marks an applied migration sets, and the refusal of
-        // a translations column that cannot hold a newly translated field: the same for the
-        // migrations at start (`deployStepDeps`).
-        ...deployStepDeps({
-          adapter: adapter as unknown as DrizzleAdapter,
-          db,
+      const { applied, pluginModulesApplied, metadata, coreChanged } =
+        await migrateCore({
+          beforeFirstFile: () => upgrade.beforeFirstFile(),
+          // Asked again under the run's lock, before its first file.
+          recheckSaveRecords: recheckBeforeFiles(saveSettle, leftSaves),
+          extensionSchema,
           dialect,
+          db,
+          adapter,
           migrationsDir: appMigrationsDir,
           logger,
+          ...(await pluginMigrationArgs(configResult.config.plugins ?? [])),
+          // Where a live sync keeps the registry rows in step with the code as
+          // it is edited (`next dev`), only absent rows are inserted, so a hand
+          // run does not put unmigrated edits back to the snapshot. Everywhere
+          // else the rows are brought to the newest applied snapshot.
+          registryRows: configWatchAllowed() ? "insert-missing" : "write",
+          // A deleted entity's field-group values are read through the ORM, which this command's
+          // resolver of Nextly's own tables cannot address: every field group's table is added to
+          // it first, as `prune` adds them (`registerComponentSchemas`).
+          judgeLeftoverTranslations: true,
+          prepareLeftoverTables: async () => {
+            const drizzleAdapter = adapter as unknown as DrizzleAdapter;
+            await registerComponentSchemas({
+              adapter: drizzleAdapter,
+              registry: installRegistryResolver(drizzleAdapter),
+              dialect,
+              logger,
+            });
+          },
+          // An app file or a plugin module waits for a busy table in tries; each try's notice goes
+          // to standard error, so a run with --json keeps one document on standard output, and is
+          // kept back under --quiet.
+          busyTable: {
+            bounds,
+            notify: busyTableNotices(logger),
+          },
+          // A run that finds the schema lock held waits about a minute for it, then stops naming
+          // what holds it.
+          lockMode: "wait",
+          // The command's interrupt ends the process, so the lock is released first rather than
+          // left for the next run to wait out.
+          lockReleaseOnInterrupt: true,
+          ttlSeconds: configResult.config.db.migrateLockTtlSeconds,
+          // A custom `options.junctionTable` name cannot be inferred from any
+          // convention, and such a table is in no snapshot — so the drift check
+          // has to be told about it or it reports a difference no migration can
+          // resolve.
+          // A file with a Builder name the signature does not recognise is
+          // refused, never run as written.
+          refuseUnrecognisedBuilderFiles: true,
+          refuseUnwrittenChanges: refuseUnwritten,
+          // A database that lacks what its applied migrations made is never reported up to date.
+          refuseDatabaseBehind: true,
+          knownJunctions: resolvedSchema.knownJunctions,
           declared,
-          config: configResult.config,
-          recordedBefore,
-        }),
-        // A production start does not add permissions or set grants, so the deploy step does:
-        // through the services a start seeds with, on this command's connection and config.
-        seedPermissions: () =>
-          seedAccessOnCommandConnection(
-            adapter as unknown as DrizzleAdapter,
-            configResult,
-            logger
-          ),
-      });
+          // What the core upgrade deletes is judged with the files' deletions,
+          // by the run's one consent (`--accept-data-loss`, with
+          // NEXTLY_ALLOW_CORE_DESTRUCTIVE honoured as deprecated for Nextly's own
+          // tables), never by a boolean of its own.
+          ...lineConsent,
+          dropRetiredAuthTables,
+          allowDropNonEmptyRetired,
+          ensureLedger: () => ensureSchemaEventsTable(dz),
+          step: options.step,
+          // The first run's record, the orphan marks an applied migration sets, and the refusal of
+          // a translations column that cannot hold a newly translated field: the same for the
+          // migrations at start (`deployStepDeps`).
+          ...deployStepDeps({
+            adapter: adapter as unknown as DrizzleAdapter,
+            db,
+            dialect,
+            migrationsDir: appMigrationsDir,
+            logger,
+            declared,
+            config: configResult.config,
+            recordedBefore,
+          }),
+          // A production start does not add permissions or set grants, so the deploy step does:
+          // through the services a start seeds with, on this command's connection and config.
+          seedPermissions: () =>
+            seedAccessOnCommandConnection(
+              adapter as unknown as DrizzleAdapter,
+              configResult,
+              logger
+            ),
+        });
 
       logger.newline();
 
@@ -1161,8 +1173,9 @@ export async function runMigrate(
 
       // Both streams count: a run that executed only plugin modules did
       // migrate, and saying "nothing to migrate" after it is untrue.
-      const ran = applied + pluginModulesApplied;
+      const ran = appliedFilesOf({ applied, pluginModulesApplied });
       appliedThisRun = ran;
+      coreChangedThisRun = coreChanged;
       logger.success(
         ran === 0
           ? metadata.stillPending > 0 ||
@@ -1174,6 +1187,7 @@ export async function runMigrate(
           : `${formatCount(ran, "migration")} applied.`
       );
     } catch (err) {
+      await upgrade.finish({ error: err });
       fail(err, migrateExitCode(err));
     }
 
@@ -1259,25 +1273,39 @@ export async function runMigrate(
         // What applied before the steps, which a refusal they make then names as kept: the move of
         // an earlier release's records, this run's migrations, and the deploy work after them,
         // which can change the database where no migration file applied.
-        await storedData.takeAfterSchemaChanges(
-          appliedBeforeDataSteps({
-            recordsMoved: earlierRecords.moved,
-            migrationsApplied: appliedThisRun,
-          })
+        // In the upgrade's run, so what the steps and the hooks below write is
+        // counted into its one row.
+        await upgrade.within(() =>
+          storedData.takeAfterSchemaChanges(
+            appliedBeforeDataSteps({
+              recordsMoved: earlierRecords.moved,
+              migrationsApplied: appliedThisRun,
+            })
+          )
         );
         // The plugins' own deploy work, last, once every step above has
         // left the schema in step (`migrate-hooks`). Not where migrations
         // are still pending, as none of the steps above are.
-        hooksFailed = await pluginsOnMigrateStep({
-          configResult,
-          adapter: adapter as unknown as DrizzleAdapter,
-          db,
-          dialect,
-          logger,
-          applied: appliedThisRun,
-        });
+        hooksFailed = await upgrade.within(() =>
+          pluginsOnMigrateStep({
+            configResult,
+            adapter: adapter as unknown as DrizzleAdapter,
+            db,
+            dialect,
+            logger,
+            applied: appliedThisRun,
+          })
+        );
       }
     } catch (err) {
+      // After the migration run returned: the steps that follow it can change
+      // data, and the upgrade's row says they failed.
+      await upgrade.finish({
+        files: appliedThisRun,
+        coreChanged: coreChangedThisRun,
+        error: err,
+        afterRun: true,
+      });
       fail(err);
     }
 
@@ -1335,8 +1363,16 @@ export async function runMigrate(
     await storedData.warnOfPasswordsLeft();
 
     // The data steps' backup refusal, made after the migrations applied:
-    // the run ends with it now that its other work is done.
-    endIfFailed(storedData.refusal(), fail);
+    // the run ends with it now that its other work is done, and the upgrade's
+    // row says so; a plugin's failed `onMigrate` likewise.
+    const refusal = storedData.refusal();
+    const lateFailure = refusal ?? hooksFailed;
+    await upgrade.finish({
+      files: appliedThisRun,
+      coreChanged: coreChangedThisRun,
+      ...(lateFailure === null ? {} : { error: lateFailure, afterRun: true }),
+    });
+    endIfFailed(refusal, fail);
 
     // Last, once the read-only notices above have run.
     endIfFailed(hooksFailed, fail);
@@ -1520,6 +1556,15 @@ export interface MigrateCoreDeps {
    * fails the run there.
    */
   stopAt?: StopPointHook;
+  /**
+   * Called before the first plugin migration module or app migration file
+   * applies, every refusal of it passed: where the upgrade starts changing the
+   * database through its files. The upgrade's activity run keeps its marker
+   * from here, so a run that dies part-way is recorded as stopped, and a run
+   * refused earlier, or with nothing to apply, writes nothing for it. Called
+   * again before each later one; only the first call does anything.
+   */
+  beforeFirstFile?: () => Promise<void>;
   /**
    * What the run does with the registry rows the migrations record:
    * `write` (the default, for `nextly migrate` and the production boot
@@ -2589,6 +2634,9 @@ export async function runPluginPhase(
     unit,
     after
   ) => {
+    // The upgrade's first change: a module whose statements run, its checks
+    // passed. An adoption runs none.
+    if (sqlText.trim() !== "") await deps.beforeFirstFile?.();
     const ran = await executeModule(sqlText, unit, after);
     // An adoption runs no statements and records a run of modules under its first one's name,
     // so only a module whose statements ran is named.
@@ -3120,6 +3168,22 @@ async function letGoOfEarlierInlineUniquesAfterFiles(
     executeQuery: statement => executeHoldingSchemaLock(deps, statement),
     logger: deps.logger,
   });
+}
+
+/**
+ * What runs before each app file applies: `first` once, before the first, and
+ * then `each`, as the first run's steps give it. `undefined` when neither is.
+ */
+function beforeEachFile(
+  first: (() => Promise<void>) | undefined,
+  each: ((name: string) => Promise<void>) | undefined
+): ((name: string) => Promise<void>) | undefined {
+  if (first === undefined) return each;
+  let started: Promise<void> | undefined;
+  return async name => {
+    await (started ??= first());
+    await each?.(name);
+  };
 }
 
 /**
@@ -3667,7 +3731,7 @@ export async function migrateCore(
           deps,
           runFiles,
           judgedFiles,
-          firstRun.beforeApply,
+          beforeEachFile(deps.beforeFirstFile, firstRun.beforeApply),
           afterApplied
         ));
       } catch (error) {

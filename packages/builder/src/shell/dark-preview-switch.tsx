@@ -23,8 +23,8 @@ import { cn } from "@nextlyhq/ui/utils";
 import { Moon, Sun } from "lucide-react";
 import type * as React from "react";
 
-import { ChromeTooltip } from "../shared/chrome-tooltip";
 import { DARK_PREVIEW_WORDS } from "../glossary/editor-words";
+import { ChromeTooltip } from "../shared/chrome-tooltip";
 
 /** @experimental Settles with the canvas's mode preview. */
 export interface DarkPreviewSwitchProps {

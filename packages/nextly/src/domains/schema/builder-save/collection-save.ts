@@ -258,6 +258,7 @@ import {
   withSaveRecords,
   type StartedSave,
 } from "./save-in-progress";
+import { recordSchemaSave } from "./schema-activity";
 import {
   appliedFieldsOf,
   appliedRenames,
@@ -582,6 +583,13 @@ async function writeCollectionSaveHeld(
   // where one is open around it (`withSaveRecords`), as its outcome allows.
   return withSaveRecords(async () => {
     const bounds = boundsFor(deps);
+    // The save's activity row, written with the caller's registry write in the
+    // transaction that records the files where they run in one, so the row
+    // commits with the save or not at all (`schema-activity`).
+    const inLastTransaction = async () => {
+      await recordSchemaSave(deps.adapter, save);
+      await options.inLastTransaction?.();
+    };
     const written = await writeSave(deps, save, {
       ...options,
       // The file runs here, planned from the history: a translations table
@@ -617,12 +625,7 @@ async function writeCollectionSaveHeld(
         if (applied === "partly-applied") {
           return await afterPartWayPush(deps, save, written, options.onSettled);
         }
-        await recordWhatWasPushed(
-          deps,
-          written,
-          options.inLastTransaction,
-          pushed
-        );
+        await recordWhatWasPushed(deps, written, inLastTransaction, pushed);
       } else if (deps.applies) {
         // A translated entity's file archives the languages it takes out of translation into
         // `nextly_i18n_archive`, which a database `nextly migrate` has not prepared lacks. Made
@@ -646,23 +649,12 @@ async function writeCollectionSaveHeld(
             written.files,
             written.table,
             bounds,
-            options.inLastTransaction,
+            inLastTransaction,
             hold
           )
         );
-      } else if (options.appliedAfter !== undefined) {
-        // The counts the person confirmed, compared just before the change is made here, as before
-        // a push, and held the same way on MySQL (`comparedThenApplied`).
-        const { appliedAfter } = options;
-        const applied = await comparedThenApplied(
-          deps,
-          save,
-          written.table,
-          () => appliedAfter(),
-          scope
-        );
-        pushed = true;
-        if (applied === "partly-applied") written.started.left();
+      } else {
+        pushed = await applyAfterWrite(deps, save, written, scope, options);
       }
       return finishedResult(deps, written);
     } catch (error) {
@@ -678,6 +670,40 @@ async function writeCollectionSaveHeld(
       throw error;
     }
   }, deps.logger);
+}
+
+/**
+ * Outside development, once the save's files are written: the caller's own
+ * change made where it makes one (`appliedAfter`), with the counts the person
+ * confirmed compared just before it, as before a push, and held the same way
+ * on MySQL (`comparedThenApplied`); otherwise the files wait for the deploy's
+ * `nextly migrate`. Either way the save is made, with no transaction of its
+ * own to record it in, so its activity row is written once it has
+ * (`schema-activity`); one whose change failed part way is not recorded.
+ * Answers whether the database was changed outside the files.
+ */
+async function applyAfterWrite(
+  deps: CollectionSaveDeps,
+  save: CollectionSave,
+  written: WrittenSave,
+  scope: SaveHoldScope,
+  options: NonNullable<Parameters<typeof writeCollectionSave>[2]>
+): Promise<boolean> {
+  const { appliedAfter } = options;
+  if (appliedAfter === undefined) {
+    await recordSchemaSave(deps.adapter, save);
+    return false;
+  }
+  const applied = await comparedThenApplied(
+    deps,
+    save,
+    written.table,
+    () => appliedAfter(),
+    scope
+  );
+  if (applied === "partly-applied") written.started.left();
+  else await recordSchemaSave(deps.adapter, save);
+  return true;
 }
 
 /** What `writeSave` wrote, as the settle of a stopped save reads it. */

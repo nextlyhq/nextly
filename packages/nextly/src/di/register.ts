@@ -291,6 +291,7 @@ import {
 import { reportPluginLandingWarnings } from "../plugins/plugin-landing";
 import { reportPluginPanelWarnings } from "../plugins/plugin-panel";
 import { sealPluginSettings } from "../plugins/plugin-settings-provider";
+import { PluginStartupRuns } from "../plugins/plugin-startup-run";
 import { PluginStartupTimes } from "../plugins/plugin-startup-times";
 import {
   clearProxyHandlers,
@@ -6329,6 +6330,10 @@ async function initializePlugins(
   // Each plugin's own start-up code (its `init` and `onReady`) is timed, and
   // the slow ones named once every plugin has started.
   const startupTimes = new PluginStartupTimes();
+  // And each plugin's start-up writes, its `init` and `onReady` together,
+  // are one run of its own: one activity row naming the plugin, with the
+  // counts, not a row per write.
+  const startupRuns = new PluginStartupRuns();
 
   // PASS 2 — run `init` for each enabled plugin (services from any plugin are now
   // resolvable). Topological order is preserved from `plugins`.
@@ -6345,7 +6350,7 @@ async function initializePlugins(
       initialized.push({ plugin, context: pluginContext });
       try {
         await startupTimes.time(plugin.name, () =>
-          plugin.init?.(pluginContext)
+          startupRuns.run(plugin.name, () => plugin.init?.(pluginContext))
         );
         logger.info?.(`Plugin "${plugin.name}" initialized`);
       } catch (error) {
@@ -6418,7 +6423,9 @@ async function initializePlugins(
       initialized.push({ plugin, context });
     }
     try {
-      await startupTimes.time(plugin.name, () => plugin.onReady?.(context));
+      await startupTimes.time(plugin.name, () =>
+        startupRuns.run(plugin.name, () => plugin.onReady?.(context))
+      );
       logger.info?.(`Plugin "${plugin.name}" ready`);
     } catch (error) {
       // Same policy as init: a plugin that cannot finish starting has not
@@ -6438,8 +6445,10 @@ async function initializePlugins(
     }
   }
 
-  // Every plugin has started: how long each one's own code took, and a
-  // warning naming each that took longer than it should.
+  // Every plugin has started: each start-up that wrote something is
+  // recorded, and how long each one's own code took, with a warning naming
+  // each that took longer than it should.
+  await startupRuns.finishAll();
   startupTimes.report(logger);
 
   // Every plugin is ready, so the Proxy may now run their handlers; until

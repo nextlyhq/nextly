@@ -1233,11 +1233,15 @@ async function setGrantsOn(
   const service = new RolePermissionService(adapter, logger());
   const changed = new Set<string>();
   for (const roleId of [...roles].sort()) {
+    // A locking read, as the replacement below reads the role's grants: on MySQL a plain read
+    // answers from the snapshot this transaction's earlier reads fixed, which can predate a grant
+    // committed while it waited for the role, and the set built from it would take that grant away.
     const held = new Set(
       (
         await tx.select<{ permissionId: unknown }>("role_permissions", {
           columns: ["permissionId"],
           where: { and: [{ column: "roleId", op: "=", value: roleId }] },
+          forUpdate: true,
         })
       ).map(row => String(row.permissionId))
     );

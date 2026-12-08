@@ -1,0 +1,24 @@
+---
+title: OPERATION_NEEDS_PERSON
+description: "The operation reads or changes the site's data and was asked for with no person to act as, so it was refused before anything was read or changed."
+---
+
+## Cause
+
+The operation reads or changes the site's data and was asked for with no person to act as, so it was refused before anything was read or changed.
+
+An operation that reads or changes the site's data always runs as a person and is held to their permissions: access checks are never turned off for it. The run came with no person to act as, so it was refused with exit code 2. On a database on this machine that happens while the database has no administrator yet.
+
+## Fix
+
+- Create the first administrator on the admin's setup page, `/admin/setup`, or with `nextly users:create-admin`, then run the command again.
+- Schema upkeep, such as `nextly migrate`, runs before any administrator exists.
+
+## Example
+
+```text
+✗ `nextly media orphans` reads or changes the site's data, and no person was given to act as. Nothing was read or changed.
+  Why:  An operation on the site's data runs as a person, held to their permissions; it never runs with access checks off.
+  Next: On a database on this machine, create the first administrator on the admin's setup page or with `nextly users:create-admin`, then run it again.
+  Docs: https://nextlyhq.com/docs/cli/errors/operation-needs-person  (OPERATION_NEEDS_PERSON)
+```

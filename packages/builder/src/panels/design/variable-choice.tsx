@@ -51,10 +51,10 @@ import { ChevronDown, Unlink2 } from "lucide-react";
 import * as React from "react";
 
 import { useCanvasTokenMode } from "../../canvas/prefers-dark";
-import { ChoiceList } from "../../shared/choice-list";
-import { ChromeTooltip } from "../../shared/chrome-tooltip";
 import { EDITOR_WORDS, SAVED_VALUES_WORDS } from "../../glossary/editor-words";
 import { BuilderPopoverContent } from "../../popups/builder-popover";
+import { ChoiceList } from "../../shared/choice-list";
+import { ChromeTooltip } from "../../shared/chrome-tooltip";
 import {
   isContentWidth,
   variableFor,

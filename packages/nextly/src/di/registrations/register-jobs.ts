@@ -25,6 +25,7 @@ import {
   createDocumentLockSweepJob,
   type DocumentLockService,
 } from "../../domains/document-lock";
+import { createEmailSendingCheckJob } from "../../domains/email/email-not-sending";
 import {
   createQueuedEmailJob,
   createQueuedEmailPruneJob,
@@ -41,6 +42,7 @@ import { databaseRunAs } from "../../domains/jobs/jobs-runner";
 import { createMediaFinalizeDeletesJob } from "../../domains/media/finalize-deletes-job";
 import { createMediaHashBackfillJob } from "../../domains/media/hash-backfill/backfill-job";
 import { registerNoticeKind } from "../../domains/notices/notice-kinds";
+import type { NoticesService } from "../../domains/notices/notices-service";
 import { PLUGIN_EVENT_ABANDONED_NOTICE } from "../../domains/plugin-events/delivery-abandoned-notice";
 import type { DispatchAdapter } from "../../domains/plugin-events/dispatch";
 import { createDurableEventsDispatchJob } from "../../domains/plugin-events/dispatch-job";
@@ -267,6 +269,19 @@ export function registerJobServices(ctx: RegistrationContext): void {
     // The regular check that alerts an API key's owner and super admins as
     // the key nears its expiry, and closes the alerts of keys dealt with.
     registry.register(createApiKeyExpiryAlertsJob(adapter));
+    // The check that alerts the email settings people while the site's email
+    // isn't going out, and closes the alert once it is: run on every jobs run,
+    // so a site that sends nothing new is still checked.
+    registry.register(
+      createEmailSendingCheckJob(() =>
+        container.has("noticesService")
+          ? {
+              adapter,
+              notices: container.get<NoticesService>("noticesService"),
+            }
+          : null
+      )
+    );
 
     // Advisory document locks. A lapsed row is already ignored by every
     // reader, so this buys space rather than correctness: without it the table

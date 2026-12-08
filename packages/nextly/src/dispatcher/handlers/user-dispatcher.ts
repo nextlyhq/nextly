@@ -194,7 +194,13 @@ const USER_METHODS: Record<string, MethodHandler<UsersService>> = {
     execute: async (svc, p, body) => {
       if (!p.userId || !body)
         throw new Error("UserId and update data are required");
-      const user = await svc.updateCurrentUser(p.userId, body);
+      // Who the request authenticated as, for the edit's security row: a
+      // key acting for the person is recorded as the key.
+      const user = await svc.updateCurrentUser(
+        p.userId,
+        body,
+        currentRequestCaller()
+      );
       return respondMutation("Profile updated.", user);
     },
   },
@@ -271,7 +277,12 @@ const USER_METHODS: Record<string, MethodHandler<UsersService>> = {
       const b = body as { passwordHash?: string } | undefined;
       if (!p.userId || !b?.passwordHash)
         throw new Error("UserId and passwordHash are required");
-      await svc.updatePasswordHash(p.userId, b.passwordHash);
+      // Who the request authenticated as, for the change's security row.
+      await svc.updatePasswordHash(
+        p.userId,
+        b.passwordHash,
+        currentRequestCaller()
+      );
       return respondAction("Password hash updated.");
     },
   },
@@ -387,6 +398,15 @@ const USER_METHODS: Record<string, MethodHandler<UsersService>> = {
     },
   },
 };
+
+/**
+ * The methods {@link USER_METHODS} dispatches, by name: read from the map
+ * itself, so a method added to it is in this list. What a check over every
+ * dispatched operation enumerates.
+ */
+export const USER_METHOD_NAMES: readonly string[] = Object.freeze(
+  Object.keys(USER_METHODS)
+);
 
 /**
  * Dispatch a user-service method call. The caller passes the

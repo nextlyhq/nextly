@@ -1,4 +1,4 @@
 {
   "title": "CLI",
-  "pages": ["whoami", "errors"]
+  "pages": ["whoami", "users-create", "errors"]
 }

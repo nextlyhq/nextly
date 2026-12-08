@@ -18,8 +18,8 @@ import * as React from "react";
 
 import type { CanvasZoom } from "../canvas/canvas-zoom";
 import { CanvasZoomControl } from "../canvas/canvas-zoom-control";
-import { ChromeTooltip } from "../shared/chrome-tooltip";
 import { PANEL_TOGGLE_WORDS } from "../glossary/words";
+import { ChromeTooltip } from "../shared/chrome-tooltip";
 
 import {
   useLatestCallback,

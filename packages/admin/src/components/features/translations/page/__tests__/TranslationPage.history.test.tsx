@@ -67,6 +67,16 @@ vi.mock("@admin/hooks/queries/useCollections", async importOriginal => ({
   }),
 }));
 vi.mock("@admin/hooks/useCan", () => ({ useCan: () => true }));
+// The real router's history patch nests with this file's history spy; these tests don't test shortcuts.
+vi.mock(
+  "@admin/components/features/activity-log/activity-log-shortcuts",
+  async importOriginal => ({
+    ...(await importOriginal<
+      typeof import("@admin/components/features/activity-log/activity-log-shortcuts")
+    >()),
+    useActivityLogShortcut: () => undefined,
+  })
+);
 vi.mock("@admin/hooks/useCanRequest", async importOriginal => ({
   ...(await importOriginal<typeof import("@admin/hooks/useCanRequest")>()),
   useCanRequest: () => true,
