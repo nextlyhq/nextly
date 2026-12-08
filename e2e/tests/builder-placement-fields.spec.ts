@@ -308,7 +308,7 @@ test.describe("a placement's exposed fields", () => {
 
     await expect(page.getByText(/^Part of Placement header\./)).toBeVisible();
     await expect(
-      page.getByRole("heading", { name: new RegExp(COMPONENT_TITLE) })
+      page.getByRole("heading", { name: COMPONENT_TITLE, exact: true })
     ).toBeVisible();
     await expect(strap).not.toHaveAttribute("contenteditable", /.+/);
   });
@@ -335,9 +335,10 @@ test.describe("a placement's exposed fields", () => {
     const frame = page.locator('.nx-canvas-mark[data-mark="selected"]');
     await expect(frame).toHaveCount(1);
     await expect(frame).toHaveAttribute("data-component", "");
+    // A copy is tagged with its own text after the component's title.
     await expect(frame).toHaveAttribute(
       "data-placement-label",
-      `◇ ${COMPONENT_TITLE}`
+      `◇ ${COMPONENT_TITLE} · Site name`
     );
     // One dash for each exposed part, the selected heading's included.
     const exposedParts = await (await canvasRoot(page))

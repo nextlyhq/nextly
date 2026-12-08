@@ -512,13 +512,19 @@ test.describe("an Image in the starter header's row", () => {
     const name = frame.locator(
       '.nx-canvas [data-nx-node="starter-header-name"]'
     );
+    const row = frame.locator(
+      '.nx-canvas [data-nx-node="starter-header-start"]'
+    );
     const drawn = await rectOf(box);
     const beside = await rectOf(name);
-    // About a logo's size: no wider than 200px, no taller than the name.
+    const line = await rectOf(row);
+    // About a logo's size: no wider than 200px, and no taller than the row
+    // it sits in, whose tallest block is the starter's Menu of page links,
+    // where a 16:9 box 200px wide would be over 100px tall.
     expect(drawn.width).toBeGreaterThan(0);
     expect(drawn.width).toBeLessThanOrEqual(200);
     expect(drawn.height).toBeGreaterThan(0);
-    expect(drawn.height).toBeLessThanOrEqual(beside.height + 1);
+    expect(drawn.height).toBeLessThanOrEqual(line.height + 1);
     // On the name's line, after it: the row stays one row.
     expect(drawn.x).toBeGreaterThan(beside.x + beside.width - 1);
     expect(Math.abs(drawn.y - beside.y)).toBeLessThan(beside.height);

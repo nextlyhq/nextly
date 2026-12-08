@@ -76,6 +76,9 @@ async function seedPlacements(page: Page, tag: string) {
   const pageId = await created(page, PAGES, {
     title: `Placements ${tag}`,
     slug: `placements-${tag}`,
+    // Without the site's header and footer, whose links arrive after the
+    // page's blocks and move them down under a click aimed at one.
+    noHeaderFooter: true,
     content: {
       formatVersion: 1,
       kind: "page",
@@ -243,6 +246,7 @@ test.describe("detach, duplicate and update a pattern", () => {
     const earlierId = await created(page, PAGES, {
       title: `Earlier ${tag}`,
       slug: `earlier-${tag}`,
+      noHeaderFooter: true,
       content: {
         formatVersion: 1,
         kind: "page",

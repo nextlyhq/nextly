@@ -2096,6 +2096,16 @@ jobs:
         env:
           E2E_LANGUAGES_UNLOCKED_ONLY: "1"
 
+      # The specs of a site holding a collection whose blocks fields are all
+      # folded away, which no usage count reaches, by themselves: on such a
+      # site every count is a floor, so the runs above leave the collection
+      # and its specs out (see FOLDED_BLOCKS_SPECS in e2e/playwright.config.ts).
+      - name: Run the browser tests of a site whose blocks fields are folded away
+        if: ${{ !cancelled() && matrix.specs == 'modes' }}
+        run: pnpm --filter @nextlyhq/e2e test:e2e
+        env:
+          E2E_FOLDED_BLOCKS_ONLY: "1"
+
       # One report per part, named by it: artifact names are unique in a run.
       - name: Upload report
         if: ${{ !cancelled() }}

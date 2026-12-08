@@ -149,6 +149,19 @@ const LANGUAGES_UNLOCKED_SPECS = ["**/*-languages-unlocked.spec.ts"];
 const LANGUAGES_UNLOCKED_ONLY = process.env.E2E_LANGUAGES_UNLOCKED_ONLY === "1";
 
 /**
+ * The specs of a site holding a collection whose every blocks field is folded
+ * into a named group inside a repeater, which no usage count can reach: on
+ * such a site every count is a floor, and a shared style can never be
+ * removed. One server answers a whole run, so they run by themselves, against
+ * a playground started with that collection (`E2E_FOLDED_BLOCKS_ONLY=1`), and
+ * every other run leaves them out, its counts whole.
+ */
+const FOLDED_BLOCKS_SPECS = ["**/*-folded-blocks.spec.ts"];
+
+/** Only the specs of a site holding the folded collection. */
+const FOLDED_BLOCKS_ONLY = process.env.E2E_FOLDED_BLOCKS_ONLY === "1";
+
+/**
  * The page builder's specs (`builder-*`, so a new one joins them). They are
  * about two fifths of the suite's tests and most of its time, since each one
  * opens the editor, so CI runs them apart from the rest, and shards each
@@ -182,7 +195,10 @@ function pageBuilderSelection(value: string | undefined) {
 // of the two can apply: say so rather than run the wrong specs.
 if (
   PAGE_BUILDER_SELECTION === "only" &&
-  (DEV_SPECS_ONLY || HEADER_FOOTER_IN_CODE_ONLY || LANGUAGES_UNLOCKED_ONLY)
+  (DEV_SPECS_ONLY ||
+    HEADER_FOOTER_IN_CODE_ONLY ||
+    LANGUAGES_UNLOCKED_ONLY ||
+    FOLDED_BLOCKS_ONLY)
 ) {
   throw new Error(
     "E2E_PAGE_BUILDER_SPECS=only cannot be combined with a run of one mode's specs"
@@ -201,9 +217,11 @@ const RUN_OUTPUT = DEV_SPECS_ONLY
     ? "header-footer-in-code"
     : LANGUAGES_UNLOCKED_ONLY
       ? "languages-unlocked"
-      : EVERY_DIALECT_ONLY
-        ? E2E_DATABASE.dialect
-        : "suite";
+      : FOLDED_BLOCKS_ONLY
+        ? "folded-blocks"
+        : EVERY_DIALECT_ONLY
+          ? E2E_DATABASE.dialect
+          : "suite";
 
 /**
  * The commands that start each server, after the database is emptied.
@@ -246,6 +264,7 @@ export default defineConfig({
     ...(SERVER === "production" ? DEV_SPECS : []),
     ...(HEADER_FOOTER_IN_CODE_ONLY ? [] : HEADER_FOOTER_IN_CODE_SPECS),
     ...(LANGUAGES_UNLOCKED_ONLY ? [] : LANGUAGES_UNLOCKED_SPECS),
+    ...(FOLDED_BLOCKS_ONLY ? [] : FOLDED_BLOCKS_SPECS),
     ...(PAGE_BUILDER_SELECTION === "without" ? PAGE_BUILDER_SPECS : []),
   ],
   ...(PAGE_BUILDER_SELECTION === "only"
@@ -256,6 +275,7 @@ export default defineConfig({
     ? { testMatch: HEADER_FOOTER_IN_CODE_SPECS }
     : {}),
   ...(LANGUAGES_UNLOCKED_ONLY ? { testMatch: LANGUAGES_UNLOCKED_SPECS } : {}),
+  ...(FOLDED_BLOCKS_ONLY ? { testMatch: FOLDED_BLOCKS_SPECS } : {}),
   ...(EVERY_DIALECT_ONLY ? { grep: new RegExp(EVERY_DIALECT) } : {}),
   outputDir: `./.playwright/results/${RUN_OUTPUT}`,
 
@@ -376,6 +396,9 @@ export default defineConfig({
       // A site that declares no languages, so Settings keeps them, for the run
       // of its own specs only (`E2E_LANGUAGES_UNLOCKED_ONLY`).
       ...(LANGUAGES_UNLOCKED_ONLY ? { NEXTLY_E2E_LANGUAGES: "settings" } : {}),
+      // A site holding the collection whose blocks fields are all folded
+      // away, for the run of its own specs only (`E2E_FOLDED_BLOCKS_ONLY`).
+      ...(FOLDED_BLOCKS_ONLY ? { NEXTLY_E2E_FOLDED_BLOCKS: "1" } : {}),
       // Turns off Next.js's development indicator, whose button a development
       // server injects into the canvas's frame too: a tab stop inside the
       // canvas that a production build never draws, which the keyboard specs
