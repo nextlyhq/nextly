@@ -51,6 +51,10 @@ import {
   mirrorSchemaFile,
   useSchemaSave,
 } from "@admin/hooks/useSchemaSave";
+import {
+  type SettingsWriteHandlers,
+  useSettingsBeforeApply,
+} from "@admin/hooks/useSettingsBeforeApply";
 import { useUnsavedDiscard } from "@admin/hooks/useUnsavedDiscard";
 import { createPreview } from "@admin/lib/builder/create-preview";
 import { singleCreatePayload } from "@admin/lib/builder/create-request";
@@ -234,6 +238,40 @@ export default function SingleBuilderEditPage({
   // refuses a field taking one of the lifecycle's names in the save that turns it on.
   const drafts = settings?.status === true;
 
+  // The settings write of a save that applies fields, without them: made after the apply, or
+  // before it (`useSettingsBeforeApply`). The baseline moves only once the write lands; clearing
+  // it first would show a clean form over a registry that still holds the old settings, with no
+  // way to retry.
+  // Wired as each kind's Builder page wires its settings write, to its own service: the calls
+  // read alike by design, as the pages do.
+  // fallow-ignore-next-line code-duplication
+  const writeSettings = useCallback(
+    (handlers: SettingsWriteHandlers) => {
+      if (!slug || !settings) return handlers.onSuccess();
+      updateSingle(
+        {
+          slug,
+          updates: singleSettingsUpdate(settings, pending.settingChanges),
+        },
+        {
+          onSuccess: () => {
+            pinSettings(settings);
+            handlers.onSuccess();
+          },
+          onError: handlers.onError,
+        }
+      );
+    },
+    [slug, settings, updateSingle, pinSettings, pending.settingChanges]
+  );
+  // A save changing a workflow that fell back writes the settings before its apply, which is
+  // judged with the stored workflow (`useSettingsBeforeApply`).
+  const { beforeApply, afterApply } = useSettingsBeforeApply({
+    fellBack: Boolean(single?.workflowFallback),
+    settingChanges: pending.settingChanges,
+    write: writeSettings,
+  });
+
   // The schema landed. The apply carries fields only, so a save that also
   // changed the settings would otherwise clear the dirty badge while the
   // registry still held the old values — they are persisted here, WITHOUT
@@ -244,27 +282,8 @@ export default function SingleBuilderEditPage({
       pinFields();
       if (!settings) return;
 
-      // Wired as each kind's Builder page wires its settings write after an apply, to its own
-      // service: the calls read alike by design, as the pages do.
-      // fallow-ignore-next-line code-duplication
-      updateSingle(
-        {
-          slug,
-          updates: singleSettingsUpdate(settings, pending.settingChanges),
-        },
-        {
-          // The baseline moves only once the write lands. Clearing it first
-          // would show a clean form over a registry that still holds the old
-          // settings, with no way to retry.
-          onSuccess: () => pinSettings(settings),
-          onError: err => {
-            const m = (err as { message?: string })?.message;
-            toast.error(
-              `Schema applied, but the settings could not be saved${m ? `: ${m}` : ""}.`
-            );
-          },
-        }
-      );
+      // The settings the apply does not carry, unless they were written before it.
+      afterApply();
 
       await mirrorSchemaFile(
         () =>
@@ -274,14 +293,7 @@ export default function SingleBuilderEditPage({
         "Single applied to the database"
       );
     },
-    [
-      slug,
-      settings,
-      updateSingle,
-      pinFields,
-      pinSettings,
-      pending.settingChanges,
-    ]
+    [slug, settings, pinFields, afterApply]
   );
 
   // No-schema-change path: persist labels/settings only.
@@ -394,20 +406,28 @@ export default function SingleBuilderEditPage({
             drafts,
             hints
           ),
-    apply: (fields, version, resolutions, renames, acknowledged, hints) =>
-      unsaved
-        ? createUnsaved(fields)
-        : singleApi.applySchemaChanges(
-            entitySlug,
-            fields,
-            version,
-            resolutions,
-            renames,
-            localized,
-            drafts,
-            acknowledged,
-            hints
-          ),
+    apply: async (
+      fields,
+      version,
+      resolutions,
+      renames,
+      acknowledged,
+      hints
+    ) => {
+      if (unsaved) return createUnsaved(fields);
+      await beforeApply();
+      return singleApi.applySchemaChanges(
+        entitySlug,
+        fields,
+        version,
+        resolutions,
+        renames,
+        localized,
+        drafts,
+        acknowledged,
+        hints
+      );
+    },
     onNoChanges: saveSettingsOnly,
     onApplied: unsaved ? onCreated : onSchemaApplied,
     previewedWith: { localized },

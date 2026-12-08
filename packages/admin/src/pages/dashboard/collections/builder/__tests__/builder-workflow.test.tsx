@@ -71,30 +71,58 @@ const NO_FIELD_CHANGE = {
   renamed: [],
 };
 
+/** The preview of a save that adds a field. */
+const FIELD_CHANGE = { ...NO_FIELD_CHANGE, hasChanges: true };
+
+/** The writes a save made, in the order it made them: its settings write and its apply. */
+const writes: string[] = [];
+let preview: typeof NO_FIELD_CHANGE = NO_FIELD_CHANGE;
+
+function json(body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status: 200,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
 beforeEach(() => {
   loaded = MENU_ITEMS;
-  updateCollection.mockClear();
+  preview = NO_FIELD_CHANGE;
+  writes.length = 0;
+  updateCollection.mockReset();
+  // The settings write lands, as the mutation answers it.
+  updateCollection.mockImplementation(
+    (_: unknown, options?: { onSuccess?: () => void }) => {
+      writes.push("settings");
+      options?.onSuccess?.();
+    }
+  );
   vi.stubGlobal(
     "fetch",
-    vi.fn((input: RequestInfo | URL) =>
-      Promise.resolve(
-        String(input).endsWith("/collections/schema/menu-items/preview")
-          ? new Response(JSON.stringify(NO_FIELD_CHANGE), {
-              status: 200,
-              headers: { "Content-Type": "application/json" },
-            })
-          : new Response(
-              JSON.stringify({
-                error: {
-                  code: "NOT_FOUND",
-                  message: "no stub",
-                  requestId: "s",
-                },
-              }),
-              { status: 404, headers: { "Content-Type": "application/json" } }
-            )
-      )
-    )
+    vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/collections/schema/menu-items/preview")) {
+        return Promise.resolve(json(preview));
+      }
+      if (url.endsWith("/collections/schema/menu-items/apply")) {
+        writes.push("apply");
+        return Promise.resolve(
+          json({ message: "Applied", newSchemaVersion: 5 })
+        );
+      }
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            error: {
+              code: "NOT_FOUND",
+              message: "no stub",
+              requestId: "s",
+            },
+          }),
+          { status: 404, headers: { "Content-Type": "application/json" } }
+        )
+      );
+    })
   );
 });
 
@@ -215,5 +243,69 @@ describe("a Builder collection's review workflow on its page", () => {
     const updates = updateCollection.mock.calls[0]?.[0].updates;
     expect(updates).toMatchObject({ description: "Seasonal dishes" });
     expect(updates).not.toHaveProperty("workflow");
+  });
+
+  /**
+   * Adds a field and chooses `choice` in the settings, then confirms the save's review: the
+   * save that both applies a field and writes the settings.
+   */
+  async function saveFieldAndWorkflow(choice: string) {
+    const user = renderPage();
+    (await screen.findByTestId("field-row-price")).focus();
+    await user.keyboard("{Shift>}{F10}{/Shift}");
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Duplicate" })
+    );
+    const dialog = await openAdvanced(user);
+    const select = within(dialog).getByRole("combobox", {
+      name: "Review workflow",
+    });
+    await waitFor(() =>
+      expect(within(select).getByRole("option", { name: /Menu sign-off/ }))
+    );
+    await user.selectOptions(select, choice);
+    await user.click(within(dialog).getByRole("button", { name: /^save$/i }));
+    await user.click(screen.getByRole("button", { name: /^save/i }));
+    const review = await screen.findByRole("alertdialog");
+    await user.click(
+      within(review).getByRole("button", { name: /apply and restart/i })
+    );
+  }
+
+  it("writes a changed workflow before the field apply where the stored one fell back, as the apply is judged with the stored one", async () => {
+    loaded = {
+      ...MENU_ITEMS,
+      workflow: null,
+      workflowFallback: {
+        kind: "collection",
+        slug: "menu-items",
+        workflow: "seasonal-review",
+        reason: "missing",
+        why: "`seasonal-review` is not defined.",
+      },
+    } as unknown as Collection;
+    preview = FIELD_CHANGE;
+    await saveFieldAndWorkflow("menu-signoff");
+
+    await waitFor(() => expect(writes).toEqual(["settings", "apply"]));
+    expect(updateCollection).toHaveBeenCalledTimes(1);
+    expect(updateCollection.mock.calls[0]?.[0]).toMatchObject({
+      collectionName: "menu-items",
+      updates: { workflow: "menu-signoff" },
+    });
+    expect(updateCollection.mock.calls[0]?.[0].updates).not.toHaveProperty(
+      "fields"
+    );
+  });
+
+  it("applies the fields first and then writes the settings where the stored workflow is in force", async () => {
+    preview = FIELD_CHANGE;
+    await saveFieldAndWorkflow("menu-signoff");
+
+    await waitFor(() => expect(writes).toEqual(["apply", "settings"]));
+    expect(updateCollection).toHaveBeenCalledTimes(1);
+    expect(updateCollection.mock.calls[0]?.[0]).toMatchObject({
+      updates: { workflow: "menu-signoff" },
+    });
   });
 });

@@ -57,6 +57,10 @@ import {
   mirrorSchemaFile,
   useSchemaSave,
 } from "@admin/hooks/useSchemaSave";
+import {
+  type SettingsWriteHandlers,
+  useSettingsBeforeApply,
+} from "@admin/hooks/useSettingsBeforeApply";
 import { useUnsavedDiscard } from "@admin/hooks/useUnsavedDiscard";
 import { createPreview } from "@admin/lib/builder/create-preview";
 import { collectionCreatePayload } from "@admin/lib/builder/create-request";
@@ -272,6 +276,40 @@ export default function CollectionBuilderEditPage({
   // refuses a field taking one of the lifecycle's names in the save that turns it on.
   const drafts = settings?.status === true;
 
+  // The settings write of a save that applies fields, without them: made after the apply, or
+  // before it (`useSettingsBeforeApply`). The baseline moves only once the write lands; clearing
+  // it first would show a clean form over a registry that still holds the old settings, with no
+  // way to retry.
+  // Wired as each kind's Builder page wires its settings write, to its own service: the calls
+  // read alike by design, as the pages do.
+  // fallow-ignore-next-line code-duplication
+  const writeSettings = useCallback(
+    (handlers: SettingsWriteHandlers) => {
+      if (!slug || !settings) return handlers.onSuccess();
+      updateCollection(
+        {
+          collectionName: slug,
+          updates: collectionSettingsUpdate(settings, pending.settingChanges),
+        },
+        {
+          onSuccess: () => {
+            pinSettings(settings);
+            handlers.onSuccess();
+          },
+          onError: handlers.onError,
+        }
+      );
+    },
+    [slug, settings, updateCollection, pinSettings, pending.settingChanges]
+  );
+  // A save changing a workflow that fell back writes the settings before its apply, which is
+  // judged with the stored workflow (`useSettingsBeforeApply`).
+  const { beforeApply, afterApply } = useSettingsBeforeApply({
+    fellBack: Boolean(collection?.workflowFallback),
+    settingChanges: pending.settingChanges,
+    write: writeSettings,
+  });
+
   // The schema landed. The apply carries fields only, so a save that also
   // changed the settings would otherwise clear the dirty badge while the
   // registry still held the old values — they are persisted here, WITHOUT
@@ -282,27 +320,8 @@ export default function CollectionBuilderEditPage({
       pinFields();
       if (!settings) return;
 
-      // Wired as each kind's Builder page wires its settings write after an apply, to its own
-      // service: the calls read alike by design, as the pages do.
-      // fallow-ignore-next-line code-duplication
-      updateCollection(
-        {
-          collectionName: slug,
-          updates: collectionSettingsUpdate(settings, pending.settingChanges),
-        },
-        {
-          // The baseline moves only once the write lands. Clearing it first
-          // would show a clean form over a registry that still holds the old
-          // settings, with no way to retry.
-          onSuccess: () => pinSettings(settings),
-          onError: err => {
-            const m = (err as { message?: string })?.message;
-            toast.error(
-              `Schema applied, but the settings could not be saved${m ? `: ${m}` : ""}.`
-            );
-          },
-        }
-      );
+      // The settings the apply does not carry, unless they were written before it.
+      afterApply();
 
       await mirrorSchemaFile(
         () =>
@@ -312,14 +331,7 @@ export default function CollectionBuilderEditPage({
         "Schema applied to the database"
       );
     },
-    [
-      slug,
-      settings,
-      updateCollection,
-      pinFields,
-      pinSettings,
-      pending.settingChanges,
-    ]
+    [slug, settings, pinFields, afterApply]
   );
 
   // Save settings and labels (no schema changes path). Stored hooks are not
@@ -434,7 +446,7 @@ export default function CollectionBuilderEditPage({
       unsaved
         ? Promise.resolve(createPreview(fields))
         : schemaApi.preview(entitySlug, fields, localized, drafts, hints),
-    apply: (
+    apply: async (
       fields,
       version,
       resolutions,
@@ -442,21 +454,22 @@ export default function CollectionBuilderEditPage({
       acknowledged,
       hints,
       confirmed
-    ) =>
-      unsaved
-        ? createUnsaved(fields)
-        : schemaApi.apply(
-            entitySlug,
-            fields,
-            version,
-            resolutions,
-            renames,
-            localized,
-            drafts,
-            acknowledged,
-            confirmed,
-            hints
-          ),
+    ) => {
+      if (unsaved) return createUnsaved(fields);
+      await beforeApply();
+      return schemaApi.apply(
+        entitySlug,
+        fields,
+        version,
+        resolutions,
+        renames,
+        localized,
+        drafts,
+        acknowledged,
+        confirmed,
+        hints
+      );
+    },
     onNoChanges: saveSettingsOnly,
     onApplied: unsaved ? onCreated : onSchemaApplied,
     previewedWith: { localized },
