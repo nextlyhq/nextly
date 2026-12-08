@@ -144,7 +144,8 @@ alert. Email isn't going out when:
 The alert says roughly how many emails haven't been sent: "Emails haven't been sent", then "10 or
 more" and "100 or more". It is shown again, unread, only when the number passes 10 or 100, not with
 every email. The dashboard's Needs attention lists the same problem, by the same rule, with the
-exact number up to 99, and "99+" above that.
+exact number up to 99, and "99+" above that. While an outage stays open after its emails were
+cancelled or removed, it lists "1+": at least the email that showed it was never sent.
 
 The site checks at start-up, after every attempt to send a queued email, and on every run of its jobs;
 reading the Inbox checks too. An email sent directly, or the provider's test, runs no check of its

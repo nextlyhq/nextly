@@ -52,8 +52,12 @@ import {
 import { type EmailFailure, httpFailure, smtpFailure } from "../failure";
 import { defineEmailProvider } from "../provider-definition";
 import { pruneQueuedEmails } from "../prune";
-import { QUEUED_EMAIL_JOB } from "../queued-email-job";
+import {
+  QUEUED_EMAIL_JOB,
+  QUEUED_EMAIL_MAX_ATTEMPTS,
+} from "../queued-email-job";
 import { storeQueuedEmail } from "../queued-send";
+import { onQueuedEmailChange } from "../queued-send-changes";
 import type { EmailProviderAdapter } from "../types";
 
 type SentOptions = Parameters<EmailProviderAdapter["send"]>[0];
@@ -71,6 +75,8 @@ const behaviour: {
   unreachable: number;
   /** Thrown once each, in order, before any other behaviour. */
   failures: EmailFailure[];
+  /** Run once, while the next send is with the provider. */
+  duringSend?: () => Promise<void>;
 } = { refusals: 0, unreachable: 0, failures: [] };
 
 let current: TestNextly | undefined;
@@ -82,6 +88,7 @@ afterEach(async () => {
   behaviour.refusals = 0;
   behaviour.unreachable = 0;
   behaviour.failures = [];
+  behaviour.duringSend = undefined;
 });
 
 const provider = definePlugin({
@@ -98,6 +105,9 @@ const provider = definePlugin({
         createAdapter: () => ({
           send: async (options: SentOptions) => {
             calls.push(options);
+            const during = behaviour.duringSend;
+            behaviour.duringSend = undefined;
+            await during?.();
             const classified = behaviour.failures.shift();
             if (classified !== undefined) {
               throw Object.assign(new Error("classified"), {
@@ -218,11 +228,11 @@ async function queueOne(t: TestNextly): Promise<string> {
 }
 
 /** One queued email stored and not attempted, as a stopped trigger leaves it. */
-async function storeOne(t: TestNextly): Promise<string> {
+async function storeOne(t: TestNextly, scope = "site"): Promise<string> {
   const dialect = t.adapter.getCapabilities().dialect;
   const stored = await t.adapter.transaction(ctx =>
     storeQueuedEmail(ctx, {
-      scope: "site",
+      scope,
       message: { kind: "message", send: message },
       person: null,
       secrets: pluginSettingsSecrets(env),
@@ -1035,6 +1045,114 @@ describe.each(getConfiguredTestDialects())(
       await job.handler({ queuedId: unreadable } as never, context);
 
       expect(await allFixed(t, admin)).toBe(true);
+    });
+
+    it("checks after a retryable attempt a cancel settled, so an outage a direct send ended closes then", async () => {
+      const t = await boot(dialect);
+      const { admin } = await people(t);
+
+      behaviour.refusals = 1;
+      await queueOne(t);
+      await openAlertOf(t, admin);
+      // Email is going out again: sent directly, which no check follows.
+      await t.nextly.email.send(message);
+      // Cancelled while its attempt is with a provider that can't be reached:
+      // the email ends cancelled, not waiting for a retry.
+      const cancelled = await storeOne(t);
+      behaviour.duringSend = async () => {
+        await t.adapter.updateCount(
+          EMAIL_QUEUE_TABLE,
+          { message: null },
+          { and: [{ column: "id", op: "=", value: cancelled }] }
+        );
+      };
+      behaviour.unreachable = 1;
+      const job = container
+        .get<JobRegistry>("jobRegistry")
+        .get(QUEUED_EMAIL_JOB);
+      if (job === undefined) throw new Error("the email job is not registered");
+      const context = { attempt: 1, now: new Date() } as unknown as JobContext;
+      await job.handler({ queuedId: cancelled } as never, context);
+
+      const [row] = await t.adapter.select<{ state: string }>(
+        EMAIL_QUEUE_TABLE,
+        {
+          columns: ["state"],
+          where: { and: [{ column: "id", op: "=", value: cancelled }] },
+        }
+      );
+      expect(row?.state).toBe("cancelled");
+      expect(await allFixed(t, admin)).toBe(true);
+    });
+
+    it("does not read a last attempt that failed before any provider was asked as the provider's", async () => {
+      const t = await boot(dialect);
+      const { admin } = await people(t);
+
+      // The queuing plugin's handler refuses the change to sending, so the
+      // attempt fails before the provider is called.
+      const id = await storeOne(t, "ens-observed");
+      const off = onQueuedEmailChange("ens-observed", async change => {
+        if (change.state === "sending") throw new Error("the handler failed");
+      });
+      const job = container
+        .get<JobRegistry>("jobRegistry")
+        .get(QUEUED_EMAIL_JOB);
+      if (job === undefined) throw new Error("the email job is not registered");
+      const context = {
+        attempt: QUEUED_EMAIL_MAX_ATTEMPTS,
+        now: new Date(),
+      } as unknown as JobContext;
+      try {
+        await expect(
+          job.handler({ queuedId: id } as never, context)
+        ).rejects.toThrow("the handler failed");
+      } finally {
+        off();
+      }
+
+      const [row] = await t.adapter.select<{ state: string }>(
+        EMAIL_QUEUE_TABLE,
+        {
+          columns: ["state"],
+          where: { and: [{ column: "id", op: "=", value: id }] },
+        }
+      );
+      expect(row?.state).toBe("failed");
+      expect(calls).toHaveLength(0);
+      await checkAt(new Date());
+      expect(await alerted(t, admin)).toBe(false);
+      expect(await needsAttention(admin)).toBeNull();
+    });
+
+    it("does not read an email a person retries as late until 15 minutes after the retry", async () => {
+      const t = await boot(dialect);
+      const { admin } = await people(t);
+
+      // Queued half an hour ago, its retry not due for ten minutes: not late.
+      const id = await storeOneLate(t);
+      const [row] = await t.adapter.select<{ jobId: string }>(
+        EMAIL_QUEUE_TABLE,
+        {
+          columns: ["jobId"],
+          where: { and: [{ column: "id", op: "=", value: id }] },
+        }
+      );
+      await t.adapter.updateCount(
+        "nextly_jobs",
+        { nextAttemptAt: new Date(Date.now() + 10 * MINUTE) },
+        { and: [{ column: "id", op: "=", value: row?.jobId }] }
+      );
+      await checkAt(new Date());
+      expect(await alerted(t, admin)).toBe(false);
+
+      // Retried now: due now, so late only once 15 minutes have passed.
+      await t.nextly.email.retryQueued({ id });
+      await checkAt(new Date());
+      expect(await alerted(t, admin)).toBe(false);
+      expect(await needsAttention(admin)).toBeNull();
+      await checkAt(new Date(Date.now() + 16 * MINUTE));
+      expect(await openAlertOf(t, admin)).toBeDefined();
     });
 
     it("ends an outage at once when an email goes out while a failing check is still deciding", async () => {
