@@ -44,7 +44,6 @@ import { getColumns, sql, type SQL } from "drizzle-orm";
 
 import type { RequestActor } from "../../auth/request-actor";
 import { getDialectTables } from "../../database/index";
-import { isMissingColumnError } from "../../database/missing-column";
 import { NEXTLY_ERROR_STATUS } from "../../errors/error-codes";
 import { NextlyError } from "../../errors/nextly-error";
 import { env } from "../../lib/env";
@@ -54,15 +53,8 @@ import type { PrincipalRef } from "../../plugins/principals/types";
 import { drizzleHandleOf } from "../../shared/lib/drizzle-handle-of";
 import type { RowLockServer } from "../../shared/lib/row-lock";
 import type { SerializingAdapter } from "../../shared/lib/run-adapter-transaction";
-import {
-  takesSavepoints,
-  underSavepoint,
-  type SavepointHolder,
-} from "../../shared/lib/under-savepoint";
-import {
-  isWriteIntegrityFailure,
-  markWriteIntegrityFailure,
-} from "../../shared/write-integrity";
+import type { SavepointHolder } from "../../shared/lib/under-savepoint";
+import { isWriteIntegrityFailure } from "../../shared/write-integrity";
 import { isValidUUID } from "../auth/services/role/utils";
 import { pluginSettingsSecrets } from "../plugins/settings-service";
 
@@ -91,6 +83,11 @@ import {
   securityKindDeclaration,
   type SecurityKind,
 } from "./security-kinds";
+import {
+  mysqlErrorIn,
+  strictRowRefusesChange,
+  writeInContextSavepoint,
+} from "./strict-row";
 
 /**
  * A kind of row core writes to the security log. Declared, with its Type, its
@@ -884,32 +881,6 @@ function writeStrictInCaller<R>(
 }
 
 /**
- * Run `write` under a savepoint of the transaction context `context`, or
- * plainly where it takes none. Without one, a deadlock or a lock wait the
- * server gave up on may have ended the whole transaction, which no savepoint
- * can tell: such a failure is marked one the change cannot be kept through,
- * so nothing commits what is left of it.
- *
- * The one way a strict row joins its change's transaction context: a
- * security row here, and a person's activity row
- * (`recordSettingsActivityIn`), each under a savepoint named by `prefix`.
- */
-export async function writeInContextSavepoint<R>(
-  context: SavepointHolder,
-  write: () => Promise<R>,
-  prefix = "nextly_audit_row"
-): Promise<R> {
-  try {
-    return await underSavepoint(context, write, prefix);
-  } catch (error) {
-    if (!takesSavepoints(context) && mysqlErrorIn(error, LOCK_ENDING_ERRNOS)) {
-      throw markWriteIntegrityFailure(error);
-    }
-    throw error;
-  }
-}
-
-/**
  * Refuse a row naming a person, joined to the caller's transaction `tx`,
  * while the calling flow is inside a plugin transaction that holds the
  * deleted-people lock and `tx` is not that transaction. Such a row is
@@ -1023,37 +994,6 @@ const CONNECTION_LOST_CODES: ReadonlySet<string> = new Set([
   "EPIPE",
 ]);
 
-/**
- * MySQL errors after which a transaction with no savepoint may be gone: a
- * deadlock (1213), and a lock wait that timed out (1205), which undoes the
- * whole transaction where the server is set to.
- */
-const LOCK_ENDING_ERRNOS: ReadonlySet<number> = new Set([1205, 1213]);
-
-/**
- * Whether `error`, or an error it was caused by, carries one of `errnos`, or
- * names a lost connection where `codes` are asked about too. Drizzle wraps
- * the driver's error, and the driver's carries the number.
- */
-function mysqlErrorIn(
-  error: unknown,
-  errnos: ReadonlySet<number>,
-  codes: ReadonlySet<string> = new Set()
-): boolean {
-  let current: unknown = error;
-  for (let depth = 0; depth < 5 && current; depth += 1) {
-    const { errno, code, cause } = current as {
-      errno?: unknown;
-      code?: unknown;
-      cause?: unknown;
-    };
-    if (typeof errno === "number" && errnos.has(errno)) return true;
-    if (typeof code === "string" && codes.has(code)) return true;
-    current = cause;
-  }
-  return false;
-}
-
 /** Whether `error`, or an error it was caused by, ended its MySQL transaction. */
 function endsMysqlTransaction(error: unknown): boolean {
   return mysqlErrorIn(
@@ -1145,16 +1085,6 @@ function escapesWriter(err: unknown): boolean {
  */
 function refusesChange(err: unknown, options: AuditWriteOptions): boolean {
   return options.strict === true && strictRowRefusesChange(err);
-}
-
-/**
- * Whether a strict row's failure refuses the change it records: every
- * failure but a log behind the code (`isMissingColumnError`), which loses the
- * row and keeps the change. The one rule for every strict row, security and
- * activity alike (`recordSettingsActivityIn`).
- */
-export function strictRowRefusesChange(err: unknown): boolean {
-  return !isMissingColumnError(err);
 }
 
 /** Report a row that could not be written, which the change goes on without. */

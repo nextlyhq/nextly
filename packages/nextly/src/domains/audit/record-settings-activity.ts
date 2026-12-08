@@ -44,14 +44,11 @@ import { isWriteIntegrityFailure } from "../../shared/write-integrity";
 import { keepDeclaredFacts } from "./activity-types";
 import type { ActorAttribution } from "./attribution";
 import {
-  strictRowRefusesChange,
-  writeInContextSavepoint,
-} from "./audit-log-writer";
-import {
   isSettingsActivityNamespace,
   SETTINGS_ACTIVITY_KINDS,
   type SettingsActivityNamespace,
 } from "./settings-activity-namespaces";
+import { strictRowRefusesChange, writeInContextSavepoint } from "./strict-row";
 import {
   countRunWrite,
   currentSystemRun,
