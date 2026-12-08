@@ -278,6 +278,11 @@ describe.each(LOCK_DIALECTS)(
         expect(added.map(refusedSyncRun)).toEqual(
           dialect === "sqlite" ? [] : [true]
         );
+        // Every row the log held is still there: the record is added, never
+        // written over an earlier one.
+        expect(
+          activity(before).filter(row => !activity(after).includes(row))
+        ).toEqual([]);
         expect({
           ...after,
           database: {
