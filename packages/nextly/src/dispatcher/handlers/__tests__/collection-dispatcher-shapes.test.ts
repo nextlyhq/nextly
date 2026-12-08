@@ -421,9 +421,41 @@ describe("dispatchCollections, single-doc reads (respondDoc)", () => {
     const response = result as Response;
     expect(response.status).toBe(200);
     const body = await response.json();
+    // The collection as the collections handler's read gives it (which adds its workflow and
+    // fallback, `schemaReadWorkflow`), with nothing added here.
     expect(body).toEqual(fakeCollection);
     expect(body).not.toHaveProperty("data");
     expect(body).not.toHaveProperty("item");
+  });
+
+  it("getCollection answers the workflow fallback the collections handler's read names", async () => {
+    const fallback = {
+      kind: "collection" as const,
+      slug: "posts",
+      workflow: "legal",
+      reason: "missing" as const,
+      why: "the site defines no workflow named `legal`: define it in code, or name another.",
+    };
+    const container = makeContainer({
+      getCollection: vi.fn().mockResolvedValue({
+        success: true,
+        statusCode: 200,
+        message: "Collection fetched successfully",
+        data: {
+          slug: "posts",
+          name: "posts",
+          fields: [],
+          workflowFallback: fallback,
+        },
+      }),
+    });
+    const response = (await dispatchCollections(
+      container,
+      "getCollection",
+      { collectionName: "posts" },
+      undefined
+    )) as Response;
+    expect((await response.json()).workflowFallback).toEqual(fallback);
   });
 
   it("getEntry returns bare doc body", async () => {

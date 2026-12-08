@@ -2,7 +2,18 @@ import { randomUUID } from "crypto";
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { caseInsensitiveContains } from "@nextlyhq/adapter-drizzle/text-match";
-import { and, asc, count, desc, eq, inArray, or, sql } from "drizzle-orm";
+import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  inArray,
+  or,
+  sql,
+  type SQL,
+} from "drizzle-orm";
 
 import type {
   PermissionInsertData,
@@ -20,10 +31,18 @@ import { isSystemResource, permissionSlug } from "../../../schemas/_zod/rbac";
 import { BaseService } from "../../../services/base-service";
 import { writingPermissions } from "../../../services/lib/permissions";
 import type { Logger } from "../../../services/shared";
+import { LockedBaseline } from "../../../shared/lib/locked-baseline";
 import { requireFilterValue } from "../../../shared/lib/require-filter-value";
+import type { LockableRead } from "../../../shared/lib/row-lock";
+import { sameStoredValue } from "../../../shared/lib/same-stored-value";
+import { underSavepoint } from "../../../shared/lib/under-savepoint";
 import { isUniqueViolation } from "../../../shared/lib/unique-violation";
+import { rowLockServer } from "../../audit/audit-log-writer";
 
+import { recordPeopleChange } from "./people-change-row";
+import type { RoleChangeBy } from "./role-change-rows";
 import { afterGrantsChanged } from "./role-grants-changed";
+import { lockSecurityActor } from "./security-actor";
 
 interface PermissionsTableLike {
   resource: unknown;
@@ -181,6 +200,60 @@ const EDITABLE_PERMISSION_FIELDS = [
   "resource",
   "description",
 ] as const;
+
+/**
+ * The Drizzle surface a permission's row is read through under the lock a
+ * change takes, in the change's transaction: a select whose rows are `R`.
+ */
+interface LockingSelect<R> {
+  select(fields: Record<string, unknown>): {
+    from(table: unknown): {
+      where(condition: SQL | undefined): {
+        limit(count: number): LockableRead<R[]>;
+      };
+    };
+  };
+}
+
+/** What a permission is a permission of. */
+type PermissionIdentity = Record<"action" | "resource", unknown>;
+
+/** A permission's stored provenance, as an ensure compares a declaration with it. */
+type PermissionProvenance = Record<
+  "id" | "owner" | "slug" | "permissionGroup" | "danger" | "orphanedAt",
+  unknown
+>;
+
+/**
+ * Proof that the cache gate (`writingPermissions`) is held around a whole
+ * piece of work: made only by {@link HeldPermissionGate.around}, which takes
+ * the gate first, so whatever runs inside retires the caches once, when the
+ * gate is let go. A write made through {@link HeldPermissionGate.covers} is
+ * inside it by construction: in a transaction the gate is held around, the
+ * caches are retired after it commits, never in the middle of it, where a
+ * read on another connection would refill them from the rows being replaced.
+ */
+class HeldPermissionGate {
+  private constructor() {}
+
+  /** Run `work` with the gate held around it, the proof handed to it. */
+  static around<TTable, T>(
+    permissions: TTable,
+    work: (held: HeldPermissionGate) => Promise<T>
+  ): Promise<T> {
+    return writingPermissions(permissions, () =>
+      work(new HeldPermissionGate())
+    );
+  }
+
+  /** Make `write` on the table, inside the gate this proves is held. */
+  covers<TTable, T>(
+    permissions: TTable,
+    write: (permissions: TTable) => Promise<T>
+  ): Promise<T> {
+    return write(permissions);
+  }
+}
 
 export class PermissionService extends BaseService {
   constructor(adapter: DrizzleAdapter, logger: Logger) {
@@ -577,7 +650,13 @@ export class PermissionService extends BaseService {
       group?: string;
       /** True for a permission the admin should warn before granting. */
       danger?: boolean;
-    }
+    },
+    /**
+     * Who asked for it through the API, named by the permission's security
+     * row; `null` for trusted server code, recorded as core. Omitted, the
+     * site is declaring its own permissions (a seed), which writes no row.
+     */
+    by?: RoleChangeBy
   ): Promise<{
     /** ID of the existing or newly created permission row. */
     id: string;
@@ -585,9 +664,157 @@ export class PermissionService extends BaseService {
     created: boolean;
   }> {
     await this.validateResource(resource);
-    return this.ensureAgainst(
-      { action, resource, name, slug, description, meta },
-      await this.findByActionResource(action, resource)
+    const declared = { action, resource, name, slug, description, meta };
+    if (by === undefined) {
+      const existing = await this.findByActionResource(action, resource);
+      const { id, created } = await HeldPermissionGate.around(
+        this.tables.permissions,
+        held => this.ensureAgainst(declared, existing, held)
+      );
+      return { id, created };
+    }
+    // Asked for through the API: the write and its row in one transaction.
+    // Who asked is locked first, then the permission's row, by its primary
+    // key once found, under the lock this ensure holds until it commits, so
+    // what it records is what it moved. The caches are retired once it
+    // commits. The adapter's transaction context, whose own savepoints let a
+    // duplicate insert undo itself alone (`ensureAgainst`).
+    const ensured = await HeldPermissionGate.around(
+      this.tables.permissions,
+      held =>
+        this.adapter.transaction(async tx => {
+          await this.lockActor(tx.getDrizzle(), by);
+          const existing = await this.permissionUnderLock(
+            tx.getDrizzle(),
+            action,
+            resource
+          );
+          const outcome = await this.ensureAgainst(
+            declared,
+            existing,
+            held,
+            tx
+          );
+          const facts = { permissionId: outcome.id, permission: slug };
+          if (outcome.created) {
+            await recordPeopleChange(
+              tx,
+              "permission-created",
+              by ?? undefined,
+              { metadata: facts }
+            );
+          } else if (outcome.changed.length > 0) {
+            await recordPeopleChange(
+              tx,
+              "permission-updated",
+              by ?? undefined,
+              { metadata: { ...facts, changed: outcome.changed } }
+            );
+          }
+          return outcome;
+        })
+    );
+    return { id: ensured.id, created: ensured.created };
+  }
+
+  /**
+   * The permission for `action` on `resource`, read in `db`, the change's
+   * transaction, under the exclusive lock on its row; null for none.
+   *
+   * Found first with a plain read, which matches without regard to case as
+   * every lookup here does, then locked by its primary key alone: a locking
+   * read through `LOWER()` uses no index, and on MySQL locks every row of
+   * the table. A row whose action or resource moved meanwhile is no longer
+   * this permission, and reads as none.
+   */
+  private async permissionUnderLock(
+    db: unknown,
+    action: string,
+    resource: string
+  ): Promise<PermissionProvenance | null> {
+    const found = (await this.byActionResource(db, action, resource))[0];
+    if (found === undefined) return null;
+    return this.lockedPermission(
+      db,
+      eq(this.tables.permissions.id, String(found.id)),
+      action,
+      resource
+    );
+  }
+
+  /**
+   * The permission stored for exactly `action` on `resource`, read in `db`,
+   * the change's transaction, under the exclusive lock on its row; null for
+   * none.
+   *
+   * For an ensure whose insert met another's at the unique index: a locking
+   * read, and nothing before it, so it reads the row as committed now. On
+   * MySQL a plain read would answer from the snapshot the transaction's first
+   * read took, from before the other's row committed, and find none. Matched
+   * as the unique index matches, by the action and resource as they are, so
+   * the lock is taken through that index and on that row alone.
+   */
+  private winnerUnderLock(
+    db: unknown,
+    action: string,
+    resource: string
+  ): Promise<PermissionProvenance | null> {
+    const { permissions } = this.tables;
+    return this.lockedPermission(
+      db,
+      and(eq(permissions.action, action), eq(permissions.resource, resource)),
+      action,
+      resource
+    );
+  }
+
+  /**
+   * The permission row `where` names, read in `db` under the exclusive lock
+   * on it, when it is the permission for `action` on `resource`; null for
+   * none, or for a row whose action or resource moved meanwhile.
+   */
+  private async lockedPermission(
+    db: unknown,
+    where: SQL | undefined,
+    action: string,
+    resource: string
+  ): Promise<PermissionProvenance | null> {
+    const { permissions } = this.tables;
+    const locked = await LockedBaseline.read(
+      (db as LockingSelect<PermissionProvenance & PermissionIdentity>)
+        .select({
+          id: permissions.id,
+          owner: permissions.owner,
+          slug: permissions.slug,
+          permissionGroup: permissions.permissionGroup,
+          danger: permissions.danger,
+          orphanedAt: permissions.orphanedAt,
+          action: permissions.action,
+          resource: permissions.resource,
+        })
+        .from(permissions)
+        .where(where)
+        .limit(1),
+      rowLockServer(this.adapter, this.dialect)
+    );
+    const row = locked.value[0];
+    if (row === undefined) return null;
+    return permissionKey(String(row.action), String(row.resource)) ===
+      permissionKey(action, resource)
+      ? row
+      : null;
+  }
+
+  /**
+   * Lock, in `tx`, the account of who is changing a permission's definition,
+   * before the permission's own row (see `lockSecurityActor`).
+   */
+  private lockActor(tx: unknown, by: RoleChangeBy): Promise<void> {
+    return lockSecurityActor(
+      tx,
+      rowLockServer(this.adapter, this.dialect),
+      this.tables.users,
+      by ?? undefined
     );
   }
 
@@ -622,10 +849,12 @@ export class PermissionService extends BaseService {
     for (const declaration of declared) {
       const key = permissionKey(declaration.action, declaration.resource);
       try {
-        const ensured = await this.ensureAgainst(
-          declaration,
-          byKey.get(key) ?? null
+        const existing = byKey.get(key) ?? null;
+        const { id, created } = await HeldPermissionGate.around(
+          this.tables.permissions,
+          held => this.ensureAgainst(declaration, existing, held)
         );
+        const ensured = { id, created };
         // A second declaration of the same permission finds the row just written.
         if (ensured.created) {
           byKey.set(key, {
@@ -688,10 +917,20 @@ export class PermissionService extends BaseService {
     existing: Record<
       "id" | "owner" | "slug" | "permissionGroup" | "danger" | "orphanedAt",
       unknown
-    > | null
-  ): Promise<{ id: string; created: boolean }> {
+    > | null,
+    /** The cache gate, held by the caller around this ensure and any transaction it is in. */
+    held: HeldPermissionGate,
+    /** The transaction it writes in, where it is in one. */
+    tx?: TransactionContext
+  ): Promise<{
+    id: string;
+    created: boolean;
+    /** The names of the existing row's details it brought into line. */
+    changed: string[];
+  }> {
     const { action, resource, name, slug, description, meta } = declared;
     const { permissions } = this.tables;
+    const db: unknown = tx === undefined ? this.db : tx.getDrizzle();
     if (existing) {
       // Adopt the row's provenance and slug if either is out of step with the
       // declaration. Create-if-missing alone would leave every permission
@@ -754,9 +993,9 @@ export class PermissionService extends BaseService {
       // found the row already correct has written nothing, and the gate retires
       // the caches for whatever it wraps.
       if (Object.keys(patch).length > 0) {
-        await writingPermissions(permissions, async table => {
+        await held.covers(permissions, async table => {
           try {
-            await this.db
+            await (db as RBACDatabaseInstance)
               .update(table)
               .set(patch)
               .where(eq(table.id, String(existing.id)));
@@ -780,7 +1019,11 @@ export class PermissionService extends BaseService {
           orphaned: false,
         });
       }
-      return { id: String(existing.id), created: false };
+      return {
+        id: String(existing.id),
+        created: false,
+        changed: Object.keys(patch),
+      };
     }
     const id = randomUUID();
     const permissionData: PermissionInsertData = {
@@ -802,11 +1045,19 @@ export class PermissionService extends BaseService {
     // reported this call's id as created when the row stored was another
     // process's, so a caller then granted an id that was never written.
     let duplicate: unknown;
-    await writingPermissions(this.tables.permissions, async table => {
+    await held.covers(this.tables.permissions, async table => {
       try {
-        await (this.db as RBACDatabaseInstance)
-          .insert(table)
-          .values(permissionData);
+        const insert = async (): Promise<void> => {
+          await (db as RBACDatabaseInstance)
+            .insert(table)
+            .values(permissionData);
+        };
+        // In a transaction of the caller's, under a savepoint of it, where it
+        // takes them: a duplicate rolls back to the savepoint alone, where on
+        // PostgreSQL it would abort the whole transaction.
+        await (tx === undefined
+          ? insert()
+          : underSavepoint(tx, insert, "nextly_permission_insert"));
       } catch (err) {
         if (isUniqueViolation(err)) {
           duplicate = err;
@@ -816,14 +1067,21 @@ export class PermissionService extends BaseService {
         throw NextlyError.fromDatabaseError(toDbError(this.dialect, err));
       }
     });
-    if (duplicate === undefined) return { id, created: true };
+    if (duplicate === undefined) return { id, created: true, changed: [] };
 
     // Several processes starting at once each find the permission missing and
     // insert it; one wins. Its row is the permission, so this call reports
     // that row as found. A duplicate with no row for this action and resource
     // collided on something else (the slug is unique too), and is a failure.
-    const winner = await this.findByActionResource(action, resource);
-    if (winner) return { id: String(winner.id), created: false };
+    // In a transaction, the winner is read in it with a locking read alone
+    // (`winnerUnderLock`), which sees the row the winner committed, on MySQL
+    // too. A transaction the duplicate left unable to read on is answered as
+    // the duplicate it is.
+    const winner =
+      tx === undefined
+        ? await this.findByActionResource(action, resource)
+        : await this.winnerUnderLock(db, action, resource).catch(() => null);
+    if (winner) return { id: String(winner.id), created: false, changed: [] };
     throw NextlyError.fromDatabaseError(toDbError(this.dialect, duplicate));
   }
 
@@ -906,8 +1164,22 @@ export class PermissionService extends BaseService {
     "id" | "owner" | "slug" | "permissionGroup" | "danger" | "orphanedAt",
     unknown
   > | null> {
+    return this.byActionResource(this.db, action, resource).then(
+      rows => rows[0] ?? null
+    );
+  }
+
+  /**
+   * The read {@link findByActionResource} makes, in `db`: lockable, so an
+   * ensure asked for through the API reads it under its lock.
+   */
+  private byActionResource(
+    db: unknown,
+    action: string,
+    resource: string
+  ): LockableRead<PermissionProvenance[]> {
     const { permissions } = this.tables;
-    return this.db
+    return (db as LockingSelect<PermissionProvenance>)
       .select({
         id: permissions.id,
         owner: permissions.owner,
@@ -923,22 +1195,7 @@ export class PermissionService extends BaseService {
           sql`LOWER(${permissions.resource}) = LOWER(${resource})`
         )
       )
-      .limit(1)
-      .then(
-        (
-          rows: Array<
-            Record<
-              | "id"
-              | "owner"
-              | "slug"
-              | "permissionGroup"
-              | "danger"
-              | "orphanedAt",
-              unknown
-            >
-          >
-        ) => rows[0] ?? null
-      );
+      .limit(1);
   }
 
   /**
@@ -996,7 +1253,12 @@ export class PermissionService extends BaseService {
     permissionId: string,
     changes: Partial<
       Record<(typeof EDITABLE_PERMISSION_FIELDS)[number], string>
-    >
+    >,
+    /**
+     * Who changed it through the API, named by its security row; `null` for
+     * trusted server code, recorded as core. Omitted, no row is written.
+     */
+    by?: RoleChangeBy
   ): Promise<void> {
     try {
       const permission = await this.requirePermissionById(permissionId);
@@ -1008,11 +1270,14 @@ export class PermissionService extends BaseService {
         await this.validateResource(changes.resource);
       }
 
-      // No-op: nothing to update. Returning void is idempotent and semantically correct here
-      // (the resource is already in the requested state).
+      // No-op: nothing to update. Returning before the gate is idempotent and semantically
+      // correct here (the resource is already in the requested state), and retires no cache
+      // and takes no lock for a save that moves nothing. Each detail is a text column, compared
+      // as the text it holds.
       const movesSomething = EDITABLE_PERMISSION_FIELDS.some(
         field =>
-          changes[field] !== undefined && changes[field] !== permission[field]
+          changes[field] !== undefined &&
+          !sameStoredValue(permission[field], changes[field], "text")
       );
       if (!movesSomething) return;
 
@@ -1030,20 +1295,72 @@ export class PermissionService extends BaseService {
       // rows and cached for five minutes under the key's id. A role-based key
       // would otherwise keep the old spelling and a super-admin's key the old
       // catalogue until they aged out. No id scopes this: a permission belongs
-      // to no user and no role.
-      await writingPermissions(this.tables.permissions, table =>
-        (this.db as RBACDatabaseInstance)
-          .update(table)
-          .set(updateData)
-          .where(eq(table.id, permissionId))
+      // to no user and no role. Retired once the transaction commits.
+      const moved = await writingPermissions(this.tables.permissions, table =>
+        this.withTransaction(async tx => {
+          // Who is changing it, then the permission's row as it stands, read
+          // under the lock this change holds until it commits: what moved is
+          // compared with that, so a value set back by another change that
+          // committed meanwhile is still a move.
+          await this.lockActor(tx, by);
+          const before = await LockedBaseline.read(
+            (
+              tx as LockingSelect<
+                Record<(typeof EDITABLE_PERMISSION_FIELDS)[number], unknown>
+              >
+            )
+              .select({
+                name: table.name,
+                slug: table.slug,
+                action: table.action,
+                resource: table.resource,
+                description: table.description,
+              })
+              .from(table)
+              .where(eq(table.id, permissionId))
+              .limit(1),
+            rowLockServer(this.adapter, this.dialect)
+          );
+          const stored = before.value[0];
+          if (stored === undefined) {
+            throw NextlyError.notFound({ logContext: { permissionId } });
+          }
+          // Every one is a text column: compared as the text it holds.
+          const changed = EDITABLE_PERMISSION_FIELDS.filter(
+            field =>
+              changes[field] !== undefined &&
+              !sameStoredValue(stored[field], changes[field], "text")
+          );
+          // No-op: nothing to update. Returning is idempotent and semantically correct here
+          // (the resource is already in the requested state).
+          if (changed.length === 0) return changed;
+          await (tx as RBACDatabaseInstance)
+            .update(table)
+            .set(updateData)
+            .where(eq(table.id, permissionId));
+          if (by !== undefined) {
+            await recordPeopleChange(
+              tx,
+              "permission-updated",
+              by ?? undefined,
+              {
+                metadata: {
+                  permissionId,
+                  permission: changes.slug ?? String(stored.slug),
+                  changed,
+                },
+              }
+            );
+          }
+          return changed;
+        })
       );
       // A new action, resource or slug changes what every role holding this
       // permission grants, so scheduled releases are checked again against
       // it, once the write has landed and the cached answers are retired.
       if (
-        (["action", "resource", "slug"] as const).some(
-          field =>
-            changes[field] !== undefined && changes[field] !== permission[field]
+        (["action", "resource", "slug"] as const).some(field =>
+          moved.includes(field)
         )
       ) {
         await afterGrantsChanged();
@@ -1062,79 +1379,154 @@ export class PermissionService extends BaseService {
   }
 
   /**
-   * Delete a permission by ID if it's not assigned to any roles.
+   * Remove the permission `id`, in one transaction: who is deleting it locked
+   * first, then the permission's row under the lock the deletion holds, then
+   * the grants of it, which must be none. Its security row is written in the
+   * same transaction when `by` names who asked; omitted, none is. The answers
+   * copied from the row are retired once it commits.
    *
-   * @param permissionId - Permission ID
-   * @throws NextlyError(NOT_FOUND) when no permission has this id.
-   * @throws NextlyError(FORBIDDEN) when the permission belongs to a system
-   *   resource (system permissions are immutable).
-   * @throws NextlyError(BUSINESS_RULE_VIOLATION) when the permission is
-   *   currently assigned to one or more roles.
-   */
-  /**
-   * Remove one permission row, and retire the answers copied from it.
+   * The permission's row is locked before the transaction reads anything
+   * plainly. On MySQL a transaction's plain reads all answer from the
+   * snapshot its first one takes; taken before the lock, it would predate a
+   * grant that held the lock and committed while the deletion waited, and the
+   * grants read would miss it. Taken after, by the grants read itself, it
+   * holds every grant committed before the lock was given. Every writer of a
+   * grant locks the permission's row first (`RolePermissionService`), so a
+   * grant either commits before the lock is given or waits for the deletion
+   * and finds the permission gone.
    *
-   * Both public deletes reach the same statement by different routes — one is
-   * given the id, the other resolves it from an action and a resource — so the
-   * removal itself is written once. Two copies drift, and the invalidation is
-   * exactly the kind of trailing step one copy loses: a permission row belongs
-   * to no user and no role, so nothing scoped can stand in for it, and a key
-   * that copied the row keeps a grant the install no longer declares.
+   * `named`, for a deletion asked for by action and resource, is what the
+   * locked row must still be: the id is looked up before the transaction
+   * opens, and a row renamed meanwhile is no longer the permission asked for.
+   *
+   * Both public deletes reach this by different routes — one is given the
+   * id, the other an action and a resource — so the removal itself is written
+   * once. Two copies drift, and the invalidation is exactly the kind of
+   * trailing step one copy loses: a permission row belongs to no user and no
+   * role, so nothing scoped can stand in for it, and a key that copied the
+   * row keeps a grant the install no longer declares.
    */
-  private async removePermissionRow(permissionId: string): Promise<void> {
+  private async removePermission(
+    id: string | undefined,
+    named: { action: string; resource: string } | undefined,
+    notFoundContext: Record<string, string>,
+    by: RoleChangeBy
+  ): Promise<void> {
     try {
       await writingPermissions(this.tables.permissions, table =>
-        (this.db as RBACDatabaseInstance)
-          .delete(table)
-          .where(eq(table.id, permissionId))
+        this.withTransaction(async tx => {
+          // Who is deleting it, by locking reads alone.
+          await this.lockActor(tx, by);
+          // The permission's row, locked by its primary key before any plain
+          // read. Still there under that lock, so of two deletions at once
+          // only the one that removed it records it.
+          const locked =
+            id === undefined
+              ? undefined
+              : (
+                  await LockedBaseline.read(
+                    (
+                      tx as LockingSelect<{
+                        id: unknown;
+                        slug: unknown;
+                        action: string;
+                        resource: string;
+                      }>
+                    )
+                      .select({
+                        id: table.id,
+                        slug: table.slug,
+                        action: table.action,
+                        resource: table.resource,
+                      })
+                      .from(table)
+                      .where(eq(table.id, id))
+                      .limit(1),
+                    rowLockServer(this.adapter, this.dialect)
+                  )
+                ).value[0];
+          const permission =
+            locked !== undefined &&
+            (named === undefined ||
+              permissionKey(locked.action, locked.resource) ===
+                permissionKey(named.action, named.resource))
+              ? locked
+              : undefined;
+          if (permission === undefined) {
+            // Operator context only; never echoed into the public message.
+            throw NextlyError.notFound({ logContext: notFoundContext });
+          }
+          refuseDeletingBuiltIn(permission);
+          const permissionId = String(permission.id);
+          const { rolePermissions } = this.tables;
+          // Whether a role grants it, read without a lock, and the first plain
+          // read of the transaction, so its snapshot follows the lock above:
+          // no index of the grants starts with the permission, so a locking
+          // read would lock them all on MySQL, against the order the role
+          // writers take. A grant made meanwhile waits on this permission's
+          // lock, which its writer takes before inserting, and then finds the
+          // permission gone.
+          const usage = await (tx as LockingSelect<{ id: unknown }>)
+            .select({ id: rolePermissions.id })
+            .from(rolePermissions)
+            .where(eq(rolePermissions.permissionId, permissionId))
+            .limit(1);
+          if (usage.length > 0) {
+            // Business rule, not a validation issue: the data was correct, but the
+            // operation can't be completed in the current state. The status comes
+            // from the code, which `NEXTLY_ERROR_STATUS` already maps to 422.
+            throw new NextlyError({
+              code: "BUSINESS_RULE_VIOLATION",
+              publicMessage:
+                "This permission is currently assigned to one or more roles and cannot be deleted.",
+              logContext: { reason: "permission-in-use", permissionId },
+            });
+          }
+          await (tx as RBACDatabaseInstance)
+            .delete(table)
+            .where(eq(table.id, permissionId));
+          if (by !== undefined) {
+            await recordPeopleChange(
+              tx,
+              "permission-deleted",
+              by ?? undefined,
+              {
+                metadata: { permissionId, permission: String(permission.slug) },
+              }
+            );
+          }
+        })
       );
     } catch (err) {
+      if (NextlyError.is(err)) throw err;
       // Normalise raw driver errors so fk-violation / etc. produce the right
       // NextlyError instead of collapsing to INTERNAL_ERROR.
       throw NextlyError.fromDatabaseError(toDbError(this.dialect, err));
     }
   }
 
-  async deletePermissionById(permissionId: string): Promise<void> {
-    const permission = await (
-      this.db as RBACDatabaseInstance
-    ).query.permissions.findFirst({
-      where: { id: requireFilterValue(permissionId, "permissionId") },
-      columns: {
-        id: true,
-        action: true,
-        resource: true,
-      },
-    });
-
-    if (!permission) {
-      throw NextlyError.notFound({ logContext: { permissionId } });
-    }
-
-    refuseDeletingBuiltIn(permission);
-
-    const usage = await (
-      this.db as RBACDatabaseInstance
-    ).query.rolePermissions.findFirst({
-      where: { permissionId: permissionId },
-      columns: {
-        id: true,
-      },
-    });
-
-    if (usage) {
-      // Business rule, not a validation issue: the data was correct, but the
-      // operation can't be completed in the current state. The status comes
-      // from the code, which `NEXTLY_ERROR_STATUS` already maps to 422.
-      throw new NextlyError({
-        code: "BUSINESS_RULE_VIOLATION",
-        publicMessage:
-          "This permission is currently assigned to one or more roles and cannot be deleted.",
-        logContext: { reason: "permission-in-use", permissionId },
-      });
-    }
-
-    await this.removePermissionRow(permissionId);
+  /**
+   * Delete a permission by ID if it's not assigned to any roles.
+   *
+   * @param permissionId - Permission ID
+   * @param by - Who asked through the API, named by the deletion's security
+   *   row; `null` for trusted server code, recorded as core. Omitted, no row.
+   * @throws NextlyError(NOT_FOUND) when no permission has this id.
+   * @throws NextlyError(FORBIDDEN) when the permission belongs to a system
+   *   resource (system permissions are immutable).
+   * @throws NextlyError(BUSINESS_RULE_VIOLATION) when the permission is
+   *   currently assigned to one or more roles.
+   */
+  async deletePermissionById(
+    permissionId: string,
+    by?: RoleChangeBy
+  ): Promise<void> {
+    await this.removePermission(
+      requireFilterValue(permissionId, "permissionId"),
+      undefined,
+      { permissionId },
+      by
+    );
   }
 
   /**
@@ -1142,62 +1534,27 @@ export class PermissionService extends BaseService {
    *
    * @param action - Permission action
    * @param resource - Permission resource
+   * @param by - As {@link deletePermissionById}'s.
    * @throws NextlyError(NOT_FOUND) when no permission matches.
    * @throws NextlyError(FORBIDDEN) when the permission is built in.
    * @throws NextlyError(BUSINESS_RULE_VIOLATION) when the permission is in use.
    */
-  async deletePermission(action: string, resource: string): Promise<void> {
-    const { permissions } = this.tables;
-    // Case-insensitive matching to align with listPermissions behavior
-
-    const permission = await this.db
-      .select({
-        id: permissions.id,
-        action: permissions.action,
-        resource: permissions.resource,
-      })
-      .from(permissions)
-      .where(
-        and(
-          sql`LOWER(${permissions.action}) = LOWER(${action})`,
-          sql`LOWER(${permissions.resource}) = LOWER(${resource})`
-        )
-      )
-      .limit(1)
-      .then((rows: unknown[]) => rows[0] || null);
-
-    if (!permission) {
-      // Action + resource pair is operator context only; never echo into
-      // the public message.
-      throw NextlyError.notFound({ logContext: { action, resource } });
-    }
-
-    // The same guard the delete by id runs, before the row is looked at again.
-    refuseDeletingBuiltIn(
-      permission as { id: unknown; action: string; resource: string }
+  async deletePermission(
+    action: string,
+    resource: string,
+    by?: RoleChangeBy
+  ): Promise<void> {
+    // Found before the deletion's transaction opens, matched without regard
+    // to case as `listPermissions` matches: a plain read inside it would take
+    // its snapshot before the permission's lock (`removePermission`), and a
+    // locking read through `LOWER()` uses no index, which on MySQL locks every
+    // row of the table.
+    const found = await this.findByActionResource(action, resource);
+    await this.removePermission(
+      found === null ? undefined : String(found.id),
+      { action, resource },
+      { action, resource },
+      by
     );
-    const permissionId = (permission as { id: unknown }).id;
-    const usage = await (
-      this.db as RBACDatabaseInstance
-    ).query.rolePermissions.findFirst({
-      where: { permissionId: permissionId },
-      columns: {
-        id: true,
-      },
-    });
-
-    if (usage) {
-      throw new NextlyError({
-        code: "BUSINESS_RULE_VIOLATION",
-        publicMessage:
-          "This permission is currently assigned to one or more roles and cannot be deleted.",
-        logContext: {
-          reason: "permission-in-use",
-          permissionId: String(permissionId),
-        },
-      });
-    }
-
-    await this.removePermissionRow(String(permissionId));
   }
 }

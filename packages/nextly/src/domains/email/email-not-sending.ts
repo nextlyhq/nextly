@@ -14,11 +14,23 @@
  *   holds whether or not anything is still waiting;
  * - **emails are stuck**: at least one queued email is more than
  *   `LATE_QUEUED_EMAIL_MS` (15 minutes) past due, the queued email warning's
- *   own threshold: the jobs trigger is not running;
+ *   own threshold, while scheduled work is not reported stopped: the queue
+ *   is behind, or its trigger is not running where the scheduled work rule
+ *   says nothing (under `next dev`, or on a new site in its first hour);
  * - **in production, no provider is delivering**: an email was written to the
  *   server log by the log provider, which a send falls back to when no
  *   provider is set up, after the newest email that reached someone. In
  *   development the log provider is the intended setup and counts as sent.
+ *
+ * Emails that are only stuck while scheduled work is reported late or not
+ * running (`readScheduledWorkState`, the one rule System health and its
+ * Inbox alert ask) are that alert's: it says how many emails wait on the
+ * stopped queue, so one cause gives one alert. With nothing else wrong (no
+ * provider failure since the newest send, nothing sent only to the log),
+ * email is not reported as not sending then, and an outage the alert
+ * already reports is handed over: marked fixed, since all it still shows
+ * is the stopped queue. Once scheduled work runs again and an email still
+ * waits past its time, that is a new outage, dated after the hand-over.
  *
  * A site with no provider set up, or whose provider cannot be built here,
  * has no separate condition: a send that names no provider then falls back
@@ -36,7 +48,8 @@
  * An outage the alert reports goes on until an email reaches someone after
  * it began and no email waits past its time, whatever becomes of the emails
  * that showed it: cancelled, pruned with the queue's settled emails after
- * seven days, or being tried again.
+ * seven days, or being tried again. The one exception is the hand-over to
+ * the scheduled work alert, above.
  *
  * The emails it counts are those not sent since the outage began: the ones
  * waiting or being sent, and the ones that failed (or, in production, went
@@ -349,18 +362,12 @@ async function readOutage(
     : [];
   const loggedAt = instant(firstLogged?.at);
 
-  // A late email's job exists only while it waits: the queue's own rule.
-  const { late, lateSince } = await readLateQueuedEmails(deps.adapter, now);
-  const stuck = late > 0;
-  // Asked only when it can matter: an email late now, and a delivery that
-  // might have ended an outage.
-  const stuckByDelivery =
-    stuck && newestSent !== null && reported.length > 0
-      ? await queuedEmailLateBy(deps.adapter, newestSent)
-      : false;
-  const ongoing = reported.filter(
-    outage => !outageEnded(outage, newestSent, stuckByDelivery)
-  );
+  const { stuck, lateSince, ongoing } = await readStuck(deps.adapter, now, {
+    reported,
+    newestSent,
+    // Anything wrong besides a stopped queue keeps the outage this alert's.
+    otherCause: keepsFailing || loggedAt !== null,
+  });
 
   // Not sent since the outage began: still to go, failed, or, in production,
   // written to the log, after the newest email that was sent. Counted to one
@@ -396,13 +403,113 @@ async function readOutage(
     outage.startedAt === null ? [] : [outage.startedAt]
   );
   if (reportedStarts.length > 0) return reading(Math.min(...reportedStarts));
-  // Dated from what went wrong after the newest email that reached someone,
-  // never from an older email still retrying, so an outage after a fixed one
-  // is a new one; for emails that are only stuck, when the first of them
-  // became late, so a delivery before then never reads as its end.
-  const wentWrong = [...failedSince, ...(loggedAt === null ? [] : [loggedAt])];
-  if (wentWrong.length > 0) return reading(Math.min(...wentWrong));
-  return reading(lateSince ?? now.getTime());
+  return reading(
+    newOutageStart({ failedSince, loggedAt, lateSince, newestSent, now })
+  );
+}
+
+/**
+ * When a new outage began. Dated from what went wrong after the newest email
+ * that reached someone, never from an older email still retrying, so an
+ * outage after a fixed one is a new one. For emails that are only stuck,
+ * when the first of them became late, so a delivery before then never reads
+ * as its end; and never before just after the newest send, so emails stuck
+ * through an outage handed over to the scheduled work alert are a new outage
+ * once work runs again, never that fixed one's occurrence.
+ */
+function newOutageStart(seen: {
+  failedSince: readonly number[];
+  loggedAt: number | null;
+  lateSince: number | null;
+  newestSent: number | null;
+  now: Date;
+}): number {
+  const wentWrong = [...seen.failedSince];
+  if (seen.loggedAt !== null) wentWrong.push(seen.loggedAt);
+  if (wentWrong.length > 0) return Math.min(...wentWrong);
+  const becameLate = seen.lateSince ?? seen.now.getTime();
+  if (seen.newestSent === null) return becameLate;
+  return Math.max(becameLate, seen.newestSent + 1);
+}
+
+/** What {@link readStuck} finds. */
+interface StuckReading {
+  /** Emails late on a queue scheduled work is not reported to have stopped. */
+  stuck: boolean;
+  /** When the first late email became late, in ms; `null` while none is. */
+  lateSince: number | null;
+  /** Of the reported outages, the ones still going on. */
+  ongoing: readonly ReportedOutage[];
+}
+
+/**
+ * Whether emails are stuck, and which reported outages go on.
+ *
+ * A late email's job exists only while it waits: the queue's own rule. Late
+ * emails on a queue scheduled work reports stopped are that alert's to tell
+ * (it counts them), so they are not stuck here; and with no `otherCause`,
+ * every outage already reported is handed over to it, so one cause has one
+ * alert. Scheduled work is asked only while an email is late, when it can
+ * matter.
+ */
+async function readStuck(
+  adapter: DrizzleAdapter,
+  now: Date,
+  seen: {
+    reported: readonly ReportedOutage[];
+    newestSent: number | null;
+    otherCause: boolean;
+  }
+): Promise<StuckReading> {
+  const { late, lateSince } = await readLateQueuedEmails(adapter, now);
+  if (late === 0) {
+    // Nothing late: an outage ends with any delivery at or after its start.
+    return {
+      stuck: false,
+      lateSince,
+      ongoing: seen.reported.filter(
+        outage => !outageEnded(outage, seen.newestSent, false)
+      ),
+    };
+  }
+  const queueStopped = await scheduledWorkStopped(adapter, now);
+  if (queueStopped && !seen.otherCause) {
+    return { stuck: false, lateSince, ongoing: [] };
+  }
+  // Asked only when it can matter: a delivery that might have ended an
+  // outage while an email is late.
+  const stuckByDelivery =
+    seen.newestSent !== null && seen.reported.length > 0
+      ? await queuedEmailLateBy(adapter, seen.newestSent)
+      : false;
+  return {
+    stuck: !queueStopped,
+    lateSince,
+    ongoing: seen.reported.filter(
+      outage => !outageEnded(outage, seen.newestSent, stuckByDelivery)
+    ),
+  };
+}
+
+/**
+ * Whether scheduled work is reported late or not running now, by the one
+ * rule System health and its Inbox alert ask. Loaded when asked, as the rule
+ * brings the jobs and releases repositories with it. A read that fails is
+ * not known to be stopped: the stuck emails are then this alert's, as they
+ * would be with no scheduled work alert at all.
+ */
+async function scheduledWorkStopped(
+  adapter: DrizzleAdapter,
+  now: Date
+): Promise<boolean> {
+  try {
+    const { readScheduledWorkState } = await import(
+      "../health/read-scheduled-work-state"
+    );
+    return (await readScheduledWorkState(adapter, { now })).level !== "none";
+  } catch {
+    return false;
+  }
 }
 
 /**

@@ -49,6 +49,10 @@ import {
   type TestNextly,
 } from "../../../plugins/test-nextly";
 import { createDynamicHandlers } from "../../../routeHandler";
+import {
+  EXTERNAL_IDENTITIES_TABLE,
+  externalIdentityKeyDigest,
+} from "../../../schemas/external-identities";
 import { ServiceContainer } from "../../../services/index";
 import { container } from "../../../di/container";
 import { defineJob, type JobRegistry } from "../../jobs/job-registry";
@@ -57,6 +61,10 @@ import { recordAddressSearch } from "../../email/address-search-activity";
 import { recordProviderActivity } from "../../email/provider-activity";
 import { recordQueuedEmailActivity } from "../../email/queued-email-activity";
 import { recordTemplateActivity } from "../../email/template-activity";
+import { MemoryPrivateStorage } from "../../files/__tests__/memory-private-storage";
+import { valueFingerprint } from "../../i18n/provenance/value-fingerprint";
+import { submitSuggestion } from "../../i18n/pipeline/suggestions";
+import { fieldUnit } from "../../i18n/pipeline/unit-address";
 import { announcePluginSettingsChange } from "../../plugins/settings-activity";
 import { recordReleaseActivity } from "../../releases/release-activity";
 import { recordSchemaSave } from "../../schema/builder-save/schema-activity";
@@ -116,12 +124,36 @@ interface Install {
   page: { collection: string; entryId: string };
   /** A page whose fields are marked, for a release to hold. */
   marked: { collection: string; entryId: string };
+  /** The private files the files collection keeps. */
+  storage: MemoryPrivateStorage;
 }
 
+/** A collection whose entries are private files. */
+const FILES = "contracts";
+/** A collection translated into Spanish, whose translations are reviewed. */
+const NOTES = "notes";
+
 async function boot(dialect: TestDialect): Promise<Install> {
+  const storage = new MemoryPrivateStorage();
   const t = await createTestNextly({
     dialect,
+    storagePlugins: [storage.plugin([FILES])],
+    localization: { locales: ["en", "es"], defaultLocale: "en" },
     collections: [
+      defineCollection({
+        slug: FILES,
+        files: {
+          visibility: "private" as const,
+          accept: ["application/pdf"],
+          maxSize: 64 * 1024,
+        },
+        fields: [text({ name: "note" })],
+      }),
+      defineCollection({
+        slug: NOTES,
+        localized: true,
+        fields: [text({ name: "title", localized: true })],
+      }),
       defineCollection({
         slug: "posts",
         fields: [text({ name: "title" }), text({ name: "body" })],
@@ -186,6 +218,7 @@ async function boot(dialect: TestDialect): Promise<Install> {
       collection: "pages",
       entryId: (page.data as { id: string }).id,
     },
+    storage,
   };
 }
 
@@ -280,6 +313,27 @@ const silentLogger = {
   warn: () => {},
   error: () => {},
 };
+
+/** One REST call as the admin's session sends it, with the origin a cookie needs. */
+async function adminCall(
+  i: Install,
+  method: "POST" | "PATCH" | "DELETE",
+  path: string[],
+  body?: unknown
+): Promise<Response> {
+  return createDynamicHandlers()[method](
+    new Request(`${ORIGIN}/api/${path.join("/")}`, {
+      method,
+      headers: {
+        cookie: await sessionCookie(i.admin),
+        origin: ORIGIN,
+        ...(body === undefined ? {} : { "content-type": "application/json" }),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    }),
+    { params: Promise.resolve({ params: path }) }
+  );
+}
 
 /** One driver per declared security kind, in the order they run. */
 const SECURITY_DRIVERS: Record<SecurityKind, Driver> = {
@@ -402,6 +456,40 @@ const SECURITY_DRIVERS: Record<SecurityKind, Driver> = {
       )
     );
   },
+  // A private file named and noted with the marker, its bytes holding it,
+  // uploaded and confirmed through the file routes.
+  "file.uploaded": async i => {
+    const bytes = Buffer.from(
+      `%PDF-1.4\n% ${VALUE}\n1 0 obj << >> endobj\ntrailer << >>\n%%EOF\n`
+    );
+    const started = (await (
+      await expectStatus(
+        await adminCall(i, "POST", ["files", FILES, "uploads"], {
+          filename: "marker-7f3c.pdf",
+          mimeType: "application/pdf",
+          size: bytes.length,
+          data: { note: VALUE },
+        }),
+        201
+      )
+    ).json()) as {
+      item: {
+        id: string;
+        upload: Parameters<MemoryPrivateStorage["browserPut"]>[0];
+      };
+    };
+    expect(i.storage.browserPut(started.item.upload, bytes).ok).toBe(true);
+    await expectStatus(
+      await adminCall(i, "POST", [
+        "files",
+        FILES,
+        "uploads",
+        started.item.id,
+        "complete",
+      ]),
+      200
+    );
+  },
   // An account added and one invited, each with a marked address and name.
   "user-created": async i => {
     await expectStatus(
@@ -506,6 +594,67 @@ const SECURITY_DRIVERS: Record<SecurityKind, Driver> = {
       200
     );
   },
+  // A permission's definition made with a marked name and description,
+  // changed, and deleted, through the permissions routes.
+  "permission-created": async i => {
+    const res = await expectStatus(
+      await rest({ session: i.admin }, "POST", ["permissions"], {
+        action: "delete",
+        resource: "widgets",
+        name: VALUE,
+        slug: "delete-widgets",
+        description: VALUE,
+      }),
+      200
+    );
+    madePermission = ((await res.json()) as { item: { id: string } }).item.id;
+  },
+  "permission-updated": async i => {
+    await expectStatus(
+      await rest(
+        { session: i.admin },
+        "PATCH",
+        ["permissions", madePermission],
+        {
+          name: `${VALUE} renamed`,
+          description: `${VALUE} changed`,
+        }
+      ),
+      200
+    );
+  },
+  "permission-deleted": async i => {
+    await expectStatus(
+      await rest({ session: i.admin }, "DELETE", [
+        "permissions",
+        madePermission,
+      ]),
+      200
+    );
+  },
+  // An identity whose subject and address hold the marker, unlinked from the
+  // person through the users route.
+  "identity-unlinked": async i => {
+    const id = randomUUID();
+    await i.t.adapter.insert(EXTERNAL_IDENTITIES_TABLE, {
+      id,
+      providerKey: "acme-sso",
+      issuer: "https://sso.example.com",
+      subject: TOKEN,
+      keyDigest: externalIdentityKeyDigest(
+        "acme-sso",
+        "https://sso.example.com",
+        TOKEN
+      ),
+      address: "marker7f3c-linked@example.com",
+      userId: i.person,
+      createdAt: new Date("2020-01-01T00:00:00Z"),
+    });
+    await expectStatus(
+      await adminCall(i, "DELETE", ["users", i.person, "identities", id]),
+      200
+    );
+  },
   // Through the export route, as the admin's Export button asks it. Its
   // facts are the format and the filters, both the reader's own choices.
   "activity-log-exported": async i => {
@@ -540,6 +689,8 @@ let createdKeyId = "";
 let inviteToken = "";
 /** The role the role drivers make, change and delete. */
 let madeRole = "";
+/** The permission the permission drivers make, change and delete. */
+let madePermission = "";
 
 /** The admin, as each settings recorder is handed its actor. */
 const adminActor = (i: Install) => ({ type: "user" as const, id: i.admin });
@@ -793,6 +944,115 @@ const CONTENT_DRIVERS: Record<keyof typeof CONTENT_ACTIVITY_KINDS, Driver> = {
   },
 };
 
+/**
+ * The real call sites of the rows filed under a namespace or a content kind
+ * another driver already covers, each with marked values: the user fields
+ * (under `settings`), and a translation's suggestion dismissed and kept as
+ * it is (on the entry). The languages, which this site's configuration
+ * locks, are driven on a site of their own (below).
+ */
+const AREA_DRIVERS: readonly Driver[] = [
+  // A user field made with a marked label, changed, moved and deleted.
+  async i => {
+    const made = async (name: string) =>
+      (
+        (await (
+          await expectStatus(
+            await adminCall(i, "POST", ["user-fields"], {
+              name,
+              label: VALUE,
+              type: "text",
+              placeholder: VALUE,
+            }),
+            201
+          )
+        ).json()) as { item: { id: string } }
+      ).item.id;
+    const phone = await made("deskPhone");
+    const pager = await made("pager");
+    await expectStatus(
+      await adminCall(i, "PATCH", ["user-fields", phone], {
+        label: `${VALUE} changed`,
+        description: VALUE,
+      }),
+      200
+    );
+    await expectStatus(
+      await adminCall(i, "PATCH", ["user-fields", "reorder"], {
+        fieldIds: [pager, phone],
+      }),
+      200
+    );
+    await expectStatus(
+      await adminCall(i, "DELETE", ["user-fields", pager]),
+      200
+    );
+  },
+  // A suggestion holding the marker, dismissed; then a marked translation
+  // kept as it is after its source changed.
+  async i => {
+    const created = (await i.t.nextly.create({
+      collection: NOTES,
+      locale: "en",
+      data: { title: "Hi" },
+    } as never)) as unknown as { item: { id: string } };
+    const document = {
+      kind: "collection" as const,
+      slug: NOTES,
+      id: created.item.id,
+    };
+    const handler = i.t.getService("collectionsHandler");
+    const saveIn = async (locale: string, title: string) => {
+      const result = await handler.updateEntry(
+        {
+          collectionName: NOTES,
+          entryId: document.id,
+          overrideAccess: true,
+          locale,
+        },
+        { title, _overwrite: true }
+      );
+      expect(result.success, result.message).toBe(true);
+    };
+    await saveIn("es", VALUE);
+    const suggestion = await submitSuggestion(
+      document,
+      { overrideAccess: true },
+      {
+        locale: "es",
+        address: fieldUnit("title"),
+        value: `${VALUE} suggested`,
+        origin: "machine",
+        engine: "e1",
+        sourceLocale: "en",
+        sourceFingerprint: valueFingerprint("Hi"),
+      }
+    );
+    const path = ["collections", NOTES, "entries", document.id];
+    await expectStatus(
+      await adminCall(
+        i,
+        "POST",
+        [...path, "suggestions", suggestion, "dismiss"],
+        {
+          locale: "es",
+        }
+      ),
+      200
+    );
+    await saveIn("en", "Hello");
+    await expectStatus(
+      await adminCall(i, "POST", [...path, "keep-current"], {
+        locale: "es",
+        field: "title",
+        valueFingerprint: valueFingerprint(VALUE),
+        sourceFingerprint: valueFingerprint("Hello"),
+      }),
+      200
+    );
+  },
+];
+
 /** A plugin's own kind, written through its `ctx.audit`. */
 const PLUGIN_KIND = "acme-auth.identity-linked";
 const pluginDriver: Driver = async i => {
@@ -989,6 +1249,7 @@ describe.each(getConfiguredTestDialects())(
           ...Object.values(CONTENT_DRIVERS),
           ...Object.values(SETTINGS_DRIVERS),
           settingsSeamDriver,
+          ...AREA_DRIVERS,
           pluginDriver,
           olderPluginDriver,
           ...Object.values(SECURITY_DRIVERS),
@@ -1030,6 +1291,31 @@ describe.each(getConfiguredTestDialects())(
         ...Object.keys(CONTENT_ACTIVITY_KINDS),
       ]) {
         expect(filed, kind).toContain(kind);
+      }
+      // The area drivers' rows were written too, so the search covers them:
+      // the user fields under the site's settings, and the translation
+      // reviews on their entry.
+      const metadata = (
+        await i.t.adapter.select<{ collection: string; metadata: unknown }>(
+          "activity_log"
+        )
+      ).map(
+        (row): Record<string, unknown> => ({
+          collection: row.collection,
+          ...decoded(row.metadata),
+        })
+      );
+      for (const [collection, fact, value] of [
+        ["settings", "area", "user-fields"],
+        [NOTES, "translation", "suggestion-dismissed"],
+        [NOTES, "translation", "kept-as-is"],
+      ] as const) {
+        expect(
+          metadata.some(
+            row => row.collection === collection && row[fact] === value
+          ),
+          `${collection} ${value}`
+        ).toBe(true);
       }
 
       for (const table of ["activity_log", "audit_log"]) {
@@ -1110,6 +1396,34 @@ describe.each(getConfiguredTestDialects())(
         { operation: "cancelled", attempts: 0 },
         { operation: "retried", attempts: 1 },
       ]);
+    });
+
+    // The languages are changed only where no configuration declares them,
+    // so on a site of their own: a language added with a marked label, and
+    // its label changed, through the languages route.
+    it("stores no marker in a languages row", async () => {
+      const t = await createTestNextly({ dialect });
+      current = t;
+      const admin = await makeUser(t, "admin@example.com");
+      for (const change of [
+        { kind: "add", code: "de", label: VALUE },
+        { kind: "update", code: "de", label: `${VALUE} changed` },
+      ]) {
+        await expectStatus(
+          await adminCall({ admin } as Install, "POST", ["languages"], change),
+          200
+        );
+      }
+      const rows = await t.adapter.select<{ metadata: unknown }>(
+        "activity_log"
+      );
+      // The control: both changes wrote their row.
+      expect(
+        rows.filter(row => decoded(row.metadata)?.area === "languages")
+      ).toHaveLength(2);
+      expect(
+        (await storedText(t, "activity_log")).filter(row => MARKER.test(row))
+      ).toEqual([]);
     });
   }
 );

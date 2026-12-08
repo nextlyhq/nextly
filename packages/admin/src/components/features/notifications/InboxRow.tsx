@@ -31,6 +31,7 @@ import { formatDateWithAdminTimezone } from "@admin/hooks/useAdminDateFormatter"
 import { formatRelativeTime } from "@admin/lib/dashboard";
 import { cn } from "@admin/lib/utils";
 
+import { AlertActions } from "./AlertActions";
 import { noticeSource } from "./notice-source";
 import type { Notice } from "./notices-api";
 import { useMarkNoticesRead, useMarkNoticesUnread } from "./useNotices";
@@ -80,33 +81,45 @@ export function InboxRow({
         open && notice.critical && "bg-danger-surface"
       )}
     >
-      {link ? (
-        <Link
-          href={link}
-          data-inbox-open=""
-          className={OPEN_CLASS}
-          onClick={() => {
-            markOpened();
-            onFollowLink();
-          }}
-          // A middle click opens the item in a new browser tab: it is
-          // opened, so it is read, though this Inbox stays open.
-          onAuxClick={event => {
-            if (event.button === 1) markOpened();
-          }}
-        >
-          {content}
-        </Link>
-      ) : (
-        <button
-          type="button"
-          data-inbox-open=""
-          className={OPEN_CLASS}
-          onClick={markOpened}
-        >
-          {content}
-        </button>
-      )}
+      {/* The opening control, and below it, outside it, what an open
+          alert offers to fix its problem. */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {link ? (
+          <Link
+            href={link}
+            data-inbox-open=""
+            className={OPEN_CLASS}
+            onClick={() => {
+              markOpened();
+              onFollowLink();
+            }}
+            // A middle click opens the item in a new browser tab: it is
+            // opened, so it is read, though this Inbox stays open.
+            onAuxClick={event => {
+              if (event.button === 1) markOpened();
+            }}
+          >
+            {content}
+          </Link>
+        ) : (
+          <button
+            type="button"
+            data-inbox-open=""
+            className={OPEN_CLASS}
+            onClick={markOpened}
+          >
+            {content}
+          </button>
+        )}
+        {open ? (
+          <AlertActions
+            notice={notice}
+            className="pb-3 pl-9 pr-4"
+            onOpened={markOpened}
+            onFollowLink={onFollowLink}
+          />
+        ) : null}
+      </div>
       {unread ? null : (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>

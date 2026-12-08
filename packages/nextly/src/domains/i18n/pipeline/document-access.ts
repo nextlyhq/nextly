@@ -24,6 +24,7 @@ import {
 } from "../../../auth/access/rule-language";
 import type { AuthenticatedScope } from "../../../auth/authenticated-scope";
 import { currentPrincipal } from "../../../auth/principal-scope";
+import type { RequestActor } from "../../../auth/request-actor";
 import { getService } from "../../../di";
 import { NextlyError } from "../../../errors";
 import { errorFromServiceEnvelope } from "../../../errors/from-service-envelope";
@@ -36,11 +37,11 @@ import {
   resolveSingleDocumentId,
   singleDocumentEditable,
 } from "../../singles/services/single-document-access";
-import { rowKeys } from "../shared-structure";
 import {
   AUTHORIZATION_CONCURRENCY,
   inBoundedBatches,
 } from "../services/translation-worklist-service";
+import { rowKeys } from "../shared-structure";
 
 import { applyComponentUpdateRules } from "./component-field-access";
 import {
@@ -66,6 +67,11 @@ export interface DocumentCaller {
   fieldAccessUser?: UserContext;
   request?: Request;
   context?: Record<string, unknown>;
+  /**
+   * Who a review that writes no text (a suggestion dismissed, a translation kept as it is) is
+   * recorded as: the person, or the key itself when one was used. None writes no row.
+   */
+  actor?: RequestActor;
 }
 
 /**
@@ -289,15 +295,18 @@ export async function mayUpdateInEach(
   if (source.kind === "single") {
     // Sets its own rule language, as the Single's update does, which asks its
     // rule once too.
-    const editable = await inBoundedBatches(ids, AUTHORIZATION_CONCURRENCY, () =>
-      singleDocumentEditable(source.slug, {
-        user,
-        routeAuthorized: false,
-        locale,
-        actor: authenticatedScope,
-        request: caller.request,
-        context: caller.context,
-      })
+    const editable = await inBoundedBatches(
+      ids,
+      AUTHORIZATION_CONCURRENCY,
+      () =>
+        singleDocumentEditable(source.slug, {
+          user,
+          routeAuthorized: false,
+          locale,
+          actor: authenticatedScope,
+          request: caller.request,
+          context: caller.context,
+        })
     );
     return new Map(ids.map((id, at) => [id, editable[at] === true]));
   }

@@ -370,6 +370,15 @@ const AUDIT_KINDS_BY_LISTS: ReadonlyMap<string, readonly SystemList[]> =
     ["role-revoked", ["users", "roles"]],
     // Set on the Roles screen, beside the roles it narrows.
     ["collection-super-admin-access-changed", ["roles"]],
+    // A permission's own definition made, changed or deleted: read on the
+    // Roles screen, whose permission matrix lists them, as the permissions
+    // list itself is read with the roles' read.
+    ["permission-created", ["roles"]],
+    ["permission-updated", ["roles"]],
+    ["permission-deleted", ["roles"]],
+    // A sign-in provider unlinked from an account: read on the users list,
+    // as the account's identities are.
+    ["identity-unlinked", ["users"]],
     // A key made, changed or revoked: read on the API keys' own list.
     ["api-key-created", ["apiKeys"]],
     ["api-key-updated", ["apiKeys"]],
@@ -398,11 +407,12 @@ const PREVIEW_LINK_KINDS: ReadonlySet<string> = new Set([
 
 /**
  * The security rows about one document: a preview link made or ended for it,
- * and a private file handed out from it.
+ * and a private file handed out from it or uploaded to it.
  */
 const DOCUMENT_AUDIT_KINDS: ReadonlySet<string> = new Set([
   ...PREVIEW_LINK_KINDS,
   "file.downloaded",
+  "file.uploaded",
 ]);
 
 /**
@@ -489,7 +499,7 @@ function textOf(value: unknown): string | undefined {
 
 /**
  * The document a security row names, from its metadata: a collection's entry
- * (`collection` with `entryId`, or `id` for a download), in the language the
+ * (`collection` with `entryId`, or `id` for a file's download or upload), in the language the
  * row names. `undefined` where it names none, as a site-wide revocation of
  * every preview link does.
  */

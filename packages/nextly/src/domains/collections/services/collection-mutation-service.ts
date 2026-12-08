@@ -187,6 +187,7 @@ import {
 import { fieldWriteCaller } from "../../../shared/lib/field-write-caller";
 import { filterKeys } from "../../../shared/lib/filterable-fields";
 import { toJsonColumnValue } from "../../../shared/lib/json-column-value";
+import { onWrittenOf } from "../../../shared/lib/on-written";
 import {
   carryStoredPasswords,
   type FieldGroupReach,
@@ -16198,10 +16199,7 @@ export class CollectionMutationService extends BaseService {
     // `field.sharedStructure` holds before that leaves those texts out of the overlay
     // (`placingComponents`), and this write moves the stamp they are judged by.
     const companion = await withComponentShapesOf(
-      await this.fileManager.loadCompanionSchema(
-        provenance.collectionName,
-        db
-      ),
+      await this.fileManager.loadCompanionSchema(provenance.collectionName, db),
       db
     );
     if (!companion) {
@@ -21347,10 +21345,13 @@ export class CollectionMutationService extends BaseService {
             user: params.user,
             context: sharedContext,
           });
-          // What an accepted suggestion does beside the save, on each attempt
-          // too; not for an entry found gone, where nothing was written.
+          // What the caller does beside the save (`onWritten`), on each
+          // attempt too, told the entry as the row lock above found it; not
+          // for an entry found gone, where nothing was written.
           if (writtenDocument !== undefined) {
-            await params.acceptance?.onWritten(tx);
+            await onWrittenOf(params)?.(tx, {
+              before: previousDocument ?? undefined,
+            });
           }
           // After the in-transaction phase, whose writes go through this `tx`
           // too, so the after-hooks see what the transaction commits.

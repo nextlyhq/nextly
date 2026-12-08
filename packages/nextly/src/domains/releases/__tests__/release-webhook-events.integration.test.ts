@@ -861,10 +861,16 @@ describe.each(getConfiguredTestDialects())(
       const state = await stateOf(t, part);
       if (!state) throw new Error("no review state to withdraw");
       expect(
-        await updateReviewState(stateDb(t), part, state.revision, {
-          stage: "writing",
-          approval: null,
-        })
+        await updateReviewState(
+          stateDb(t),
+          part,
+          state.revision,
+          {
+            stage: "writing",
+            approval: null,
+          },
+          "editorial"
+        )
       ).toBe(true);
 
       await runScheduledPass();

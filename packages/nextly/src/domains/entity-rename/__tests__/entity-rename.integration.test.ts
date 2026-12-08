@@ -429,7 +429,8 @@ async function seedHistory(
       enteredBy: ANA.id,
       definitionHash: "h1",
       approval: { versionNo: 3, digest: "d1", by: ANA.id, at: now },
-    }
+    },
+    "review"
   );
   // A reader's pin of the document: a Single's names its slug alone.
   await adapter.insert("nextly_dashboard_pins", {
