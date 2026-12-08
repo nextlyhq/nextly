@@ -1379,11 +1379,25 @@ export class PermissionService extends BaseService {
   }
 
   /**
-   * Remove the permission `find` reads, in one transaction: who is deleting
-   * it locked first, then the permission's row under the lock the deletion
-   * holds, then the grants of it, which must be none. Its security row is
-   * written in the same transaction when `by` names who asked; omitted, none
-   * is. The answers copied from the row are retired once it commits.
+   * Remove the permission `id`, in one transaction: who is deleting it locked
+   * first, then the permission's row under the lock the deletion holds, then
+   * the grants of it, which must be none. Its security row is written in the
+   * same transaction when `by` names who asked; omitted, none is. The answers
+   * copied from the row are retired once it commits.
+   *
+   * The permission's row is locked before the transaction reads anything
+   * plainly. On MySQL a transaction's plain reads all answer from the
+   * snapshot its first one takes; taken before the lock, it would predate a
+   * grant that held the lock and committed while the deletion waited, and the
+   * grants read would miss it. Taken after, by the grants read itself, it
+   * holds every grant committed before the lock was given. Every writer of a
+   * grant locks the permission's row first (`RolePermissionService`), so a
+   * grant either commits before the lock is given or waits for the deletion
+   * and finds the permission gone.
+   *
+   * `named`, for a deletion asked for by action and resource, is what the
+   * locked row must still be: the id is looked up before the transaction
+   * opens, and a row renamed meanwhile is no longer the permission asked for.
    *
    * Both public deletes reach this by different routes — one is given the
    * id, the other an action and a resource — so the removal itself is written
@@ -1393,27 +1407,21 @@ export class PermissionService extends BaseService {
    * row keeps a grant the install no longer declares.
    */
   private async removePermission(
-    which: SQL | undefined,
+    id: string | undefined,
+    named: { action: string; resource: string } | undefined,
     notFoundContext: Record<string, string>,
     by: RoleChangeBy
   ): Promise<void> {
     try {
       await writingPermissions(this.tables.permissions, table =>
         this.withTransaction(async tx => {
+          // Who is deleting it, by locking reads alone.
           await this.lockActor(tx, by);
-          // Found with a plain read, then locked by its primary key alone: a
-          // locking read through `LOWER()` uses no index, and on MySQL locks
-          // every row of the table. Still there under that lock, so of two
-          // deletions at once only the one that removed it records it.
-          const found = (
-            await (tx as LockingSelect<{ id: unknown }>)
-              .select({ id: table.id })
-              .from(table)
-              .where(which)
-              .limit(1)
-          )[0];
-          const permission =
-            found === undefined
+          // The permission's row, locked by its primary key before any plain
+          // read. Still there under that lock, so of two deletions at once
+          // only the one that removed it records it.
+          const locked =
+            id === undefined
               ? undefined
               : (
                   await LockedBaseline.read(
@@ -1432,11 +1440,18 @@ export class PermissionService extends BaseService {
                         resource: table.resource,
                       })
                       .from(table)
-                      .where(eq(table.id, String(found.id)))
+                      .where(eq(table.id, id))
                       .limit(1),
                     rowLockServer(this.adapter, this.dialect)
                   )
                 ).value[0];
+          const permission =
+            locked !== undefined &&
+            (named === undefined ||
+              permissionKey(locked.action, locked.resource) ===
+                permissionKey(named.action, named.resource))
+              ? locked
+              : undefined;
           if (permission === undefined) {
             // Operator context only; never echoed into the public message.
             throw NextlyError.notFound({ logContext: notFoundContext });
@@ -1444,11 +1459,13 @@ export class PermissionService extends BaseService {
           refuseDeletingBuiltIn(permission);
           const permissionId = String(permission.id);
           const { rolePermissions } = this.tables;
-          // Whether a role grants it, read without a lock: no index of the
-          // grants starts with the permission, so a locking read would lock
-          // them all on MySQL, against the order the role writers take. A
-          // grant made meanwhile waits on this permission's lock at its own
-          // foreign key check, and then finds the permission gone.
+          // Whether a role grants it, read without a lock, and the first plain
+          // read of the transaction, so its snapshot follows the lock above:
+          // no index of the grants starts with the permission, so a locking
+          // read would lock them all on MySQL, against the order the role
+          // writers take. A grant made meanwhile waits on this permission's
+          // lock, which its writer takes before inserting, and then finds the
+          // permission gone.
           const usage = await (tx as LockingSelect<{ id: unknown }>)
             .select({ id: rolePermissions.id })
             .from(rolePermissions)
@@ -1504,9 +1521,9 @@ export class PermissionService extends BaseService {
     permissionId: string,
     by?: RoleChangeBy
   ): Promise<void> {
-    const { permissions } = this.tables;
     await this.removePermission(
-      eq(permissions.id, requireFilterValue(permissionId, "permissionId")),
+      requireFilterValue(permissionId, "permissionId"),
+      undefined,
       { permissionId },
       by
     );
@@ -1527,13 +1544,15 @@ export class PermissionService extends BaseService {
     resource: string,
     by?: RoleChangeBy
   ): Promise<void> {
-    const { permissions } = this.tables;
+    // Found before the deletion's transaction opens, matched without regard
+    // to case as `listPermissions` matches: a plain read inside it would take
+    // its snapshot before the permission's lock (`removePermission`), and a
+    // locking read through `LOWER()` uses no index, which on MySQL locks every
+    // row of the table.
+    const found = await this.findByActionResource(action, resource);
     await this.removePermission(
-      // Case-insensitive matching to align with listPermissions behavior
-      and(
-        sql`LOWER(${permissions.action}) = LOWER(${action})`,
-        sql`LOWER(${permissions.resource}) = LOWER(${resource})`
-      ),
+      found === null ? undefined : String(found.id),
+      { action, resource },
       { action, resource },
       by
     );

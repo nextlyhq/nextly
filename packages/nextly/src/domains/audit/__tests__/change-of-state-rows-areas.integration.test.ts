@@ -674,6 +674,126 @@ describe.each(getConfiguredTestDialects())(
       60_000
     );
 
+    // A permission's deletion and a grant of it, at the same moment, on every
+    // dialect. The grant's writer holds the permission's row, as every writer
+    // of a grant takes it first, and commits while the deletion waits for that
+    // row: the deletion then finds the grant and is refused, leaving no grant
+    // of a permission that is gone. It can fail only on MySQL, where a
+    // transaction's plain reads answer from the snapshot its first one took:
+    // taken before the permission's lock, it would predate the grant. On
+    // PostgreSQL each statement reads afresh, and SQLite runs one transaction
+    // at a time, so there it passes either way.
+    it("refuses deleting a permission granted while the deletion waited for its row", async () => {
+      const i = await boot(dialect);
+      const permission = randomUUID();
+      await i.t.adapter.insert("permissions", {
+        id: permission,
+        name: "Archive widgets",
+        slug: "archive-widgets",
+        action: "archive",
+        resource: "widgets",
+      });
+      const role = await makeRole(i.t, "desk-archivist");
+      let holding!: () => void;
+      const holds = new Promise<void>(resolve => (holding = resolve));
+      let release!: () => void;
+      const released = new Promise<void>(resolve => (release = resolve));
+      const grant = i.t.adapter.transaction(async tx => {
+        await tx.lockRow("permissions", permission);
+        // Its time given, as SQLite's table sets none of its own.
+        await tx.insert("role_permissions", {
+          id: randomUUID(),
+          roleId: role,
+          permissionId: permission,
+          createdAt: new Date(),
+        });
+        holding();
+        await released;
+      });
+      await holds;
+      // Sent from the test's own flow, outside the grant's transaction.
+      const permissions = new ServiceContainer(i.t.adapter).permissions;
+      const deletion = permissions
+        .deletePermissionById(permission, {
+          userId: i.admin,
+          actor: { type: "user", id: i.admin },
+        })
+        .then(
+          () => undefined,
+          (error: unknown) => error
+        );
+      // Long enough for the deletion to read and then wait for the row.
+      await new Promise(resolve => setTimeout(resolve, 1_500));
+      release();
+      await grant;
+      expect(await deletion).toMatchObject({
+        code: "BUSINESS_RULE_VIOLATION",
+      });
+      expect(
+        (await stored(i.t, "permissions")).filter(row =>
+          row.includes(permission)
+        )
+      ).toHaveLength(1);
+      expect(await securityRows(i.t, PERMISSION_KINDS)).toEqual([]);
+    }, 60_000);
+
+    // The other order: a deletion holds the permission's row and commits
+    // while a grant of it waits. The grant then finds the permission gone and
+    // writes nothing. It can fail only on MySQL, whose grants table declares
+    // no foreign key, so only the grant's own lock of the permission stops
+    // it: on PostgreSQL the foreign key refuses the grant, and SQLite runs one
+    // transaction at a time, so there it passes either way.
+    it("writes no grant of a permission deleted while the grant waited for its row", async () => {
+      const i = await boot(dialect);
+      const permission = randomUUID();
+      await i.t.adapter.insert("permissions", {
+        id: permission,
+        name: "Archive widgets",
+        slug: "archive-widgets",
+        action: "archive",
+        resource: "widgets",
+      });
+      const role = await makeRole(i.t, "desk-archivist");
+      let holding!: () => void;
+      const holds = new Promise<void>(resolve => (holding = resolve));
+      let release!: () => void;
+      const released = new Promise<void>(resolve => (release = resolve));
+      const deletion = i.t.adapter.transaction(async tx => {
+        await tx.lockRow("permissions", permission);
+        await tx.delete("permissions", {
+          and: [{ column: "id", op: "=", value: permission }],
+        });
+        holding();
+        await released;
+      });
+      await holds;
+      // Sent from the test's own flow, outside the deletion's transaction.
+      const roles = new ServiceContainer(i.t.adapter).rolePermissions;
+      const grant = roles
+        .addPermissionToRole(
+          role,
+          { action: "archive", resource: "widgets" },
+          { userId: i.admin, actor: { type: "user", id: i.admin } }
+        )
+        .then(
+          () => undefined,
+          (error: unknown) => error
+        );
+      // Given that long to finish before the deletion commits.
+      await Promise.race([
+        grant,
+        new Promise(resolve => setTimeout(resolve, 3_000)),
+      ]);
+      release();
+      await deletion;
+      await grant;
+      expect(
+        (await stored(i.t, "role_permissions")).filter(row =>
+          row.includes(permission)
+        )
+      ).toEqual([]);
+    }, 60_000);
+
     it("records a sign-in provider unlinked from an account, never the subject it named", async () => {
       const i = await boot(dialect);
       const identity = randomUUID();

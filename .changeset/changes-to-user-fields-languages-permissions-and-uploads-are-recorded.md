@@ -70,6 +70,9 @@ the change as it is, and a deadlock or a lock wait the server gave up on fails t
   save.
 - A permission made at the same moment by two people is answered with the row that won, on
   every dialect, read with a locking read so MySQL sees it too, and a permission's deletion
-  locks only its own row.
+  locks only its own row. That row is locked before the deletion reads anything else, and a
+  role given an existing permission locks it before writing the grant, so a deletion and a grant
+  at the same moment never leave a grant of a deleted permission: on MySQL the deletion is
+  refused as in use, or the grant finds the permission gone.
 - `SuggestionAcceptance` no longer carries `onWritten`; the suggestion is taken out of a save's
   transaction by an internal hook instead. It was marked internal.
