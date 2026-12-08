@@ -26,6 +26,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { grantTo } from "../../../__tests__/fixtures/permission-holders";
 import { defineConfig } from "../../../config";
+import { container } from "../../../di/container";
 import { dispatchCollections } from "../../../dispatcher/handlers/collection-dispatcher";
 import { reloadNextlyConfig } from "../../../init/reload-config";
 import {
@@ -36,6 +37,7 @@ import {
 } from "../../../plugins/test-nextly";
 import type { ServiceContainer } from "../../../services";
 import type { CollectionsHandler } from "../../../services/collections-handler";
+import { consoleLogger } from "../../../shared/types";
 import { seedPlainAuthor } from "../../releases/__tests__/helpers/live-author";
 import { defineWorkflow } from "../define-workflow";
 import { workflowAttachedTo, workflowFallbackOf } from "../registry";
@@ -367,6 +369,48 @@ describe.each(getConfiguredTestDialects())(
       await reloadNextlyConfig();
 
       expect(await seeded(`proofread-${NEWS}`)).toBe(1);
+    });
+
+    it("a reload whose seeding reports a failed permission warns, and the reload still lands", async () => {
+      await boot(dialect, [copyedit]);
+      await builderCreate({
+        status: true,
+        versions: true,
+        workflow: "copyedit",
+      });
+      // The seeder catches each insert's failure and counts it rather than
+      // throwing, so only its returned count can tell the reload one failed.
+      const seeder = container.get<{
+        seedCollectionPermissions(slug: string): Promise<unknown>;
+      }>("permissionSeedService");
+      const seeding = vi
+        .spyOn(seeder, "seedCollectionPermissions")
+        .mockResolvedValue({
+          created: 0,
+          skipped: 0,
+          errors: 1,
+          total: 1,
+          newPermissionIds: [],
+        });
+      const warn = vi.spyOn(consoleLogger, "warn");
+      try {
+        loaded.config = defineConfig({
+          workflows: [copyeditChecking("proofread")],
+        });
+        await reloadNextlyConfig();
+        expect(seeding).toHaveBeenCalledWith(NEWS);
+        expect(
+          warn.mock.calls.some(([message]) =>
+            String(message).includes("were not all seeded")
+          )
+        ).toBe(true);
+        expect(workflowAttachedTo("collection", NEWS)?.workflow.slug).toBe(
+          "copyedit"
+        );
+      } finally {
+        seeding.mockRestore();
+        warn.mockRestore();
+      }
     });
 
     it("a reload adds a listed workflow: a Builder collection may name it at once", async () => {

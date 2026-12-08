@@ -41,6 +41,7 @@ import {
 } from "../di/load-dynamic-tables";
 import type { NextlyServiceConfig } from "../di/register";
 import type { ResolvedAuditRetentionConfig } from "../domains/audit/retention-config";
+import type { SeedResult } from "../domains/auth/services/permission-seed-service";
 import type { CollectionDbOptions } from "../domains/collections/services/collection-db-options";
 import {
   publishCollectionDbOptions,
@@ -1853,19 +1854,28 @@ async function seedReloadedAttachments(
 ): Promise<void> {
   if (!container.has("permissionSeedService")) return;
   const seeder = container.get<{
-    seedCollectionPermissions(slug: string): Promise<unknown>;
-    seedSinglePermissions(slug: string): Promise<unknown>;
+    seedCollectionPermissions(
+      slug: string
+    ): Promise<Pick<SeedResult, "errors">>;
+    seedSinglePermissions(slug: string): Promise<Pick<SeedResult, "errors">>;
   }>("permissionSeedService");
+  const notSeeded = (detail: string) =>
+    consoleLogger.warn(
+      `The reloaded workflows are in force, but the permissions their steps check were not all seeded; the next start seeds them: ${detail}`
+    );
   try {
+    // The seeder counts a permission it could not insert rather than throwing,
+    // so a failed insert shows only in each result's `errors`.
+    const failed: string[] = [];
     for (const entity of reattachedEntities(previous, next)) {
-      await (entity.kind === "collection"
+      const result = await (entity.kind === "collection"
         ? seeder.seedCollectionPermissions(entity.slug)
         : seeder.seedSinglePermissions(entity.slug));
+      if (result.errors > 0) failed.push(`${entity.kind} ${entity.slug}`);
     }
+    if (failed.length > 0) notSeeded(`failed for ${failed.join(", ")}`);
   } catch (error) {
-    consoleLogger.warn(
-      `The reloaded workflows are in force, but the permissions their steps check were not all seeded; the next start seeds them: ${error instanceof Error ? error.message : String(error)}`
-    );
+    notSeeded(error instanceof Error ? error.message : String(error));
   }
 }
 
