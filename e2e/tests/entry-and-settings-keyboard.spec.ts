@@ -57,7 +57,19 @@ async function pressUntilFocused(
   const visited: string[] = [];
   for (let at = 0; at < max; at += 1) {
     if (await target.evaluate(node => node === document.activeElement)) return;
+    const before = await page.evaluateHandle(() => document.activeElement);
     await page.keyboard.press(key);
+    // Each press lands before the next: a menu moves its focus as it handles
+    // the key, which a busy page can do after the press returns, and a press
+    // read too early counts a step the focus has not taken yet. At a list's
+    // end focus stays put, so a focus that has not moved in two seconds ends
+    // the wait rather than the walk.
+    await page
+      .waitForFunction(was => document.activeElement !== was, before, {
+        timeout: 2_000,
+      })
+      .catch(() => undefined);
+    await before.dispose();
     visited.push(await focusedName(page));
   }
   throw new Error(
