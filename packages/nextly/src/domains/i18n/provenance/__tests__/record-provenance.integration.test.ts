@@ -1503,7 +1503,7 @@ describe.each(getConfiguredTestDialects())(
             executeQuery(statement: string): Promise<unknown>;
           }
         ).executeQuery(
-          'ALTER TABLE "dc_alerts_locales" DROP COLUMN "_updated_at"'
+          'ALTER TABLE dc_alerts_locales DROP COLUMN _updated_at'
         );
         expireCompanionReadiness(t!.adapter as never);
 
@@ -1557,7 +1557,7 @@ describe.each(getConfiguredTestDialects())(
             executeQuery(statement: string): Promise<unknown>;
           }
         ).executeQuery(
-          'ALTER TABLE "single_notice_locales" DROP COLUMN "_updated_at"'
+          'ALTER TABLE single_notice_locales DROP COLUMN _updated_at'
         );
         expireCompanionReadiness(t!.adapter as never);
 
