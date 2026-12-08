@@ -278,8 +278,11 @@ export function QueueList({
                       >
                         <span className="truncate">{item.fieldLabel}</span>{" "}
                         <Badge
+                          // A quiet chip for work nobody has written yet and a
+                          // bare outline for work that has, each a look the
+                          // admin's badge has.
                           variant={
-                            item.state === "missing" ? "secondary" : "outline"
+                            item.state === "missing" ? "default" : "outline"
                           }
                           className="shrink-0"
                         >

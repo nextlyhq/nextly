@@ -330,7 +330,7 @@ describe("the queue's list", () => {
     const { QueueList } = await import("../QueueList");
     renderWithProviders(
       <QueueList
-        pages={[{ documents: [row], meta: { total: 1, limit: 50 } }]}
+        pages={[{ documents: [row], meta: { total: 1 } }]}
         selected={undefined}
         removedKeys={new Set()}
         isLoading={false}
@@ -358,6 +358,11 @@ describe("the queue's list", () => {
     expect(words(button.getAttribute("aria-label")).startsWith(shown)).toBe(
       true
     );
+    // The state is one of the admin's badges, in a look the badge has: a
+    // variant it does not have would draw as plain words.
+    expect(
+      within(button).getByText("Missing").closest("[data-slot]")
+    ).toHaveAttribute("data-slot", "badge.default");
     await userEvent.click(button);
     expect(onSelect).toHaveBeenCalledWith(
       expect.objectContaining({ field: "title", title: "About" })
@@ -368,7 +373,7 @@ describe("the queue's list", () => {
     const { QueueList } = await import("../QueueList");
     const nothing = (notConsulted: string[]) => (
       <QueueList
-        pages={[{ documents: [], meta: { total: 0, limit: 50, notConsulted } }]}
+        pages={[{ documents: [], meta: { total: 0, notConsulted } }]}
         selected={undefined}
         removedKeys={new Set()}
         isLoading={false}
@@ -403,7 +408,7 @@ describe("the queue's list", () => {
         pages={[
           {
             documents: [row],
-            meta: { total: 3, limit: 50, nextCursor: "abc" },
+            meta: { total: 3, nextCursor: "abc" },
           },
         ]}
         selected={undefined}
@@ -429,7 +434,7 @@ describe("the queue's list", () => {
         pages={[
           {
             documents: [],
-            meta: { total: 3, limit: 50, nextCursor: "abc" },
+            meta: { total: 3, nextCursor: "abc" },
           },
         ]}
         selected={undefined}
