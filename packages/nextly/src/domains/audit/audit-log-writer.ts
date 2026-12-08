@@ -889,13 +889,18 @@ function writeStrictInCaller<R>(
  * server gave up on may have ended the whole transaction, which no savepoint
  * can tell: such a failure is marked one the change cannot be kept through,
  * so nothing commits what is left of it.
+ *
+ * The one way a strict row joins its change's transaction context: a
+ * security row here, and a person's activity row
+ * (`recordSettingsActivityIn`), each under a savepoint named by `prefix`.
  */
-async function writeInContextSavepoint<R>(
+export async function writeInContextSavepoint<R>(
   context: SavepointHolder,
-  write: () => Promise<R>
+  write: () => Promise<R>,
+  prefix = "nextly_audit_row"
 ): Promise<R> {
   try {
-    return await underSavepoint(context, write, "nextly_audit_row");
+    return await underSavepoint(context, write, prefix);
   } catch (error) {
     if (!takesSavepoints(context) && mysqlErrorIn(error, LOCK_ENDING_ERRNOS)) {
       throw markWriteIntegrityFailure(error);
@@ -1139,7 +1144,17 @@ function escapesWriter(err: unknown): boolean {
  * (`isMissingColumnError`), never by a message's wording.
  */
 function refusesChange(err: unknown, options: AuditWriteOptions): boolean {
-  return options.strict === true && !isMissingColumnError(err);
+  return options.strict === true && strictRowRefusesChange(err);
+}
+
+/**
+ * Whether a strict row's failure refuses the change it records: every
+ * failure but a log behind the code (`isMissingColumnError`), which loses the
+ * row and keeps the change. The one rule for every strict row, security and
+ * activity alike (`recordSettingsActivityIn`).
+ */
+export function strictRowRefusesChange(err: unknown): boolean {
+  return !isMissingColumnError(err);
 }
 
 /** Report a row that could not be written, which the change goes on without. */

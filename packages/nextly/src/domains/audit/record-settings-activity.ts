@@ -29,7 +29,6 @@
  */
 
 import type { RequestActor, RequestActorType } from "../../auth/request-actor";
-import { isMissingColumnError } from "../../database/missing-column";
 import { container } from "../../di/container";
 import { NextlyError } from "../../errors";
 import { getNextlyLogger } from "../../observability/logger";
@@ -39,14 +38,15 @@ import type {
   ActivityWriteDb,
   LogActivityInput,
 } from "../../services/dashboard/activity-log-service";
-import {
-  underSavepoint,
-  type SavepointHolder,
-} from "../../shared/lib/under-savepoint";
+import type { SavepointHolder } from "../../shared/lib/under-savepoint";
 import { isWriteIntegrityFailure } from "../../shared/write-integrity";
 
 import { keepDeclaredFacts } from "./activity-types";
 import type { ActorAttribution } from "./attribution";
+import {
+  strictRowRefusesChange,
+  writeInContextSavepoint,
+} from "./audit-log-writer";
 import {
   isSettingsActivityNamespace,
   SETTINGS_ACTIVITY_KINDS,
@@ -279,8 +279,10 @@ export type SettingsActivityTransaction = SavepointHolder & {
  * Record a person's change in the activity log inside the change's own
  * transaction `tx`, so the change commits with its row or not at all.
  *
- * The row is written under a savepoint of `tx` (`underSavepoint`), never in
- * a nested transaction, and its failure decides the change:
+ * The row is written under a savepoint of `tx`, never in a nested
+ * transaction, through the path every strict row takes
+ * (`writeInContextSavepoint`), and its failure decides the change by their
+ * one rule (`strictRowRefusesChange`):
  * - a log behind the code (`activity_log` lacking a column this code writes,
  *   because `nextly migrate` has not run yet, told by `isMissingColumnError`)
  *   keeps the change and loses the row, with a warning naming it, so an
@@ -306,15 +308,16 @@ export async function recordSettingsActivityIn(
   if (service === undefined) return;
   const row = settingsActivityRow(input, actor);
   try {
-    await underSavepoint(
+    await writeInContextSavepoint(
       tx,
       () => service.logActivityInTx(tx.getDrizzle() as ActivityWriteDb, row),
       "nextly_activity_row"
     );
   } catch (error) {
     // A savepoint that could not be rolled back took the transaction with
-    // it: nothing of the change can be kept, whatever the cause.
-    if (isWriteIntegrityFailure(error) || !isMissingColumnError(error)) {
+    // it: nothing of the change can be kept, whatever the cause. Otherwise
+    // the strict rows' one rule decides (`strictRowRefusesChange`).
+    if (isWriteIntegrityFailure(error) || strictRowRefusesChange(error)) {
       throw error;
     }
     getNextlyLogger().warn({

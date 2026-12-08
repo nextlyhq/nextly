@@ -633,7 +633,11 @@ describe.each(getConfiguredTestDialects())(
         overrideAccess: false,
       });
 
-      const rows = (await releaseActivity(t)).filter(row => row.entryId === id);
+      // The rename and the deletion, beside the release's other rows (the
+      // document its fixture added has a row of its own).
+      const rows = (await releaseActivity(t)).filter(
+        row => row.entryId === id && metadataOf(row).operation === undefined
+      );
       const update = rows.find(row => row.action === "update");
       const removal = rows.find(row => row.action === "delete");
       expect(rows).toHaveLength(2);
