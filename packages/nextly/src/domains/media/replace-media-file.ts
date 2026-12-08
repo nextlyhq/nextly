@@ -30,6 +30,7 @@ import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 import { actorForWrite, type RequestActor } from "../../auth/request-actor";
 import { NextlyError } from "../../errors/nextly-error";
 import {
+  recordedDerivatives,
   storeUploadDerivatives,
   type StoredDerivatives,
   type UploadDerivativesDeps,
@@ -168,12 +169,10 @@ function replacementChanges(
     width: dimensions?.width ?? null,
     height: dimensions?.height ?? null,
     url: stored.url,
-    thumbnailUrl: derived?.thumbnailUrl ?? null,
-    // The new file's admin thumbnails and main color, made as an upload makes
-    // them; the old file's go with its other files once the change commits.
-    thumbnail96Url: derived?.thumbnail96Url ?? null,
-    thumbnail320Url: derived?.thumbnail320Url ?? null,
-    mainColor: derived?.mainColor ?? null,
+    // The new file's thumbnail, admin thumbnails and main color, made as an
+    // upload makes them; the old file's go with its other files once the
+    // change commits.
+    ...recordedDerivatives(derived),
     // No `sizes`: the media table no longer declares it, and a database from
     // before image sizes were removed keeps it as the only record of where
     // the item's size files are. Left as it is, it goes on naming them for

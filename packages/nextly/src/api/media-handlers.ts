@@ -82,6 +82,7 @@ import {
   type PendingMediaDeletes,
 } from "../domains/media/pending-delete";
 import { loadNextAfter } from "../domains/webhooks/after-drain";
+import { afterCommittedWrite } from "../errors/committed-write";
 import { NextlyError } from "../errors/nextly-error";
 import { getCachedNextly, getNextly, type GetNextlyOptions } from "../init";
 import { withTimezoneFormatting } from "../lib/date-formatting";
@@ -614,6 +615,26 @@ async function forMount<T extends { id: string }>(
   return withAdminThumbnails(getService("adapter"), items);
 }
 
+/**
+ * A committed write's item with its admin fields, for the answer to that
+ * write. The write is durable by the time they are read, so a failure to read
+ * them must not answer as one the caller may send again, which would make the
+ * change a second time: it answers as a committed write's failure does
+ * (`afterCommittedWrite`), saying the change was saved.
+ */
+async function committedWithAdminFields<T extends { id: string }>(
+  item: T
+): Promise<T> {
+  try {
+    return (await forMount([item], true))[0];
+  } catch (error) {
+    throw afterCommittedWrite(
+      NextlyError.is(error) ? error : NextlyError.fromUnexpected(error),
+      { reason: "media-admin-fields-read-failed", mediaId: item.id }
+    );
+  }
+}
+
 async function handleListMedia(
   request: Request,
   admin: boolean
@@ -720,7 +741,7 @@ async function handleUploadMedia(
   // Only the gated mount serves an upload, and it is the admin's own answer.
   return respondMutation(
     "Media uploaded.",
-    (await forMount([mediaFile], true))[0],
+    await committedWithAdminFields(mediaFile),
     { status: 201 }
   );
 }
@@ -746,7 +767,7 @@ async function handleReplaceMedia(
   // Only the gated mount serves a Replace, and it is the admin's own answer.
   return respondMutation(
     "Media file replaced.",
-    (await forMount([mediaFile], true))[0]
+    await committedWithAdminFields(mediaFile)
   );
 }
 

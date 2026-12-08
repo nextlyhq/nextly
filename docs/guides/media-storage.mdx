@@ -7,12 +7,12 @@ Nextly's media system is plugin-based. The default is local disk storage -- zero
 
 ## Storage adapters at a glance
 
-| Adapter                         | Services                                                            | When to use                                                 |
-| ------------------------------- | ------------------------------------------------------------------- | ----------------------------------------------------------- |
-| Built-in (local disk)           | Local filesystem under `./.nextly/uploads/`                         | Development, single-server self-host with a persistent disk |
-| `@nextlyhq/storage-s3`          | AWS S3, Cloudflare R2, MinIO, DigitalOcean Spaces, Supabase Storage | Most production deployments                                 |
-| `@nextlyhq/storage-vercel-blob` | Vercel Blob                                                         | Vercel deployments                                          |
-| `@nextlyhq/storage-uploadthing` | Uploadthing                                                         | Uploadthing users                                           |
+| Adapter                          | Services                                                           | When to use                          |
+|----------------------------------|--------------------------------------------------------------------|--------------------------------------|
+| Built-in (local disk)            | Local filesystem under `./.nextly/uploads/`                         | Development, single-server self-host with a persistent disk |
+| `@nextlyhq/storage-s3`           | AWS S3, Cloudflare R2, MinIO, DigitalOcean Spaces, Supabase Storage | Most production deployments          |
+| `@nextlyhq/storage-vercel-blob`  | Vercel Blob                                                         | Vercel deployments                    |
+| `@nextlyhq/storage-uploadthing`  | Uploadthing                                                         | Uploadthing users                     |
 
 Storage adapters are plugins added to the `storage` array in `defineConfig()`. Each plugin declares which collections it handles, and the `MediaStorage` manager routes uploads accordingly:
 
@@ -122,7 +122,7 @@ export default defineConfig({
   storage: [
     localStorage({
       basePath: "./.nextly/media", // default: "./.nextly/uploads"
-      baseUrl: "/media", // default: "/uploads"
+      baseUrl: "/media",           // default: "/uploads"
       collections: { media: true },
     }),
   ],
@@ -157,10 +157,26 @@ If an env var is set but the matching adapter package isn't installed, Nextly lo
 Works with any S3-compatible service. Install:
 
 <Tabs items={["pnpm", "npm", "yarn", "bun"]}>
-  <Tab value="pnpm">```bash pnpm add @nextlyhq/storage-s3 ```</Tab>
-  <Tab value="npm">```bash npm install @nextlyhq/storage-s3 ```</Tab>
-  <Tab value="yarn">```bash yarn add @nextlyhq/storage-s3 ```</Tab>
-  <Tab value="bun">```bash bun add @nextlyhq/storage-s3 ```</Tab>
+<Tab value="pnpm">
+```bash
+pnpm add @nextlyhq/storage-s3
+```
+</Tab>
+<Tab value="npm">
+```bash
+npm install @nextlyhq/storage-s3
+```
+</Tab>
+<Tab value="yarn">
+```bash
+yarn add @nextlyhq/storage-s3
+```
+</Tab>
+<Tab value="bun">
+```bash
+bun add @nextlyhq/storage-s3
+```
+</Tab>
 </Tabs>
 
 ### AWS S3
@@ -196,7 +212,7 @@ s3Storage({
   endpoint: `https://${process.env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
   publicUrl: process.env.R2_PUBLIC_URL,
   collections: { media: true },
-});
+})
 ```
 
 ### MinIO (self-hosted)
@@ -212,7 +228,7 @@ s3Storage({
   endpoint: "http://localhost:9000",
   forcePathStyle: true,
   collections: { media: true },
-});
+})
 ```
 
 ### DigitalOcean Spaces
@@ -227,7 +243,7 @@ s3Storage({
   secretAccessKey: process.env.SPACES_SECRET!,
   endpoint: `https://${process.env.SPACES_REGION}.digitaloceanspaces.com`,
   collections: { media: true },
-});
+})
 ```
 
 ### Supabase Storage
@@ -243,25 +259,25 @@ s3Storage({
   endpoint: `https://${process.env.SUPABASE_PROJECT_ID}.supabase.co/storage/v1/s3`,
   forcePathStyle: true,
   collections: { media: true },
-});
+})
 ```
 
 ### S3 configuration reference
 
-| Option               | Type      | Default                      | Description                                                                           |
-| -------------------- | --------- | ---------------------------- | ------------------------------------------------------------------------------------- |
-| `bucket`             | `string`  | required                     | S3 bucket name.                                                                       |
-| `region`             | `string`  | required                     | AWS region (use `"auto"` for R2).                                                     |
-| `accessKeyId`        | `string`  | optional                     | Access key. Falls back to `AWS_ACCESS_KEY_ID` env var.                                |
-| `secretAccessKey`    | `string`  | optional                     | Secret key. Falls back to `AWS_SECRET_ACCESS_KEY` env var.                            |
-| `endpoint`           | `string`  | --                           | Custom endpoint for S3-compatible services (R2, MinIO, Spaces, etc.).                 |
-| `publicUrl`          | `string`  | --                           | Public CDN / custom domain URL for serving files.                                     |
-| `forcePathStyle`     | `boolean` | `false`                      | Use path-style URLs (`https://endpoint/bucket/key`). Required for MinIO and Supabase. |
-| `acl`                | `string`  | `"private"`                  | Object ACL: `"private"`, `"public-read"`, `"bucket-owner-full-control"`, etc.         |
-| `signedDownloads`    | `boolean` | `false`                      | Issue signed URLs for downloads of private objects.                                   |
-| `signedUrlExpiresIn` | `number`  | `3600`                       | Signed URL expiry in seconds.                                                         |
-| `cacheControl`       | `string`  | `"public, max-age=31536000"` | Cache-Control header on uploaded objects.                                             |
-| `contentDisposition` | `string`  | --                           | `"inline"` or `"attachment"`. Sets the Content-Disposition header.                    |
+| Option              | Type      | Default                          | Description                                                            |
+|---------------------|-----------|----------------------------------|------------------------------------------------------------------------|
+| `bucket`            | `string`  | required                         | S3 bucket name.                                                        |
+| `region`            | `string`  | required                         | AWS region (use `"auto"` for R2).                                      |
+| `accessKeyId`       | `string`  | optional                         | Access key. Falls back to `AWS_ACCESS_KEY_ID` env var.                 |
+| `secretAccessKey`   | `string`  | optional                         | Secret key. Falls back to `AWS_SECRET_ACCESS_KEY` env var.             |
+| `endpoint`          | `string`  | --                               | Custom endpoint for S3-compatible services (R2, MinIO, Spaces, etc.).  |
+| `publicUrl`         | `string`  | --                               | Public CDN / custom domain URL for serving files.                      |
+| `forcePathStyle`    | `boolean` | `false`                          | Use path-style URLs (`https://endpoint/bucket/key`). Required for MinIO and Supabase. |
+| `acl`               | `string`  | `"private"`                      | Object ACL: `"private"`, `"public-read"`, `"bucket-owner-full-control"`, etc. |
+| `signedDownloads`   | `boolean` | `false`                          | Issue signed URLs for downloads of private objects.                     |
+| `signedUrlExpiresIn`| `number`  | `3600`                           | Signed URL expiry in seconds.                                          |
+| `cacheControl`      | `string`  | `"public, max-age=31536000"`     | Cache-Control header on uploaded objects.                              |
+| `contentDisposition`| `string`  | --                               | `"inline"` or `"attachment"`. Sets the Content-Disposition header.     |
 
 > **Note:** Default ACL is `"private"`. If you want objects to be world-readable directly from S3 (rather than via signed URLs), set `acl: "public-read"` and verify your bucket policy permits it. R2 ignores ACL settings -- configure public access in the R2 dashboard instead.
 
@@ -270,10 +286,26 @@ s3Storage({
 Optimised for Vercel deployments with built-in CDN. Install:
 
 <Tabs items={["pnpm", "npm", "yarn", "bun"]}>
-  <Tab value="pnpm">```bash pnpm add @nextlyhq/storage-vercel-blob ```</Tab>
-  <Tab value="npm">```bash npm install @nextlyhq/storage-vercel-blob ```</Tab>
-  <Tab value="yarn">```bash yarn add @nextlyhq/storage-vercel-blob ```</Tab>
-  <Tab value="bun">```bash bun add @nextlyhq/storage-vercel-blob ```</Tab>
+<Tab value="pnpm">
+```bash
+pnpm add @nextlyhq/storage-vercel-blob
+```
+</Tab>
+<Tab value="npm">
+```bash
+npm install @nextlyhq/storage-vercel-blob
+```
+</Tab>
+<Tab value="yarn">
+```bash
+yarn add @nextlyhq/storage-vercel-blob
+```
+</Tab>
+<Tab value="bun">
+```bash
+bun add @nextlyhq/storage-vercel-blob
+```
+</Tab>
 </Tabs>
 
 ```typescript
@@ -300,10 +332,26 @@ A Blob store is public or private from the day it is created, and this store is 
 Install:
 
 <Tabs items={["pnpm", "npm", "yarn", "bun"]}>
-  <Tab value="pnpm">```bash pnpm add @nextlyhq/storage-uploadthing ```</Tab>
-  <Tab value="npm">```bash npm install @nextlyhq/storage-uploadthing ```</Tab>
-  <Tab value="yarn">```bash yarn add @nextlyhq/storage-uploadthing ```</Tab>
-  <Tab value="bun">```bash bun add @nextlyhq/storage-uploadthing ```</Tab>
+<Tab value="pnpm">
+```bash
+pnpm add @nextlyhq/storage-uploadthing
+```
+</Tab>
+<Tab value="npm">
+```bash
+npm install @nextlyhq/storage-uploadthing
+```
+</Tab>
+<Tab value="yarn">
+```bash
+yarn add @nextlyhq/storage-uploadthing
+```
+</Tab>
+<Tab value="bun">
+```bash
+bun add @nextlyhq/storage-uploadthing
+```
+</Tab>
 </Tabs>
 
 ```typescript
@@ -345,47 +393,47 @@ s3Storage({
       clientUploads: true,
     },
   },
-});
+})
 ```
 
-| Option               | Type      | Default | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| -------------------- | --------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `prefix`             | `string`  | --      | Folder prefix for this collection's uploads. `private` and `private/` name the same folder.                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| Option               | Type      | Default | Description                                              |
+|----------------------|-----------|---------|----------------------------------------------------------|
+| `prefix`             | `string`  | --      | Folder prefix for this collection's uploads. `private` and `private/` name the same folder. |
 | `clientUploads`      | `boolean` | `false` | Enable client-side direct uploads (bypasses serverless body limits). S3 only. The file's name, type and size are checked before the URL is signed, and the URL binds the type, the exact size and the configured `cacheControl`; SVGs always go through the standard upload. Send every header the upload URL comes with, as it is: a bucket CORS rule that lists its allowed headers must allow `content-type` and `cache-control`. See [Media upload security](/docs/configuration/media-upload-security). |
-| `signedDownloads`    | `boolean` | `false` | Issue signed URLs for download.                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `signedUrlExpiresIn` | `number`  | `3600`  | Signed-URL expiry in seconds.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `signedDownloads`    | `boolean` | `false` | Issue signed URLs for download.                          |
+| `signedUrlExpiresIn` | `number`  | `3600`  | Signed-URL expiry in seconds.                            |
 
 You can also register **multiple plugins** in the `storage` array if different collections need different backends -- for instance, public media on Vercel Blob and private documents on S3.
 
 ## Images and thumbnails
 
 An uploaded image is stored as four files: the original, its thumbnail, and two
-small thumbnails the media library itself loads. The thumbnail is the whole
-image fitted inside 480 by 480 pixels, keeping its proportions and never
-enlarged, so a wide or tall picture keeps its edges. The two library thumbnails
-are the same whole image fitted inside 96 by 96 pixels (a list row's picture)
-and inside 320 by 320 (a grid tile's), as WebP with transparency kept, and the
-upload also records the picture's main color, which a tile holds its space with
-while its picture loads. Replacing an item's file makes them again for the new
-file, and deleting the item, replacing its file, and `nextly media orphans`
-cover them as they cover the thumbnail. Nothing else is cut from an upload.
+small thumbnails for the media library. The thumbnail is the whole image fitted
+inside 480 by 480 pixels, keeping its proportions and never enlarged, so a wide
+or tall picture keeps its edges. The two library thumbnails are the same whole
+image fitted inside 96 by 96 pixels and inside 320 by 320, as WebP with
+transparency kept, and the upload also records the picture's main color.
+Replacing an item's file makes them again for the new file, and deleting the
+item, replacing its file, and `nextly media orphans` cover them as they cover
+the thumbnail. Every thumbnail of a new upload, the 480 px one included, is
+turned upright as the photo's EXIF orientation says. Nothing else is cut from
+an upload.
 
-The two library thumbnails and the main color are the admin's own: no setting
-sizes them, and they are not part of a media file as your site reads it (a
-populated relationship, `media.findByID()` or `GET /api/media/:id`). They are
-not image sizes for a website; for a page, use `url` or the
+The library thumbnails and the main color are stored now for the media library
+to load in place of the 480 px thumbnail; until it does, it shows images as it
+did before. They are the admin's own: no setting sizes them, and they are not
+part of a media file as your site reads it (a populated relationship,
+`media.findByID()`, `GET /api/media/:id` or a webhook's payload). They are not
+image sizes for a website; for a page, use `url` or the
 [resized copies](#resized-copies).
 
 ### What image processing gives the library
 
 Every thumbnail and the main color are made with `sharp`, which your app
 installs (see [Limits](#limits)). A site without it still stores every upload,
-but makes no thumbnails: the media library then loads each image's original,
-which is slower on a large library, and the server logs one warning at the first
-image upload after it starts, saying so and how to add it (`npm install sharp`,
-then restart). Images uploaded before `sharp` was added keep no library
-thumbnails; the library loads their 480 px thumbnail, or their original where
-they have none.
+but makes no thumbnails, and the server logs one warning at the first image
+upload after it starts, saying so and how to add it (`npm install sharp`, then
+restart). Images uploaded before `sharp` was added keep no thumbnails.
 
 The columns that record the two library thumbnails and the main color arrive
 with this release's schema change: run `nextly migrate` (or let a development
@@ -393,10 +441,6 @@ boot apply it) before serving the new version. Until it has run, every read of
 media fails with an unknown column: the media library, every page that
 populates an upload field, folders, deletes and `nextly media orphans` answer
 with an error, and an upload fails after storing its files.
-
-Every thumbnail of a new upload, the 480 px one included, is turned upright as
-the photo's EXIF orientation says, so a phone's portrait photo shows standing
-up; thumbnails already stored are unchanged.
 
 A media file carries both URLs, however you read it: populated as a relationship
 on an entry or a single, fetched on its own with `media.findByID()`, or returned
@@ -721,9 +765,7 @@ absolute with `toPublicMediaUrl`:
 import { toPublicMediaUrl } from "nextly";
 
 declare const media: { url: string };
-const imageUrl = toPublicMediaUrl(media.url, {
-  baseUrl: "https://example.com",
-});
+const imageUrl = toPublicMediaUrl(media.url, { baseUrl: "https://example.com" });
 ```
 
 It leaves an absolute URL as it is. A relative one is resolved against the
@@ -742,36 +784,36 @@ layout's `metadataBase`, which the starter templates set from your site's URL.
 
 ### Auto-detection cascade
 
-| Variable                | Triggers    |
-| ----------------------- | ----------- |
-| `BLOB_READ_WRITE_TOKEN` | Vercel Blob |
-| `S3_BUCKET`             | S3 adapter  |
-| `UPLOADTHING_TOKEN`     | Uploadthing |
-| (none of the above)     | Local disk  |
+| Variable                | Triggers           |
+|-------------------------|--------------------|
+| `BLOB_READ_WRITE_TOKEN` | Vercel Blob       |
+| `S3_BUCKET`             | S3 adapter        |
+| `UPLOADTHING_TOKEN`     | Uploadthing       |
+| (none of the above)     | Local disk         |
 
 ### S3 / R2 / MinIO / Spaces / Supabase
 
-| Variable                | Description                                    |
-| ----------------------- | ---------------------------------------------- |
-| `S3_BUCKET`             | Bucket name.                                   |
-| `S3_REGION`             | Region (`"auto"` for R2).                      |
-| `AWS_ACCESS_KEY_ID`     | Access key ID.                                 |
-| `AWS_SECRET_ACCESS_KEY` | Secret access key.                             |
-| `S3_ENDPOINT`           | Custom endpoint (R2, MinIO, Supabase, Spaces). |
-| `S3_PUBLIC_URL`         | Public URL for serving files.                  |
-| `S3_FORCE_PATH_STYLE`   | Set to `"true"` for MinIO and Supabase.        |
+| Variable                | Description                                              |
+|-------------------------|----------------------------------------------------------|
+| `S3_BUCKET`             | Bucket name.                                              |
+| `S3_REGION`             | Region (`"auto"` for R2).                                |
+| `AWS_ACCESS_KEY_ID`     | Access key ID.                                           |
+| `AWS_SECRET_ACCESS_KEY` | Secret access key.                                       |
+| `S3_ENDPOINT`           | Custom endpoint (R2, MinIO, Supabase, Spaces).            |
+| `S3_PUBLIC_URL`         | Public URL for serving files.                             |
+| `S3_FORCE_PATH_STYLE`   | Set to `"true"` for MinIO and Supabase.                   |
 
 ### Vercel Blob
 
-| Variable                | Description                   |
-| ----------------------- | ----------------------------- |
-| `BLOB_READ_WRITE_TOKEN` | Vercel Blob read-write token. |
+| Variable                  | Description                       |
+|---------------------------|-----------------------------------|
+| `BLOB_READ_WRITE_TOKEN`   | Vercel Blob read-write token.     |
 
 ### Uploadthing
 
-| Variable            | Description                |
-| ------------------- | -------------------------- |
-| `UPLOADTHING_TOKEN` | Uploadthing v7+ API token. |
+| Variable             | Description                       |
+|----------------------|-----------------------------------|
+| `UPLOADTHING_TOKEN`  | Uploadthing v7+ API token.        |
 
 ## Deleting media, and thumbnails left behind
 

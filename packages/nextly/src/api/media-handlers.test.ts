@@ -4,6 +4,12 @@ import { container } from "../di/container";
 
 import { createMediaHandlers } from "./media-handlers";
 
+/** A 1×1 PNG, the bytes an upload's checks accept as an image. */
+const PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+  "base64"
+);
+
 const mocks = vi.hoisted(() => {
   return {
     // The database the admin mount reads its own media fields from: none here.
@@ -14,6 +20,7 @@ const mocks = vi.hoisted(() => {
       countLibrary: vi.fn(),
       getFolderContents: vi.fn(),
       upload: vi.fn(),
+      replaceFile: vi.fn(),
       createFolder: vi.fn(),
       delete: vi.fn(),
     },
@@ -207,6 +214,63 @@ describe("createMediaHandlers authorization", () => {
     const [, context] = mocks.mediaService.createFolder.mock.calls[0];
     expect(context.user.id).toBe("real-admin");
   });
+
+  // The upload and the Replace have committed by the time the admin's own
+  // fields are read for their answer. A failure of that read must not answer
+  // as "not saved" (a plain 500 the admin retries, storing a second item); it
+  // answers as a committed write's failure, saying the change was saved.
+  it.each([
+    ["an upload", [] as string[]],
+    ["a Replace", ["m1", "replace"]],
+  ])(
+    "answers %s whose admin-field read fails as saved, never as one to send again",
+    async (_label, path) => {
+      mocks.requirePermission.mockResolvedValue({
+        // An uploader's id is a UUID, as the upload's checks require.
+        userId: "3f1c2a4e-8b6d-4f0a-9c2e-5d7b8a9e1f20",
+        permissions: [],
+        roles: [],
+        authMethod: "session",
+      });
+      const committed = { id: "m1", filename: "a.png", url: "/uploads/a.png" };
+      mocks.mediaService.upload.mockResolvedValue(committed);
+      mocks.mediaService.replaceFile.mockResolvedValue(committed);
+      mocks.adapter.select.mockRejectedValueOnce(
+        new Error("connection lost after commit")
+      );
+      const form = new FormData();
+      form.append(
+        "file",
+        new File([new Uint8Array(PNG)], "a.png", { type: "image/png" })
+      );
+
+      const response = await createMediaHandlers({ requireAuth: true }).POST(
+        new Request(`http://localhost/admin/api/media/${path.join("/")}`, {
+          method: "POST",
+          body: form,
+        }),
+        { params: Promise.resolve({ path }) }
+      );
+
+      const body = (await response.json()) as {
+        error?: { message?: string };
+      };
+      expect(body.error?.message).toBe(
+        "The change was saved, but the request could not be completed."
+      );
+      expect(response.headers.get("retry-after")).toBeNull();
+      // The write ran once; nothing about the answer invites a second.
+      const wrote =
+        path.length === 0
+          ? mocks.mediaService.upload
+          : mocks.mediaService.replaceFile;
+      expect(wrote).toHaveBeenCalledTimes(1);
+      // The failing read was used up by this answer, and nothing is left queued.
+      expect(mocks.adapter.select).toHaveBeenCalledTimes(1);
+      mocks.adapter.select.mockReset();
+      mocks.adapter.select.mockImplementation(async () => []);
+    }
+  );
 
   it("serves the sidebar's counts on the public mount, not as a media item", async () => {
     container.registerSingleton("generalSettingsService", () => ({

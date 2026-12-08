@@ -90,6 +90,7 @@ import type {
 
 import { BaseService } from "./base-service";
 import {
+  recordedDerivatives,
   storeUploadDerivatives,
   type StoredDerivatives,
 } from "./media/upload-derivatives";
@@ -710,13 +711,10 @@ export class MediaService extends BaseService {
         height,
         duration: null,
         url: uploadResult.url,
-        thumbnailUrl: derived?.thumbnailUrl ?? null,
-        // The admin's own list and tile thumbnails and the color a tile holds
-        // its space with. Recorded here; every read strips them, and only the
-        // admin's gated mount hands them out.
-        thumbnail96Url: derived?.thumbnail96Url ?? null,
-        thumbnail320Url: derived?.thumbnail320Url ?? null,
-        mainColor: derived?.mainColor ?? null,
+        // The 480 px thumbnail, and the admin's own list and tile thumbnails
+        // and the color a tile holds its space with. Recorded here; every read
+        // strips the admin's, and only its gated mount hands them out.
+        ...recordedDerivatives(derived),
         // The upload's own alt text: writing `null` here dropped what every
         // caller gave.
         altText: altText ?? null,

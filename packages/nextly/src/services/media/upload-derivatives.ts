@@ -41,6 +41,29 @@ export interface StoredDerivatives {
   stored: UploadResult[];
 }
 
+/** What a media record keeps of an image's derived files. */
+export interface RecordedDerivatives {
+  thumbnailUrl: string | null;
+  thumbnail96Url: string | null;
+  thumbnail320Url: string | null;
+  mainColor: string | null;
+}
+
+/**
+ * The record's fields for `derived`: each one's URL and the main color, or
+ * none of them for a file that is not an image (`null`).
+ */
+export function recordedDerivatives(
+  derived: StoredDerivatives | null
+): RecordedDerivatives {
+  return {
+    thumbnailUrl: derived?.thumbnailUrl ?? null,
+    thumbnail96Url: derived?.thumbnail96Url ?? null,
+    thumbnail320Url: derived?.thumbnail320Url ?? null,
+    mainColor: derived?.mainColor ?? null,
+  };
+}
+
 /** The 480 px thumbnail's stored name: `thumb_` before the original's. */
 export function thumbnailName(filename: string): string {
   return `thumb_${filename}`;
