@@ -321,7 +321,7 @@ test.describe("exit test 2: only a placed header's exposed fields, with page-edi
 
     // The panel offers the exposed fields and nothing of the strap.
     await expect(
-      page.getByRole("heading", { name: new RegExp(COMPONENT_TITLE) })
+      page.getByRole("heading", { name: COMPONENT_TITLE, exact: true })
     ).toBeVisible();
     const labels = page
       .getByTestId("inspector")

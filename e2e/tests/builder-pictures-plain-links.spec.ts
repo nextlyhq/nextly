@@ -222,7 +222,10 @@ test.describe("pictures drawn inside a link or an option", () => {
       // The Add panel's saved sections: options around pictures.
       await openPanel(page, "Add");
       await page.getByRole("tab", { name: "Saved sections" }).click();
-      const tile = page.getByRole("option", { name: title, exact: true });
+      const tile = page.getByRole("option", {
+        name: `${title}, Copy`,
+        exact: true,
+      });
       await tile.scrollIntoViewIfNeeded();
       const drawn = tile.locator(
         '.nx-picture[data-drawn="true"] .nx-picture__page'
@@ -265,7 +268,10 @@ test.describe("pictures drawn inside a link or an option", () => {
       });
       await openPanel(page, "Add");
       await page.getByRole("tab", { name: "Saved sections" }).click();
-      const video = page.getByRole("option", { name: embedTitle, exact: true });
+      const video = page.getByRole("option", {
+        name: `${embedTitle}, Copy`,
+        exact: true,
+      });
       await video.scrollIntoViewIfNeeded();
       const poster = video.locator(
         '.nx-picture[data-drawn="true"] .nx-picture__page'
@@ -351,7 +357,10 @@ test.describe("pictures drawn inside a link or an option", () => {
       });
       await page.getByRole("tab", { name: "Saved sections" }).click();
       for (const title of titles) {
-        const tile = page.getByRole("option", { name: title, exact: true });
+        const tile = page.getByRole("option", {
+          name: `${title}, Copy`,
+          exact: true,
+        });
         await tile.scrollIntoViewIfNeeded();
         await expect(
           tile.locator('.nx-picture[data-drawn="true"] .nx-picture__page')
