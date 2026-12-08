@@ -146,7 +146,7 @@ export type RowRunAction<Row extends object = Record<string, unknown>> =
   RowActionBase<Row> & { onSelect: (row: Row) => void; href?: never };
 
 /** A row action that leads somewhere: the row's address, or none for a row it can't open. */
-export type RowLinkAction<Row extends object = Record<string, unknown>> =
+type RowLinkAction<Row extends object = Record<string, unknown>> =
   RowActionBase<Row> & {
     href: (row: Row) => string | undefined;
     onSelect?: never;

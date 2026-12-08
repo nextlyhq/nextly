@@ -42,7 +42,6 @@ export type {
   CellRendererDefinition,
   RowAction,
   RowRunAction,
-  RowLinkAction,
   BulkAction,
   DataTableSlots,
   DataTableGroup,
