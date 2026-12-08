@@ -543,6 +543,11 @@ async function boot(dialect: TestDialect): Promise<Fixture> {
     // The fragile collection's rows.
     ["fragile-entry", FRAGILE, "collection", fragile],
     ["fragile-read", FRAGILE, "collection", undefined],
+    // A system run's row, read with the site's settings, and a background
+    // job's, read with the jobs list's own permission: neither namespace has
+    // a `read-<name>` permission of its own.
+    ["system-run", "system-runs", "settings", "run-1"],
+    ["job-run", "background-jobs", "settings", "job-1"],
   ];
   const service = t.getService("activityLogService");
   for (const [label, collection, subjectKind, entryId] of activity) {
@@ -714,6 +719,10 @@ async function boot(dialect: TestDialect): Promise<Fixture> {
   const labels = new Map<string, string>();
   const rows: ActivityLogRow[] = [];
   for (const row of await db.select().from(tables.activityLog)) {
+    // The fixture's own rows: setting the site up writes the site's own
+    // rows too (a System row per place it writes from), which are not
+    // what each reader is judged on here.
+    if (row.userId !== owner) continue;
     labels.set(String(row.id), String(row.entryTitle));
     rows.push({ source: "activity", row });
   }
@@ -816,9 +825,11 @@ describe.each(getConfiguredTestDialects())(
         // A super admin is not held to a collection's or a Single's read rule.
         "rule-hidden",
         "preview-locked",
-        // Settings, people, roles, keys, a plugin's row.
+        // Settings, people, roles, keys, a plugin's row, the system's runs.
         "providers",
         "plugin-settings",
+        "system-run",
+        "job-run",
         "sign-in",
         "user-deleted",
         "role-assigned",
@@ -836,6 +847,10 @@ describe.each(getConfiguredTestDialects())(
         ...CONTENT,
         "providers",
         "plugin-settings",
+        // Read with `read-settings` and `manage-background-jobs`, which the
+        // Admin preset holds.
+        "system-run",
+        "job-run",
         "sign-in",
         "user-deleted",
         "role-assigned",

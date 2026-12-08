@@ -28,15 +28,15 @@ import { ColorPicker } from "@nextlyhq/ui";
 import { ChevronRight } from "lucide-react";
 import * as React from "react";
 
+import { COLOUR_PICKER_WORDS } from "../../glossary/editor-words";
+import { colourGroups } from "../../panels/design/colour-groups";
+import { useRecentChoices } from "../../panels/design/recent-colours";
+import { ColourPair, swatchStyle } from "../../panels/design/variable-swatch";
 import {
   ChoiceList,
   type ChoiceGroup,
   type ListedChoice,
 } from "../../shared/choice-list";
-import { COLOUR_PICKER_WORDS } from "../../glossary/editor-words";
-import { colourGroups } from "../../panels/design/colour-groups";
-import { useRecentChoices } from "../../panels/design/recent-colours";
-import { ColourPair, swatchStyle } from "../../panels/design/variable-swatch";
 import {
   colourHexOf,
   colourVariablesMatching,

@@ -19,8 +19,9 @@
 
 import type { BlockDocument } from "@nextlyhq/blocks-engine";
 
-import type { LockRefusalFacts } from "./lock-refusal";
 import type { BuilderOp } from "../op-vocabulary";
+
+import type { LockRefusalFacts } from "./lock-refusal";
 
 /** One answer kept: `undefined` facts are kept too, as "no lock refuses it". */
 interface Kept {

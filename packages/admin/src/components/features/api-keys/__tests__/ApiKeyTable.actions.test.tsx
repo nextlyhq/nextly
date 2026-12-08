@@ -145,10 +145,17 @@ describe("ApiKeyTable row actions", () => {
       activityHrefOf: key => `/admin/settings/activity-log?who=key%3A${key.id}`,
     });
     expect(await openRowMenu()).toBe(true);
-    const user = userEvent.setup({ pointerEventsCheck: 0 });
-    await user.click(
-      await screen.findByRole("menuitem", { name: "Activity of CI Deploy" })
+    const item = await screen.findByRole("menuitem", {
+      name: "Activity of CI Deploy",
+    });
+    // A link, so it opens in a new tab like any other; a click still routes.
+    expect(item.tagName).toBe("A");
+    expect(item).toHaveAttribute(
+      "href",
+      `/admin/settings/activity-log?who=key%3A${KEY.id}`
     );
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    await user.click(item);
     expect(navigateTo).toHaveBeenCalledWith(
       `/admin/settings/activity-log?who=key%3A${KEY.id}`
     );

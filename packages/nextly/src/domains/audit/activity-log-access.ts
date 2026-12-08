@@ -34,6 +34,7 @@ import {
 } from "../../auth/access/rule-language";
 import { scopeHoldsSuperAdmin } from "../../auth/authenticated-scope";
 import {
+  callerHoldsPermission,
   callerIsSuperAdminOrRefuse,
   canReadEntity,
   entityReadVerdicts,
@@ -73,7 +74,10 @@ import {
 } from "./activity-subject";
 import { CORE_DOTTED_AUDIT_KINDS } from "./core-dotted-kinds";
 import { SECURITY_KINDS, type SecurityKind } from "./security-kinds";
-import { SETTINGS_ACTIVITY_NAMESPACES } from "./settings-activity-namespaces";
+import {
+  SETTINGS_ACTIVITY_NAMESPACES,
+  settingsNamespaceReadWith,
+} from "./settings-activity-namespaces";
 
 /**
  * The permission that opens the Activity log: `read-activity-log`, shown as
@@ -251,9 +255,16 @@ async function readableAreas(
   access: ReturnType<typeof readAccessCaller>
 ): Promise<ReadonlySet<string>> {
   const verdicts = await Promise.all(
-    SETTINGS_ACTIVITY_NAMESPACES.map(
-      async area => [area, await canReadEntity(area, access)] as const
-    )
+    SETTINGS_ACTIVITY_NAMESPACES.map(async area => {
+      // A namespace with no permission of its own (the system runs', the
+      // background jobs') is read with the one its own screen asks.
+      const readWith = settingsNamespaceReadWith(area);
+      const may =
+        readWith === undefined
+          ? await canReadEntity(area, access)
+          : await callerHoldsPermission(readWith, access);
+      return [area, may] as const;
+    })
   );
   return new Set(verdicts.filter(([, may]) => may).map(([area]) => area));
 }

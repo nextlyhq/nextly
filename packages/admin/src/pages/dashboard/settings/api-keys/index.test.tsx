@@ -81,10 +81,15 @@ describe("the API keys page's way into the Activity log", () => {
     access.held = ["read-api-keys", "update-api-keys", "read-activity-log"];
     render(<ApiKeysPage />);
     expect(await rowMenuItems()).toContain("Activity of Till sync");
-    const user = userEvent.setup({ pointerEventsCheck: 0 });
-    await user.click(
-      screen.getByRole("menuitem", { name: "Activity of Till sync" })
+    const item = screen.getByRole("menuitem", {
+      name: "Activity of Till sync",
+    });
+    expect(item).toHaveAttribute(
+      "href",
+      `/admin/settings/activity-log?who=key%3A${KEY.id}`
     );
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    await user.click(item);
     expect(navigateTo).toHaveBeenCalledWith(
       `/admin/settings/activity-log?who=key%3A${KEY.id}`
     );

@@ -28,6 +28,7 @@ import {
   type OperationExitCode,
   type RiskLevel,
   type OperationSource,
+  type Door,
 } from "./definition";
 import { levelRank } from "./levels";
 
@@ -50,15 +51,20 @@ const WORD_PATTERN = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
  */
 const OLD_WORD_PATTERN = /^[a-z][a-z0-9]*(?:[-:][a-z0-9]+)*$/;
 
-/** The doors on which an operation that needs no permission may run. */
-const DOORS_WITHOUT_PERMISSION: Readonly<
-  Record<"project" | "maintenance", readonly string[]>
-> = {
+/**
+ * The doors on which an operation that needs no permission may run. The run
+ * path reads the same table when it runs one (`run/access.ts`), so the two
+ * checks can't disagree. Frozen at both levels, so nothing that imports it
+ * can widen it.
+ */
+export const DOORS_WITHOUT_PERMISSION: Readonly<
+  Record<"project" | "maintenance", readonly Door[]>
+> = Object.freeze({
   // Only the person's own project folder holds the files it changes.
-  project: ["local"],
+  project: Object.freeze(["local"] as const),
   // Schema upkeep runs where the person owns the database, or in a deploy.
-  maintenance: ["local", "deploy"],
-};
+  maintenance: Object.freeze(["local", "deploy"] as const),
+});
 
 /**
  * The only operations that may run on the deploy door, where the CLI acts as
@@ -73,6 +79,55 @@ export const DEPLOY_DOOR_OPERATIONS: readonly string[] = Object.freeze([
   "migrations.check",
   "doctor",
 ]);
+
+/**
+ * The only operations that may run without access checks, by ID, and which of
+ * the two kinds each is: schema upkeep (bringing the schema up to the code,
+ * checking that it is, and the repairs) and project work (files in the
+ * project, no site data). Only core declares them: an operation outside this
+ * set, from core or a plugin, that declares either kind is refused when the
+ * list is assembled, and again when it runs (`run/access.ts`). A frozen
+ * object, so nothing that imports it can widen it.
+ */
+export const OPERATIONS_WITHOUT_PERMISSION: Readonly<
+  Record<string, "maintenance" | "project">
+> = Object.freeze({
+  "db.reset": "maintenance",
+  "db.sync": "maintenance",
+  doctor: "maintenance",
+  migrate: "maintenance",
+  "migrations.check": "maintenance",
+  "migrations.status": "maintenance",
+  "repair.columns": "maintenance",
+  "repair.field-groups": "maintenance",
+  "repair.image-sizes": "maintenance",
+  "repair.permissions": "maintenance",
+  "repair.plaintext-passwords": "maintenance",
+  "repair.zoned-dates": "maintenance",
+  "schema.prune": "maintenance",
+  "migrations.create": "project",
+  "plugins.add": "project",
+  "schema.pull": "project",
+  "types.check": "project",
+  "types.generate": "project",
+  "widgets.new": "project",
+});
+
+/**
+ * Whether `op` may run without access checks as `kind`: a core operation the
+ * fixed set names as that kind. The one answer both the list's check and the
+ * run path ask.
+ */
+export function mayRunWithoutPermission(
+  op: Pick<OperationDefinition, "id" | "source">,
+  kind: "maintenance" | "project"
+): boolean {
+  return (
+    op.source?.kind === "core" &&
+    Object.hasOwn(OPERATIONS_WITHOUT_PERMISSION, op.id) &&
+    OPERATIONS_WITHOUT_PERMISSION[op.id] === kind
+  );
+}
 
 /** The longest permission name the permissions table stores. */
 const MAX_PERMISSION_NAME_LENGTH = 100;
@@ -414,7 +469,9 @@ function unpermittedDoorProblems(
   const allowed = DOORS_WITHOUT_PERMISSION[kind];
   // A doors value that is not a list is refused on its own.
   const doors: readonly string[] = Array.isArray(op.doors) ? op.doors : [];
-  const outside = doors.filter(door => !allowed.includes(door));
+  const outside = doors.filter(
+    door => !(allowed as readonly string[]).includes(door)
+  );
   if (outside.length === 0) return [];
   return [
     `a ${kind} operation runs only on ${allowed.join(" and ")}, not ${outside.map(door => (typeof door === "string" ? door : quoted(door))).join(", ")}`,
@@ -446,11 +503,15 @@ const permissionProblems: DefinitionCheck = op => {
   const problems = isNonEmptyText(permission.reason)
     ? []
     : [`it needs no permission (${permission.kind}) but gives no reason`];
-  return problems.concat(
-    permission.kind === "own-data"
-      ? ownDataProblems(op)
-      : unpermittedDoorProblems(op, permission.kind)
-  );
+  if (permission.kind === "own-data") {
+    return problems.concat(ownDataProblems(op));
+  }
+  if (!mayRunWithoutPermission(op, permission.kind)) {
+    problems.push(
+      `it runs without access checks (${permission.kind}), which only core's fixed set of ${permission.kind} operations may`
+    );
+  }
+  return problems.concat(unpermittedDoorProblems(op, permission.kind));
 };
 
 /**
@@ -468,6 +529,26 @@ const dryRunProblems: DefinitionCheck = op => {
     return ["it writes but offers no dry run"];
   }
   return [];
+};
+
+/**
+ * Its own code: a `run`, and a `plan` wherever it may write, since a run that
+ * changes something is planned first (its level, what it sets off, the
+ * fingerprint a bound run is held to). A plain read has no plan.
+ */
+const handlerProblems: DefinitionCheck = op => {
+  const problems: string[] = [];
+  if (typeof op.run !== "function") problems.push("it has no run()");
+  if (op.plan !== undefined && typeof op.plan !== "function") {
+    problems.push(`its plan is ${quoted(op.plan)}, not a function`);
+  } else if (
+    op.plan === undefined &&
+    RISK_LEVELS.includes(op.level) &&
+    (op.level !== "read" || raises(op))
+  ) {
+    problems.push("it may write but has no plan()");
+  }
+  return problems;
 };
 
 /** Whether it runs in the background. */
@@ -707,6 +788,7 @@ const DEFINITION_CHECKS: readonly DefinitionCheck[] = [
   deployDoorProblems,
   permissionProblems,
   dryRunProblems,
+  handlerProblems,
   longProblems,
   secretMarkProblems,
   contentMarkProblems,
