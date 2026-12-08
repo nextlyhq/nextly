@@ -282,7 +282,7 @@ export const signIn = (o: Partial<ActivityLogItem> = {}) =>
 const SARA = {
   kind: "person" as const,
   variant: "named" as const,
-  source: "people",
+  source: "people" as const,
   words: "Sara Malik",
   person: { id: "u-sara", name: "Sara Malik" },
 };
