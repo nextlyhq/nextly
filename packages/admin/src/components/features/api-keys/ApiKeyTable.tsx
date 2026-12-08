@@ -5,17 +5,18 @@
  *
  * Lists API keys with client-side search, pagination, and column visibility.
  * Clicking a row opens the edit dialog for active keys; per-row actions cover
- * edit and revoke. Revoked keys are read-only (no row click, no actions).
+ * the key's activity (where the page offers it), edit and revoke. Revoked keys
+ * are read-only: no row click, and only their activity among the actions.
  */
 
 import { Skeleton, Badge } from "@nextlyhq/ui";
 import type React from "react";
 import { useCallback, useMemo, useState, useEffect } from "react";
 
-import { AlertTriangle, Edit, Trash2 } from "@admin/components/icons";
+import { Activity, AlertTriangle, Edit, Trash2 } from "@admin/components/icons";
 import {
   type NextlyColumn,
-  type RowAction,
+  type DataTableRowAction,
   rowActionsName,
 } from "@admin/components/ui/table/data-table";
 import {
@@ -51,6 +52,11 @@ export interface ApiKeyTableProps {
    * own, so a missing owner means "hidden", not a deleted account.
    */
   ownersVisible: boolean;
+  /**
+   * Where a key's own activity opens: the Activity log filtered to it. Set by
+   * a page for a reader who may open the log; without it no row offers it.
+   */
+  activityHrefOf?: (key: ApiKeyMeta) => string;
 }
 
 // ============================================================
@@ -131,6 +137,7 @@ export const ApiKeyTable: React.FC<ApiKeyTableProps> = ({
   canEdit,
   canRevoke,
   ownersVisible,
+  activityHrefOf,
 }) => {
   const [search, setSearch] = useState("");
   const { page, pageSize, setPage, setPageSize, resetPage } = usePagination();
@@ -284,12 +291,29 @@ export const ApiKeyTable: React.FC<ApiKeyTableProps> = ({
   }, [search, resetPage]);
 
   const rowActions = useCallback(
-    (key: ApiKeyMeta): RowAction<ApiKeyMeta>[] => {
-      if (!key.isActive) return [];
-      // Offered only where the endpoint behind them would agree. Editing
-      // answers to `update-api-keys`; revoking accepts `delete-api-keys` or
-      // that same umbrella.
-      const actions: RowAction<ApiKeyMeta>[] = [];
+    (key: ApiKeyMeta): DataTableRowAction<ApiKeyMeta>[] => {
+      const actions: DataTableRowAction<ApiKeyMeta>[] = [];
+      // A key's activity is offered whether or not it is still active: what
+      // a revoked key did is the likeliest reason to look it up.
+      if (activityHrefOf) {
+        actions.push({
+          id: "activity",
+          // Named with the key, so a menu read on its own says whose it is.
+          label: (
+            <>
+              Activity <span className="sr-only">of {key.name}</span>
+            </>
+          ),
+          icon: <Activity className="h-4 w-4" />,
+          // A link, so it opens in a new tab like any other.
+          href: activityHrefOf,
+        });
+      }
+      // A revoked key is read-only: nothing to edit or revoke. The rest is
+      // offered only where the endpoint behind it would agree. Editing answers
+      // to `update-api-keys`; revoking accepts `delete-api-keys` or that same
+      // umbrella.
+      if (!key.isActive) return actions;
       if (canEdit) {
         actions.push({
           id: "edit",
@@ -309,7 +333,7 @@ export const ApiKeyTable: React.FC<ApiKeyTableProps> = ({
       }
       return actions;
     },
-    [onEdit, onRevoke, canEdit, canRevoke]
+    [onEdit, onRevoke, canEdit, canRevoke, activityHrefOf]
   );
 
   return (
