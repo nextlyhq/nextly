@@ -142,6 +142,16 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
           text({ name: "blurb", localized: true }),
         ],
       }),
+      // A status and no drafts: a write of only a status goes to the live language.
+      defineSingle({
+        slug: "notice",
+        localized: true,
+        status: true,
+        fields: [
+          text({ name: "headline", localized: true }),
+          text({ name: "blurb", localized: true }),
+        ],
+      }),
     ],
   });
   return t;
@@ -1251,6 +1261,62 @@ describe.each(getConfiguredTestDialects())(
         expect(row?._status).toBe("draft");
         // Nothing was recorded: no stamp said the language is behind.
         expect((await rowsOf(id, alerts)).es).toBeUndefined();
+      });
+
+      it("is not asked of a Single's translations table that predates the stamp column either, so a write of only a status succeeds", async () => {
+        await boot(dialect);
+        const singles = container.get<SingleEntryService>("singleEntryService");
+        const write = (locale: string, data: Record<string, unknown>) =>
+          singles.update(
+            "notice",
+            { ...data, _overwrite: true },
+            { overrideAccess: true, locale }
+          );
+        expect(
+          await write("en", { headline: "Sale", blurb: "All week" })
+        ).toMatchObject({ success: true });
+        expect(
+          await write("es", {
+            headline: "Rebajas",
+            blurb: "Toda la semana",
+            status: "published",
+          })
+        ).toMatchObject({ success: true });
+        await aSecondLater();
+        expect(await write("en", { headline: "Sale now" })).toMatchObject({
+          success: true,
+        });
+        const spanish = await singles.get("notice", {
+          overrideAccess: true,
+          locale: "es",
+        });
+        const id = String((spanish.data as Record<string, unknown>).id);
+        await forgetRecords(id);
+        // The table as an installation made before the stamp column has it:
+        // it carries no stamp to ask for.
+        await (
+          t!.adapter as unknown as {
+            executeQuery(statement: string): Promise<unknown>;
+          }
+        ).executeQuery(
+          'ALTER TABLE "single_notice_locales" DROP COLUMN "_updated_at"'
+        );
+        expireCompanionReadiness(t!.adapter as never);
+
+        expect(await write("es", { status: "draft" })).toMatchObject({
+          success: true,
+        });
+
+        const row = await t!.adapter.selectOne<{
+          _status: string;
+        }>("single_notice_locales", {
+          where: { _parent: id, _locale: "es" },
+        });
+        expect(row?._status).toBe("draft");
+        // Nothing was recorded: no stamp said the language is behind.
+        expect(
+          (await rowsOf(id, { kind: "single", slug: "notice" })).es
+        ).toBeUndefined();
       });
 
       it("is recorded for a Single as for a collection", async () => {

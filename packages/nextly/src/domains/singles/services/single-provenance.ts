@@ -14,6 +14,7 @@ import {
   transactionTableProbe,
   type DashboardLogger,
 } from "../../dashboard/table-presence";
+import { COMPANION_UPDATED_AT_COLUMN } from "../../i18n/companion-columns";
 import { stampBehindOf } from "../../i18n/companion-join";
 import {
   forgetRemovedRowsSuggestions,
@@ -40,7 +41,10 @@ import {
   type SharedStructureWritten,
   withStructuresBefore,
 } from "../../i18n/runtime/companion-io";
-import { cachedCompanionReadiness } from "../../i18n/runtime/companion-readiness";
+import {
+  cachedCompanionColumn,
+  cachedCompanionReadiness,
+} from "../../i18n/runtime/companion-readiness";
 import {
   assembleStoredValue,
   type SharedStructureShape,
@@ -269,6 +273,20 @@ export async function recordSingleUnrecordedBehind(
   const companionTableName = write.languagesTable;
   if (companionTableName === undefined) return;
   if (!(await singleProvenanceRecorded(deps, tx))) return;
+  // The stamp is asked only of a table known to carry its column. A write
+  // into one made before the column gives no stamp of its own, and a
+  // question naming the column would fail the write. Whether it is there is
+  // settled before the write's transaction, as readiness is; here only the
+  // remembered verdict is read.
+  if (
+    cachedCompanionColumn(
+      deps.adapter,
+      companionTableName,
+      COMPANION_UPDATED_AT_COLUMN
+    ) !== true
+  ) {
+    return;
+  }
   const sources = await singleWriteSources(deps, tx, write);
   if (sources === undefined) return;
   const scope = { scopeKind: "single" as const, scopeSlug: write.slug };
