@@ -214,7 +214,7 @@ async function resolveOwn(
       ? outsidePluginTransaction(kind, "resolve")
       : writableLink(input.tx, "notices.resolve");
   const service = getService("noticesService");
-  if (!(await service.ready())) return 0;
+  if (!(await readyOn(service, link))) return 0;
   const target = {
     kind,
     subjectId: input.subjectId,
@@ -255,7 +255,7 @@ async function recordOwn(
       : writableLink(input.tx, "notices.record");
   const service = getService("noticesService");
   // Without the table (before `nextly migrate`), nothing is written.
-  if (!(await service.ready())) return { recorded: 0 };
+  if (!(await readyOn(service, link))) return { recorded: 0 };
   // Every read before the first write, and none through the plugin's
   // transaction: who holds the audience is asked of the pool, so a person or
   // role the plugin's own uncommitted work adds isn't seen yet.
@@ -352,6 +352,40 @@ function outsidePluginTransaction(
     logContext: { noticeKind: kind.key, operation },
   });
 }
+
+/**
+ * Whether the notices table can be written, asked where the write will go:
+ * through the plugin's transaction when it gave one, contained in a savepoint
+ * so a missing table fails only the probe, not the plugin's transaction; on
+ * the pool otherwise. Never on another connection while the plugin's
+ * transaction is open.
+ */
+async function readyOn(
+  service: {
+    ready(): Promise<boolean>;
+    readyWithin(tx: TransactionContext): Promise<true>;
+  },
+  link: ReturnType<typeof writableLink> | undefined
+): Promise<boolean> {
+  if (link === undefined) return service.ready();
+  // Only the probe's own failure reads as "not ready": a refusal from the
+  // link itself, such as a transaction already over, is the caller's to see.
+  return link
+    .runContained(async tx => {
+      try {
+        return await service.readyWithin(tx);
+      } catch {
+        throw new TableNotReady();
+      }
+    })
+    .catch((error: unknown) => {
+      if (error instanceof TableNotReady) return false;
+      throw error;
+    });
+}
+
+/** The notices table couldn't be read through the plugin's transaction. */
+class TableNotReady extends Error {}
 
 /**
  * The plugin transaction behind `tx`, refused when it is a read-only snapshot

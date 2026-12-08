@@ -404,6 +404,23 @@ export class NoticesService {
   }
 
   /**
+   * {@link ready}, asked through a transaction the caller holds open, for a
+   * caller with nothing to ask before it opened: the probe is a statement on
+   * `tx`, not on another connection. Throws when the table, or the columns
+   * `nextly migrate` adds, can't be read; on PostgreSQL that fails `tx`, so
+   * run it where the failure is contained (a savepoint) and read a throw as
+   * "not ready".
+   *
+   * @experimental
+   */
+  async readyWithin(tx: NoticesWriter): Promise<true> {
+    if (this.tableKnownPresent) return true;
+    await tx.select(NOTICES_TABLE, { columns: [...INBOX_COLUMNS], limit: 1 });
+    this.tableKnownPresent = true;
+    return true;
+  }
+
+  /**
    * Write a notice, once per occurrence, or replace it with a changed repeat.
    *
    * Pass the caller's transaction as `tx` so the notice stands or falls with

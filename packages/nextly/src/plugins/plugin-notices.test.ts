@@ -29,6 +29,7 @@ vi.mock("./database/plugin-transaction-link", () => ({
   linkedTransaction: () => ({
     readOnly: fakes.snapshot,
     run: async (work: (tx: unknown) => unknown) => work("plugin-tx"),
+    runContained: async (work: (tx: unknown) => unknown) => work("plugin-tx"),
   }),
 }));
 
@@ -52,6 +53,10 @@ vi.mock("../di/service-access", () => ({
     if (name === "noticesService") {
       return {
         ready: async () => fakes.migrated,
+        readyWithin: async () => {
+          if (!fakes.migrated) throw new Error("no notices table");
+          return true;
+        },
         record: async (input: { userId: string }, tx: unknown) => {
           if (fakes.failRecordFor === input.userId) {
             throw new Error("the database went away");
@@ -482,6 +487,20 @@ describe("before the site has run nextly migrate", () => {
       } as never)
     );
     expect(error.publicMessage).toContain("is an alert");
+  });
+
+  it("writes nothing with the plugin's transaction either, asking it there", async () => {
+    fakes.migrated = false;
+    expect(
+      await notices().record(PAID, {
+        to: ["ana"],
+        subjectId: "inv-1",
+        occurrence: "paid",
+        data: { number: "1001" },
+        tx: {} as never,
+      })
+    ).toEqual({ recorded: 0 });
+    expect(fakes.recorded).toEqual([]);
   });
 
   it("writes nothing for a call that is right", async () => {
