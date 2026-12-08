@@ -447,8 +447,9 @@ async function handleApiKeyRequest(
  * Services whose handlers own their auth and body parsing and therefore return
  * before the shared dispatcher path. Kept beside those branches: a service
  * added there without being added here silently loses cold-boot initialisation.
+ * Exported, read-only, for a check over every operation a request reaches.
  */
-const DIRECT_DISPATCH_SERVICES = new Set<string>([
+export const DIRECT_DISPATCH_SERVICES: ReadonlySet<string> = new Set<string>([
   "apiKeys",
   "files",
   "webhooks",
@@ -2885,7 +2886,10 @@ async function handleAdminMetaSidebarGroups(req: Request): Promise<Response> {
       );
     }
     const svc = container.get<GeneralSettingsService>("generalSettingsService");
-    const updated = await svc.updateCustomSidebarGroups(validated);
+    const updated = await svc.updateCustomSidebarGroups(
+      validated,
+      actorFromAuthContext(authResult)
+    );
 
     // respondMutation. The updated groups array is the
     // mutation `item` and the toast message is server-authored.

@@ -310,11 +310,28 @@ describe("token routes", () => {
     await post(h, "reset-password", { token: "t1" });
     await post(h, "verify-email", { token: "t2" });
     await post(h, "accept-invite", { token: "t3" });
+    // A first administrator's link names its account by its token alone, whatever email the body
+    // carries.
+    await post(h, "first-admin-link", { token: "t4", email: "x@example.com" });
     expect(h.tokenLookups).toEqual([
       { kind: "reset", token: "t1" },
       { kind: "verification", token: "t2" },
       { kind: "invite", token: "t3" },
+      { kind: "first-admin", token: "t4" },
     ]);
+  });
+
+  it("counts a first administrator's link against its own account, not the account-less budget", async () => {
+    const h = harness({ budget: 2, tokens: { "link-a": "a@example.com" } });
+    // Requests naming nothing spend the account-less budget.
+    for (let i = 0; i < 3; i++) {
+      await post(h, "first-admin-link", { token: `bogus-${i}` });
+    }
+    expect(await admitted(post(h, "login", "not json"))).toBe(false);
+    // The real link still reaches its handler.
+    expect(
+      await admitted(post(h, "first-admin-link", { token: "link-a" }))
+    ).toBe(true);
   });
 
   it("counts a pending sign-in against the account its token names", async () => {

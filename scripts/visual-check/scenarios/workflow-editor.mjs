@@ -232,9 +232,10 @@ export default async (page, { route }) => {
     // The search lands after a pause: wait until every row drawn is one of this view's five.
     await page.waitForFunction(
       token => {
-        const rows = [...document.querySelectorAll("[data-row-id]")].filter(
-          row => row.checkVisibility()
-        );
+        // The callback runs in the page, where `document` is a global the scripts lint cannot see.
+        const rows = [
+          ...globalThis.document.querySelectorAll("[data-row-id]"),
+        ].filter(row => row.checkVisibility());
         return (
           rows.length === 5 &&
           rows.every(row => row.textContent.includes(token))
@@ -246,7 +247,7 @@ export default async (page, { route }) => {
     // The Review column is the table's last, past the edge of a desktop window: the table is
     // scrolled to its end, as a reader scrolls to it, so the capture shows the column.
     await page.evaluate(() => {
-      for (const table of document.querySelectorAll("table")) {
+      for (const table of globalThis.document.querySelectorAll("table")) {
         let box = table.parentElement;
         while (box !== null && box.scrollWidth <= box.clientWidth) {
           box = box.parentElement;

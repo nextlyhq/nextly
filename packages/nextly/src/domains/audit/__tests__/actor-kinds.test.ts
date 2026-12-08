@@ -5,7 +5,7 @@
  * Each case is a row as one of the two trails stores it; the names the read
  * would resolve are handed in. A row that names nobody is never blank.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 
 import {
   ACTIVITY_SOURCE_LABELS,
@@ -17,6 +17,7 @@ import {
   rowActor,
   type ActorKind,
   type ActorNames,
+  type MachineActorType,
   type StoredActorColumns,
 } from "../actor-kinds";
 
@@ -375,5 +376,22 @@ describe("the rest of the wording", () => {
         name: "Nightly import",
       })
     ).toBe("Nightly import, for Deleted user");
+  });
+});
+
+describe("the machinery's stored actor values", () => {
+  it("are the four actor kinds stored under their own id, read from the kinds", () => {
+    expectTypeOf<MachineActorType>().toEqualTypeOf<
+      "automation" | "release" | "plugin" | "deployment"
+    >();
+    // Each is read back as the kind of its own name.
+    for (const value of [
+      "automation",
+      "release",
+      "plugin",
+      "deployment",
+    ] satisfies MachineActorType[]) {
+      expect(rowActor({ actorType: value, actorId: "x" }).kind).toBe(value);
+    }
   });
 });

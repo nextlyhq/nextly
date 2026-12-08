@@ -52,6 +52,19 @@ export const ACTOR_KINDS = [
 /** One of the eight kinds of actor. */
 export type ActorKind = (typeof ACTOR_KINDS)[number];
 
+/**
+ * The `actor_type` values the machinery that acts on its own is stored with:
+ * the actor kinds stored under their own id (a job or schedule, a scheduled
+ * release, a plugin, a deployment). Every kind but those a request names (a
+ * person, an agent acting for one, an API key) and System, which is stored as
+ * the request actors' `system`. What each keeps in `user_id` is the contract
+ * above.
+ */
+export type MachineActorType = Exclude<
+  ActorKind,
+  "person" | "agent" | "api-key" | "system"
+>;
+
 /** Each kind of actor as a reader is shown it. */
 export const ACTOR_KIND_LABELS: Readonly<Record<ActorKind, string>> =
   Object.freeze({
