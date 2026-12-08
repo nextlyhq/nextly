@@ -391,6 +391,20 @@ export function buildAuthRouterDeps(
           return await authService.verificationTokenOwner(token);
         case "invite":
           return await authService.inviteTokenOwner(token);
+        case "first-admin": {
+          // Read without spending it, from core's secrets; loaded only for this route.
+          const { firstAdminLinkOwner } = await import(
+            "../first-admin-link/awaiting-password"
+          );
+          return await firstAdminLinkOwner(
+            getService("adapter"),
+            {
+              NEXTLY_SECRET: env.NEXTLY_SECRET,
+              NEXTLY_SECRET_PREVIOUS: env.NEXTLY_SECRET_PREVIOUS,
+            },
+            token
+          );
+        }
       }
     },
 
@@ -421,6 +435,18 @@ export function buildAuthRouterDeps(
           },
         }),
         token
+      );
+    },
+
+    // The one answer to who a link is for, the command's too.
+    firstAdminAwaitingPassword: async userId => {
+      const { firstAdminAwaitingPassword } = await import(
+        "../first-admin-link/awaiting-password"
+      );
+      return (
+        (await firstAdminAwaitingPassword(getService("adapter"), {
+          id: userId,
+        })) !== null
       );
     },
 

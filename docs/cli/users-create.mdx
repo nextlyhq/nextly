@@ -38,11 +38,11 @@ With no password to be had, the command makes the account with none and prints a
 
 ```text
 ✓ Created the first administrator, sara@example.com, with no password yet.
-ℹ Start the site, then open this link before 2026-12-08T13:00:00.000Z to set the password and sign in. It works once.
+ℹ Start the site, then open this link before 2026-12-08T13:00:00.000Z to set the password, then sign in with it. It works once.
 http://localhost:3000/admin/reset-password?for=first-admin&token=…
 ```
 
-The link is the last line on standard output, so a script can hand it on. Opening it shows the admin's set-password screen; the password set there signs you in. The link works once, and for an hour. It points at `NEXT_PUBLIC_APP_URL` when the project sets it, and at `http://localhost:3000` otherwise.
+The link is the last line on standard output, so a script can hand it on. Opening it shows the admin's set-password screen; set the password there, then sign in with it, as anyone signs in, with any sign-in rule or second step the site has. The link works once, and for an hour. It points at `NEXT_PUBLIC_APP_URL` when the project sets it, and at `http://localhost:3000` otherwise.
 
 Standard output is kept in CI logs: a link printed there can be opened by anyone who reads the log within the hour, so prefer the password in CI.
 

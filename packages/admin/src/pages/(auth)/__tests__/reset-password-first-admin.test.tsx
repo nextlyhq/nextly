@@ -1,7 +1,7 @@
 /**
  * The set-password screen in its first-administrator mode, where the one-time link
  * `nextly users create --role admin` prints lands: it asks for the account's password, posts it
- * with the link's token to the first-administrator route, and signs the person in; a refused link
+ * with the link's token to the first-administrator route, then goes to sign-in; a refused link
  * ends the flow, a refused password keeps the form. Without the mode, the screen is the ordinary
  * reset, untouched.
  */
@@ -55,11 +55,11 @@ async function setPassword(): Promise<void> {
   const user = userEvent.setup();
   await user.type(screen.getByLabelText(/^Password/), PASSWORD);
   await user.type(screen.getByLabelText(/^Confirm Password/), PASSWORD);
-  await user.click(screen.getByRole("button", { name: /Set Password/ }));
+  await user.click(screen.getByRole("button", { name: /^Set Password/ }));
 }
 
 describe("the set-password screen for a first administrator's link", () => {
-  it("posts the password with the link's token to the first-administrator route, then enters the admin", async () => {
+  it("posts the password with the link's token to the first-administrator route, then goes to sign-in", async () => {
     post.mockResolvedValue({});
     render(
       <ResetPasswordPage
@@ -68,7 +68,8 @@ describe("the set-password screen for a first administrator's link", () => {
     );
     expect(await screen.findByText("Set your password")).toBeTruthy();
     await setPassword();
-    await waitFor(() => expect(assigned).toBe("/admin"));
+    // Signing in goes through login, with every hook and challenge the site runs.
+    await waitFor(() => expect(assigned).toBe("/admin/login"));
     expect(post).toHaveBeenCalledWith("/auth/first-admin-link", {
       token: "tok-1",
       newPassword: PASSWORD,

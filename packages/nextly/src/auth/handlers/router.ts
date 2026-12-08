@@ -363,6 +363,12 @@ export interface AuthRouterDeps {
    */
   spendFirstAdminLink: (token: string) => Promise<string | null>;
   /**
+   * @experimental Whether the account is an administrator made without a
+   * password and still to choose one: the only account a first
+   * administrator's link sets a password for.
+   */
+  firstAdminAwaitingPassword: (userId: string) => Promise<boolean>;
+  /**
    * @experimental Each of the install's password rules `password` breaks; none
    * when it meets them. Asked before a link is spent, so a refused password
    * leaves the link usable.

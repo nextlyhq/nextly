@@ -2,8 +2,8 @@
  * `POST /auth/first-admin-link`, apart from the database: CSRF is checked first; a password the
  * rules refuse is answered before the link is spent, so the link survives for another try; a link
  * the store will not spend, and an account no longer waiting for its password, get the one
- * invalid-credentials answer and no session; a good link sets the password for the account it was
- * made for and signs it in. The store's own single use and expiry are covered on every dialect in
+ * invalid-credentials answer; a good link sets the password for the account it was made for and
+ * issues no session, so signing in goes through login and every hook and challenge it runs. The store's own single use and expiry are covered on every dialect in
  * `auth/first-admin-link/__tests__/first-admin-link.integration.test.ts`.
  */
 import { describe, expect, it, vi } from "vitest";
@@ -70,6 +70,7 @@ function makeDeps() {
       isActive: true,
     }),
     spendFirstAdminLink: vi.fn(async (): Promise<string | null> => "u1"),
+    firstAdminAwaitingPassword: vi.fn(async (): Promise<boolean> => true),
     passwordRuleBreaks: vi.fn((): readonly string[] => []),
   };
 }
@@ -90,7 +91,9 @@ function post(
 }
 
 describe("POST /auth/first-admin-link", () => {
-  it("sets the password for the link's account and signs it in", async () => {
+  it("sets the password for the link's account, and issues no session: signing in goes through login", async () => {
+    // A session here would skip the sign-in hooks and challenges login runs, so the link sets the
+    // password alone.
     const deps = makeDeps();
     const res = await handleFirstAdminLink(
       post({ token: "link", newPassword: PASSWORD }),
@@ -99,8 +102,13 @@ describe("POST /auth/first-admin-link", () => {
     expect(res.status).toBe(200);
     expect(deps.spendFirstAdminLink).toHaveBeenCalledWith("link");
     expect(deps.setInitialPassword).toHaveBeenCalledWith("u1", PASSWORD);
-    expect(res.headers.getSetCookie().join("\n")).toMatch(/nextly_session/);
-    expect(deps.sessionRows.insertRefreshToken).toHaveBeenCalled();
+    expect(res.headers.getSetCookie().join("\n")).not.toMatch(
+      /nextly_session|nextly_refresh/
+    );
+    expect(deps.sessionRows.insertRefreshToken).not.toHaveBeenCalled();
+    expect(deps.auditLog.write).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "password-changed", targetUserId: "u1" })
+    );
   });
 
   it("refuses without CSRF, spending nothing", async () => {
@@ -137,6 +145,20 @@ describe("POST /auth/first-admin-link", () => {
     expect((await res.json()).error.code).toBe("AUTH_INVALID_CREDENTIALS");
     expect(deps.setInitialPassword).not.toHaveBeenCalled();
     expect(deps.sessionRows.insertRefreshToken).not.toHaveBeenCalled();
+  });
+
+  it("sets no password for an account that is not an administrator still without one", async () => {
+    // A link minted for anyone else, by whatever holds core's secrets, is refused as a bad link is.
+    const deps = makeDeps();
+    deps.firstAdminAwaitingPassword.mockResolvedValue(false);
+    const res = await handleFirstAdminLink(
+      post({ token: "link", newPassword: PASSWORD }),
+      deps
+    );
+    expect(res.status).toBe(401);
+    expect((await res.json()).error.code).toBe("AUTH_INVALID_CREDENTIALS");
+    expect(deps.firstAdminAwaitingPassword).toHaveBeenCalledWith("u1");
+    expect(deps.setInitialPassword).not.toHaveBeenCalled();
   });
 
   it("gives an account no longer waiting for its password the same refusal, and no session", async () => {

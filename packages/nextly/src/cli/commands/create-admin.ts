@@ -56,6 +56,7 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 
 import { normalizeAccountEmail } from "../../auth/credentials/account-email";
+import { firstAdminAwaitingPassword } from "../../auth/first-admin-link/awaiting-password";
 import {
   firstAdminLinkSecrets,
   firstAdminLinkUrl,
@@ -86,7 +87,6 @@ import {
   superAdminRoleHeld,
 } from "../../domains/users/services/last-super-admin";
 import { NextlyError } from "../../errors/nextly-error";
-import { isSuperAdminOrRefuse } from "../../services/lib/permissions";
 import {
   databaseTarget,
   databaseText,
@@ -105,6 +105,7 @@ import {
   setupInProgress,
   userRoleUnsupported,
 } from "../errors/areas/commands";
+import { heldOnThisMachine } from "../local-owner/choice-store";
 // Types only: the program hands this module its context factory, so this
 // module adds no runtime import of the program that registers it.
 import type { CommandContext, GlobalOptions } from "../program";
@@ -212,7 +213,25 @@ export async function previewFirstAdministrator(
   setup: FirstAdminSetup,
   details: FirstAdminDetails
 ): Promise<DryRunPlan> {
-  const refusal = (await setup.administratorExists())
+  const administratorExists = await setup.administratorExists();
+  // As the real run does: with no password, an administrator still without one gets a new link,
+  // asked through the same lookup, rather than setup's refusal.
+  if (
+    administratorExists &&
+    details.password === null &&
+    (await setup.pendingFirstAdmin(details.email)) !== null
+  ) {
+    return {
+      changes: [
+        {
+          action: "write",
+          target: `a new one-time sign-in link for ${details.email}, valid for an hour, printed once, voiding the one printed before`,
+        },
+      ],
+      notes: ["A dry run mints no link and prints none."],
+    };
+  }
+  const refusal = administratorExists
     ? REFUSALS["administrator-exists"]()
     : (await setup.accountExists(details.email))
       ? REFUSALS["email-in-use"]()
@@ -371,29 +390,8 @@ export function firstAdminSetupFor(
     // Web setup spends the stored token once it has its administrator; so
     // does the command, so no token is left to open setup again.
     spendSetupToken: () => spendSetupToken(meta),
-    async pendingFirstAdmin(email) {
-      const db = adapter.getDrizzle<AccountLookup>();
-      const [account] = await db
-        .select({
-          id: tables.users.id,
-          passwordHash: tables.users.passwordHash,
-          mustChangePassword: tables.users.mustChangePassword,
-        })
-        .from(tables.users)
-        .where(eq(tables.users.email, normalizeAccountEmail(email)))
-        .limit(1);
-      // Still to choose a password, and an administrator: anything else
-      // signs in as it is, or is not this command's to sign in.
-      if (
-        account === undefined ||
-        account.passwordHash != null ||
-        account.mustChangePassword !== true
-      ) {
-        return null;
-      }
-      const id = String(account.id);
-      return (await isSuperAdminOrRefuse(id, adapter.getDrizzle())) ? id : null;
-    },
+    // The route that redeems a link asks the same question, through the same function.
+    pendingFirstAdmin: email => firstAdminAwaitingPassword(adapter, { email }),
     issueLink: userId => issueFirstAdminLink(linkSecrets, userId),
   };
 }
@@ -402,10 +400,12 @@ export function firstAdminSetupFor(
 export interface CreateAdminIo {
   env: Record<string, string | undefined>;
   /**
-   * The database the run uses, as its first line names it, and whether it is
-   * on this machine: read before anything connects.
+   * The database the run uses, as its first line names it: read before
+   * anything connects.
    */
   database(): Readonly<DatabaseTarget>;
+  /** The URL the database is reached by, which the local owner rule reads too. */
+  databaseUrl: string | undefined;
   /** Whether a person can be asked: `canPrompt`'s answer. */
   interactive: boolean;
   /**
@@ -548,7 +548,14 @@ function refusalBeforeConnecting(
     return userRoleUnsupported(options.role);
   }
   const database = io.database();
-  if (database.place === "live" && database.kind !== "none") {
+  // On this machine exactly where the local owner rule holds a command to a
+  // person (`heldOnThisMachine`): one rule, so a database the command makes a
+  // first administrator on is one the rule then holds every command on. An
+  // address nobody set is left to the connection's own error.
+  if (
+    database.kind !== "none" &&
+    !heldOnThisMachine(database, io.databaseUrl)
+  ) {
     return adminLiveDatabase(databaseText(database));
   }
   return undefined;
@@ -705,7 +712,7 @@ function printSignInLink(
       : `${email} has no password yet: here is a new sign-in link. The one printed before no longer works.`
   );
   logger.info(
-    `Start the site, then open this link before ${link.expiresAt.toISOString()} to set the password and sign in. It works once.`
+    `Start the site, then open this link before ${link.expiresAt.toISOString()} to set the password, then sign in with it. It works once.`
   );
   console.log(firstAdminLinkUrl(link.token, env));
 }
@@ -790,6 +797,7 @@ function processIo(context: CommandContext): CreateAdminIo {
         env: process.env,
         folder: process.cwd(),
       }),
+    databaseUrl: process.env.DATABASE_URL,
   };
 }
 

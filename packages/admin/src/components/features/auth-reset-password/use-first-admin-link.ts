@@ -21,10 +21,10 @@ export interface SetPasswordCopy {
 const FIRST_ADMIN_COPY: SetPasswordCopy = {
   title: "Set your password",
   description:
-    "Choose the password for the site's first administrator. Setting it signs you in.",
+    "Choose the password for the site's first administrator, then sign in with it.",
   // The account has never had a password, so it is not a "new" one.
   passwordLabel: "Password",
-  submit: "Set Password & Sign In",
+  submit: "Set Password",
 };
 
 /** What the set-password screen does differently for a first administrator's link. */
@@ -36,8 +36,9 @@ export interface FirstAdminLink {
   /** The screen's words in this mode; undefined outside it. */
   copy: SetPasswordCopy | undefined;
   /**
-   * Sets the account's first password from the link, then enters the admin with the session
-   * the answer set. Throws as the request does.
+   * Sets the account's first password from the link, then goes to sign-in: the link issues no
+   * session, so the first administrator signs in through login, with every hook and challenge the
+   * site runs. Throws as the request does.
    */
   setPassword(
     token: string,
@@ -71,8 +72,7 @@ export function useFirstAdminLink(
         newPassword,
         csrfToken,
       });
-      // A full load, as after any sign-in, so the admin starts with the session the answer set.
-      window.location.href = ROUTES.DASHBOARD;
+      window.location.href = ROUTES.LOGIN;
     },
     takeRefusal(error) {
       const ended = active && isApiError(error) && error.status === 401;

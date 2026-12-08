@@ -8,6 +8,8 @@
 import { Command } from "commander";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { databaseTarget } from "../../database-target";
+import { heldOnThisMachine } from "../../local-owner/choice-store";
 import type { CommandContext } from "../../program";
 import {
   ADMIN_PASSWORD_ENV,
@@ -113,6 +115,7 @@ function io(over: Partial<CreateAdminIo> = {}): CreateAdminIo & {
     ask: vi.fn(async () => null),
     connect: vi.fn(async () => ({ setup, close: async () => undefined })),
     database: () => LOCAL,
+    databaseUrl: "file:/app/data/nextly.db",
     ...over,
   } as CreateAdminIo & { connect: ReturnType<typeof vi.fn> };
 }
@@ -396,6 +399,43 @@ describe("runCreateAdmin", () => {
     expect(stdout).toEqual([]);
   });
 
+  it("under --dry-run, names the new link a real run would print for the administrator still without a password", async () => {
+    // The real run prints a new link here, voiding the lost one; the preview must say the same.
+    const ctx = context();
+    const setup = recordingSetup({
+      administratorExists: vi.fn(async () => true),
+    });
+    const run = io({
+      connect: vi.fn(async () => ({ setup, close: async () => undefined })),
+    });
+    expect(
+      await runCreateAdmin({ email: DETAILS.email, dryRun: true }, ctx, run)
+    ).toBe(0);
+    const printed = everythingPrinted(ctx);
+    expect(printed).toContain("a new one-time sign-in link");
+    expect(printed).toContain("voiding the one printed before");
+    expect(printed).not.toContain("A real run would refuse");
+    expect(setup.pendingFirstAdmin).toHaveBeenCalledWith(DETAILS.email);
+    expect(setup.issueLink).not.toHaveBeenCalled();
+    expect(stdout).toEqual([]);
+  });
+
+  it("under --dry-run, names setup as complete for any other account once an administrator exists", async () => {
+    const ctx = context();
+    const setup = recordingSetup({
+      administratorExists: vi.fn(async () => true),
+      pendingFirstAdmin: vi.fn(async () => null),
+    });
+    const run = io({
+      connect: vi.fn(async () => ({ setup, close: async () => undefined })),
+    });
+    expect(
+      await runCreateAdmin({ email: DETAILS.email, dryRun: true }, ctx, run)
+    ).toBe(0);
+    expect(everythingPrinted(ctx)).toContain("A real run would refuse");
+    expect(everythingPrinted(ctx)).toContain("Setup is already complete");
+  });
+
   it.each([false, true])(
     "refuses a live database with 2 before asking or connecting (dry run: %s)",
     async dryRun => {
@@ -416,6 +456,57 @@ describe("runCreateAdmin", () => {
       expect(printed).toContain("db.example.invalid:5432/x · PostgreSQL");
       expect(printed).toContain("/admin/setup");
       expect(printed).toContain("nextly setup-token");
+    }
+  );
+
+  // The command and the local owner rule judge "on this machine" by one rule: a SQLite path the
+  // run's line cannot read plainly is still a file here.
+  it.each([
+    "file:./data/nextly.db?mode=rwc",
+    "file:./data/first@admin.db",
+    "file:./data/nextly.db",
+  ])(
+    "treats the SQLite file %s as on this machine, as the local owner rule does",
+    async url => {
+      const database = databaseTarget({
+        url,
+        dialect: "sqlite",
+        env: {},
+        folder: "/app",
+      });
+      expect(heldOnThisMachine(database, url)).toBe(true);
+      const run = io({
+        env: { [ADMIN_PASSWORD_ENV]: STRONG },
+        database: () => database,
+        databaseUrl: url,
+      });
+      expect(
+        await runCreateAdmin({ email: DETAILS.email }, context(), run)
+      ).toBe(0);
+      expect(run.connect).toHaveBeenCalled();
+    }
+  );
+
+  it.each(["libsql://site.example.turso.io", "https://db.example.test/site"])(
+    "refuses the network SQLite %s, as the local owner rule does not hold it",
+    async url => {
+      const database = databaseTarget({
+        url,
+        dialect: "sqlite",
+        env: {},
+        folder: "/app",
+      });
+      expect(heldOnThisMachine(database, url)).toBe(false);
+      const run = io({
+        env: { [ADMIN_PASSWORD_ENV]: STRONG },
+        database: () => database,
+        databaseUrl: url,
+      });
+      expect(
+        await runCreateAdmin({ email: DETAILS.email }, context(), run)
+      ).toBe(2);
+      expect(stderr.join("\n")).toContain("(ADMIN_LIVE_DATABASE)");
+      expect(run.connect).not.toHaveBeenCalled();
     }
   );
 

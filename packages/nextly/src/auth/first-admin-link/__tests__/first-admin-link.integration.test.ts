@@ -3,16 +3,21 @@
  * every configured dialect, through the command's own steps and the site's own route:
  * - the account is made with no password, holds the administrator role, and no password signs
  *   it in;
- * - its link sets the password and signs the person in, once: the same link is refused after;
+ * - its link sets the password once and issues no session, so signing in goes through login and
+ *   every hook and challenge it runs; the same link is refused after;
  * - a link past its hour is refused, and so is a token of another purpose;
  * - a new link voids the one before;
- * - two requests with one link at once: exactly one sets the password.
+ * - the route sets a password only for an administrator still without one: a link minted for an
+ *   editor holding a temporary password, or for an administrator who has set theirs, is refused
+ *   as an invalid link is;
+ * - two spends of one link at once: exactly one wins; two requests with it: one sets the password.
  */
 
 // The site signs with `env.NEXTLY_SECRET`; set before any module reads env.
 process.env.NEXTLY_SECRET = "test-secret-must-be-at-least-32-characters-long!!";
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
+import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
@@ -149,7 +154,7 @@ describe.each(getConfiguredTestDialects())(
 
       const first = await redeem(t, token);
       expect(first.status).toBe(200);
-      expect(first.headers.getSetCookie().join("\n")).toMatch(
+      expect(first.headers.getSetCookie().join("\n")).not.toMatch(
         /nextly_session=/
       );
       expect(await signIn(t, PASSWORD)).toBe(200);
@@ -209,6 +214,71 @@ describe.each(getConfiguredTestDialects())(
       );
       expect((await redeem(t, lost)).status).toBe(401);
       expect((await redeem(t, fresh.token)).status).toBe(200);
+    });
+
+    /** Core's link secrets over the harness's database: what a plugin named `nextly` once reached. */
+    const secretsOf = (t: TestNextly) =>
+      firstAdminLinkSecrets({ adapter: () => adapterOf(t), env: process.env });
+
+    it("refuses a link minted for an editor holding a temporary password, leaving it unchanged", async () => {
+      const t = await emptyInstall();
+      await passwordlessAdmin(t);
+      const { users } = getDialectTables();
+      // An editor an administrator gave a temporary password, which must be changed.
+      await (
+        t.adapter.getDrizzle() as unknown as {
+          insert(table: unknown): {
+            values(row: Record<string, unknown>): Promise<unknown>;
+          };
+        }
+      )
+        .insert(users)
+        .values({
+          id: "editor-1",
+          email: "editor@example.com",
+          name: "Ed",
+          passwordHash: "temporary-hash",
+          mustChangePassword: true,
+          isActive: true,
+          emailVerified: new Date(),
+        });
+      const minted = await issueFirstAdminLink(secretsOf(t), "editor-1");
+      expect((await redeem(t, minted.token)).status).toBe(401);
+      const [editor] = await (
+        t.adapter.getDrizzle() as unknown as {
+          select(projection: Record<string, unknown>): {
+            from(table: unknown): {
+              where(
+                condition: unknown
+              ): Promise<Array<{ hash: string | null; must: boolean | null }>>;
+            };
+          };
+        }
+      )
+        .select({ hash: users.passwordHash, must: users.mustChangePassword })
+        .from(users)
+        .where(eq(users.id, "editor-1"));
+      expect(editor).toEqual({ hash: "temporary-hash", must: true });
+    });
+
+    it("refuses a new link for an administrator who has set their password", async () => {
+      const t = await emptyInstall();
+      const token = await passwordlessAdmin(t);
+      const userId = (await setupOf(t).pendingFirstAdmin(EMAIL)) as string;
+      expect((await redeem(t, token)).status).toBe(200);
+      const again = await issueFirstAdminLink(secretsOf(t), userId);
+      expect((await redeem(t, again.token)).status).toBe(401);
+      expect(await signIn(t, PASSWORD)).toBe(200);
+    });
+
+    it("lets exactly one of two spends of one link at once win", async () => {
+      const t = await emptyInstall();
+      const token = await passwordlessAdmin(t);
+      const spent = await Promise.all([
+        spendFirstAdminLink(secretsOf(t), token),
+        spendFirstAdminLink(secretsOf(t), token),
+      ]);
+      expect(spent.filter(userId => userId !== null)).toHaveLength(1);
     });
 
     it("lets exactly one of two requests with one link set the password", async () => {

@@ -177,6 +177,7 @@ import {
 } from "./plugin-workflows";
 import { createPluginPrincipals } from "./principals/api";
 import type { PluginPrincipalsApi, PrincipalRef } from "./principals/types";
+import { CORE_SECRETS_OWNER } from "./security/core-secrets-owner";
 import type { PluginReceivedWebhooks } from "./security/inbound-webhooks";
 import {
   createKeyedDigests,
@@ -2961,7 +2962,7 @@ export function createPluginContext(
   // core's for a context built without one. The boot-time name, not the
   // mutable one: a plugin renaming itself in `init` onto a listed name must
   // not reach that name's secrets or webhook types.
-  const owner = plugin === undefined ? "nextly" : bootNameOf(plugin);
+  const owner = plugin === undefined ? CORE_SECRETS_OWNER : bootNameOf(plugin);
 
   const filterRegistry = getFilterRegistry();
   filterRegistry.setLogger(logger);

@@ -3,7 +3,8 @@
  *
  * `nextly users create --role admin` on a database on this machine, given no password, creates
  * the account with none and prints this link. Opening it shows the admin's set-password screen;
- * the password set there signs the person in, and the link is spent.
+ * setting the password there spends the link. It issues no session: the person then signs in
+ * through login, with every sign-in hook and challenge the site runs.
  *
  * The link is a one-purpose token of core's own (`plugins/security/one-time-secrets`): kept only
  * as an HMAC under a key derived from the install's secret, for this purpose and this account
@@ -13,6 +14,7 @@
  * @module auth/first-admin-link/first-admin-link
  * @experimental
  */
+import { CORE_SECRETS_OWNER } from "../../plugins/security/core-secrets-owner";
 import {
   createOneTimeSecrets,
   type OneTimeSecrets,
@@ -25,9 +27,6 @@ export const FIRST_ADMIN_LINK_PURPOSE = "first-admin.set-password";
 
 /** How long a link can be used: an hour, since it signs in the site's first administrator. */
 export const FIRST_ADMIN_LINK_LIFETIME_MS: number = 60 * 60 * 1000;
-
-/** Core's own owner of one-purpose secrets, as a plugin context built for no plugin uses it. */
-const CORE_OWNER = "nextly";
 
 /** Where the link lands: the admin's set-password screen, in its first-administrator mode. */
 const FIRST_ADMIN_LINK_PATH = "/admin/reset-password";
@@ -53,7 +52,7 @@ export function firstAdminLinkSecrets(
   sources: FirstAdminLinkSources
 ): OneTimeSecrets {
   return createOneTimeSecrets({
-    owner: CORE_OWNER,
+    owner: CORE_SECRETS_OWNER,
     adapter: sources.adapter,
     // The current secret first, as the helper writes with the head of the list; the earlier
     // ones stay readable, so a link made just before a rotation still works.
