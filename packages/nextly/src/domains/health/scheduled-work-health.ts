@@ -71,16 +71,19 @@ export function readScheduledWorkHealth(
     const { readScheduledWorkState } = await import(
       "./read-scheduled-work-state"
     );
+    // The Inbox alert follows the same answer, opened or fixed as it is
+    // read; loaded when asked, as the rule is. Read before the answer, so a
+    // healthy answer closes only what stood before it.
+    const { recordScheduledWorkAlert, scheduledWorkAlertsBefore } =
+      await import("./scheduled-work-alert");
+    const before = await scheduledWorkAlertsBefore();
     const health = scheduledWorkHealth(
       await readScheduledWorkState(
         adapter,
         options.now === undefined ? {} : { now: options.now }
       )
     );
-    // The Inbox alert follows the same answer, opened or fixed as it is
-    // read; loaded when asked, as the rule is.
-    const { recordScheduledWorkAlert } = await import("./scheduled-work-alert");
-    await recordScheduledWorkAlert(adapter, health, options.now);
+    await recordScheduledWorkAlert(adapter, health, before, options.now);
     return health;
   };
   return options.scope === undefined

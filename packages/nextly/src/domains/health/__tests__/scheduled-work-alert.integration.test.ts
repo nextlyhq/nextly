@@ -9,6 +9,9 @@
  * - Opening it marks it read and leaves it open; it cannot be marked Done
  *   while it is open; it clears itself once a pass runs and nothing due is
  *   left over.
+ * - Reads overlap: a healthy answer that lands after a newer read recorded
+ *   the alert leaves it open, and one that closes the alert while its
+ *   problem stands has it opened again by the next read.
  * - Queued email waiting on the stopped queue is told in this one alert, not
  *   a second: the email check, which runs at boot and after each attempt,
  *   opens no "Email isn't sending" alert for it, and closes one it opened
@@ -23,7 +26,7 @@ process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
   "test-secret-must-be-at-least-32-characters-long!!";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   superAdminUser,
@@ -59,6 +62,11 @@ import { pluginSettingsSecrets } from "../../plugins/settings-service";
 import { SCHEDULED_WORK_NOTICE } from "../../notices/scheduled-work-notice";
 import { ReleasesRepository } from "../../releases/releases-repository";
 import { scheduleAsItStands } from "../../releases/__tests__/helpers/release-writes";
+import type { ScheduledWorkHealth } from "../health-types";
+import {
+  recordScheduledWorkAlert,
+  scheduledWorkAlertsBefore,
+} from "../scheduled-work-alert";
 import { JOBS_LAST_PASS_STARTED_AT_KEY } from "../scheduled-work-times";
 
 const sent: Array<Parameters<EmailProviderAdapter["send"]>[0]> = [];
@@ -192,6 +200,13 @@ async function stored(t: TestNextly) {
     open: row.resolvedAt === null || row.resolvedAt === undefined,
   }));
 }
+
+/** An answer that scheduled work is running, as an older read had it. */
+const HEALTHY: ScheduledWorkHealth = {
+  level: "none",
+  lastPassStartedAt: null,
+  missedReleases: 0,
+};
 
 /** This person's open alerts, as their Inbox lists them. */
 async function openAlerts(t: TestNextly, userId: string) {
@@ -360,6 +375,60 @@ describe.each(getConfiguredTestDialects())(
       expect((await noticesOf(t).counts(operator)).alerts).toBe(0);
       expect((await stored(t)).filter(row => row.open)).toEqual([]);
       expect(await openAlerts(t, admin)).toEqual([]);
+    });
+
+    it("stays open when an older read's healthy answer lands after a newer read recorded it", async () => {
+      const t = await boot(dialect);
+      const { operator } = await people(t);
+      // The older read: the alerts as they stood (none), then its answer.
+      const before = await scheduledWorkAlertsBefore();
+      // Work stops, and a newer read records the alert first.
+      await stoppedWithWorkWaiting(t);
+      await noticesOf(t).counts(operator);
+      const recorded = (await stored(t)).filter(row => row.userId === operator);
+      // The control: the newer read did record it.
+      expect(recorded).toMatchObject([{ open: true }]);
+
+      // The older answer lands last.
+      await recordScheduledWorkAlert(t.adapter, HEALTHY, before);
+
+      expect((await stored(t)).filter(row => row.userId === operator)).toEqual(
+        recorded
+      );
+      expect((await noticesOf(t).counts(operator)).alerts).toBe(1);
+    });
+
+    it("opens again on the next read when an older healthy answer closed it while its problem stood", async () => {
+      const t = await boot(dialect);
+      const { operator } = await people(t);
+      await stoppedWithWorkWaiting(t);
+      await noticesOf(t).counts(operator);
+      // The older read: the alert as it stood (open), then its answer.
+      const before = await scheduledWorkAlertsBefore();
+      expect(before.length).toBeGreaterThan(0);
+      // Between that answer and its close, a newer read finds the same
+      // problem: the alert as it stands, written again unchanged.
+      const notices = noticesOf(t);
+      const close = notices.resolveIfUnchanged.bind(notices);
+      vi.spyOn(notices, "resolveIfUnchanged").mockImplementationOnce(
+        async alerts => {
+          await notices.counts(operator);
+          return close(alerts);
+        }
+      );
+
+      await recordScheduledWorkAlert(t.adapter, HEALTHY, before);
+      // The control: the older answer's close did land, as nothing moved
+      // the alert's write time.
+      expect(
+        (await stored(t)).filter(row => row.userId === operator && row.open)
+      ).toEqual([]);
+
+      // The next read, minutes inside the newer one's: open again.
+      expect((await notices.counts(operator)).alerts).toBe(1);
+      expect(
+        (await stored(t)).filter(row => row.userId === operator)
+      ).toMatchObject([{ open: true }]);
     });
 
     it("opens again when due work comes back with no pass between", async () => {

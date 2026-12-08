@@ -16,6 +16,13 @@
  * permission since receives it, and the count of waiting emails is read
  * again.
  *
+ * Reads overlap, so an answer can be older than one already recorded. The
+ * open alerts are read before the answer is (`scheduledWorkAlertsBefore`),
+ * and a healthy answer closes only those still as they were read: one a
+ * newer answer reported in between stays open. An unchanged answer is left
+ * as it stands only while the alert was open before it, so one closed by
+ * any path while its problem stands is opened again by the next read.
+ *
  * @module domains/health/scheduled-work-alert
  */
 
@@ -27,7 +34,10 @@ import { lateQueuedEmails } from "../email/queued-email-warning";
 import { sendScheduledWorkEmail } from "../email/scheduled-work-email";
 import type { EmailService } from "../email/services/email-service";
 import { registeredNoticeKind } from "../notices/notice-kinds";
-import type { NoticesService } from "../notices/notices-service";
+import type {
+  NoticesService,
+  OpenAlertAsRead,
+} from "../notices/notices-service";
 import {
   SCHEDULED_WORK_NOTICE,
   SCHEDULED_WORK_SUBJECT,
@@ -55,14 +65,45 @@ function incidentOf(health: ScheduledWorkHealth): string {
   return health.lastPassStartedAt ?? "never";
 }
 
+/** The installed logger's warning, when there is one. */
+function warn(message: string, error: unknown): void {
+  installed<Pick<Logger, "warn">>("logger")?.warn(message, {
+    error: error instanceof Error ? error.message : String(error),
+  });
+}
+
 /**
- * Record or fix the alert for this answer. Never throws: the answer is what
- * its reader asked for, and an alert that could not be written now is
- * written by the next read.
+ * The open alerts, by their write times, read before the answer is: what a
+ * healthy answer may close. Never throws: unknown, nothing is closed, and the next read
+ * closes it.
+ */
+export async function scheduledWorkAlertsBefore(): Promise<
+  readonly OpenAlertAsRead[]
+> {
+  const notices = installed<NoticesService>("noticesService");
+  if (notices === undefined) return [];
+  try {
+    return await notices.openAlerts(SCHEDULED_WORK_NOTICE, [
+      SCHEDULED_WORK_SUBJECT,
+    ]);
+  } catch (error) {
+    warn(
+      "The scheduled work alert could not be read; the next read fixes it",
+      error
+    );
+    return [];
+  }
+}
+
+/**
+ * Record or fix the alert for this answer, read after `before`. Never
+ * throws: the answer is what its reader asked for, and an alert that could
+ * not be written now is written by the next read.
  */
 export async function recordScheduledWorkAlert(
   adapter: DrizzleAdapter,
   health: ScheduledWorkHealth,
+  before: readonly OpenAlertAsRead[],
   now: Date = new Date()
 ): Promise<void> {
   const notices = installed<NoticesService>("noticesService");
@@ -70,10 +111,9 @@ export async function recordScheduledWorkAlert(
   try {
     if (health.level === "none") {
       lastRecorded.delete(notices);
-      await notices.resolve({
-        kind: SCHEDULED_WORK_NOTICE,
-        subjectId: SCHEDULED_WORK_SUBJECT,
-      });
+      // Only the alerts as read before this answer: one a newer answer
+      // reported since is that answer's, and stays open.
+      await notices.resolveIfUnchanged(before);
       return;
     }
     const incident = incidentOf(health);
@@ -85,7 +125,10 @@ export async function recordScheduledWorkAlert(
       missedReleases: health.missedReleases,
     });
     const last = lastRecorded.get(notices);
+    // Left as it stands only while the alert was open before this answer:
+    // one closed since it was recorded is recorded again, which opens it.
     if (
+      before.length > 0 &&
       last !== undefined &&
       last.report === report &&
       now.getTime() - last.at < UNCHANGED_FOR_MS
@@ -139,9 +182,9 @@ export async function recordScheduledWorkAlert(
       data
     );
   } catch (error) {
-    installed<Pick<Logger, "warn">>("logger")?.warn(
+    warn(
       "The scheduled work alert could not be recorded; the next read records it",
-      { error: error instanceof Error ? error.message : String(error) }
+      error
     );
   }
 }

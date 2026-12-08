@@ -199,6 +199,18 @@ export type AudienceRecordResult = RecordNoticeResult & { userId: string };
  */
 export type NoticesCloser = Pick<NoticesWriter, "select" | "updateCount">;
 
+/**
+ * An open alert as it was read, by its last write time: what a close that
+ * must not outrun a newer report of the same problem asks for again.
+ *
+ * @experimental
+ */
+export interface OpenAlertAsRead {
+  id: string;
+  subjectId: string;
+  updatedAt: Date | null;
+}
+
 /** What a write did. */
 export interface RecordNoticeResult {
   /** True only for the call that created the notice. */
@@ -555,6 +567,77 @@ export class NoticesService {
       tx === undefined ? await this.tablePresent() : this.tableKnownPresent;
     if (!present) return 0;
     return this.closeAlerts(input.kind, input, tx ?? this.deps.db);
+  }
+
+  /**
+   * Everyone's open alerts of `kind` about these subjects, with their last
+   * write times: read before asking whether their problem is over, so that
+   * {@link resolveIfUnchanged} closes only what the answer was about. None
+   * while the table does not exist yet. Subjects are matched exactly, so two
+   * that differ only in case, which MySQL's usual collation compares as
+   * equal, are never taken for each other.
+   *
+   * @experimental
+   */
+  async openAlerts<TData>(
+    kind: OperationalNoticeKind<TData>,
+    subjectIds: readonly string[]
+  ): Promise<OpenAlertAsRead[]> {
+    if (subjectIds.length === 0 || !(await this.tablePresent())) return [];
+    const wanted = new Set(subjectIds);
+    return (
+      await this.deps.db.select<OpenAlertAsRead>(NOTICES_TABLE, {
+        columns: ["id", "subjectId", "updatedAt"],
+        where: {
+          and: [
+            { column: "kind", op: "=", value: kind.key },
+            { column: "subjectType", op: "=", value: kind.subjectType },
+            { column: "resolvedAt", op: "IS NULL" },
+            { column: "subjectId", op: "IN", value: [...wanted] },
+          ],
+        },
+      })
+    ).filter(row => wanted.has(row.subjectId));
+  }
+
+  /**
+   * Fix these alerts, read by {@link openAlerts} before their problem was
+   * found over, for everyone: each only while it is still the report that
+   * was read, its write time unchanged. One written again since (its problem
+   * reported anew, even by a write that began before the read and landed
+   * after it) stays open.
+   *
+   * @returns how many alerts this call fixed
+   * @experimental
+   */
+  async resolveIfUnchanged(
+    alerts: readonly OpenAlertAsRead[]
+  ): Promise<number> {
+    let fixed = 0;
+    // Two parameters a row, so each statement stays inside SQLite's limit.
+    const perStatement = ID_CHUNK / 2;
+    for (let at = 0; at < alerts.length; at += perStatement) {
+      fixed += await this.deps.db.updateCount(
+        NOTICES_TABLE,
+        { resolvedAt: new Date() },
+        {
+          and: [
+            { column: "resolvedAt", op: "IS NULL" },
+            {
+              or: alerts.slice(at, at + perStatement).map(row => ({
+                and: [
+                  { column: "id", op: "=", value: row.id },
+                  row.updatedAt === null
+                    ? { column: "updatedAt", op: "IS NULL" }
+                    : { column: "updatedAt", op: "=", value: row.updatedAt },
+                ],
+              })),
+            },
+          ],
+        }
+      );
+    }
+    return fixed;
   }
 
   /**
@@ -1161,60 +1244,17 @@ export class NoticesService {
    * the close asks for that time again. A report written again in between
    * (its problem back) stays open, even one whose write took its time before
    * the check and committed after it.
-   *
-   * Subjects are matched exactly, so two that differ only in case, which
-   * MySQL's usual collation compares as equal, are never taken for each other.
    */
   private async settleSubjects(
     kind: OperationalNoticeKind<unknown>,
     subjects: readonly string[]
   ): Promise<void> {
-    const wanted = new Set(subjects);
-    const open = (
-      await this.deps.db.select<{
-        id: string;
-        subjectId: string;
-        updatedAt: Date | null;
-      }>(NOTICES_TABLE, {
-        columns: ["id", "subjectId", "updatedAt"],
-        where: {
-          and: [
-            { column: "kind", op: "=", value: kind.key },
-            { column: "subjectType", op: "=", value: kind.subjectType },
-            { column: "resolvedAt", op: "IS NULL" },
-            { column: "subjectId", op: "IN", value: [...wanted] },
-          ],
-        },
-      })
-    ).filter(row => wanted.has(row.subjectId));
+    const open = await this.openAlerts(kind, subjects);
     if (open.length === 0) return;
     const fixed = await this.subjectsFixedOrNone(kind, [
       ...new Set(open.map(row => row.subjectId)),
     ]);
-    const closing = open.filter(row => fixed.has(row.subjectId));
-    // Two parameters a row, so each statement stays inside SQLite's limit.
-    const perStatement = ID_CHUNK / 2;
-    for (let at = 0; at < closing.length; at += perStatement) {
-      await this.deps.db.updateCount(
-        NOTICES_TABLE,
-        { resolvedAt: new Date() },
-        {
-          and: [
-            { column: "resolvedAt", op: "IS NULL" },
-            {
-              or: closing.slice(at, at + perStatement).map(row => ({
-                and: [
-                  { column: "id", op: "=", value: row.id },
-                  row.updatedAt === null
-                    ? { column: "updatedAt", op: "IS NULL" }
-                    : { column: "updatedAt", op: "=", value: row.updatedAt },
-                ],
-              })),
-            },
-          ],
-        }
-      );
-    }
+    await this.resolveIfUnchanged(open.filter(row => fixed.has(row.subjectId)));
   }
 
   /**
