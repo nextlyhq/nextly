@@ -95,6 +95,8 @@ export function makePlan(
       version: op.version,
       input,
       target: draft.target,
+      steps: draft.steps,
+      triggers: draft.triggers,
     }),
     level,
     alwaysAllow,

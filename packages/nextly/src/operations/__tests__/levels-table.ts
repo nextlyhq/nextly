@@ -46,10 +46,11 @@ export const DEPLOY_DOOR_ROWS: readonly string[] = [
 ];
 
 /**
- * The only operations that may run with access checks off, as schema upkeep:
- * bringing the schema up to the code, checking that it is, and the repairs.
- * Stated here independently of the declarations, so a content operation
- * declared `maintenance` to skip the checks fails the test that reads this.
+ * The operations that may run without access checks, stated a second time and
+ * independently of the list's own set (`OPERATIONS_WITHOUT_PERMISSION`),
+ * which the list and the run path enforce: a change that widens one without
+ * the other fails the test that compares them. Schema upkeep: bringing the
+ * schema up to the code, checking that it is, and the repairs.
  */
 export const MAINTENANCE_ROWS: readonly string[] = [
   "db.reset",
@@ -68,9 +69,8 @@ export const MAINTENANCE_ROWS: readonly string[] = [
 ];
 
 /**
- * The only operations that may run as project work, touching files in the
- * project and no site data: types, migration files, schema pull, widgets and
- * adding plugins.
+ * Project work, touching files in the project and no site data: types,
+ * migration files, schema pull, widgets and adding plugins.
  */
 export const PROJECT_ROWS: readonly string[] = [
   "migrations.create",
@@ -80,25 +80,6 @@ export const PROJECT_ROWS: readonly string[] = [
   "types.generate",
   "widgets.new",
 ];
-
-/**
- * Each operation in `operations` declared to run without access checks
- * (`maintenance` or `project`) that its set does not hold, as a sentence.
- */
-export function accessOffProblems(
-  operations: readonly Pick<ListedOperation, "id" | "permission">[]
-): string[] {
-  const sets = { maintenance: MAINTENANCE_ROWS, project: PROJECT_ROWS };
-  return operations.flatMap(op => {
-    const kind = op.permission.kind;
-    if (kind !== "maintenance" && kind !== "project") return [];
-    return sets[kind].includes(op.id)
-      ? []
-      : [
-          `"${op.id}" is declared ${kind}, which only the fixed ${kind} set may be`,
-        ];
-  });
-}
 
 /** Each way `operations` differs from `table`, as a sentence. */
 export function levelsTableProblems(

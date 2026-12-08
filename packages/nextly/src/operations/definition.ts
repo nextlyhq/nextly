@@ -260,7 +260,10 @@ export interface OperationPlanDraft {
 export interface OperationPlan extends OperationPlanDraft {
   /** A UUIDv7, so plans sort by when they were made. */
   readonly id: string;
-  /** `sha256:<hex>` over the operation, its version, the input and the target. */
+  /**
+   * `sha256:<hex>` over the operation, its version, the input, the target, the
+   * steps and what it sets off.
+   */
   readonly fingerprint: string;
   readonly level: RiskLevel;
   /** Whether "Always allow" may cover this run. */

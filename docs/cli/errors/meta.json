@@ -151,6 +151,7 @@
     "old-builder-file-variant-added",
     "operation-door-refused",
     "operation-needs-person",
+    "operation-not-trusted",
     "operation-plan-changed",
     "ownership-takeover-refused",
     "owner-record-unreadable",

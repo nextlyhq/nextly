@@ -1,8 +1,10 @@
 /**
- * The fingerprint of what a run would change: a digest of the operation, its
- * version, the input and the target as the plan read it. A run bound to a
- * plan goes ahead only while a fresh plan's fingerprint is the same, so an
- * edit to the target between the plan and the run stops it.
+ * The fingerprint of what a run would do: a digest of the operation, its
+ * version, the input, the target as the plan read it, and the plan's steps and
+ * what it would set off. A run bound to a plan goes ahead only while a fresh
+ * plan's fingerprint is the same, so an edit to the target, or a change in
+ * what the run would set off (more webhooks, more emails), between the plan
+ * and the run stops it.
  *
  * The digest is over a written form of its own rather than JSON: JSON keeps
  * the order keys were added in, writes a Date as the text of its time and
@@ -20,6 +22,7 @@
 import { createHash } from "node:crypto";
 
 import { NextlyError } from "../../errors/nextly-error";
+import type { OperationTrigger } from "../definition";
 
 /** What a fingerprint is taken over. */
 export interface FingerprintParts {
@@ -27,6 +30,8 @@ export interface FingerprintParts {
   readonly version: number;
   readonly input: unknown;
   readonly target: Readonly<Record<string, unknown>>;
+  readonly steps: readonly string[];
+  readonly triggers: readonly OperationTrigger[];
 }
 
 /**
@@ -121,6 +126,8 @@ export function fingerprintOf(parts: FingerprintParts): string {
       version: parts.version,
       input: parts.input,
       target: parts.target,
+      steps: parts.steps,
+      triggers: parts.triggers,
     },
     "plan",
     new Set()

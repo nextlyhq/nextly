@@ -27,9 +27,13 @@ export const OPERATION_CODES = defineCodes({
     cause:
       "Whether the run may go ahead is for approval rules this version of Nextly does not have yet, so it was refused before anything was changed.",
   },
+  OPERATION_NOT_TRUSTED: {
+    cause:
+      "The operation declares that it runs without access checks, and it is not one of Nextly's own schema upkeep or project operations, so it was refused before anything was read or changed.",
+  },
   OPERATION_PLAN_CHANGED: {
     cause:
-      "What a run bound to a plan would change has changed since the plan was made, so nothing was changed and a fresh plan was returned.",
+      "What a run bound to a plan would change, or set off, has changed since the plan was made, so nothing was changed.",
   },
 });
 
@@ -115,18 +119,28 @@ export function approvalsNotAvailable(
   });
 }
 
-/**
- * A run of `command` bound to a plan found its target changed since the plan was made; `planId`
- * is the fresh plan's.
- */
-export function operationPlanChanged(
+/** `command` declares it runs without access checks, and is not in Nextly's fixed set. */
+export function operationNotTrusted(
   command: readonly string[],
-  planId: string
+  kind: "maintenance" | "project"
 ): CliError {
+  return new CliError("OPERATION_NOT_TRUSTED", {
+    what: `\`${commandLine(command)}\` declares that it runs without access checks (${kind}), and only Nextly's own ${kind} operations may. Nothing was read or changed.`,
+    why: "Access checks are never off except for Nextly's fixed set of schema upkeep and project operations; any other operation runs as a person, held to their permissions.",
+    next: "If a plugin declares this operation, update the plugin or remove it from `plugins` in `nextly.config.ts`.",
+    context: { kind },
+  });
+}
+
+/**
+ * A run of `command` bound to a plan found what it would change, or set off, changed since the
+ * plan was made. The refusal carries no plan: a fresh one is asked for by a dry run, which the
+ * approval rules judge like any other run.
+ */
+export function operationPlanChanged(command: readonly string[]): CliError {
   return new CliError("OPERATION_PLAN_CHANGED", {
-    what: `What \`${commandLine(command)}\` would change has changed since its plan was made. Nothing was changed.`,
-    why: "A run bound to a plan goes ahead only while its target is as the plan found it, and the plan's fingerprint no longer matches.",
-    next: `Read the fresh plan (${planId}), and ask for the run again if it is still what you want.`,
-    context: { planId },
+    what: `What \`${commandLine(command)}\` would change, or set off, has changed since its plan was made. Nothing was changed.`,
+    why: "A run bound to a plan goes ahead only while its target and what it sets off are as the plan found them, and the plan's fingerprint no longer matches.",
+    next: `Ask for a fresh plan with \`${commandLine(command)} --dry-run\`, and for the run again if it is still what you want.`,
   });
 }

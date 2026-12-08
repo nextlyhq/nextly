@@ -267,6 +267,8 @@ describe("the doors an operation declares", () => {
     const problems = await refusal({
       core: [
         writeOperation({
+          id: "types.generate",
+          command: ["types", "generate"],
           doors: ["local", "site"],
           permission: {
             kind: "project",
@@ -276,7 +278,7 @@ describe("the doors an operation declares", () => {
       ],
     });
     expect(problems).toEqual([
-      'Operation "posts.publish" from core: a project operation runs only on local, not site',
+      'Operation "types.generate" from core: a project operation runs only on local, not site',
     ]);
   });
 
@@ -284,13 +286,15 @@ describe("the doors an operation declares", () => {
     const problems = await refusal({
       core: [
         writeOperation({
+          id: "repair.columns",
+          command: ["repair", "columns"],
           doors: ["local", "site"],
           permission: { kind: "maintenance", reason: "Repairs columns." },
         }),
       ],
     });
     expect(problems).toEqual([
-      'Operation "posts.publish" from core: a maintenance operation runs only on local and deploy, not site',
+      'Operation "repair.columns" from core: a maintenance operation runs only on local and deploy, not site',
     ]);
   });
 
@@ -1113,6 +1117,8 @@ describe("values plain JavaScript can still slip past a message", () => {
     const problems = await refusal({
       core: [
         readOperation({
+          id: "types.check",
+          command: ["types", "check"],
           doors: ["local", Symbol("site") as unknown as Door],
           permission: {
             kind: "project",
@@ -1122,8 +1128,8 @@ describe("values plain JavaScript can still slip past a message", () => {
       ],
     });
     expect(problems).toEqual([
-      'Operation "posts.list" from core: its door Symbol(site) is not one of local, deploy, site, chat',
-      'Operation "posts.list" from core: a project operation runs only on local, not Symbol(site)',
+      'Operation "types.check" from core: its door Symbol(site) is not one of local, deploy, site, chat',
+      'Operation "types.check" from core: a project operation runs only on local, not Symbol(site)',
     ]);
   });
 });

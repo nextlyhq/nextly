@@ -1548,10 +1548,17 @@ exports[`each code, as a command ends with it > OPERATION_NEEDS_PERSON 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/operation-needs-person  (OPERATION_NEEDS_PERSON)"
 `;
 
+exports[`each code, as a command ends with it > OPERATION_NOT_TRUSTED 1`] = `
+"✗ \`nextly media orphans\` declares that it runs without access checks (maintenance), and only Nextly's own maintenance operations may. Nothing was read or changed.
+  Why:  Access checks are never off except for Nextly's fixed set of schema upkeep and project operations; any other operation runs as a person, held to their permissions.
+  Next: If a plugin declares this operation, update the plugin or remove it from \`plugins\` in \`nextly.config.ts\`.
+  Docs: https://nextlyhq.com/docs/cli/errors/operation-not-trusted  (OPERATION_NOT_TRUSTED)"
+`;
+
 exports[`each code, as a command ends with it > OPERATION_PLAN_CHANGED 1`] = `
-"✗ What \`nextly events abandon\` would change has changed since its plan was made. Nothing was changed.
-  Why:  A run bound to a plan goes ahead only while its target is as the plan found it, and the plan's fingerprint no longer matches.
-  Next: Read the fresh plan (0193b1f4-7c2a-7d3e-9f10-4b5c6d7e8f90), and ask for the run again if it is still what you want.
+"✗ What \`nextly events abandon\` would change, or set off, has changed since its plan was made. Nothing was changed.
+  Why:  A run bound to a plan goes ahead only while its target and what it sets off are as the plan found them, and the plan's fingerprint no longer matches.
+  Next: Ask for a fresh plan with \`nextly events abandon --dry-run\`, and for the run again if it is still what you want.
   Docs: https://nextlyhq.com/docs/cli/errors/operation-plan-changed  (OPERATION_PLAN_CHANGED)"
 `;
 

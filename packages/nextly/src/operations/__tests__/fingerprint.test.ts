@@ -16,6 +16,8 @@ const PARTS: FingerprintParts = {
   version: 1,
   input: { id: "128" },
   target: { status: "draft", title: "Spring menu", updatedAt: "2026-12-01" },
+  steps: ['Publish "Spring menu"'],
+  triggers: [{ kind: "webhook", count: 1 }],
 };
 
 describe("the fingerprint", () => {
@@ -31,6 +33,8 @@ describe("the fingerprint", () => {
         status: "draft",
       },
       input: { id: "128" },
+      triggers: [{ count: 1, kind: "webhook" }],
+      steps: ['Publish "Spring menu"'],
       version: 1,
       operationId: "posts.publish",
     };
@@ -59,6 +63,16 @@ describe("the fingerprint", () => {
     ["the input", PARTS, { input: { id: "129" } }],
     ["the operation", PARTS, { operationId: "posts.unpublish" }],
     ["the version", PARTS, { version: 2 }],
+    [
+      "what it sets off",
+      PARTS,
+      { triggers: [{ kind: "webhook", count: 5000 }] },
+    ],
+    [
+      "a step",
+      PARTS,
+      { steps: ['Publish "Spring menu" and email 5000 people'] },
+    ],
     ["an array's order", LISTED, { target: { ids: ["2", "1"] } }],
   ] satisfies [string, FingerprintParts, Partial<FingerprintParts>][])(
     "changes with %s",

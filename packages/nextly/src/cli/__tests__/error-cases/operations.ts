@@ -9,6 +9,7 @@ import {
   approvalsNotAvailable,
   operationDoorRefused,
   operationNeedsPerson,
+  operationNotTrusted,
   operationPlanChanged,
 } from "../../errors/areas/operations";
 
@@ -20,9 +21,7 @@ export const OPERATION_CASES = {
   OPERATION_NEEDS_PERSON: () => operationNeedsPerson(["media", "orphans"]),
   APPROVALS_NOT_AVAILABLE: () =>
     approvalsNotAvailable(["media", "orphans"], "change", "site"),
-  OPERATION_PLAN_CHANGED: () =>
-    operationPlanChanged(
-      ["events", "abandon"],
-      "0193b1f4-7c2a-7d3e-9f10-4b5c6d7e8f90"
-    ),
+  OPERATION_NOT_TRUSTED: () =>
+    operationNotTrusted(["media", "orphans"], "maintenance"),
+  OPERATION_PLAN_CHANGED: () => operationPlanChanged(["events", "abandon"]),
 } satisfies ErrorCases;

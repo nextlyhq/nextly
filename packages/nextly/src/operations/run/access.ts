@@ -9,11 +9,14 @@
  * - a `project` operation, which changes only files in the project on the
  *   person's machine, and is given no way to reach the site's data at all.
  *
- * Every other operation needs a person, and a stored permission unless it is
- * a plugin's read of its own data. The door is checked again here for the
- * two exceptions, beyond the list's own check when it was assembled: this is
- * where trust is granted, so it does not rely on a declaration having passed
- * that check.
+ * Both exceptions are core's fixed set by operation ID
+ * (`OPERATIONS_WITHOUT_PERMISSION`). Every other operation needs a person,
+ * and a stored permission unless it is a plugin's read of its own data. The
+ * set and the doors are checked again here, beyond the list's own check when
+ * it was assembled: this is where trust is granted, so it does not rely on a
+ * declaration having passed that check. Who asks is paired with the door
+ * first: a person through any door, no one only on the person's machine, and
+ * the deployment only in a deploy.
  *
  * @module operations/run/access
  * @experimental
@@ -25,16 +28,34 @@ import {
 import {
   operationDoorRefused,
   operationNeedsPerson,
+  operationNotTrusted,
 } from "../../cli/errors/areas/operations";
 import type { CliError } from "../../cli/errors/cli-error";
 import type { Door, OperationAccess } from "../definition";
 import type { ListedOperation } from "../list";
-import { DOORS_WITHOUT_PERMISSION } from "../start-up-checks";
+import {
+  DOORS_WITHOUT_PERMISSION,
+  mayRunWithoutPermission,
+} from "../start-up-checks";
 
 import type { RunCaller } from "./request";
 
 /** The part of an operation its access is decided from. */
-type Accessed = Pick<ListedOperation, "command" | "permission" | "effects">;
+type Accessed = Pick<
+  ListedOperation,
+  "id" | "source" | "command" | "permission" | "effects"
+>;
+
+/**
+ * Whether `caller` may ask through `door` at all: a person through any door,
+ * no one only on the person's machine (a database with no administrator yet),
+ * and the deployment only in a deploy.
+ */
+function pairedWithDoor(caller: RunCaller, door: Door): boolean {
+  if (caller.kind === "none") return door === "local";
+  if (caller.kind === "deployment") return door === "deploy";
+  return caller.kind === "person";
+}
 
 /** How the run may reach the site's data, or why it may not run. */
 export type AccessAnswer =
@@ -54,6 +75,9 @@ export async function accessFor(
   door: Door,
   caller: RunCaller
 ): Promise<AccessAnswer> {
+  if (!pairedWithDoor(caller, door)) {
+    return refused(operationNeedsPerson(op.command));
+  }
   const permission = op.permission;
   switch (permission.kind) {
     case "permission": {
@@ -83,8 +107,16 @@ export async function accessFor(
         access: { kind: "person", person: caller.person },
       };
     case "maintenance":
+      if (!mayRunWithoutPermission(op, "maintenance")) {
+        return refused(operationNotTrusted(op.command, "maintenance"));
+      }
       return maintenanceAccess(op, door, caller, permission.reason);
     case "project":
+      // Read again here, beside the list's check, in case a declaration
+      // reached the run path some other way.
+      if (!mayRunWithoutPermission(op, "project")) {
+        return refused(operationNotTrusted(op.command, "project"));
+      }
       if (!DOORS_WITHOUT_PERMISSION.project.includes(door)) {
         return refused(
           operationDoorRefused(

@@ -80,6 +80,55 @@ export const DEPLOY_DOOR_OPERATIONS: readonly string[] = Object.freeze([
   "doctor",
 ]);
 
+/**
+ * The only operations that may run without access checks, by ID, and which of
+ * the two kinds each is: schema upkeep (bringing the schema up to the code,
+ * checking that it is, and the repairs) and project work (files in the
+ * project, no site data). Only core declares them: an operation outside this
+ * set, from core or a plugin, that declares either kind is refused when the
+ * list is assembled, and again when it runs (`run/access.ts`). A frozen
+ * object, so nothing that imports it can widen it.
+ */
+export const OPERATIONS_WITHOUT_PERMISSION: Readonly<
+  Record<string, "maintenance" | "project">
+> = Object.freeze({
+  "db.reset": "maintenance",
+  "db.sync": "maintenance",
+  doctor: "maintenance",
+  migrate: "maintenance",
+  "migrations.check": "maintenance",
+  "migrations.status": "maintenance",
+  "repair.columns": "maintenance",
+  "repair.field-groups": "maintenance",
+  "repair.image-sizes": "maintenance",
+  "repair.permissions": "maintenance",
+  "repair.plaintext-passwords": "maintenance",
+  "repair.zoned-dates": "maintenance",
+  "schema.prune": "maintenance",
+  "migrations.create": "project",
+  "plugins.add": "project",
+  "schema.pull": "project",
+  "types.check": "project",
+  "types.generate": "project",
+  "widgets.new": "project",
+});
+
+/**
+ * Whether `op` may run without access checks as `kind`: a core operation the
+ * fixed set names as that kind. The one answer both the list's check and the
+ * run path ask.
+ */
+export function mayRunWithoutPermission(
+  op: Pick<OperationDefinition, "id" | "source">,
+  kind: "maintenance" | "project"
+): boolean {
+  return (
+    op.source?.kind === "core" &&
+    Object.hasOwn(OPERATIONS_WITHOUT_PERMISSION, op.id) &&
+    OPERATIONS_WITHOUT_PERMISSION[op.id] === kind
+  );
+}
+
 /** The longest permission name the permissions table stores. */
 const MAX_PERMISSION_NAME_LENGTH = 100;
 
@@ -454,11 +503,15 @@ const permissionProblems: DefinitionCheck = op => {
   const problems = isNonEmptyText(permission.reason)
     ? []
     : [`it needs no permission (${permission.kind}) but gives no reason`];
-  return problems.concat(
-    permission.kind === "own-data"
-      ? ownDataProblems(op)
-      : unpermittedDoorProblems(op, permission.kind)
-  );
+  if (permission.kind === "own-data") {
+    return problems.concat(ownDataProblems(op));
+  }
+  if (!mayRunWithoutPermission(op, permission.kind)) {
+    problems.push(
+      `it runs without access checks (${permission.kind}), which only core's fixed set of ${permission.kind} operations may`
+    );
+  }
+  return problems.concat(unpermittedDoorProblems(op, permission.kind));
 };
 
 /**

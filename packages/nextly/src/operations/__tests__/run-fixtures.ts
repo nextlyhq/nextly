@@ -38,12 +38,15 @@ export interface RunWorld {
   /** Each step as it happened: `holds:<permission>`, `plan:<id>`, `decide:<id>`, `run:<id>`. */
   readonly log: string[];
   readonly posts: Map<string, StoredPost>;
+  /** How many webhook endpoints a publish would call, which a test may change. */
+  webhooks: number;
 }
 
 export function newWorld(): RunWorld {
   return {
     log: [],
     posts: new Map([["128", { status: "draft", title: "Spring menu" }]]),
+    webhooks: 1,
   };
 }
 
@@ -116,7 +119,7 @@ export function runFixtures(world: RunWorld) {
         triggers: [
           {
             kind: "webhook",
-            count: 1,
+            count: world.webhooks,
             detail: "https://hooks.example/publish",
           },
         ],
@@ -269,6 +272,38 @@ export function runFixtures(world: RunWorld) {
     () => ({ written: "src/types/nextly.ts" })
   );
 
+  /**
+   * A draft write on every door but a deploy, seen by chat apps, whose plan
+   * reads the post: what a refusal through the site or chat door must not
+   * give away.
+   */
+  const retitle = spied(
+    world,
+    writeOperation({
+      id: "posts.retitle",
+      command: ["posts", "retitle"],
+      level: "draft",
+      input: z.object({ id: z.string(), title: z.string() }),
+      output: z.object({ id: z.string() }),
+      examples: [
+        { summary: "Retitle 128", input: { id: "128", title: "Summer" } },
+      ],
+      doors: ["local", "site", "chat"],
+      chatExposed: true,
+      permission: { kind: "permission", name: "update-posts" },
+    }),
+    input => {
+      const { id, title } = input as { id: string; title: string };
+      const post = world.posts.get(id);
+      return {
+        steps: [`Retitle "${post?.title ?? id}" to "${title}"`],
+        triggers: [],
+        target: { id, title: post?.title ?? null },
+      };
+    },
+    input => ({ id: (input as { id: string }).id })
+  );
+
   /** A plugin's read of its own data. */
   const report = spied(
     world,
@@ -297,6 +332,7 @@ export function runFixtures(world: RunWorld) {
     reset,
     migrate,
     types,
+    retitle,
     report,
   };
 }

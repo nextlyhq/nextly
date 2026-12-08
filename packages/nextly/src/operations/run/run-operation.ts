@@ -2,20 +2,25 @@
  * The one path every operation runs through, whichever door asked:
  *
  * 1. parse the input against the operation's schema;
- * 2. refuse a door the operation does not declare;
- * 3. decide its access (`access.ts`): the person's permission, or one of the
- *    two kinds that run without access checks;
+ * 2. refuse a door the operation does not declare (the chat door only for an
+ *    operation chat apps may see);
+ * 3. decide its access (`access.ts`): who asks paired with the door, then the
+ *    person's permission, or one of the two kinds that run without access
+ *    checks;
  * 4. plan the run (by reading only): what changes, what it sets off, its
  *    level, an ID and a fingerprint;
- * 5. for a dry run, return the plan; for a run bound to a plan, refuse if the
+ * 5. hand the plan to the approval rules, a dry run's included, and go on
+ *    only on an exact "run" (or, for a dry run, "hold");
+ * 6. for a dry run, return the plan; for a run bound to a plan, refuse if the
  *    fresh plan's fingerprint differs;
- * 6. hand the plan to the approval rules, and obey their answer;
  * 7. run the operation's own code, through the service that owns the data.
  *
  * Every check before step 7 is a precondition: each runs before anything is
  * changed, and before any later step reads the site's data. A refusal ends
- * the run with exit 2 and names what to fix; input that does not parse, and a
- * failure, end it with 1. A door renders the outcome its own way.
+ * the run with exit 2 and names what to fix, and never carries the plan or
+ * anything the plan read: a caller the rules refuse learns nothing of the
+ * target. Input that does not parse, and a failure, end it with 1. A door
+ * renders the outcome its own way.
  *
  * This module is the only caller of an operation's `plan` and `run`: the
  * list's view leaves them out, and its `run` calls this.
@@ -24,19 +29,26 @@
  * @experimental
  */
 import {
+  approvalsNotAvailable,
   operationDoorRefused,
   operationPlanChanged,
 } from "../../cli/errors/areas/operations";
+import { CliError } from "../../cli/errors/cli-error";
 import { NextlyError } from "../../errors/nextly-error";
 import type {
   OperationAccess,
   OperationDefinition,
   OperationPlan,
+  Door,
 } from "../definition";
 import type { ListedOperation } from "../list";
 
 import { accessFor } from "./access";
-import type { ApprovalQuestion } from "./approval";
+import type {
+  ApprovalAnswer,
+  ApprovalQuestion,
+  ApprovalRequestRef,
+} from "./approval";
 import { makePlan } from "./plan";
 import {
   RUN_EXIT_CODES,
@@ -50,14 +62,25 @@ import {
 export type RunnableOperation = ListedOperation &
   Pick<OperationDefinition, "plan" | "run">;
 
-/** The outcome `status` ends with, its exit code read from the one table. */
+/**
+ * The outcome `status` ends with, its exit code read from the one table. A
+ * refusal never carries a plan, whatever it was handed: what the plan read is
+ * for someone the run may go ahead for.
+ */
 function ended(
   status: OperationRunStatus,
   rest: Omit<OperationRunOutcome, "status" | "exitCode" | "result"> & {
     result?: unknown;
   } = {}
 ): OperationRunOutcome {
-  return { status, exitCode: RUN_EXIT_CODES[status], result: null, ...rest };
+  const { plan, ...others } = rest;
+  return {
+    status,
+    exitCode: RUN_EXIT_CODES[status],
+    result: null,
+    ...others,
+    ...(plan === undefined || status === "refused" ? {} : { plan }),
+  };
 }
 
 /** The issues a schema found, as one line each: `path: message`. */
@@ -107,6 +130,14 @@ function requestProblem(
   request: OperationRunRequest
 ): OperationRunOutcome | undefined {
   const words = `\`nextly ${op.command.join(" ")}\``;
+  if (request.operation !== op.id) {
+    return ended("invalid", {
+      error: NextlyError.invalidInput({
+        message: `The request names the operation "${request.operation}", not ${words} (${op.id}). Nothing was read or changed.`,
+        logContext: { asked: request.operation, operation: op.id },
+      }),
+    });
+  }
   if (request.dryRun === true && !op.dryRun) {
     return ended("invalid", {
       error: NextlyError.invalidInput({
@@ -157,6 +188,14 @@ interface Checked {
 }
 
 /**
+ * The doors `op` runs on: those it declares, the chat door only when chat
+ * apps may see it.
+ */
+function doorsOf(op: RunnableOperation): readonly Door[] {
+  return op.doors.filter(door => door !== "chat" || op.chatExposed);
+}
+
+/**
  * The checks before anything is read: the request's shape, the input, the
  * door, then the access, in that order. Each is a precondition, so a refusal
  * here comes before the operation's own code is called at all.
@@ -171,10 +210,11 @@ async function checked(
   const parsed = await parsedInput(op, request.input);
   if ("outcome" in parsed) return parsed;
 
-  if (!op.doors.includes(request.door)) {
+  const doors = doorsOf(op);
+  if (!doors.includes(request.door)) {
     return {
       outcome: ended("refused", {
-        error: operationDoorRefused(op.command, request.door, op.doors),
+        error: operationDoorRefused(op.command, request.door, doors),
       }),
     };
   }
@@ -207,29 +247,35 @@ function approvalQuestion(
   };
 }
 
-/** Hands the plan to the approval rules, and runs the operation's own code only if they say so. */
-async function decidedAndRun(
-  op: RunnableOperation,
-  request: OperationRunRequest,
-  { input, access }: Checked,
-  plan: OperationPlan | null,
-  dependencies: OperationRunDependencies
-): Promise<OperationRunOutcome> {
-  const answer = await dependencies.approval.decide(
-    approvalQuestion(op, request, plan)
+/** Whether `value` is an approval request as the rules must hand one back. */
+function isApprovalRequest(value: unknown): value is ApprovalRequestRef {
+  if (typeof value !== "object" || value === null) return false;
+  const request = value as Record<string, unknown>;
+  return (
+    typeof request.id === "string" &&
+    typeof request.link === "string" &&
+    typeof request.expiresAt === "string" &&
+    request.state === "waiting"
   );
-  if (answer.kind === "hold") {
-    return ended("held", { approval: answer.approval, ...withPlan(plan) });
+}
+
+/**
+ * The rules' answer as the path obeys it. Only an exact "run", a "hold" with
+ * its request, or a "refuse" with its error is read as given; anything else
+ * (another spelling, no answer, a hold without a request) is a refusal, since
+ * rules written in plain JavaScript can hand back anything.
+ */
+function obeyed(answer: unknown): ApprovalAnswer | undefined {
+  if (typeof answer !== "object" || answer === null) return undefined;
+  const given = answer as Record<string, unknown>;
+  if (given.kind === "run") return { kind: "run" };
+  if (given.kind === "hold" && isApprovalRequest(given.approval)) {
+    return { kind: "hold", approval: given.approval };
   }
-  if (answer.kind === "refuse") {
-    return ended("refused", { error: answer.error, ...withPlan(plan) });
+  if (given.kind === "refuse" && given.error instanceof CliError) {
+    return { kind: "refuse", error: given.error };
   }
-  try {
-    const result = await op.run({ door: request.door, access, plan }, input);
-    return ended("done", { result, ...withPlan(plan) });
-  } catch (error) {
-    return ended("failed", { error, ...withPlan(plan) });
-  }
+  return undefined;
 }
 
 /**
@@ -249,6 +295,20 @@ export async function runOperation(
   if ("outcome" in planned) return planned.outcome;
   const { plan } = planned;
 
+  const question = approvalQuestion(op, request, plan);
+  const answer = obeyed(await dependencies.approval.decide(question));
+  if (answer === undefined || answer.kind === "refuse") {
+    // `ended` keeps the plan off every refusal: it is passed here only so
+    // that one place, not each refusal, decides that.
+    return ended("refused", {
+      ...withPlan(plan),
+      error:
+        answer?.error ??
+        approvalsNotAvailable(op.command, question.level, request.door),
+    });
+  }
+  // A dry run goes no further: its plan is for the person who asked, or the
+  // one who would approve it.
   if (request.dryRun === true) return ended("planned", withPlan(plan));
 
   // A plan is made for every bound run (`requestProblem` refuses binding an
@@ -259,9 +319,20 @@ export async function runOperation(
   ) {
     return ended("refused", {
       ...withPlan(plan),
-      error: operationPlanChanged(op.command, plan?.id ?? "none"),
+      error: operationPlanChanged(op.command),
     });
   }
+  if (answer.kind === "hold") {
+    return ended("held", { approval: answer.approval, ...withPlan(plan) });
+  }
 
-  return decidedAndRun(op, request, ready, plan, dependencies);
+  try {
+    const result = await op.run(
+      { door: request.door, access: ready.access, plan },
+      ready.input
+    );
+    return ended("done", { result, ...withPlan(plan) });
+  } catch (error) {
+    return ended("failed", { error, ...withPlan(plan) });
+  }
 }
