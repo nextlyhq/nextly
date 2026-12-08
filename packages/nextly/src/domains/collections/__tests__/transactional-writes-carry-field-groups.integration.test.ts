@@ -269,10 +269,12 @@ describe("transactional writes carry field groups (integration)", () => {
     // records as it would, so the batch is proven to roll a written, recorded
     // row back together with the failed one.
     const recorder = entryService.entryService.mutationService;
+    // The original, bound before the spy replaces the property: bound after,
+    // the reference would be the spy itself, and its once-mocked rejection
+    // would land on the first item's nested self-call instead of the second.
+    const real = recorder.recordComponentProvenance.bind(recorder);
     const spy = vi.spyOn(recorder, "recordComponentProvenance");
-    spy.mockImplementationOnce(
-      recorder.recordComponentProvenance.bind(recorder)
-    );
+    spy.mockImplementationOnce(real);
     spy.mockRejectedValueOnce(new Error("recording failed"));
 
     const result = await booted.service.updateMany(
