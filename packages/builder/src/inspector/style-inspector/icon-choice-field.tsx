@@ -77,8 +77,8 @@ import {
 } from "lucide-react";
 import * as React from "react";
 
-import { ChromeTooltip } from "../../shared/chrome-tooltip";
 import { TEXT_STYLE_CASES } from "../../panels/design/text-style-parts";
+import { ChromeTooltip } from "../../shared/chrome-tooltip";
 import { CssHint, useFieldDescription } from "../css-hint";
 import { arrowTo } from "../segment-choices";
 

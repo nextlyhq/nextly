@@ -121,14 +121,14 @@ import {
 } from "@nextlyhq/ui";
 import * as React from "react";
 
-import { ReuseMark } from "../shared/block-icon";
-import type { EditorState } from "../store/editor-state";
 import type { ReuseFamily } from "../glossary/words";
+import { ReuseMark } from "../shared/block-icon";
 import { blockActionRunners } from "../shell/builder-commands";
 import {
   useBlockActionsContext,
   type BlockActions,
 } from "../shell/keyboard-actions";
+import type { EditorState } from "../store/editor-state";
 
 import { CANVAS_ROOT_CLASS, contextMenuTargetOf } from "./canvas";
 import { useCanvasFrame } from "./canvas-frame-context";

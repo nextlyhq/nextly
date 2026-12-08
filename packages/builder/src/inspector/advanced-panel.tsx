@@ -33,9 +33,9 @@ import { Button, Input, Label } from "@nextlyhq/ui";
 import { Plus } from "lucide-react";
 import * as React from "react";
 
+import { MESSAGE_WORDS } from "../glossary/words";
 import type { EditorState } from "../store/editor-state";
 import { useDraftFieldEdit } from "../store/field-edit";
-import { MESSAGE_WORDS } from "../glossary/words";
 
 import { BUILT_IN_WRITES } from "./code-hints";
 import { CssHint } from "./css-hint";
