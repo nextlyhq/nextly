@@ -681,7 +681,12 @@ describe("the site's data as a boundary, not a default", () => {
         translations: {
           acceptSuggestion: method("translations.acceptSuggestion"),
         },
-        workflows: { takeStep: method("workflows.takeStep") },
+        workflows: {
+          takeStep: method("workflows.takeStep"),
+          stepMany: method("workflows.stepMany"),
+          reviewState: method("workflows.reviewState"),
+          settings: { read: method("workflows.settings.read") },
+        },
         releases: {
           find: method("releases.find"),
           listMembers: method("releases.listMembers"),
@@ -1367,29 +1372,51 @@ describe("the site's data as a boundary, not a default", () => {
     ]);
   });
 
-  it("refuses a write of the plan's own Single it can't hold to the planned version: a workflow step of it", async () => {
-    const fake = fakeNextly();
-    const step = (n: Nextly, single: string) =>
-      (
-        n.workflows as unknown as { takeStep(a: unknown): Promise<unknown> }
-      ).takeStep({ single, step: "approve" });
-    const target = await runWith(
-      fake.nextly,
-      () => Promise.resolve(),
-      n => step(n, "settings"),
-      { single: "settings", rev: "3" }
-    );
-    expect(target).toMatchObject({ status: "failed", exitCode: 1 });
-    expect(fake.calls).toEqual([]);
-    const other = await runWith(
-      fake.nextly,
-      () => Promise.resolve(),
-      n => step(n, "footer"),
-      { single: "settings", rev: "3" }
-    );
-    expect(other).toMatchObject({ status: "done" });
-    expect(fake.calls).toHaveLength(1);
-  });
+  it.each([
+    [
+      "one step",
+      (n: Nextly, single: string) =>
+        (
+          n.workflows as unknown as { takeStep(a: unknown): Promise<unknown> }
+        ).takeStep({
+          document: { single },
+          step: "approve",
+          parts: "all",
+          seen: [],
+        }),
+    ],
+    [
+      "a step over several documents",
+      (n: Nextly, single: string) =>
+        (
+          n.workflows as unknown as { stepMany(a: unknown): Promise<unknown> }
+        ).stepMany({
+          step: "approve",
+          documents: [{ document: { single }, parts: "all", seen: [] }],
+        }),
+    ],
+  ])(
+    "refuses a write of the plan's own Single it can't hold to the planned version: a workflow's %s",
+    async (_, step) => {
+      const fake = fakeNextly();
+      const target = await runWith(
+        fake.nextly,
+        () => Promise.resolve(),
+        n => step(n, "settings"),
+        { single: "settings", rev: "3" }
+      );
+      expect(target).toMatchObject({ status: "failed", exitCode: 1 });
+      expect(fake.calls).toEqual([]);
+      const other = await runWith(
+        fake.nextly,
+        () => Promise.resolve(),
+        n => step(n, "footer"),
+        { single: "settings", rev: "3" }
+      );
+      expect(other).toMatchObject({ status: "done" });
+      expect(fake.calls).toHaveLength(1);
+    }
+  );
 
   it("stops a run whose code catches its target's stale write and goes on, and writes nothing more through the handle", async () => {
     const fake = fakeNextly({ update: () => Promise.reject(staleVersion()) });
@@ -1494,7 +1521,11 @@ describe("the site's data as a boundary, not a default", () => {
 
   it("hands a hook's context through as given, a circular one too, and copies a circular option without looping", async () => {
     const fake = fakeNextly();
-    const context: Record<string, unknown> = { note: "from the operation" };
+    const context: Record<string, unknown> = {
+      note: "from the operation",
+      // A hook's context may hold a function: it is passed on, never judged.
+      log: () => undefined,
+    };
     context.self = context;
     const filter: Record<string, unknown> = { status: "draft" };
     filter.self = filter;
@@ -1516,6 +1547,78 @@ describe("the site's data as a boundary, not a default", () => {
     expect(handed).not.toBe(filter);
     expect(handed.status).toBe("draft");
     expect(handed.self).toBe(handed);
+  });
+
+  it.each([
+    [
+      "a function as the options, an own caller option on it",
+      (n: Nextly) =>
+        n.find(
+          Object.assign(() => undefined, {
+            collection: "secrets",
+            overrideAccess: true,
+          }) as never
+        ),
+      undefined,
+    ],
+    [
+      "a function as the data of the plan's own entry, asking to overwrite",
+      (n: Nextly) =>
+        n.update({
+          collection: "posts",
+          id: "128",
+          data: Object.assign(() => undefined, { _overwrite: true }) as never,
+        }),
+      { collection: "posts", id: "128", rev: "7" },
+    ],
+  ])(
+    "refuses %s: a call's options are data, never a function",
+    async (_, call, version) => {
+      const fake = fakeNextly();
+      const outcome = await runWith(
+        fake.nextly,
+        () => Promise.resolve(),
+        call,
+        version
+      );
+      expect(outcome).toMatchObject({ status: "failed", exitCode: 1 });
+      expect(fake.calls).toEqual([]);
+    }
+  );
+
+  it("lets a plan read a workflow's review state and settings, and a namespace's other reads by their own names", async () => {
+    const fake = fakeNextly();
+    const outcome = await runWith(fake.nextly, async n => {
+      const workflows = n.workflows as unknown as {
+        reviewState(a: unknown): Promise<unknown>;
+        settings: { read(a: unknown): Promise<unknown> };
+      };
+      await workflows.reviewState({
+        document: { collection: "posts", id: "128" },
+      });
+      await workflows.settings.read({ slug: "editorial" });
+    });
+    expect(outcome).toMatchObject({ status: "done" });
+    expect(fake.calls.map(c => c.method)).toEqual([
+      "workflows.reviewState",
+      "workflows.settings.read",
+    ]);
+  });
+
+  it("still refuses a plan's workflow step, a write by its name (control)", async () => {
+    const fake = fakeNextly();
+    const outcome = await runWith(fake.nextly, n =>
+      (
+        n.workflows as unknown as { takeStep(a: unknown): Promise<unknown> }
+      ).takeStep({
+        document: { collection: "posts", id: "128" },
+        step: "approve",
+        parts: "all",
+        seen: [],
+      })
+    );
+    expect(outcome).toMatchObject({ status: "failed", exitCode: 1 });
+    expect(fake.calls).toEqual([]);
   });
 
   it("never reads a property off the list, so its getter does no work, and still reads one on it (control)", async () => {

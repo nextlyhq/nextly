@@ -11,6 +11,8 @@
  * - a namespace answers only its own keys, a namespace within it held the
  *   same way: anything it inherits (`valueOf`, `constructor`, ...) is
  *   refused, since one of those hands back the namespace itself;
+ * - a call's options are data: one holding a function outside a hook's
+ *   `context` is refused;
  * - for a person's run, a call that carries any key the Direct API reads for
  *   its caller (`CALLER_OPTION_KEYS`: `user`, `actor`, `trusted`,
  *   `overrideAccess`, ...) is refused: the handle names the caller itself;
@@ -91,6 +93,30 @@ const NAMESPACE_READS: ReadonlySet<string> = new Set([
   "get",
 ]);
 
+/**
+ * A namespace's other reads, by the whole call's name: what it answers is
+ * read, and nothing is written, as a plan's reads of what a write would act
+ * on (a document's review state before a workflow step) need to be.
+ */
+const NAMED_READS: ReadonlySet<string> = new Set([
+  "media.findByIDs",
+  "versions.compare",
+  "translations.sourceChange",
+  "translations.units",
+  "workflows.reviewState",
+  "workflows.waiting",
+  "workflows.settings.read",
+  "releases.calendar",
+  "releases.capabilities",
+  "releases.blockingReasons",
+  "releases.blockersOf",
+  "releases.readiness",
+  "releases.readinessOf",
+  "releases.memberCounts",
+  "releases.listMembers",
+  "releases.membersOf",
+]);
+
 /** What the boundary holds the handle to. */
 interface Bounds {
   readonly phase: "plan" | "run";
@@ -129,14 +155,29 @@ function listed(bounds: Bounds): boolean {
   return bounds.phase === "plan" || bounds.access.kind === "person";
 }
 
-/** Whether a call with `args` names the plan's own target: its entry by id, or its Single. */
-function namesTarget(bounds: Bounds, args: Record<string, unknown>): boolean {
+/** Whether `ref`, a document as a call names it, is the plan's own target: its entry by id, or its Single. */
+function isTarget(bounds: Bounds, ref: unknown): boolean {
   const version = bounds.version;
-  if (version === undefined) return false;
+  if (version === undefined || !isRecord(ref)) return false;
   if ("single" in version) {
-    return args.single === version.single || args.slug === version.single;
+    return ref.single === version.single || ref.slug === version.single;
   }
-  return args.collection === version.collection && namedId(args) === version.id;
+  return ref.collection === version.collection && namedId(ref) === version.id;
+}
+
+/**
+ * Whether a call with `args` names the plan's own target: in its options
+ * themselves, or as the document (`document`) or one of the documents
+ * (`documents[].document`, `assignments[].document`) it acts on, as the
+ * workflow calls name them.
+ */
+function namesTarget(bounds: Bounds, args: Record<string, unknown>): boolean {
+  if (isTarget(bounds, args) || isTarget(bounds, args.document)) return true;
+  return [args.documents, args.assignments].some(
+    list =>
+      Array.isArray(list) &&
+      list.some(item => isRecord(item) && isTarget(bounds, item.document))
+  );
 }
 
 /**
@@ -151,7 +192,9 @@ function targetVersionIn(
   call: string,
   args: Record<string, unknown>
 ): VersionCarrier | undefined {
-  if (!namesTarget(bounds, args)) return undefined;
+  // Only a call naming the target in its options themselves writes it in
+  // place, where the version can be handed.
+  if (!isTarget(bounds, args)) return undefined;
   const carriers =
     bounds.version !== undefined && "single" in bounds.version
       ? SINGLE_CARRIERS
@@ -376,6 +419,40 @@ function tracked(result: unknown, ledger: Ledger): unknown {
   return result;
 }
 
+/**
+ * Whether `value`, an argument as copied (`ownArgument`), holds a function
+ * outside a hook's context: a call's options are data, and a function
+ * carrying them (`Object.assign(() => {}, { overrideAccess: true })`) would
+ * pass every check made of records with its own keys unread.
+ */
+function holdsFunction(
+  value: unknown,
+  top: boolean,
+  seen: Set<object>
+): boolean {
+  if (typeof value === "function") return true;
+  if (
+    !isRecord(value) ||
+    ArrayBuffer.isView(value) ||
+    value instanceof Date ||
+    seen.has(value)
+  ) {
+    return false;
+  }
+  seen.add(value);
+  return Object.entries(value).some(
+    ([key, entry]) =>
+      !(top && OPAQUE_OPTIONS.has(key)) && holdsFunction(entry, false, seen)
+  );
+}
+
+/** Why a call with `args` is refused for their shape, or undefined. */
+function shapeRefusal(args: readonly unknown[]): string | undefined {
+  return args.some(arg => holdsFunction(arg, true, new Set()))
+    ? "a call's options are data: a function is never one"
+    : undefined;
+}
+
 /** Why the handle `ledger` keeps takes no call now, or undefined. */
 function ledgerRefusal(ledger: Ledger, read: boolean): string | undefined {
   if (!ledger.open) return "the run has ended: its handle answers no call";
@@ -401,6 +478,7 @@ function boundedCall(
     const args = given.map(value => ownArgument(value));
     const why =
       ledgerRefusal(ledger, read) ??
+      shapeRefusal(args) ??
       refusalOf(bounds, name, call, args[0], read);
     if (why !== undefined) return Promise.reject(refused(why, call));
     const result = tracked(
@@ -512,7 +590,7 @@ function boundedNamespace(namespace: object, held: Held, path: string): object {
       if (listed(bounds)) throw refused("not on the list", call);
       return value;
     }
-    const read = NAMESPACE_READS.has(key);
+    const read = NAMESPACE_READS.has(key) || NAMED_READS.has(call);
     return boundedCall(
       namespace,
       value as (...a: unknown[]) => unknown,
