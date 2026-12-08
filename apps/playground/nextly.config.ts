@@ -58,6 +58,7 @@ import { Posts } from "./src/collections/posts";
 import { Tags } from "./src/collections/tags";
 import { TranslatedPages } from "./src/collections/translated-pages";
 import { TranslatorNotes } from "./src/collections/translator-notes";
+import { WebhookProbes } from "./src/collections/webhook-probes";
 import { siteNotesWidget } from "./src/dashboard/site-notes-widget";
 import { LinkCard, LinkQuote } from "./src/field-groups/related-link-groups";
 import { Seo } from "./src/field-groups/seo";
@@ -195,6 +196,31 @@ const ReviewedNotes = defineCollection({
     textarea({ name: "summary", label: "Summary" }),
   ],
   workflow: reviewWorkflow(),
+});
+
+/**
+ * The same workflow, under a name of its own, over a collection kept per language: each language
+ * is submitted and approved by itself, for the browser test of its review on its translation page.
+ * Reviewed notes are in one language, and a workflow on another spec's collection would hold what
+ * that spec publishes.
+ */
+const ReviewedTranslations = defineCollection({
+  slug: "reviewed-translations",
+  labels: {
+    singular: "Reviewed translation",
+    plural: "Reviewed translations",
+  },
+  localized: true,
+  status: true,
+  versions: { drafts: true },
+  fields: [
+    text({ name: "title", label: "Title", required: true }),
+    textarea({ name: "summary", label: "Summary" }),
+  ],
+  workflow: reviewWorkflow({
+    slug: "translation-review",
+    label: "Translation review",
+  }),
 });
 
 /**
@@ -412,6 +438,10 @@ export default definePlaygroundConfig({
     // A collection the `review` workflow holds, for the browser tests and the
     // visual check of the editor under a workflow; by the same switch.
     ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1" ? [ReviewedNotes] : []),
+    // The same, kept per language; by the same switch.
+    ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1"
+      ? [ReviewedTranslations]
+      : []),
     // The same under its own workflow, translated, for the Languages panel's stages; by the
     // same switch.
     ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1" ? [ReviewedPages] : []),
@@ -434,6 +464,10 @@ export default definePlaygroundConfig({
     ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1"
       ? [ContributionStories]
       : []),
+    // The one collection the browser test of an endpoint disabled after
+    // failing writes, so its endpoint counts only its own missed events; by
+    // the same switch.
+    ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1" ? [WebhookProbes] : []),
     // The blog template's own posts, authors, categories and tags, renamed,
     // for the browser test of its post page rebuilt with a template.
     ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1"

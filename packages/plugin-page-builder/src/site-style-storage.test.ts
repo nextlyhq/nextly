@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { pageBuilder } from "./plugin";
 import {
   loadSiteStyle,
+  loadSiteStyleVersioned,
   readStoredSiteStyle,
   siteStyleSingle,
 } from "./site-style-storage";
@@ -180,13 +181,17 @@ describe("reading the stored Site Style document", () => {
     };
   }
 
-  it("leaves the published render's read to the reader's own access posture", async () => {
-    // `loadSiteStyle` is published: a host handing it a reader that enforces
-    // access must keep that enforcement, so it names the Single and nothing
-    // more.
+  it("reads the published render's style as the server, whatever reader it is handed", async () => {
+    // Every published page compiles these sections into public CSS, so a
+    // signed-out visitor's page is drawn with them: both loaders ask for the
+    // server's trust in so many words, for the Single and nothing more.
     const { asked, nextly } = recordingReader();
     await loadSiteStyle({ nextly });
-    expect(asked).toEqual([{ slug: "site-style" }]);
+    await loadSiteStyleVersioned({ nextly });
+    expect(asked).toEqual([
+      { slug: "site-style", overrideAccess: true },
+      { slug: "site-style", overrideAccess: true },
+    ]);
   });
 
   it("reads past the Single's permission only when the caller says so", async () => {

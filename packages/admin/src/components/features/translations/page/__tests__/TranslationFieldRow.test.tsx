@@ -4,6 +4,7 @@
  */
 import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
 import { FormProvider, useForm } from "react-hook-form";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -12,6 +13,7 @@ import { renderWithProviders } from "@admin/__tests__/utils";
 import type { TranslationField } from "../translation-fields";
 import {
   TranslationFieldRow,
+  type FieldRowState,
   type TranslationFieldRowProps,
 } from "../TranslationFieldRow";
 
@@ -225,6 +227,46 @@ describe("TranslationFieldRow", () => {
     });
   });
 
+  describe("a field inside unnamed groups, which pass their gates down", () => {
+    const inRow = (...groups: object[]): TranslationField => ({
+      ...BIO,
+      within: groups as TranslationField["within"],
+    });
+
+    it("cannot be written in where a group around it is read-only", async () => {
+      const user = userEvent.setup();
+      renderRow({
+        translated: inRow(
+          { type: "group", label: "About", fields: [] },
+          { type: "group", admin: { readOnly: true }, fields: [] }
+        ),
+      });
+      await user.type(control(), "!");
+      expect(control()).toHaveValue("Una pionera");
+    });
+
+    it("is left out with its source while a group's condition is not met", () => {
+      const group = {
+        type: "group",
+        admin: { condition: { field: "kind", equals: "person" } },
+        fields: [],
+      };
+      const { unmount } = renderRow(
+        { translated: inRow(group) },
+        { bio: "Una pionera", kind: "company" }
+      );
+      expect(
+        screen.queryByRole("group", { name: "Biography" })
+      ).not.toBeInTheDocument();
+      unmount();
+      renderRow(
+        { translated: inRow(group) },
+        { bio: "Una pionera", kind: "person" }
+      );
+      expect(row()).toBeInTheDocument();
+    });
+  });
+
   describe("a suggestion", () => {
     const choices = { onUse: vi.fn(), onEdit: vi.fn(), onDismiss: vi.fn() };
     const suggestion = { value: "Una precursora" };
@@ -283,5 +325,82 @@ describe("TranslationFieldRow", () => {
       });
       expect(control()).toBeDisabled();
     });
+  });
+});
+
+describe("what is drawn under an out-of-date field", () => {
+  const review = vi.fn(
+    ({ readOnly, focusField }: FieldRowState): ReactNode => (
+      <button type="button" onClick={focusField}>
+        {readOnly ? "Look" : "Review"}
+      </button>
+    )
+  );
+
+  it("stands under the field, and takes the keyboard to its control", async () => {
+    renderRow({ outOfDate: true, review });
+    const button = screen.getByRole("button", { name: "Review" });
+    expect(
+      control().compareDocumentPosition(button) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    await userEvent.click(button);
+    expect(control()).toHaveFocus();
+  });
+
+  it("takes the keyboard to a checkbox, not the input it keeps for its form", async () => {
+    const published: TranslationField = {
+      field: {
+        name: "published",
+        type: "checkbox",
+        label: "Published",
+      } as unknown as TranslationField["field"],
+      name: "published",
+      label: "Published",
+    };
+    // In a form, as on the page, where the checkbox keeps a hidden input.
+    renderWithProviders(
+      <form>
+        <Harness
+          row={{
+            ...ROW,
+            translated: published,
+            source: { language: ENGLISH, value: true, eligible: ["en"] },
+            outOfDate: true,
+            review,
+          }}
+          values={{ published: false }}
+        />
+      </form>
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Review" }));
+    expect(screen.getByRole("checkbox", { name: "Published" })).toHaveFocus();
+  });
+
+  it("takes the keyboard to the button of an editor that draws nothing else", async () => {
+    // An empty upload draws only the button that picks a file.
+    const image: TranslationField = {
+      field: {
+        name: "image",
+        type: "upload",
+        label: "Image",
+        relationTo: "media",
+      } as unknown as TranslationField["field"],
+      name: "image",
+      label: "Image",
+    };
+    renderRow({ translated: image, outOfDate: true, review }, { image: null });
+    await userEvent.click(screen.getByRole("button", { name: "Review" }));
+    expect(screen.getByRole("button", { name: /Select Media/ })).toHaveFocus();
+  });
+
+  it("is told of a field that may only be looked at", () => {
+    renderRow({ outOfDate: true, readOnly: true, review });
+    expect(screen.getByRole("button", { name: "Look" })).toBeInTheDocument();
+  });
+
+  it("is not drawn under a field that is up to date", () => {
+    renderRow({ review });
+    expect(screen.queryByRole("button", { name: "Review" })).toBeNull();
   });
 });

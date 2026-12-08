@@ -19,9 +19,14 @@ process.env.NEXTLY_SECRET =
   "test-secret-must-be-at-least-32-characters-long!!";
 
 import { randomUUID } from "node:crypto";
+import { rmSync } from "node:fs";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import {
+  bootedWebhookRetention,
+  definedConfigProject,
+} from "../../../cli/__tests__/helpers/defined-config-project";
 import { container } from "../../../di/container";
 import { seedPermissionsAndRolePresets } from "../../../init/seed-permissions";
 import { definePlugin } from "../../../plugins/plugin-context";
@@ -414,6 +419,57 @@ async function deliveriesOf(t: TestNextly, webhookId: string) {
   });
 }
 
+/**
+ * The webhook retention a command's start of the runtime is handed, from a
+ * `nextly.config.ts` that exports `defineConfig(...)`, loaded by the real
+ * config loader: 36 hours of events, and retention switched off. Loaded once
+ * for every dialect, in a process of its own.
+ */
+const loadedRetention = (() => {
+  let loading: Promise<Record<"hours36" | "off", unknown>> | undefined;
+  return () =>
+    (loading ??= (async () => {
+      const projects = {
+        hours36: definedConfigProject(
+          `{ webhooks: { retention: { eventsMaxAgeMs: ${36 * HOUR} } } }`
+        ),
+        off: definedConfigProject("{ webhooks: { retention: false } }"),
+      };
+      try {
+        return await bootedWebhookRetention(projects);
+      } finally {
+        for (const dir of Object.values(projects)) {
+          rmSync(dir, { recursive: true, force: true });
+        }
+      }
+    })());
+})();
+
+/**
+ * Switch a webhook off on a runtime whose configuration carries `retention`,
+ * send its email, and read the job's input and every email's HTML and text.
+ */
+async function switchedOffUnder(dialect: TestDialect, retention: unknown) {
+  const t = await boot(dialect);
+  // The test harness starts the runtime with no webhook retention of its
+  // own; this is the value a start from the loaded configuration carries.
+  (
+    t.getService("config") as unknown as { webhookRetention?: unknown }
+  ).webhookRetention = retention;
+  await people(t);
+  const hook = await webhook(t, null);
+  await switchOff(t, hook, second(Date.now() - 25 * HOUR));
+  const [job, ...others] = await emailJobs(t);
+  expect(others).toEqual([]);
+  await sendEmails(t);
+  // Positive control: emails were sent, so the words read below are theirs.
+  expect(sent.length).toBeGreaterThan(0);
+  return {
+    input: job?.input,
+    texts: sent.flatMap(message => [message.html, String(message.text)]),
+  };
+}
+
 describe.each(getConfiguredTestDialects())(
   "an endpoint that keeps failing (%s)",
   dialect => {
@@ -471,8 +527,11 @@ describe.each(getConfiguredTestDialects())(
         // The delivery it ended is a missed event, resent on request.
         missedEvents: 1,
         until: null,
+        // The run that ended it: six in a row, since its first failure.
+        failures: 6,
       });
       near(read?.switchedOff?.at, at);
+      near(read?.switchedOff?.failingSince, start);
       // The list reads it the same way.
       const [listed] = await endpointsOf(t).listEndpoints();
       expect(listed?.switchedOff?.reason).toBe("500 Internal Server Error");
@@ -490,6 +549,7 @@ describe.each(getConfiguredTestDialects())(
       expect(read?.enabled).toBe(true);
       near(read?.failing?.since, start);
       near(read?.failing?.switchOffAt, new Date(start.getTime() + 24 * HOUR));
+      expect(read?.failing?.count).toBe(5);
       expect(read?.switchedOff).toBeNull();
       // The same mark, read for every endpoint at once.
       expect(await readFailingMarks(t.adapter)).toEqual([
@@ -694,6 +754,28 @@ describe.each(getConfiguredTestDialects())(
       expect(sent).toHaveLength(3);
     });
 
+    it("says a retention the loaded configuration sets, in exact units, in its job and its email", async () => {
+      const { hours36 } = await loadedRetention();
+      const { input, texts } = await switchedOffUnder(dialect, hours36);
+      expect(input?.keptForMs).toBe(36 * HOUR);
+      for (const text of texts) {
+        expect(text).toContain(
+          "Events sent while it’s disabled are kept for 36 hours. Once it’s turned back on, you’ll be offered to resend them."
+        );
+      }
+    }, 180_000);
+
+    it("says events are kept when the loaded configuration switches retention off", async () => {
+      const { off } = await loadedRetention();
+      const { input, texts } = await switchedOffUnder(dialect, off);
+      expect(input?.keptForMs).toBe(false);
+      for (const text of texts) {
+        expect(text).toContain(
+          "Events sent while it’s disabled are kept. Once it’s turned back on, you’ll be offered to resend them."
+        );
+      }
+    }, 180_000);
+
     it("queues its email only when the switch-off commits", async () => {
       const t = await boot(dialect);
       const hook = await webhook(t, null);
@@ -845,7 +927,12 @@ describe.each(getConfiguredTestDialects())(
       const enabled = await endpointsOf(t).setEnabled(hook, true);
       expect(enabled.enabled).toBe(true);
       expect(enabled.failing).toBeNull();
-      expect(enabled.switchedOff).toMatchObject({ missedEvents: 3 });
+      // Turning it back on clears the run, so the record no longer names it.
+      expect(enabled.switchedOff).toMatchObject({
+        missedEvents: 3,
+        failures: null,
+        failingSince: null,
+      });
       expect(enabled.switchedOff?.until).toBeInstanceOf(Date);
       expect(await stored(t, hook)).toMatchObject({ failureCount: null });
 

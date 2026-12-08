@@ -285,12 +285,19 @@ export async function storeVisitorFile(
     return { ok: false, code: "INVALID_TYPE", message: TYPE_REFUSED };
   }
   try {
-    await ctx.services.collections.createEntry(uploadsSlug(ctx), {
-      file: stored.id,
-      form: formId,
-      field: field.name,
-      submission: null,
-    });
+    // The plugin's own record of the file, written as the system: the
+    // visitor uploading it may write nothing themselves, and the file was
+    // already judged against the field above.
+    await ctx.services.collections.createEntry(
+      uploadsSlug(ctx),
+      {
+        file: stored.id,
+        form: formId,
+        field: field.name,
+        submission: null,
+      },
+      { as: "system" }
+    );
   } catch (error) {
     // The record could not be written, so no upload record tracks the file
     // and no cleanup pass will find it: it is deleted now, and where that

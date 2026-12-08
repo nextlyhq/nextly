@@ -20,7 +20,7 @@ they always have.
 | Needs      | Drafts on the collection or Single: `status: true` and `versions: { drafts: true }`                                                                                                                                             |
 | Admin      | The editor leads with each person's next step, says where the document stands under its title, lists each part's review in the side panel, and holds Publish until the document is approved                                     |
 | Permission | One per step that names its own (`approve-posts`), the collection's edit or publish permission for the others, and `publish-without-review-<slug>` to publish past the workflow with a reason (see [Permissions](#permissions)) |
-| Stability  | Experimental: `defineWorkflow`, `reviewWorkflow`, the review APIs and the `workflow.stage_changed` event may change before they are marked stable                                                                               |
+| Stability  | Stable, except two parts that stay experimental: the MCP plugin's workflow tools, and `ctx.services.workflows` with its plugin SDK types (see [Agents](#agents))                                                                |
 
 ## Define a workflow
 
@@ -178,8 +178,8 @@ each stands in a stage of its own: Spanish can be approved while French is still
   version) before approving; there, on a translated document, **Approve all languages…**
   approves every part waiting for them in one step, each for the version they were shown.
 - **Waiting for my review**, first in the Content panel, lists what waits for you or one of
-  your roles across collections and Singles, and the dashboard's Needs your attention links to
-  it.
+  your roles across collections and Singles, each stage drawn by its words and the shape of its
+  kind, as the line under the title draws it. The dashboard's Needs your attention links to it.
 - **The entry list** has a Review column with each part's stage, and filters by stage and by
   "Assigned to me", "Waiting for my review" and "Changed since approved".
 - **Each step taken** is said to screen readers as well as in a toast, and the comment dialog
@@ -303,8 +303,8 @@ The same operations answer over REST and from the Direct API, through one implem
 
 Every write names what it saw (each part's `revision` and `version`), so a part that moved
 since is refused rather than moved twice. See
-[REST: Workflows](/docs/api-reference/rest-api#workflows-experimental) and
-[Direct API: Workflows](/docs/api-reference/direct-api#workflows-experimental).
+[REST: Workflows](/docs/api-reference/rest-api#workflows) and
+[Direct API: Workflows](/docs/api-reference/direct-api#workflows).
 
 ## Agents
 

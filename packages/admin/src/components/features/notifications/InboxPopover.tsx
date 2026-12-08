@@ -12,7 +12,8 @@
  * the person to the other tab. Showing items marks none of them read.
  *
  * At its foot, "Open Inbox" leads to the Inbox page, where every item is
- * kept, paged and filtered; following it closes the popover.
+ * kept, paged and filtered, and "Settings" to the person's notification
+ * settings; following either closes the popover.
  *
  * @module components/features/notifications/InboxPopover
  */
@@ -27,6 +28,7 @@ import { cn } from "@admin/lib/utils";
 
 import { InboxRow } from "./InboxRow";
 import type { InboxCounts, InboxTab } from "./notices-api";
+import { NOTIFICATION_SETTINGS_HREF } from "./settings/notification-settings-href";
 import {
   tabCount,
   tabUnread,
@@ -166,6 +168,13 @@ export function InboxPopover({
           className="rounded-sm text-sm font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
         >
           Open Inbox <span aria-hidden="true">→</span>
+        </Link>
+        <Link
+          href={NOTIFICATION_SETTINGS_HREF}
+          onClick={onFollowLink}
+          className="ml-auto rounded-sm text-sm text-muted-foreground hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+        >
+          Settings
         </Link>
       </div>
     </div>

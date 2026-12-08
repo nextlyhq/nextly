@@ -9,7 +9,6 @@
  * review state never shows a document its reader may not see.
  *
  * @module domains/workflows/review-api
- * @experimental
  */
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
@@ -22,7 +21,12 @@ import { newestVersionNoPerLocale } from "../versions/versions-repository";
 import { isReviewStage, primaryStep } from "./define-workflow";
 import { holdersOf } from "./holders";
 import { livePartsOf, partPlacement, pendingPartsOn } from "./implicit-stage";
-import { lastMovesOn, type LastMove } from "./last-moves";
+import {
+  lastMovesOn,
+  rowLastMovesOf,
+  type LastMove,
+  type RowLastMove,
+} from "./last-moves";
 import {
   documentTableOn,
   partVersionOn,
@@ -79,13 +83,13 @@ import {
 import type { WaitingPosition } from "./waiting-cursor";
 import { mayPublishWithoutReview } from "./workflow-publish-gate";
 
-/** Error codes this module refuses with. @experimental */
+/** Error codes this module refuses with. */
 export const REVIEW_API_ERROR_CODES = {
   /** An approval asked for several documents at once: each is given for the version shown. */
   bulkApproval: "WORKFLOW_BULK_APPROVAL",
 } as const;
 
-/** A step a part may take from where it stands. @experimental */
+/** A step a part may take from where it stands. */
 export interface AvailableStep {
   name: string;
   label: string;
@@ -96,27 +100,21 @@ export interface AvailableStep {
    * it (`stepsTakeableBy`): its permission, a person for an approval or a request for changes,
    * and the self-approval it refuses. True for trusted code but on a step only a person may take.
    * What the step checks of the content (the version seen, a comment) is asked when it is taken.
-   *
-   * @experimental
    */
   mayTake: boolean;
   /**
    * Whether it is its stage's primary step: the stage's only step out, or the one marked
    * `primary`. Exactly one step out of a stage is.
-   *
-   * @experimental
    */
   primary: boolean;
   /**
    * Whether it is taken only with a comment: a request for changes always, any other step whose
    * definition asks for one. The step refuses one taken without.
-   *
-   * @experimental
    */
   commentRequired: boolean;
 }
 
-/** One part's review state, as a reader is told it. @experimental */
+/** One part's review state, as a reader is told it. */
 export interface PartReview {
   /** A language, or null for the shared part. */
   part: string | null;
@@ -128,6 +126,11 @@ export interface PartReview {
   stageColour: string | null;
   /** Whether its stage allows publishing. */
   publishable: boolean;
+  /**
+   * Whether its stage is a review stage: one an approval leaves (`isReviewStage`). With
+   * `publishable` and `lastMove`, what an admin draws the kind of stage a part stands in from.
+   */
+  reviewStage: boolean;
   enteredAt: Date | null;
   enteredBy: string | null;
   assignee: ReviewAssignee | null;
@@ -157,8 +160,6 @@ export interface PartReview {
    * The stage its review state holds where the workflow no longer has it: its stored name and its
    * last known label. The part still reads as being in the first stage (`stage`); null for a part
    * in a stage the workflow has, or with no review state.
-   *
-   * @experimental
    */
   removedStage: RemovedStage | null;
 }
@@ -166,8 +167,6 @@ export interface PartReview {
 /**
  * A document's review state, part by part. With no workflow attached to its collection or Single,
  * `workflow` is null and `parts` is empty.
- *
- * @experimental
  */
 export interface DocumentReview {
   workflow: { slug: string; label: string } | null;
@@ -177,8 +176,6 @@ export interface DocumentReview {
    * publish that asks to (`mayPublishWithoutReview`): trusted code, or a person holding
    * "Publish without review" on its collection or Single; never an API key. False where no
    * workflow is attached, as there is no review to go past.
-   *
-   * @experimental
    */
   mayPublishWithoutReview: boolean;
 }
@@ -222,8 +219,6 @@ function stepsFrom(workflow: Workflow, stage: string | null): StepOut[] {
  * may take, are asked after, on the pool, as every question of who holds a permission is. The
  * caller has already been allowed to read the document, so a document with no workflow attached
  * answers as such only to one who may read it.
- *
- * @experimental
  */
 export async function reviewStateOf(
   adapter: DrizzleAdapter,
@@ -271,6 +266,7 @@ export async function reviewStateOf(
         stageLabel: stage === null ? null : shown(stage).label,
         stageColour: stage === null ? null : shown(stage).colour,
         publishable: stage !== null && allowsPublish(workflow, stage),
+        reviewStage: stage !== null && isReviewStage(workflow, stage),
         enteredAt: state?.enteredAt ?? null,
         enteredBy: state?.enteredBy ?? null,
         assignee: state?.assignee ?? null,
@@ -330,7 +326,7 @@ export async function reviewStateOf(
   };
 }
 
-/** A part waiting for a caller, as the list names it. @experimental */
+/** A part waiting for a caller, as the list names it. */
 export interface WaitingPart {
   document: ReviewDocument;
   part: string | null;
@@ -339,12 +335,23 @@ export interface WaitingPart {
   stageLabel: string;
   /** Its stage's colour as saved in Settings, a hex value; null where none is. */
   stageColour: string | null;
+  /** Whether its stage allows publishing, as the document's review read says it. */
+  publishable: boolean;
+  /** Whether its stage is a review stage, one an approval leaves (`isReviewStage`). */
+  reviewStage: boolean;
   /** Who it is assigned to; null for work no one is assigned, which waits for every holder. */
   assignee: ReviewAssignee | null;
   /** Whom it waits for, named as the document's own review read names it. */
   waitingFor: PartWaitingFor | null;
   enteredAt: Date;
   dueAt: Date | null;
+  /**
+   * Its latest workflow event other than an assignment, as the document's review read names it,
+   * narrowed as a list row's is: its kind, when, and the stage it moved into. Null for a part that
+   * never moved. With `publishable` and `reviewStage`, it tells a part sent back for changes from
+   * one still being written, though both stand in the same stage.
+   */
+  lastMove: RowLastMove | null;
 }
 
 /** What `waitingFor` reads: the caller, a page, and the read checks its door makes. */
@@ -373,6 +380,12 @@ export interface WaitingQuery {
    * with `offset` counted from there. Absent, the list starts at its oldest part.
    */
   after?: WaitingPosition;
+  /**
+   * Whether each item's last move is read, which costs a read per collection and per Single on
+   * the page: yes unless `false`. A caller that needs only which documents wait (a collection
+   * list's `_waitingForMe` filter) passes `false`, and each item's `lastMove` is then null.
+   */
+  withLastMoves?: boolean;
 }
 
 /** A document a waiting list asks the read check of, in the language its part names. */
@@ -446,8 +459,6 @@ const WAITING_SCAN_CEILING = 20_000;
  * reviewer is theirs or may not take it. Only collections and Singles the caller may read are
  * looked in; each part is then asked the document read check, and only those it passes are listed
  * AND counted, so the count never takes in a part the caller may not read.
- *
- * @experimental
  */
 export async function waitingFor(
   adapter: DrizzleAdapter,
@@ -534,10 +545,22 @@ export async function waitingFor(
       waits: each.waits,
     }))
   );
+  // Each part's last move, read once for each collection and each Single the page holds, unless
+  // the caller asked for which documents wait alone.
+  const moves =
+    query.withLastMoves === false
+      ? new Map<string, ReadonlyMap<string | null, RowLastMove>>()
+      : await pageLastMoves(
+          adapter,
+          page.map(each => each.part.document)
+        );
   return {
     items: page.map((each, index) => ({
       ...each.part,
       waitingFor: names[index] ?? null,
+      lastMove:
+        moves.get(documentKeyOf(each.part.document))?.get(each.part.part) ??
+        null,
     })),
     total: waiting.length,
     totalCapped: !scan.done(),
@@ -548,6 +571,43 @@ export async function waitingFor(
           ? null
           : (scan.position ?? query.after ?? null),
   };
+}
+
+/** A document's key among a page's last moves: its kind, its collection or Single, and its id. */
+const documentKeyOf = (document: ReviewDocument): string =>
+  `${document.scopeKind}:${document.scopeSlug}:${document.entryId}`;
+
+/**
+ * The last move of each part of `documents`, by document key and then by part: the list rows'
+ * read (`rowLastMovesOf`), made once for each collection and each Single among them, never once
+ * per document.
+ */
+async function pageLastMoves(
+  adapter: DrizzleAdapter,
+  documents: readonly ReviewDocument[]
+): Promise<Map<string, ReadonlyMap<string | null, RowLastMove>>> {
+  const idsOf = new Map<
+    string,
+    { scope: Pick<ReviewDocument, "scopeKind" | "scopeSlug">; ids: string[] }
+  >();
+  for (const document of documents) {
+    const key = `${document.scopeKind}:${document.scopeSlug}`;
+    const entity = idsOf.get(key) ?? {
+      scope: { scopeKind: document.scopeKind, scopeSlug: document.scopeSlug },
+      ids: [],
+    };
+    entity.ids.push(document.entryId);
+    idsOf.set(key, entity);
+  }
+  const dialect = adapter.getCapabilities().dialect;
+  const moves = new Map<string, ReadonlyMap<string | null, RowLastMove>>();
+  for (const { scope, ids } of idsOf.values()) {
+    const read = await rowLastMovesOf(adapter, dialect, scope, ids);
+    for (const [entryId, parts] of read) {
+      moves.set(documentKeyOf({ ...scope, entryId }), parts);
+    }
+  }
+  return moves;
 }
 
 /**
@@ -697,7 +757,7 @@ async function waitingIn(
     // Shown as every surface shows the stage: its saved label and colour, else the code's.
     const shown = (await presentationOf(scoped.workflow))(row.stage);
     items.push({
-      part: waitingItem(row, row.assignee, shown),
+      part: waitingItem(row, row.assignee, shown, scoped.workflow),
       position: positionOf(candidate),
       waits,
     });
@@ -709,8 +769,6 @@ async function waitingIn(
  * How many stages' next step the caller may take, in collections and Singles they may read: the
  * stages the waiting list looks in (`takeableStages`), counted with no document read. Nothing can
  * ever wait for a caller with none.
- *
- * @experimental
  */
 export async function takeableStageCount(
   adapter: DrizzleAdapter,
@@ -928,11 +986,17 @@ function waitingScan(
   return scan;
 }
 
-/** One waiting part, its stage shown as `shown` says (its workflow's saved presentation). */
+/**
+ * One waiting part, its stage shown as `shown` says (its workflow's saved presentation), and what
+ * the stage allows and whether an approval leaves it asked of `workflow` as a document's review
+ * read asks them. Its stage is always one `workflow` has: the waiting read looks only in those, so
+ * a part left in a removed stage never waits here (it waits as stranded, in Needs attention).
+ */
 function waitingItem(
   row: WaitingRow,
   assignee: ReviewAssignee | null,
-  shown: StagePresentation
+  shown: StagePresentation,
+  workflow: Workflow
 ): WaitingPart {
   return {
     document: {
@@ -944,11 +1008,15 @@ function waitingItem(
     stage: row.stage,
     stageLabel: shown.label,
     stageColour: shown.colour,
+    publishable: allowsPublish(workflow, row.stage),
+    reviewStage: isReviewStage(workflow, row.stage),
     assignee,
     // Named once for the page it lands on, by `nameWaits`.
     waitingFor: null,
     enteredAt: row.enteredAt,
     dueAt: row.dueAt,
+    // Read once for the page it lands on, by `pageLastMoves`.
+    lastMove: null,
   };
 }
 
@@ -973,8 +1041,6 @@ export interface ManyRefusal {
  * anything else about it is looked at. A step of kind approve in the workflow of a document the
  * caller may read is refused for the whole request before anything moves: an approval is given
  * from the review of one document, for the version shown.
- *
- * @experimental
  */
 export async function stepMany(
   adapter: DrizzleAdapter,
@@ -1050,8 +1116,6 @@ export async function stepMany(
  * Assignments over several documents: each document's assignments are made in their own
  * transaction through the one assignment every door makes, so each is made if it may be and each
  * refusal is named with its own reason.
- *
- * @experimental
  */
 export async function assignMany(
   adapter: DrizzleAdapter,

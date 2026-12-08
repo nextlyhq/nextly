@@ -6,8 +6,8 @@
  * @module inserter-palette
  */
 
-import { EDITOR_WORDS } from "../../glossary/editor-words";
 import { ADD_PANEL_WORDS } from "../../glossary";
+import { EDITOR_WORDS } from "../../glossary/editor-words";
 import { industryWordsFor, saysWord } from "../../glossary/industry-words";
 
 import {

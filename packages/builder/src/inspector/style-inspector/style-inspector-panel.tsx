@@ -71,12 +71,12 @@ import {
   CanvasTokenModeProvider,
   useCanvasTokenModeAt,
 } from "../../canvas/prefers-dark";
-import type { EditorState } from "../../store/editor-state";
 import {
   FontChoicesContext,
   type FontChoices,
 } from "../../panels/design/font-family-field";
 import { layerLabel } from "../../panels/layers/layers";
+import type { EditorState } from "../../store/editor-state";
 import {
   breakpointQueries,
   compiledViewportOrder,

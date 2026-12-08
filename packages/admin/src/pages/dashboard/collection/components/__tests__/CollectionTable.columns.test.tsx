@@ -213,7 +213,8 @@ describe("CollectionTable columns", () => {
     // A collection made in the Builder: edit, its entries, delete.
     const postsRow = within(table).getAllByText("Posts")[0].closest("tr")!;
     await user.click(
-      within(postsRow).getByRole("button", { name: "Row actions" })
+      // Named for its collection's label alone, not the slug drawn under it.
+      within(postsRow).getByRole("button", { name: "Actions for Posts" })
     );
     const offered = (await screen.findAllByRole("menuitem")).map(
       item => item.textContent
@@ -226,7 +227,7 @@ describe("CollectionTable columns", () => {
     // One defined in code: no delete at all, rather than a disabled one.
     const authorsRow = within(table).getAllByText("Authors")[0].closest("tr")!;
     await user.click(
-      within(authorsRow).getByRole("button", { name: "Row actions" })
+      within(authorsRow).getByRole("button", { name: "Actions for Authors" })
     );
     const lockedOffered = (await screen.findAllByRole("menuitem")).map(
       item => item.textContent
@@ -291,7 +292,9 @@ describe("CollectionTable columns", () => {
     // Read-only: nothing to select, and no delete among its actions.
     expect(within(section).queryAllByRole("checkbox")).toEqual([]);
     const row = within(section).getAllByText("Site pages")[0].closest("tr")!;
-    await user.click(within(row).getByRole("button", { name: "Row actions" }));
+    await user.click(
+      within(row).getByRole("button", { name: /^Actions for / })
+    );
     const offered = (await screen.findAllByRole("menuitem")).map(
       item => item.textContent
     );

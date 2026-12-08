@@ -132,6 +132,28 @@ export const SYSTEM_WRITE_POLICY = {
 } as const satisfies Record<string, Record<string, RouteGrant>>;
 
 /** What a refused read of permissions names, whichever grant it lacked. */
+/**
+ * A webhook action as the webhook routes grant it: its own permission, or `update-webhooks`,
+ * which every webhook action accepts, the umbrella `api-keys` keeps its update as too now the
+ * explicit `manage-*` entry is gone. The routes and the command line ask this one rule.
+ */
+export function webhookGrant(action: "create" | "read" | "update" | "delete"): {
+  readonly anyOf: readonly SystemPermission[];
+} {
+  return {
+    anyOf: [
+      { action, resource: "webhooks" },
+      { action: "update", resource: "webhooks" },
+    ],
+  };
+}
+
+/**
+ * What runs the webhook drain, whose retention pass prunes aged events and ended deliveries: the
+ * drain route's grant, and `nextly webhooks:prune`'s, which runs that pass alone.
+ */
+export const WEBHOOK_DRAIN_GRANT = webhookGrant("update");
+
 const READING_PERMISSIONS: SystemPermission = {
   action: "read",
   resource: "permissions",

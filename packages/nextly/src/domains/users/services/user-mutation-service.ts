@@ -79,6 +79,10 @@ import {
   newExternalIdentityRow,
   type ExternalIdentityFacts,
 } from "../../../schemas/external-identities";
+import {
+  NOTICE_SETTINGS_TABLE,
+  noticeSettingsTables,
+} from "../../../schemas/notice-settings";
 import { NOTICES_TABLE, noticesTables } from "../../../schemas/notices";
 import { PLUGIN_SETTINGS_TABLE } from "../../../schemas/plugin-settings/table-name";
 import {
@@ -136,6 +140,7 @@ import {
   eraseRecipientDeliveries,
   eraseUnnamedRecipientDeliveries,
 } from "../../email/erase-recipient";
+import { erasePersonFromJobActions } from "../../jobs/erase-person-from-job-actions";
 import { revalidateMedia } from "../../media/revalidate-media";
 import { pluginSettingsSecrets } from "../../plugins/settings-service";
 import { stopReleasesHolding } from "../../releases/early-stop";
@@ -755,6 +760,28 @@ export class UserMutationService extends BaseService {
 
     this.erasableTables.add(table);
     return "stamped";
+  }
+
+  /**
+   * Whether the jobs table keeps who retried or cancelled each job, so a
+   * deletion erases the person from it. Asked of the catalogue through `tx`,
+   * the deletion's own transaction: catalogue reads cannot fail for a missing
+   * table or column, so asking inside it is safe, and it never opens another
+   * connection while the deletion holds one. A table without the column (a
+   * database not migrated since it arrived) has no such entries to erase, and
+   * a missing table reads the same way.
+   */
+  private async jobPersonActionsStored(tx: unknown): Promise<boolean> {
+    const marker = "nextly_jobs.person_actions";
+    if (this.erasableTables.has(marker)) return true;
+    const snapshot = await introspectLiveSnapshot(tx, this.dialect, [
+      "nextly_jobs",
+    ]);
+    const present = (
+      snapshot.tables.find(t => t.name === "nextly_jobs")?.columns ?? []
+    ).some(c => c.name === "person_actions");
+    if (present) this.erasableTables.add(marker);
+    return present;
   }
 
   /**
@@ -3083,6 +3110,9 @@ export class UserMutationService extends BaseService {
     // not run `nextly migrate` has no notices table, and a delete against it
     // would abort the transaction and the deletion with it.
     const noticesExist = await this.tablePresent(NOTICES_TABLE);
+    // Their notification settings, theirs alone: probed out here for the
+    // reason notices are.
+    const noticeSettingsExist = await this.tablePresent(NOTICE_SETTINGS_TABLE);
 
     // Which version of each document the person last looked at: theirs alone,
     // keyed by their id, so it goes with the account. Probed out here for the
@@ -3284,6 +3314,12 @@ export class UserMutationService extends BaseService {
         );
         await this.eraseOwnedRows(
           txDb,
+          noticeSettingsTables(this.dialect).nextlyNoticeSettings,
+          String(userId),
+          noticeSettingsExist
+        );
+        await this.eraseOwnedRows(
+          txDb,
           versionViewsTables(this.dialect).nextlyVersionViews,
           String(userId),
           versionViewsExist
@@ -3319,6 +3355,18 @@ export class UserMutationService extends BaseService {
             String(userId),
             new Date(),
             unstampedAuditTables
+          );
+        }
+        // The background jobs they retried or cancelled keep the action and
+        // when, without saying it was them. In the transaction for the same
+        // reason. By the id as stored, read from the locked preimage: an action
+        // records that spelling, and MySQL's usual collation finds an account
+        // by any letter case of it.
+        if (await this.jobPersonActionsStored(txDb)) {
+          await erasePersonFromJobActions(
+            txDb,
+            String(preimage.id),
+            this.dialect
           );
         }
 

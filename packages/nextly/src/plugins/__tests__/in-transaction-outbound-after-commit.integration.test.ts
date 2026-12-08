@@ -132,7 +132,9 @@ describeEachDialect(
           write.transaction,
           receipts.slug,
           { title: "receipt" },
-          {}
+          // The plugin's own write, as itself: a call naming nobody is a
+          // visitor's, who may not write here.
+          { as: "system" }
         );
       });
       const before = served;

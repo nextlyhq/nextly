@@ -27,6 +27,7 @@
 "@nextlyhq/module-specifiers": patch
 "@nextlyhq/plugin-accounts": patch
 "@nextlyhq/plugin-commerce": patch
+"@nextlyhq/mcp": patch
 ---
 
 The page builder offers a Menu block. Search the Add panel for "menu", "nav", "navigation", "links" or "header" to find it. A new Menu asks on the canvas "Which pages should this menu link to?", with the site's pages to tick (published first, in the Pages panel's order), "Add links" and "Start empty"; the ticked pages become its links in the same undo step as the add. An empty Menu says "No links yet · Add link" on the canvas and draws nothing on the published page.

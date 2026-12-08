@@ -344,7 +344,7 @@ describe.each(getConfiguredTestDialects())(
       // Where the file is kept is never recorded.
       const key = String(
         (
-          (await new Nextly().findByID({
+          (await new Nextly({ overrideAccess: true }).findByID({
             collection: STREAMED,
             id: files.ready.id,
           } as never)) as {
@@ -429,7 +429,7 @@ describe.each(getConfiguredTestDialects())(
     });
 
     it("opens files from server code only for a caller it names, by the same rules", async () => {
-      const api = new Nextly();
+      const api = new Nextly({ overrideAccess: true });
       let seen = await seenRows(files.ready.id);
       const opened = await api.files.download({
         collection: STREAMED,
@@ -539,7 +539,7 @@ describe.each(getConfiguredTestDialects())(
       // A read hook may point the caller's read at another entry. Allowed to
       // read only `mine`, the reader asking for `theirs` must not be given
       // `theirs`' bytes because the hook let them read `mine`.
-      const api = new Nextly();
+      const api = new Nextly({ overrideAccess: true });
       const theirs = await uploaded(OWNED, pdf("their file"));
       const mine = await uploaded(OWNED, pdf("my file"));
       await api.update({
@@ -611,7 +611,9 @@ describe.each(getConfiguredTestDialects())(
         expect(
           Buffer.from(await res.arrayBuffer()).equals(files.ready.bytes)
         ).toBe(true);
-        const opened = await new Nextly().files.download({
+        const opened = await new Nextly({
+          overrideAccess: true,
+        }).files.download({
           collection: STREAMED,
           id: files.ready.id,
           user: { id: ids.reader },
@@ -623,7 +625,7 @@ describe.each(getConfiguredTestDialects())(
     });
 
     it("keeps which file was opened when the person who opened it is erased", async () => {
-      const api = new Nextly();
+      const api = new Nextly({ overrideAccess: true });
       const byMember = await seenRows(files.ready.id);
       await download(STREAMED, files.ready.id, member("m4"));
       const memberRow = await addedRow(files.ready.id, byMember);

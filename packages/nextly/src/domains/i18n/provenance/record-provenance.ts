@@ -317,8 +317,8 @@ function documentWhere(
 
 /** Each field's live value fingerprint in `locale`, as its rows record them. */
 async function liveFingerprints(
-  db: ProvenanceDb,
-  write: ProvenanceWrite,
+  db: Pick<ProvenanceDb, "select">,
+  write: Pick<ProvenanceWrite, "scopeKind" | "scopeSlug" | "entryId">,
   locale: string
 ): Promise<Map<string, string>> {
   const rows = await db.select<{ fieldPath: string; valueFingerprint: string }>(
@@ -1191,6 +1191,100 @@ export async function recordWrittenValues(
     );
   }
   await recordTranslationProvenance(db, { ...write, values });
+}
+
+/**
+ * Records, before a live write of one language moves that language's stamp, each of `fields` the
+ * language holds a value of and no live record describes, where the stamp says the language is
+ * behind its source (`behindOf`): as of unknown origin, made from that source as it no longer
+ * stands ({@link SOURCE_FINGERPRINT_MOVED}).
+ *
+ * Such a value, from before origins were recorded, is judged by the stamp alone, and the write
+ * moves the stamp: a save of one field would otherwise leave the language's other such values
+ * read as up to date though nobody looked at them. Recorded, each stays out of date until it is
+ * written or reviewed.
+ *
+ * The source's value of each, where no record describes it, is recorded as of unknown origin, so
+ * there is a value to find moved. A field whose source value cannot be recorded (blank, or not
+ * reading back as written) is left to the stamp, as before.
+ *
+ * @experimental
+ */
+export async function recordUnrecordedBehind(args: {
+  document: Pick<ProvenanceWrite, "scopeKind" | "scopeSlug" | "entryId">;
+  /** The language written. */
+  locale: string;
+  defaultLocale: string;
+  /** The language's translated fields kept whole, by name, that the write gives no value. */
+  fields: readonly string[];
+  /** Reads each language's stored values on the write's transaction, before the write. */
+  sources: WriteSources;
+  /** The language the stamp holds this one behind, or `null` where it is not behind it. */
+  behindOf: () => Promise<string | null>;
+  now?: Date;
+}): Promise<void> {
+  const { document, locale, sources } = args;
+  if (locale === args.defaultLocale || args.fields.length === 0) return;
+  const recorded = await liveFingerprints(sources.db, document, locale);
+  const unrecorded = args.fields.filter(field => !recorded.has(field));
+  if (unrecorded.length === 0) return;
+  const sourceLocale = await args.behindOf();
+  if (sourceLocale === null || sourceLocale === locale) return;
+  const own = await sources.read(locale);
+  const held = new Map<string, string>();
+  for (const field of unrecorded) {
+    const stored = own.get(field);
+    if (stored !== undefined && !isBlankValue(stored.value)) {
+      held.set(field, stored.fingerprint);
+    }
+  }
+  if (held.size === 0) return;
+  const now = args.now ?? new Date();
+  const sourceRecorded = await liveFingerprints(
+    sources.db,
+    document,
+    sourceLocale
+  );
+  const found =
+    (
+      await unrecordedSources(
+        sources,
+        new Map(
+          [...held.keys()]
+            .filter(field => !sourceRecorded.has(field))
+            .map((field): [string, string] => [field, sourceLocale])
+        )
+      )
+    ).get(sourceLocale) ?? new Map<string, string>();
+  for (const [fieldPath, fingerprint] of found) {
+    await recordUnknownOrigin(
+      sources.db,
+      document,
+      {
+        locale: sourceLocale,
+        fieldPath,
+        valueFingerprint: fingerprint,
+        sourceLocale: null,
+        sourceFingerprint: null,
+      },
+      now
+    );
+  }
+  for (const [fieldPath, fingerprint] of held) {
+    if (!sourceRecorded.has(fieldPath) && !found.has(fieldPath)) continue;
+    await recordUnknownOrigin(
+      sources.db,
+      document,
+      {
+        locale,
+        fieldPath,
+        valueFingerprint: fingerprint,
+        sourceLocale,
+        sourceFingerprint: SOURCE_FINGERPRINT_MOVED,
+      },
+      now
+    );
+  }
 }
 
 /** Whether `field` is a text of the default language, the source of its translations. */

@@ -12,7 +12,11 @@
  */
 
 import { authorizationGroups } from "../../auth/entity-read-access";
-import { isSettingsNamespace } from "../../services/dashboard/activity-changes";
+import {
+  activityEventOf,
+  activityMetadataOf,
+  isSettingsNamespace,
+} from "../../services/dashboard/activity-changes";
 import type {
   DocumentRef,
   DocumentVisibilityScope,
@@ -243,7 +247,19 @@ function probeUnits(
 export function withoutDocument(
   row: Record<string, unknown>
 ): Record<string, unknown> {
-  return { ...row, entryId: null, entryTitle: null, metadata: null };
+  // What happened (a publish, an unpublish, a save) stays, read from the full
+  // row before its marks go: it names no document, and without it a redacted
+  // publish would read as whatever the marks left behind say.
+  const keptEvent =
+    row.keptEvent !== undefined
+      ? row.keptEvent
+      : (activityEventOf({
+          action: row.action,
+          metadata: activityMetadataOf(row.metadata),
+          subjectKind: row.subjectKind,
+          collection: row.collection,
+        }) ?? null);
+  return { ...row, entryId: null, entryTitle: null, metadata: null, keptEvent };
 }
 
 /**
@@ -313,7 +329,12 @@ export async function historyOfRemovedDocuments(
       const { unit, existing } = outcome.value;
       for (const entry of unit.entries) {
         if (existing.has(entry.entryId)) continue;
-        kept.set(entry.row, withoutDocument(entry.row));
+        // Marked as gone, so a reader can tell a deleted entry's row from one
+        // about its whole collection, still without saying which entry.
+        kept.set(entry.row, {
+          ...withoutDocument(entry.row),
+          documentGone: true,
+        });
       }
     }
   }

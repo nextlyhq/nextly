@@ -63,6 +63,14 @@ import {
 } from "../retention-window-check";
 import { SECURITY_KINDS, type SecurityKind } from "../security-kinds";
 import {
+  finishSystemRun,
+  forgetRecordedSystemWrites,
+  openSystemRun,
+  recordSystemRun,
+  runInSystemRun,
+  systemRunTargetFor,
+} from "../system-run";
+import {
   SETTINGS_ACTIVITY_KINDS,
   type SettingsActivityNamespace,
 } from "../settings-activity-namespaces";
@@ -371,6 +379,24 @@ const SECURITY_DRIVERS: Record<SecurityKind, Driver> = {
       )
     );
   },
+  // Through the export route, as the admin's Export button asks it. Its
+  // facts are the format and the filters, both the reader's own choices.
+  "activity-log-exported": async i => {
+    const path = ["activity-log", "export"];
+    const response = await createDynamicHandlers().POST(
+      new Request(`${ORIGIN}/api/${path.join("/")}`, {
+        method: "POST",
+        headers: {
+          cookie: await sessionCookie(i.admin),
+          origin: ORIGIN,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ format: "csv", filters: { type: "security" } }),
+      }),
+      { params: Promise.resolve({ params: path }) }
+    );
+    await (await expectStatus(response, 200)).text();
+  },
   // Last: the account it deletes is the one the drivers above act on.
   "user-deleted": async i => {
     await expectStatus(
@@ -424,6 +450,50 @@ const SETTINGS_DRIVERS: Record<SettingsActivityNamespace, Driver> = {
       changedFields: ["title"],
       actor: adminActor(i),
     });
+  },
+  // A seed run writing a marked entry, and the site's own write outside any
+  // run: both are counted, never copied.
+  "system-runs": async i => {
+    const target = systemRunTargetFor(i.t.adapter);
+    if (target === undefined) throw new Error("no run target");
+    const handler = i.t.getService("collectionsHandler");
+    await recordSystemRun(
+      { kind: "seed", title: "Seed", actor: { kind: "system" } },
+      target,
+      async () => {
+        await handler.createEntry(
+          { collectionName: "posts", overrideAccess: true },
+          { title: "Seeded", body: VALUE }
+        );
+      }
+    );
+    forgetRecordedSystemWrites();
+    await handler.createEntry(
+      { collectionName: "posts", overrideAccess: true },
+      { title: "By the site", body: VALUE }
+    );
+  },
+  // A job's run, as the person it runs as, writing a marked entry.
+  "background-jobs": async i => {
+    const target = systemRunTargetFor(i.t.adapter);
+    if (target === undefined) throw new Error("no run target");
+    const handler = i.t.getService("collectionsHandler");
+    const run = await openSystemRun(
+      {
+        kind: "job",
+        title: "Import posts",
+        actor: { kind: "automation", userId: i.admin },
+      },
+      target,
+      { marker: "none" }
+    );
+    await runInSystemRun(run, async () => {
+      await handler.createEntry(
+        { collectionName: "posts", ...AS_ADMIN(i) },
+        { title: "Imported", body: VALUE }
+      );
+    });
+    await finishSystemRun(run, "finished", { facts: { attempts: 1 } });
   },
   // Both of its writers: a search by address, and a queued email retried.
   "email-deliveries": async i => {

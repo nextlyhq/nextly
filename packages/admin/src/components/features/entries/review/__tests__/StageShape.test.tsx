@@ -28,7 +28,12 @@ import {
   STAGE_SWATCHES,
 } from "@admin/components/features/settings/workflows/stage-colours";
 
-import { StageGlyph, type StageShapeKind } from "../StageShape";
+import {
+  StageGlyph,
+  stageShapeOf,
+  type StagedPart,
+  type StageShapeKind,
+} from "../StageShape";
 
 function glyph(shape: StageShapeKind, colour?: string): SVGSVGElement {
   const { container } = render(<StageGlyph shape={shape} colour={colour} />);
@@ -73,12 +78,34 @@ describe("a stage's shape", () => {
     expect(svg.querySelector("circle[fill='currentColor']")).not.toBeNull();
   });
 
+  it("is a dashed square with a cross in it for a stage the workflow no longer has", () => {
+    const svg = glyph("removed");
+    // Square where every other kind is round or a triangle, dashed as a stage
+    // that is not there.
+    const square = svg.querySelector("rect");
+    expect(square).not.toBeNull();
+    expect(square).toHaveAttribute("stroke-dasharray");
+    expect(svg.querySelector("circle")).toBeNull();
+    expect(svg.querySelector("[fill='currentColor']")).toBeNull();
+  });
+
+  it("draws a removed stage's square in red, whatever colour it is given", () => {
+    const blue = STAGE_SWATCHES.find(swatch => swatch.id === "info");
+    for (const colour of [undefined, blue?.value, "#123456"]) {
+      const svg = glyph("removed", colour);
+      expect(svg).toHaveClass("text-danger-text");
+      expect(svg).not.toHaveClass("text-info-text");
+      expect(svg.getAttribute("style") ?? "").not.toMatch(/color/);
+    }
+  });
+
   it("draws every kind apart from the others with no colour to tell them by", () => {
     const kinds: StageShapeKind[] = [
       "drafting",
       "in-review",
       "approved",
       "changes-requested",
+      "removed",
     ];
     const drawings = kinds.map(kind => glyph(kind).innerHTML);
     expect(new Set(drawings).size).toBe(kinds.length);
@@ -89,6 +116,52 @@ describe("a stage's shape", () => {
     const svg = glyph("in-review", blue?.value);
     expect(svg).toHaveAttribute("aria-hidden", "true");
     expect(svg).toHaveClass("text-info-text");
+  });
+});
+
+/** A part as the review state and a list row both describe it, in a writing stage, never moved. */
+function staged(over: Partial<StagedPart> = {}): StagedPart {
+  return {
+    stage: "writing",
+    publishable: false,
+    reviewStage: false,
+    removedStage: null,
+    lastMove: null,
+    ...over,
+  };
+}
+
+const SENT_BACK = { kind: "workflow-request-changes", to: "writing" };
+
+/**
+ * The kind of a part's stage, the one answer the editor and the entry list both draw from. The
+ * stages are named as no kind is, so a kind read from a stage's name would fail every case.
+ */
+describe("the kind of stage a part stands in", () => {
+  it.each<[StageShapeKind | null, Partial<StagedPart>]>([
+    [null, { stage: null }],
+    ["drafting", {}],
+    // Submitted into the writing stage by a plain move: still being written.
+    ["drafting", { lastMove: { kind: "workflow-move", to: "writing" } }],
+    ["in-review", { stage: "legal", reviewStage: true }],
+    ["approved", { stage: "cleared", publishable: true }],
+    ["changes-requested", { lastMove: SENT_BACK }],
+    // Sent back, then moved on: the request is no longer what it waits on.
+    [
+      "in-review",
+      { stage: "legal", reviewStage: true, lastMove: { ...SENT_BACK } },
+    ],
+    // Left in a stage the code removed: read as the first stage, drawn as removed, whatever
+    // its last move was.
+    [
+      "removed",
+      {
+        removedStage: { name: "factCheck", label: "Fact check" },
+        lastMove: SENT_BACK,
+      },
+    ],
+  ])("is %s for %j", (kind, over) => {
+    expect(stageShapeOf(staged(over))).toBe(kind);
   });
 });
 
@@ -161,6 +234,16 @@ describe.each([
       }
     }
   );
+
+  // The removed square's red sits on the same surfaces, and on the Review section's pill, which
+  // is drawn red for it, and on a row's muted fill.
+  it("the removed square's red stands out from every surface it sits on at 3:1", () => {
+    for (const surface of [...SURFACES, "muted", "danger-surface"]) {
+      expect(
+        contrast(tokenIn(block, "danger-text"), tokenIn(block, surface))
+      ).toBeGreaterThanOrEqual(3);
+    }
+  });
 
   it.each(SHAPE_COLOURS)(
     "$name: the approved disc's tick stands out from the disc at 3:1",

@@ -30,6 +30,7 @@ import {
   subjectOf,
   type ActivitySubjectKind,
 } from "../../domains/audit/activity-subject";
+import type { MachineActorType } from "../../domains/audit/actor-kinds";
 import {
   storedAttribution,
   storedId,
@@ -73,11 +74,21 @@ import {
 export type { ActivitySubjectKind };
 
 /**
- * What an activity-log entry records was done: the three mutations, and
- * `read` for a read worth recording, such as a search of the delivery log by
- * address (`address-search-activity`).
+ * What an activity-log entry records was done: the three mutations, `read`
+ * for a read worth recording, such as a search of the delivery log by address
+ * (`address-search-activity`), and `run` for one row standing for a whole
+ * system run (`domains/audit/system-run`).
  */
-export type ActivityLogAction = "create" | "update" | "delete" | "read";
+export type ActivityLogAction = "create" | "update" | "delete" | "read" | "run";
+
+/**
+ * What the per-document and settings recorders record: every action but a
+ * run's, which only a system run's own row writes.
+ */
+export type RecordedActivityAction = Exclude<ActivityLogAction, "run">;
+
+/** The action a system run's one row records (`domains/audit/system-run`). */
+export const RUN_ACTIVITY_ACTION = "run";
 
 /** A single activity log record as returned by queries. */
 export interface ActivityLogEntry {
@@ -178,14 +189,18 @@ export interface ActivityLogEntry {
 /** Input for recording a new activity. */
 export interface LogActivityInput {
   /**
-   * What KIND of caller `userId` refers to.
+   * What KIND of caller `userId` refers to: a request's actor, or the
+   * machinery acting on its own (a job, a release, a plugin, a deployment),
+   * whose `userId` follows the contract in `domains/audit/actor-kinds`.
    *
    * Decides how the write is stored, not just how it reads: only a `user` has
    * an account, so only a user's write is routed through the erasure-aware
    * insert. A key or system identifier has no row in `users`, and looking it up
-   * there would write the entry already-erased.
+   * there would write the entry already-erased. A job's or a release's row
+   * names its person in `userId` and no name, so erasing them stamps the row
+   * and leaves nothing personal on it.
    */
-  actorType: RequestActorType;
+  actorType: RequestActorType | MachineActorType;
   /**
    * The actor's opaque reference, whatever the kind — a user's id, an API key's
    * own id, or a system caller's reserved name. Never null: it is what keeps
@@ -411,6 +426,10 @@ function feedConditions(
       value: [...scope.resources],
     });
   }
+  // A system run's one row (a job, an upgrade, a plugin's start-up) is the
+  // Activity log's, not the dashboard's: the feed and its count show what
+  // people changed, and a run row has no entry or settings change to show.
+  conditions.push({ column: "action", op: "!=", value: RUN_ACTIVITY_ACTION });
   const singlesClause = singlesKeptOffClause(singles);
   if (singlesClause !== undefined) conditions.push(singlesClause);
   const collectionsClause = collectionsKeptOffClause(
@@ -1069,6 +1088,7 @@ function eventOf(
     metadata,
     subjectKind: row.subjectKind,
     collection: row.collection,
+    keptEvent: row.keptEvent,
   });
   return event === undefined ? {} : { event };
 }
@@ -1739,9 +1759,10 @@ export class ActivityLogService extends BaseService {
       userName: toNullableString(row.userName),
       userEmail: toNullableString(row.userEmail),
       action: String(row.action) as ActivityLogAction,
-      // Named from the marks this row still carries, by the rule the runs read
-      // it by: an update that carries none, a removed document's among them,
-      // names none rather than calling its publish or unpublish a save.
+      // Named by the rule the runs read it by, from the marks this row
+      // carries, or, for a row redacted of them (a removed document's), from
+      // the event its full row was read as: an update that says neither names
+      // none rather than calling its publish or unpublish a save.
       ...eventOf(row, metadata),
       collection: String(row.collection),
       // Type-narrow before stringification so we don't fall through to

@@ -804,8 +804,10 @@ function restoredTier(
  *   accident.
  * - NO code-defined access block, so read and update alike fall through to the
  *   `read-site-style` / `update-site-style` permissions seeded with the single.
- *   A published render is unaffected: it reads through the Direct API, whose
- *   `overrideAccess` default returns before any rule is consulted.
+ *   A published render is unaffected: its loaders read the stored sections
+ *   as the server, since every published page compiles them into the public
+ *   CSS a visitor is served. Nothing else the permission guards (the version
+ *   list, a version, a diff or the autosave) is read that way.
  * - Plain `json` fields rather than structured ones, because the shapes are
  *   the ENGINE's contracts and the style studios that will edit them write
  *   whole sections at a time; a field-per-property schema here would be a
@@ -854,9 +856,12 @@ export function siteStyleSingle(
     // A code-defined read rule cannot serve the anonymous render it would be
     // written for. A signed-in check refuses an absent user before consulting
     // any rule, singles are not public endpoints, and the published page does not
-    // use the route at all — `loadSiteStyle` reads through the Direct API,
-    // whose `overrideAccess` default returns from `checkSingleAccess` before
-    // the rule is reached. What such a rule DOES reach is every authenticated
+    // use the route at all — `loadSiteStyle` asks the Direct API for the
+    // server's trust in so many words, which returns from `checkSingleAccess`
+    // before the rule is reached. That trust is sound because the loader
+    // returns only the sections every published page compiles into public
+    // CSS (tokens, fonts, classes, breakpoints) and the document's version.
+    // What such a rule DOES reach is every authenticated
     // principal, returning ahead of the permission lookup, and the `read`
     // action spans more than the published document: the version list, a
     // version, a version diff and the autosave recovery point all resolve to
@@ -956,10 +961,11 @@ function storedSiteStyleOf(doc: unknown): StoredSiteStyle {
  * editor's route answers as it is.
  *
  * Read with whatever access posture the reader has, unless `overrideAccess` is
- * set. Only the editor's route sets it, after deciding who may ask: every
- * published page compiles these sections into the CSS a visitor is served.
- * The published render does not, so a host handing it a reader that enforces
- * access keeps that enforcement.
+ * set. The published render's loaders set it ({@link loadSiteStyle} and the
+ * package root's), since every published page compiles these sections into
+ * the CSS a visitor is served; a route sets it after deciding who may ask.
+ * What this returns is those four sections and the version, never the
+ * Single's version list, a diff or the autosave.
  */
 export async function readStoredSiteStyle(args: {
   nextly: SiteStyleReader;
@@ -1014,10 +1020,16 @@ export async function loadSiteStyle(args: {
 export async function loadSiteStyleVersioned(
   args: Parameters<typeof loadSiteStyle>[0]
 ): Promise<{ style: SiteStyleData; rev: string | undefined }> {
-  // The slug alone, never an access override: this is published, and its
-  // read keeps the posture of the reader it was handed.
+  // Read as the server, whoever the page is drawn for: this returns only the
+  // stored tokens, fonts, classes and breakpoints and the document's version,
+  // and every published page compiles those sections into the public CSS a
+  // signed-out visitor is served. Nothing else the Single's read permission
+  // guards (its version list, a version, a diff or the autosave) is read
+  // here. The trust stays inside this loader; a caller has no option to
+  // change it.
   const { stored, rev } = await readStoredSiteStyleVersioned({
     nextly: args.nextly,
+    overrideAccess: true,
     ...(args.slug === undefined ? {} : { slug: args.slug }),
   });
   return { style: resolvedSiteStyleOf(stored, args.defaults), rev };

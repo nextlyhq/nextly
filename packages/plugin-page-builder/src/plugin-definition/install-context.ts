@@ -283,7 +283,8 @@ export function siteStyleReads(
     // entry reaches a browser bundle, where the Direct API has no place.
     const { getCachedNextly } = await import("@nextlyhq/plugin-sdk");
     const nextly = await getCachedNextly();
-    return nextly.findSingle({ slug });
+    // The site style as stored, read as the server.
+    return nextly.findSingle({ overrideAccess: true, slug });
   };
   // On the transaction's own connection, so the read takes no second one
   // from the pool while the write holds one, and with no row lock.
@@ -534,7 +535,12 @@ function siteFieldGroups(
   return () =>
     readSiteFieldGroups({
       page: async (offset, limit) =>
-        (await nextly()).fieldGroups.find({ limit, offset }),
+        (await nextly()).fieldGroups.find({
+          // The registry's own read, as the server.
+          overrideAccess: true,
+          limit,
+          offset,
+        }),
       inCode,
       warn: (message, meta) => ctx.logger.warn(message, meta),
     });

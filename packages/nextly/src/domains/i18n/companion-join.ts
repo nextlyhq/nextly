@@ -1255,6 +1255,108 @@ function sourceMovedAfterTarget(source: TableAlias, target: TableAlias): SQL {
 }
 
 /**
+ * "Some translatable field has a value in the default language and none in this one."
+ *
+ * The translation queue's own condition. The public `missing` state is a claim about the
+ * LANGUAGE — no non-blank companion row at all — so a document with one of five fields
+ * translated never appears under it, and a queue that listed from it alone would hide exactly
+ * the partly-translated documents a translator works through most. This asks the question per
+ * FIELD instead: a field the default language holds a value of and this one holds none of.
+ *
+ * Two disjuncts, and both are needed. A language never touched has no companion row, so the
+ * per-field comparison finds nothing to compare — that document is still missing work, every
+ * field the default language holds a value of, and it is the public `missing` state's answer
+ * (`NOT EXISTS (row with non-blank content)`), spelled by the same {@link nonBlankColumnSql}
+ * rule so the two cannot disagree about what "holds a value" means. A language partly written
+ * has a row with blanks in it, and the second disjunct matches it field by field.
+ *
+ * A field whose default-language value is blank is NOT missing work — there is nothing to
+ * carry over. The first disjunct therefore also asks that the default language hold a value
+ * somewhere: a document blank in both languages has no work, and listing it would count it in
+ * the total and spend a page's read on a row that holds nothing to offer. In the second, the
+ * comparison runs against a correlated row of the default language, so an
+ * untouched default field makes its pair UNKNOWN, which no `WHERE` admits: the three-valued
+ * logic is the whole null policy, as it is for {@link buildStaleCondition}, and for the same
+ * reason — an explicit guard would state what SQL already decides and invite the two to drift.
+ *
+ * Aliased like {@link buildStaleCondition} — `tgt` and `src`, prefixed so neither can collide
+ * with a real table in the enclosing query — because the pair mentions the companion twice and
+ * a second unaliased reference would shadow the first and compare every row against itself.
+ *
+ * INTERNAL, and deliberately not a member of {@link TRANSLATION_FILTER_STATES}: that tuple
+ * feeds the public `_translated` filter and the admin's tabs, and a queue state offered beside
+ * them would answer a question those filters cannot ask per field. The queue reaches this
+ * through its own read option (`translationQueueFilter`), which no caller's filter can carry.
+ */
+export function buildFieldMissingCondition(args: {
+  companionTableName: string;
+  mainIdColumn: unknown;
+  /** Localized companion columns (snake_case), one pair per column. */
+  localizedColumns: string[];
+  /**
+   * Those of `localizedColumns` that do not store text (`LocalizedFieldRef.nonText`): never
+   * compared with an empty string.
+   */
+  nonTextColumns?: readonly string[];
+  defaultLocale: string;
+  /** The language the work is missing in. */
+  locale: string;
+}): SQL {
+  const { companionTableName, mainIdColumn, defaultLocale, locale } = args;
+  if (locale === defaultLocale) return sql`1=0`;
+  // The default language IS the source: nothing can be missing from it, and a predicate
+  // matching everything there would list every document on the site as work.
+  const t = sql.identifier(companionTableName);
+  const tgt = sql.identifier("nx_queue_target");
+  const src = sql.identifier("nx_queue_source");
+  const parent = sql.identifier("_parent");
+  const localeCol = sql.identifier("_locale");
+  const nonText = new Set(args.nonTextColumns ?? []);
+  const nonBlank = (ref: CompanionTableRef, column: string): SQL =>
+    nonBlankColumnSql(ref, column, nonText.has(column));
+  // The public `missing` state: the language holds no value anywhere. Reused as a disjunct
+  // rather than re-derived, so the queue and the `_translated` filter answer "is anything
+  // written here" with one rule.
+  const holdsNothing = sql`NOT EXISTS (
+    SELECT 1 FROM ${t} ${tgt}
+    WHERE ${tgt}.${parent} = ${mainIdColumn}
+    AND ${tgt}.${localeCol} = ${locale}
+    AND (${sql.join(
+      args.localizedColumns.map(c => nonBlank(tgt, c)),
+      sql` OR `
+    )})
+  )`;
+  // Something to carry over: the default language holds a value in some field. Without it,
+  // a document blank in both languages would hold nothing here and be listed as work.
+  const sourceHoldsSomething = sql`EXISTS (
+    SELECT 1 FROM ${t} ${src}
+    WHERE ${src}.${parent} = ${mainIdColumn}
+    AND ${src}.${localeCol} = ${defaultLocale}
+    AND (${sql.join(
+      args.localizedColumns.map(c => nonBlank(src, c)),
+      sql` OR `
+    )})
+  )`;
+  // Partly written: some field with a default-language value is blank here. Pairs where the
+  // default language holds nothing compare against no row and match nothing.
+  const pairs = args.localizedColumns.map(
+    c => sql`(${nonBlank(src, c)} AND NOT ${nonBlank(tgt, c)})`
+  );
+  const partlyMissing = sql`EXISTS (
+    SELECT 1 FROM ${t} ${tgt}
+    WHERE ${tgt}.${parent} = ${mainIdColumn}
+    AND ${tgt}.${localeCol} = ${locale}
+    AND EXISTS (
+      SELECT 1 FROM ${t} ${src}
+      WHERE ${src}.${parent} = ${mainIdColumn}
+      AND ${src}.${localeCol} = ${defaultLocale}
+      AND (${pairs.length === 0 ? sql`1=0` : sql.join(pairs, sql` OR `)})
+    )
+  )`;
+  return sql`((${holdsNothing} AND ${sourceHoldsSomething}) OR ${partlyMissing})`;
+}
+
+/**
  * The key a read attaches the per-language translation overview under
  * (`?translation-status=1`), unless the caller names another.
  */
@@ -1494,6 +1596,57 @@ async function readStaleLocales(
     out.add(`${String(row._parent)}::${String(row._locale)}`);
   }
   return out;
+}
+
+/**
+ * The language one document's language is behind by its language-level stamp, or `null` where it
+ * is not: the stamp comparison {@link readStaleLocales} makes where no record can judge a value,
+ * against the same source (`stampSourceOf`), for one language of one document.
+ *
+ * Read through `db`, a write's own transaction, before the write moves the stamp. A write that
+ * stamps its language names the column itself, so it is not probed for here.
+ */
+export async function stampBehindOf(
+  db: unknown,
+  args: {
+    companionTableName: string;
+    dialect: SupportedDialect;
+    entryId: string;
+    locale: string;
+    defaultLocale: string;
+    /** The document's collection or Single, whose records may claim another source. */
+    scope: Pick<ProvenanceScope, "scopeKind" | "scopeSlug">;
+  }
+): Promise<string | null> {
+  const stamp = buildCompanionStampTable(args.companionTableName, args.dialect);
+  const target = sql.identifier(args.companionTableName);
+  const source = sql.identifier("nx_stale_source");
+  const parent = sql.identifier("_parent");
+  const localeCol = sql.identifier("_locale");
+  const sourceLocale = stampSourceOf({
+    // Only the document is read of it: which source its records claim.
+    provenance: { ...args.scope, fields: [], nonTextFields: [] },
+    entryId: sql`${target}.${parent}`,
+    locale: sql`${target}.${localeCol}`,
+    defaultLocale: args.defaultLocale,
+  });
+  const rows = await (db as SelectableDb)
+    .select({ sourceLocale })
+    .from(stamp.table)
+    .where(
+      and(
+        eq(stamp.parent as never, args.entryId),
+        eq(stamp.locale as never, args.locale),
+        sql`EXISTS (
+          SELECT 1 FROM ${target} ${source}
+          WHERE ${source}.${parent} = ${target}.${parent}
+          AND ${source}.${localeCol} = ${sourceLocale}
+          AND ${sourceMovedAfterTarget(source, target)}
+        )`
+      )
+    );
+  const found = rows[0]?.sourceLocale;
+  return typeof found === "string" ? found : null;
 }
 
 export async function populateTranslationStatus(

@@ -87,7 +87,7 @@ describe("EntryTable — a plugin's holds on Delete", () => {
     renderTable(onDelete);
     const user = userEvent.setup();
     await user.click(
-      table().getAllByRole("button", { name: "Row actions" })[0]
+      table().getAllByRole("button", { name: /^Actions for / })[0]
     );
     const item = await screen.findByRole("menuitem", { name: /Delete/ });
     expect(item).toHaveAttribute("data-disabled");
@@ -98,7 +98,7 @@ describe("EntryTable — a plugin's holds on Delete", () => {
     renderTable();
     const user = userEvent.setup();
     await user.click(
-      table().getAllByRole("button", { name: "Row actions" })[1]
+      table().getAllByRole("button", { name: /^Actions for / })[1]
     );
     const item = await screen.findByRole("menuitem", { name: /Delete/ });
     expect(item).not.toHaveAttribute("data-disabled");

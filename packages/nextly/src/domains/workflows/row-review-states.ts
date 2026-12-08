@@ -20,7 +20,6 @@
  * last moves and the names, each read once per 500 rows.
  *
  * @module domains/workflows/row-review-states
- * @experimental
  */
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { sql, type SQL } from "drizzle-orm";
@@ -41,6 +40,7 @@ import {
 } from "../versions/part-liveness";
 import { VersionsRepository } from "../versions/versions-repository";
 
+import { isReviewStage } from "./define-workflow";
 import { entityOf, partPlacement, pendingPartsOf } from "./implicit-stage";
 import { rowLastMovesOf, type RowLastMove } from "./last-moves";
 import { documentTableOn } from "./part-versions";
@@ -66,7 +66,7 @@ import {
 import { allowsPublish } from "./steps";
 import type { Workflow } from "./types";
 
-/** One part of a listed document, where it stands. @experimental */
+/** One part of a listed document, where it stands. */
 export interface RowPartReview {
   /** A language, or null for the shared part. */
   part: string | null;
@@ -76,6 +76,10 @@ export interface RowPartReview {
   stageColour: string | null;
   /** Whether its stage allows publishing. */
   publishable: boolean;
+  /**
+   * Whether its stage is a review stage, as the document's review read says it (`isReviewStage`).
+   */
+  reviewStage: boolean;
   enteredAt: Date | null;
   assignee: ReviewAssignee | null;
   dueAt: Date | null;
@@ -88,15 +92,11 @@ export interface RowPartReview {
   /**
    * Its latest workflow event other than an assignment, as the document's review read names it:
    * its kind, when, and the stage it moved into. Null for a part that never moved.
-   *
-   * @experimental
    */
   lastMove: RowLastMove | null;
   /**
    * The stage its review state holds where the workflow no longer has it, as the document's review
    * read names it; null otherwise. The part still reads as being in the first stage.
-   *
-   * @experimental
    */
   removedStage: RemovedStage | null;
 }
@@ -281,6 +281,7 @@ function partReview(
     stageLabel: presented?.label ?? null,
     stageColour: presented?.colour ?? null,
     publishable: stage !== null && allowsPublish(workflow, stage),
+    reviewStage: stage !== null && isReviewStage(workflow, stage),
     ...stateFields(state),
     waitingFor: null,
     version,
@@ -372,8 +373,6 @@ function listedPartsOf(
  * Each of `ids`'s parts where they stand, documents of the collection `slug`, by id, among the
  * languages `locales` names and the shared part (`null` considers every language): an empty map
  * for a collection no workflow is attached to. A document whose row is gone has no entry.
- *
- * @experimental
  */
 export async function rowReviewStatesOf(
   adapter: DrizzleAdapter,
@@ -426,7 +425,7 @@ export async function rowReviewStatesOf(
     moves: await rowLastMovesOf(
       adapter,
       adapter.getCapabilities().dialect,
-      slug,
+      scope,
       ids
     ),
   };

@@ -270,6 +270,7 @@ import {
   readCompanionLocaleStatusAll,
   readCompanionLocaleStatusAllOf,
   isBlank,
+  stampBehindOf,
 } from "../../i18n/companion-join";
 import type { SanitizedLocalizationConfig } from "../../i18n/config/types";
 import { forgetRecoveryPointIn } from "../../i18n/forget-recovery-point";
@@ -306,6 +307,7 @@ import {
   discardDraftProvenance,
   forgetDocumentProvenance,
   forgetRemovedRowsProvenance,
+  recordUnrecordedBehind,
   recordWrittenValues,
   translationProvenancePresent,
 } from "../../i18n/provenance/record-provenance";
@@ -15722,6 +15724,7 @@ export class CollectionMutationService extends BaseService {
     // language, in the same transaction. Only the provided localized
     // columns are touched.
     if (args.translation) {
+      await this.recordUnrecordedBehindOf(tx, args);
       await upsertCompanionRow(
         companionWriteVia(tx, this.dialect),
         args.translation.companionTableName,
@@ -15882,6 +15885,74 @@ export class CollectionMutationService extends BaseService {
         translation.writeLocale,
         shapes
       ),
+    });
+  }
+
+  /**
+   * Before a live write of one language moves its stamp: each value of that
+   * language from before origins were recorded, which the write gives no
+   * value, is recorded as made from a source that has since changed, where
+   * the stamp says the language is behind (`recordUnrecordedBehind`). Saving
+   * one field then leaves the others out of date until each is saved or
+   * reviewed. Nothing is recorded until the table is there.
+   */
+  private async recordUnrecordedBehindOf(
+    tx: TransactionContext,
+    args: {
+      entryId: string;
+      translation: {
+        writeLocale: string;
+        companionData: Record<string, unknown>;
+      } | null;
+      provenance?: { collectionName: string; partState?: "live" | "draft" };
+    }
+  ): Promise<void> {
+    const { translation, provenance } = args;
+    if (!translation || !provenance || !this.localization) return;
+    if ((provenance.partState ?? "live") !== "live") return;
+    const { defaultLocale } = this.localization;
+    const locale = translation.writeLocale;
+    if (locale === defaultLocale) return;
+    if (!(await this.provenanceRecorded(tx))) return;
+    const db = tx.getDrizzle();
+    const companion = await this.fileManager.loadCompanionSchema(
+      provenance.collectionName,
+      db
+    );
+    const sources = await this.writeSources(
+      tx,
+      provenance.collectionName,
+      args.entryId,
+      locale,
+      new Map()
+    );
+    if (!companion || !sources) return;
+    const scope = {
+      scopeKind: "collection" as const,
+      scopeSlug: provenance.collectionName,
+    };
+    await recordUnrecordedBehind({
+      document: { ...scope, entryId: args.entryId },
+      locale,
+      defaultLocale,
+      // A container's text is recorded by its own paths, never read whole.
+      fields: companion.localizedFields
+        .filter(
+          field =>
+            field.sharedStructure === undefined &&
+            !Object.hasOwn(translation.companionData, field.column)
+        )
+        .map(field => field.name),
+      sources,
+      behindOf: () =>
+        stampBehindOf(db, {
+          companionTableName: companion.companionTableName,
+          dialect: this.dialect,
+          entryId: args.entryId,
+          locale,
+          defaultLocale,
+          scope,
+        }),
     });
   }
 
@@ -25503,6 +25574,11 @@ export class CollectionMutationService extends BaseService {
         // written, and a soft per-item failure here would let the batch commit
         // a row whose translation never landed.
         try {
+          await this.recordUnrecordedBehindOf(tx, {
+            entryId,
+            translation: localizedUpdate,
+            provenance: { collectionName: params.collectionName },
+          });
           await upsertCompanionRow(
             companionWriteVia(tx, this.dialect),
             localizedUpdate.companionTableName,

@@ -1,6 +1,6 @@
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
-import { and, eq, sql, type Column, type SQL } from "drizzle-orm";
+import { and, eq, like, sql, type Column, type SQL } from "drizzle-orm";
 
 import { loadedDialect } from "../../../database/dialect-tables";
 import { NextlyError } from "../../../errors/nextly-error";
@@ -51,6 +51,16 @@ export function metaValueEquals(
   return dialect === "mysql"
     ? sql`JSON_UNQUOTE(${table.value}) = ${serialised}`
     : eq(table.value, serialised);
+}
+
+/** A stored value decoded as every read here decodes it: JSON, or the text as stored. */
+function decodedValue(raw: string | null | undefined): unknown {
+  if (raw === null || raw === undefined) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return raw;
+  }
 }
 
 export class MetaService extends BaseService {
@@ -240,8 +250,57 @@ export class MetaService extends BaseService {
     return affectedRowCount(result, this.dialect) > 0;
   }
 
-  async delete(key: string): Promise<void> {
-    await this.drizzle.delete(this.table).where(eq(this.table.key, key));
+  /**
+   * Remove a key only if it still holds `expected`, reporting whether it did: the claim of a row
+   * several processes may each decide to act on, settled by the one whose delete matched.
+   *
+   * Compared as {@link compareAndSet} compares, the serialised form in the `WHERE` clause, so no
+   * read stands between the check and the delete.
+   */
+  async deleteIfEquals(
+    key: string,
+    expected: unknown,
+    executor?: unknown
+  ): Promise<boolean> {
+    const holdsExpected = metaValueEquals(
+      this.table,
+      JSON.stringify(expected),
+      this.dialect
+    );
+    const result = await this.on(executor)
+      .delete(this.table)
+      .where(and(eq(this.table.key, key), holdsExpected));
+    return affectedRowCount(result, this.dialect) > 0;
+  }
+
+  /**
+   * Every key starting with `prefix`, with its decoded value.
+   *
+   * Matched with `LIKE`, so a prefix holding its wildcards (`%`, `_`) or its escape would match
+   * more than it says: such a prefix is refused rather than read as a pattern.
+   */
+  async entriesWithPrefix(
+    prefix: string
+  ): Promise<{ key: string; value: unknown }[]> {
+    if (/[%_\\]/.test(prefix)) {
+      throw NextlyError.internal({
+        logContext: { reason: "meta prefix holds a LIKE wildcard", prefix },
+      });
+    }
+    const rows: { key: string; value: string | null }[] = await this.drizzle
+      .select({ key: this.table.key, value: this.table.value })
+      .from(this.table)
+      .where(like(this.table.key, `${prefix}%`));
+    return rows.map(row => ({ key: row.key, value: decodedValue(row.value) }));
+  }
+
+  /**
+   * Remove a key, on `executor` where given (a transaction's own Drizzle
+   * handle, so the delete commits or rolls back with it), else on the pooled
+   * one.
+   */
+  async delete(key: string, executor?: unknown): Promise<void> {
+    await this.on(executor).delete(this.table).where(eq(this.table.key, key));
   }
 
   async getAll(): Promise<Record<string, unknown>> {

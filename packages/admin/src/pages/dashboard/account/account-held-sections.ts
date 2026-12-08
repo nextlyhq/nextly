@@ -10,6 +10,8 @@
  */
 import type { ComponentType } from "react";
 
+import { NotificationSettingsSection } from "@admin/components/features/notifications/settings/NotificationSettingsSection";
+
 import { AccountPasswordSection } from "./AccountPasswordSection";
 
 /** The content of each held section, or `null` while it has none. */
@@ -23,5 +25,5 @@ export interface AccountHeldSections {
 /** What the account page draws in its held places today. */
 export const ACCOUNT_HELD_SECTIONS: AccountHeldSections = {
   password: AccountPasswordSection,
-  notifications: null,
+  notifications: NotificationSettingsSection,
 };

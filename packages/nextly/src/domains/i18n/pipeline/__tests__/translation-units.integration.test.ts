@@ -77,6 +77,9 @@ const SLUGS: Record<Kind, { plain: string; drafts: string }> = {
 const notEnglish = ({ locale }: { locale?: string }) => locale !== "en";
 const notSpanish = ({ locale }: { locale?: string }) => locale !== "es";
 const onlySpanish = ({ locale }: { locale?: string }) => locale === "es";
+/** Readable where every language a read involves is Spanish, as the docs limit a translator. */
+const spanishAlone = ({ locales }: { locales?: readonly string[] }) =>
+  (locales ?? []).every(code => code === "es");
 
 const plainFields = () => [
   text({ name: "title", localized: true }),
@@ -150,6 +153,13 @@ async function boot(dialect: TestDialect): Promise<void> {
         access: { read: onlySpanish },
         fields: [text({ name: "title", localized: true })],
       }),
+      // Read where Spanish is every language the read involves.
+      defineCollection({
+        slug: "spanish_alone",
+        localized: true,
+        access: { read: spanishAlone },
+        fields: [text({ name: "title", localized: true })],
+      }),
     ],
     singles: [
       defineSingle({ slug: "banner", localized: true, fields: plainFields() }),
@@ -165,6 +175,12 @@ async function boot(dialect: TestDialect): Promise<void> {
         localized: true,
         fields: [text({ name: "title", localized: true })],
       }),
+      defineSingle({
+        slug: "notice_spanish_alone",
+        localized: true,
+        access: { read: spanishAlone },
+        fields: [text({ name: "title", localized: true })],
+      }),
     ],
   });
   const slugs = [
@@ -173,9 +189,11 @@ async function boot(dialect: TestDialect): Promise<void> {
     "pages",
     "secrets",
     "spanish",
+    "spanish_alone",
     "banner",
     "ticker",
     "unwritten",
+    "notice_spanish_alone",
   ];
   await userWhoMay(t, "ann", "read", slugs);
   await grantTo(t, "ann", "update", slugs);
@@ -790,6 +808,41 @@ describe.each(getConfiguredTestDialects())(
         sources: [{ locale: "en", value: "Hi" }],
         suggestion: { value: "Buenas" },
       });
+    });
+
+    // Broken by asking the read rule of the translation page's read with every language, which a
+    // rule limiting a reader to Spanish refuses whole, and by asking it in Spanish alone without
+    // then leaving out each other language it refuses.
+    it("are read in the language a rule limits the reader to, every other language left out", async () => {
+      await boot(dialect);
+      const documents: TranslatedDocument[] = [
+        await entry("spanish_alone", { title: "Hi" }),
+        { kind: "single", slug: "notice_spanish_alone" },
+      ];
+      for (const document of documents) {
+        if (document.kind === "single") {
+          await save(document, "en", { title: "Hi" });
+        }
+        await save(document, "es", { title: "Hola" });
+        await suggest(document);
+        const unit = await unitAt(document, "es", "title");
+        expect(unit, document.slug).toMatchObject({
+          value: "Hola",
+          sources: [],
+          suggestion: null,
+        });
+        // Another language it may not read is refused as before; the default
+        // language has no units for anyone.
+        expect(
+          await refusalOf(unitsOf(document, "fr")),
+          `${document.slug} fr`
+        ).toBe("NOT_FOUND");
+        // The control: it is there, for who may read what it was made from.
+        expect(await unitAt(document, "es", "title", TRUSTED)).toMatchObject({
+          sources: [{ locale: "en", value: "Hi" }],
+          suggestion: { value: "Buenas" },
+        });
+      }
     });
   }
 );

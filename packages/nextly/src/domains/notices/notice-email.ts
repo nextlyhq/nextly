@@ -248,7 +248,7 @@ async function attemptFailure(
 /**
  * Send the email for one notice, or nothing: the site sends no email, the
  * notice is gone, its kind is not registered, its person may no longer see
- * it or is deactivated, its person has no address, or the feature makes no
+ * it, has turned its email off, or is deactivated, has no address, or the feature makes no
  * message of it. The notice alone then stands, and nothing fails. Asked
  * afresh on every call, so each attempt is judged as it is made.
  *
@@ -291,12 +291,17 @@ async function stillShown(
   db: NoticesDb,
   noticeId: string
 ): Promise<{ notice: StoredNotice; kind: NoticeKind<unknown> } | null> {
-  const notice = await new NoticesService({ db }).byId(noticeId);
+  const service = new NoticesService({ db });
+  const notice = await service.byId(noticeId);
   if (notice === null) return null;
   const kind = registeredNoticeKind(notice.kind);
   if (kind === undefined) return null;
   // The same question the list asks: the kind's audience and its `visible`.
   if (!(await kindVisibleTo(kind, notice.userId))) return null;
+  // The person's own Email setting for the kind, asked as it is sent, so
+  // turning it off stops an email already queued. In the app does not enter
+  // into it: a kind hidden from their Inbox still emails where Email is on.
+  if (!(await service.emailWanted(notice.userId, kind))) return null;
   // Their list withholds what a notice says of a subject they may not read, so no email says it.
   if (kind.readable !== undefined) {
     const parsed = kind.data.safeParse(notice.data);

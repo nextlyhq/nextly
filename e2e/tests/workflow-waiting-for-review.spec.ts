@@ -2,9 +2,10 @@
  * What waits for a reviewer, in a real browser, on the playground's Reviewed
  * notes (the review workflow): the Content panel links "Waiting for my review"
  * for a person who holds a review step and not for one who doesn't, and the
- * page lists the notes in review, each linked to its editor. Then a bulk move
- * from the notes list: the summary says how many moved and names each
- * refusal.
+ * page lists the notes in review, each linked to its editor, its stage drawn
+ * by the shape of its kind; a note sent back for changes waits for its editor
+ * by the triangle, never as a draft. Then a bulk move from the notes list: the
+ * summary says how many moved and names each refusal.
  *
  * Notes are created and sent for review through the same REST routes the
  * editor uses, each under a stamp of its own, so the spec reads back exactly
@@ -71,18 +72,29 @@ async function sharedPartOf(
   return shared;
 }
 
-/** Sends a note for review, with what its shared part reads now. */
-async function submitted(api: APIRequestContext, id: string): Promise<void> {
+/** Takes `step` on a note, with what its shared part reads now. */
+async function taken(
+  api: APIRequestContext,
+  id: string,
+  step: string,
+  comment?: string
+): Promise<void> {
   const part = await sharedPartOf(api, id);
-  const taken = await api.post(`${API}/workflows/steps`, {
+  const answer = await api.post(`${API}/workflows/steps`, {
     data: {
       document: { collection: COLLECTION, id },
-      step: "submit",
+      step,
       parts: [null],
       seen: [{ part: null, revision: part.revision, version: part.version }],
+      ...(comment === undefined ? {} : { comment }),
     },
   });
-  expect(taken.ok(), await taken.text()).toBe(true);
+  expect(answer.ok(), await answer.text()).toBe(true);
+}
+
+/** Sends a note for review, with what its shared part reads now. */
+async function submitted(api: APIRequestContext, id: string): Promise<void> {
+  await taken(api, id, "submit");
 }
 
 test("a reviewer finds the notes waiting for review from the Content panel", async ({
@@ -147,6 +159,10 @@ test("a reviewer finds the notes waiting for review from the Content panel", asy
       const cells = row.getByRole("cell");
       await expect(cells.nth(1)).toHaveText("Reviewed notes");
       await expect(cells.nth(2)).toHaveText("In review");
+      // Its stage drawn by the shape of its kind, which is for the eye: the words are read.
+      const stage = cells.nth(2).locator("[data-stage-shape]");
+      await expect(stage).toHaveAttribute("data-stage-shape", "in-review");
+      await expect(stage.locator("svg")).toHaveAttribute("aria-hidden", "true");
       await expect(row.getByRole("link", { name: title })).toHaveAttribute(
         "href",
         new RegExp(`/collections/${COLLECTION}/${ids[index]}$`)
@@ -176,6 +192,48 @@ test("a reviewer finds the notes waiting for review from the Content panel", asy
   } finally {
     await reviewer.context.close();
     await reader.context.close();
+  }
+});
+
+test("a note sent back for changes waits for its editor by the triangle, never as a draft", async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  test.setTimeout(120_000);
+  const tag = uniqueTag();
+  const inReview = `Shape note in review ${tag}`;
+  const sentBack = `Shape note sent back ${tag}`;
+  await submitted(page.request, await note(page.request, inReview));
+  const back = await note(page.request, sentBack);
+  await submitted(page.request, back);
+  // Sent back to Drafting, where a draft never submitted stands too: only its last move differs.
+  await taken(page.request, back, "requestChanges", "Shorten the intro.");
+
+  // Holds update, so a note in Drafting waits for them, and approve, so one in review does.
+  const editor = await signInWithRoles(browser, page.request, baseURL ?? "", [
+    EDITOR,
+  ]);
+  try {
+    const waiting = await editor.context.newPage();
+    await waiting.setViewportSize({ width: 1440, height: 900 });
+    await gotoAdmin(waiting, "/content/waiting");
+    const table = waiting.getByRole("table", {
+      name: "Waiting for my review",
+    });
+    for (const [title, shape] of [
+      [inReview, "in-review"],
+      [sentBack, "changes-requested"],
+    ] as const) {
+      const row = table.getByRole("row").filter({ hasText: title });
+      await expect(row).toHaveCount(1, { timeout: 30_000 });
+      await expect(row.locator("[data-stage-shape]")).toHaveAttribute(
+        "data-stage-shape",
+        shape
+      );
+    }
+  } finally {
+    await editor.context.close();
   }
 });
 

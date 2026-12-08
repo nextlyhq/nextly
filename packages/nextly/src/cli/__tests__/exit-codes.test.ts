@@ -32,6 +32,85 @@ const OWN: Record<string, string[]> = {
   "generate:types": [
     "with --check: 2 the component map is out of step with the config, 1 it could not be checked",
   ],
+  whoami: [
+    "2 acts as no one: no administrator yet, the chosen person can no longer act, or the database is not on this machine",
+  ],
+  ...Object.fromEntries(
+    [
+      "events abandon",
+      "events report",
+      "i18n:restore",
+      "media orphans",
+      "media reindex-usage",
+      "media remove-sizes",
+      "webhooks:prune",
+      "workflow:move-stranded",
+      "workflow:stranded",
+    ].map(name => [
+      name,
+      [
+        "2 refused on a database on this machine: no administrator yet, or the person it acts as can no longer act or may not do this",
+      ],
+    ])
+  ),
+  // Setup work that may reach a database, held to the chosen person once it has an administrator.
+  ...Object.fromEntries(
+    [
+      "add",
+      "build",
+      "db:sync",
+      "migrate",
+      "migrate:baseline",
+      "migrate:create",
+      "migrate:field-groups",
+      "migrate:resolve",
+      "migrate:status",
+      "plugins add",
+      "plugins install",
+      "plugins uninstall",
+      "repair-columns",
+      "setup-token",
+      "users create",
+      "users create-admin",
+      "users:create-admin",
+    ].map(name => [
+      name,
+      [
+        ...(name === "users create"
+          ? [
+              "2 refused: a database not on this machine, or a role other than admin",
+            ]
+          : name === "users create-admin" || name === "users:create-admin"
+            ? ["2 refused: a database not on this machine"]
+            : []),
+        ...(name === "repair-columns"
+          ? [
+              "2 differences remain (a column that could not be read counts as one)",
+              "3 a conversion failed or was interrupted",
+            ]
+          : name === "migrate"
+            ? ["2 an applied migration file was edited since it ran"]
+            : []),
+        "2 refused on a database on this machine with an administrator: the person chosen can no longer act",
+      ],
+    ])
+  ),
+  // And the setup work that drops or rewrites data or accounts, as a super-admin alone.
+  ...Object.fromEntries(
+    [
+      "i18n:convert-zoned-dates",
+      "migrate:down",
+      "migrate:fresh",
+      "permissions:cleanup",
+      "prune",
+      "users:clear-plaintext-passwords",
+    ].map(name => [
+      name,
+      [
+        "2 refused on a database on this machine with an administrator: the person chosen can no longer act, or is not a super-admin",
+      ],
+    ])
+  ),
 };
 
 /** What `--help` prints for `command`, custom help text included. */
@@ -96,8 +175,22 @@ describe("every command's help ends with its exit codes", () => {
     for (const name of Object.keys(COMMAND_EXIT_CODES)) {
       expect(paths).toContain(name);
     }
+    // The local owner rule's lines for setup work are added by the command's declared first line,
+    // not kept in the list.
     expect(Object.keys(COMMAND_EXIT_CODES).sort()).toEqual(
-      Object.keys(OWN).sort()
+      Object.keys(OWN)
+        .filter(name =>
+          OWN[name]?.every(line => !line.includes("with an administrator"))
+        )
+        .concat([
+          "migrate",
+          "repair-columns",
+          "users create",
+          "users create-admin",
+          "users:create-admin",
+        ])
+        .filter((name, i, all) => all.indexOf(name) === i)
+        .sort()
     );
   });
 });

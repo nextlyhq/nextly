@@ -14,7 +14,6 @@
  * assigned offers Unassign.
  *
  * @module components/features/entries/review/AssignPicker
- * @experimental
  */
 
 import {
