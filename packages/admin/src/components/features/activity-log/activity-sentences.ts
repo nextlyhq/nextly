@@ -782,10 +782,62 @@ function emailDeliverySentence(item: ActivityLogItem): Sentence | undefined {
   return undefined;
 }
 
+/** How an operation's run ended, as its sentence says it. */
+const RUN_OUTCOME_WORDS: Readonly<Record<string, string>> = {
+  done: "done",
+  refused: "refused",
+  "out-of-date": "out of date",
+  held: "held for approval",
+  failed: "failed",
+};
+
+/** Why a run was refused, by its stored code, in a word or two. */
+const REFUSAL_WORDS: Readonly<Record<string, string>> = {
+  ACTING_PERSON_NOT_PERMITTED: "forbidden",
+  OPERATION_NEEDS_PERSON: "no one to act as",
+  OPERATION_NOT_TRUSTED: "not trusted",
+  OPERATION_DOOR_REFUSED: "wrong door",
+  APPROVALS_NOT_AVAILABLE: "approvals not available",
+  INVALID_INPUT: "invalid input",
+};
+
+/**
+ * ": done", ": refused (forbidden)", ": held for approval": how a run ended,
+ * and for a refusal why, where the row says and the reason has words here.
+ */
+function runOutcomeTail(
+  facts: Record<string, unknown> | undefined
+): string | undefined {
+  const outcome = textFact(facts, "outcome");
+  if (outcome === undefined || !Object.hasOwn(RUN_OUTCOME_WORDS, outcome)) {
+    return undefined;
+  }
+  const reason = textFact(facts, "reason");
+  const why =
+    outcome === "refused" &&
+    reason !== undefined &&
+    Object.hasOwn(REFUSAL_WORDS, reason)
+      ? ` (${REFUSAL_WORDS[reason]})`
+      : "";
+  return `: ${RUN_OUTCOME_WORDS[outcome]}${why}`;
+}
+
+/**
+ * An operation's run: "ran users.invite: done", named by the operation's
+ * ID, or by its command words where the row kept no ID.
+ */
+function operationRunSentence(item: ActivityLogItem): Sentence {
+  const id = textFact(item.facts, "operation");
+  const name = id ? live(id, false, undefined) : storedName(item);
+  return name
+    ? phrase("ran", name, runOutcomeTail(item.facts))
+    : phrase("ran an operation", undefined, runOutcomeTail(item.facts));
+}
+
 /**
  * The settings areas whose rows say more than "changed <area>", each with
  * its own sentence: the delivery log's work, a webhook endpoint's change,
- * and a Schema Builder save.
+ * a Schema Builder save and an operation's run.
  */
 const AREA_SENTENCES: Readonly<
   Record<string, (item: ActivityLogItem) => Sentence | undefined>
@@ -793,6 +845,7 @@ const AREA_SENTENCES: Readonly<
   "email-deliveries": emailDeliverySentence,
   webhooks: webhookSentence,
   schema: schemaSentence,
+  "operation-runs": operationRunSentence,
 };
 
 /** A settings area's row: a run, a search, or a change to the area. */
@@ -801,14 +854,16 @@ function settingsSentence(
   target: SentenceTarget | undefined
 ): Sentence | undefined {
   const { action } = item.what;
+  // An area's own sentence first: an operation's run is a run, but not a
+  // system run.
+  if (Object.hasOwn(AREA_SENTENCES, item.kind.id)) {
+    return AREA_SENTENCES[item.kind.id](item);
+  }
   if (action === "run") {
     const run = textFact(item.facts, "run");
     return run !== undefined && Object.hasOwn(RUN_PHRASES, run)
       ? phrase(RUN_PHRASES[run])
       : undefined;
-  }
-  if (Object.hasOwn(AREA_SENTENCES, item.kind.id)) {
-    return AREA_SENTENCES[item.kind.id](item);
   }
   if (!SETTINGS_AREAS.has(item.kind.id)) return undefined;
   const verb = Object.hasOwn(SETTINGS_VERBS, action)

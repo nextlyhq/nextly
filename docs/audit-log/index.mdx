@@ -184,6 +184,7 @@ reader may see. A record is shown only to someone who may read what it is about:
 | A plugin's own record | Read settings |
 | A system run (a database upgrade, a schema sync, a seed, a plugin's start-up), or the site's own writes outside a run | Read settings, whether or not they may read the collections it names |
 | A background job's run | Manage background jobs |
+| An operation's run | Read settings |
 | A scheduled release's run | Read releases |
 | A request blocked as cross-site, or a change of retention window | Owners only |
 | Anything else | Owners only |
@@ -200,6 +201,7 @@ Each settings area is read with the permission its own screen asks, never by its
 | Email delivery log | Read email deliveries |
 | Schema: Schema Builder saves | Owners only |
 | System runs | Read settings |
+| Operation runs | Read settings |
 
 A record that isn't shown to someone is left out completely: out of the list, the counts, the
 filter choices and exports, and it is refused when asked for by id. If Nextly can't work out

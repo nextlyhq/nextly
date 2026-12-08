@@ -186,6 +186,48 @@ describe("a phrase for every kind core declares", () => {
     expect(said(run("seed"))).toBe("loaded sample content");
   });
 
+  it("says an operation's run by its ID and how it ended, a refusal with why", () => {
+    const ran = (facts: Record<string, unknown>) =>
+      said(
+        sentenceOf(
+          item({
+            type: { id: "data", label: "Data and system" },
+            kind: { id: "operation-runs", label: "Operation runs" },
+            what: { action: "run" },
+            target: {
+              kind: "settings",
+              slug: "operation-runs",
+              label: "users invite",
+            },
+            facts,
+          }),
+          names
+        )
+      );
+    expect(ran({ operation: "users.invite", outcome: "done" })).toBe(
+      "ran users.invite: done"
+    );
+    expect(
+      ran({
+        operation: "users.invite",
+        outcome: "refused",
+        reason: "ACTING_PERSON_NOT_PERMITTED",
+      })
+    ).toBe("ran users.invite: refused (forbidden)");
+    expect(ran({ operation: "users.invite", outcome: "held" })).toBe(
+      "ran users.invite: held for approval"
+    );
+    expect(ran({ operation: "users.invite", outcome: "out-of-date" })).toBe(
+      "ran users.invite: out of date"
+    );
+    // A failure's code has no words of its own: the outcome alone.
+    expect(
+      ran({ operation: "users.invite", outcome: "failed", reason: "DISK_FULL" })
+    ).toBe("ran users.invite: failed");
+    // A row that kept no ID is named by its command words.
+    expect(ran({ outcome: "done" })).toBe("ran users invite: done");
+  });
+
   it("says a background job's run and a scheduled release's run under their own areas", () => {
     const runIn = (area: string, label: string, kind: string) =>
       sentenceOf(

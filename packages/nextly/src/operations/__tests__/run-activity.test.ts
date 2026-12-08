@@ -111,6 +111,7 @@ describe("the row the Activity log is handed", () => {
     );
     const [input] = vi.mocked(recordSettingsActivity).mock.calls[0] ?? [];
     expect(input).toMatchObject({
+      action: "run",
       collection: OPERATION_RUN_ACTIVITY_COLLECTION,
       entityId: "posts.publish",
       entityTitle: "posts publish",

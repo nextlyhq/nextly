@@ -1680,7 +1680,11 @@ describe("the site's data as a boundary, not a default", () => {
           door: "local",
           caller: personCaller(world, ALL_PERMISSIONS),
         },
-        { approval: recordingRules(world), site: { forAccess: () => site } }
+        {
+          activity: NO_ROWS,
+          approval: recordingRules(world),
+          site: { forAccess: () => site },
+        }
       );
       expect(outcome).toMatchObject({ status: "failed", exitCode: 1 });
     }

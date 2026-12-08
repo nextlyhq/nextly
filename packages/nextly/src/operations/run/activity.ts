@@ -102,9 +102,9 @@ export const ATTRIBUTION_DOOR_OF: Readonly<Record<Door, AttributionDoor>> =
  */
 async function recordOperationRun(row: OperationRunRow): Promise<void> {
   await recordSettingsActivity({
-    // The settings seam's verbs are create, update and delete; a run is
-    // recorded as an update, whose `operation` fact says what it was.
-    action: "update",
+    // A run, as every run row records one: its own row, which an export
+    // names "Ran".
+    action: "run",
     collection: OPERATION_RUN_ACTIVITY_COLLECTION,
     entityId: row.operation.id,
     entityTitle: row.operation.command.join(" "),

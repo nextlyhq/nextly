@@ -28,6 +28,13 @@ import {
   minute,
 } from "../../cli/__tests__/helpers/local-people";
 import { CliError } from "../../cli/errors/cli-error";
+import {
+  readerOf,
+  session,
+} from "../../domains/audit/__tests__/activity-log-viewers";
+import { csvHeader, csvRecord } from "../../domains/audit/activity-export-csv";
+import { listActivityLog } from "../../domains/audit/activity-log-read";
+import { parseActivityLogQuery } from "../../domains/audit/activity-log-query";
 import type { GateAnswer } from "../../cli/local-owner/setup-only";
 import {
   giveRole,
@@ -193,6 +200,7 @@ describe.each(getConfiguredTestDialects())(
       expect(rows).toHaveLength(1);
       expect(rows[0]).toMatchObject({
         userId: "ada",
+        action: "run",
         collection: "operation-runs",
         subjectKind: "settings",
         entryId: fixtures.create.id,
@@ -206,6 +214,28 @@ describe.each(getConfiguredTestDialects())(
       });
       // The input is a value: no row keeps it.
       expect(JSON.stringify(rows)).not.toContain("Summer menu");
+
+      // Read back through the Activity log, the row is a run of the
+      // operation named by its command words, and its export says "Ran".
+      const page = await listActivityLog(
+        n.adapter,
+        { auth: session("ada"), caller: readerOf("ada") },
+        parseActivityLogQuery(new URLSearchParams(), {
+          aiOff: false,
+          pluginFilters: [],
+        })
+      );
+      const item = page.items.find(
+        shown =>
+          shown.target?.kind === "settings" &&
+          shown.target.slug === "operation-runs"
+      );
+      if (item === undefined) throw new Error("the run's row was not read");
+      expect(item.what.action).toBe("run");
+      expect(item.target).toMatchObject({ label: "fixture-posts create" });
+      const header = csvHeader(false).split(",");
+      const cells = csvRecord(item, false).split(",");
+      expect(cells[header.indexOf(`"Action"`)]).toBe(`"Ran"`);
     });
 
     it("records a change refused for a missing permission, with no plan and the refusal's code", async () => {
