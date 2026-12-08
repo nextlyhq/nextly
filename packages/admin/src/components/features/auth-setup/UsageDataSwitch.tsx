@@ -35,7 +35,12 @@ export function UsageDataSwitch({
   const lineId = useId();
   const lockId = useId();
   return (
-    <div className="grid gap-5 border-t border-border pt-6">
+    // `data-slot` names the block for checks scoped to it, such as an
+    // accessibility scan of the switch alone.
+    <div
+      data-slot="usage-data-switch"
+      className="grid gap-5 border-t border-border pt-6"
+    >
       <div className="flex items-start gap-3">
         <Switch
           id={id}
