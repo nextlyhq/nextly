@@ -1114,6 +1114,39 @@ describe("the site's data as a boundary, not a default", () => {
     ).toEqual(["4", undefined]);
   });
 
+  it("judges a Single's write by the option its call selects the Single with: `slug` for an update, `single` for a restore", async () => {
+    const fake = fakeNextly();
+    const outcome = await runWith(
+      fake.nextly,
+      () => Promise.resolve(),
+      async n => {
+        // Each writes the footer, whatever its other option says.
+        await n.updateSingle({
+          single: "site-settings",
+          slug: "footer",
+          data: { title: "B", _rev: "9" },
+        } as never);
+        await (
+          n.versions as unknown as { restore(a: unknown): Promise<unknown> }
+        ).restore({
+          single: "footer",
+          slug: "site-settings",
+          versionNo: 1,
+          _rev: "9",
+        });
+        return { id: "128" };
+      },
+      { single: "site-settings", rev: "4" }
+    );
+    expect(outcome).toMatchObject({ status: "done" });
+    expect(fake.calls.map(c => c.method)).toEqual([
+      "updateSingle",
+      "versions.restore",
+    ]);
+    expect((fake.calls[0]?.args.data as { _rev?: string })._rev).toBe("9");
+    expect(fake.calls[1]?.args._rev).toBe("9");
+  });
+
   it("hands the version the plan read to the write of the plan's own entry, and to no other", async () => {
     const fake = fakeNextly();
     const outcome = await runWith(

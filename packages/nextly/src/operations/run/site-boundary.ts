@@ -156,11 +156,16 @@ function listed(bounds: Bounds): boolean {
 }
 
 /** Whether `ref`, a document as a call names it, is the plan's own target: its entry by id, or its Single. */
-function isTarget(bounds: Bounds, ref: unknown): boolean {
+function isTarget(bounds: Bounds, ref: unknown, call?: string): boolean {
   const version = bounds.version;
   if (version === undefined || !isRecord(ref)) return false;
   if ("single" in version) {
-    return ref.single === version.single || ref.slug === version.single;
+    // A call that writes a Single in place selects it by one option of its
+    // own: judged by that one alone, whatever the other says.
+    const by = call === undefined ? undefined : SINGLE_SELECTORS.get(call);
+    return by === undefined
+      ? ref.single === version.single || ref.slug === version.single
+      : ref[by] === version.single;
   }
   return ref.collection === version.collection && namedId(ref) === version.id;
 }
@@ -171,8 +176,14 @@ function isTarget(bounds: Bounds, ref: unknown): boolean {
  * (`documents[].document`, `assignments[].document`) it acts on, as the
  * workflow calls name them.
  */
-function namesTarget(bounds: Bounds, args: Record<string, unknown>): boolean {
-  if (isTarget(bounds, args) || isTarget(bounds, args.document)) return true;
+function namesTarget(
+  bounds: Bounds,
+  call: string,
+  args: Record<string, unknown>
+): boolean {
+  if (isTarget(bounds, args, call) || isTarget(bounds, args.document)) {
+    return true;
+  }
   return [args.documents, args.assignments].some(
     list =>
       Array.isArray(list) &&
@@ -194,7 +205,7 @@ function targetVersionIn(
 ): VersionCarrier | undefined {
   // Only a call naming the target in its options themselves writes it in
   // place, where the version can be handed.
-  if (!isTarget(bounds, args)) return undefined;
+  if (!isTarget(bounds, args, call)) return undefined;
   const carriers =
     bounds.version !== undefined && "single" in bounds.version
       ? SINGLE_CARRIERS
@@ -213,6 +224,15 @@ type VersionCarrier = "data" | "call" | "none";
 const SINGLE_CARRIERS: ReadonlyMap<string, VersionCarrier> = new Map([
   ["updateSingle", "data"],
   ["versions.restore", "call"],
+]);
+
+/**
+ * The option each call writing a Single in place selects it by: an update
+ * by `slug`, a restore by `single`.
+ */
+const SINGLE_SELECTORS: ReadonlyMap<string, "slug" | "single"> = new Map([
+  ["updateSingle", "slug"],
+  ["versions.restore", "single"],
 ]);
 
 /** For an entry: its saves, a restore of it, and a delete, which takes no version. */
@@ -303,7 +323,7 @@ function uncarried(
   read: boolean
 ): string | undefined {
   return !read &&
-    namesTarget(bounds, args) &&
+    namesTarget(bounds, call, args) &&
     targetVersionIn(bounds, call, args) === undefined
     ? "a write of the plan's own target that can't be held to the version the plan read"
     : undefined;
