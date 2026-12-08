@@ -147,6 +147,32 @@ describe("a row's sentence", () => {
     expect(lines[8]).toContain("Failed");
   });
 
+  it("leads the site's own switch-off of a webhook with System, and a person's change with the person", () => {
+    const webhook = {
+      type: { id: "settings", label: "Settings" },
+      kind: { id: "webhooks", label: "Webhooks" },
+      what: { action: "update" },
+      target: { kind: "settings", slug: "webhooks" },
+    } as const;
+    renderList([
+      systemRetention({
+        ...webhook,
+        id: "activity:hook-1",
+        record: "activity",
+        changedFields: ["enabled"],
+        facts: { operation: "switched-off", failures: 5, status: 503 },
+      }),
+      personSave({ ...webhook, changedFields: ["url", "headers"] }),
+    ]);
+    const sentences = screen
+      .getAllByRole("listitem")
+      .map(row => row.querySelector("p")?.textContent);
+    expect(sentences).toEqual([
+      "System switched off a webhook after 5 failed deliveries in a row",
+      "Sara Malik changed a webhook: URL, headers",
+    ]);
+  });
+
   it("splits an automation from the person the read says it ran as, keeping a name that holds “, for ”", () => {
     renderList([
       automationRun({

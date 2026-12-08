@@ -10,6 +10,7 @@
  */
 
 import { loadProgramEnvironment } from "./environment";
+import { runRefusal } from "./errors/run-refusal";
 import { createProgram } from "./program";
 
 /**
@@ -58,6 +59,8 @@ export async function runCli(argv: readonly string[]): Promise<void> {
       reportCliError(error, { verbose: globals.verbose === true });
     }
 
-    process.exit(1);
+    // A refusal of the run itself (database settings that name two databases, refused as the
+    // first line names the database) ends it with 2, as it does from inside a command.
+    process.exit(runRefusal() === undefined ? 1 : 2);
   }
 }

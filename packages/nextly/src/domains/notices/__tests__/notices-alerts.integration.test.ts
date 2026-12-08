@@ -367,9 +367,16 @@ describe.each(getConfiguredTestDialects())("Inbox alerts (%s)", dialect => {
       occurrence: "1",
       data: { title: "Email" },
     });
-    // Every kind she receives out of her Inbox; one that can be emailed
-    // keeps its email on, as a critical one must.
+    // Every kind she receives out of her Inbox that she may take out of it;
+    // one that can be emailed keeps its email on, as a critical one must. A
+    // critical kind that is never emailed has its in-app switch locked: it
+    // always reaches her there, so it stays.
+    const kept: string[] = [];
     for (const row of await notices.settingsOf(alice)) {
+      if (row.locked.inApp && row.emailTiming === null) {
+        kept.push(row.kind);
+        continue;
+      }
       await notices.updateSetting(
         alice,
         row.kind,
@@ -378,7 +385,9 @@ describe.each(getConfiguredTestDialects())("Inbox alerts (%s)", dialect => {
           : { inApp: false, email: true }
       );
     }
-    expect(await notices.kinds(alice)).toEqual([]);
+    expect((await notices.kinds(alice)).map(kind => kind.key).sort()).toEqual(
+      kept.sort()
+    );
     fixedNow.add("s1");
     // Nothing to show her, and her read still closes it, so retention can
     // remove it in time.

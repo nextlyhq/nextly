@@ -48,6 +48,7 @@
   "DATABASE_DIALECT_INVALID": "`DB_DIALECT` names a database Nextly does not support.",
   "DATABASE_DIALECT_UNKNOWN": "The database type could not be told from `DATABASE_URL`, and `DB_DIALECT` is not set.",
   "DATABASE_NOT_BASELINED": "The database already has tables but no migration history, and the first migration starts from an empty database.",
+  "DATABASE_SETTINGS_DISAGREE": "`DB_DIALECT` names one kind of database and `DATABASE_URL` is the address of another, so the command stopped before opening either.",
   "DATABASE_UNREACHABLE": "The command could not connect to the database `DATABASE_URL` names.",
   "DATABASE_URL_MISSING": "`DATABASE_URL` is not set, so the command has no database to use.",
   "DATABASE_VERSION_UNSUPPORTED": "The database server is older than the oldest version Nextly supports for its dialect.",

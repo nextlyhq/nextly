@@ -27,6 +27,9 @@ export type ServiceType =
   | "webhooks"
   | "jobs"
   | "generalSettings"
+  // The site's "Share anonymous usage data" switch; its handler owns its auth
+  // (@experimental).
+  | "usageData"
   | "languages"
   | "pluginSettings"
   | "previewLinks"

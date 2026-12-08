@@ -861,6 +861,13 @@ exports[`each code, as a command ends with it > DATABASE_NOT_BASELINED 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/database-not-baselined  (DATABASE_NOT_BASELINED)"
 `;
 
+exports[`each code, as a command ends with it > DATABASE_SETTINGS_DISAGREE 1`] = `
+"✗ \`DB_DIALECT\` is \`sqlite\`, and \`DATABASE_URL\` is a PostgreSQL address. Nothing was opened or created.
+  Why:  The two settings name different databases. Opened as SQLite, the address would be read as the name of a file to create.
+  Next: To use the PostgreSQL database, set \`DB_DIALECT=postgresql\`. To use SQLite, set \`DATABASE_URL\` to its address, such as \`file:./data/nextly.db\`.
+  Docs: https://nextlyhq.com/docs/cli/errors/database-settings-disagree  (DATABASE_SETTINGS_DISAGREE)"
+`;
+
 exports[`each code, as a command ends with it > DATABASE_UNREACHABLE 1`] = `
 "✗ The command could not connect to the PostgreSQL database.
   Why:  connect ECONNREFUSED 127.0.0.1:5432
