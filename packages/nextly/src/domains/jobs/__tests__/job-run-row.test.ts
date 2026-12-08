@@ -10,7 +10,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import * as systemRun from "../../audit/system-run";
 import { endSetAsideJobIn, recordJobRunIn } from "../job-run-row";
-import { jobRunOwnerState, type JobsTx } from "../jobs-repository";
+import { jobRunOwnerState } from "../job-run-owner";
+import type { JobsTx } from "../jobs-repository";
 
 const DB = { drizzle: true };
 const tx = { getDrizzle: () => DB } as unknown as JobsTx;

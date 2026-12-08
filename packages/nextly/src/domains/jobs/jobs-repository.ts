@@ -45,9 +45,10 @@ import {
   recordJobRunIn,
   type JobRunEnd,
 } from "./job-run-row";
+import { JOBS_TABLE } from "./jobs-table";
 import { MAX_PORTABLE_KEY_LENGTH } from "./portable-key";
 
-const JOBS = "nextly_jobs";
+const JOBS = JOBS_TABLE;
 
 /** The longest value every supported dialect can store in an indexed column. */
 
@@ -1226,24 +1227,6 @@ export class JobsRepository {
     );
     return affected > 0;
   }
-}
-
-/**
- * Whether job `id` is still going (waiting, or held by a runner), has ended
- * (done, failed or cancelled), or is gone: what a start asks before it
- * records a job's kept run counts as stopped.
- */
-export async function jobRunOwnerState(
-  db: Pick<JobsDatabase, "select">,
-  id: string
-): Promise<"live" | "ended" | "gone"> {
-  const [row] = await db.select<{ state: JobState }>(JOBS, {
-    columns: ["state"],
-    where: { and: [{ column: "id", op: "=", value: id }] },
-    limit: 1,
-  });
-  if (row === undefined) return "gone";
-  return row.state === "pending" || row.state === "running" ? "live" : "ended";
 }
 
 /**

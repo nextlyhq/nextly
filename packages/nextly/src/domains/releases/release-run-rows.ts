@@ -22,7 +22,6 @@
  * @module domains/releases/release-run-rows
  */
 
-import type { ReleaseState } from "../../schemas/releases/types";
 import {
   appSystemRunTarget,
   endSetAsideRunIn,
@@ -37,7 +36,6 @@ import {
 } from "../audit/system-run";
 
 import { latestScheduleOf, type ReleaseStopReason } from "./release-events";
-import { RELEASES_TABLE } from "./release-tables";
 import type { ReleaseRow, ReleasesTxApi } from "./releases-repository";
 
 /** How a settle ended a release's run. */
@@ -198,32 +196,4 @@ export async function endSetAsideReleaseIn(
         ),
     }
   );
-}
-
-/**
- * Whether release `releaseId` is still going (a draft or scheduled, held or
- * waiting for its next pass), has ended (published, stopped or cancelled),
- * or is gone: what a start asks before it records a release's kept run
- * counts as stopped.
- */
-export async function releaseRunOwnerState(
-  db: {
-    select<T = unknown>(
-      table: string,
-      options?: {
-        columns?: string[];
-        where?: { and: { column: string; op: "="; value: string }[] };
-        limit?: number;
-      }
-    ): Promise<T[]>;
-  },
-  releaseId: string
-): Promise<"live" | "ended" | "gone"> {
-  const [row] = await db.select<{ state: ReleaseState }>(RELEASES_TABLE, {
-    columns: ["state"],
-    where: { and: [{ column: "id", op: "=", value: releaseId }] },
-    limit: 1,
-  });
-  if (row === undefined) return "gone";
-  return row.state === "draft" || row.state === "scheduled" ? "live" : "ended";
 }

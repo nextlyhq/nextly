@@ -57,8 +57,10 @@ import {
 import { consoleLogger, SYSTEM_CONTEXT, type Logger } from "../../shared/types";
 import { isWriteIntegrityFailure } from "../../shared/write-integrity";
 import { isMissingTable } from "../field-groups/migration/session";
+import { jobRunOwnerState } from "../jobs/job-run-owner";
 import { MetaService } from "../meta/services/meta-service";
 import type { RELEASE_ACTIVITY_COLLECTION } from "../releases/release-activity";
+import { releaseRunOwnerState } from "../releases/release-run-owner";
 
 import { keepDeclaredFacts } from "./activity-types";
 import type { DeploymentAttribution } from "./attribution";
@@ -1437,20 +1439,17 @@ async function settledByOwner(
 
 /**
  * Whether the job or release a carried run belongs to is still going, has
- * ended, or is gone. Read through the owners' own repositories, loaded when
- * asked: they record through this module.
+ * ended, or is gone. Read through the owners' own leaves, which load nothing
+ * of their domains.
  */
 async function ownerStateOf(
   target: SystemRunTarget,
   kind: "job" | "scheduled-run",
   id: string
 ): Promise<"live" | "ended" | "gone"> {
-  if (kind === "job") {
-    const { jobRunOwnerState } = await import("../jobs/jobs-repository");
-    return jobRunOwnerState(target.adapter, id);
-  }
-  const { releaseRunOwnerState } = await import("../releases/release-run-rows");
-  return releaseRunOwnerState(target.adapter, id);
+  return kind === "job"
+    ? jobRunOwnerState(target.adapter, id)
+    : releaseRunOwnerState(target.adapter, id);
 }
 
 /** Counts a marker kept, as a run holds them. */

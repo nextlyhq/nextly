@@ -11,11 +11,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import * as systemRun from "../../audit/system-run";
 import * as releaseEvents from "../release-events";
-import {
-  endSetAsideReleaseIn,
-  openReleaseRuns,
-  releaseRunOwnerState,
-} from "../release-run-rows";
+import { releaseRunOwnerState } from "../release-run-owner";
+import { endSetAsideReleaseIn, openReleaseRuns } from "../release-run-rows";
 import type { ReleasesTxApi } from "../releases-repository";
 
 const DB = { drizzle: true };
