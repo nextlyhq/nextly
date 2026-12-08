@@ -58,6 +58,13 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
 const auth = (): AuthService =>
   app().getService("authService") as unknown as AuthService;
 
+/** The service's logger, which it keeps to itself, for a test to watch. */
+const loggerOf = (
+  service: AuthService
+): { warn: (...args: unknown[]) => void } =>
+  (service as unknown as { logger: { warn: (...args: unknown[]) => void } })
+    .logger;
+
 /** Invite `name` as `actor` would, returning the new account's id and the link's token. */
 async function invite(
   name: string,
@@ -73,7 +80,7 @@ async function invite(
   if (link === undefined) throw new Error("no invite was minted");
   const token = new URL(link).searchParams.get("token");
   if (token === null) throw new Error(`no token in ${link}`);
-  return { userId: String(created.user.id), token };
+  return { userId: String(created.id), token };
 }
 
 /** Who the stored invite for `userId` names as its sender. */
@@ -206,10 +213,13 @@ describe.each(getConfiguredTestDialects())(
       await app().adapter.delete("users", {
         and: [{ column: "id", op: "=", value: "sara" }],
       });
+      const warn = vi.spyOn(loggerOf(auth()), "warn");
 
       await auth().acceptInvite(token, PASSWORD);
 
       expect(await storedAcceptances()).toEqual([]);
+      // Nobody to tell is not a failed write: nothing was attempted.
+      expect(warn).not.toHaveBeenCalled();
     });
 
     it("keeps the acceptance when the item cannot be written, and logs it", async () => {
@@ -223,14 +233,7 @@ describe.each(getConfiguredTestDialects())(
         container.get<NoticesService>("noticesService"),
         "record"
       ).mockRejectedValue(new Error("notices are down"));
-      const warn = vi.spyOn(
-        (
-          auth() as unknown as {
-            logger: { warn: (...args: unknown[]) => void };
-          }
-        ).logger,
-        "warn"
-      );
+      const warn = vi.spyOn(loggerOf(auth()), "warn");
 
       await expect(auth().acceptInvite(token, PASSWORD)).resolves.toEqual({
         userId,
