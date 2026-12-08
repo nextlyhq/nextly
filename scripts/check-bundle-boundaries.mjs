@@ -158,16 +158,13 @@ export function chunkGraph(distDir) {
   for (const file of filesUnder(distDir, name => /\.m?js$/.test(name))) {
     const rel = relative(distDir, file).split("\\").join("/");
     const code = readFileSync(file, "utf8");
-    const imports = { static: [], dynamic: [] };
-    walk(parseSource(code, file).program, node => {
-      const source = literalText(node.source);
-      if (!source?.startsWith(".")) return;
-      const target = posix.normalize(posix.join(posix.dirname(rel), source));
-      if (node.type === "ImportExpression") imports.dynamic.push(target);
-      else if (/^(Import|Export\w*)Declaration$/.test(node.type))
-        imports.static.push(target);
-    });
-    graph.set(rel, { code, file, ...imports });
+    const { eager, lazy } = chunkSpecifiers(code, file);
+    // The graph's edges are the chunk's relative specifiers, resolved to dist paths.
+    const local = specifiers =>
+      [...specifiers]
+        .filter(source => source.startsWith("."))
+        .map(source => posix.normalize(posix.join(posix.dirname(rel), source)));
+    graph.set(rel, { code, file, static: local(eager), dynamic: local(lazy) });
   }
   return graph;
 }
