@@ -36,11 +36,11 @@ import {
   resolveSingleDocumentId,
   singleDocumentEditable,
 } from "../../singles/services/single-document-access";
-import { rowKeys } from "../shared-structure";
 import {
   AUTHORIZATION_CONCURRENCY,
   inBoundedBatches,
 } from "../services/translation-worklist-service";
+import { rowKeys } from "../shared-structure";
 
 import { applyComponentUpdateRules } from "./component-field-access";
 import {
@@ -289,15 +289,18 @@ export async function mayUpdateInEach(
   if (source.kind === "single") {
     // Sets its own rule language, as the Single's update does, which asks its
     // rule once too.
-    const editable = await inBoundedBatches(ids, AUTHORIZATION_CONCURRENCY, () =>
-      singleDocumentEditable(source.slug, {
-        user,
-        routeAuthorized: false,
-        locale,
-        actor: authenticatedScope,
-        request: caller.request,
-        context: caller.context,
-      })
+    const editable = await inBoundedBatches(
+      ids,
+      AUTHORIZATION_CONCURRENCY,
+      () =>
+        singleDocumentEditable(source.slug, {
+          user,
+          routeAuthorized: false,
+          locale,
+          actor: authenticatedScope,
+          request: caller.request,
+          context: caller.context,
+        })
     );
     return new Map(ids.map((id, at) => [id, editable[at] === true]));
   }

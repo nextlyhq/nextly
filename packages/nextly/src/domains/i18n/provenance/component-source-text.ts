@@ -16,6 +16,7 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
 import { getService } from "../../../di";
 import { STORAGE_FORMAT } from "../../../schemas/storage-format";
+import { addressableFields } from "../../../shared/addressable-fields";
 import { extractFieldGroupReferences } from "../../field-groups/storage/field-group-field-type";
 import { overlayTexts } from "../pipeline/document-texts";
 import { unitProvenancePath } from "../pipeline/unit-address";
@@ -153,8 +154,13 @@ async function componentTextsOf(
   >
 ): Promise<ComponentTexts[]> {
   const out: ComponentTexts[] = [];
+  // The shapes were read through a group with no name (`componentFieldShapesOf`),
+  // so the definitions are looked up through it too: the placement it holds is
+  // stored where the group sits, and is named in the flattened fields, never in
+  // the top-level ones.
+  const addressable = addressableFields(args.fields);
   for (const [field, shape] of args.shapes) {
-    const def = fieldNamed(args.fields, field);
+    const def = fieldNamed(addressable, field);
     if (def === undefined) continue;
     const { single, many } = extractFieldGroupReferences(def);
     const slugs = many ?? (single === undefined ? [] : [single]);
