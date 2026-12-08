@@ -226,7 +226,10 @@ export function generateSqliteCoreTableStatements(): string[] {
       "uploaded_by" TEXT REFERENCES "users"("id") ON DELETE CASCADE,
       "uploaded_at" INTEGER NOT NULL DEFAULT (unixepoch()),
       "updated_at" INTEGER NOT NULL DEFAULT (unixepoch()),
-      "sha256" TEXT
+      "sha256" TEXT,
+      "thumbnail_96_url" TEXT,
+      "thumbnail_320_url" TEXT,
+      "main_color" TEXT
     )`,
     `CREATE INDEX IF NOT EXISTS "media_uploaded_by_idx"
       ON "media" ("uploaded_by")`,

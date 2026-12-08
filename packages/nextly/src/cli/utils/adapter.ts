@@ -21,8 +21,9 @@ import {
 import { dialectFromUrl } from "../../shared/lib/env";
 import { DIALECTS } from "../../shared/lib/stated-dialect";
 import { reportDryRun } from "../dry-run";
-import { announceMode } from "../environment";
+import { announceMode, runSettingsRefusal } from "../environment";
 import { connectionFailure, databaseEnvError } from "../errors/areas/database";
+import type { CliError } from "../errors/cli-error";
 import { runToHold } from "../local-owner/setup-only";
 import { endAtProbe } from "../startup-probe";
 
@@ -77,7 +78,16 @@ export interface DatabaseEnvValidation {
    * The first thing to fix, when invalid: what the CLI's error code is chosen by, so the code
    * never depends on the wording of `errors`.
    */
-  problem?: "url-missing" | "dialect-undetected" | "dialect-invalid";
+  problem?:
+    | "url-missing"
+    | "dialect-undetected"
+    | "dialect-invalid"
+    | "settings-disagree";
+  /**
+   * Where `problem` is `settings-disagree`: the run's refusal of them (`runSettingsRefusal`),
+   * which names both settings.
+   */
+  refusal?: CliError;
   /** Detected dialect */
   dialect?: SupportedDialect;
   /** Database URL */
@@ -129,6 +139,17 @@ export function validateDatabaseEnv(): DatabaseEnvValidation {
   // Every command that reaches a database checks its settings here first, so
   // this is where the run names its database, its mode and where its URL came from.
   announceMode();
+  // Settings naming two different databases are refused here, before anything
+  // opens either, and reported as any missing setting is.
+  const refusal = runSettingsRefusal();
+  if (refusal !== undefined) {
+    return {
+      valid: false,
+      errors: [refusal.what],
+      problem: "settings-disagree",
+      refusal,
+    };
+  }
   const errors: string[] = [];
   let problem: DatabaseEnvValidation["problem"];
   const databaseUrl = process.env.DATABASE_URL;
@@ -251,6 +272,10 @@ async function connectCliAdapter(
   // A command may connect without the settings check first, as
   // `plugins install` does; it names its database here instead (once a run).
   announceMode();
+  // And settings naming two different databases are refused here, before the
+  // driver is loaded: SQLite would create a file named after a server's address.
+  const refusal = runSettingsRefusal();
+  if (refusal !== undefined) throw refusal;
   const { dialect, databaseUrl } = cliTarget(options);
   options.logger?.debug(`Creating ${dialect} adapter...`);
   const missing = readOnly

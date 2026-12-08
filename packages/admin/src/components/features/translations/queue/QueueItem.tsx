@@ -481,8 +481,12 @@ function LoadedItem(props: LoadedItemProps): JSX.Element {
   };
 
   // A translation kept as it stands is marked reviewed: the field is no
-  // longer out of date, and the run moves on as a save makes it.
+  // longer out of date, and the run moves on as a save makes it. The field
+  // stays editable while the request is on its way, so it may no longer be
+  // clean once it is answered: words typed since are unsaved, and the item
+  // stays for them, as it does after Save anyway.
   const keptAndMoveOn = () => {
+    if (rows.some(({ name }) => form.getFieldState(name).isDirty)) return;
     leaveGuard.current?.();
     onSaved();
   };

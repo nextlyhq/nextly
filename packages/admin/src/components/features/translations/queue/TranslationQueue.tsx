@@ -45,6 +45,7 @@ import { entryKeys } from "@admin/services/entryApi";
 import {
   flattenQueueItems,
   itemKeyOf,
+  nextArrivedItem,
   nextItemAfter,
   type QueueDocumentFields,
   type QueueItemKey,
@@ -371,17 +372,19 @@ export function TranslationQueue({
       // and never more than a bounded number in one go. The queue is
       // refreshed once they are in, so the refresh cannot cancel them.
       const loaded = query.data?.pages.length ?? 0;
+      // The run's earlier saves, each with the count of pages asked for when
+      // it took, as this render held them. The save just made is not among
+      // them: its own key is set aside by name.
+      const savedBefore =
+        active === undefined ? undefined : removedByLanguage.get(active);
       const onward = async (): Promise<QueueItemKey | undefined> => {
         for (let read = 0; read < PAGES_PER_ADVANCE; read += 1) {
           const result = await query.fetchNextPage();
-          const arrived = flattenQueueItems(
-            (result.data?.pages.slice(loaded) ?? []).flatMap(
-              page => page.items as QueueDocumentFields[]
-            )
-          ).find(item => {
-            const arrivedKey = itemKeyOf(item);
-            return arrivedKey !== key && !removedKeys.has(arrivedKey);
-          });
+          const arrived = nextArrivedItem(
+            result.data?.pages.slice(loaded) ?? [],
+            key,
+            savedBefore
+          );
           if (arrived !== undefined) return arrived;
           if (result.isError || !result.hasNextPage) return undefined;
         }

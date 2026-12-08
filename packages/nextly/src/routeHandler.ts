@@ -122,6 +122,12 @@ import { getSchemaJournal } from "./api/schema-journal";
 import { getTranslationQueue } from "./api/translation-queue";
 import { getTranslationWorklist } from "./api/translations";
 import {
+  dismissUsageNotice,
+  getUsageData,
+  getUsageNotice,
+  updateUsageData,
+} from "./api/usage-data";
+import {
   deleteWidgetLayout,
   getWidgetLayout,
   putWidgetLayout,
@@ -459,6 +465,8 @@ export const DIRECT_DISPATCH_SERVICES: ReadonlySet<string> = new Set<string>([
   "ai",
   "jobs",
   "generalSettings",
+  // The usage-data switch (`/api/usage-data`).
+  "usageData",
   "languages",
   "previewLinks",
   "previewUrl",
@@ -528,6 +536,37 @@ async function handleGeneralSettingsRequest(
         status: 405,
         headers: { "Content-Type": "application/json" },
       });
+  }
+}
+
+/**
+ * Delegate a usage-data request to its handler, which manages its own auth
+ * and body (`/api/usage-data` and its notice, @experimental). The notice's
+ * two paths are told apart by the parsed method, then each takes one verb;
+ * the bare path keeps the switch's two.
+ */
+async function handleUsageDataRequest(
+  req: Request,
+  httpMethod: string,
+  method: string | undefined
+): Promise<Response> {
+  if (method === "getUsageNotice") {
+    return httpMethod === "GET"
+      ? getUsageNotice(req)
+      : methodNotAllowed(req, ["GET"]);
+  }
+  if (method === "dismissUsageNotice") {
+    return httpMethod === "POST"
+      ? dismissUsageNotice(req)
+      : methodNotAllowed(req, ["POST"]);
+  }
+  switch (httpMethod) {
+    case "GET":
+      return getUsageData(req);
+    case "PATCH":
+      return updateUsageData(req);
+    default:
+      return methodNotAllowed(req, ["GET", "PATCH"]);
   }
 }
 
@@ -1892,6 +1931,11 @@ async function serveServiceRequest(
   // ==================== GENERAL SETTINGS DIRECT DISPATCH ====================
   if (service === "generalSettings") {
     return handleGeneralSettingsRequest(req, httpMethod);
+  }
+
+  // ==================== USAGE DATA DIRECT DISPATCH ====================
+  if (service === "usageData") {
+    return handleUsageDataRequest(req, httpMethod, method);
   }
 
   // ==================== DASHBOARD DIRECT DISPATCH ====================
