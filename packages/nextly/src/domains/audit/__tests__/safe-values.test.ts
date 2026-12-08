@@ -227,7 +227,6 @@ describe("each entry is the kind it says", () => {
 
   it("each switch: a boolean column on every dialect, in a settings namespace", () => {
     const switches = SAFE_VALUE_LIST.filter(each => each.kind === "switch");
-    expect(switches).toHaveLength(3);
     for (const entry of switches) {
       if (entry.kind !== "switch") continue;
       expect(Object.keys(SETTINGS_ACTIVITY_KINDS)).toContain(entry.at);
@@ -238,6 +237,8 @@ describe("each entry is the kind it says", () => {
         ).toBe(BOOLEAN_TYPES[dialect]);
       }
     }
+    // The three this release lists; a fourth is added only with sign-off.
+    expect(switches).toHaveLength(3);
   });
 
   it("the site name: the general settings' own name column", () => {
