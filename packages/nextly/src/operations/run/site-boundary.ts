@@ -515,7 +515,11 @@ function boundedCall(
     try {
       args = given.map(value => ownArgument(value));
     } catch (error) {
-      return Promise.reject(error);
+      return Promise.reject(
+        error instanceof Error
+          ? error
+          : refused("an option of the call could not be read", call)
+      );
     }
     const why =
       ledgerRefusal(ledger, !read || createsOnRead(name, args[0])) ??
