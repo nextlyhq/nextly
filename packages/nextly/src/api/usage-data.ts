@@ -29,7 +29,6 @@ import {
 import { toNextlyAuthError } from "../auth/middleware/to-nextly-error";
 import { actorFromAuthContext } from "../auth/request-actor";
 import { getService } from "../di/service-access";
-import { checkTransaction } from "../domains/audit/retention-window-check";
 import {
   SYSTEM_READ_POLICY,
   SYSTEM_WRITE_POLICY,
@@ -38,6 +37,7 @@ import { recordUsageSwitchChange } from "../domains/usage-data/activity";
 import {
   changeUsageSwitch,
   readUsageSwitch,
+  usageSwitchTransaction,
 } from "../domains/usage-data/switch";
 import { NextlyError } from "../errors/nextly-error";
 import { getCachedNextly } from "../init";
@@ -111,8 +111,9 @@ export const updateUsageData = withErrorHandler(async (req: Request) => {
     {
       meta: getService("metaService"),
       // One transaction for the switch and its activity row, so the row
-      // commits with the change and one that cannot be written undoes it.
-      transaction: checkTransaction(getService("adapter")),
+      // commits with the change and one that cannot be written undoes it,
+      // run again by the adapter when it loses a deadlock.
+      transaction: usageSwitchTransaction(getService("adapter")),
       recordChange: recordUsageSwitchChange,
     },
     {

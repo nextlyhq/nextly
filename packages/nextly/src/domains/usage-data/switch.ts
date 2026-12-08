@@ -24,6 +24,7 @@
 
 import { randomUUID } from "node:crypto";
 
+import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { z } from "zod";
 
 import type { RequestActor } from "../../auth/request-actor";
@@ -140,6 +141,35 @@ export async function readUsageSwitch(
     usageLock(env),
   ]);
   return stateOf(storedSwitchOf(entry), env, lockedBy);
+}
+
+/**
+ * How many times a change that lost to one made at the same moment is run
+ * again. Each runs after the adapter's wait, longer each time, by when the
+ * winner has committed and the run again finds its row.
+ */
+const LOST_RACE_RETRIES = 3;
+
+/**
+ * The transaction a switch change runs in: the adapter's own, so a deadlock
+ * or a serialization failure is run again under the adapter's one retry
+ * policy, handing the work the transaction's Drizzle handle, on which the
+ * switch and its activity row are both written.
+ *
+ * Two first changes of an unset switch have no row to lock, and on MySQL
+ * each locked read takes a gap lock the other's insert then waits on: one is
+ * ended as a deadlock. Run again, it finds the winner's row and changes and
+ * records nothing, or is told to reload.
+ *
+ * @experimental
+ */
+export function usageSwitchTransaction(
+  adapter: Pick<DrizzleAdapter, "transaction">
+): UsageSwitchChangeDeps["transaction"] {
+  return work =>
+    adapter.transaction(tx => work(tx.getDrizzle()), {
+      retryCount: LOST_RACE_RETRIES,
+    });
 }
 
 /** What {@link changeUsageSwitch} reads and writes through. */

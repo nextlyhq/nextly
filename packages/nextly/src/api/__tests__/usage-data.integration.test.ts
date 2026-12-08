@@ -408,6 +408,33 @@ for (const dialect of getConfiguredTestDialects()) {
       expect(unseen.text).not.toContain("usage-data");
     });
 
+    it("settles two first changes sent at once: one changes and records, the other is told it is already so or to reload, never a server error", async () => {
+      // Both find the switch unset, so neither has a row to lock; on MySQL
+      // each locked read takes a gap lock the other's insert then waits on.
+      // Several rounds, since which way a race falls varies.
+      for (let round = 0; round < 8; round++) {
+        await meta.delete(USAGE_META_KEYS.enabled);
+        const rowsBefore = (await usageRows()).length;
+        const answers = await Promise.all([
+          rest("PATCH", updater.headers, { enabled: false }),
+          rest("PATCH", updater.headers, { enabled: false }),
+        ]);
+        const statuses = answers.map(answer => answer.status).sort();
+        expect(
+          statuses.every(status => status === 200 || status === 409),
+          `round ${round}: ${statuses.join(", ")} ${answers.map(answer => answer.text).join(" | ")}`
+        ).toBe(true);
+        const turned = answers.filter(
+          answer => answer.body.message === "Usage data turned off."
+        );
+        expect(turned, `round ${round}`).toHaveLength(1);
+        expect(await usageRows(), `round ${round}`).toHaveLength(
+          rowsBefore + 1
+        );
+        expect(await storedSwitch()).toMatchObject({ enabled: false });
+      }
+    });
+
     it("refuses a change from a person who may only read settings, and nothing moves", async () => {
       const answer = await rest("PATCH", reader.headers, { enabled: false });
       expect(answer.status).toBe(403);
