@@ -17,6 +17,7 @@ import {
   SKIP_DATE_FORMATTING_HEADER,
 } from "../../api/response-shapes";
 import type { NextlyServiceConfig } from "../../di/register";
+import { lockActivityActor } from "../../domains/audit/activity-actor-lock";
 import {
   announcePluginSettingsChange,
   recordPluginSettingsChange,
@@ -135,6 +136,14 @@ export async function dispatchPluginSettings(
     // credentials, and the row commits with the change or not at all.
     const changedKeys = await service.set(body as Record<string, unknown>, {
       actorUserId: readAuthenticatedUser()?.id,
+      // The person first, before the store claims any settings row
+      // (`lockActivityActor`).
+      firstInTransaction: tx => {
+        const { adapter } = container as unknown as {
+          adapter: { dialect: SupportedDialect };
+        };
+        return lockActivityActor(tx, actor, adapter, adapter.dialect);
+      },
       inTransaction: (tx, keys) =>
         recordPluginSettingsChange(tx, {
           plugin: pluginName,

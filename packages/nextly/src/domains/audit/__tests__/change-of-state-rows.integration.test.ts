@@ -407,6 +407,34 @@ describe.each(getConfiguredTestDialects())(
       ]);
     });
 
+    it("records a person's own edit made through their API key as the key's", async () => {
+      const i = await boot(dialect);
+      const apiKeys = i.t.getService("apiKeyService") as unknown as {
+        createApiKey: (
+          userId: string,
+          input: { name: string; tokenType: string; expiresIn: string }
+        ) => Promise<{ key: string; meta: { id: string } }>;
+      };
+      const { key, meta } = await apiKeys.createApiKey(i.person, {
+        name: "profile sync",
+        tokenType: "full-access",
+        expiresIn: "unlimited",
+      });
+      const before = await securityRows(i.t, ["user-updated"]);
+      await ok(await rest({ key }, "PATCH", ["me"], { name: "Synced Name" }));
+      expect(
+        (await rowsSince(i.t, ["user-updated"], before)).map(named)
+      ).toEqual([
+        {
+          kind: "user-updated",
+          actorKind: "apiKey",
+          actorUserId: i.person,
+          targetUserId: i.person,
+          metadata: { changed: ["name"], apiKeyId: meta.id },
+        },
+      ]);
+    });
+
     it("records a person's own edit as theirs, and not their interface language", async () => {
       const i = await boot(dialect);
       const before = await securityRows(i.t, ["user-updated"]);

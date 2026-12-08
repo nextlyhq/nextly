@@ -15,7 +15,10 @@ import { eq, type Column } from "drizzle-orm";
 import type { RequestActor } from "../../../auth/request-actor";
 import { LockedBaseline } from "../../../shared/lib/locked-baseline";
 import type { LockableRead, RowLockServer } from "../../../shared/lib/row-lock";
-import { sameStoredValue } from "../../../shared/lib/same-stored-value";
+import {
+  sameStoredValue,
+  type StoredAs,
+} from "../../../shared/lib/same-stored-value";
 import type { UserUpdateData } from "../../../types/database-operations";
 import { recordPeopleChange } from "../../auth/services/people-change-row";
 import type { SecurityActor } from "../../auth/services/security-actor";
@@ -104,6 +107,14 @@ export function recordUserCreated(
  * one of these.
  */
 const DETAIL_COLUMNS = ["email", "name", "image", "emailVerified"] as const;
+
+/** How each detail's column holds its value (`sameStoredValue`). */
+const DETAIL_STORED_AS: Record<(typeof DETAIL_COLUMNS)[number], StoredAs> = {
+  email: "text",
+  name: "text",
+  image: "text",
+  emailVerified: "date",
+};
 
 /** What an account held before an update, as its rows compare it. */
 export interface AccountBefore {
@@ -195,7 +206,11 @@ export async function recordUserUpdate(
   const changed: string[] = DETAIL_COLUMNS.filter(
     column =>
       written[column] !== undefined &&
-      !sameStoredValue(before[column], written[column])
+      !sameStoredValue(
+        before[column],
+        written[column],
+        DETAIL_STORED_AS[column]
+      )
   );
   changed.push(...(update.customFieldsMoved?.value ?? []));
   const target = { targetUserId: userId };
@@ -208,7 +223,7 @@ export async function recordUserUpdate(
   if (written.passwordHash !== undefined) {
     await recordPeopleChange(tx, "password-changed", by, target);
   }
-  const wasActive = sameStoredValue(before.isActive, true);
+  const wasActive = sameStoredValue(before.isActive, true, "flag");
   // Switched off: an account that was on, or one never deactivated, such as
   // a self-registration still waiting on its link, which this stops.
   if (

@@ -130,26 +130,24 @@ function fieldsByName(fields: FieldList | undefined): Map<string, unknown> {
   return byName;
 }
 
-/**
- * The names of the fields a save added, removed and changed, and of the
- * type's own settings it changed. Compared, never kept: a field's options,
- * defaults and rules stay in the definition.
- */
-function schemaSaveChanges(save: CollectionSave): {
+/** What a save did to a type's fields, by name, and to their order. */
+interface FieldChanges {
   fieldsAdded: string[];
   fieldsRemoved: string[];
   fieldsChanged: string[];
-  settingsChanged: string[];
-} {
-  const { previous, entity } = save;
+  /** The list in its order changed: fields moved, or into or out of a layout field. */
+  layoutChanged: boolean;
+}
+
+/**
+ * The names of the fields a save added, removed and changed, and whether it
+ * changed the field list as laid out. Compared, never kept: a field's
+ * options, defaults and rules stay in the definition.
+ */
+function fieldChanges(save: CollectionSave): FieldChanges {
   const before = fieldsByName(save.previous?.fields);
   const after = fieldsByName(save.entity?.fields);
   const same = (a: unknown, b: unknown) => comparable(a) === comparable(b);
-  const settings = new Set([
-    ...Object.keys(save.previous ?? {}),
-    ...Object.keys(save.entity ?? {}),
-  ]);
-  settings.delete("fields");
   return {
     fieldsAdded: [...after.keys()].filter(name => !before.has(name)).sort(),
     fieldsRemoved: [...before.keys()].filter(name => !after.has(name)).sort(),
@@ -158,13 +156,45 @@ function schemaSaveChanges(save: CollectionSave): {
         name => before.has(name) && !same(before.get(name), after.get(name))
       )
       .sort(),
-    settingsChanged:
-      previous && entity
-        ? [...settings]
-            .filter(key => !sameSetting(key, previous, entity))
-            .sort()
-        : [],
+    // The list in its order, each field as it compares: a save that only
+    // moves fields leaves every field as it was by name, and still changes
+    // the form the type is edited and shown in.
+    layoutChanged:
+      comparable(save.previous?.fields ?? []) !==
+      comparable(save.entity?.fields ?? []),
   };
+}
+
+/** The type's own settings an update changed, by name. */
+function settingsChanged(save: CollectionSave): string[] {
+  const { previous, entity } = save;
+  if (!previous || !entity) return [];
+  const settings = new Set([...Object.keys(previous), ...Object.keys(entity)]);
+  settings.delete("fields");
+  return [...settings]
+    .filter(key => !sameSetting(key, previous, entity))
+    .sort();
+}
+
+/** Whether a save moved anything in the type's fields. */
+function fieldsMoved(changes: FieldChanges): boolean {
+  return (
+    changes.layoutChanged ||
+    changes.fieldsAdded.length > 0 ||
+    changes.fieldsRemoved.length > 0 ||
+    changes.fieldsChanged.length > 0
+  );
+}
+
+/** What a save did to its type, as its row's action names it. */
+function saveAction(save: CollectionSave): "create" | "update" | "delete" {
+  if (save.entity === null) return "delete";
+  return save.previous === null ? "create" : "update";
+}
+
+/** `names` under `key`, or nothing where there are none. */
+function named(key: string, names: string[]): Record<string, string[]> {
+  return names.length > 0 ? { [key]: names } : {};
 }
 
 /** The settings row a save records, made by `actor`. */
@@ -172,20 +202,8 @@ function schemaSaveRow(
   save: CollectionSave,
   actor: RequestActor
 ): SettingsActivityInput {
-  const changes = schemaSaveChanges(save);
-  const action =
-    save.entity === null
-      ? "delete"
-      : save.previous === null
-        ? "create"
-        : "update";
-  const fieldsMoved =
-    changes.fieldsAdded.length +
-      changes.fieldsRemoved.length +
-      changes.fieldsChanged.length >
-    0;
-  const named = (key: string, names: string[]) =>
-    names.length > 0 ? { [key]: names } : {};
+  const changes = fieldChanges(save);
+  const action = saveAction(save);
   return {
     action,
     collection: SCHEMA_ACTIVITY_COLLECTION,
@@ -194,8 +212,8 @@ function schemaSaveRow(
     ...(action === "update"
       ? {
           changedFields: [
-            ...(fieldsMoved ? ["fields"] : []),
-            ...changes.settingsChanged,
+            ...(fieldsMoved(changes) ? ["fields"] : []),
+            ...settingsChanged(save),
           ],
         }
       : {}),

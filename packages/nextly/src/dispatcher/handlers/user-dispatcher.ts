@@ -194,7 +194,13 @@ const USER_METHODS: Record<string, MethodHandler<UsersService>> = {
     execute: async (svc, p, body) => {
       if (!p.userId || !body)
         throw new Error("UserId and update data are required");
-      const user = await svc.updateCurrentUser(p.userId, body);
+      // Who the request authenticated as, for the edit's security row: a
+      // key acting for the person is recorded as the key.
+      const user = await svc.updateCurrentUser(
+        p.userId,
+        body,
+        currentRequestCaller()
+      );
       return respondMutation("Profile updated.", user);
     },
   },

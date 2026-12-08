@@ -22,6 +22,7 @@ import type { EmailService } from "../../../services/email/email-service";
 import type { Logger } from "../../../services/shared";
 import { affectedRowCount } from "../../../shared/lib/affected-row-count";
 import { requireFilterValue } from "../../../shared/lib/require-filter-value";
+import { rowLockServer } from "../../audit/audit-log-writer";
 import { auditReason } from "../../audit/audit-reasons";
 import { emailVerificationColumns } from "../../users/services/email-verification-write";
 import {
@@ -34,6 +35,7 @@ import { UserQueryService } from "../../users/services/user-query-service";
 import { generateInviteTokenValue, hashInviteToken } from "../lib/invite-token";
 
 import { recordPeopleChange } from "./people-change-row";
+import { lockSecurityActor } from "./security-actor";
 import {
   AUTH_TOKEN_LIFETIME_MS,
   lockAccount,
@@ -1230,6 +1232,19 @@ export class AuthService extends BaseService {
       await this.withTransaction(async txRaw => {
         const tx = txRaw as TransactionLike;
 
+        // The invited account first, exclusive since this writes its row:
+        // before the invite's own row, the order a deletion of the account
+        // takes them in, holding the account while it removes its tokens.
+        // Claimed first, each would wait on the other.
+        const person = String(invite.userId);
+        await lockSecurityActor(
+          txRaw,
+          rowLockServer(this.adapter, this.dialect),
+          this.tables.users,
+          { userId: person, actor: { type: "user", id: person } },
+          { writesOwnRow: true }
+        );
+
         const claim = await tx
           .update(this.tables.userInviteTokens)
           .set({ usedAt: new Date() })
@@ -1277,7 +1292,6 @@ export class AuthService extends BaseService {
         }
         // The moment the account becomes usable, recorded in the same
         // transaction, naming the invited person as who took it up.
-        const person = String(invite.userId);
         await recordPeopleChange(
           tx,
           "user-invite-accepted",

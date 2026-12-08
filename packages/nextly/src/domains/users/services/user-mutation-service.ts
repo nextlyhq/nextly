@@ -104,7 +104,10 @@ import { affectedRowCount } from "../../../shared/lib/affected-row-count";
 import { LockedBaseline } from "../../../shared/lib/locked-baseline";
 import { storageTypeToken } from "../../../shared/lib/plugin-storage";
 import { requireFilterValue } from "../../../shared/lib/require-filter-value";
-import { sameStoredValue } from "../../../shared/lib/same-stored-value";
+import {
+  sameStoredValue,
+  type StoredAs,
+} from "../../../shared/lib/same-stored-value";
 import { isUniqueViolation } from "../../../shared/lib/unique-violation";
 import type { UserConfig, UserFieldConfig } from "../../../users/config/types";
 import { rowLockServer } from "../../audit/audit-log-writer";
@@ -898,14 +901,7 @@ export class UserMutationService extends BaseService {
    * value would be dropped rather than refused.
    */
   private customFieldShaper(): (fieldName: string, raw: unknown) => unknown {
-    const byName = new Map(
-      this.getEffectiveFields()
-        .filter(
-          (field): field is typeof field & { name: string } =>
-            "name" in field && typeof field.name === "string"
-        )
-        .map(field => [field.name, field])
-    );
+    const byName = this.customFieldsByName();
     return (fieldName, raw) => {
       const field = byName.get(fieldName);
       return field
@@ -915,6 +911,32 @@ export class UserMutationService extends BaseService {
             this.userExtSchemaService?.textColumnLength(field)
           )
         : raw;
+    };
+  }
+
+  /** The custom fields that have a name, by it. */
+  private customFieldsByName(): Map<string, UserFieldConfig> {
+    return new Map(
+      this.getEffectiveFields()
+        .filter(
+          (field): field is typeof field & { name: string } =>
+            "name" in field && typeof field.name === "string"
+        )
+        .map(field => [field.name, field])
+    );
+  }
+
+  /**
+   * How each custom field's `user_ext` column holds its value, by field
+   * name, for deciding whether a value written is the one already there:
+   * read from the column the field is stored in. A field whose column is not
+   * known compares as text, verbatim, so a value that differs at all moved.
+   */
+  private customFieldStoredAs(): (fieldName: string) => StoredAs {
+    const byName = this.customFieldsByName();
+    return fieldName => {
+      const field = byName.get(fieldName);
+      return (field && this.userExtSchemaService?.storedAs(field)) ?? "text";
     };
   }
 
@@ -2240,6 +2262,7 @@ export class UserMutationService extends BaseService {
       // the update's security row. A form resends every field, so a field
       // sent as it stands is not among them.
       let customFieldsMoved: LockedBaseline<readonly string[]> | undefined;
+      const storedAs = this.customFieldStoredAs();
       const writeCustomFields = async (txDb: DrizzleTransactionLike) => {
         if (!customFieldTable) return;
         try {
@@ -2261,7 +2284,12 @@ export class UserMutationService extends BaseService {
           customFieldsMoved = LockedBaseline.derive(existingExt, rows => {
             const stored = rows[0] ?? {};
             return Object.keys(customFieldUpdates).filter(
-              name => !sameStoredValue(stored[name], customFieldUpdates[name])
+              name =>
+                !sameStoredValue(
+                  stored[name],
+                  customFieldUpdates[name],
+                  storedAs(name)
+                )
             );
           });
 

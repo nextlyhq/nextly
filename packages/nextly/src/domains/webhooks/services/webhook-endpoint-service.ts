@@ -50,6 +50,7 @@ import {
   ExternalUrlError,
   validateExternalUrl,
 } from "../../../utils/validate-external-url";
+import { lockActivityActor } from "../../audit/activity-actor-lock";
 import { storedInstant } from "../../auth/api-key-expiry-notice";
 import type { DeliverTransport } from "../deliver";
 import {
@@ -270,14 +271,6 @@ async function lockedLiveBaseline<R>(
     : LockedBaseline.derive(read, (): R => row);
 }
 
-/** The endpoint's live row under its lock, as `lockedLiveBaseline` reads it. */
-async function lockedLiveRow<R>(
-  tx: TransactionContext,
-  id: string
-): Promise<R | null> {
-  return (await lockedLiveBaseline<R>(tx, id))?.value ?? null;
-}
-
 /**
  * A stored value as it compares: a JSON column read back as text on SQLite is
  * parsed, so an array or object compares by content, not by spelling.
@@ -389,17 +382,6 @@ async function recordUpdate(
 interface DrizzleWriteExecutor {
   update(table: unknown): {
     set(data: unknown): { where(condition: unknown): Promise<unknown> };
-  };
-}
-
-/** The read of an endpoint's name, in a transaction. */
-interface DrizzleNameReader {
-  select(fields: unknown): {
-    from(table: unknown): {
-      where(condition: unknown): {
-        limit(count: number): Promise<Array<{ name: string }>>;
-      };
-    };
   };
 }
 
@@ -728,6 +710,8 @@ export class WebhookEndpointService extends BaseService {
     // for an endpoint that was not, nor an endpoint left unrecorded.
     await this.query(() =>
       this.withTransaction(async tx => {
+        // The person first, before the endpoint's row (`lockActivityActor`).
+        await lockActivityActor(tx, actor, this.adapter, this.dialect);
         await (tx as DrizzleInsertExecutor).insert(this.table).values(row);
         await recordWebhookChange(tx, {
           action: "create",
@@ -806,7 +790,7 @@ export class WebhookEndpointService extends BaseService {
     // one committed after finds the change already made.
     const written = await this.query(() =>
       this.adapter.transaction(async tx => {
-        const before = await lockedLiveBaseline<WebhookRow>(tx, id);
+        const before = await this.lockedForChange<WebhookRow>(tx, id, actor);
         if (before === null) return false;
         const row = before.value;
         const now = new Date();
@@ -870,6 +854,21 @@ export class WebhookEndpointService extends BaseService {
    * The `reason` is recorded on each row so the retained history says why they
    * stopped — "disabled" or "deleted" — rather than always "disabled".
    */
+  /**
+   * The locks a person's change to an endpoint takes, in order, in `tx`:
+   * their account first (`lockActivityActor`), then the endpoint's live row,
+   * read under its lock as the change's baseline, or `null` when no live
+   * endpoint has the id.
+   */
+  private async lockedForChange<R>(
+    tx: TransactionContext,
+    id: string,
+    actor: RequestActor | null | undefined
+  ): Promise<LockedBaseline<R> | null> {
+    await lockActivityActor(tx, actor, this.adapter, this.dialect);
+    return lockedLiveBaseline<R>(tx, id);
+  }
+
   private cancelQueuedDeliveries(
     executor: DrizzleWriteExecutor,
     webhookId: string,
@@ -939,15 +938,18 @@ export class WebhookEndpointService extends BaseService {
     // purpose and should not linger; attribution (name, url, event types) is
     // what the delivery history needs and is what is kept.
     await this.query(() =>
-      this.withTransaction(async tx => {
-        const txDb = tx as DrizzleWriteExecutor & DrizzleNameReader;
-        // Its name as it stood, read in the deletion's transaction, for the
-        // row that records it.
-        const [named] = await txDb
-          .select({ name: this.table.name })
-          .from(this.table)
-          .where(and(eq(this.table.id, id), isNull(this.table.deletedAt)))
-          .limit(1);
+      this.adapter.transaction(async tx => {
+        // The endpoint read live under its row lock, for the row that
+        // records its deletion. Of two deletions at once, the second waits
+        // here until the first commits and then finds it gone: only the
+        // deletion that found it live retires it and records it.
+        const live = await this.lockedForChange<{ name: string }>(
+          tx,
+          id,
+          actor
+        );
+        if (live === null) return;
+        const txDb = tx.getDrizzle<DrizzleWriteExecutor>();
         await txDb
           .update(this.table)
           .set({
@@ -959,13 +961,10 @@ export class WebhookEndpointService extends BaseService {
           })
           .where(eq(this.table.id, id));
         await this.cancelQueuedDeliveries(txDb, id, "webhook deleted");
-        // Only when this deletion found it: one deleted at the same moment
-        // by another request is that request's to record.
-        if (named === undefined) return;
         await recordWebhookChange(tx, {
           action: "delete",
           webhookId: id,
-          name: named.name,
+          name: live.value.name,
           actor,
         });
       })
@@ -1059,13 +1058,15 @@ export class WebhookEndpointService extends BaseService {
   ): Promise<T> {
     const outcome = await this.query(() =>
       this.adapter.transaction(async tx => {
-        const row = await lockedLiveRow<{
-          name: string;
-          secretHash: unknown;
-          secretPrefix: string;
-          createdAt: Date;
-        }>(tx, id);
-        if (row === null) return null;
+        const row = (
+          await this.lockedForChange<{
+            name: string;
+            secretHash: unknown;
+            secretPrefix: string;
+            createdAt: Date;
+          }>(tx, id, actor)
+        )?.value;
+        if (row === undefined) return null;
 
         const now = new Date();
         const { entries, result, moved } = mutate(row, now);
@@ -1458,8 +1459,9 @@ export class WebhookEndpointService extends BaseService {
   ): Promise<number> {
     const outcome = await this.query(() =>
       this.adapter.transaction(async tx => {
-        const row = await lockedLiveRow<WebhookRow>(tx, id);
-        if (row === null) return "not-found" as const;
+        const row = (await this.lockedForChange<WebhookRow>(tx, id, actor))
+          ?.value;
+        if (row === undefined) return "not-found" as const;
         const window = missedWindowOf(row);
         if (window === null) return "no-offer" as const;
         // Truthiness, not a strict compare: SQLite stores the flag as 0/1.

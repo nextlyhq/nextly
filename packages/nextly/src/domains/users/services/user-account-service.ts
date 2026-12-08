@@ -180,6 +180,11 @@ export class UserAccountService extends BaseService {
    * @throws NextlyError(DUPLICATE) on unique-violation collisions (e.g.
    *   email already belongs to another user).
    * @throws NextlyError on other DB errors via fromDatabaseError.
+   *
+   * @param by - Who the request authenticated as, named by the edit's
+   *   security row: an API key acting for the person is recorded as the key.
+   *   Absent, as for trusted server code acting for the person, the person
+   *   is named.
    */
   async updateCurrentUser(
     userId: number | string,
@@ -187,7 +192,8 @@ export class UserAccountService extends BaseService {
       name?: string;
       image?: string;
       interfaceLanguage?: string | null;
-    }
+    },
+    by?: SecurityActor
   ): Promise<GetUserResponse> {
     assertProfileTextFits(changes);
     const interfaceLanguage = parseInterfaceLanguage(changes);
@@ -246,7 +252,7 @@ export class UserAccountService extends BaseService {
         // them.
         await recordUserUpdate(
           tx,
-          { userId: self, actor: { type: "user", id: self } },
+          by ?? { userId: self, actor: { type: "user", id: self } },
           self,
           {
             before,

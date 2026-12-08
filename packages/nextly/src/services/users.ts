@@ -259,9 +259,11 @@ export class UsersService extends BaseService {
       name?: string;
       image?: string;
       interfaceLanguage?: string | null;
-    }
+    },
+    // Who the request authenticated as, for the edit's security row.
+    by?: SecurityActor
   ): Promise<GetUserResponse> {
-    return this.accountService.updateCurrentUser(userId, changes);
+    return this.accountService.updateCurrentUser(userId, changes, by);
   }
 
   // ========================================

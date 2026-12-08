@@ -21,8 +21,9 @@ process.env.NEXTLY_SECRET =
 import { AsyncResource } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 
-import { eq, isNotNull } from "drizzle-orm";
+import { eq, getTableName, isNotNull, type Table } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 
 import {
   createTestNextly,
@@ -32,6 +33,11 @@ import {
 } from "../../../plugins/test-nextly";
 import { getDialectTables } from "../../../database/index";
 import { ServiceContainer } from "../../../services/index";
+import { runWithRequestCaller } from "../../../auth/caller-scope";
+import { dispatchPluginSettings } from "../../../dispatcher/handlers/plugin-settings-dispatcher";
+import { definePlugin } from "../../../plugins/plugin-context";
+import { recordFailureForGood } from "../../webhooks/failure-run";
+import { WebhookEndpointService } from "../../webhooks/services/webhook-endpoint-service";
 
 import {
   makeRole,
@@ -92,6 +98,67 @@ vi.mock("../../../shared/lib/row-lock", async importOriginal => {
     },
   };
 });
+
+/**
+ * A Drizzle handle whose inserts are logged beside the row locks, its
+ * transactions' handles too, so where a write falls among the locks can be
+ * read.
+ */
+function watched<T extends object>(db: T): T {
+  return new Proxy(db, {
+    get(target, key) {
+      const value = (target as Record<string | symbol, unknown>)[key];
+      if (typeof value !== "function") return value;
+      if (key === "insert") {
+        return (table: Table) => {
+          locks.tables.push({ use: "insert", table: getTableName(table) });
+          return (value as (t: Table) => unknown).call(target, table);
+        };
+      }
+      if (key === "transaction") {
+        return (run: (tx: object) => unknown, ...rest: unknown[]) =>
+          (value as (...a: unknown[]) => unknown).call(
+            target,
+            (tx: object) => run(watched(tx)),
+            ...rest
+          );
+      }
+      return (value as (...a: unknown[]) => unknown).bind(target);
+    },
+  });
+}
+
+vi.mock("../../plugins/settings-store", async importOriginal => {
+  const actual =
+    await importOriginal<typeof import("../../plugins/settings-store")>();
+  return {
+    ...actual,
+    createPluginSettingsStore: (
+      db: object,
+      ...rest: Parameters<typeof actual.createPluginSettingsStore> extends [
+        unknown,
+        ...infer R,
+      ]
+        ? R
+        : never
+    ) => actual.createPluginSettingsStore(watched(db), ...rest),
+  };
+});
+
+/** A plugin with settings, for its settings route to save. */
+const settingsPlugin = definePlugin({
+  name: "lock-order-settings",
+  version: "1.0.0",
+  nextly: ">=0.0.0",
+  contributes: { settings: z.object({ apiKey: z.string().default("") }) },
+});
+
+/** Where the first lock or write of `use` on `table` falls, or -1. */
+function at(use: string, table: string): number {
+  return locks.tables.findIndex(
+    lock => lock.use === use && lock.table === table
+  );
+}
 
 let handle: TestNextly | undefined;
 afterEach(async () => {
@@ -212,7 +279,11 @@ function lockThenGrants(steps: readonly Step[]) {
 }
 
 async function boot(dialect: TestDialect) {
-  handle = await createTestNextly(dialect === "sqlite" ? {} : { dialect });
+  handle = await createTestNextly(
+    dialect === "sqlite"
+      ? { plugins: [settingsPlugin] }
+      : { dialect, plugins: [settingsPlugin] }
+  );
   const t = handle;
   const admin = await makeUser(t, "admin@example.com");
   const person = await makeUser(t, "person@example.com");
@@ -488,6 +559,220 @@ describe.each(getConfiguredTestDialects())(
         .map(metadata => metadata.changedFields);
       // The first save, and the second setting the name back.
       expect(moved).toEqual([["applicationName"], ["applicationName"]]);
+    });
+
+    it("records a role's deletion once, when another deletion removed it while this one waited", async () => {
+      const i = await boot(dialect);
+      const services = new ServiceContainer(i.t.adapter);
+      const { roles } = getDialectTables();
+      commitsBeforeLockOn(i.t, "roles", db =>
+        db.delete(roles).where(eq(roles.id, i.role))
+      );
+      await services.roles.deleteRole(i.role, i.by);
+      expect(await securityRows(i.t, ["role-deleted"])).toEqual([]);
+    });
+
+    it("records a webhook's deletion once, when two deletions overlap", async () => {
+      const i = await boot(dialect);
+      const endpoints = i.t.getService(
+        "webhookEndpointService"
+      ) as unknown as WebhookEndpointService;
+      const person = { type: "user" as const, id: i.admin };
+      const { endpoint } = await endpoints.createEndpoint(
+        {
+          name: "Orders",
+          url: "https://93.184.216.34/hooks",
+          eventTypes: ["entry.updated"],
+        } as never,
+        i.admin,
+        person
+      );
+      // The first deletion is held after it has retired the endpoint and
+      // before it commits; the second starts then, and finds the endpoint
+      // live unless it waits for the first's lock.
+      let release!: () => void;
+      const released = new Promise<void>(resolve => (release = resolve));
+      let reached!: () => void;
+      const holding = new Promise<void>(resolve => (reached = resolve));
+      const owner = WebhookEndpointService.prototype as unknown as {
+        cancelQueuedDeliveries: (...args: unknown[]) => Promise<unknown>;
+      };
+      const cancel = owner.cancelQueuedDeliveries;
+      let first = true;
+      const spy = vi
+        .spyOn(owner, "cancelQueuedDeliveries")
+        .mockImplementation(async function (this: unknown, ...args) {
+          if (first) {
+            first = false;
+            reached();
+            await released;
+          }
+          return cancel.apply(this, args);
+        });
+      try {
+        const firstDeletion = endpoints.deleteEndpoint(endpoint.id, person);
+        await holding;
+        const secondDeletion = endpoints
+          .deleteEndpoint(endpoint.id, person)
+          .catch(() => undefined);
+        await new Promise(resolve => setTimeout(resolve, 1500));
+        release();
+        await Promise.all([firstDeletion, secondDeletion]);
+      } finally {
+        release();
+        spy.mockRestore();
+      }
+      const rows = await i.t.adapter.select<Record<string, unknown>>(
+        "activity_log",
+        {
+          where: {
+            and: [
+              { column: "collection", op: "=", value: "webhooks" },
+              { column: "action", op: "=", value: "delete" },
+            ],
+          },
+        }
+      );
+      expect(rows).toHaveLength(1);
+    });
+
+    it("locks the invited account before it claims the invite", async () => {
+      const i = await boot(dialect);
+      const services = new ServiceContainer(i.t.adapter);
+      const invited = await services.users.createLocalUser({
+        email: "taker@example.com",
+        name: "Taker",
+      });
+      const token = String(
+        new URL(String(invited.invite?.link)).searchParams.get("token")
+      );
+      const { userInviteTokens } = getDialectTables();
+      // Another request uses the invite just before the account's lock.
+      // Claimed after that lock, the invite is found used and refused;
+      // claimed before it, the other request would wait on the claim, or on
+      // SQLite land inside it, and the acceptance would go through.
+      commitsBeforeLockOn(i.t, "users", db =>
+        db
+          .update(userInviteTokens)
+          .set({ usedAt: new Date() })
+          .where(eq(userInviteTokens.userId, String(invited.id)))
+      );
+      await expect(
+        services.auth.acceptInvite(token, "Str0ng-P@ssw0rd!")
+      ).rejects.toThrow();
+    }, 15_000);
+
+    it("locks the person saving before the rows each settings save writes", async () => {
+      const i = await boot(dialect);
+      const caller = {
+        userId: i.admin,
+        actor: { type: "user" as const, id: i.admin },
+      };
+
+      // A plugin's settings: the person, then the owner row the store claims.
+      locks.tables = [];
+      await runWithRequestCaller(caller, () =>
+        dispatchPluginSettings(
+          { adapter: i.t.adapter } as unknown as ServiceContainer,
+          { plugins: [settingsPlugin] } as never,
+          "updatePluginSettings",
+          { plugin: settingsPlugin.name },
+          { apiKey: "changed" }
+        )
+      );
+      expect(at("existence-check", "users")).toBeGreaterThanOrEqual(0);
+      expect(at("insert", "nextly_plugin_settings")).toBeGreaterThan(
+        at("existence-check", "users")
+      );
+
+      // The site's settings: the person, then the settings row.
+      locks.tables = [];
+      expect(
+        (
+          await rest({ session: i.admin }, "PATCH", ["general-settings"], {
+            applicationName: "Acme",
+          })
+        ).status
+      ).toBe(200);
+      expect(at("existence-check", "users")).toBeGreaterThanOrEqual(0);
+      expect(at("exclusive", "site_settings")).toBeGreaterThan(
+        at("existence-check", "users")
+      );
+
+      // A webhook's update and deletion: the person, then the endpoint's row.
+      const endpoints = i.t.getService(
+        "webhookEndpointService"
+      ) as unknown as WebhookEndpointService;
+      const person = { type: "user" as const, id: i.admin };
+      const { endpoint } = await endpoints.createEndpoint(
+        {
+          name: "Orders",
+          url: "https://93.184.216.34/hooks",
+          eventTypes: ["entry.updated"],
+        } as never,
+        i.admin,
+        person
+      );
+      for (const change of [
+        () => endpoints.updateEndpoint(endpoint.id, { name: "Sales" }, person),
+        () => endpoints.deleteEndpoint(endpoint.id, person),
+      ]) {
+        locks.tables = [];
+        await stepsDuring(i.t, change);
+        expect(at("existence-check", "users")).toBeGreaterThanOrEqual(0);
+        expect(at("for-update", "nextly_webhooks")).toBeGreaterThan(
+          at("existence-check", "users")
+        );
+      }
+    });
+
+    it("takes no account lock when the site switches a webhook off, only the endpoint's row", async () => {
+      const i = await boot(dialect);
+      const endpoints = i.t.getService(
+        "webhookEndpointService"
+      ) as unknown as WebhookEndpointService;
+      const { endpoint } = await endpoints.createEndpoint(
+        {
+          name: "Orders",
+          url: "https://93.184.216.34/hooks",
+          eventTypes: ["entry.updated"],
+        } as never,
+        null
+      );
+      // Failing for a day, five times in a row: the next failure for good
+      // switches it off.
+      const since = new Date(Date.now() - 25 * 60 * 60 * 1000);
+      since.setMilliseconds(0);
+      await i.t.adapter.update(
+        "nextly_webhooks",
+        { failure_count: 5, failing_since: since },
+        { and: [{ column: "id", op: "=", value: endpoint.id }] }
+      );
+      locks.tables = [];
+      await stepsDuring(i.t, () =>
+        i.t.adapter.transaction(async tx => {
+          await recordFailureForGood(tx as never, endpoint.id, new Date(), {
+            problem: "exhausted",
+            status: 503,
+          });
+        })
+      );
+      // The switch-off happened, and was recorded as the System.
+      const rows = await i.t.adapter.select<Record<string, unknown>>(
+        "activity_log",
+        {
+          where: {
+            and: [
+              { column: "collection", op: "=", value: "webhooks" },
+              { column: "actorType", op: "=", value: "system" },
+            ],
+          },
+        }
+      );
+      expect(rows).toHaveLength(1);
+      // Under the endpoint's lock alone: no person's account was locked.
+      expect(at("for-update", "nextly_webhooks")).toBeGreaterThanOrEqual(0);
+      expect(locks.tables.filter(lock => lock.table === "users")).toEqual([]);
     });
   }
 );

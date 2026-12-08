@@ -34,6 +34,7 @@ import { eq, sql } from "drizzle-orm";
 
 import type { RequestActor } from "../../auth/request-actor";
 import { loadedDialect } from "../../database/dialect-tables";
+import { lockActivityActor } from "../../domains/audit/activity-actor-lock";
 import { rowLockServer } from "../../domains/audit/audit-log-writer";
 import { recordSettingsActivity } from "../../domains/audit/record-settings-activity";
 import { flushContentChange } from "../../domains/flush-content-change";
@@ -130,7 +131,9 @@ function settingsMoved(
   data: Partial<GeneralSettingsUpdate>
 ): string[] {
   return SETTING_KEYS.filter(
-    key => key in data && !sameStoredValue(before.value[key], data[key])
+    // Every one is a text column, the lists included, stored as the JSON
+    // text they are sent as: compared verbatim.
+    key => key in data && !sameStoredValue(before.value[key], data[key], "text")
   );
 }
 
@@ -329,6 +332,8 @@ export class GeneralSettingsService extends BaseService {
     area: SettingsArea
   ): Promise<void> {
     const db = tx as typeof this.db;
+    // The person first, before the settings row (`lockActivityActor`).
+    await lockActivityActor(tx, actor, this.adapter, this.dialect);
     // The settings row as it stands, read under the exclusive lock on it
     // that the write below then holds until it commits: a plain read, even
     // in this transaction, lets another save commit between it and the

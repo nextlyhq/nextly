@@ -173,7 +173,7 @@ export function createPluginSettingsStore(
       return rowsFor(database, owner);
     },
 
-    async mutate(owner, keys, computeRows, afterWrite) {
+    async mutate(owner, keys, computeRows, afterWrite, beforeClaim) {
       // ONE transaction for the whole update, and the READ is inside it.
       //
       // Two things depend on that. A patch touching several top-level keys is
@@ -193,6 +193,10 @@ export function createPluginSettingsStore(
       // sequence on every dialect — only WHO opens the transaction differs,
       // and a second copy of the body would be a second thing to keep right.
       const run = async (writer: SettingsWriter): Promise<void> => {
+        // The caller's first work, before this store takes any lock: the
+        // account making the change, locked before the rows it owns, in the
+        // order a deletion of that account takes them.
+        if (beforeClaim) await beforeClaim(writer);
         // ONE lock, for the whole owner, taken before anything is read.
         //
         // Per-KEY locks were not enough, and the reason is the validation

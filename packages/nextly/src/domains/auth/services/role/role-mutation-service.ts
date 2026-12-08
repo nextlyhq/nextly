@@ -1193,7 +1193,15 @@ export class RoleMutationService extends BaseService {
           // row and on the assignments themselves, so an assignment made
           // while this waited is counted with those the deletion removes.
           await this.lockActor(tx.getDrizzle(), by);
-          await roleDetailsUnderLock(tx.getDrizzle(), this.roleRows(), roleId);
+          // Still there under the role's lock: of two deletions at once, the
+          // second waits here and then finds it gone, so only the deletion
+          // that removed it records it.
+          const live = await roleDetailsUnderLock(
+            tx.getDrizzle(),
+            this.roleRows(),
+            roleId
+          );
+          if (live.value === null) return;
           const holders = await LockedBaseline.select(tx, "user_roles", {
             columns: ["id"],
             where: this.whereEq("roleId", roleId),

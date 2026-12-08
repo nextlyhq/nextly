@@ -1,37 +1,71 @@
 /**
- * Whether a value about to be written is the value already stored, read as
- * the dialects hand stored values back.
+ * Whether a value about to be written is the value already stored, compared
+ * as the column it goes to holds it.
  *
  * @module shared/lib/same-stored-value
  */
+import { canonicalJson } from "./canonical-json";
 
 /**
- * Whether two stored values are the same value, read as the dialects return
- * them: a flag as 0/1 on SQLite, a moment as text or a Date, a JSON value as
- * text. Only for deciding whether a field moved; nothing compared is kept.
+ * How a column holds its value, which decides what counts as the same value:
+ *
+ * - `text`: verbatim. A text column keeps the string as written, so two
+ *   strings that differ are two values, whatever they look like: one that
+ *   reads as a date or as JSON is still text.
+ * - `date`: the moment. A date column hands back a Date, or text on some
+ *   dialects, and a caller may send the same day as a calendar day or a full
+ *   instant.
+ * - `json`: the value. A JSON column read back as text on SQLite is parsed,
+ *   and object keys in another order are the same value.
+ * - `flag`: true or false. SQLite stores a flag as 0 or 1.
+ * - `number`: the number. A decimal column may hand back its value as text.
  */
-export function sameStoredValue(stored: unknown, next: unknown): boolean {
-  const a = normalised(stored);
-  const b = normalised(next);
-  if (typeof a === "boolean" || typeof b === "boolean") {
-    return Number(a ?? 0) === Number(b ?? 0);
+export type StoredAs = "text" | "date" | "json" | "flag" | "number";
+
+/**
+ * Whether `stored`, as the dialect handed it back, and `next`, as it is about
+ * to be written, are the same value in a column that holds `storedAs`. Only
+ * for deciding whether a field moved; nothing compared is kept. A value left
+ * empty (`null` or `undefined`) is the same as another left empty.
+ */
+export function sameStoredValue(
+  stored: unknown,
+  next: unknown,
+  storedAs: StoredAs
+): boolean {
+  if (stored == null || next == null) {
+    return storedAs === "flag"
+      ? Number(stored ?? 0) === Number(next ?? 0)
+      : stored == null && next == null;
   }
-  return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  switch (storedAs) {
+    case "text":
+      return JSON.stringify(stored) === JSON.stringify(next);
+    case "date":
+      return momentOf(stored) === momentOf(next);
+    case "json":
+      return canonicalJson(parsed(stored)) === canonicalJson(parsed(next));
+    case "flag":
+      return Number(stored) === Number(next);
+    case "number":
+      return Number(stored) === Number(next);
+  }
 }
 
-function normalised(value: unknown): unknown {
+/** A date column's value as its moment, or its text where it names none. */
+function momentOf(value: unknown): number | string {
   if (value instanceof Date) return value.getTime();
+  if (typeof value === "number") return value;
+  const time = Date.parse(String(value));
+  return Number.isNaN(time) ? String(value) : time;
+}
+
+/** A JSON column's value, parsed where the dialect handed it back as text. */
+function parsed(value: unknown): unknown {
   if (typeof value !== "string") return value;
-  // An instant, or a calendar day as a date field is sent, which `Date.parse`
-  // reads as that day's UTC midnight: how a date column stores it.
-  const time = /^\d{4}-\d{2}-\d{2}(T|$)/.test(value) ? Date.parse(value) : NaN;
-  if (!Number.isNaN(time)) return time;
-  if (value.startsWith("{") || value.startsWith("[")) {
-    try {
-      return JSON.parse(value) as unknown;
-    } catch {
-      return value;
-    }
+  try {
+    return JSON.parse(value) as unknown;
+  } catch {
+    return value;
   }
-  return value;
 }

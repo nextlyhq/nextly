@@ -284,6 +284,41 @@ describe.each(getConfiguredTestDialects())(
       expect((await rows()).map(row => row.action)).toEqual(["create"]);
     });
 
+    it("records a save that only reorders the fields, and none for one that changes nothing", async () => {
+      await save({
+        slug: "posts",
+        previous: null,
+        entity: posts([text("title"), text("rank")]),
+        change: "create",
+      });
+      // The same fields, in another order: the form they are edited in moved.
+      await save({
+        slug: "posts",
+        previous: posts([text("title"), text("rank")]),
+        entity: posts([text("rank"), text("title")]),
+        change: "update",
+      });
+      // Saved again as it stands, spelled as a request may spell it: each
+      // field's keys in another order, and `localized` left as it is meant
+      // when left out. The save goes through to its record, and nothing moved.
+      await save({
+        slug: "posts",
+        previous: posts([text("rank"), text("title")]),
+        entity: {
+          ...posts([
+            { type: "text", name: "rank" } as never,
+            { type: "text", name: "title" } as never,
+          ]),
+          localized: false,
+        } as UiSchemaEntity,
+        change: "update",
+      });
+      const updates = (await rows()).filter(row => row.action === "update");
+      expect(updates.map(row => row.metadata)).toEqual([
+        { kind: "collection", changedFields: ["fields"] },
+      ]);
+    });
+
     it("names a switch turned off whose absence means on, and a cap whose absence means 50", async () => {
       const base = {
         ...posts([text("title")]),
