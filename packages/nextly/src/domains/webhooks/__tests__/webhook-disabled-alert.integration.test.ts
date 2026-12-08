@@ -16,6 +16,11 @@
  * - Opening it marks it read, never fixed; it cannot be marked Done while
  *   open; it clears itself when the endpoint is enabled (in that
  *   transaction), deleted, or a delivery arrives.
+ * - Reading the Inbox stays cheap: healthy endpoints, and one enabled again
+ *   with missed events on offer, cost no count of missed events; a disabled
+ *   one's are counted once while what it reports stands, and again five
+ *   minutes on; reads at once share one check; and a failing endpoint is
+ *   reported on the first read past hour twelve, with no wait.
  */
 process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
@@ -23,7 +28,7 @@ process.env.NEXTLY_SECRET =
 
 import { randomUUID } from "node:crypto";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { container } from "../../../di/container";
 import { seedPermissionsAndRolePresets } from "../../../init/seed-permissions";
@@ -44,7 +49,7 @@ import { WEBHOOK_DISABLED_NOTICE } from "../../notices/webhook-disabled-notice";
 import { seedLiveAuthor } from "../../releases/__tests__/helpers/live-author";
 import { deliverDueDeliveries, type DeliverTransport } from "../deliver";
 import { WEBHOOK_DELIVERY_FAILED_NOTICE } from "../delivery-failed-notice";
-import { DEFAULT_MAX_ATTEMPTS } from "../delivery-policy";
+import { DEFAULT_MAX_ATTEMPTS, ENDPOINT_OFF_ERROR } from "../delivery-policy";
 import { buildEnvelope } from "../envelope";
 import {
   recordFailureForGood,
@@ -64,6 +69,7 @@ const sent: Array<Parameters<EmailProviderAdapter["send"]>[0]> = [];
 let current: TestNextly | undefined;
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await current?.destroy();
   current = undefined;
   sent.length = 0;
@@ -300,6 +306,34 @@ async function dueToSwitchOff(t: TestNextly, webhookId: string) {
     { failure_count: 5, failing_since: second(Date.now() - 25 * HOUR) },
     { and: [{ column: "id", op: "=", value: webhookId }] }
   );
+}
+
+/**
+ * How many times missed events have been counted since this was called,
+ * watched where the work happens: each count reads, once, the endpoint's
+ * deliveries ended because it was off, and nothing else reads those.
+ */
+function watchMissedCounts(t: TestNextly): () => number {
+  const select = vi.spyOn(t.adapter, "select");
+  return () =>
+    select.mock.calls.filter(
+      ([table, options]) =>
+        table === "nextly_webhook_deliveries" &&
+        JSON.stringify(options?.where ?? null).includes(ENDPOINT_OFF_ERROR)
+    ).length;
+}
+
+/** Let the clock run `ms` ahead of now from here on. */
+function clockAhead(ms: number): void {
+  const now = Date.now.bind(Date);
+  vi.spyOn(Date, "now").mockImplementation(() => now() + ms);
+}
+
+/** An endpoint the site has just disabled, through the real switch-off. */
+async function disabledBySite(t: TestNextly, webhookId: string) {
+  await dueToSwitchOff(t, webhookId);
+  await failAt(t, webhookId, new Date());
+  expect((await endpointsOf(t).getEndpoint(webhookId))?.enabled).toBe(false);
 }
 
 describe.each(getConfiguredTestDialects())(
@@ -573,6 +607,96 @@ describe.each(getConfiguredTestDialects())(
       expect((await disabledAlerts(t, hook)).every(row => !row.open)).toBe(
         true
       );
+    });
+    it("counts no missed events on Inbox reads for healthy endpoints, one enabled again with an offer among them", async () => {
+      const t = await boot(dialect);
+      const { keeper } = await people(t);
+      await webhook(t, keeper);
+      const offered = await webhook(t, keeper);
+      await disabledBySite(t, offered);
+      await event(t);
+      // Enabled again: its missed events are on offer, and it is healthy.
+      await endpointsOf(t).setEnabled(offered, true);
+      const counted = watchMissedCounts(t);
+
+      for (let read = 0; read < 3; read += 1) {
+        await noticesOf().counts(keeper);
+        await openAlerts(keeper);
+      }
+      expect(counted()).toBe(0);
+      // The control: the endpoint's own read does count them, and is seen.
+      expect(
+        (await endpointsOf(t).getEndpoint(offered))?.switchedOff?.missedEvents
+      ).toBe(1);
+      expect(counted()).toBe(1);
+    });
+
+    it("counts a disabled endpoint's missed events once while its report stands, and again five minutes on", async () => {
+      const t = await boot(dialect);
+      const { keeper } = await people(t);
+      const hook = await webhook(t, keeper);
+      await disabledBySite(t, hook);
+      await event(t);
+      const counted = watchMissedCounts(t);
+
+      await noticesOf().counts(keeper);
+      expect(counted()).toBe(1);
+      const [first] = await openAlerts(keeper);
+      expect(first?.body).toContain("1 missed event,");
+
+      // Another event missed, and more reads inside the five minutes: the
+      // count stands, and nothing is counted again.
+      await event(t);
+      for (let read = 0; read < 3; read += 1) {
+        await noticesOf().counts(keeper);
+        await openAlerts(keeper);
+      }
+      expect(counted()).toBe(1);
+
+      clockAhead(5 * 60_000 + 1_000);
+      await noticesOf().counts(keeper);
+      expect(counted()).toBe(2);
+      const [later] = await openAlerts(keeper);
+      expect(later?.body).toContain("2 missed events,");
+    });
+
+    it("shares one check among Inbox reads made at once", async () => {
+      const t = await boot(dialect);
+      const { admin, keeper, editor } = await people(t);
+      const hook = await webhook(t, keeper);
+      await disabledBySite(t, hook);
+      const counted = watchMissedCounts(t);
+
+      await Promise.all(
+        [admin, keeper, editor, admin, keeper].map(person =>
+          noticesOf().counts(person)
+        )
+      );
+      expect(counted()).toBe(1);
+      expect(
+        (await disabledAlerts(t, hook)).filter(row => row.open)
+      ).toHaveLength(2);
+    });
+
+    it("reports a failing endpoint on the first read past hour twelve, with no wait", async () => {
+      const t = await boot(dialect);
+      const { keeper } = await people(t);
+      const hook = await webhook(t, keeper);
+      await failFiveFrom(t, hook, second(Date.now() - 11.5 * HOUR));
+      await noticesOf().counts(keeper);
+      expect(await disabledAlerts(t, hook)).toEqual([]);
+
+      // Moments later the run has passed hour twelve, as time would take it.
+      await t.adapter.update(
+        "nextly_webhooks",
+        { failing_since: second(Date.now() - 12.5 * HOUR) },
+        { and: [{ column: "id", op: "=", value: hook }] }
+      );
+      await noticesOf().counts(keeper);
+      const shown = (await openAlerts(keeper)).find(
+        row => row.kind === WEBHOOK_DISABLED_NOTICE.key
+      );
+      expect(shown).toMatchObject({ title: "Webhook failing: Orders" });
     });
   }
 );

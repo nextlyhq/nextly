@@ -24,7 +24,9 @@
  *
  * A failure added to the run, or an event missed while it is off, only
  * moves the counts the alert shows: it is rewritten in place, keeping its
- * read state. Going from failing to disabled reports it anew.
+ * read state. Going from failing to disabled reports it anew. Counting the
+ * missed events reads the outbox, so a read of the Inbox counts them only
+ * when it writes the alert: when what is wrong changed, or five minutes on.
  *
  * The alert names the address's host only, never its path or query, which
  * often carry the receiver's secret; the endpoint's page shows the whole
@@ -46,7 +48,7 @@ import {
 import { failingMark, SWITCH_OFF_AFTER_MS } from "../webhooks/delivery-policy";
 import type {
   WebhookEndpointService,
-  WebhookEndpointSummary,
+  WebhookEndpointState,
 } from "../webhooks/services/webhook-endpoint-service";
 
 import { defineNoticeKind, type OperationalNoticeKind } from "./notice-kinds";
@@ -158,7 +160,7 @@ function notices(): NoticesService | undefined {
 }
 
 /** An endpoint the site has disabled and nobody has enabled since. */
-function stillDisabled(endpoint: WebhookEndpointSummary): boolean {
+function stillDisabled(endpoint: WebhookEndpointState): boolean {
   return (
     endpoint.switchedOff !== null &&
     endpoint.switchedOff.until === null &&
@@ -169,11 +171,13 @@ function stillDisabled(endpoint: WebhookEndpointSummary): boolean {
 /**
  * What the alert says of an endpoint as it is read now, with the run it is
  * named by, or `null` while it has no problem the alert is about. Read from
- * the endpoint's own read, so the alert and the endpoint's page never
- * disagree about whether it is failing or disabled.
+ * the endpoint's own marks, so the alert and the endpoint's page never
+ * disagree about whether it is failing or disabled. `missed` is the events
+ * a disabled one missed, which only a full read of it counts.
  */
 function webhookProblem(
-  endpoint: WebhookEndpointSummary
+  endpoint: WebhookEndpointState,
+  missed: number
 ): { occurrence: string; data: WebhookDisabledNoticeData } | null {
   const host = webhookHost(endpoint.url);
   if (stillDisabled(endpoint) && endpoint.switchedOff !== null) {
@@ -189,7 +193,7 @@ function webhookProblem(
         failures: off.failures ?? 0,
         at: off.at.toISOString(),
         reason: off.reason,
-        missed: off.missedEvents,
+        missed,
       },
     };
   }
@@ -209,35 +213,36 @@ function webhookProblem(
   return null;
 }
 
-/** Each endpoint still there, with its page. */
+/**
+ * Each endpoint still there, with its page: one read of their states, which
+ * never counts missed events, since a list of alerts only needs to know
+ * which still exist.
+ */
 async function endpointLinks(
   ids: readonly string[]
 ): Promise<Map<string, string>> {
   const service = endpoints();
   if (service === undefined) return new Map();
-  const links = new Map<string, string>();
-  for (const id of new Set(ids)) {
-    if ((await service.getEndpoint(id)) !== null) {
-      links.set(id, endpointPath(id));
-    }
-  }
-  return links;
+  const states = await service.endpointStates(ids);
+  return new Map(states.map(state => [state.id, endpointPath(state.id)]));
 }
 
 /**
  * Of these endpoints, those whose problem is over: deleted, gone, or
- * neither failing nor disabled now. Without the endpoint service, none: an
+ * neither failing nor disabled now. One read of their states, run on every
+ * read of the Inbox, so it never counts missed events: whether a problem is
+ * over does not depend on them. Without the endpoint service, none: an
  * alert is never closed on a guess.
  */
 async function endpointsFixed(ids: readonly string[]): Promise<Set<string>> {
   const service = endpoints();
   if (service === undefined) return new Set();
-  const fixed = new Set<string>();
-  for (const id of new Set(ids)) {
-    const endpoint = await service.getEndpoint(id);
-    if (endpoint === null || webhookProblem(endpoint) === null) fixed.add(id);
-  }
-  return fixed;
+  const standing = new Set(
+    (await service.endpointStates(ids))
+      .filter(state => webhookProblem(state, 0) !== null)
+      .map(state => state.id)
+  );
+  return new Set(ids.filter(id => !standing.has(id)));
 }
 
 /**
@@ -267,26 +272,57 @@ async function recordProblem(
 
 /**
  * What each install's last check recorded, and when: a check that finds the
- * same problems as one recorded in the last five minutes writes nothing.
- * Kept per notices service, so a new install starts afresh.
+ * same problems as one recorded in the last five minutes writes nothing,
+ * and counts no missed events. Kept per notices service, so a new install
+ * starts afresh.
  */
 const lastRecorded = new WeakMap<object, { report: string; at: number }>();
+
+/**
+ * Each install's check in flight: reads arriving while one runs wait on it
+ * rather than start their own, so many people's Inboxes polled at once ask
+ * the database once.
+ */
+const checking = new WeakMap<object, Promise<void>>();
 
 /** How long an unchanged report is not recorded again. */
 const UNCHANGED_FOR_MS = 5 * 60_000;
 
 /**
  * Record the alert, as it stands now, for every endpoint failing or
- * disabled: what a read of anyone's alerts asks first. Read from every
- * endpoint at once; written only when what it found changed, or five
- * minutes on, so a person given the permission since receives it.
+ * disabled: what a read of anyone's alerts asks first. One read of the
+ * endpoints that can have a problem, filtered in the database, so a hundred
+ * healthy endpoints cost what none do. Reads arriving while a check runs
+ * share it. One that fails is logged by each read waiting on it, then
+ * forgotten, so the next read checks again.
  */
 async function checkEndpoints(): Promise<void> {
   const service = endpoints();
   const inbox = notices();
   if (service === undefined || inbox === undefined) return;
-  const problems = (await service.listEndpoints()).flatMap(endpoint => {
-    const problem = webhookProblem(endpoint);
+  const running = checking.get(inbox);
+  if (running !== undefined) return running;
+  const check = recordProblems(service, inbox).finally(() => {
+    checking.delete(inbox);
+  });
+  checking.set(inbox, check);
+  return check;
+}
+
+/**
+ * The check itself. The problems are read from the endpoints' states, with
+ * no missed events, so the report compared is about what is wrong and
+ * since when: a missed count that moves never forces a write. It is
+ * written only when that changed, or five minutes on, so a person given
+ * the permission since receives it; only then is a disabled endpoint read
+ * in full, counting its missed events by their one definition.
+ */
+async function recordProblems(
+  service: WebhookEndpointService,
+  inbox: NoticesService
+): Promise<void> {
+  const problems = (await service.troubledEndpoints()).flatMap(endpoint => {
+    const problem = webhookProblem(endpoint, 0);
     return problem === null ? [] : [{ id: endpoint.id, ...problem }];
   });
   const report = JSON.stringify(problems);
@@ -299,9 +335,28 @@ async function checkEndpoints(): Promise<void> {
     return;
   }
   for (const problem of problems) {
-    await recordProblem(inbox, problem.id, problem.occurrence, problem.data);
+    const current =
+      problem.data.state === "disabled"
+        ? await withMissedEvents(service, problem.id)
+        : problem;
+    if (current === null) continue;
+    await recordProblem(inbox, problem.id, current.occurrence, current.data);
   }
   lastRecorded.set(inbox, { report, at: Date.now() });
+}
+
+/**
+ * A disabled endpoint's problem read in full, with the events it missed
+ * counted; `null` once it is gone or its problem is over.
+ */
+async function withMissedEvents(
+  service: WebhookEndpointService,
+  webhookId: string
+): Promise<{ occurrence: string; data: WebhookDisabledNoticeData } | null> {
+  const endpoint = await service.getEndpoint(webhookId);
+  return endpoint === null
+    ? null
+    : webhookProblem(endpoint, endpoint.switchedOff?.missedEvents ?? 0);
 }
 
 export const WEBHOOK_DISABLED_NOTICE: OperationalNoticeKind<WebhookDisabledNoticeData> =
