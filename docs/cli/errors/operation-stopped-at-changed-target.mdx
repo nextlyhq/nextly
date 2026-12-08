@@ -7,7 +7,7 @@ description: "A run stopped at a write whose target had changed since the run's 
 
 A run stopped at a write whose target had changed since the run's plan was made; writes the run made before that one were kept.
 
-Before a run goes ahead, Nextly compares a fresh plan with the one it was given. Someone changed what the run writes after that comparison, so the service that owns the data refused the write, inside its own transaction, because the version the plan read was no longer the current one. The run stopped there with exit code 2. An operation's calls don't share one transaction, so anything the run wrote before that write was kept.
+A run's write of what its plan read carries the version the plan read. Someone changed it after the plan was made (and, for a run bound to a plan, after Nextly compared a fresh plan with the one it was given), so the service that owns the data refused the write, inside its own transaction, because the version the plan read was no longer the current one. The run stopped there with exit code 2. An operation's calls don't share one transaction, so anything the run wrote before that write was kept.
 
 ## Fix
 

@@ -128,6 +128,9 @@ export function runFixtures(world: RunWorld) {
           status: post?.status ?? null,
           title: post?.title ?? null,
         },
+        // The entry the run writes, so a write of it through the handle is
+        // held to this plan.
+        version: { collection: "posts", id, rev: "1" },
       };
     },
     input => {

@@ -33,30 +33,12 @@ export const FIXTURE_SECRETS = "fixture-secrets";
 export interface LocalWorld {
   /** Runs inside the change's `run`, before it writes: an edit made meanwhile. */
   beforeWrite?: () => Promise<void>;
-  /**
-   * Runs once inside the posts' save, in the service's own transaction,
-   * after its first check of the version and before the locked write.
-   */
-  duringSave?: () => Promise<void>;
 }
-
-/** The world the collections' hooks read: the one the current test set up. */
-export const HOOKED_WORLD: LocalWorld = {};
 
 export const FIXTURE_COLLECTIONS = [
   defineCollection({
     slug: FIXTURE_POSTS,
     dbName: "opld_fixture_posts",
-    hooks: {
-      beforeChange: [
-        async ({ data }: { data?: unknown }) => {
-          const during = HOOKED_WORLD.duringSave;
-          HOOKED_WORLD.duringSave = undefined;
-          await during?.();
-          return data;
-        },
-      ],
-    },
     fields: [text({ name: "title" }), text({ name: "state" })],
   }),
   defineCollection({

@@ -57,7 +57,7 @@ import type {
   ApprovalRequestRef,
 } from "./approval";
 import { makePlan } from "./plan";
-import { boundedSite } from "./site-boundary";
+import { boundedSite, targetChangedUnderWrite } from "./site-boundary";
 import {
   RUN_EXIT_CODES,
   type OperationRunDependencies,
@@ -457,6 +457,7 @@ async function rulesAnswer(
 > {
   let question: ApprovalQuestion;
   let given: unknown;
+  let answer: ApprovalAnswer | undefined;
   try {
     // Inside the `try`, with the asking itself: a question that can't be put
     // (an asker the door could not settle) ends the run as a failure.
@@ -467,10 +468,12 @@ async function rulesAnswer(
       request.dryRun === true || stale
     );
     given = await dependencies.approval.decide(question);
+    // Read inside the `try` too: an answer whose fields throw when read
+    // ends as the rules failing, never as a throw out of the run.
+    answer = obeyed(given);
   } catch (error) {
     return { outcome: ended("failed", { error }) };
   }
-  const answer = obeyed(given);
   if (answer !== undefined && answer.kind !== "refuse") return answer;
   // `ended` keeps the plan off every refusal: it is passed here only so that
   // one place, not each refusal, decides that.
@@ -502,27 +505,31 @@ async function ranToEnd(
     const result = await op.run(inPhase(context, "run"), input);
     return ended("done", { result, ...withPlan(context.plan) });
   } catch (error) {
-    if (!targetChangedInService(error)) {
+    if (!targetChangedUnderWrite(error)) {
       return ended("failed", { error, ...withPlan(context.plan) });
     }
-    const fresh = await planFor(op, context, input);
+    const stopped = operationStoppedAtChangedTarget(op.command);
+    // The fresh plan goes back only where a dry run of the same request would
+    // show one: the access is decided again first, as that dry run would
+    // decide it, so a caller who has since lost the operation's permission
+    // gets the stopped run's refusal, with no plan.
+    const access = await accessFor(op, request.door, request.caller).catch(
+      () => undefined
+    );
+    if (access === undefined || access.kind === "refused") {
+      return ended("refused", { error: stopped });
+    }
+    const fresh = await planFor(
+      op,
+      { door: context.door, access: access.access, site: context.site },
+      input
+    );
     return changedPlanRefusal(
       op,
       request,
       "plan" in fresh ? fresh.plan : null,
-      operationStoppedAtChangedTarget(op.command),
+      stopped,
       dependencies
     );
   }
-}
-
-/**
- * Whether the owning service refused the write because its target changed
- * since the operation read it: the version it was handed is no longer the
- * current one, judged inside the service's own transaction. The run path's
- * comparison before the run cannot see an edit made after it; this is the
- * same check at the moment of the write.
- */
-function targetChangedInService(error: unknown): boolean {
-  return NextlyError.is(error) && error.code === "STALE_VERSION";
 }

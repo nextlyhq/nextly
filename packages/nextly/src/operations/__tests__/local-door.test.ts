@@ -40,6 +40,17 @@ const database = vi.hoisted(() => ({
     | undefined,
 }));
 
+/** The needs the local door handed the command line's gate. */
+const gate = vi.hoisted(() => ({ needs: [] as unknown[] }));
+
+vi.mock("../../cli/local-owner/permitted", async importOriginal => ({
+  ...(await importOriginal<typeof import("../../cli/local-owner/permitted")>()),
+  unmetNeeds: (_adapter: unknown, _person: unknown, needs: unknown[]) => {
+    gate.needs.push(...needs);
+    return Promise.resolve(["unmet"]);
+  },
+}));
+
 vi.mock("../../cli/environment", async importOriginal => ({
   ...(await importOriginal<typeof import("../../cli/environment")>()),
   runDatabaseTarget: () => database.target,
@@ -70,6 +81,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  gate.needs.length = 0;
   database.target = undefined;
   vi.unstubAllEnvs();
 });
@@ -193,8 +205,11 @@ describe("a permission spelled as stored", () => {
     // not reach: reaching it is the proof the spelling was accepted.
     const caller = localCaller(UNREACHED, { kind: "person", person: ADA }, {});
     if (caller.kind !== "person") throw new Error("no person");
-    await expect(caller.holds(permission)).rejects.toThrow(
-      "the adapter was reached"
-    );
+    await expect(caller.holds(permission)).resolves.toBe(false);
+    // What reached the gate: the action and resource as stored, the
+    // underscore kept, read by the list's own rule.
+    expect(gate.needs).toEqual([
+      { kind: "system", anyOf: [{ action: "update", resource: "blog_posts" }] },
+    ]);
   });
 });

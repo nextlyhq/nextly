@@ -20,6 +20,8 @@
  * write), a comparison of the input alone (the edit passes), and a door that
  * runs an operation its own way (its checks differ from the local door's).
  */
+import { AsyncResource } from "node:async_hooks";
+
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
@@ -55,7 +57,6 @@ import {
   FIXTURE_LOCKED,
   FIXTURE_POSTS,
   FIXTURE_SECRETS,
-  HOOKED_WORLD,
   localFixtures,
   type LocalFixtures,
   type LocalWorld,
@@ -71,7 +72,6 @@ const WRITES =
 let t: TestNextly | undefined;
 
 afterEach(async () => {
-  HOOKED_WORLD.duringSave = undefined;
   await t?.destroy();
   t = undefined;
 });
@@ -468,28 +468,70 @@ describe.each(getConfiguredTestDialects())("the local door (%s)", dialect => {
         }
       );
       if (!planned.plan) throw new Error("no plan");
-      // Inside the operation's own save, after the service's first check of
-      // the version and before its locked write: another save, on another
-      // connection, commits a change to the same entry.
-      HOOKED_WORLD.duringSave = async () => {
-        await n.nextly.update({
-          collection: FIXTURE_POSTS,
-          id: postId,
-          data: { title: "Edited in the window", _overwrite: true },
-        });
+      // Inside the operation's own save, once its transaction has opened and
+      // just before it takes the entry's row lock: another save, on another
+      // connection, commits a change to the same entry. Only the service's
+      // check under that lock can see it.
+      const adapter = n.adapter as unknown as {
+        transaction(
+          work: (tx: Record<string, unknown>) => unknown,
+          ...rest: unknown[]
+        ): unknown;
       };
-      const outcome = await local(
-        list,
-        `${FIXTURE_POSTS}.feature`,
-        { id: postId },
-        ed,
-        {
-          boundTo: {
-            planId: planned.plan.id,
-            fingerprint: planned.plan.fingerprint,
+      const opened = adapter.transaction;
+      // Made here, outside the operation's flow, so the competing save runs
+      // as another session would: on its own connection, in no flow's
+      // transaction.
+      const anotherSession = new AsyncResource("competing-save");
+      let armed = true;
+      let reached = false;
+      adapter.transaction = function (work, ...rest) {
+        return opened.call(
+          this,
+          (tx: Record<string, unknown>) => {
+            const lockRow = tx.lockRow as
+              | ((...args: unknown[]) => Promise<unknown>)
+              | undefined;
+            if (armed && typeof lockRow === "function") {
+              tx.lockRow = async (...args: unknown[]) => {
+                if (armed) {
+                  armed = false;
+                  reached = true;
+                  await anotherSession.runInAsyncScope(() =>
+                    n.nextly.update({
+                      collection: FIXTURE_POSTS,
+                      id: postId,
+                      data: { title: "Edited in the window", _overwrite: true },
+                    })
+                  );
+                }
+                return lockRow.apply(tx, args);
+              };
+            }
+            return work(tx);
           },
-        }
-      );
+          ...rest
+        );
+      };
+      let outcome: OperationRunOutcome;
+      try {
+        outcome = await local(
+          list,
+          `${FIXTURE_POSTS}.feature`,
+          { id: postId },
+          ed,
+          {
+            boundTo: {
+              planId: planned.plan.id,
+              fingerprint: planned.plan.fingerprint,
+            },
+          }
+        );
+      } finally {
+        adapter.transaction = opened;
+      }
+      // The instrument reached the window: the competing save ran there.
+      expect(reached).toBe(true);
       expect(outcome).toMatchObject({ status: "refused", exitCode: 2 });
       expect(codeOf(outcome)).toBe("OPERATION_STOPPED_AT_CHANGED_TARGET");
       expect(outcome.plan?.target).toMatchObject({

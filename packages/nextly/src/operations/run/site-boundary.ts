@@ -107,18 +107,78 @@ function listed(bounds: Bounds): boolean {
   return bounds.phase === "plan" || bounds.access.kind === "person";
 }
 
-/** Whether `args` names the plan's own target, for the write `name`. */
-function writesTarget(bounds: Bounds, name: string, args: unknown): boolean {
+/**
+ * Where a write of the plan's own target carries its version, or undefined
+ * for a call that doesn't write that target: `data` for an update or a
+ * publish of the entry and a Single's update; the call itself for a restore
+ * of the entry (`versions.restore` takes `_rev` and `_overwrite` beside its
+ * other options); `none` for a delete of the entry, which takes no version.
+ */
+function targetVersionIn(
+  bounds: Bounds,
+  call: string,
+  args: Record<string, unknown>
+): "data" | "call" | "none" | undefined {
   const version = bounds.version;
-  if (version === undefined || !isRecord(args)) return false;
+  if (version === undefined) return undefined;
   if ("single" in version) {
-    return name === "updateSingle" && args.slug === version.single;
+    return call === "updateSingle" && args.slug === version.single
+      ? "data"
+      : undefined;
   }
-  return (
-    ["update", "publish", "unpublish", "delete"].includes(name) &&
+  if (
+    args.collection !== version.collection ||
+    String(args.id) !== version.id
+  ) {
+    return undefined;
+  }
+  if (["update", "publish", "unpublish"].includes(call)) return "data";
+  if (call === "versions.restore") return "call";
+  return call === "delete" ? "none" : undefined;
+}
+
+/** The calls that can write entries of a collection the way they choose them. */
+const COLLECTION_WRITES: ReadonlySet<string> = new Set([
+  "update",
+  "publish",
+  "unpublish",
+  "delete",
+  "bulkDelete",
+]);
+
+/**
+ * Why a write of the plan's target, or of its collection, is refused, or
+ * undefined: a write of the plan's collection picks its entry by `id`, so the
+ * target can't be written past its version by a `where`; and a write of the
+ * target may neither overwrite whatever is stored nor name another version
+ * than the plan read.
+ */
+function targetRefusal(
+  bounds: Bounds,
+  call: string,
+  args: Record<string, unknown>
+): string | undefined {
+  const version = bounds.version;
+  if (
+    version !== undefined &&
+    "collection" in version &&
+    COLLECTION_WRITES.has(call) &&
     args.collection === version.collection &&
-    String(args.id) === version.id
-  );
+    !Object.hasOwn(args, "id")
+  ) {
+    return "a write of the plan's collection names its entry by id";
+  }
+  const where = targetVersionIn(bounds, call, args);
+  if (where === undefined || where === "none") return undefined;
+  const carrier = where === "call" ? args : args.data;
+  if (!isRecord(carrier)) return undefined;
+  if (Object.hasOwn(carrier, "_overwrite")) {
+    return "a write of the plan's own target may not overwrite whatever is stored";
+  }
+  if (carrier._rev !== undefined && carrier._rev !== version?.rev) {
+    return "a write of the plan's own target names the version the plan read, or none";
+  }
+  return undefined;
 }
 
 /** Why a plan's call `name` with `args` is refused, or undefined: a plan only reads, and creates nothing. */
@@ -139,11 +199,11 @@ function planRefusal(
 
 /**
  * Why a call's options are refused under `bounds`, or undefined: a person's
- * call names no caller, and a write of the plan's target doesn't overwrite.
+ * call names no caller, and a write of the plan's target is held to it.
  */
 function optionsRefusal(
   bounds: Bounds,
-  name: string,
+  call: string,
   args: Record<string, unknown>
 ): string | undefined {
   if (
@@ -152,48 +212,65 @@ function optionsRefusal(
   ) {
     return "a person's run names no caller and asks for no trust: the handle does";
   }
-  const data = args.data;
-  if (
-    writesTarget(bounds, name, args) &&
-    isRecord(data) &&
-    Object.hasOwn(data, "_overwrite")
-  ) {
-    return "a write of the plan's own target may not overwrite whatever is stored";
-  }
-  return undefined;
+  return targetRefusal(bounds, call, args);
 }
 
-/** Why the call `name` with `args` is refused under `bounds`, or undefined. */
+/** Why the call (`name`, at `call`) with `args` is refused under `bounds`, or undefined. */
 function refusalOf(
   bounds: Bounds,
   name: string,
+  call: string,
   args: unknown,
   read: boolean
 ): string | undefined {
   const planWhy =
     bounds.phase === "plan" ? planRefusal(name, args, read) : undefined;
   if (planWhy !== undefined) return planWhy;
-  return isRecord(args) ? optionsRefusal(bounds, name, args) : undefined;
+  return isRecord(args) ? optionsRefusal(bounds, call, args) : undefined;
 }
 
 /**
  * `args` with the plan's version handed to a write of the plan's own target
- * that names none, and as given otherwise. A delete takes no version, so it
- * is left as it is.
+ * that names none, where that write carries one (`targetVersionIn`), and as
+ * given otherwise.
  */
-function versioned(bounds: Bounds, name: string, args: unknown): unknown {
-  if (
-    bounds.phase !== "run" ||
-    bounds.version === undefined ||
-    name === "delete" ||
-    !writesTarget(bounds, name, args) ||
-    !isRecord(args)
-  ) {
+function versioned(bounds: Bounds, call: string, args: unknown): unknown {
+  const version = bounds.version;
+  if (bounds.phase !== "run" || version === undefined || !isRecord(args)) {
     return args;
   }
+  const where = targetVersionIn(bounds, call, args);
+  if (where === "call") {
+    return args._rev === undefined ? { ...args, _rev: version.rev } : args;
+  }
+  if (where !== "data") return args;
   const data = isRecord(args.data) ? args.data : {};
   if (data._rev !== undefined) return args;
-  return { ...args, data: { ...data, _rev: bounds.version.rev } };
+  return { ...args, data: { ...data, _rev: version.rev } };
+}
+
+/**
+ * The errors the owning service answered a write of the plan's own target
+ * with because it changed since the plan (`STALE_VERSION`): told apart here,
+ * where the write is known to be the target's, from a stale write of any
+ * other entry, which the run path reports as the failure it is.
+ */
+const TARGET_STALE = new WeakSet<object>();
+
+/** Whether `error` is the owning service refusing a write of the plan's own target as stale. */
+export function targetChangedUnderWrite(error: unknown): boolean {
+  return typeof error === "object" && error !== null && TARGET_STALE.has(error);
+}
+
+/** `result`, a write of the plan's target, with a stale refusal of it marked as such. */
+function markedTargetWrite(result: unknown): unknown {
+  if (!(result instanceof Promise)) return result;
+  return result.catch((error: unknown) => {
+    if (NextlyError.is(error) && error.code === "STALE_VERSION") {
+      TARGET_STALE.add(error);
+    }
+    throw error;
+  });
 }
 
 /** `fn`, a call of `on` named `name`, held to `bounds`. */
@@ -210,9 +287,16 @@ function boundedCall(
     // own keys alone, so a key a caller hid on a prototype never reaches a
     // reader that would have found it (`"userId" in args`).
     const args = given.map(ownArgument);
-    const why = refusalOf(bounds, name, args[0], read);
+    const why = refusalOf(bounds, name, call, args[0], read);
     if (why !== undefined) return Promise.reject(refused(why, call));
-    return fn.apply(on, [versioned(bounds, name, args[0]), ...args.slice(1)]);
+    const result = fn.apply(on, [
+      versioned(bounds, call, args[0]),
+      ...args.slice(1),
+    ]);
+    const first = args[0];
+    return isRecord(first) && targetVersionIn(bounds, call, first) !== undefined
+      ? markedTargetWrite(result)
+      : result;
   };
 }
 

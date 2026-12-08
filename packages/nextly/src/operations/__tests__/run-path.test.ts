@@ -25,7 +25,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CliError } from "../../cli/errors/cli-error";
 import { NextlyError } from "../../errors/nextly-error";
 import type { Nextly } from "../../direct-api/nextly";
-import type { Door, OperationAccess, OperationDefinition } from "../definition";
+import type {
+  Door,
+  OperationAccess,
+  OperationDefinition,
+  OperationRunContext,
+} from "../definition";
 import { assembleOperationList, type OperationList } from "../list";
 import {
   LOCAL_AND_DEPLOY_APPROVALS,
@@ -643,7 +648,9 @@ describe("the site's data as a boundary, not a default", () => {
         create: method("create"),
         update: method("update"),
         delete: method("delete"),
+        bulkDelete: method("bulkDelete"),
         updateSingle: method("updateSingle"),
+        versions: { restore: method("versions.restore") },
         users: { find: method("users.find"), create: method("users.create") },
         // Built as the Direct API builds its namespaces: an object literal,
         // which inherits Object.prototype's functions.
@@ -1099,7 +1106,7 @@ describe("the site's data as a boundary, not a default", () => {
         await n.update({
           collection: "posts",
           id: "128",
-          data: { title: "C", _rev: "own" },
+          data: { title: "C", _rev: "7" },
         });
         return { id: "128" };
       },
@@ -1108,7 +1115,117 @@ describe("the site's data as a boundary, not a default", () => {
     expect(outcome).toMatchObject({ status: "done" });
     expect(
       fake.calls.map(c => (c.args.data as { _rev?: string })._rev)
-    ).toEqual(["7", undefined, "own"]);
+    ).toEqual(["7", undefined, "7"]);
+  });
+
+  it("refuses a write of the plan's own entry that names another version than the plan read", async () => {
+    const fake = fakeNextly();
+    const outcome = await runWith(
+      fake.nextly,
+      () => Promise.resolve(),
+      n =>
+        n.update({
+          collection: "posts",
+          id: "128",
+          data: { title: "C", _rev: "8" },
+        }),
+      { collection: "posts", id: "128", rev: "7" }
+    );
+    expect(outcome).toMatchObject({ status: "failed", exitCode: 1 });
+    expect(fake.calls).toEqual([]);
+  });
+
+  it("keeps an overwrite hidden on a prototype of the data from the service, and still hands it the planned version", async () => {
+    const fake = fakeNextly();
+    const outcome = await runWith(
+      fake.nextly,
+      () => Promise.resolve(),
+      n =>
+        n.update({
+          collection: "posts",
+          id: "128",
+          data: Object.assign(Object.create({ _overwrite: true }) as object, {
+            title: "C",
+          }),
+        }),
+      { collection: "posts", id: "128", rev: "7" }
+    );
+    expect(outcome).toMatchObject({ status: "done" });
+    const data = fake.calls[0]?.args.data as Record<string, unknown>;
+    expect("_overwrite" in data).toBe(false);
+    expect(data._rev).toBe("7");
+  });
+
+  it.each([
+    [
+      "an update",
+      (n: Nextly) =>
+        n.update({
+          collection: "posts",
+          where: { id: { equals: "128" } },
+          data: { title: "C" },
+        } as never),
+    ],
+    [
+      "a delete",
+      (n: Nextly) =>
+        n.delete({ collection: "posts", where: { id: { equals: "128" } } }),
+    ],
+    [
+      "a bulk delete",
+      (n: Nextly) =>
+        (
+          n as unknown as { bulkDelete(a: unknown): Promise<unknown> }
+        ).bulkDelete({
+          collection: "posts",
+          ids: ["128"],
+        }),
+    ],
+  ])(
+    "refuses %s of the plan's collection that picks its entries some way other than by id",
+    async (_case, write) => {
+      const fake = fakeNextly();
+      const outcome = await runWith(
+        fake.nextly,
+        () => Promise.resolve(),
+        write,
+        { collection: "posts", id: "128", rev: "7" }
+      );
+      expect(outcome).toMatchObject({ status: "failed", exitCode: 1 });
+      expect(fake.calls).toEqual([]);
+    }
+  );
+
+  it("holds a restore of the plan's own entry to the planned version, and refuses its overwrite", async () => {
+    const fake = fakeNextly();
+    const restore = (n: Nextly, extra: Record<string, unknown>) =>
+      (
+        n.versions as unknown as { restore(a: unknown): Promise<unknown> }
+      ).restore({
+        collection: "posts",
+        id: "128",
+        versionNo: 1,
+        ...extra,
+      });
+    const stamped = await runWith(
+      fake.nextly,
+      () => Promise.resolve(),
+      async n => {
+        await restore(n, {});
+        return { id: "128" };
+      },
+      { collection: "posts", id: "128", rev: "7" }
+    );
+    expect(stamped).toMatchObject({ status: "done" });
+    expect(fake.calls[0]?.args._rev).toBe("7");
+    const overwrite = await runWith(
+      fake.nextly,
+      () => Promise.resolve(),
+      n => restore(n, { _overwrite: true }),
+      { collection: "posts", id: "128", rev: "7" }
+    );
+    expect(overwrite).toMatchObject({ status: "failed", exitCode: 1 });
+    expect(fake.calls).toHaveLength(1);
   });
 });
 
@@ -1488,6 +1605,42 @@ describe("a refusal through the site and chat doors", () => {
   });
 });
 
+/** What the collection service answers a save handed an old version. */
+function staleVersion(): NextlyError {
+  return new NextlyError({
+    code: "STALE_VERSION",
+    publicMessage: "This entry changed since it was read.",
+  });
+}
+
+/**
+ * A door's handle whose save of an entry the service refuses as stale, as it
+ * does when the entry changed since the version the save was handed.
+ */
+const STALE_SITE = {
+  forAccess: () => ({
+    nextly: {
+      update: () => Promise.reject(staleVersion()),
+    } as unknown as Nextly,
+  }),
+};
+
+/**
+ * The publish's own code saving the plan's entry through the handle, which
+ * the service refuses as stale, after `meanwhile` (an edit in between).
+ */
+function staleWrite(meanwhile: () => void = () => {}) {
+  return async (context: OperationRunContext) => {
+    meanwhile();
+    if (context.site === null) throw new Error("no site handle");
+    return context.site.nextly.update({
+      collection: "posts",
+      id: "128",
+      data: { status: "published" },
+    });
+  };
+}
+
 describe("a run bound to a plan", () => {
   async function planOf(input: unknown = { id: "128" }) {
     const outcome = await list.run(
@@ -1519,7 +1672,7 @@ describe("a run bound to a plan", () => {
           caller: personCaller(world, ALL_PERMISSIONS),
           boundTo: { planId: planned.id, fingerprint: planned.fingerprint },
         },
-        { approval: rules }
+        { approval: rules, site: STALE_SITE }
       ),
     };
   }
@@ -1593,16 +1746,12 @@ describe("a run bound to a plan", () => {
     const planned = await planOf();
     // The service's own check, as a save handed an old version answers it,
     // after the run path's comparison passed: an edit in between.
-    spiesOf(fixtures.publish).run.mockImplementationOnce(() => {
-      const post = world.posts.get("128");
-      if (post) post.title = "Edited meanwhile";
-      return Promise.reject(
-        new NextlyError({
-          code: "STALE_VERSION",
-          publicMessage: "This entry changed since it was read.",
-        })
-      );
-    });
+    spiesOf(fixtures.publish).run.mockImplementationOnce(
+      staleWrite(() => {
+        const post = world.posts.get("128");
+        if (post) post.title = "Edited meanwhile";
+      })
+    );
     const outcome = await boundRun(planned).outcome;
     expect(outcome).toMatchObject({ status: "refused", exitCode: 2 });
     expect(codeOf(outcome)).toBe("OPERATION_STOPPED_AT_CHANGED_TARGET");
@@ -1632,16 +1781,12 @@ describe("a run bound to a plan", () => {
       plan: raised.plan,
       run: raised.run,
     };
-    spiesOf(fixtures.publish).run.mockImplementationOnce(() => {
-      const post = world.posts.get("128");
-      if (post) post.title = "Edited meanwhile";
-      return Promise.reject(
-        new NextlyError({
-          code: "STALE_VERSION",
-          publicMessage: "This entry changed since it was read.",
-        })
-      );
-    });
+    spiesOf(fixtures.publish).run.mockImplementationOnce(
+      staleWrite(() => {
+        const post = world.posts.get("128");
+        if (post) post.title = "Edited meanwhile";
+      })
+    );
     const refusal = new CliError("APPROVALS_NOT_AVAILABLE", {
       what: "No.",
       why: "Critical.",
@@ -1657,6 +1802,7 @@ describe("a run bound to a plan", () => {
         caller: personCaller(world, ALL_PERMISSIONS),
       },
       {
+        site: STALE_SITE,
         approval: {
           decide: question => {
             questions.push(question);
@@ -1685,14 +1831,7 @@ describe("a run bound to a plan", () => {
 
   it("keeps the stopped run's refusal, which says what it kept, where the rules fail on the fresh plan", async () => {
     const planned = await planOf();
-    spiesOf(fixtures.publish).run.mockImplementationOnce(() =>
-      Promise.reject(
-        new NextlyError({
-          code: "STALE_VERSION",
-          publicMessage: "This entry changed since it was read.",
-        })
-      )
-    );
+    spiesOf(fixtures.publish).run.mockImplementationOnce(staleWrite());
     let calls = 0;
     const outcome = await list.run(
       {
@@ -1703,6 +1842,7 @@ describe("a run bound to a plan", () => {
         boundTo: { planId: planned.id, fingerprint: planned.fingerprint },
       },
       {
+        site: STALE_SITE,
         approval: {
           decide: () =>
             ++calls === 1
@@ -1714,6 +1854,80 @@ describe("a run bound to a plan", () => {
     expect(outcome).toMatchObject({ status: "refused", exitCode: 2 });
     expect(codeOf(outcome)).toBe("OPERATION_STOPPED_AT_CHANGED_TARGET");
     expect(outcome.plan).toBeUndefined();
+  });
+
+  it("keeps the stopped run's refusal where the rules' answer about the fresh plan can't even be read", async () => {
+    const planned = await planOf();
+    spiesOf(fixtures.publish).run.mockImplementationOnce(staleWrite());
+    let calls = 0;
+    const unreadable = {
+      get kind(): string {
+        throw new Error("an answer that can't be read");
+      },
+    };
+    const outcome = await list.run(
+      {
+        operation: "posts.publish",
+        input: { id: "128" },
+        door: "local",
+        caller: personCaller(world, ALL_PERMISSIONS),
+        boundTo: { planId: planned.id, fingerprint: planned.fingerprint },
+      },
+      {
+        site: STALE_SITE,
+        approval: {
+          decide: () =>
+            Promise.resolve(
+              ++calls === 1 ? { kind: "run" } : unreadable
+            ) as never,
+        },
+      }
+    );
+    expect(outcome).toMatchObject({ status: "refused", exitCode: 2 });
+    expect(codeOf(outcome)).toBe("OPERATION_STOPPED_AT_CHANGED_TARGET");
+    expect(outcome.plan).toBeUndefined();
+  });
+
+  it("withholds the fresh plan where the person lost the operation's permission before the run stopped", async () => {
+    const planned = await planOf();
+    const caller = personCaller(world, ALL_PERMISSIONS);
+    let allowed = true;
+    caller.holds.mockImplementation((permission: string) =>
+      Promise.resolve(allowed && ALL_PERMISSIONS.includes(permission))
+    );
+    spiesOf(fixtures.publish).run.mockImplementationOnce(
+      staleWrite(() => {
+        allowed = false;
+      })
+    );
+    const outcome = await list.run(
+      {
+        operation: "posts.publish",
+        input: { id: "128" },
+        door: "local",
+        caller,
+        boundTo: { planId: planned.id, fingerprint: planned.fingerprint },
+      },
+      { approval: recordingRules(world), site: STALE_SITE }
+    );
+    expect(outcome).toMatchObject({ status: "refused", exitCode: 2 });
+    expect(codeOf(outcome)).toBe("OPERATION_STOPPED_AT_CHANGED_TARGET");
+    expect(outcome.plan).toBeUndefined();
+  });
+
+  it("ends a stale write of some other entry as that failure, with its own error, never as the plan's target changing", async () => {
+    const planned = await planOf();
+    spiesOf(fixtures.publish).run.mockImplementationOnce(async context => {
+      if (context.site === null) throw new Error("no site handle");
+      return context.site.nextly.update({
+        collection: "posts",
+        id: "129",
+        data: { title: "Other", _rev: "3" },
+      });
+    });
+    const outcome = await boundRun(planned).outcome;
+    expect(outcome).toMatchObject({ status: "failed", exitCode: 1 });
+    expect((outcome.error as NextlyError).code).toBe("STALE_VERSION");
   });
 
   it("ends any other failure of the owning service as a failure, with exit 1 (control)", async () => {
