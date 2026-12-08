@@ -30,6 +30,7 @@ import { assembleOperationList, type OperationList } from "../list";
 import {
   LOCAL_AND_DEPLOY_APPROVALS,
   type ApprovalAnswer,
+  type ApprovalQuestion,
 } from "../run/approval";
 import type { OperationRunOutcome, RunCaller } from "../run/request";
 import { runOperation, type RunnableOperation } from "../run/run-operation";
@@ -549,8 +550,9 @@ describe("the site's data handed to the operation's code", () => {
     expect(site.asked).toEqual([{ kind: "person", person: caller.person }]);
     const planContext = spiesOf(fixtures.publish).plan?.mock.calls[0][0];
     const runContext = spiesOf(fixtures.publish).run.mock.calls[0][0];
-    expect(planContext.site).toEqual({ nextly: { marker: "person" } });
-    expect(runContext.site).toBe(planContext.site);
+    // Each phase gets its own view of the one handle the door made.
+    expect(planContext.site.nextly.marker).toBe("person");
+    expect(runContext.site.nextly.marker).toBe("person");
   });
 
   it("is asked for maintenance with the maintenance access, and never for project work, which gets none", async () => {
@@ -592,6 +594,184 @@ describe("the site's data handed to the operation's code", () => {
       { approval: recordingRules(world) }
     );
     expect(spiesOf(fixtures.publish).run.mock.calls[0][0].site).toBeNull();
+  });
+});
+
+describe("the site's data as a boundary, not a default", () => {
+  /** A Direct API stand-in recording each call it was handed. */
+  function fakeNextly() {
+    const calls: { method: string; args: Record<string, unknown> }[] = [];
+    const method =
+      (name: string) =>
+      (args: Record<string, unknown> = {}) => {
+        calls.push({ method: name, args });
+        return Promise.resolve({ items: [], item: {} });
+      };
+    return {
+      calls,
+      nextly: {
+        defaultConfig: { overrideAccess: false },
+        find: method("find"),
+        findByID: method("findByID"),
+        create: method("create"),
+        update: method("update"),
+        users: { find: method("users.find"), create: method("users.create") },
+      } as unknown as Nextly,
+    };
+  }
+
+  /** Runs `posts.publish` with its plan and run replaced by `plan` and `run`. */
+  async function runWith(
+    nextly: Nextly,
+    plan: (site: Nextly) => Promise<unknown>,
+    run: (site: Nextly) => Promise<unknown> = () =>
+      Promise.resolve({ id: "128" }),
+    version?: { collection: string; id: string; rev: string }
+  ) {
+    spiesOf(fixtures.publish).plan?.mockImplementationOnce(async context => {
+      await plan(context.site.nextly);
+      return {
+        steps: ["Publish"],
+        triggers: [],
+        target: { id: "128" },
+        ...(version ? { version } : {}),
+      };
+    });
+    spiesOf(fixtures.publish).run.mockImplementationOnce(context =>
+      run(context.site.nextly)
+    );
+    const caller = personCaller(world, ALL_PERMISSIONS);
+    return list.run(
+      {
+        operation: "posts.publish",
+        input: { id: "128" },
+        door: "local",
+        caller,
+      },
+      {
+        approval: recordingRules(world),
+        site: { forAccess: () => ({ nextly }) },
+      }
+    );
+  }
+
+  it.each([
+    ["a create", (n: Nextly) => n.create({ collection: "posts", data: {} })],
+    [
+      "an update",
+      (n: Nextly) => n.update({ collection: "posts", id: "1", data: {} }),
+    ],
+    [
+      "a namespace's write",
+      (n: Nextly) =>
+        (n.users as unknown as { create(a: unknown): Promise<unknown> }).create(
+          { data: {} }
+        ),
+    ],
+  ])(
+    "refuses %s while planning: the plan's handle only reads",
+    async (_case, write) => {
+      const fake = fakeNextly();
+      const outcome = await runWith(fake.nextly, write);
+      expect(outcome).toMatchObject({ status: "failed", exitCode: 1 });
+      expect(fake.calls).toEqual([]);
+      expect(spiesOf(fixtures.publish).run).not.toHaveBeenCalled();
+    }
+  );
+
+  it("lets the plan read (control)", async () => {
+    const fake = fakeNextly();
+    const outcome = await runWith(fake.nextly, n =>
+      n.findByID({ collection: "posts", id: "128" })
+    );
+    expect(outcome).toMatchObject({ status: "done" });
+    expect(fake.calls.map(c => c.method)).toEqual(["findByID"]);
+  });
+
+  it.each([
+    ["trust", { overrideAccess: true }],
+    ["another person", { user: { id: "someone-else" } }],
+    ["a plugin's person", { principal: { kind: "member", id: "m-1" } }],
+  ])(
+    "refuses a call asking for %s, ending the run failed",
+    async (_case, extra) => {
+      const fake = fakeNextly();
+      const outcome = await runWith(
+        fake.nextly,
+        () => Promise.resolve(),
+        n =>
+          n.update({
+            collection: "posts",
+            id: "128",
+            data: {},
+            ...(extra as Record<string, unknown>),
+          })
+      );
+      expect(outcome).toMatchObject({ status: "failed", exitCode: 1 });
+      expect((outcome.error as NextlyError).code).toBe("FORBIDDEN");
+      expect(fake.calls).toEqual([]);
+    }
+  );
+
+  it("lets a call name the person it acts as (control)", async () => {
+    const fake = fakeNextly();
+    const outcome = await runWith(
+      fake.nextly,
+      () => Promise.resolve(),
+      n =>
+        n.update({
+          collection: "posts",
+          id: "128",
+          data: {},
+          user: { id: "user-1" },
+        })
+    );
+    expect(outcome).toMatchObject({ status: "done" });
+  });
+
+  it("refuses a change to the handle's own defaults", async () => {
+    const fake = fakeNextly();
+    const outcome = await runWith(
+      fake.nextly,
+      () => Promise.resolve(),
+      n => {
+        (n.defaultConfig as { overrideAccess?: boolean }).overrideAccess = true;
+        return Promise.resolve({ id: "128" });
+      }
+    );
+    expect(outcome).toMatchObject({ status: "failed", exitCode: 1 });
+    expect(fake.nextly.defaultConfig.overrideAccess).toBe(false);
+  });
+
+  it("hands the version the plan read to the write of the plan's own entry, and to no other", async () => {
+    const fake = fakeNextly();
+    const outcome = await runWith(
+      fake.nextly,
+      () => Promise.resolve(),
+      async n => {
+        await n.update({
+          collection: "posts",
+          id: "128",
+          data: { title: "A" },
+        });
+        await n.update({
+          collection: "posts",
+          id: "129",
+          data: { title: "B" },
+        });
+        await n.update({
+          collection: "posts",
+          id: "128",
+          data: { title: "C", _rev: "own" },
+        });
+        return { id: "128" };
+      },
+      { collection: "posts", id: "128", rev: "7" }
+    );
+    expect(outcome).toMatchObject({ status: "done" });
+    expect(
+      fake.calls.map(c => (c.args.data as { _rev?: string })._rev)
+    ).toEqual(["7", undefined, "own"]);
   });
 });
 
@@ -1072,7 +1252,7 @@ describe("a run bound to a plan", () => {
     expect(world.posts.get("129")?.status).toBe("draft");
   });
 
-  it("changes nothing when the owning service finds the target changed inside its own transaction, returning the fresh plan", async () => {
+  it("stops where the owning service finds the target changed inside its own transaction, saying so, with the fresh plan", async () => {
     const planned = await planOf();
     // The service's own check, as a save handed an old version answers it,
     // after the run path's comparison passed: an edit in between.
@@ -1088,9 +1268,82 @@ describe("a run bound to a plan", () => {
     });
     const outcome = await boundRun(planned).outcome;
     expect(outcome).toMatchObject({ status: "refused", exitCode: 2 });
-    expect(codeOf(outcome)).toBe("OPERATION_PLAN_CHANGED");
+    expect(codeOf(outcome)).toBe("OPERATION_STOPPED_AT_CHANGED_TARGET");
+    expect(wordsOf(outcome)).not.toContain("Nothing was changed");
     expect(outcome.plan?.target).toMatchObject({ title: "Edited meanwhile" });
     expect(outcome.plan?.fingerprint).not.toBe(planned.fingerprint);
+  });
+
+  it("returns no fresh plan after the service's refusal where the rules refuse the fresh plan's level", async () => {
+    // The plan's level rises to critical once the entry's title changes; the
+    // rules let a change run and refuse anything critical.
+    const raised: OperationDefinition = {
+      ...fixtures.publish,
+      raise: [
+        {
+          when: "the title was edited",
+          level: "critical",
+          applies: ({ target }) => String(target?.title).includes("Edited"),
+        },
+      ],
+    };
+    const shown = list.byId("posts.publish");
+    if (shown === undefined) throw new Error("no publish");
+    const op: RunnableOperation = {
+      ...shown,
+      raise: raised.raise,
+      plan: raised.plan,
+      run: raised.run,
+    };
+    spiesOf(fixtures.publish).run.mockImplementationOnce(() => {
+      const post = world.posts.get("128");
+      if (post) post.title = "Edited meanwhile";
+      return Promise.reject(
+        new NextlyError({
+          code: "STALE_VERSION",
+          publicMessage: "This entry changed since it was read.",
+        })
+      );
+    });
+    const refusal = new CliError("APPROVALS_NOT_AVAILABLE", {
+      what: "No.",
+      why: "Critical.",
+      next: "Ask.",
+    });
+    const questions: ApprovalQuestion[] = [];
+    const outcome = await runOperation(
+      op,
+      {
+        operation: "posts.publish",
+        input: { id: "128" },
+        door: "local",
+        caller: personCaller(world, ALL_PERMISSIONS),
+      },
+      {
+        approval: {
+          decide: question => {
+            questions.push(question);
+            return Promise.resolve(
+              question.level === "critical"
+                ? { kind: "refuse", error: refusal }
+                : { kind: "run" }
+            );
+          },
+        },
+      }
+    );
+    expect(outcome).toMatchObject({
+      status: "refused",
+      exitCode: 2,
+      error: refusal,
+    });
+    expect(outcome.plan).toBeUndefined();
+    expect(JSON.stringify(outcome)).not.toContain("Edited meanwhile");
+    // Asked once for the run, then about the fresh plan as a dry run.
+    expect(questions.map(q => [q.level, q.dryRun])).toEqual([
+      ["change", false],
+      ["critical", true],
+    ]);
   });
 
   it("ends any other failure of the owning service as a failure, with exit 1 (control)", async () => {

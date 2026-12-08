@@ -29,6 +29,7 @@ import {
   minute,
 } from "../../cli/__tests__/helpers/local-people";
 import type { ResolvedPerson } from "../../cli/local-owner/person";
+import type { GateAnswer } from "../../cli/local-owner/setup-only";
 import { CliError } from "../../cli/errors/cli-error";
 import {
   giveRole,
@@ -41,6 +42,7 @@ import {
   type TestNextly,
 } from "../../plugins/test-nextly";
 import { recordStatements } from "../../__tests__/helpers/record-statements";
+import { CORE_OPERATIONS } from "../core";
 import { levelRank } from "../levels";
 import { assembleOperationList, type OperationList } from "../list";
 import type { ApprovalDecider } from "../run/approval";
@@ -50,7 +52,10 @@ import type { OperationRunOutcome, RunCaller } from "../run/request";
 
 import {
   FIXTURE_COLLECTIONS,
+  FIXTURE_LOCKED,
   FIXTURE_POSTS,
+  FIXTURE_SECRETS,
+  HOOKED_WORLD,
   localFixtures,
   type LocalFixtures,
   type LocalWorld,
@@ -66,6 +71,7 @@ const WRITES =
 let t: TestNextly | undefined;
 
 afterEach(async () => {
+  HOOKED_WORLD.duringSave = undefined;
   await t?.destroy();
   t = undefined;
 });
@@ -80,6 +86,11 @@ function personOf(id: string, name: string): ResolvedPerson {
     role: "",
     chosen: false,
   };
+}
+
+/** The gate's answer for a person it settled. */
+function gateOf(id: string, name: string): GateAnswer {
+  return { kind: "person", person: personOf(id, name) };
 }
 
 /** The code of the CLI error an outcome ended with. */
@@ -103,16 +114,24 @@ async function install(dialect: TestDialect, world: LocalWorld = {}) {
     await role(n, "editor", [
       ["read", FIXTURE_POSTS],
       ["update", FIXTURE_POSTS],
+      // Held, and still refused by the locked collection's own code rule.
+      ["create", FIXTURE_LOCKED],
     ])
   );
+  await n.nextly.create({
+    collection: FIXTURE_SECRETS,
+    data: { title: "Only Ada reads this" },
+  });
   const post = await n.nextly.create({
     collection: FIXTURE_POSTS,
     data: { title: "Spring menu", state: "draft" },
   });
   const postId = String((post.item as { id: unknown }).id);
   const fixtures = localFixtures(world);
+  // Core's own operations beside the fixtures, so a sweep over the list
+  // covers whatever core declares as well.
   const list = await assembleOperationList({
-    core: Object.values(fixtures),
+    core: [...CORE_OPERATIONS, ...Object.values(fixtures)],
   });
   const adapter = adapterOf(n);
   return {
@@ -121,8 +140,8 @@ async function install(dialect: TestDialect, world: LocalWorld = {}) {
     postId,
     fixtures,
     list,
-    ada: localCaller(adapter, personOf("ada", "Ada"), CONFIG),
-    ed: localCaller(adapter, personOf("ed", "Ed"), CONFIG),
+    ada: localCaller(adapter, gateOf("ada", "Ada"), CONFIG),
+    ed: localCaller(adapter, gateOf("ed", "Ed"), CONFIG),
   };
 }
 
@@ -180,11 +199,48 @@ describe.each(getConfiguredTestDialects())("the local door (%s)", dialect => {
     });
   });
 
+  it("refuses a create the collection's own code rule refuses, at the access step, before the plan", async () => {
+    const { n, list, fixtures, ed } = await install(dialect);
+    const outcome = await local(
+      list,
+      fixtures.lockedCreate.id,
+      { title: "Locked" },
+      ed
+    );
+    expect(outcome).toMatchObject({ status: "refused", exitCode: 2 });
+    expect(codeOf(outcome)).toBe("ACTING_PERSON_NOT_PERMITTED");
+    expect((outcome.error as CliError).what).toContain(
+      `\`create-${FIXTURE_LOCKED}\``
+    );
+    expect(spiesOf(fixtures.lockedCreate).plan).not.toHaveBeenCalled();
+    expect(spiesOf(fixtures.lockedCreate).run).not.toHaveBeenCalled();
+    expect((await n.nextly.find({ collection: FIXTURE_LOCKED })).items).toEqual(
+      []
+    );
+  });
+
+  it("reaches only what the person may read through the handle it hands the operation", async () => {
+    const { list, fixtures, ed, ada } = await install(dialect);
+    const asEd = await local(list, fixtures.peek.id, {}, ed);
+    // Admitted on its own permission, the run reads the secrets as Ed, whose
+    // rule refuses them: a refusal, or nothing, but never the secret.
+    expect(JSON.stringify(asEd)).not.toContain("Only Ada reads this");
+    expect(spiesOf(fixtures.peek).run).toHaveBeenCalledTimes(1);
+    // The control: the same operation, as the one person the rule lets read.
+    const asAda = await local(list, fixtures.peek.id, {}, ada);
+    expect(asAda).toMatchObject({
+      status: "done",
+      result: { items: [{ title: "Only Ada reads this" }] },
+    });
+  });
+
   it("makes a dry run of every writing operation without one statement that writes", async () => {
     const { n, adapter, list, postId, ada } = await install(dialect);
     const inputs: Record<string, unknown> = {
       [`${FIXTURE_POSTS}.feature`]: { id: postId },
     };
+    // A dry run of the locked create is refused at the access step for Ed,
+    // not Ada; the sweep runs as Ada, so it is planned like the rest.
     const writing = list.operations.filter(
       op =>
         op.dryRun && (levelRank(op.level) > 0 || (op.raise ?? []).length > 0)
@@ -218,8 +274,17 @@ describe.each(getConfiguredTestDialects())("the local door (%s)", dialect => {
         `${FIXTURE_POSTS}.create`,
         `${FIXTURE_POSTS}.feature`,
         "fixture-settings.set",
+        `${FIXTURE_LOCKED}.create`,
       ])
     );
+    // Every writing operation core declares was swept with the fixtures.
+    for (const op of CORE_OPERATIONS.filter(
+      core =>
+        core.dryRun &&
+        (levelRank(core.level) > 0 || (core.raise ?? []).length > 0)
+    )) {
+      expect(covered).toContain(op.id);
+    }
     expect(await postOf(n, postId)).toEqual({
       title: "Spring menu",
       state: "draft",
@@ -227,10 +292,11 @@ describe.each(getConfiguredTestDialects())("the local door (%s)", dialect => {
     expect(await postCount(n)).toBe(1);
   });
 
-  it("catches a plan that writes, with the same check (control)", async () => {
-    const { adapter, list, fixtures, ada } = await install(dialect);
-    spiesOf(fixtures.create).plan?.mockImplementationOnce(async context => {
-      await context.site.nextly.create({
+  it("catches a plan that writes, with the same check (control); and the plan's own handle refuses to write", async () => {
+    const { n, adapter, list, fixtures, ada } = await install(dialect);
+    // A plan that writes some other way than its handle: the recorder sees it.
+    spiesOf(fixtures.create).plan?.mockImplementationOnce(async () => {
+      await n.nextly.create({
         collection: FIXTURE_POSTS,
         data: { title: "Written by a plan" },
       });
@@ -247,6 +313,30 @@ describe.each(getConfiguredTestDialects())("the local door (%s)", dialect => {
     expect(
       recorder.statements.filter(s => WRITES.test(s)).length
     ).toBeGreaterThan(0);
+
+    // Through its own handle, the plan's write is refused before it is sent.
+    spiesOf(fixtures.create).plan?.mockImplementationOnce(async context => {
+      await context.site.nextly.create({
+        collection: FIXTURE_POSTS,
+        data: { title: "Written through the plan's handle" },
+      });
+      return { steps: [], triggers: [], target: {} };
+    });
+    const refused = await local(
+      list,
+      fixtures.create.id,
+      { title: "Spring" },
+      ada,
+      {
+        dryRun: true,
+      }
+    );
+    expect(refused).toMatchObject({ status: "failed", exitCode: 1 });
+    expect(
+      (await n.nextly.find({ collection: FIXTURE_POSTS })).items.map(
+        item => (item as { title: string }).title
+      )
+    ).not.toContain("Written through the plan's handle");
   });
 
   it("refuses a run bound to a plan whose entry was edited since, changing nothing; an unedited one runs", async () => {
@@ -338,18 +428,67 @@ describe.each(getConfiguredTestDialects())("the local door (%s)", dialect => {
       }
     );
     expect(outcome).toMatchObject({ status: "refused", exitCode: 2 });
-    expect(codeOf(outcome)).toBe("OPERATION_PLAN_CHANGED");
+    expect(codeOf(outcome)).toBe("OPERATION_STOPPED_AT_CHANGED_TARGET");
     expect(await postOf(n, postId)).toEqual({
       title: "Edited meanwhile",
       state: "draft",
     });
   });
 
+  it.skipIf(dialect === "sqlite")(
+    "stops at a write whose entry was changed inside the service's own transaction, returning the fresh plan",
+    async () => {
+      const { n, list, postId, ed } = await install(dialect);
+      const planned = await local(
+        list,
+        `${FIXTURE_POSTS}.feature`,
+        { id: postId },
+        ed,
+        {
+          dryRun: true,
+        }
+      );
+      if (!planned.plan) throw new Error("no plan");
+      // Inside the operation's own save, after the service's first check of
+      // the version and before its locked write: another save, on another
+      // connection, commits a change to the same entry.
+      HOOKED_WORLD.duringSave = async () => {
+        await n.nextly.update({
+          collection: FIXTURE_POSTS,
+          id: postId,
+          data: { title: "Edited in the window", _overwrite: true },
+        });
+      };
+      const outcome = await local(
+        list,
+        `${FIXTURE_POSTS}.feature`,
+        { id: postId },
+        ed,
+        {
+          boundTo: {
+            planId: planned.plan.id,
+            fingerprint: planned.plan.fingerprint,
+          },
+        }
+      );
+      expect(outcome).toMatchObject({ status: "refused", exitCode: 2 });
+      expect(codeOf(outcome)).toBe("OPERATION_STOPPED_AT_CHANGED_TARGET");
+      expect(outcome.plan?.target).toMatchObject({
+        title: "Edited in the window",
+      });
+      expect(outcome.plan?.fingerprint).not.toBe(planned.plan.fingerprint);
+      expect(await postOf(n, postId)).toEqual({
+        title: "Edited in the window",
+        state: "draft",
+      });
+    }
+  );
+
   it("gives a stub site door the same results and the same permission checks as the local door", async () => {
     const { n, adapter, list, postId } = await install(dialect);
     /** Ed through a door's own caller, recording each permission asked. */
     function recordingEd(door: string, checks: string[]): RunCaller {
-      const inner = localCaller(adapter, personOf("ed", "Ed"), CONFIG);
+      const inner = localCaller(adapter, gateOf("ed", "Ed"), CONFIG);
       if (inner.kind !== "person") throw new Error("no person");
       return {
         ...inner,

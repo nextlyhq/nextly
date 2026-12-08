@@ -2,9 +2,9 @@
  * The `local` door: the command line on the person's machine, against a
  * database on that machine.
  *
- * Who it acts as is the local owner the command line's gate resolved (the
- * person `nextly whoami` names), or no one while the database has no
- * administrator yet. Their permissions are asked through the gate the command
+ * Who it acts as is what the command line's gate answered: the local owner
+ * it resolved (the person `nextly whoami` names), or no one while the
+ * database has no administrator yet; any other answer is refused. Their permissions are asked through the gate the command
  * line already holds them to (`cli/local-owner/permitted.ts`), with the same
  * code-defined rules the admin applies, so the run path and the command line
  * can't answer one permission two ways. Its handle to the site's data is the
@@ -17,58 +17,97 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
 import type { CommandNeed } from "../../cli/local-owner/command-needs";
 import { unmetNeeds } from "../../cli/local-owner/permitted";
-import type { ResolvedPerson } from "../../cli/local-owner/person";
+import type { GateAnswer } from "../../cli/local-owner/setup-only";
 import { Nextly } from "../../direct-api/nextly";
 import type { RuleContextConfig } from "../../init/code-rule-context";
+import type { AccessOperation } from "../../services/access/types";
 import { isSuperAdminOrRefuse } from "../../services/lib/permissions";
 
 import type { RunCaller, SiteHandles } from "./request";
 
+/** The actions a collection's or a Single's gate judges, its code rules included. */
+const ENTITY_ACTIONS: ReadonlySet<string> = new Set<AccessOperation>([
+  "create",
+  "read",
+  "update",
+  "delete",
+  "publish",
+  "unpublish",
+]);
+
+/** `<action>-<resource>`: an action of lower-case letters, a hyphen, then a resource. */
+const STORED_PERMISSION = /^([a-z]+)-([a-z0-9][a-z0-9-]*)$/;
+
 /**
  * What holding `permission`, spelled as stored (`update-posts`), asks of the
- * gate: an action on a collection or a Single the configuration declares,
- * where the gate judges that action with the entity's own rules; any other
- * permission as a system grant, held as stored, with the super-admin bypass.
- * The action is the part before the first hyphen: resources may hold hyphens
- * (`update-site-settings`), actions don't.
+ * gate, or undefined for one not spelled that way, which is refused as it is
+ * rather than cut into a guessed action and resource. An action on a
+ * collection or a Single the configuration declares is judged by that
+ * entity's own gate, as the admin judges it, its code-defined rules
+ * included; any other permission is a system grant, held as stored, with the
+ * super-admin bypass. Resources may hold hyphens (`update-site-settings`);
+ * actions don't.
  */
-function needOf(permission: string, config: RuleContextConfig): CommandNeed {
-  const split = permission.indexOf("-");
-  const action = permission.slice(0, split);
-  const resource = permission.slice(split + 1);
-  if (action === "read" || action === "update") {
+function needOf(
+  permission: string,
+  config: RuleContextConfig
+): CommandNeed | undefined {
+  const spelled = STORED_PERMISSION.exec(permission);
+  if (spelled === null) return undefined;
+  const [, action, resource] = spelled;
+  if (ENTITY_ACTIONS.has(action)) {
     const kind = (config.collections ?? []).some(c => c.slug === resource)
       ? "collection"
       : (config.singles ?? []).some(s => s.slug === resource)
         ? "single"
         : undefined;
     if (kind !== undefined) {
-      return { kind: "entity", action, entity: { kind, slug: resource } };
+      return {
+        kind: "entity",
+        action: action as AccessOperation,
+        entity: { kind, slug: resource },
+      };
     }
   }
   return { kind: "system", anyOf: [{ action, resource }] };
 }
 
 /**
- * Who a run through the local door acts as: `person`, held to their
- * permissions on `adapter`'s database under `config`'s rules, or no one when
- * the gate found no administrator to act as (`person` undefined).
+ * Who a run through the local door acts as, from the command line gate's
+ * answer (`runGateAnswer`): the person it settled, held to their permissions
+ * on `adapter`'s database under `config`'s rules; no one on its
+ * no-administrator answer, where setup work runs as no one; and, for a
+ * database the gate does not hold or a run it has not yet passed, a caller
+ * the run path refuses whatever the operation, since who asks is unknown.
  */
 export function localCaller(
   adapter: DrizzleAdapter,
-  person: ResolvedPerson | undefined,
+  gate: GateAnswer,
   config: RuleContextConfig
 ): RunCaller {
-  if (person === undefined) return { kind: "none" };
-  return {
-    kind: "person",
-    person: { id: person.userId, name: person.name },
-    holds: async permission =>
-      (await unmetNeeds(adapter, person, [needOf(permission, config)], config))
-        .length === 0,
-    isSuperAdmin: () =>
-      isSuperAdminOrRefuse(person.userId, adapter.getDrizzle()),
-  };
+  switch (gate.kind) {
+    case "no-administrator":
+      return { kind: "none" };
+    case "not-held":
+    case "not-yet":
+      return { kind: "unresolved" };
+    case "person": {
+      const { person } = gate;
+      return {
+        kind: "person",
+        person: { id: person.userId, name: person.name },
+        holds: async permission => {
+          const need = needOf(permission, config);
+          if (need === undefined) return false;
+          return (
+            (await unmetNeeds(adapter, person, [need], config)).length === 0
+          );
+        },
+        isSuperAdmin: () =>
+          isSuperAdminOrRefuse(person.userId, adapter.getDrizzle()),
+      };
+    }
+  }
 }
 
 /**

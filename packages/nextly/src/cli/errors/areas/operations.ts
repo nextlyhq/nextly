@@ -1,10 +1,11 @@
 /**
  * Codes for the refusals of the one path every operation runs through, whichever door asked: the
- * wrong door, no person to act as, approval rules this version does not have, and a plan whose
- * target changed before its run.
+ * wrong door, no person to act as, approval rules this version does not have, a plan whose
+ * target changed before its run, and a run stopped at a write whose target changed under it.
  *
- * Each ends the run with exit 2 before anything is changed: something named has to be fixed or
- * allowed first, and asking again unchanged gives the same answer.
+ * Each ends the run with exit 2: something named has to be fixed or allowed first, and asking
+ * again unchanged gives the same answer. Each comes before anything is changed, except the run
+ * stopped at a changed target, which says what it kept.
  *
  * @module cli/errors/areas/operations
  * @experimental
@@ -30,6 +31,10 @@ export const OPERATION_CODES = defineCodes({
   OPERATION_NOT_TRUSTED: {
     cause:
       "The operation declares that it runs without access checks, and it is not one of Nextly's own schema upkeep or project operations, so it was refused before anything was read or changed.",
+  },
+  OPERATION_STOPPED_AT_CHANGED_TARGET: {
+    cause:
+      "A run stopped at a write whose target had changed since the run's plan was made; writes the run made before that one were kept.",
   },
   OPERATION_PLAN_CHANGED: {
     cause:
@@ -134,13 +139,29 @@ export function operationNotTrusted(
 
 /**
  * A run of `command` bound to a plan found what it would change, or set off, changed since the
- * plan was made. The refusal carries no plan: a fresh one is asked for by a dry run, which the
- * approval rules judge like any other run.
+ * plan was made, before it changed anything. The refusal carries the fresh plan wherever the
+ * approval rules would show a dry run of the same request one, and none otherwise.
  */
 export function operationPlanChanged(command: readonly string[]): CliError {
   return new CliError("OPERATION_PLAN_CHANGED", {
     what: `What \`${commandLine(command)}\` would change, or set off, has changed since its plan was made. Nothing was changed.`,
     why: "A run bound to a plan goes ahead only while its target and what it sets off are as the plan found them, and the plan's fingerprint no longer matches.",
-    next: `Ask for a fresh plan with \`${commandLine(command)} --dry-run\`, and for the run again if it is still what you want.`,
+    next: `Read the fresh plan where one is returned, or ask for one with \`${commandLine(command)} --dry-run\`, and ask for the run again if it is still what you want.`,
+  });
+}
+
+/**
+ * A run of `command` reached a write whose target the owning service found changed since the
+ * plan, and stopped there. Writes the run made before it are kept: the operation's calls don't
+ * share one transaction. The refusal carries the fresh plan wherever the approval rules would
+ * show a dry run of the same request one.
+ */
+export function operationStoppedAtChangedTarget(
+  command: readonly string[]
+): CliError {
+  return new CliError("OPERATION_STOPPED_AT_CHANGED_TARGET", {
+    what: `\`${commandLine(command)}\` stopped at a write whose target had changed since its plan was made. Writes it made before that one were kept.`,
+    why: "The service that owns the data checks, inside its own transaction, that what a write changes is still as the plan read it; someone changed it after the plan.",
+    next: `Read the fresh plan where one is returned, or ask for one with \`${commandLine(command)} --dry-run\`, then check what the run already changed before asking for it again.`,
   });
 }

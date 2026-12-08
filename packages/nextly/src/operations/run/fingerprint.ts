@@ -22,7 +22,7 @@
 import { createHash } from "node:crypto";
 
 import { NextlyError } from "../../errors/nextly-error";
-import type { OperationTrigger } from "../definition";
+import type { OperationPlanVersion, OperationTrigger } from "../definition";
 
 /** What a fingerprint is taken over. */
 export interface FingerprintParts {
@@ -32,6 +32,8 @@ export interface FingerprintParts {
   readonly target: Readonly<Record<string, unknown>>;
   readonly steps: readonly string[];
   readonly triggers: readonly OperationTrigger[];
+  /** The entry the run writes, and the version the plan read of it. */
+  readonly entry?: OperationPlanVersion;
 }
 
 /**
@@ -128,6 +130,7 @@ export function fingerprintOf(parts: FingerprintParts): string {
       target: parts.target,
       steps: parts.steps,
       triggers: parts.triggers,
+      entry: parts.entry,
     },
     "plan",
     new Set()

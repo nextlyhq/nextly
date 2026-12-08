@@ -251,6 +251,24 @@ export interface OperationPlanDraft {
    * depends on.
    */
   readonly target: Readonly<Record<string, unknown>>;
+  /**
+   * The entry the run writes and the version (`_rev`) the plan read of it.
+   * The run's handle hands that version to its write of that entry, so the
+   * owning service refuses the write, inside its own transaction, when the
+   * entry changed since the plan; an operation need not pass it itself.
+   */
+  readonly version?: OperationPlanVersion;
+}
+
+/**
+ * An entry and the version of it a plan read.
+ *
+ * @experimental
+ */
+export interface OperationPlanVersion {
+  readonly collection: string;
+  readonly id: string;
+  readonly rev: string;
 }
 
 /**

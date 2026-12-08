@@ -152,6 +152,7 @@
   "OPERATION_NEEDS_PERSON": "The operation reads or changes the site's data and was asked for with no person to act as, so it was refused before anything was read or changed.",
   "OPERATION_NOT_TRUSTED": "The operation declares that it runs without access checks, and it is not one of Nextly's own schema upkeep or project operations, so it was refused before anything was read or changed.",
   "OPERATION_PLAN_CHANGED": "What a run bound to a plan would change, or set off, has changed since the plan was made, so nothing was changed.",
+  "OPERATION_STOPPED_AT_CHANGED_TARGET": "A run stopped at a write whose target had changed since the run's plan was made; writes the run made before that one were kept.",
   "OWNERSHIP_TAKEOVER_REFUSED": "A table or element recorded as one owner's would pass to another, so the change was refused.",
   "OWNER_RECORD_UNREADABLE": "The record of what other owners built on the app's tables could not be read, so the command changed nothing.",
   "PACKAGE_INSTALL_FAILED": "The package manager could not install the package `nextly add` was given.",

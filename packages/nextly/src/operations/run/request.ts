@@ -35,7 +35,12 @@ export type RunCaller =
   /** A deploy pipeline acting as itself, holding no person's permissions. */
   | { readonly kind: "deployment"; readonly name: string }
   /** No one: a database on this machine that has no administrator yet. */
-  | { readonly kind: "none" };
+  | { readonly kind: "none" }
+  /**
+   * A door that could not settle who asks: refused whatever the operation,
+   * never taken for no one.
+   */
+  | { readonly kind: "unresolved" };
 
 /**
  * A request to run one operation.

@@ -23,19 +23,57 @@ import { readOperation, writeOperation } from "./fixtures";
 /** The collection's slug, and this suite's own table for it. */
 export const FIXTURE_POSTS = "fixture-posts";
 
-export const FIXTURE_COLLECTIONS = [
-  defineCollection({
-    slug: FIXTURE_POSTS,
-    dbName: "opld_fixture_posts",
-    fields: [text({ name: "title" }), text({ name: "state" })],
-  }),
-];
+/** A collection whose code rule refuses every create, whatever is held. */
+export const FIXTURE_LOCKED = "fixture-locked";
+
+/** A collection whose code rule lets only Ada read it. */
+export const FIXTURE_SECRETS = "fixture-secrets";
 
 /** What a test may do between an operation's checks and its write. */
 export interface LocalWorld {
   /** Runs inside the change's `run`, before it writes: an edit made meanwhile. */
   beforeWrite?: () => Promise<void>;
+  /**
+   * Runs once inside the posts' save, in the service's own transaction,
+   * after its first check of the version and before the locked write.
+   */
+  duringSave?: () => Promise<void>;
 }
+
+/** The world the collections' hooks read: the one the current test set up. */
+export const HOOKED_WORLD: LocalWorld = {};
+
+export const FIXTURE_COLLECTIONS = [
+  defineCollection({
+    slug: FIXTURE_POSTS,
+    dbName: "opld_fixture_posts",
+    hooks: {
+      beforeChange: [
+        async ({ data }: { data?: unknown }) => {
+          const during = HOOKED_WORLD.duringSave;
+          HOOKED_WORLD.duringSave = undefined;
+          await during?.();
+          return data;
+        },
+      ],
+    },
+    fields: [text({ name: "title" }), text({ name: "state" })],
+  }),
+  defineCollection({
+    slug: FIXTURE_LOCKED,
+    dbName: "opld_fixture_locked",
+    access: { create: () => false, read: () => true },
+    fields: [text({ name: "title" })],
+  }),
+  defineCollection({
+    slug: FIXTURE_SECRETS,
+    dbName: "opld_fixture_secrets",
+    access: {
+      read: ({ user }: { user: { id: string } | null }) => user?.id === "ada",
+    },
+    fields: [text({ name: "title" })],
+  }),
+];
 
 /** The Direct API an operation was handed, or a failure naming the door. */
 function nextlyOf(context: OperationContext) {
@@ -116,8 +154,8 @@ export function localFixtures(world: LocalWorld = {}) {
           id,
           title: entry.title ?? null,
           state: entry.state ?? null,
-          rev: entry._rev ?? null,
         },
+        version: { collection: FIXTURE_POSTS, id, rev: String(entry._rev) },
       };
     }),
     run: vi.fn(async (context: OperationRunContext, input: unknown) => {
@@ -125,14 +163,53 @@ export function localFixtures(world: LocalWorld = {}) {
       const updated = await nextlyOf(context).update({
         collection: FIXTURE_POSTS,
         id: (input as { id: string }).id,
-        data: {
-          state: "featured",
-          // The version the plan read: the service refuses the write inside
-          // its transaction when the entry changed since.
-          _rev: context.plan?.target.rev as string,
-        },
+        // No version given: the run's handle hands it the one the plan read,
+        // so the service refuses the write inside its transaction when the
+        // entry changed since.
+        data: { state: "featured" },
       });
       return shown(updated.item as Record<string, unknown>);
+    }),
+  });
+
+  /**
+   * Admitted on `read-fixture-posts`, it reads the secrets: what the person
+   * may read of them is for the handle checked as that person to decide.
+   */
+  const peek: OperationDefinition = readOperation({
+    id: `${FIXTURE_POSTS}.peek`,
+    command: [FIXTURE_POSTS, "peek"],
+    input: z.object({}),
+    output: z.object({ items: z.array(z.unknown()) }),
+    examples: [{ summary: "Peek", input: {} }],
+    permission: { kind: "permission", name: `read-${FIXTURE_POSTS}` },
+    plan: undefined,
+    run: vi.fn(async (context: OperationRunContext) => {
+      const found = await nextlyOf(context).find({
+        collection: FIXTURE_SECRETS,
+      });
+      return { items: (found.items as Record<string, unknown>[]).map(shown) };
+    }),
+  });
+
+  /** Creates in the locked collection, whose code rule refuses every create. */
+  const lockedCreate: OperationDefinition = writeOperation({
+    id: `${FIXTURE_LOCKED}.create`,
+    command: [FIXTURE_LOCKED, "create"],
+    level: "draft",
+    input: z.object({ title: z.string() }),
+    output: z.object({ title: z.unknown() }),
+    examples: [{ summary: "A locked post", input: { title: "Locked" } }],
+    permission: { kind: "permission", name: `create-${FIXTURE_LOCKED}` },
+    plan: vi.fn(() =>
+      Promise.resolve({ steps: ["Create"], triggers: [], target: {} })
+    ),
+    run: vi.fn(async (context: OperationRunContext, input: unknown) => {
+      const created = await nextlyOf(context).create({
+        collection: FIXTURE_LOCKED,
+        data: { title: (input as { title: string }).title },
+      });
+      return shown(created.item as Record<string, unknown>);
     }),
   });
 
@@ -167,7 +244,7 @@ export function localFixtures(world: LocalWorld = {}) {
     }),
   });
 
-  return { list, create, feature, people, settings };
+  return { list, create, feature, peek, lockedCreate, people, settings };
 }
 
 export type LocalFixtures = ReturnType<typeof localFixtures>;
