@@ -330,7 +330,9 @@ describe.each(getConfiguredTestDialects())(
         changedFields: ["url", "enabled"],
         values: { enabled: { before: true, after: false } },
       });
-      // Before reads false, as SQLite holds it 0, not the number.
+      // Before reads false on every dialect, a switch's state rather than
+      // a number. Both readers hand back a boolean today; the turn of a
+      // stored 0 or 1 into one is held by the unit suite (`safe-values`).
       expect(byOperation["switched-on"]).toMatchObject({
         changedFields: ["enabled"],
         values: { enabled: { before: false, after: true } },
