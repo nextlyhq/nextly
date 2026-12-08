@@ -728,6 +728,79 @@ describe("translation units of a top-level component", () => {
     }
   );
 
+  // Broken by a patch that holds no text of its own being read as a field the
+  // language holds nothing in: the instance's whole record went, with the
+  // records of the texts the patch had left out, whose values stayed live.
+  it.each(SITES)(
+    "$kind: keeps the records of a text a patch leaves out when the patch holds no text",
+    async ({ dialect, kind }) => {
+      await boot(dialect);
+      const document = await made(kind, {
+        title: "A page",
+        features: [{ label: "Fast", guarded: "G" }],
+      });
+      const [id] = await featureIds(document);
+      const save = async (body: Record<string, unknown>) => {
+        const as = { overrideAccess: true, locale: "es" };
+        const saved =
+          document.kind === "single"
+            ? await singles().update(
+                document.slug,
+                { ...body, _overwrite: true },
+                as
+              )
+            : await handler().updateEntry(
+                { collectionName: document.slug, entryId: document.id, ...as },
+                { ...body, _overwrite: true }
+              );
+        expect(saved).toMatchObject({ success: true });
+      };
+      /** The instance's texts as they are stored in Spanish. */
+      const storedInSpanish = async () => {
+        const as = { overrideAccess: true, locale: "es" };
+        const read =
+          document.kind === "single"
+            ? await singles().get(document.slug, as)
+            : await handler().getEntry({
+                collectionName: document.slug,
+                entryId: document.id,
+                ...as,
+              });
+        const rows = read.data as unknown as {
+          features: { id: string; guarded?: string }[];
+        };
+        return rows.features.find(row => row.id === id);
+      };
+      const label = `features#${id}.label`;
+      const guarded = `features#${id}.guarded`;
+      // Spanish holds both texts.
+      await save({ features: [{ id, label: "rápido", guarded: "g-es" }] });
+      // CONTROL: each has its record.
+      expect(await liveFingerprintOf(document, "es", label)).toBe(
+        valueFingerprint("rápido")
+      );
+      expect(await liveFingerprintOf(document, "es", guarded)).toBe(
+        valueFingerprint("g-es")
+      );
+
+      // A patch that names the instance and holds no text.
+      await save({ features: [{ id }] });
+      expect(await liveFingerprintOf(document, "es", guarded)).toBe(
+        valueFingerprint("g-es")
+      );
+      expect((await storedInSpanish())?.guarded).toBe("g-es");
+
+      // The form that gives one text as blank: that one is cleared, and the
+      // other keeps its record.
+      await save({ features: [{ id, label: "" }] });
+      expect(await liveFingerprintOf(document, "es", label)).toBeUndefined();
+      expect(await liveFingerprintOf(document, "es", guarded)).toBe(
+        valueFingerprint("g-es")
+      );
+      expect((await storedInSpanish())?.guarded).toBe("g-es");
+    }
+  );
+
   // Broken by the bodies behind every `*InTransaction` method and the batch
   // writes, `createEntryWrite` and `updateEntryWrite`, saving a component's
   // text without recording it, as they did: its source had no record, and a

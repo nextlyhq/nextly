@@ -55,11 +55,11 @@ async function boot(dialect: TestDialect): Promise<void> {
     dialect,
     localization: { locales: ["en", "es", "fr"], defaultLocale: "en" },
     fieldGroups: [
-      // A repeatable component, whose instances each hold a text of their own.
+      // A repeatable component, whose instances each hold two texts of their own.
       defineFieldGroup({
         slug: "chd_feature",
         localized: true,
-        fields: [text({ name: "label" })],
+        fields: [text({ name: "label" }), text({ name: "note" })],
       }),
     ],
     collections: [
@@ -277,6 +277,101 @@ describe.each(getConfiguredTestDialects())(
       expect(await featureIds(document, "es")).toEqual([kept, removed]);
       expect(await liveAt(labelPath(removed))).toBe(true);
       expect(await liveAt(labelPath(kept))).toBe(true);
+    });
+
+    // Broken by a published draft's patch that holds no text of its own being read as a field
+    // the publish cleared: the live records of the texts it had left out went with the one it
+    // cleared, though their values stayed live.
+    it("keeps the live records of the texts a published draft's patch leaves out", async () => {
+      await boot(dialect);
+      const created = await handler().createEntry(
+        { collectionName: "pages", overrideAccess: true, locale: "en" },
+        {
+          title: "A page",
+          features: [
+            { label: "Fast", note: "F" },
+            { label: "Slow", note: "S" },
+          ],
+          status: "published",
+        }
+      );
+      expect(created.success, JSON.stringify(created)).toBe(true);
+      const document: TranslatedDocument = {
+        kind: "collection",
+        slug: "pages",
+        id: (created.data as { id: string }).id,
+      };
+      const [first, second] = await featureIds(document);
+      const at = { collectionName: "pages", entryId: document.id };
+      // Spanish goes live with its own two texts for each instance.
+      const live = await handler().updateEntry(
+        { ...at, overrideAccess: true, locale: "es" },
+        {
+          title: "Una página",
+          features: [
+            { id: first, label: "rápido", note: "n-es" },
+            { id: second, label: "lento", note: "s-es" },
+          ],
+          status: "published",
+          _overwrite: true,
+        }
+      );
+      expect(live.success, JSON.stringify(live)).toBe(true);
+      /** The path a feature instance's note is recorded under. */
+      const notePath = (id: string) =>
+        unitProvenancePath([
+          { field: "features" },
+          { row: id },
+          { field: "note" },
+        ]);
+      const liveAt = async (path: string) =>
+        (await recordsOf(document, "es")).some(
+          row => row.fieldPath === path && row.partState === "live"
+        );
+      // POPULATION CONTROL: each text of both instances has a live Spanish
+      // record.
+      expect(await liveAt(labelPath(first))).toBe(true);
+      expect(await liveAt(notePath(first))).toBe(true);
+      expect(await liveAt(labelPath(second))).toBe(true);
+      expect(await liveAt(notePath(second))).toBe(true);
+
+      // A Spanish edit that gives one instance's label as blank, and names the
+      // other with no text at all, is held.
+      const held = await handler().updateEntry(
+        { ...at, overrideAccess: true, locale: "es" },
+        {
+          features: [{ id: first, label: "" }, { id: second }],
+          _overwrite: true,
+        }
+      );
+      expect(held.success, JSON.stringify(held)).toBe(true);
+      expect(await pendingLocales(document)).toEqual(["es"]);
+
+      const published = await handler().publishAllLocales({
+        ...at,
+        overrideAccess: true,
+        data: { _overwrite: true },
+      });
+      expect(published.success, JSON.stringify(published)).toBe(true);
+      expect(await pendingLocales(document)).toEqual([]);
+      // The label the draft cleared lost its record. The note beside it, and
+      // both texts of the instance the patch named alone, were left out: each
+      // keeps its own.
+      expect(await liveAt(labelPath(first))).toBe(false);
+      expect(await liveAt(notePath(first))).toBe(true);
+      expect(await liveAt(labelPath(second))).toBe(true);
+      expect(await liveAt(notePath(second))).toBe(true);
+      // Their values stayed live with their records.
+      const stored = await handler().getEntry({
+        ...at,
+        overrideAccess: true,
+        locale: "es",
+      });
+      expect(
+        (
+          stored.data as unknown as { features: { note: string }[] }
+        ).features.map(row => row.note)
+      ).toEqual(["n-es", "s-es"]);
     });
   }
 );

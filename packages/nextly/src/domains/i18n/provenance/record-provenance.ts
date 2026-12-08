@@ -532,6 +532,11 @@ async function judgeWritten(
 /**
  * What one field or text's own records say of the value a write gives it: that it loses its record
  * or is recorded, that it keeps the one it has, or that its container's is to say.
+ *
+ * A container written as a patch is never forgotten as a whole, though the patch holds no text of
+ * its own: it leaves out the texts stored in the container, whose values stay live, and their
+ * records stay with them, as does the container's own. A text the patch gives as blank is cleared
+ * on its own, as any text is.
  */
 function judgedByRecords(
   write: WriteWithTexts,
@@ -539,7 +544,9 @@ function judgedByRecords(
   existing: ReadonlyMap<string, RecordedPath>,
   live: ReadonlyMap<string, RecordedPath> | undefined
 ): "forgotten" | "changed" | "kept" | "container" {
-  if (holdsNothingHere(write, field)) return "forgotten";
+  if (holdsNothingHere(write, field)) {
+    return write.patchedContainers?.has(field) === true ? "kept" : "forgotten";
+  }
   if (ownEntry(write.claims, field) !== undefined) return "changed";
   const fingerprint = writtenFingerprint(write, field);
   const isOf = (record: RecordedPath | undefined) =>
@@ -1231,13 +1238,18 @@ function isSourceText(write: ProvenanceWrite, field: string): boolean {
  * Forgets the live record of each translation a published draft cleared, and answers their paths.
  * A cleared value has no record in the draft to put live, so nothing else takes the place of the
  * one that describes the value it replaced. A field the publish does not write has no value here.
+ * A container written as a patch is not a cleared field, whatever its patch holds: the texts the
+ * patch leaves out were not cleared, and their live records stay.
  */
 async function forgetCleared(
   db: ProvenanceDb,
   write: ProvenanceWrite
 ): Promise<string[]> {
   const cleared = Object.keys(write.values).filter(
-    field => write.values[field] !== undefined && holdsNothingHere(write, field)
+    field =>
+      write.values[field] !== undefined &&
+      write.patchedContainers?.has(field) !== true &&
+      holdsNothingHere(write, field)
   );
   if (cleared.length === 0) return [];
   const existing = await recordedPaths(db, { ...write, partState: "live" });
