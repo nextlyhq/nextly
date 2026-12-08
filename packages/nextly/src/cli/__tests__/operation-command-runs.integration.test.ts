@@ -126,9 +126,12 @@ class Exited extends Error {
 const WRITES =
   /^\s*(insert|update|delete|replace|merge|create|drop|alter|truncate|upsert)\b/i;
 
-/** The tables a development boot's hold of the schema lock writes, and only those. */
+/**
+ * A statement on the boot's locks alone: the schema, field-group and migration locks a development
+ * boot takes and lets go around its schema sync, and the lock tables it makes or brings up to date.
+ */
 const BOOT_LOCK =
-  /^\s*(create table if not exists|insert into|update)\s+[`"\w.]*?(nextly_schema_lock|nextly_field_group_lock)\b/i;
+  /^\s*(create table if not exists|insert into|update|delete from|alter table)\s+[`"\w.]*?(nextly_schema_lock|nextly_field_group_lock|nextly_migrate_lock)\b/i;
 
 let dropDatabase: (() => Promise<void>) | undefined;
 
