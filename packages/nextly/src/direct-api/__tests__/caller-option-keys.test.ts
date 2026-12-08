@@ -85,7 +85,8 @@ describe("a namespace reading its caller off a call", () => {
 
   /**
    * Each read of a caller option straight off a call's arguments in `source`:
-   * `args.userId`, `args?.userId`, `args["userId"]` or `"userId" in args`.
+   * `args.userId`, `args?.userId`, `"userId" in args`, or an index by the
+   * key's name on anything (`args["userId"]`, `(args as Caller)["userId"]`).
    * (A destructuring is left alone: the namespace destructures these keys
    * only to keep them out of what it passes on, and discards them.)
    */
@@ -95,7 +96,7 @@ describe("a namespace reading its caller off a call", () => {
         new RegExp(
           [
             `\\bargs\\??\\.${key}\\b`,
-            `\\bargs\\??\\.?\\[\\s*["'\`]${key}["'\`]\\s*\\]`,
+            `\\[\\s*["'\`]${key}["'\`]\\s*\\]`,
             `["']${key}["']\\s+in\\s+args\\b`,
           ].join("|"),
           "g"
@@ -110,6 +111,7 @@ describe("a namespace reading its caller off a call", () => {
       "const trusted = args?.overrideAccess;",
       'const trusted = args["overrideAccess"];',
       "const trusted = args?.['overrideAccess'];",
+      'const trusted = (args as Record<string, unknown>)["overrideAccess"];',
       'if ("userRoles" in args) {}',
     ]) {
       expect(directReads(read), read).not.toEqual([]);
