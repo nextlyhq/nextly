@@ -34,11 +34,11 @@ import {
 } from "@nextlyhq/ui";
 import * as React from "react";
 
-import { BlockIconMark } from "../shared/block-icon";
 import { useLightTextWarning } from "../canvas/hovered-block";
 import { useAskedSharedVerbs } from "../canvas/selection-offer";
 import type { ToolbarActionId } from "../canvas/toolbar-actions";
 import { LIGHT_TEXT_WORDS } from "../glossary/editor-words";
+import { BlockIconMark } from "../shared/block-icon";
 import type { SharedBlockVerbs } from "../shell/keyboard-actions";
 
 import { layersLockChangeable, type BlockLockStatus } from "./inspector";
