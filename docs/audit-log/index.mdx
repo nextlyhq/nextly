@@ -3,9 +3,10 @@ title: Activity log
 description: Every change on your site, who or what made it, and who may see it.
 ---
 
-The Activity log is the site's record of what happened: content saved and published, settings
-changed, roles given, API keys made, people signing in, files downloaded, the log itself exported,
-and the work the site does on its own, such as a database upgrade. Each record says who or what
+The Activity log is the site's record of what happened: content saved and published, settings and
+webhooks changed, people and roles added, changed or removed, API keys made, people signing in,
+files downloaded, the schema saved in the Schema Builder, the log itself exported, and the work the
+site does on its own, such as a database upgrade. Each record says who or what
 did it, what it was about, when, and which fields a change touched, never what they held.
 
 The log, the Activity log page, its filters and its export are included in Nextly. They need no
@@ -39,11 +40,11 @@ Every record has one Type. The Type filter offers each, and "Content and Setting
 | Type | What it covers |
 |---|---|
 | Content | Entries and Singles created, saved, published, unpublished and deleted; releases renamed and deleted |
-| Settings | Email providers, email templates, plugin and workflow settings |
-| People and access | Roles given and taken away, API keys made, changed and revoked, users deleted, owners' access to a collection |
+| Settings | Email providers, email templates, the site's general settings and custom sidebar groups, plugin and workflow settings, webhooks |
+| People and access | Accounts added, invited, changed, switched off or on, and deleted, and invitations accepted; roles created, changed and deleted, what they grant, and roles given and taken away; API keys made, changed and revoked; owners' access to a collection |
 | Sign-ins and security | Sign-ins, failed sign-ins, password changes, requests blocked as cross-site, preview links, private file downloads |
 | Agents and AI access | What agents read, once those reads are recorded |
-| Data and system | System runs (database upgrades, schema syncs, seeds, plugins' start-ups) and the site's own writes outside a run, the email delivery log's searches and its queued emails retried or cancelled, the log's own retention changes and exports |
+| Data and system | Schema Builder saves, system runs (database upgrades, schema syncs, seeds, plugins' start-ups) and the site's own writes outside a run, the email delivery log's searches and its queued emails retried or cancelled, the log's own retention changes and exports |
 
 A plugin's own records are filed under the Type the plugin declares for them.
 
@@ -135,7 +136,8 @@ Every record names one of eight kinds of actor, in words:
 
 The records written today name people, agents and API keys; a plugin, on the record of its
 start-up; and the System, on a database upgrade, a schema sync, the bootstrap seed, the site's own
-writes outside a run and a change of retention window (see
+writes outside a run, a webhook it switched off after repeated failures, and a change of retention
+window (see
 [System runs](/docs/audit-log/recorded#system-runs)). Automation, Release and Deployment are read
 and worded as above, but nothing writes them yet.
 
@@ -171,10 +173,11 @@ reader may see. A record is shown only to someone who may read what it is about:
 |---|---|
 | An entry or a Single, a file download, or a preview link for an entry | Read that document |
 | A preview link for a Single | Read that Single; owners see the whole record, and everyone else sees it without the link's id or address |
-| A settings area (email providers, email templates, plugin and workflow settings, …) | Read that area |
+| A settings area: email providers, email templates, settings, webhooks, … | The permission that area is read with (below) |
 | A change filed under a settings area's name before records said what they were about | Owners only, without its details (it may be about a collection of that name, since removed) |
-| Sign-ins, password changes and deleted users | Read users |
+| Sign-ins, password changes, and an account added, invited, changed, switched off or on, or deleted, or an invitation accepted | Read users |
 | A person's role being given or taken away | Read users **and** read roles |
+| A role created, changed or deleted, or a change to what it grants | Read roles |
 | An API key being created, changed or revoked | Read API keys |
 | A collection being closed to, or opened again for, super-admin | Read roles |
 | An export of the log | Owners, and the person who exported, for their own exports only |
@@ -183,7 +186,18 @@ reader may see. A record is shown only to someone who may read what it is about:
 | A request blocked as cross-site, or a change of retention window | Owners only |
 | Anything else | Owners only |
 
-{/* state-change rows: add their readers here once those rows are recorded. */}
+Each settings area is read with the permission its own screen asks, never by its name:
+
+| Settings area | Read with |
+|---|---|
+| Email providers | Read email providers |
+| Email templates | Read email templates |
+| Settings: the site's general settings, custom sidebar groups, and plugin and workflow settings | Read settings |
+| Webhooks | Read webhooks |
+| Releases | Read releases |
+| Email delivery log | Read email deliveries |
+| Schema: Schema Builder saves | Owners only |
+| System runs | Read settings |
 
 A record that isn't shown to someone is left out completely: out of the list, the counts, the
 filter choices and exports, and it is refused when asked for by id. If Nextly can't work out

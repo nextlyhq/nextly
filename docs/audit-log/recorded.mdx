@@ -27,16 +27,30 @@ A record about an entry deleted since is kept, without the entry's title or id (
 |---|---|
 | Email providers changed | The provider's type, and the names of the fields changed |
 | Email templates changed | The template's kind and what was done to it |
+| The site's general settings, or the admin's custom sidebar groups, changed | Which of the two, and the names of the fields changed |
 | Plugin and workflow settings changed | The plugin or workflow, and the names of the fields changed |
+| A webhook added, changed, switched off or on, or deleted | The webhook by name, and the names of the fields changed. Never its address, a header or a secret |
+| A webhook switched off by the site after it kept failing | How many failures in a row ended it, and the last answer's HTTP status. Recorded as the System |
+| A webhook's missed events resent or declined | Which was done, and how many events were sent again |
+| A webhook's signing secret rotated, or its old secrets ended | Which was done. Never a secret |
 
 ## People and access
 
 | Record | Facts it keeps |
 |---|---|
+| User added | How the account came to be: added in the admin or the API, signed up, the site's first administrator, a first sign-in through a login provider, a plugin, or the site's own code. Never the address |
+| User invited | Nothing more: the account, never its address |
+| Invitation accepted | Nothing more: the person set their password through the link |
+| User changed | The names of the fields changed. Password, roles and switching off have records of their own |
+| User deactivated or reactivated | Nothing more: the account was switched off, or on again |
+| User deleted | Nothing that identifies the person |
+| Role created | The role, the permissions it was created holding and the roles it inherits |
+| Role changed | The role, the names of its details that changed, and the roles it now inherits or no longer does |
+| Role's permissions changed | The role, and the permissions one save gave and took away, by name |
+| Role deleted | The role, and how many people held it |
 | Role given | The role, and when the assignment ends |
 | Role taken away | The role |
 | API key created, changed or revoked | The key by id and name, its access, its role and when it expires; for a change, which details changed. Never the key itself |
-| User deleted | Nothing that identifies the person |
 | Owners' access to a collection changed | The collection, before and after, and whether it was changed in the admin or in your configuration |
 
 ## Sign-ins and security
@@ -45,7 +59,7 @@ A record about an entry deleted since is kept, without the entry's title or id (
 |---|---|
 | Signed in | The sign-in method |
 | Failed sign-in | Why it failed, by code. No actor: the record can't say which account was tried |
-| Password changed | None |
+| Password changed | None. When someone sets another person's password, the record names them as who did it |
 | Cross-site request blocked | The path and method asked. No actor |
 | Preview link created, revoked, or all of a document's revoked | What the link opens and when it expires. Never the link |
 | Private file downloaded | The collection, the entry and how the file was handed over. Never the file's address |
@@ -60,6 +74,7 @@ These records keep the request's IP address and browser, which only owners see.
 | A queued email retried or cancelled | Which was done |
 | Log retention changed | Each window before and after (see [Retention](/docs/audit-log#retention)) |
 | Activity log exported | The format and the filters (see [Exporting the log](/docs/audit-log/export)) |
+| A collection, Single or component saved or deleted in the Schema Builder, or through the REST API or the Direct API | The collection, Single or component, and the fields added, removed and changed, by name; or which of the type's own settings changed. Only owners read it |
 | A system run: a database upgrade, a schema sync, a seed or a plugin's start-up | What ran, how it ended and what it changed, counted (see [System runs](#system-runs)) |
 | System writes | The site's own write outside any run, once per place per start (see [System runs](#system-runs)) |
 
@@ -167,15 +182,18 @@ The log also leaves out:
 
 - **Runs that changed nothing**, such as a database upgrade with nothing to apply (see
   [System runs](#system-runs)).
-- **Some changes to people and settings**: an account created, invited, changed, switched off or
-  on; a role created, changed or deleted, and changes to what a role grants; webhooks; Schema
-  Builder saves; plugins installed or removed.
+- **A few changes to people and settings**, not recorded yet:
+  - user fields, the fields you add to accounts, created, changed, deleted or reordered;
+  - a login provider's identity unlinked from an account;
+  - a permission's own definition made, changed or deleted through the API (roles and what they
+    grant are recorded);
+  - the site's languages saved;
+  - a release made, scheduled or given an entry (one renamed or deleted is recorded);
+  - a person retrying or cancelling a background job;
+  - a plugin added to or removed from your configuration.
 - **What anyone reads.** Opening an entry, a list or a setting writes nothing, and neither does
   reading the log.
 - **Values.** A record keeps the names of the fields a change touched, never what they held, and
   never content, a password, a token or a key. An entry's or a Single's
   [History](/docs/versions) holds its versions.
 - **Changes made outside Nextly**, straight in the database.
-
-{/* state-change rows: move the changes to people and settings listed above into the tables above
-once they are recorded. */}
