@@ -46,6 +46,10 @@ import type { SCHEMA_ACTIVITY_COLLECTION } from "../schema/builder-save/schema-a
 import type { WEBHOOK_ACTIVITY_COLLECTION } from "../webhooks/webhook-activity";
 
 import type { ActivityKindDeclaration } from "./activity-types";
+import type {
+  BACKGROUND_JOB_ACTIVITY_COLLECTION,
+  SYSTEM_RUN_ACTIVITY_COLLECTION,
+} from "./system-run";
 
 /**
  * Every non-content `activity_log.collection` a production writer emits, as
@@ -66,10 +70,29 @@ export type SettingsActivityNamespace =
   | typeof RELEASE_ACTIVITY_COLLECTION
   | typeof EMAIL_DELIVERY_ACTIVITY_COLLECTION
   | typeof WEBHOOK_ACTIVITY_COLLECTION
-  | typeof SCHEMA_ACTIVITY_COLLECTION;
+  | typeof SCHEMA_ACTIVITY_COLLECTION
+  | typeof SYSTEM_RUN_ACTIVITY_COLLECTION
+  | typeof BACKGROUND_JOB_ACTIVITY_COLLECTION;
 
 /** The field names a settings change touched, which every namespace may carry. */
 const CHANGED_FIELDS = "changedFields";
+
+/**
+ * What one system run's row says (`system-run.ts`): which kind of run, how it
+ * ended, when it started and how long it took, what it changed, counted by
+ * action and, for up to 20 of them, by collection, the migration files it
+ * applied, and a code for why it failed, never an error's text.
+ */
+const RUN_FACTS = [
+  "run",
+  "outcome",
+  "startedAt",
+  "durationMs",
+  "counts",
+  "collections",
+  "files",
+  "failedReason",
+] as const;
 
 /**
  * A settings namespace's declaration: its Type, label and facts, and who may
@@ -150,11 +173,13 @@ export const SETTINGS_ACTIVITY_KINDS = {
   // Renamed and deleted releases. Read under `read-content-releases`, the
   // permission the release list itself asks. Content, as a release is what
   // publishes content.
+  // A scheduled release's run (`run: scheduled-run`) is filed here too, so
+  // it is read with the release list's own permission.
   "content-releases": {
     type: "content",
     label: "Releases",
     readWith: "read-content-releases",
-    facts: ["state", CHANGED_FIELDS],
+    facts: ["state", CHANGED_FIELDS, ...RUN_FACTS],
   },
   // Searches of the delivery log by address, and a queued email retried or
   // cancelled: work on the delivery log, not a settings change, so Data and
@@ -165,6 +190,24 @@ export const SETTINGS_ACTIVITY_KINDS = {
     label: "Email delivery log",
     readWith: "read-email-deliveries",
     facts: ["found", "operation", CHANGED_FIELDS],
+  },
+  // One row per database upgrade, seed, schema sync, import and plugin
+  // start-up, and one per call site per start for a system write made
+  // outside any run. Read by whoever may read the site's settings.
+  "system-runs": {
+    type: "data",
+    label: "System runs",
+    facts: RUN_FACTS,
+    readWith: "read-settings",
+  },
+  // One row per background job that is not a recurring sweep. Read by
+  // whoever may open the jobs list, which asks `manage-background-jobs`:
+  // there is no `read-background-jobs`.
+  "background-jobs": {
+    type: "data",
+    label: "Background jobs",
+    facts: [...RUN_FACTS, "attempts"],
+    readWith: "manage-background-jobs",
   },
 } as const satisfies Record<
   SettingsActivityNamespace,

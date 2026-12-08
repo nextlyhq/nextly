@@ -18,7 +18,7 @@
  */
 
 import type { RequestActor } from "../../auth/request-actor";
-import type { ActivityLogAction } from "../../services/dashboard/activity-log-service";
+import type { RecordedActivityAction } from "../../services/dashboard/activity-log-service";
 import { drizzleHandleOf } from "../../shared/lib/drizzle-handle-of";
 import { recordSettingsActivity } from "../audit/record-settings-activity";
 
@@ -39,7 +39,8 @@ export type WebhookOperation =
 
 /** One recorded change to an endpoint. */
 export interface WebhookActivityInput {
-  action: ActivityLogAction;
+  /** What was done to the endpoint; never `run`, a system run's own action. */
+  action: RecordedActivityAction;
   webhookId: string;
   /** The endpoint's name at the time of the change. Never its address. */
   name: string;

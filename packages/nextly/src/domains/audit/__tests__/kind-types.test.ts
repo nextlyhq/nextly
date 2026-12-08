@@ -33,6 +33,10 @@ import {
   SETTINGS_ACTIVITY_KINDS,
   SETTINGS_ACTIVITY_NAMESPACES,
 } from "../settings-activity-namespaces";
+import {
+  BACKGROUND_JOB_ACTIVITY_COLLECTION,
+  SYSTEM_RUN_ACTIVITY_COLLECTION,
+} from "../system-run";
 
 /** Every core kind with the declaration it was given, by where it lives. */
 const CORE_KINDS: Array<[string, ActivityKindDeclaration]> = [
@@ -120,6 +124,8 @@ describe("the lists read from the declarations", () => {
       EMAIL_DELIVERY_ACTIVITY_COLLECTION,
       WEBHOOK_ACTIVITY_COLLECTION,
       SCHEMA_ACTIVITY_COLLECTION,
+      SYSTEM_RUN_ACTIVITY_COLLECTION,
+      BACKGROUND_JOB_ACTIVITY_COLLECTION,
     ]);
     expect([...SETTINGS_ACTIVITY_NAMESPACES].sort()).toEqual(
       [...writers].sort()

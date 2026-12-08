@@ -89,13 +89,15 @@ export class RolePermissionService extends BaseService {
    * @param perm - Permission specification (action, resource, optional name/slug)
    * @param by - Who is making the change, named by its security row; see
    *   `role-change-rows` for `null` and an omitted one
-   * @returns void
+   * @returns Whether the role gained a grant it did not hold: false where it
+   *   already held the permission, so a caller counting what it changed (a
+   *   seed, say) counts only what this call wrote
    */
   async addPermissionToRole(
     roleId: string,
     perm: { action: string; resource: string; name?: string; slug?: string },
     by?: RoleChangeBy
-  ): Promise<void> {
+  ): Promise<boolean> {
     // The content expiry this change owes is queued before it is written.
     return changingRoleGrants(async () => {
       // A retired `manage-` permission is added as the plain four it stands
@@ -105,18 +107,18 @@ export class RolePermissionService extends BaseService {
       // keeps it.
       if (isRetiredManage(perm.action, perm.resource)) {
         let added = false;
+        let gainedPlain = false;
         await this.adapter.transaction(async tx => {
+          gainedPlain = false;
           await this.lockActor(tx, by);
           await tx.lockRow("roles", roleId);
           const four = await plainFourOnLocked(tx, perm.resource);
           if (four.length === 0) return;
           const heldBefore = await this.heldIn(tx, roleId);
           const held = heldBefore.value;
-          await this.insertAssignments(
-            tx,
-            roleId,
-            four.filter(id => !held.has(id))
-          );
+          const missing = four.filter(id => !held.has(id));
+          await this.insertAssignments(tx, roleId, missing);
+          gainedPlain = missing.length > 0;
           // The role is left holding the plain four alone: a retired row it
           // still held, from before, goes with this add, as any writer stores it.
           const retired = (
@@ -152,9 +154,11 @@ export class RolePermissionService extends BaseService {
         });
         if (added) {
           await afterRoleGrantsChanged(roleId);
-          return;
+          return gainedPlain;
         }
       }
+      // Whether this call gave the role a grant it did not hold.
+      let gained = false;
       // Composed by the shared helpers rather than written out. This method
       // creates the permission row when the pair has none, and it is reached from
       // the REST surface with neither field supplied — so what these fallbacks
@@ -184,6 +188,8 @@ export class RolePermissionService extends BaseService {
         // has no conflict clause to fall back on.
         const assigned = permissionId;
         await this.adapter.transaction(async tx => {
+          // Judged afresh by each attempt: one tried again sees its own state.
+          gained = false;
           await this.lockActor(tx, by);
           await tx.lockRow("roles", roleId);
           const held = await this.heldIn(tx, roleId);
@@ -196,6 +202,7 @@ export class RolePermissionService extends BaseService {
               roleId,
               held
             );
+            gained = true;
           }
         });
       } else {
@@ -264,9 +271,12 @@ export class RolePermissionService extends BaseService {
         );
 
         permissionId = newPermId;
+        // A permission created here is one no role held yet.
+        gained = true;
       }
 
       await afterRoleGrantsChanged(roleId);
+      return gained;
     });
   }
 

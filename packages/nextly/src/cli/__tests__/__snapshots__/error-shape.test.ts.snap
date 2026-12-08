@@ -510,6 +510,13 @@ exports[`each code, as a command ends with it > ADMIN_PASSWORDS_DIFFER 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/admin-passwords-differ  (ADMIN_PASSWORDS_DIFFER)"
 `;
 
+exports[`each code, as a command ends with it > APPROVALS_NOT_AVAILABLE 1`] = `
+"✗ \`nextly media orphans\` can't run through a saved site's command door yet: whether a change run there may go ahead is for approval rules this version of Nextly does not have. Nothing was changed.
+  Why:  Whether a run goes ahead, waits for a person's approval or is refused is decided by the approval rules, never by the operation; until they exist for this door, only what they already settle runs there.
+  Next: Run it where the approval rules already let it go ahead, such as on the machine the database is on, or wait for a version of Nextly that has them.
+  Docs: https://nextlyhq.com/docs/cli/errors/approvals-not-available  (APPROVALS_NOT_AVAILABLE)"
+`;
+
 exports[`each code, as a command ends with it > BASELINE_LOCK_RELEASED 1`] = `
 "✗ The migrate lock was released without adopting the database.
   Why:  Nothing was written.
@@ -1525,6 +1532,34 @@ exports[`each code, as a command ends with it > OLD_BUILDER_FILE_VARIANT_ADDED 1
   Why:  A ledger row marks the name as an old Schema Builder file's, which every command ignores, and a dialect variant now shares that name, so its rows and the Builder's cannot be told apart.
   Next: Remove the dialect variant, and put its change in a migration of its own with \`nextly migrate:create\`; the marked file is then ignored again.
   Docs: https://nextlyhq.com/docs/cli/errors/old-builder-file-variant-added  (OLD_BUILDER_FILE_VARIANT_ADDED)"
+`;
+
+exports[`each code, as a command ends with it > OPERATION_DOOR_REFUSED 1`] = `
+"✗ \`nextly migrate\` does not run through a saved site's command door. Nothing was read or changed.
+  Why:  It runs only on this machine, or in a deploy pipeline.
+  Next: Run \`nextly migrate\` on the machine the database is on.
+  Docs: https://nextlyhq.com/docs/cli/errors/operation-door-refused  (OPERATION_DOOR_REFUSED)"
+`;
+
+exports[`each code, as a command ends with it > OPERATION_NEEDS_PERSON 1`] = `
+"✗ \`nextly media orphans\` reads or changes the site's data, and no person was given to act as. Nothing was read or changed.
+  Why:  An operation on the site's data runs as a person, held to their permissions; it never runs with access checks off.
+  Next: On a database on this machine, create the first administrator on the admin's setup page or with \`nextly users:create-admin\`, then run it again.
+  Docs: https://nextlyhq.com/docs/cli/errors/operation-needs-person  (OPERATION_NEEDS_PERSON)"
+`;
+
+exports[`each code, as a command ends with it > OPERATION_NOT_TRUSTED 1`] = `
+"✗ \`nextly media orphans\` declares that it runs without access checks (maintenance), and only Nextly's own maintenance operations may. Nothing was read or changed.
+  Why:  Access checks are never off except for Nextly's fixed set of schema upkeep and project operations; any other operation runs as a person, held to their permissions.
+  Next: If a plugin declares this operation, update the plugin or remove it from \`plugins\` in \`nextly.config.ts\`.
+  Docs: https://nextlyhq.com/docs/cli/errors/operation-not-trusted  (OPERATION_NOT_TRUSTED)"
+`;
+
+exports[`each code, as a command ends with it > OPERATION_PLAN_CHANGED 1`] = `
+"✗ What \`nextly events abandon\` would change, or set off, has changed since its plan was made. Nothing was changed.
+  Why:  A run bound to a plan goes ahead only while its target and what it sets off are as the plan found them, and the plan's fingerprint no longer matches.
+  Next: Ask for a fresh plan with \`nextly events abandon --dry-run\`, and for the run again if it is still what you want.
+  Docs: https://nextlyhq.com/docs/cli/errors/operation-plan-changed  (OPERATION_PLAN_CHANGED)"
 `;
 
 exports[`each code, as a command ends with it > OWNER_RECORD_UNREADABLE 1`] = `

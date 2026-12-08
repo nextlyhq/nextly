@@ -160,6 +160,7 @@ import { extractFieldGroupReferences } from "../../field-groups/storage/field-gr
 import { readFieldGroupType } from "../../field-groups/storage/field-group-type-key";
 import { COMPANION_UPDATED_AT_COLUMN } from "../../i18n/companion-columns";
 import {
+  buildFieldMissingCondition,
   buildLocalizedOrderExpr,
   buildTranslationStatusCondition,
   fillCompanionFields,
@@ -180,7 +181,10 @@ import {
   localizationNow,
 } from "../../i18n/localization-source";
 import { storesPerLanguage } from "../../i18n/per-language-storage";
-import { provenanceFieldsOf } from "../../i18n/provenance/field-status";
+import {
+  draftOutOfDateSql,
+  provenanceFieldsOf,
+} from "../../i18n/provenance/field-status";
 import { translationProvenancePresent } from "../../i18n/provenance/record-provenance";
 import {
   ALL_LOCALES_KEY,
@@ -200,6 +204,7 @@ import {
   resolveCompanionSchemaReadiness,
 } from "../../i18n/runtime/companion-readiness";
 import { withComponentShapes } from "../../i18n/runtime/component-shapes";
+import type { TranslationQueueWorkFilter } from "../../i18n/translation-queue-states";
 import { inReleaseCondition } from "../../releases/in-release-condition";
 import {
   NO_DECISIONS,
@@ -368,6 +373,26 @@ function collectionFieldsFor(collection: unknown): FieldDefinition[] {
 function namesHiddenColumn(tableName: string, path: string): boolean {
   const isHidden = hiddenColumnMatcher(tableName);
   return isHidden(path) || isHidden(path.split(".")[0]);
+}
+
+/**
+ * The companion table a translation condition reads: its name, the main table's id
+ * column it joins on, every localized column, and the ones among them that are not text.
+ */
+function translationConditionColumns(
+  companion: CompanionSchema,
+  mainIdColumn: unknown
+) {
+  return {
+    companionTableName: companion.companionTableName,
+    mainIdColumn,
+    localizedColumns: companion.localizedFields.map(f => f.column),
+    // A number, date or JSON column is non-blank when not null: compared
+    // with an empty string, PostgreSQL refuses the filter.
+    nonTextColumns: companion.localizedFields
+      .filter(f => f.nonText)
+      .map(f => f.column),
+  };
 }
 
 /**
@@ -857,6 +882,12 @@ interface FilteredReadParams {
    * would over-count.
    */
   translationFilter?: TranslationStatusFilter;
+  /**
+   * The translation queue's condition, forwarded by `listEntries` from its own
+   * option of that name so the total counts the same documents the page lists.
+   * Never read from `where`, where the shape check refuses its key.
+   */
+  translationQueueFilter?: TranslationQueueWorkFilter;
   /**
    * Workflow conditions (`_pendingChange`, `_inRelease`), already extracted by
    * the caller (listEntries), which strips them from the `where` it forwards
@@ -1924,14 +1955,7 @@ export class CollectionQueryService extends BaseService {
     const { filter } = args;
     if (!this.localization) return undefined;
     return buildTranslationStatusCondition({
-      companionTableName: companion.companionTableName,
-      mainIdColumn,
-      localizedColumns: companion.localizedFields.map(f => f.column),
-      // A number, date or JSON column is non-blank when not null: compared
-      // with an empty string, PostgreSQL refuses the filter.
-      nonTextColumns: companion.localizedFields
-        .filter(f => f.nonText)
-        .map(f => f.column),
+      ...translationConditionColumns(companion, mainIdColumn),
       hasStatus: companion.hasStatus,
       // 🔴 The PHYSICAL answer, not the declared one, and it is the same probe the per-row badge
       // resolves — so the tab and the badge cannot disagree about whether the question is even
@@ -1974,6 +1998,67 @@ export class CollectionQueryService extends BaseService {
           }
         : {}),
     });
+  }
+
+  /**
+   * Build the SQL condition for the queue's filter, per {@link buildFieldMissingCondition}
+   * for `missing` and the provenance-aware staleness answer for `outOfDate` — the SAME
+   * condition the worklist's review tab and the per-row badge answer "out of date" with, so
+   * the queue and they cannot disagree about one document. `all` is the union: a field the
+   * queue can offer work on is either missing or out of date, and both arms are conditions
+   * on the companion rows, so one `OR` asks them together.
+   *
+   * Where provenance is recorded, `outOfDate` also takes a document whose held draft in the
+   * language is out of date by its own records ({@link draftOutOfDateSql}): the per-field
+   * answer judges a drafted field by its draft, so a stale draft beside a live value that is
+   * current or absent is still out-of-date work.
+   */
+  private async translationQueueCondition(
+    companion: CompanionSchema,
+    mainIdColumn: unknown,
+    args: {
+      collectionName: string;
+      filter: TranslationQueueWorkFilter;
+    }
+  ): Promise<SQLWrapper | undefined> {
+    if (!this.localization) return undefined;
+    const { filter } = args;
+    const missing =
+      filter.work === "missing" || filter.work === "all"
+        ? buildFieldMissingCondition({
+            ...translationConditionColumns(companion, mainIdColumn),
+            defaultLocale: this.localization.defaultLocale,
+            locale: filter.locale,
+          })
+        : undefined;
+    const liveOutOfDate =
+      filter.work === "outOfDate" || filter.work === "all"
+        ? await this.translationStatusCondition(companion, mainIdColumn, {
+            collectionName: args.collectionName,
+            filter: { locale: filter.locale, state: "stale" },
+          })
+        : undefined;
+    const draftOutOfDate =
+      liveOutOfDate !== undefined &&
+      (await translationProvenancePresent(this.adapter, this.logger))
+        ? draftOutOfDateSql({
+            scope: {
+              scopeKind: "collection",
+              scopeSlug: args.collectionName,
+              ...provenanceFieldsOf(companion.localizedFields),
+            },
+            entryId: sql`${mainIdColumn}`,
+            locale: sql`${filter.locale}`,
+          })
+        : undefined;
+    const outOfDate =
+      liveOutOfDate !== undefined && draftOutOfDate !== undefined
+        ? sql`(${liveOutOfDate} OR ${draftOutOfDate})`
+        : liveOutOfDate;
+    if (missing !== undefined && outOfDate !== undefined) {
+      return sql`(${missing} OR ${outOfDate})`;
+    }
+    return missing ?? outOfDate;
   }
 
   /**
@@ -2654,6 +2739,11 @@ export class CollectionQueryService extends BaseService {
      */
     translationFilter?: TranslationStatusFilter;
     /**
+     * The translation queue's condition. Only ever given here: no filter
+     * carries it, so unlike `translationFilter` it is never taken from `where`.
+     */
+    translationQueueFilter?: TranslationQueueWorkFilter;
+    /**
      * The workflow conditions, when the caller already stripped
      * `_pendingChange` and `_inRelease` from the filter it forwarded, as
      * `translationFilter` is. Otherwise they are taken from `where` here.
@@ -2682,6 +2772,11 @@ export class CollectionQueryService extends BaseService {
     componentTables: Map<string, string>;
     componentTypeColumns: Map<string, string>;
     translationFilter: TranslationStatusFilter | null;
+    /**
+     * The translation queue's filter in effect, for a caller that forwards it
+     * to the count, as `translationFilter` is.
+     */
+    translationQueueFilter: TranslationQueueWorkFilter | null;
     /** The workflow conditions in effect, for a caller that forwards them. */
     workflowFilter: WorkflowFilter | null;
   }> {
@@ -2776,6 +2871,27 @@ export class CollectionQueryService extends BaseService {
       if (translationCondition) conditions.push(translationCondition);
     }
 
+    // The translation queue's condition, a condition on the companion table
+    // like the language filter. It arrives only as its own parameter, never in
+    // `where`: the queue's per-field predicate is not a filter a caller may
+    // write. A localized collection without a companion contributes no
+    // condition — a collection marked localized but holding no translatable
+    // field has no companion to ask — and a filter that narrows nothing would
+    // answer EVERYTHING as queue work, so absent means absent rather than
+    // skipped.
+    const translationQueueFilter = params.translationQueueFilter;
+    if (translationQueueFilter && companion) {
+      const queueCondition = await this.translationQueueCondition(
+        companion,
+        schema.id,
+        {
+          collectionName: params.collectionName,
+          filter: translationQueueFilter,
+        }
+      );
+      if (queueCondition) conditions.push(queueCondition);
+    }
+
     // The workflow keys (`_pendingChange`, `_inRelease`) come out next, for the
     // language filter's reason: each is a condition on another table, and the
     // extractors below would drop or refuse a key they do not recognize. A
@@ -2842,6 +2958,7 @@ export class CollectionQueryService extends BaseService {
       componentTables,
       componentTypeColumns,
       translationFilter: translationFilter ?? null,
+      translationQueueFilter: translationQueueFilter ?? null,
       workflowFilter: workflowFilter ?? null,
     };
   }
@@ -4205,6 +4322,13 @@ export class CollectionQueryService extends BaseService {
      * {@link readHooksWaived}.
      */
     hookExemptRead?: HookExemptRead;
+    /**
+     * Keep only the entries with translation work in one language: fields
+     * missing there, out of date there, or both. The translation queue's own
+     * condition, set by the queue's read and by no request: no filter can
+     * carry it, so a caller's `where` cannot ask it.
+     */
+    translationQueueFilter?: TranslationQueueWorkFilter;
   }): Promise<CollectionServiceResult<PaginatedResponse<unknown>>> {
     try {
       // An offset that names no row, or one beside a page, is refused before
@@ -4422,6 +4546,7 @@ export class CollectionQueryService extends BaseService {
         componentTables,
         componentTypeColumns,
         translationFilter,
+        translationQueueFilter,
         workflowFilter,
       } = await this.resolveReadConditions({
         collectionName: params.collectionName,
@@ -4442,6 +4567,7 @@ export class CollectionQueryService extends BaseService {
         extractGeo: true,
         // A trusted list asks no read rule; a bulk write's narrows it instead.
         ruleFilter: access.filter ?? params.writeRuleFilter,
+        translationQueueFilter: params.translationQueueFilter,
       });
       const hasGeoFilters = geoFilters.length > 0;
 
@@ -4579,6 +4705,9 @@ export class CollectionQueryService extends BaseService {
           // Without it the count ignores the filter and over-counts
           // totalDocs/totalPages when a language filter is active.
           translationFilter: translationFilter ?? undefined,
+          // The queue's condition, for the same reason: the total has to count
+          // the same documents the page lists.
+          translationQueueFilter: translationQueueFilter ?? undefined,
           // The workflow keys were stripped with it, and for the same reason
           // are passed explicitly: without them the total would count every
           // entry beside a page of the few the filter keeps.
@@ -5378,7 +5507,8 @@ export class CollectionQueryService extends BaseService {
       // Stripped from the `where` `listEntries` forwards, so it is passed
       // separately or the aggregate would find nothing and over-count.
       translationFilter: params.translationFilter,
-      // Stripped with it, and passed separately for the same reason.
+      // Never in `where`, so only ever passed separately.
+      translationQueueFilter: params.translationQueueFilter,
       workflowFilter: params.workflowFilter,
       // Resolved once for this request by the caller; see the parameters.
       resolvedComponentTables: params.resolvedComponentTables,

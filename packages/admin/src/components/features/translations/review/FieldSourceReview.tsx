@@ -42,6 +42,11 @@ export interface FieldSourceReviewProps {
   focusField: () => void;
   /** Reads the document again. */
   reload: () => Promise<unknown>;
+  /**
+   * The translation was kept. Told once the document has been read again, to
+   * a page that then moves on from the field, as the queue does after a save.
+   */
+  onKept?: () => void | Promise<unknown>;
 }
 
 /** Why there are no two versions to set side by side; undefined where there are. */
@@ -142,7 +147,12 @@ export function FieldSourceReview(props: FieldSourceReviewProps): JSX.Element {
     onKept: async () => {
       // The review goes with the mark: the keyboard is left on the field.
       focusField();
-      await reload();
+      try {
+        await reload();
+      } finally {
+        // The translation was kept whatever the read did, so that is told.
+        await props.onKept?.();
+      }
     },
   });
   const { change } = review;
