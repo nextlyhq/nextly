@@ -24,6 +24,7 @@
 
 import { z } from "zod";
 
+import { actorFromAuthContext } from "../auth/request-actor";
 import { container, getService } from "../di";
 import type { NextlyServiceConfig } from "../di/register";
 import {
@@ -186,7 +187,8 @@ export const POST = withErrorHandler(
     // A user field's definition is schema (a `user_ext` column): refused
     // wherever the schema builder is off, as its own routes are.
     requireBuilderEnabled("create-user-field");
-    await requireRouteAnyPermission(request, [
+    // Who is making it, for the field's activity row.
+    const auth = await requireRouteAnyPermission(request, [
       ...SYSTEM_WRITE_POLICY.userFields.create.anyOf,
     ]);
 
@@ -215,7 +217,11 @@ export const POST = withErrorHandler(
         issuesDdl: false,
       },
       // Force source to 'ui'; code-sourced fields are managed via defineConfig().
-      () => service.createField({ ...validated, source: "ui" })
+      () =>
+        service.createField(
+          { ...validated, source: "ui" },
+          actorFromAuthContext(auth)
+        )
     );
 
     return respondMutation("User field created.", field, { status: 201 });

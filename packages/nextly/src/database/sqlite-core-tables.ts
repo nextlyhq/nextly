@@ -313,6 +313,7 @@ export function generateSqliteCoreTableStatements(): string[] {
       "webhooks" TEXT,
       "admin" TEXT,
       "hooks" TEXT,
+      "workflow" TEXT,
       "source" TEXT NOT NULL DEFAULT 'ui',
       "locked" INTEGER NOT NULL DEFAULT 0,
       "config_path" TEXT,
@@ -344,6 +345,7 @@ export function generateSqliteCoreTableStatements(): string[] {
       "admin" TEXT,
       "source" TEXT NOT NULL DEFAULT 'ui',
       "locked" INTEGER NOT NULL DEFAULT 0,
+      "workflow" TEXT,
       "status" INTEGER NOT NULL DEFAULT 0,
       "localized" INTEGER NOT NULL DEFAULT 0,
       "versions" TEXT,
@@ -486,6 +488,7 @@ export function generateSqliteCoreTableStatements(): string[] {
       "approved_by" TEXT,
       "approved_at" INTEGER,
       "definition_hash" TEXT NOT NULL,
+      "workflow" TEXT,
       "revision" INTEGER NOT NULL,
       "created_at" INTEGER NOT NULL,
       "updated_at" INTEGER NOT NULL

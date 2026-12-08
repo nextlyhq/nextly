@@ -28,6 +28,8 @@
 import type {
   SupportedDialect,
   TransactionContext,
+  WhereClause,
+  WhereCondition,
 } from "@nextlyhq/adapter-drizzle/types";
 import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 
@@ -60,6 +62,7 @@ import {
 } from "../../../utils/validate-external-url";
 import { lockActivityActor } from "../../audit/activity-actor-lock";
 import { storedInstant } from "../../auth/api-key-expiry-notice";
+import { webhookDisabledAlerts } from "../../notices/webhook-disabled-notice";
 import type { DeliverTransport } from "../deliver";
 import {
   deliveryFailureAlerts,
@@ -181,6 +184,19 @@ export interface WebhookSwitchedOff {
   failingSince: Date | null;
 }
 
+/**
+ * @experimental An endpoint as its failing mark and switch-off record stand,
+ * read without the outbox: its switch-off record carries no missed events,
+ * which only the full reads count.
+ */
+export interface WebhookEndpointState
+  extends Pick<
+    WebhookEndpointSummary,
+    "id" | "name" | "url" | "enabled" | "failing"
+  > {
+  switchedOff: Omit<WebhookSwitchedOff, "missedEvents"> | null;
+}
+
 /** What creating an endpoint returns: the endpoint, plus its secret once. */
 export interface CreatedWebhookEndpoint {
   endpoint: WebhookEndpointSummary;
@@ -255,6 +271,72 @@ function missedWindowOf(row: {
     ? null
     : { from, until: storedInstant(row.switchedOffUntil) };
 }
+
+/**
+ * A stored endpoint's switch-off record, all but its missed events, which
+ * are counted from the outbox; `null` for one the site never switched off.
+ * The one reading of the record, for the full reads and the narrow ones.
+ */
+function switchOffRecord(
+  // Partial: a row just made has no run or switch-off columns yet.
+  row: Partial<
+    Pick<
+      StateRow,
+      | "failureCount"
+      | "failingSince"
+      | "switchedOffAt"
+      | "switchedOffReason"
+      | "switchedOffUntil"
+    >
+  >
+): Omit<WebhookSwitchedOff, "missedEvents"> | null {
+  const window = missedWindowOf(row);
+  if (window === null) return null;
+  // The run that ended in the switch-off, kept while it is still off.
+  const run = storedSwitchOffRun({
+    failureCount: row.failureCount,
+    failingSince: row.failingSince,
+    switchedOffAt: row.switchedOffAt,
+    switchedOffUntil: row.switchedOffUntil,
+  });
+  return {
+    at: window.from,
+    reason:
+      typeof row.switchedOffReason === "string" ? row.switchedOffReason : "",
+    until: window.until,
+    failures: run?.count ?? null,
+    failingSince: run?.since ?? null,
+  };
+}
+
+/** What an endpoint's state is read from, as a narrow read returns it. */
+interface StateRow {
+  id: unknown;
+  name: unknown;
+  url: unknown;
+  enabled: unknown;
+  failureCount: unknown;
+  failingSince: unknown;
+  switchedOffAt: unknown;
+  switchedOffReason: unknown;
+  switchedOffUntil: unknown;
+}
+
+/** The columns of a {@link StateRow}, all a narrow read selects. */
+const STATE_COLUMNS: Array<keyof StateRow> = [
+  "id",
+  "name",
+  "url",
+  "enabled",
+  "failureCount",
+  "failingSince",
+  "switchedOffAt",
+  "switchedOffReason",
+  "switchedOffUntil",
+];
+
+/** Ids per narrow read: SQLite's lowest per-statement parameter limit is 999. */
+const STATE_ID_CHUNK = 500;
 
 /**
  * The endpoint's row read under a row lock for the rest of `tx`, as a
@@ -568,26 +650,9 @@ export class WebhookEndpointService extends BaseService {
     now: Date = new Date()
   ): WebhookEndpointSummary {
     const summary = this.toSummary(row, now);
-    const window = missedWindowOf(row);
-    if (window !== null) {
-      // The run that ended in the switch-off, kept while it is still off.
-      const run = storedSwitchOffRun({
-        failureCount: row.failureCount,
-        failingSince: row.failingSince,
-        switchedOffAt: row.switchedOffAt,
-        switchedOffUntil: row.switchedOffUntil,
-      });
-      summary.switchedOff = {
-        at: window.from,
-        reason:
-          typeof row.switchedOffReason === "string"
-            ? row.switchedOffReason
-            : "",
-        missedEvents: missedEvents ?? 0,
-        until: window.until,
-        failures: run?.count ?? null,
-        failingSince: run?.since ?? null,
-      };
+    const off = switchOffRecord(row);
+    if (off !== null) {
+      summary.switchedOff = { ...off, missedEvents: missedEvents ?? 0 };
     }
     return summary;
   }
@@ -754,6 +819,86 @@ export class WebhookEndpointService extends BaseService {
   }
 
   /**
+   * @experimental Every live endpoint with a failure run or an open
+   * switch-off, as it stands now, in one read filtered in the database and
+   * never touching the outbox: what a check run on every read of the Inbox
+   * asks. Those are the only endpoints that can be marked failing or still
+   * be switched off; the marks themselves are read as `getEndpoint` reads
+   * them.
+   */
+  async troubledEndpoints(
+    now: Date = new Date()
+  ): Promise<WebhookEndpointState[]> {
+    return this.statesWhere(
+      {
+        or: [
+          { column: "failingSince", op: "IS NOT NULL" },
+          {
+            and: [
+              { column: "switchedOffAt", op: "IS NOT NULL" },
+              { column: "switchedOffUntil", op: "IS NULL" },
+            ],
+          },
+        ],
+      },
+      now
+    );
+  }
+
+  /**
+   * @experimental These live endpoints as they stand now, in one read per
+   * 500 ids that never touches the outbox; an id with no live endpoint has
+   * no state.
+   */
+  async endpointStates(
+    ids: readonly string[],
+    now: Date = new Date()
+  ): Promise<WebhookEndpointState[]> {
+    const unique = [...new Set(ids)];
+    const states: WebhookEndpointState[] = [];
+    for (let at = 0; at < unique.length; at += STATE_ID_CHUNK) {
+      states.push(
+        ...(await this.statesWhere(
+          {
+            column: "id",
+            op: "IN",
+            value: unique.slice(at, at + STATE_ID_CHUNK),
+          },
+          now
+        ))
+      );
+    }
+    return states;
+  }
+
+  /**
+   * Live endpoints matching `where`, as their states: only the columns a
+   * state is read from, its failing mark and switch-off record read by the
+   * same functions as the full reads.
+   */
+  private async statesWhere(
+    where: WhereClause | WhereCondition,
+    now: Date
+  ): Promise<WebhookEndpointState[]> {
+    const rows = await this.query(() =>
+      this.adapter.select<StateRow>("nextly_webhooks", {
+        columns: STATE_COLUMNS,
+        where: {
+          and: [{ column: "deletedAt", op: "IS NULL" }, where],
+        },
+      })
+    );
+    return rows.map(row => ({
+      id: String(row.id),
+      name: String(row.name),
+      url: String(row.url),
+      enabled: row.enabled === true || row.enabled === 1,
+      failing: storedFailingMark(row, now),
+      switchedOff: switchOffRecord(row),
+    }));
+  }
+
+  /**
    * Change an endpoint. Only the named fields move.
    *
    * A URL is re-validated on the way in, because an update is exactly how an
@@ -786,6 +931,8 @@ export class WebhookEndpointService extends BaseService {
     // what the write decides from it (turned back on or not) is what is
     // stored: a switch-off committed first is read as off and undone whole,
     // one committed after finds the change already made.
+    const alerts = webhookDisabledAlerts(this.logger);
+    if (patch.enabled !== undefined) await alerts.ready();
     const written = await this.query(() =>
       this.adapter.transaction(async tx => {
         const before = await this.lockedForChange<WebhookRow>(tx, id, actor);
@@ -800,6 +947,15 @@ export class WebhookEndpointService extends BaseService {
         // plain field update cannot skip it, and in the same transaction, so
         // the endpoint is never off with deliveries still queued for it.
         if (patch.enabled === false) await endQueuedDeliveries(tx, id, now);
+        // Enabled or disabled by a person: its failing or disabled alert is
+        // over, fixed in this transaction, judged against the row as it
+        // stood under the lock.
+        if (
+          patch.enabled !== undefined &&
+          Boolean(row.enabled) !== patch.enabled
+        ) {
+          await alerts.fixed(tx, id);
+        }
         // In the same transaction, under the row's lock, judged against the
         // row as it stood: a switch-off the site committed first is read as
         // off, so turning it on is recorded as turning it on.

@@ -50,6 +50,7 @@ export const nextlyReviewStatesMysql = mysqlTable(
     approvedAt: datetime("approved_at", { fsp: 3 }),
 
     definitionHash: varchar("definition_hash", { length: 64 }).notNull(),
+    workflow: varchar("workflow", { length: 100 }),
     revision: int("revision").notNull(),
 
     createdAt: datetime("created_at", { fsp: 3 })

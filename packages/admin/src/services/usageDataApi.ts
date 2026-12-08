@@ -37,6 +37,44 @@ export async function getUsageData(): Promise<UsageDataRecord> {
   );
 }
 
+/**
+ * The usage data notice owed to the person signed in: the site notice version
+ * they have not dismissed yet, or null when none is owed. Asked only of
+ * someone who may change general settings; the server refuses anyone else.
+ */
+export interface UsageNoticeRecord {
+  version: number | null;
+}
+
+/** Read the notice owed to the person signed in. */
+export async function getUsageNotice(): Promise<UsageNoticeRecord> {
+  return fetcher<UsageNoticeRecord>(
+    `/usage-data/notice`,
+    {
+      cache: "no-store",
+    },
+    true
+  );
+}
+
+/**
+ * Keep that the person signed in has seen notice `version`, answering what is
+ * owed to them afterwards.
+ */
+export async function dismissUsageNotice(
+  version: number
+): Promise<UsageNoticeRecord> {
+  const result = await fetcher<MutationResponse<UsageNoticeRecord>>(
+    `/usage-data/notice/dismiss`,
+    {
+      method: "POST",
+      body: JSON.stringify({ version }),
+    },
+    true
+  );
+  return result.item;
+}
+
 /** Turn the switch on or off, answering how it reads afterwards. */
 export async function updateUsageData(data: {
   enabled: boolean;

@@ -20,6 +20,8 @@ import {
   type FieldFunctions,
 } from "../../../shared/lib/field-level-registry";
 import type { Logger } from "../../../shared/types";
+import { lockActivityActor } from "../../audit/activity-actor-lock";
+import { recordTranslationReview } from "../../audit/record-activity";
 import { transactionTableProbe } from "../../dashboard/table-presence";
 import { getSingleHookCollection } from "../../singles/services/single-query-service";
 import { VersionsRepository } from "../../versions/versions-repository";
@@ -670,6 +672,13 @@ export async function keepCurrent(
       : undefined;
 
   await adapter.transaction(async tx => {
+    // Who reviews it first, before the document's row (`lockActivityActor`).
+    await lockActivityActor(
+      tx,
+      caller.actor,
+      adapter,
+      adapter.getCapabilities().dialect
+    );
     // Held as a save holds it, so the records cannot move between their read and their write.
     await tx.lockRow(store.mainTable, store.document.entryId);
     await assertStillEditable(tx);
@@ -708,6 +717,16 @@ export async function keepCurrent(
         now
       );
     }
+    // Recorded with the review, naming the field, never its text.
+    await recordTranslationReview(() => tx.getDrizzle(), {
+      kind: document.kind,
+      slug: document.slug,
+      entryId: store.document.entryId,
+      locale,
+      field: top,
+      review: "kept-as-is",
+      actor: caller.actor,
+    });
   });
 }
 

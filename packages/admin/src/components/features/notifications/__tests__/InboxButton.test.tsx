@@ -694,6 +694,46 @@ describe("the Inbox popover", () => {
     ).not.toBeNull();
   });
 
+  it.each([
+    ["followed", (link: HTMLElement) => fireEvent.click(link)],
+    [
+      "opened in a new browser tab with a middle click",
+      (link: HTMLElement) =>
+        fireEvent(
+          link,
+          new MouseEvent("auxclick", { bubbles: true, button: 1 })
+        ),
+    ],
+  ])(
+    "marks a webhook alert read when its endpoint action is %s, as its title would",
+    async (_how, follow) => {
+      fill("alerts", [
+        item("a1", "Webhook failing: Orders", {
+          kind: "webhooks.disabled",
+          link: "/admin/settings/webhooks/edit/ep-1",
+        }),
+        item("a2", "Email isn't sending."),
+      ]);
+      renderInbox();
+      const tabs = await openInbox();
+      fireEvent.mouseDown(within(tabs).getByRole("tab", { name: /Alerts/ }));
+      const action = await screen.findByRole("link", {
+        name: "Open the endpoint Orders",
+      });
+      // The control: shown, and listing it read nothing.
+      expect(unreadOnServer()).toBe(2);
+      follow(action);
+      await waitFor(() =>
+        expect(
+          server.items.alerts.find(entry => entry.id === "a1")?.readAt
+        ).not.toBeNull()
+      );
+      expect(
+        server.items.alerts.find(entry => entry.id === "a2")?.readAt
+      ).toBeNull();
+    }
+  );
+
   it("says so when a mark does not reach the server, and leaves the item as it was", async () => {
     fill("for-you", [item("n1", "One")]);
     renderInbox();

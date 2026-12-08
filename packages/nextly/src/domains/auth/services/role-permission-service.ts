@@ -192,6 +192,22 @@ export class RolePermissionService extends BaseService {
           gained = false;
           await this.lockActor(tx, by);
           await tx.lockRow("roles", roleId);
+          // The permission's row locked too, before the grant is written, as
+          // every writer of a grant takes it: a deletion of the permission
+          // then either commits first, and the grant finds it gone, or waits
+          // for the grant and finds it in use. Nothing else stops a grant of
+          // a deleted permission on MySQL, whose table declares no foreign key.
+          const still = await this.stillAsWanted(tx, [
+            { id: assigned, action: perm.action, resource: perm.resource },
+          ]);
+          if (still.length === 0) {
+            throw NextlyError.notFound({
+              logContext: {
+                reason: "permission-gone-before-grant",
+                permissionId: assigned,
+              },
+            });
+          }
           const held = await this.heldIn(tx, roleId);
           if (!held.value.has(assigned)) {
             await this.insertAssignments(tx, roleId, [assigned]);
