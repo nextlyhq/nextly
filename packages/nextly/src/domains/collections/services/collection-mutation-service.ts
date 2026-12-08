@@ -2116,6 +2116,14 @@ interface WorkingDraftWriteResult {
   /** The update filter a held edit changes a field of, which holds nothing. */
   refusedBy?: FilteredWriteCheck;
   workingDraftDocument?: Record<string, unknown>;
+  /**
+   * The draft as it was stored, its component markers included — what a
+   * publish promotes, with every field-group value the save's rules kept at
+   * what it replaces. The document a held save's provenance is recorded from,
+   * so a text the rules denied is recorded at what the draft holds, never at
+   * what was sent.
+   */
+  storedDraftDocument?: Record<string, unknown>;
   /** The draft BEFORE this save, so a hook diffing old against new is like-for-like. */
   priorWorkingDraftDocument?: Record<string, unknown>;
 }
@@ -16226,10 +16234,7 @@ export class CollectionMutationService extends BaseService {
     // `field.sharedStructure` holds before that leaves those texts out of the overlay
     // (`placingComponents`), and this write moves the stamp they are judged by.
     const companion = await withComponentShapesOf(
-      await this.fileManager.loadCompanionSchema(
-        provenance.collectionName,
-        db
-      ),
+      await this.fileManager.loadCompanionSchema(provenance.collectionName, db),
       db
     );
     if (!companion) {
@@ -17623,7 +17628,11 @@ export class CollectionMutationService extends BaseService {
         : null
     );
 
-    return { workingDraftDocument, priorWorkingDraftDocument };
+    return {
+      workingDraftDocument,
+      storedDraftDocument: draftDocument,
+      priorWorkingDraftDocument,
+    };
   }
 
   /**
@@ -20959,6 +20968,12 @@ export class CollectionMutationService extends BaseService {
                 // row to name the language: its held component text is
                 // recorded in the one its live save records it in, so a
                 // publish moves the draft's record live with the text.
+                // The component values are the stored draft's, judged above
+                // with the markers promotion needs stripped as the validation
+                // ran without them: a field rule kept a denied text at what
+                // the draft replaces, so what was sent is not what the draft
+                // holds, and only the fields the save touched are recorded,
+                // each by the values the draft keeps for it.
                 await this.recordWrittenProvenance(tx, {
                   entryId: params.entryId,
                   translation: localizedUpdate ?? {
@@ -20966,7 +20981,20 @@ export class CollectionMutationService extends BaseService {
                       this.componentSnapshotLocale(params.locale) ?? "",
                   },
                   savedBy: actorForWrite(params.actor, params.user),
-                  componentWrite: { data: componentFieldData, fields },
+                  componentWrite: {
+                    data: stripSingleComponentTags(
+                      Object.fromEntries(
+                        Object.keys(componentFieldData).map(name => [
+                          name,
+                          draftWrite.storedDraftDocument?.[name],
+                        ])
+                      ),
+                      fields as unknown as FieldConfig[],
+                      componentSlug =>
+                        splitComponentSchemas?.get(componentSlug)?.fields
+                    ),
+                    fields,
+                  },
                   parentTable: tableName,
                   provenance: {
                     collectionName: params.collectionName,
@@ -20974,6 +21002,12 @@ export class CollectionMutationService extends BaseService {
                     promotesDraft: false,
                     partState: "draft",
                   },
+                  // The row's revision as this save read it, before it moved
+                  // it: what a copy is judged against where the languages
+                  // keep no counters of their own. Read before the draft
+                  // store bumped it, for the save's held edit writes no
+                  // translation row to read a counter from.
+                  ownRevision: ownRevisionBeforeUpdate,
                 });
                 workingDraftDocument = draftWrite.workingDraftDocument;
                 priorWorkingDraftDocument =
