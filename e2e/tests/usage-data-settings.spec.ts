@@ -117,6 +117,15 @@ for (const theme of THEMES) {
   }
 }
 
+test("a link to /admin/settings#usage-data lands on the section with focus on the switch", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  await gotoAdmin(page, "/settings#usage-data");
+  await expect(usageSwitch(page)).toBeFocused();
+  await expect(usageSection(page)).toBeInViewport();
+});
+
 test("the switch saves at once, keeps it across a reload, and the admin sends nothing to the ingest address", async ({
   page,
 }) => {

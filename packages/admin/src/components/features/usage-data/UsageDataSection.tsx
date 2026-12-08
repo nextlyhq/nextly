@@ -36,6 +36,7 @@ import {
   UsageLockSentence,
   WhatWeCollectLink,
 } from "./usage-data-words";
+import { USAGE_DATA_ANCHOR, useUsageDataAnchor } from "./useUsageDataAnchor";
 
 /**
  * What turning the switch off says once saved. Turning it on only confirms
@@ -53,6 +54,7 @@ export function UsageDataSection(): JSX.Element {
   const mayChange = settingsChangesAllowed(hasPermission).update;
   const stateId = useId();
   const whyId = useId();
+  const anchor = useUsageDataAnchor(data !== undefined);
 
   function change(enabled: boolean) {
     mutate(
@@ -77,49 +79,58 @@ export function UsageDataSection(): JSX.Element {
   }
 
   return (
-    <SettingsSection label="Usage data">
-      <FieldShell
-        layout="row"
-        label={USAGE_DATA_LABEL}
-        description={
-          <>
-            {USAGE_DATA_LINE}{" "}
-            <WhatWeCollectLink className="underline-offset-[3px]" />
-          </>
-        }
-      >
-        {({ id, describedBy }) =>
-          data ? (
-            <UsageDataControl
-              id={id}
-              describedBy={describedBy}
-              record={data}
-              // Shown as asked while the change is on its way.
-              shownOn={saving && variables ? variables.enabled : data.enabled}
-              mayChange={mayChange}
-              saving={saving}
-              stateId={stateId}
-              whyId={whyId}
-              onChange={change}
-            />
-          ) : isError ? (
-            <p
-              id={id}
-              className="text-[12.5px] leading-[18px] text-muted-foreground"
-            >
-              Usage data could not be read. Reload the page to try again.
-            </p>
-          ) : (
-            // Carries the label's id while the switch is on its way, and says
-            // it is loading to a screen reader, which skips the skeleton.
-            <div id={id} aria-busy="true">
-              <span className="sr-only">Loading usage data…</span>
-              <Skeleton className="h-6 w-40" />
-            </div>
-          )
-        }
-      </FieldShell>
-    </SettingsSection>
+    // The anchor `/admin/settings#usage-data` lands on; focusable, so focus
+    // can rest on it while the switch cannot take it.
+    <div
+      id={USAGE_DATA_ANCHOR}
+      ref={anchor}
+      tabIndex={-1}
+      className="scroll-mt-6 outline-none"
+    >
+      <SettingsSection label="Usage data">
+        <FieldShell
+          layout="row"
+          label={USAGE_DATA_LABEL}
+          description={
+            <>
+              {USAGE_DATA_LINE}{" "}
+              <WhatWeCollectLink className="underline-offset-[3px]" />
+            </>
+          }
+        >
+          {({ id, describedBy }) =>
+            data ? (
+              <UsageDataControl
+                id={id}
+                describedBy={describedBy}
+                record={data}
+                // Shown as asked while the change is on its way.
+                shownOn={saving && variables ? variables.enabled : data.enabled}
+                mayChange={mayChange}
+                saving={saving}
+                stateId={stateId}
+                whyId={whyId}
+                onChange={change}
+              />
+            ) : isError ? (
+              <p
+                id={id}
+                className="text-[12.5px] leading-[18px] text-muted-foreground"
+              >
+                Usage data could not be read. Reload the page to try again.
+              </p>
+            ) : (
+              // Carries the label's id while the switch is on its way, and says
+              // it is loading to a screen reader, which skips the skeleton.
+              <div id={id} aria-busy="true">
+                <span className="sr-only">Loading usage data…</span>
+                <Skeleton className="h-6 w-40" />
+              </div>
+            )
+          }
+        </FieldShell>
+      </SettingsSection>
+    </div>
   );
 }
 

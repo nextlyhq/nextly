@@ -213,6 +213,47 @@ describe("before and without an answer", () => {
   });
 });
 
+describe("the #usage-data link", () => {
+  afterEach(() => {
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("lands on the section and moves focus to the switch", async () => {
+    window.history.replaceState(null, "", "/admin/settings#usage-data");
+    const { container } = renderSection();
+    const control = await theSwitch();
+    await waitFor(() => expect(control).toHaveFocus());
+    expect(container.querySelector("#usage-data")).toContainElement(control);
+  });
+
+  it("focuses the section itself while the switch is locked, which Tab skips", async () => {
+    route.record = { ...ON, lockedBy: "DO_NOT_TRACK" };
+    window.history.replaceState(null, "", "/admin/settings#usage-data");
+    const { container } = renderSection();
+    await theSwitch();
+    const anchor = container.querySelector("#usage-data");
+    await waitFor(() => expect(anchor).toHaveFocus());
+  });
+
+  it("moves focus when the link is followed on the page already open", async () => {
+    renderSection();
+    const control = await theSwitch();
+    expect(control).not.toHaveFocus();
+    window.history.replaceState(null, "", "/admin/settings#usage-data");
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    await waitFor(() => expect(control).toHaveFocus());
+  });
+
+  it("moves no focus without the link", async () => {
+    renderSection();
+    const control = await theSwitch();
+    // Settled: the section has drawn its switch and nothing else is pending.
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(control).not.toHaveFocus();
+    expect(document.body).toHaveFocus();
+  });
+});
+
 describe("the switch by keyboard", () => {
   it("is reached by Tab after the docs link, and Space turns it off", async () => {
     const user = userEvent.setup();
