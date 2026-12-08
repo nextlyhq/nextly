@@ -45,6 +45,42 @@ export const DEPLOY_DOOR_ROWS: readonly string[] = [
   "migrations.status",
 ];
 
+/**
+ * The operations that may run without access checks, stated a second time and
+ * independently of the list's own set (`OPERATIONS_WITHOUT_PERMISSION`),
+ * which the list and the run path enforce: a change that widens one without
+ * the other fails the test that compares them. Schema upkeep: bringing the
+ * schema up to the code, checking that it is, and the repairs.
+ */
+export const MAINTENANCE_ROWS: readonly string[] = [
+  "db.reset",
+  "db.sync",
+  "doctor",
+  "migrate",
+  "migrations.check",
+  "migrations.status",
+  "repair.columns",
+  "repair.field-groups",
+  "repair.image-sizes",
+  "repair.permissions",
+  "repair.plaintext-passwords",
+  "repair.zoned-dates",
+  "schema.prune",
+];
+
+/**
+ * Project work, touching files in the project and no site data: types,
+ * migration files, schema pull, widgets and adding plugins.
+ */
+export const PROJECT_ROWS: readonly string[] = [
+  "migrations.create",
+  "plugins.add",
+  "schema.pull",
+  "types.check",
+  "types.generate",
+  "widgets.new",
+];
+
 /** Each way `operations` differs from `table`, as a sentence. */
 export function levelsTableProblems(
   operations: readonly ListedOperation[],
