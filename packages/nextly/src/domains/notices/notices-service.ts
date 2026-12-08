@@ -528,6 +528,13 @@ export class NoticesService {
       kind: OperationalNoticeKind<TData>;
       subjectId: string;
       occurrence?: string;
+      /**
+       * Every occurrence but this one: for an area whose problem is one
+       * standing item at a time, closing the ones a newer report replaced.
+       *
+       * @experimental
+       */
+      exceptOccurrence?: string;
     },
     tx?: NoticesCloser
   ): Promise<number> {
@@ -550,14 +557,19 @@ export class NoticesService {
 
   /**
    * Mark a subject's open alerts of one kind fixed, for everyone: those of
-   * `occurrence` when given, every occurrence otherwise. The subject and the
+   * `occurrence` when given, every occurrence but `exceptOccurrence` when
+   * that is, and every occurrence otherwise. The subject and the
    * occurrence are matched exactly, as a notice's identity tells them apart,
    * though MySQL's usual collation would compare two that differ in case as
    * equal.
    */
   private async closeAlerts<TData>(
     kind: OperationalNoticeKind<TData>,
-    scope: { subjectId: string; occurrence?: string },
+    scope: {
+      subjectId: string;
+      occurrence?: string;
+      exceptOccurrence?: string;
+    },
     writer: NoticesCloser
   ): Promise<number> {
     const conditions: VersionsWhereCondition[] = [
@@ -586,7 +598,8 @@ export class NoticesService {
         row =>
           row.subjectId === scope.subjectId &&
           (scope.occurrence === undefined ||
-            row.occurrence === scope.occurrence)
+            row.occurrence === scope.occurrence) &&
+          row.occurrence !== scope.exceptOccurrence
       )
       .map(row => row.id);
     return this.updateByIds(

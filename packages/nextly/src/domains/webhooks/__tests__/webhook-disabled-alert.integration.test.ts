@@ -365,6 +365,27 @@ describe.each(getConfiguredTestDialects())(
       expect(await openAlerts(editor)).toEqual([]);
     });
 
+    it("stays one alert per endpoint when a new run begins after one no read saw end", async () => {
+      const t = await boot(dialect);
+      const { keeper } = await people(t);
+      const hook = await webhook(t, keeper);
+      await failFiveFrom(t, hook, second(Date.now() - 13 * HOUR));
+      await noticesOf().counts(keeper);
+      // That run ended and a new one began, twelve and a half hours old now,
+      // with no read in between: still one alert for the endpoint.
+      await t.adapter.update(
+        "nextly_webhooks",
+        { failing_since: second(Date.now() - 12.5 * HOUR) },
+        { and: [{ column: "id", op: "=", value: hook }] }
+      );
+      await noticesOf().counts(keeper);
+      const mine = (await disabledAlerts(t, hook)).filter(
+        row => row.userId === keeper
+      );
+      expect(mine).toHaveLength(2);
+      expect(mine.filter(row => row.open)).toHaveLength(1);
+    });
+
     it("fixes the endpoint's open delivery failed alerts in the switch-off's own transaction", async () => {
       const t = await boot(dialect);
       const { keeper } = await people(t);

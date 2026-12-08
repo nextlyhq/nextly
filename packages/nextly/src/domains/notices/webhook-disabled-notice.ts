@@ -241,6 +241,31 @@ async function endpointsFixed(ids: readonly string[]): Promise<Set<string>> {
 }
 
 /**
+ * Record an endpoint's alert for its run, and close any it had for an
+ * earlier run that no read saw end: one alert per endpoint.
+ */
+async function recordProblem(
+  inbox: NoticesService,
+  webhookId: string,
+  occurrence: string,
+  data: WebhookDisabledNoticeData
+): Promise<void> {
+  await inbox.recordForAudience({
+    kind: WEBHOOK_DISABLED_NOTICE,
+    subjectId: webhookId,
+    occurrence,
+    data,
+    // The site's own finding, not anyone's act.
+    actor: null,
+  });
+  await inbox.resolve({
+    kind: WEBHOOK_DISABLED_NOTICE,
+    subjectId: webhookId,
+    exceptOccurrence: occurrence,
+  });
+}
+
+/**
  * What each install's last check recorded, and when: a check that finds the
  * same problems as one recorded in the last five minutes writes nothing.
  * Kept per notices service, so a new install starts afresh.
@@ -274,14 +299,7 @@ async function checkEndpoints(): Promise<void> {
     return;
   }
   for (const problem of problems) {
-    await inbox.recordForAudience({
-      kind: WEBHOOK_DISABLED_NOTICE,
-      subjectId: problem.id,
-      occurrence: problem.occurrence,
-      data: problem.data,
-      // The site's own finding, not anyone's act.
-      actor: null,
-    });
+    await recordProblem(inbox, problem.id, problem.occurrence, problem.data);
   }
   lastRecorded.set(inbox, { report, at: Date.now() });
 }
@@ -409,25 +427,18 @@ export function webhookDisabledAlerts(
       }
       if (!container.has("adapter")) return;
       const since = switchOff.failingSince.toISOString();
-      const record = async () => {
-        await inbox.recordForAudience({
-          kind: WEBHOOK_DISABLED_NOTICE,
-          subjectId: switchOff.webhookId,
-          occurrence: since,
-          data: {
-            state: "disabled",
-            name: switchOff.name,
-            host: webhookHost(switchOff.url),
-            since,
-            failures: switchOff.failures,
-            at: switchOff.at.toISOString(),
-            reason: switchOff.reason,
-            // Nothing is missed yet at the moment it is disabled.
-            missed: 0,
-          },
-          actor: null,
+      const record = () =>
+        recordProblem(inbox, switchOff.webhookId, since, {
+          state: "disabled",
+          name: switchOff.name,
+          host: webhookHost(switchOff.url),
+          since,
+          failures: switchOff.failures,
+          at: switchOff.at.toISOString(),
+          reason: switchOff.reason,
+          // Nothing is missed yet at the moment it is disabled.
+          missed: 0,
         });
-      };
       await container
         .get<AfterCommit>("adapter")
         .afterCommit(record, error =>

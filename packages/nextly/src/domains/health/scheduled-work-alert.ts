@@ -111,6 +111,13 @@ export async function recordScheduledWorkAlert(
       // same incident: its alert opens again.
       onRepeat: "reopen",
     });
+    // One alert for the runner: an incident before this one that no read
+    // saw end (a pass ran and work stopped again in between) is over.
+    await notices.resolve({
+      kind: SCHEDULED_WORK_NOTICE,
+      subjectId: SCHEDULED_WORK_SUBJECT,
+      exceptOccurrence: incident,
+    });
     lastRecorded.set(notices, { report, at: now.getTime() });
     // Emailed once per incident: only as a person's alert is first made.
     const first = written.filter(each => each.created).map(each => each.userId);

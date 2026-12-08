@@ -305,6 +305,25 @@ describe.each(getConfiguredTestDialects())(
       ).toMatchObject([{ open: true }]);
     });
 
+    it("stays one alert when work stops again after a pass no read saw", async () => {
+      const t = await boot(dialect);
+      const { operator } = await people(t);
+      await stoppedWithWorkWaiting(t);
+      await noticesOf(t).counts(operator);
+      // A pass ran 20 minutes ago, nobody read in between, and work has
+      // waited past it since: a new incident, never two alerts.
+      await new MetaService(t.adapter, consoleLogger).set(
+        JOBS_LAST_PASS_STARTED_AT_KEY,
+        new Date(Date.now() - minutes(20)).toISOString()
+      );
+      await queueJob(t, new Date(Date.now() - minutes(16)));
+
+      expect((await noticesOf(t).counts(operator)).alerts).toBe(1);
+      const mine = (await stored(t)).filter(row => row.userId === operator);
+      expect(mine.filter(row => row.open)).toHaveLength(1);
+      expect(mine).toHaveLength(2);
+    });
+
     it("tells of email waiting on the stopped queue in this one alert, not a second", async () => {
       const t = await boot(dialect);
       const { admin } = await people(t);
