@@ -16071,6 +16071,22 @@ export class CollectionMutationService extends BaseService {
     if (locale === defaultLocale) return;
     if (!(await this.provenanceRecorded(tx))) return;
     const db = tx.getDrizzle();
+    // The stamp is asked only of a table known to carry its column. A write
+    // into one made before the column gives no stamp of its own
+    // (`companionContentStamp`), and a question naming the column would fail
+    // the write. Whether it is there is settled before the write's
+    // transaction, as readiness is; here only the remembered verdict is read.
+    // Settled first: the work below queries (the component shapes), and a
+    // query a refused recovery makes would fail the write all the same.
+    if (
+      cachedCompanionColumn(
+        this.adapter,
+        provenance.companionTableName,
+        COMPANION_UPDATED_AT_COLUMN
+      ) !== true
+    ) {
+      return;
+    }
     // Containers' component placements are resolved beside the load, so an omitted
     // container's component text is read by the recovery as a written one is: the shape
     // `field.sharedStructure` holds before that leaves those texts out of the overlay
@@ -16082,19 +16098,7 @@ export class CollectionMutationService extends BaseService {
       ),
       db
     );
-    // The stamp is asked only of a table known to carry its column. A write
-    // into one made before the column gives no stamp of its own
-    // (`companionContentStamp`), and a question naming the column would fail
-    // the write. Whether it is there is settled before the write's
-    // transaction, as readiness is; here only the remembered verdict is read.
-    if (
-      !companion ||
-      cachedCompanionColumn(
-        this.adapter,
-        companion.companionTableName,
-        COMPANION_UPDATED_AT_COLUMN
-      ) !== true
-    ) {
+    if (!companion) {
       return;
     }
     const sources = await this.writeSources(
