@@ -177,8 +177,6 @@ async function withStrandedRun<T>(
 /**
  * The run both commands work on, from the configuration's workflows, the access rules it declares
  * and the scope given.
- *
- * @experimental
  */
 export function strandedRunOn(
   adapter: DrizzleAdapter,
@@ -288,8 +286,6 @@ function actingPersonOf(
  * read, every entry of it, as the admin's Needs attention shows them. A read rule that allows
  * only some entries hides the collection here, since the list cannot narrow itself to them.
  * Every part where no person is resolved.
- *
- * @experimental
  */
 export async function strandedSeenBy(
   run: StrandedRun,
@@ -357,8 +353,6 @@ function sameEmail(a: string, b: string): boolean {
 /**
  * Who a move is recorded as: the person the command line acts as on a database on this machine,
  * whom `--as` may only repeat; else the person `--as` names, or undefined where it names none.
- *
- * @experimental
  */
 export function moverOf(
   given: string | undefined,
@@ -391,8 +385,6 @@ function moveScope(run: StrandedRun): EntityRef[] {
  * Refuses a move by `person` unless their gate lets them update every entry of each collection
  * and Single it may reach, code rules included, before anything is read for the move or written:
  * an edit of the document is what a move is. Allowed where no person is resolved.
- *
- * @experimental
  */
 export async function refuseMoveUnlessPermitted(
   run: StrandedRun,
