@@ -213,6 +213,8 @@ describe.each(LOCK_DIALECTS)(
       ).uploadMedia({
         file,
         filename: "after.png",
+        // Uploaded by the site itself: no account.
+        uploadedBy: null,
         mimeType: "image/png",
         size: file.length,
       });
