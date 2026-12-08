@@ -529,6 +529,9 @@ export function InsertPanel({
                       <span className="nx-insert-panel__label">
                         {entry.label}
                       </span>
+                      {/* A space between the two words, which the stacked
+                          layout does not draw, so their text reads as two
+                          words to whatever reads it, as the name says them. */}{" "}
                       <ReuseMark family={family} />
                     </span>
                   )}
