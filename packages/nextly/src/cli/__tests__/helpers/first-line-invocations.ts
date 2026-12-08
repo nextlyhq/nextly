@@ -27,6 +27,9 @@ export const FIRST_LINE_ARGUMENTS: Readonly<Record<string, readonly string[]>> =
   {
     add: ["@nextlyhq/plugin-seo"],
     build: [],
+    codemods: [],
+    // A report over the test's own folder: it changes nothing.
+    "codemods run": ["checked-server-calls"],
     "db:sync": [],
     events: [],
     "events abandon": [],
@@ -68,9 +71,13 @@ export const FIRST_LINE_ARGUMENTS: Readonly<Record<string, readonly string[]>> =
     "telemetry reset": [],
     "telemetry status": [],
     upgrade: [],
+    users: [],
+    "users create": ["--role", "admin"],
+    "users create-admin": [],
     "users:clear-plaintext-passwords": [],
     "users:create-admin": [],
     "webhooks:prune": [],
+    whoami: [],
     "workflow:move-stranded": [
       "--to",
       "draft",

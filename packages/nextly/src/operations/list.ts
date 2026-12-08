@@ -14,17 +14,31 @@ import { NextlyError } from "../errors/nextly-error";
 
 import type { OperationDefinition } from "./definition";
 import {
+  RUN_EXIT_CODES,
+  type OperationRunDependencies,
+  type OperationRunOutcome,
+  type OperationRunRequest,
+} from "./run/request";
+import { runOperation, type RunnableOperation } from "./run/run-operation";
+import {
   operationListProblems,
   type OperationContribution,
 } from "./start-up-checks";
+import { toolNameProblems } from "./tool-names";
+
+/** An operation's own code, which only the run path calls. */
+const HANDLERS = ["plan", "run"] as const;
 
 /**
  * An operation as the list holds it: its declaration, with the two marks that
  * are off unless declared filled in, so a reader never has to know a default.
+ * Its own code (`plan` and `run`) is left out: a door runs an operation only
+ * through the list's `run`, so no door can keep a copy of one that skips a
+ * check.
  */
 export type ListedOperation = Omit<
   OperationDefinition,
-  "chatExposed" | "alwaysAllow"
+  "chatExposed" | "alwaysAllow" | (typeof HANDLERS)[number]
 > & {
   /** Whether chat apps may see it. */
   readonly chatExposed: boolean;
@@ -40,6 +54,17 @@ export interface OperationList {
   byId(id: string): ListedOperation | undefined;
   /** The operation these command words run, by its name or an old one. */
   byCommand(words: readonly string[]): ListedOperation | undefined;
+  /**
+   * Runs an operation of the list through the one run path: its input
+   * checked, then the door, the person's permission, the plan and the
+   * approval rules, and only then its own code.
+   *
+   * @experimental
+   */
+  run(
+    request: OperationRunRequest,
+    dependencies: OperationRunDependencies
+  ): Promise<OperationRunOutcome>;
 }
 
 /** What the list is made from: core's operations, then each plugin's. */
@@ -217,11 +242,24 @@ function wordsKey(words: readonly string[]): string {
 }
 
 function listed(op: OperationDefinition): ListedOperation {
+  const facts = Object.fromEntries(
+    Object.entries(op).filter(
+      ([key]) => !(HANDLERS as readonly string[]).includes(key)
+    )
+  ) as Omit<OperationDefinition, (typeof HANDLERS)[number]>;
   return Object.freeze({
-    ...op,
+    ...facts,
     chatExposed: op.chatExposed === true,
     alwaysAllow: op.alwaysAllow !== false,
   });
+}
+
+/** `op` as the run path reads it: what the list shows, and its own code. */
+function runnable(
+  op: OperationDefinition,
+  shown: ListedOperation
+): RunnableOperation {
+  return Object.freeze({ ...shown, plan: op.plan, run: op.run });
 }
 
 /**
@@ -238,10 +276,16 @@ export async function assembleOperationList(
     { source: { kind: "core" }, operations: copyOperations(sources.core) },
     ...plugins.contributions,
   ];
-  const problems = [
+  const declared = [
     ...plugins.problems,
     ...(await operationListProblems(contributions)),
   ];
+  // Agent tool names are judged across the whole list, so two operations that
+  // would answer to one name are refused, naming both. They are judged once
+  // every declaration is sound: a name made from command words the checks
+  // already refused would only say the same problem twice.
+  const problems =
+    declared.length > 0 ? declared : toolNameProblems(contributions);
   if (problems.length > 0) {
     throw NextlyError.invalidInput({
       message: [
@@ -252,10 +296,13 @@ export async function assembleOperationList(
     });
   }
 
-  const operations = Object.freeze(
-    contributions.flatMap(({ operations: ops }) => ops.map(listed))
-  );
+  const declarations = contributions.flatMap(({ operations: ops }) => ops);
+  const operations = Object.freeze(declarations.map(listed));
   const byId = new Map(operations.map(op => [op.id, op]));
+  // Each operation's own code, kept here rather than on what the list shows.
+  const runnables = new Map(
+    declarations.map((op, index) => [op.id, runnable(op, operations[index])])
+  );
   // The checks above refused any two claims on one set of words, so each key
   // has one operation.
   const byWords = new Map<string, ListedOperation>();
@@ -267,5 +314,32 @@ export async function assembleOperationList(
     operations,
     byId: (id: string) => byId.get(id),
     byCommand: (words: readonly string[]) => byWords.get(wordsKey(words)),
+    run: (
+      request: OperationRunRequest,
+      dependencies: OperationRunDependencies
+    ) => runListed(runnables.get(request.operation), request, dependencies),
   });
+}
+
+/**
+ * A run of the operation `request` names, or the answer that the list has
+ * none by that ID: invalid input, since nothing about the site needs fixing.
+ */
+function runListed(
+  op: RunnableOperation | undefined,
+  request: OperationRunRequest,
+  dependencies: OperationRunDependencies
+): Promise<OperationRunOutcome> {
+  if (op === undefined) {
+    return Promise.resolve({
+      status: "invalid",
+      exitCode: RUN_EXIT_CODES.invalid,
+      result: null,
+      error: NextlyError.invalidInput({
+        message: `No operation has the ID "${request.operation}".`,
+        logContext: { operation: request.operation },
+      }),
+    });
+  }
+  return runOperation(op, request, dependencies);
 }

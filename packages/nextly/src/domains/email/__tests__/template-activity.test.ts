@@ -17,6 +17,7 @@ import { getCoreSchema } from "../../../schemas";
 import type { LogActivityInput } from "../../../services/dashboard/activity-log-service";
 import type { Logger } from "../../../services/shared";
 import { SYSTEM_CONTEXT } from "../../../shared/types";
+import { forgetRecordedSystemWrites } from "../../audit/system-run";
 import { createTableBody } from "../../schema/pipeline/sql-templates/create-table-body";
 import { EmailTemplateService } from "../services/email-template-service";
 import { EMAIL_TEMPLATE_ACTIVITY_COLLECTION } from "../template-activity";
@@ -79,8 +80,16 @@ describe("email template activity", () => {
 
     logged.length = 0;
     vi.mocked(logger.error).mockClear();
+    // A new start's places, so the site's own change is recorded afresh.
+    forgetRecordedSystemWrites();
+    // Both writes: the one a person's change goes through, and the one that
+    // must land, which the site's own change goes through.
     container.register("activityLogService", () => ({
       logActivity: (input: LogActivityInput) => {
+        logged.push(input);
+        return Promise.resolve();
+      },
+      logActivityOrThrow: (input: LogActivityInput) => {
         logged.push(input);
         return Promise.resolve();
       },
@@ -243,20 +252,22 @@ describe("email template activity", () => {
     expect(logged[0]).toMatchObject({ actorType: "apiKey", userId: "key-1" });
   });
 
-  it("records nothing for the system actor", async () => {
+  it("records the system actor's change as the site's own, once per start, never as a person", async () => {
     // Boot-time seeding resolves to a USER actor carrying the reserved id, and
-    // no account owns it. Recording it as a user would attribute an internal
-    // write to a person who does not exist, so the kind is rewritten rather
-    // than the write refused.
+    // no account owns it. It is the site's own change: one System row for the
+    // place it is made from, each start, and never a person's row.
     const system = SYSTEM_CONTEXT.user;
     if (!system) expect.fail("SYSTEM_CONTEXT carries no user to test against");
-    await service.createTemplate(INPUT, {
-      type: "user" as const,
-      id: system.id,
+    const actor = { type: "user" as const, id: system.id };
+    await service.createTemplate(INPUT, actor);
+    await service.createTemplate({ ...INPUT, slug: "second-template" }, actor);
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toMatchObject({
+      actorType: "system",
+      userId: "system",
+      action: "run",
+      collection: "system-runs",
+      entryId: `settings:${EMAIL_TEMPLATE_ACTIVITY_COLLECTION}:created`,
     });
-    // Refused on ordering grounds: a plugin `init()` hook writes before
-    // pending migrations run, so on an upgraded database the insert would name
-    // a column `activity_log` does not have yet and fail the boot.
-    expect(logged).toHaveLength(0);
   });
 });

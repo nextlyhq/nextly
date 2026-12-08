@@ -1965,6 +1965,15 @@ async function applyReload(opts?: ReloadOptions): Promise<void> {
     "../domains/webhooks/event-type-registry"
   );
   const webhookEventTypes = stageWebhookEventTypes();
+  // The plugins' audit kinds and Activity log filters, held the same way: the
+  // log files and finds rows by them only once the reload lands.
+  const [{ stagePluginAuditKinds }, { stagePluginAuditFilters }] =
+    await Promise.all([
+      import("../domains/audit/plugin-audit-kinds"),
+      import("../domains/audit/plugin-audit-filters"),
+    ]);
+  const auditKinds = stagePluginAuditKinds();
+  const auditFilters = stagePluginAuditFilters();
   let loaded = false;
   let landed = false;
   try {
@@ -1974,6 +1983,8 @@ async function applyReload(opts?: ReloadOptions): Promise<void> {
           landed = true;
           principalKinds.commit();
           webhookEventTypes.commit();
+          auditKinds.commit();
+          auditFilters.commit();
         },
         configLoaded: () => {
           loaded = true;
@@ -1984,6 +1995,8 @@ async function applyReload(opts?: ReloadOptions): Promise<void> {
   } finally {
     principalKinds.abandon();
     webhookEventTypes.abandon();
+    auditKinds.abandon();
+    auditFilters.abandon();
   }
   // A start's reload that read a configuration and did not land left some of
   // it behind its declaration (an apply deferred or failed, a sync that

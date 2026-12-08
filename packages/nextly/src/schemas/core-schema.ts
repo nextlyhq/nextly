@@ -41,6 +41,7 @@ import { mediaTables } from "./media";
 import { mediaUsageTables } from "./media-usage";
 import { nextlyI18nArchiveTables } from "./nextly-i18n-archive";
 import { nextlyMetaTables } from "./nextly-meta";
+import { noticeSettingsTables } from "./notice-settings";
 import { noticesTables } from "./notices";
 import { oneTimeSecretsTables } from "./one-time-secrets";
 import { pluginEventsTables } from "./plugin-events";
@@ -58,6 +59,7 @@ import { spentChallengesTables } from "./spent-challenges";
 import { STORAGE_FORMAT } from "./storage-format";
 import { translationProvenanceTables } from "./translation-provenance";
 import { translationSourcesTables } from "./translation-sources";
+import { translationSuggestionsTables } from "./translation-suggestions";
 import { userTables } from "./users";
 import { versionPinsTables } from "./version-pins";
 import { versionViewsTables } from "./version-views";
@@ -259,6 +261,10 @@ export function getCoreSchema(
     // before it exists, so core-reconcile creating it is sufficient, as for
     // `nextly_versions`.
     ...Object.values(translationSourcesTables(dialect)),
+    // The translation suggested for each text. Nothing keeps one in it before
+    // it exists, so core-reconcile creating it is sufficient, as for
+    // `nextly_versions`.
+    ...Object.values(translationSuggestionsTables(dialect)),
     // A plugin schedule's windows. Nothing writes them before they exist, so
     // core-reconcile creating them is sufficient.
     ...Object.values(scheduleWindowsTables(dialect)),
@@ -295,6 +301,10 @@ export function getCoreSchema(
     // `nextly_notices` — each person's own notices. In the snapshot for the
     // reason every table above is: it is the set `nextly migrate` creates.
     ...Object.values(noticesTables(dialect)),
+    // `nextly_notice_settings` — what each person changed about how a kind of
+    // notice reaches them. In the snapshot for the reason every table above
+    // is: it is the set `nextly migrate` creates.
+    ...Object.values(noticeSettingsTables(dialect)),
     // `nextly_dashboard_pins` and `nextly_dashboard_preferences` — each
     // reader's pinned entries and remembered dashboard choices. In the
     // snapshot for the reason every table above is.

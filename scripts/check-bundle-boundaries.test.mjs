@@ -14,6 +14,8 @@ import {
   boundaryProblems,
   eagerChunks,
   chunkGraph,
+  NEVER_SHIPPED,
+  neverShippedProblems,
   publishedEntries,
   specifiersOf,
   TEST_ENTRIES,
@@ -316,5 +318,109 @@ describe("a package's test entries", () => {
       ["packages/admin", ["testing.mjs"]],
       ["packages/plugin-sdk", ["testing.mjs", "testing/admin.mjs"]],
     ]);
+  });
+});
+
+describe("a dependency that is never shipped", () => {
+  const SENDER = {
+    name: "sender",
+    packageDirs: ["apkg", "bpkg"],
+    specifier: "@acme/sender",
+    marker: "ingest.example.com",
+    markerHome: "sender/dist",
+  };
+
+  /** Writes `files` under `base`, each path relative to it. */
+  function files(entries) {
+    for (const [path, text] of Object.entries(entries)) {
+      mkdirSync(dirname(join(base, path)), { recursive: true });
+      writeFileSync(join(base, path), text);
+    }
+  }
+
+  /** The sender's own build, holding its marker, and two clean packages. */
+  function clean(extra = {}) {
+    files({
+      "sender/dist/index.mjs":
+        'const ENDPOINT = "https://ingest.example.com/";\n',
+      "apkg/dist/index.mjs":
+        'export const load = () => import("./view.mjs");\n',
+      "apkg/dist/view.mjs": "export const view = 1;\n",
+      "apkg/dist/index.d.ts": "export declare const load: () => unknown;\n",
+      "bpkg/dist/index.js": "export const b = 1;\n",
+      ...extra,
+    });
+  }
+
+  it("holds when no chunk or declaration of either package carries it", () => {
+    clean();
+    expect(neverShippedProblems(SENDER, base)).toEqual([]);
+  });
+
+  /* The other boundaries allow a lazy chunk: this one must not. */
+  it("fails on a chunk loaded only lazily that holds its marker", () => {
+    clean({ "apkg/dist/view.mjs": 'fetch("https://ingest.example.com/");\n' });
+    expect(neverShippedProblems(SENDER, base)).toEqual([
+      "apkg/dist/view.mjs carries the sender (@acme/sender), which no browser bundle may ship",
+    ]);
+  });
+
+  it.each([
+    ["a static import", 'import { send } from "@acme/sender";\n'],
+    [
+      "a dynamic import",
+      'export const s = () => import("@acme/sender/usage");\n',
+    ],
+  ])("fails on a chunk that names it through %s", (_, code) => {
+    clean({ "bpkg/dist/chunk-x.js": code });
+    expect(neverShippedProblems(SENDER, base)).toEqual([
+      expect.stringMatching(/^bpkg\/dist\/chunk-x\.js carries the sender/),
+    ]);
+  });
+
+  it("fails on a published declaration that names it", () => {
+    clean({
+      "apkg/dist/index.d.ts":
+        'export declare const s: import("@acme/sender").Sender;\n',
+    });
+    expect(neverShippedProblems(SENDER, base)).toEqual([
+      "apkg/dist/index.d.ts names @acme/sender, so a published type reaches the sender",
+    ]);
+  });
+
+  it("does not take a string that only mentions the specifier for an import of it", () => {
+    clean({ "apkg/dist/view.mjs": 'const label = "@acme/sender";\n' });
+    expect(neverShippedProblems(SENDER, base)).toEqual([]);
+  });
+
+  /* Without this control a renamed endpoint would make every check above pass on anything. */
+  it("fails when the sender's own build no longer holds the marker", () => {
+    clean({
+      "sender/dist/index.mjs":
+        'const ENDPOINT = "https://moved.example.com/";\n',
+    });
+    expect(neverShippedProblems(SENDER, base)).toEqual([
+      expect.stringMatching(
+        /no file under sender\/dist holds "ingest\.example\.com"/
+      ),
+    ]);
+  });
+
+  it("fails on a package with no built chunks, rather than finding nothing wrong", () => {
+    clean();
+    rmSync(join(base, "bpkg/dist"), { recursive: true });
+    expect(neverShippedProblems(SENDER, base)).toEqual([
+      "bpkg/dist holds no chunk: is it built?",
+    ]);
+  });
+
+  it("keeps the usage-data sender out of everything the admin, the UI kit and the plugin SDK ship", () => {
+    expect(NEVER_SHIPPED).toContainEqual({
+      name: "usage-data sender",
+      packageDirs: ["packages/admin", "packages/ui", "packages/plugin-sdk"],
+      specifier: "@nextlyhq/telemetry",
+      marker: "telemetry.nextlyhq.com",
+      markerHome: "packages/telemetry/dist",
+    });
   });
 });

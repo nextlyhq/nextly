@@ -1,0 +1,199 @@
+---
+title: What is recorded
+description: Every kind of record the Activity log keeps, by Type, and what it leaves out.
+---
+
+The Activity log records changes as they happen. A change to content or settings is recorded in
+the same transaction as the change, so a change rolled back leaves no record; a failed sign-in is
+recorded although its request fails. Each record keeps who acted, what it was about, when, and the names
+of the fields a change touched, never what they held. Work the site does on its own is recorded
+once per run, not once per document it changes (see [System runs](#system-runs)). Who may see each
+record is on [Who reads what](/docs/audit-log#who-reads-what).
+
+## Content
+
+| Record | When |
+|---|---|
+| An entry created, saved, published, unpublished or deleted | A change by a person, an API key or an agent, through the admin, the REST API, or the Direct API on someone's behalf |
+| A Single saved, published or unpublished | Any change to a Single |
+| A release renamed or deleted | In the admin or through the API |
+
+A record about an entry deleted since is kept, without the entry's title or id (see
+[Who reads what](/docs/audit-log#who-reads-what)).
+
+## Settings
+
+| Record | Facts it keeps |
+|---|---|
+| Email providers changed | The provider's type, and the names of the fields changed |
+| Email templates changed | The template's kind and what was done to it |
+| The site's general settings, or the admin's custom sidebar groups, changed | Which of the two, and the names of the fields changed |
+| Plugin and workflow settings changed | The plugin or workflow, and the names of the fields changed |
+| A webhook added, changed, switched off or on, or deleted | The webhook by name, and the names of the fields changed. Never its address, a header or a secret |
+| A webhook switched off by the site after it kept failing | How many failures in a row ended it, and the last answer's HTTP status. Recorded as the System |
+| A webhook's missed events resent or declined | Which was done, and how many events were sent again |
+| A webhook's signing secret rotated, or its old secrets ended | Which was done. Never a secret |
+
+## People and access
+
+| Record | Facts it keeps |
+|---|---|
+| User added | How the account came to be: added in the admin or the API, signed up, the site's first administrator, a first sign-in through a login provider, a plugin, or the site's own code. Never the address |
+| User invited | Nothing more: the account, never its address |
+| Invitation accepted | Nothing more: the person set their password through the link |
+| User changed | The names of the fields changed. Password, roles and switching off have records of their own |
+| User deactivated or reactivated | Nothing more: the account was switched off, or on again |
+| User deleted | Nothing that identifies the person |
+| Role created | The role, the permissions it was created holding and the roles it inherits |
+| Role changed | The role, the names of its details that changed, and the roles it now inherits or no longer does |
+| Role's permissions changed | The role, and the permissions one save gave and took away, by name |
+| Role deleted | The role, and how many people held it |
+| Role given | The role, and when the assignment ends |
+| Role taken away | The role |
+| API key created, changed or revoked | The key by id and name, its access, its role and when it expires; for a change, which details changed. Never the key itself |
+| Owners' access to a collection changed | The collection, before and after, and whether it was changed in the admin or in your configuration |
+
+## Sign-ins and security
+
+| Record | Facts it keeps |
+|---|---|
+| Signed in | The sign-in method |
+| Failed sign-in | Why it failed, by code. No actor: the record can't say which account was tried |
+| Password changed | None. When someone sets another person's password, the record names them as who did it |
+| Cross-site request blocked | The path and method asked. No actor |
+| Preview link created, revoked, or all of a document's revoked | What the link opens and when it expires. Never the link |
+| Private file downloaded | The collection, the entry and how the file was handed over. Never the file's address |
+
+These records keep the request's IP address and browser, which only owners see.
+
+## Data and system
+
+| Record | Facts it keeps |
+|---|---|
+| The email delivery log searched by address | Whether anything was found. Never the address |
+| A queued email retried or cancelled | Which was done |
+| Log retention changed | Each window before and after (see [Retention](/docs/audit-log#retention)) |
+| Activity log exported | The format and the filters (see [Exporting the log](/docs/audit-log/export)) |
+| A collection, Single or component saved or deleted in the Schema Builder, or through the REST API or the Direct API | The collection, Single or component, and the fields added, removed and changed, by name; or which of the type's own settings changed. Only owners read it |
+| A system run: a database upgrade, a schema sync, a seed or a plugin's start-up | What ran, how it ended and what it changed, counted (see [System runs](#system-runs)) |
+| System writes | The site's own write outside any run, once per place per start (see [System runs](#system-runs)) |
+
+## System runs
+
+Work the site does on its own is recorded as **one record per run**, written when the run ends,
+never one per document it changed. A run is:
+
+- a database upgrade: `nextly migrate`, or the migrations a production start runs with
+  `db.runMigrationsOnBoot`;
+- a schema sync (`nextly db:sync`);
+- a seed: sample content loaded from the dashboard, or the permissions and first account the
+  bootstrap seed creates;
+- a plugin's start-up: what its `init` and `onReady` write.
+
+| Run | Recorded as | Reads as |
+|---|---|---|
+| A database upgrade | System | "System upgraded the database" |
+| A schema sync | System | "System applied schema changes" |
+| Sample content loaded from the dashboard | The person who loaded it | "Sara Malik loaded sample content" |
+| The bootstrap seed | System | "System loaded sample content" |
+| A plugin's start-up | The plugin, by name | "Plugin acme-seo wrote its start-up settings" |
+
+A deployment is not named on a database upgrade's or a schema sync's record yet: both read as
+System.
+
+| Fact | What it says |
+|---|---|
+| Run | Which kind of run it was |
+| Outcome | How it ended: `finished`, `failed` or `stopped` |
+| Started, duration | When it started and how long it took |
+| Counts | What it changed: created, updated, published, unpublished and deleted, in total and, for up to 20 collections, per collection. Beyond 20 collections, the totals alone |
+| Files | For a database upgrade, how many migration files it applied, a plugin's migration modules included |
+| Failed reason | For a failed run, the error's code, never its message |
+
+A record counts only writes that were kept: a write rolled back changed nothing the record may
+claim.
+
+Runs that change nothing get no record: a database upgrade that found nothing to apply, or that
+refused to start before changing anything (its own output says why), a bootstrap seed that found
+everything there, and a plugin whose start-up wrote nothing. A database upgrade whose work after the
+migrations fails (a plugin's `onMigrate`, the steps over data an earlier release stored) is recorded
+as `failed`, even when no migration file applied. What that work writes is counted into the
+upgrade's record, not recorded beside it.
+
+Nothing is written while a run is going on. A run whose process dies before it ends is recorded as
+`stopped` by the next start of the site, once, with the time it started. This covers a schema sync
+and a seed from their start, an upgrade once it has begun applying a plugin's migration module or a
+migration file, and a plugin's start-up once it has written something. While it runs, a run keeps a
+marker that it renews every few minutes, so a run another server is still running is left alone. A
+run that can't renew its marker for five minutes (its database unreachable, or its process stalled)
+is taken for a stopped one, and then also records how it ended.
+
+Work a run starts and leaves going on its own, such as a timer a plugin sets up in `onReady`, is
+counted into that run until the run ends, and writes as itself after.
+
+### System writes
+
+The site's own write made outside any run (an internal job writing a document, say) is recorded as
+one System record, such as "System writes: posts", for each place it is written to, each time the
+site starts. A place is a collection, a Single or a settings area, and the kind of write: created,
+updated, published, unpublished or deleted. The record counts the first such write; later ones to
+the same place aren't recorded again until the next start, so the log says that the site wrote
+there, not how often.
+
+### Who reads them
+
+Run records and System writes records name the collections they changed, by name, and are shown
+to people holding **Read settings**, whether or not they may read those collections. The
+dashboard's Team activity card leaves them out: it shows what people changed.
+
+{/* Job and scheduled-release runs: describe them here once they are recorded. A job's run is
+filed under its own area, read with Manage background jobs; a scheduled release's run beside the
+release's own records, read with Read releases. */}
+
+## Agents
+
+When an agent acts for a person, its change is recorded like any other, as the person's, and the
+record names the agent, the door it came through, its session and the approval behind the call
+(see [Agents, doors and approvals](/docs/audit-log#agents-doors-and-approvals)).
+
+What agents read is not recorded yet. The Type **Agents and AI access** is where those records
+will be filed, kept 30 days.
+
+## Plugins
+
+A plugin records its own events through `ctx.audit`, as kinds it declares, each with a Type, a
+label and the facts it keeps (see [`ctx.audit`](/docs/plugins/api-reference#ctxaudit)). Its
+records are read under the settings read. What a plugin's `init` and `onReady` write is recorded
+once per start, as the plugin's start-up run (see [System runs](#system-runs)). A person a plugin
+signs in, such as a shop's customer, appears in the security records, never as the actor of a
+content or settings change.
+
+## What is not recorded
+
+<Callout type="warn">
+**Some of Nextly's own work has no record of its own yet.** A background job's run and a release
+published on schedule are not recorded as runs. If you rely on this log, that gap is the thing to
+know: the absence of a record does not mean nothing happened.
+</Callout>
+
+{/* Job and scheduled-release runs: remove them from the callout above once they are recorded. */}
+
+The log also leaves out:
+
+- **Runs that changed nothing**, such as a database upgrade with nothing to apply (see
+  [System runs](#system-runs)).
+- **A few changes to people and settings**, not recorded yet:
+  - user fields, the fields you add to accounts, created, changed, deleted or reordered;
+  - a login provider's identity unlinked from an account;
+  - a permission's own definition made, changed or deleted through the API (roles and what they
+    grant are recorded);
+  - the site's languages saved;
+  - a release made, scheduled or given an entry (one renamed or deleted is recorded);
+  - a person retrying or cancelling a background job;
+  - a plugin added to or removed from your configuration.
+- **What anyone reads.** Opening an entry, a list or a setting writes nothing, and neither does
+  reading the log.
+- **Values.** A record keeps the names of the fields a change touched, never what they held, and
+  never content, a password, a token or a key. An entry's or a Single's
+  [History](/docs/versions) holds its versions.
+- **Changes made outside Nextly**, straight in the database.

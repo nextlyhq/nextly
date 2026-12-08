@@ -1,8 +1,8 @@
 /**
- * A Forms set of checkboxes on a published page that shuffles its choices
- * and asks for 2 to 3 picks. With JavaScript on, the list is put in a new
- * order without showing the stored one first and without disturbing the
- * page's hydration, and the browser holds a send until the count fits. With
+ * A Forms set of checkboxes on a published page that shuffles its choices,
+ * one kept in place last, and asks for 2 to 3 picks. With JavaScript on, the
+ * list is put in a new order, the kept choice where it is stored, without
+ * showing the stored one first and without disturbing the page's hydration, and the browser holds a send until the count fits. With
  * JavaScript off, the list is in the stored order and in sight, and a
  * refused count comes back beside the field. Clicking a label and ticking
  * by keyboard work on the shuffled list.
@@ -18,6 +18,8 @@ import { test } from "./support/test";
 
 const API = "/admin/api";
 const STORED = ["ham", "egg", "kale", "corn", "leek", "beet"];
+/** Kept in place: last of the stored choices, above Other, for every visitor. */
+const KEPT = "beet";
 
 const stampOf = () => `${Date.now()}-${Math.round(Math.random() * 1e6)}`;
 
@@ -37,7 +39,11 @@ async function seed(page: Page): Promise<{ slug: string }> {
           shuffleChoices: true,
           choiceLimits: { min: 2, max: 3 },
           otherChoice: { label: "Something else" },
-          options: STORED.map(value => ({ label: value, value })),
+          options: STORED.map(value => ({
+            label: value,
+            value,
+            ...(value === KEPT ? { keepInPlace: true } : {}),
+          })),
         },
       ],
       settings: { confirmationType: "message", successMessage: "Thanks." },
@@ -155,8 +161,10 @@ test.describe("a shuffled set of checkboxes asking for 2 to 3 picks", () => {
       await expect.poll(() => listOpacity(visitorPage)).toBe("1");
 
       const order = await shownOrder(visitorPage);
-      // Must-be-found: every choice once, Other last.
+      // Must-be-found: every choice once, the kept one in its place, Other
+      // last.
       expect([...order].sort()).toEqual([...STORED, "__other"].sort());
+      expect(order.at(-2)).toBe(KEPT);
       expect(order.at(-1)).toBe("__other");
 
       // The rule is said under the label.
@@ -195,7 +203,7 @@ test.describe("a shuffled set of checkboxes asking for 2 to 3 picks", () => {
     }
   });
 
-  test("shows the order differently to different visitors", async ({
+  test("shows the order differently to different visitors, the kept choice always in place", async ({
     page,
     browser,
     baseURL,
@@ -203,8 +211,9 @@ test.describe("a shuffled set of checkboxes asking for 2 to 3 picks", () => {
     test.slow();
     const { slug } = await seed(page);
     const orders = new Set<string>();
-    // Six choices: three visits all in one order is a 1 in 518,400 chance.
-    for (let visit = 0; visit < 3; visit += 1) {
+    // Five choices move: four visits all in one order is a 1 in 1,728,000
+    // chance.
+    for (let visit = 0; visit < 4; visit += 1) {
       const { context, page: visitorPage } = await visitor(
         browser,
         baseURL,
@@ -217,7 +226,10 @@ test.describe("a shuffled set of checkboxes asking for 2 to 3 picks", () => {
             timeout: 30_000,
           })
           .toBe("1");
-        orders.add((await shownOrder(visitorPage)).join(","));
+        const order = await shownOrder(visitorPage);
+        expect(order.at(-2)).toBe(KEPT);
+        expect(order.at(-1)).toBe("__other");
+        orders.add(order.join(","));
       } finally {
         await context.close();
       }
@@ -273,12 +285,18 @@ test.describe("a shuffled set of checkboxes asking for 2 to 3 picks", () => {
 
       await visitorPage.locator('input[value="ham"]').check();
       await visitorPage.getByRole("button", { name: "Submit" }).click();
-      await expect(visitorPage).toHaveURL(/#form-toppings-invalid-0$/);
-      const reason = visitorPage.locator("[data-nx-form-refusal]:visible");
-      // Other is offered, so an empty Other box could be the reason too: the
-      // form's general words, read with the field's label.
-      await expect(reason).toHaveText("Toppings: Please check this answer.");
-      await expect(reason).toBeFocused();
+      // The page answers the post with itself, the refusal summary focused
+      // and the field's reason beside it.
+      await expect(visitorPage).toHaveURL(/#form-toppings-invalid$/);
+      const summary = visitorPage.locator("#form-toppings-invalid:visible");
+      await expect(summary.getByRole("link")).toHaveText([/^Toppings: /]);
+      await expect(summary).toBeFocused();
+      const reason = visitorPage
+        .getByRole("group", { name: /^Toppings/ })
+        .locator("[data-nx-form-refused]");
+      await expect(reason).toBeVisible();
+      // The one pick the visitor made is still ticked.
+      await expect(visitorPage.locator('input[value="ham"]')).toBeChecked();
     } finally {
       await context.close();
     }

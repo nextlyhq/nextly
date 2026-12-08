@@ -65,6 +65,7 @@ import {
   checkedRoleChange,
   checkRead,
   checkWrite,
+  directApiSecurityActor,
   mapPermission,
   mapRole,
 } from "./helpers";
@@ -147,14 +148,19 @@ export function createRolesNamespace(ctx: NextlyContext): RolesNamespace {
         args,
         SYSTEM_WRITE_POLICY.roles.create,
         () =>
-          ctx.rbacRoleService.createRole({
-            name: args.data.name,
-            slug: args.data.slug,
-            description: args.data.description,
-            level: args.data.level ?? 0,
-            permissionIds: args.data.permissionIds ?? [],
-            childRoleIds: args.data.childRoleIds ?? [],
-          })
+          ctx.rbacRoleService.createRole(
+            {
+              name: args.data.name,
+              slug: args.data.slug,
+              description: args.data.description,
+              level: args.data.level ?? 0,
+              permissionIds: args.data.permissionIds ?? [],
+              childRoleIds: args.data.childRoleIds ?? [],
+            },
+            // Who the call names, for the role's security row; none is
+            // trusted server code, recorded as core.
+            { by: directApiSecurityActor(ctx.defaultConfig, args) }
+          )
       );
       return {
         message: "Role created.",
@@ -170,12 +176,16 @@ export function createRolesNamespace(ctx: NextlyContext): RolesNamespace {
         args,
         SYSTEM_WRITE_POLICY.roles.update,
         () =>
-          ctx.rbacRoleService.updateRole(args.id, {
-            name: args.data.name,
-            slug: args.data.slug,
-            description: args.data.description ?? undefined,
-            level: args.data.level,
-          })
+          ctx.rbacRoleService.updateRole(
+            args.id,
+            {
+              name: args.data.name,
+              slug: args.data.slug,
+              description: args.data.description ?? undefined,
+              level: args.data.level,
+            },
+            directApiSecurityActor(ctx.defaultConfig, args)
+          )
       );
       const updated = await ctx.rbacRoleService.getRoleById(args.id);
       return {
@@ -192,7 +202,11 @@ export function createRolesNamespace(ctx: NextlyContext): RolesNamespace {
         ctx.defaultConfig,
         args,
         SYSTEM_WRITE_POLICY.roles.delete,
-        () => ctx.rbacRoleService.deleteRole(args.id)
+        () =>
+          ctx.rbacRoleService.deleteRole(
+            args.id,
+            directApiSecurityActor(ctx.defaultConfig, args)
+          )
       );
       return {
         message: "Role deleted.",
@@ -239,7 +253,8 @@ export function createRolesNamespace(ctx: NextlyContext): RolesNamespace {
       const updatedPerms =
         await ctx.rbacRolePermissionService.setRolePermissions(
           args.roleId,
-          args.permissionIds
+          args.permissionIds,
+          { by: directApiSecurityActor(ctx.defaultConfig, args) }
         );
 
       // PR 4: getPermissionById returns the permission directly. Same
@@ -552,13 +567,17 @@ export function createApiKeysNamespace(ctx: NextlyContext): ApiKeysNamespace {
         }
       }
 
-      const { meta, key } = await ctx.apiKeyService.createApiKey(args.userId, {
-        name: args.name,
-        description: args.description ?? undefined,
-        tokenType: args.tokenType,
-        roleId: args.roleId ?? undefined,
-        expiresIn: args.expiresIn,
-      });
+      const { meta, key } = await ctx.apiKeyService.createApiKey(
+        args.userId,
+        {
+          name: args.name,
+          description: args.description ?? undefined,
+          tokenType: args.tokenType,
+          roleId: args.roleId ?? undefined,
+          expiresIn: args.expiresIn,
+        },
+        { by: directApiSecurityActor(ctx.defaultConfig, args) }
+      );
       return { doc: meta, key };
     },
 
@@ -571,7 +590,7 @@ export function createApiKeysNamespace(ctx: NextlyContext): ApiKeysNamespace {
         args.id,
         caller?.userId ?? "",
         { name: args.name, description: args.description ?? undefined },
-        { allUsers: true }
+        { allUsers: true, by: directApiSecurityActor(ctx.defaultConfig, args) }
       );
       if (!caller) return updated;
       return (await apiKeyViewer(caller))(updated);
@@ -583,6 +602,7 @@ export function createApiKeysNamespace(ctx: NextlyContext): ApiKeysNamespace {
       // As `update`: the permission to revoke keys reaches every key.
       await ctx.apiKeyService.revokeApiKey(args.id, caller?.userId ?? "", {
         allUsers: true,
+        by: directApiSecurityActor(ctx.defaultConfig, args),
       });
       return { success: true };
     },

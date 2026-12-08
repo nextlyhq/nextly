@@ -54,100 +54,110 @@ import {
 } from "../site-style-client";
 import { valueAtPath } from "../snapshot-merge";
 
-import { useBlockCustomCss } from "./block-custom-css";
-import type { OpenAt } from "./builder-address";
-import { useCanvasEntryIdentity } from "./canvas-entry";
-import { listEntryCollectionOf } from "./canvas-page-context";
-import { useDropKeptReadsOnSave } from "./canvas-source-check";
-import { EditorColourSaving } from "./colour-saving";
+import { useCanvasEntryIdentity } from "./canvas/canvas-entry";
+import { listEntryCollectionOf } from "./canvas/canvas-page-context";
+import { useDropKeptReadsOnSave } from "./canvas/canvas-source-check";
+import { editorCanvasRegion } from "./canvas/editor-canvas-region";
+import { useReveal } from "./canvas/reveal-hidden";
+import {
+  useBoundCanvasRender,
+  useCanvasInputs,
+  useSiteStyleInputs,
+} from "./canvas/use-render-inputs";
+import {
+  drawnNodesOf,
+  useFollowApplied,
+  useItemsJudgedRender,
+  useListsAsVisitor,
+} from "./canvas/visitor-lists";
 import {
   useHeldComponentSettings,
   useLeavingWithHeldSettings,
-} from "./component-setting-hold";
-import { useConditionedPage } from "./conditioned-page";
-import { useCopySource } from "./copy-source";
-import { editorCanvasRegion } from "./editor-canvas-region";
+} from "./components/component-setting-hold";
+import { useCopySource } from "./components/copy-source";
+import {
+  useComponentView,
+  type ComponentView,
+} from "./components/use-component-view";
+import { useConditionedPage } from "./conditions/conditioned-page";
 import {
   editorStrip,
   pageConditionsSourceOf,
   useAppliedConditionsSwitch,
   useConditionServices,
-} from "./editor-conditions";
-import { useGoToPlaces } from "./editor-go-to";
-import { editorInspector } from "./editor-inspector";
+} from "./conditions/editor-conditions";
+import { EditorColourSaving } from "./design/colour-saving";
+import { EditorHiddenColours } from "./design/hidden-colours";
+import { recentColoursStore } from "./design/recent-colours-store";
 import {
-  EditorInsertPicker,
-  editorPanelRenderer,
-  useEditorPanels,
-  type EditorPanels,
-} from "./editor-panels";
-import { insertCountsStoreFor } from "./editor-preference-stores";
-import { EditorSearch } from "./editor-search";
-import { useEditorSettings, usePageFacts } from "./editor-settings";
-import { useEditorTopBar } from "./editor-top-bar";
+  ConnectStyleHistoryContext,
+  StyleRevisionContext,
+  useSiteStyleHistory,
+} from "./design/site-style-history";
+import { offerableTokens } from "./design/site-style-studios";
+import { UsageHereField } from "./design/usage-here";
 import type { CardVerbs, EditorView } from "./editor-view";
-import { FieldAllowContext, type FieldAllow } from "./field-allow";
-import { EditorHiddenColours } from "./hidden-colours";
-import {
-  useMediaSearchReader,
-  useMediaSummaryReader,
-} from "./media-summary-reader";
-import { usePageCheckFacts } from "./page-check-facts";
-import { usePageDataCount } from "./page-read-meter";
-import { useProvidedChecks } from "./provided-checks";
-import { useReadBack } from "./read-back";
-import { recentColoursStore } from "./recent-colours-store";
-import { regionRefusal } from "./region-card";
+import { regionRefusal } from "./header-footer/region-card";
 import {
   inspectedBindingsOf,
   pageInlineOf,
   useRegionEditing,
   useRegionsAsEdited,
   type RegionEditingHost,
-} from "./region-editing";
-import { useReveal } from "./reveal-hidden";
-import type { SelectedRegion } from "./selected-region";
-import type { SetMode } from "./set-regions";
-import { SET_HAS_NO_PAGE, SET_TRAIL_ROOT, setRegionRefusal } from "./set-words";
-import { useSettingsPlace } from "./settings-place";
+} from "./header-footer/region-editing";
+import type { SelectedRegion } from "./header-footer/selected-region";
+import type { SetMode } from "./header-footer/set-regions";
 import {
-  SettingsTabRequestContext,
-  useSettingsTabRequestState,
-} from "./settings-tab-request";
+  SET_HAS_NO_PAGE,
+  SET_TRAIL_ROOT,
+  setRegionRefusal,
+} from "./header-footer/set-words";
+import { useTwoRegionsNotice } from "./header-footer/two-regions-notice";
+import { useBlockCustomCss } from "./inspector/block-custom-css";
+import { editorInspector } from "./inspector/editor-inspector";
 import {
-  ConnectStyleHistoryContext,
-  StyleRevisionContext,
-  useSiteStyleHistory,
-} from "./site-style-history";
-import { offerableTokens } from "./site-style-studios";
-import { documentFrom } from "./stored-document";
-import {
-  TemplatePreviewScope,
-  useDrawnTemplate,
-  useTemplatePreviewState,
-} from "./template-preview-strip";
-import { useTwoRegionsNotice } from "./two-regions-notice";
-import { UsageHereField } from "./usage-here";
-import { useComponentView, type ComponentView } from "./use-component-view";
-import { useEditorMount, type EditorMount } from "./use-editor-mount";
+  useMediaSearchReader,
+  useMediaSummaryReader,
+} from "./inspector/media-summary-reader";
+import type { OpenAt } from "./mount/builder-address";
+import { insertCountsStoreFor } from "./mount/editor-preference-stores";
+import { useReadBack } from "./mount/read-back";
+import { documentFrom } from "./mount/stored-document";
+import { useEditorMount, type EditorMount } from "./mount/use-editor-mount";
 import {
   hasUnsavedWork,
   useDocumentDirty,
   useHostCommit,
   useSavePoint,
-} from "./use-host-commit";
-import { useOpenAtSection } from "./use-open-at-section";
+} from "./mount/use-host-commit";
+import { useOpenAtSection } from "./mount/use-open-at-section";
+import { usePageCheckFacts } from "./page-checks/page-check-facts";
+import { usePageDataCount } from "./page-checks/page-read-meter";
+import { useProvidedChecks } from "./page-checks/provided-checks";
 import {
-  useBoundCanvasRender,
-  useCanvasInputs,
-  useSiteStyleInputs,
-} from "./use-render-inputs";
+  useEditorSettings,
+  usePageFacts,
+} from "./page-settings/editor-settings";
+import { useSettingsPlace } from "./page-settings/settings-place";
 import {
-  drawnNodesOf,
-  useFollowApplied,
-  useItemsJudgedRender,
-  useListsAsVisitor,
-} from "./visitor-lists";
+  SettingsTabRequestContext,
+  useSettingsTabRequestState,
+} from "./page-settings/settings-tab-request";
+import {
+  EditorInsertPicker,
+  editorPanelRenderer,
+  useEditorPanels,
+  type EditorPanels,
+} from "./panels/editor-panels";
+import { FieldAllowContext, type FieldAllow } from "./panels/field-allow";
+import {
+  TemplatePreviewScope,
+  useDrawnTemplate,
+  useTemplatePreviewState,
+} from "./templates/template-preview-strip";
+import { useGoToPlaces } from "./top-bar/editor-go-to";
+import { EditorSearch } from "./top-bar/editor-search";
+import { useEditorTopBar } from "./top-bar/editor-top-bar";
 
 /**
  * The onboarding checklist, rendered only while it has somewhere to go:
@@ -1282,12 +1292,12 @@ function EditorFrame({
     </RecentColoursStore.Provider>
   );
   if (banner === null) {
-    return <div className="h-full bg-background">{body}</div>;
+    return <div className="nx-pb-editor-frame">{body}</div>;
   }
   return (
-    <div className="flex h-full flex-col bg-background">
+    <div className="nx-pb-editor-frame nx-pb-editor-frame--column">
       {banner}
-      <div className="min-h-0 flex-1">{body}</div>
+      <div className="nx-pb-editor-frame__body">{body}</div>
     </div>
   );
 }

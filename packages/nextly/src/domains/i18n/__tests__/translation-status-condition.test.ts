@@ -259,4 +259,186 @@ describe("buildTranslationStatusCondition", () => {
       expect(await matches("e9", "stale", { locale: "en" })).toBe(false);
     });
   });
+
+  /**
+   * Staleness with the document's placed top-level components weighed beside its own row
+   * (`components`, as the list's filter passes them). Each language's stamp is one `MAX` over the
+   * union of the row sets.
+   *
+   * Broken by a fold that wrote each stamp four times, so the statement grew fourfold per
+   * component: at six, SQLite refused it with "too many SQL variables" and the Needs review filter
+   * failed for the whole collection. The two-component cases hold the fold's meaning, so the
+   * rewrite cannot change it: a missing stamp on either side leaves the other's, several rows of
+   * one language take their latest, and a language with no stamp anywhere is never stale.
+   */
+  describe("stale with placed components", () => {
+    /** One placed component, as `placedComponentTranslations` describes one. */
+    interface Placed {
+      mainTable: string;
+      companionTable: string;
+      field: string;
+      columns: string[];
+      nonTextColumns: string[];
+      stamped: boolean;
+    }
+
+    /** The document's own row in one locale: its content, and when that locale was last written. */
+    async function seedRow(
+      entryId: string,
+      locale: string,
+      title: string | null,
+      updatedAt: number | null
+    ): Promise<void> {
+      await testDb.adapter.executeQuery(
+        `INSERT INTO ${COMPANION} (_parent, _locale, _status, _updated_at, title, body) VALUES (?,?,?,?,?,?)`,
+        [entryId, locale, "published", updatedAt, title, null]
+      );
+    }
+
+    /**
+     * `count` placed components, each with `instances` instances of `entryId`, whose text in a
+     * locale is written at the time `stampOf` names, and not written where that is null.
+     */
+    async function placeComponents(
+      entryId: string,
+      count: number,
+      instances: number,
+      stampOf: (
+        component: number,
+        instance: number,
+        locale: string
+      ) => number | null
+    ): Promise<Placed[]> {
+      const placed: Placed[] = [];
+      for (let component = 0; component < count; component++) {
+        const main = `placed_main_${entryId}_${component}`;
+        const text = `placed_text_${entryId}_${component}`;
+        await testDb.adapter.executeQuery(
+          `CREATE TABLE ${main} (id TEXT PRIMARY KEY, _parent_id TEXT NOT NULL, _parent_table TEXT NOT NULL, _parent_field TEXT NOT NULL)`
+        );
+        await testDb.adapter.executeQuery(
+          `CREATE TABLE ${text} (_parent TEXT NOT NULL, _locale TEXT NOT NULL, _updated_at INTEGER, label TEXT, PRIMARY KEY (_parent, _locale))`
+        );
+        for (let instance = 0; instance < instances; instance++) {
+          const id = `${entryId}-${component}-${instance}`;
+          await testDb.adapter.executeQuery(
+            `INSERT INTO ${main} (id, _parent_id, _parent_table, _parent_field) VALUES (?,?,?,?)`,
+            [id, entryId, "pages", `component_${component}`]
+          );
+          for (const locale of ["en", "es"]) {
+            const stamp = stampOf(component, instance, locale);
+            if (stamp === null) continue;
+            await testDb.adapter.executeQuery(
+              `INSERT INTO ${text} (_parent, _locale, _updated_at, label) VALUES (?,?,?,?)`,
+              [id, locale, stamp, `${locale} text`]
+            );
+          }
+        }
+        placed.push({
+          mainTable: main,
+          companionTable: text,
+          field: `component_${component}`,
+          columns: ["label"],
+          nonTextColumns: [],
+          stamped: true,
+        });
+      }
+      return placed;
+    }
+
+    /**
+     * Whether the entry matches `state` in Spanish, its components weighed beside its own row.
+     * The condition is handed to Drizzle to render and run, as `matches` above does.
+     */
+    async function matchesWith(
+      entryId: string,
+      placed: readonly Placed[],
+      state: TranslationFilterState = "stale"
+    ): Promise<boolean> {
+      const condition = buildTranslationStatusCondition({
+        companionTableName: COMPANION,
+        mainIdColumn: sql`${entryId}`,
+        localizedColumns: LOCALIZED,
+        hasStatus: true,
+        hasUpdatedAt: true,
+        defaultLocale: "en",
+        filter: { locale: "es", state },
+        parentTableName: "pages",
+        components: placed,
+      });
+      if (!condition) return true; // a no-op filter keeps everything
+      const rows = testDb.db.all<{ hit: number }>(
+        sql`SELECT 1 AS hit WHERE ${condition}`
+      );
+      return (await Promise.resolve(rows)).length > 0;
+    }
+
+    it("answers a document with six stamped components", async () => {
+      const placed = await placeComponents("c1", 6, 1, () => 1000);
+      await seedRow("c1", "en", "Hello", 1000);
+      await seedRow("c1", "es", "Hola", 1000);
+      // Nothing was written after anything: not stale, and translated.
+      expect(await matchesWith("c1", placed)).toBe(false);
+      expect(await matchesWith("c1", placed, "translated")).toBe(true);
+    });
+
+    it("weighs a component's stamp beside the row's own, and a missing one leaves the other's", async () => {
+      // The own rows tie. English has a component's text, written after every Spanish stamp.
+      const sourceMoved = await placeComponents(
+        "c2",
+        2,
+        1,
+        (component, _instance, locale) =>
+          component === 0 && locale === "en" ? 2000 : null
+      );
+      await seedRow("c2", "en", "Hello", 1000);
+      await seedRow("c2", "es", "Hola", 1000);
+      expect(await matchesWith("c2", sourceMoved)).toBe(true);
+
+      // The own rows tie again. Spanish has a component's text, written after every English stamp.
+      const targetMoved = await placeComponents(
+        "c3",
+        2,
+        1,
+        (component, _instance, locale) =>
+          component === 0 && locale === "es" ? 2000 : null
+      );
+      await seedRow("c3", "en", "Hello", 1000);
+      await seedRow("c3", "es", "Hola", 1000);
+      expect(await matchesWith("c3", targetMoved)).toBe(false);
+      expect(await matchesWith("c3", targetMoved, "translated")).toBe(true);
+    });
+
+    it("takes the latest of several rows of one language, on either side", async () => {
+      // English: own row 1000, component rows 500 and 3000. Spanish: own row 2000, component
+      // rows 2500 and 1000.
+      const stamps: Record<string, number[]> = {
+        en: [500, 3000],
+        es: [2500, 1000],
+      };
+      const placed = await placeComponents(
+        "c4",
+        1,
+        2,
+        (_component, instance, locale) => stamps[locale]?.[instance] ?? null
+      );
+      await seedRow("c4", "en", "Hello", 1000);
+      await seedRow("c4", "es", "Hola", 2000);
+      // 3000 against 2500: stale, by rows that are neither language's own.
+      expect(await matchesWith("c4", placed)).toBe(true);
+    });
+
+    it("does not report staleness where the source has no stamp anywhere", async () => {
+      // No English row at all, own or component; Spanish is written.
+      const placed = await placeComponents(
+        "c5",
+        2,
+        1,
+        (_component, _instance, locale) => (locale === "es" ? 1000 : null)
+      );
+      await seedRow("c5", "es", "Hola", 1000);
+      expect(await matchesWith("c5", placed)).toBe(false);
+      expect(await matchesWith("c5", placed, "translated")).toBe(true);
+    });
+  });
 });

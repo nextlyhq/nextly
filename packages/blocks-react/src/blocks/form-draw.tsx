@@ -26,7 +26,20 @@
  *
  * @module blocks/form-draw
  */
-import type { CSSProperties, ReactElement, ReactNode } from "react";
+import {
+  createElement,
+  type CSSProperties,
+  type ReactElement,
+  type ReactNode,
+} from "react";
+
+// The package's own client entry, by its published name, so the bundle keeps
+// it a module of its own whose `"use client"` a host's bundler honors.
+import {
+  FieldRefusal,
+  KeptControl,
+  type KeptAnswer,
+} from "@nextlyhq/blocks-react/form-state";
 
 import type {
   FormFieldDrawing,
@@ -235,6 +248,7 @@ export function drawFieldRows(
     partClass,
     pictures = NO_PICTURES,
     words = FORM_WORDS,
+    sending = false,
   }: {
     stem: string;
     partClass: (part: string) => string;
@@ -242,6 +256,8 @@ export function drawFieldRows(
     pictures?: ChoicePictures;
     /** The words the block writes itself; English where absent. */
     words?: FormWordsDrawn;
+    /** The form posts to its own page (`SendingForm`). */
+    sending?: boolean;
   }
 ): { drawn: ReactElement[]; rows: boolean; choices: boolean } {
   const items = fields.map((field, index) => ({ field, index }));
@@ -259,6 +275,7 @@ export function drawFieldRows(
         words,
         // The fragment a send refused for this field comes back to.
         refusalId: formRefusalId(stem, each.index),
+        ...(sending ? { sending } : {}),
       });
     const placed = row.filter(takesRoom);
     const shares = placed.map(each =>
@@ -286,6 +303,20 @@ export function drawFieldRows(
   return { drawn, rows, choices: fields.some(drawsChoiceExtras) };
 }
 
+/**
+ * The id of the control a link to the field at `index` moves to: its own
+ * control's, or a group's first choice's.
+ */
+export function formControlId(
+  stem: string,
+  field: FormFieldDrawing,
+  index: number
+): string {
+  const id = `${stem}-field-${index}`;
+  if (!drawsChoices(field)) return id;
+  return (field.options ?? []).length > 0 ? `${id}-0` : `${id}-other-choice`;
+}
+
 /** The id of the message for `outcome`, which the receiver's fragment names. */
 function formResultId(anchor: string, outcome: FormOutcome): string {
   return `form-${anchor}-${outcome}`;
@@ -310,6 +341,48 @@ export interface FieldDrawArgs {
   readonly words?: FormWordsDrawn;
   /** The id its refusal is drawn with; none drawn where absent. */
   readonly refusalId?: string;
+  /**
+   * The form posts to its own page, which draws a refused post's answers
+   * and reasons into it (`SendingForm`): each control is drawn to take them.
+   */
+  readonly sending?: boolean;
+}
+
+/**
+ * A control, or a group's fieldset: drawn as it is where the form posts to
+ * the receiver, and, where it posts to its own page, drawn to take a refused
+ * post's answer (`keep`) and, for the field `refusedFor`, its refusal.
+ */
+function controlOf(
+  args: FieldDrawArgs,
+  as: "input" | "select" | "textarea" | "fieldset",
+  attributes: Record<string, unknown> & { readonly key?: string },
+  {
+    keep,
+    refusedFor,
+    children,
+  }: {
+    readonly keep?: KeptAnswer;
+    readonly refusedFor?: string;
+    readonly children?: ReactNode;
+  } = {}
+): ReactElement {
+  const { key, ...drawn } = attributes;
+  if (args.sending !== true) {
+    return createElement(as, { key, ...drawn }, children);
+  }
+  return (
+    <KeptControl
+      key={key}
+      as={as}
+      attributes={drawn}
+      {...(keep === undefined ? {} : { keep })}
+      {...(refusedFor === undefined ? {} : { refusedFor })}
+      {...(args.refusalId === undefined ? {} : { refusalId: args.refusalId })}
+    >
+      {children}
+    </KeptControl>
+  );
 }
 
 /**
@@ -503,11 +576,22 @@ function fieldEnd(field: FormFieldDrawing, args: FieldDrawArgs): ReactNode {
  * no control's `aria-describedby`: a description names hidden text too, and
  * every control would then say it was refused.
  */
-function refusalLine(
-  field: FormFieldDrawing,
-  { refusalId, partClass, words = FORM_WORDS }: FieldDrawArgs
-): ReactNode {
+function refusalLine(field: FormFieldDrawing, args: FieldDrawArgs): ReactNode {
+  const { refusalId, partClass, words = FORM_WORDS } = args;
   if (refusalId === undefined) return null;
+  // On a form posting to its own page, in sight only after a post refused
+  // for the field, and named by its control's `aria-describedby` then.
+  if (args.sending === true) {
+    return (
+      <FieldRefusal
+        name={field.name}
+        id={refusalId}
+        className={partClass("error")}
+        {...(field.refusal === undefined ? {} : { refusal: field.refusal })}
+        refused={words.refused}
+      />
+    );
+  }
   const reason =
     field.refusal === undefined || field.refusal.trim() === ""
       ? words.refused
@@ -585,30 +669,38 @@ function drawChoices(
     ...(field.other === undefined ? [] : [drawOther(field, args, type)]),
   ];
   const layout = laidOut(field);
-  return (
-    <fieldset
-      key={id}
-      className={partClass("field")}
-      aria-describedby={describedBy(field, id)}
-      {...providerData(field)}
-    >
-      <legend>{labelWords(field, args)}</legend>
-      {/*
+  return controlOf(
+    args,
+    "fieldset",
+    {
+      key: id,
+      className: partClass("field"),
+      "aria-describedby": describedBy(field, id),
+      ...providerData(field),
+    },
+    {
+      refusedFor: field.name,
+      children: (
+        <>
+          <legend>{labelWords(field, args)}</legend>
+          {/*
         Laid out by the choice rules where the field asks for columns, a row,
         pictures or a shuffle; drawn as before otherwise.
       */}
-      {drawsChoiceExtras(field) ? (
-        <div
-          data-nx-choices={layout ?? "list"}
-          {...(shuffled(field) ? { "data-nx-shuffle": "" } : {})}
-        >
-          {choices}
-        </div>
-      ) : (
-        choices
-      )}
-      {fieldEnd(field, args)}
-    </fieldset>
+          {drawsChoiceExtras(field) ? (
+            <div
+              data-nx-choices={layout ?? "list"}
+              {...(shuffled(field) ? { "data-nx-shuffle": "" } : {})}
+            >
+              {choices}
+            </div>
+          ) : (
+            choices
+          )}
+          {fieldEnd(field, args)}
+        </>
+      ),
+    }
   );
 }
 
@@ -641,24 +733,30 @@ function drawChoice(
   const { id, partClass } = args;
   const description = describedChoice(option, id);
   const picture = card ? pictureOf(option, args) : null;
-  const input = (
-    <input
-      type={type}
-      name={field.name}
-      value={option.value}
-      className={partClass("tick")}
-      {...(description === undefined
+  const input = controlOf(
+    args,
+    "input",
+    {
+      // What a link to the field, from the summary of refusals, moves to,
+      // on a form that draws one.
+      ...(args.sending === true ? { id } : {}),
+      type,
+      name: field.name,
+      value: option.value,
+      className: partClass("tick"),
+      ...(description === undefined
         ? {}
-        : { "aria-describedby": description.id })}
+        : { "aria-describedby": description.id }),
       // Ticked where the form's author made it the default.
-      {...(defaultsOf(field).includes(option.value)
+      ...(defaultsOf(field).includes(option.value)
         ? { defaultChecked: true }
-        : {})}
+        : {}),
       // One required radio makes the group required, which the browser
       // checks. A group of checkboxes cannot say "at least one" without
       // script, so its provider checks that on the server.
-      required={nativelyRequired(field, type)}
-    />
+      required: nativelyRequired(field, type),
+    },
+    { keep: { kind: "checked", name: field.name, value: option.value } }
   );
   const words =
     description === undefined && picture === null ? (
@@ -684,9 +782,10 @@ function drawChoice(
         )}
       </span>
     );
+  const kept = keptMark(field, option);
   if (!card) {
     return (
-      <label key={id} className={partClass("choice")}>
+      <label key={id} className={partClass("choice")} {...kept}>
         {input}
         {words}
       </label>
@@ -695,11 +794,29 @@ function drawChoice(
   // A card: the whole of it picks the choice, the control kept in sight so
   // the choice says it is chosen by more than its border.
   return (
-    <label key={id} className={partClass("choice-card")} data-nx-choice-card="">
+    <label
+      key={id}
+      className={partClass("choice-card")}
+      data-nx-choice-card=""
+      {...kept}
+    >
       {input}
       {words}
     </label>
   );
+}
+
+/**
+ * A choice held at its place by the provider's script while the others move,
+ * marked only in a shuffled list, so any other is drawn as it always was.
+ */
+function keptMark(
+  field: FormFieldDrawing,
+  option: ChoiceOption
+): { "data-nx-choice-kept"?: "" } {
+  return shuffled(field) && option.keepInPlace === true
+    ? { "data-nx-choice-kept": "" }
+    : {};
 }
 
 /**
@@ -764,31 +881,42 @@ function drawOther(
       data-nx-choice-other=""
     >
       <label className={partClass("choice")}>
-        <input
-          type={type}
-          name={field.name}
-          value={other.value}
-          className={partClass("tick")}
-          {...(defaultsOf(field).includes(other.value)
-            ? { defaultChecked: true }
-            : {})}
-          required={nativelyRequired(field, type)}
-        />
+        {controlOf(
+          args,
+          "input",
+          {
+            ...(args.sending === true ? { id: `${wordsId}-choice` } : {}),
+            type,
+            name: field.name,
+            value: other.value,
+            className: partClass("tick"),
+            ...(defaultsOf(field).includes(other.value)
+              ? { defaultChecked: true }
+              : {}),
+            required: nativelyRequired(field, type),
+          },
+          { keep: { kind: "checked", name: field.name, value: other.value } }
+        )}
         <span id={wordsId}>{other.label}</span>
       </label>
-      <input
-        type="text"
-        name={other.textName}
-        className={partClass("control")}
-        aria-labelledby={wordsId}
-        {...(other.placeholder === undefined || other.placeholder === ""
-          ? {}
-          : { placeholder: other.placeholder })}
-        // The browser stops a longer answer, which the provider would refuse.
-        {...(other.maxLength === undefined || other.maxLength < 1
-          ? {}
-          : { maxLength: other.maxLength })}
-      />
+      {controlOf(
+        args,
+        "input",
+        {
+          type: "text",
+          name: other.textName,
+          className: partClass("control"),
+          "aria-labelledby": wordsId,
+          ...(other.placeholder === undefined || other.placeholder === ""
+            ? {}
+            : { placeholder: other.placeholder }),
+          // The browser stops a longer answer, which the provider would refuse.
+          ...(other.maxLength === undefined || other.maxLength < 1
+            ? {}
+            : { maxLength: other.maxLength }),
+        },
+        { keep: { kind: "text", name: other.textName } }
+      )}
     </div>
   );
 }
@@ -802,17 +930,25 @@ function drawCheckbox(
   return (
     <div key={id} className={partClass("field")}>
       <label className={partClass("choice")} htmlFor={id}>
-        <input
-          id={id}
-          type="checkbox"
-          name={field.name}
-          value="yes"
-          className={partClass("tick")}
-          {...(field.defaultValue === true ? { defaultChecked: true } : {})}
-          required={field.required === true}
-          aria-describedby={describedBy(field, id)}
-          {...providerData(field)}
-        />
+        {controlOf(
+          args,
+          "input",
+          {
+            id,
+            type: "checkbox",
+            name: field.name,
+            value: "yes",
+            className: partClass("tick"),
+            ...(field.defaultValue === true ? { defaultChecked: true } : {}),
+            required: field.required === true,
+            "aria-describedby": describedBy(field, id),
+            ...providerData(field),
+          },
+          {
+            keep: { kind: "checked", name: field.name, value: "yes" },
+            refusedFor: field.name,
+          }
+        )}
         {labelWords(field, args)}
       </label>
       {fieldEnd(field, args)}
@@ -845,8 +981,9 @@ type SharedControl = Record<string, unknown> & { readonly id: string };
 function drawSelect(
   field: FormFieldDrawing,
   shared: SharedControl,
-  { choose }: FormWordsDrawn
+  args: FieldDrawArgs
 ): ReactElement {
+  const { choose } = args.words ?? FORM_WORDS;
   const chosen = defaultsOf(field)[0];
   const empty = field.startEmpty !== false;
   const words =
@@ -859,16 +996,25 @@ function drawSelect(
       : empty
         ? { defaultValue: "" }
         : {};
-  return (
-    <select {...shared} {...start}>
-      {/* Empty, so a required Dropdown left on it is refused by the browser. */}
-      {empty ? <option value="">{words}</option> : null}
-      {(field.options ?? []).map((option, index) => (
-        <option key={`${shared.id}-${index}`} value={option.value}>
-          {option.label}
-        </option>
-      ))}
-    </select>
+  return controlOf(
+    args,
+    "select",
+    { ...shared, ...start },
+    {
+      keep: { kind: "chosen", name: field.name },
+      refusedFor: field.name,
+      children: (
+        <>
+          {/* Empty, so a required Dropdown left on it is refused by the browser. */}
+          {empty ? <option value="">{words}</option> : null}
+          {(field.options ?? []).map((option, index) => (
+            <option key={`${shared.id}-${index}`} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </>
+      ),
+    }
   );
 }
 
@@ -883,30 +1029,37 @@ function control(field: FormFieldDrawing, args: FieldDrawArgs): ReactElement {
     "aria-describedby": describedBy(field, id),
     ...providerData(field),
   };
-  if (field.kind === "select") {
-    return drawSelect(field, shared, args.words ?? FORM_WORDS);
-  }
+  if (field.kind === "select") return drawSelect(field, shared, args);
+  // A file is never drawn again: a browser lets no page choose one.
+  const kept =
+    field.kind === "file"
+      ? { refusedFor: field.name }
+      : {
+          keep: { kind: "text", name: field.name } as const,
+          refusedFor: field.name,
+        };
   if (field.kind === "textarea") {
-    return (
-      <textarea
-        {...shared}
-        {...constraints(field)}
-        {...textDefault(field)}
-        rows={4}
-      />
+    return controlOf(
+      args,
+      "textarea",
+      { ...shared, ...constraints(field), ...textDefault(field), rows: 4 },
+      kept
     );
   }
-  return (
-    <input
-      {...shared}
-      type={field.kind}
-      {...constraints(field)}
-      {...textDefault(field)}
+  return controlOf(
+    args,
+    "input",
+    {
+      ...shared,
+      type: field.kind,
+      ...constraints(field),
+      ...textDefault(field),
       // Any number, a fraction too, as the receiver takes it: without this
       // the browser allows whole numbers only.
-      {...(field.kind === "number" ? { step: "any" } : {})}
-      {...(field.kind === "file" ? fileLimits(field) : {})}
-    />
+      ...(field.kind === "number" ? { step: "any" } : {}),
+      ...(field.kind === "file" ? fileLimits(field) : {}),
+    },
+    kept
   );
 }
 
@@ -946,9 +1099,18 @@ export function drawResults(args: {
   readonly partClass: (part: string) => string;
   /** The refusals' words; English where absent. */
   readonly words?: FormWordsDrawn;
+  /**
+   * The form posts to its own page, whose summary of refusals stands for
+   * the refusal message (`SendingForm`).
+   */
+  readonly sending?: boolean;
 }): ReactElement[] {
   const words = args.words ?? FORM_WORDS;
-  return FORM_OUTCOMES.map(outcome => (
+  const outcomes =
+    args.sending === true
+      ? FORM_OUTCOMES.filter(outcome => outcome !== "invalid")
+      : FORM_OUTCOMES;
+  return outcomes.map(outcome => (
     <div
       key={`result-${outcome}`}
       id={formResultId(args.anchor, outcome)}

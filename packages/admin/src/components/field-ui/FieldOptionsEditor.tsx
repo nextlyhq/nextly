@@ -91,6 +91,12 @@ export interface FieldOption {
    * icons (`pictures: "icons"`).
    */
   icon?: string;
+  /**
+   * Whether the option stays at its place in a list shown in a new order,
+   * on a surface that offers it (`keepInPlace`). Absent where it moves with
+   * the rest.
+   */
+  keepInPlace?: boolean;
 }
 
 /** One option's picture: its image or its icon, or neither. */
@@ -151,6 +157,13 @@ export interface FieldOptionsEditorProps {
    * value set by hand is never out of sight. Off by default: values shown.
    */
   valuesSwitch?: boolean;
+  /**
+   * Offer a "Keep in place" box on each option's row, for a list shown in a
+   * new order, so an option ("None of the above") holds its place while the
+   * others move. Off by default, so a surface that keeps its options' order
+   * is unchanged.
+   */
+  keepInPlace?: boolean;
 }
 
 /**
@@ -187,6 +200,7 @@ export function withOptionIds(
     description?: string;
     image?: string;
     icon?: string;
+    keepInPlace?: boolean;
   }>,
   idPrefix = "opt"
 ): FieldOption[] {
@@ -201,6 +215,9 @@ export function withOptionIds(
       : { description: option.description }),
     ...(option.image === undefined ? {} : { image: option.image }),
     ...(option.icon === undefined ? {} : { icon: option.icon }),
+    ...(option.keepInPlace === undefined
+      ? {}
+      : { keepInPlace: option.keepInPlace }),
   }));
 }
 
@@ -305,6 +322,8 @@ interface SortableOptionRowProps {
     readonly kind: "images" | "icons";
     readonly onChange: (id: string, picture: OptionPictureValue) => void;
   };
+  /** Where the surface offers it: keep the option in place, or let it move. */
+  onKeepInPlaceChange?: (id: string, kept: boolean) => void;
   /** Where the surface marks its default on the rows: this row's mark. */
   defaultMark: DefaultMark | undefined;
   /** Whether the stored value's input is drawn. */
@@ -396,7 +415,8 @@ function OptionDescription({
     );
   }
   return (
-    <div className="flex items-center gap-2">
+    // The whole line, so a box beside it in the row wraps under it.
+    <div className="flex basis-full items-center gap-2">
       <Input
         aria-label={`Description of ${name}`}
         value={option.description}
@@ -560,6 +580,34 @@ function OptionImage({
   );
 }
 
+/**
+ * Whether an option keeps its place in a list shown in a new order: a box
+ * with its words in sight, named by its option so the rows are told apart.
+ */
+function OptionKeepInPlace({
+  option,
+  disabled,
+  onChange,
+}: {
+  option: FieldOption;
+  disabled: boolean;
+  onChange: (id: string, kept: boolean) => void;
+}): JSX.Element {
+  return (
+    <label className="flex items-center gap-1.5 self-start text-xs text-muted-foreground">
+      <Checkbox
+        checked={option.keepInPlace === true}
+        disabled={disabled}
+        onCheckedChange={checked => onChange(option.id, checked === true)}
+        // The visible words begin its name; the option's tells rows apart.
+        aria-label={`Keep in place: ${optionName(option)}`}
+        className="shrink-0"
+      />
+      Keep in place
+    </label>
+  );
+}
+
 function SortableOptionRow({
   option,
   disabled,
@@ -568,6 +616,7 @@ function SortableOptionRow({
   onDelete,
   onDescriptionChange,
   pictures,
+  onKeepInPlaceChange,
   defaultMark,
   showValue,
 }: SortableOptionRowProps) {
@@ -645,7 +694,11 @@ function SortableOptionRow({
       </Button>
     </>
   );
-  if (onDescriptionChange === undefined && pictures === undefined) {
+  if (
+    onDescriptionChange === undefined &&
+    pictures === undefined &&
+    onKeepInPlaceChange === undefined
+  ) {
     return (
       <div
         ref={setNodeRef}
@@ -656,8 +709,6 @@ function SortableOptionRow({
       </div>
     );
   }
-  // The picture and the description sit under the label, lined up with it
-  // past the handle.
   return (
     <div
       ref={setNodeRef}
@@ -665,20 +716,59 @@ function SortableOptionRow({
       className="group flex flex-col gap-1.5 rounded-md border border-border bg-background p-2"
     >
       <div className="flex items-center gap-2">{line}</div>
-      <div className="flex flex-col gap-1.5 pl-8 pr-9">
-        {pictures === undefined ? null : (
-          <OptionPicture
-            option={option}
-            disabled={disabled}
-            kind={pictures.kind}
-            onChange={pictures.onChange}
-          />
-        )}
+      <OptionUnderLine
+        option={option}
+        disabled={disabled}
+        onDescriptionChange={onDescriptionChange}
+        pictures={pictures}
+        onKeepInPlaceChange={onKeepInPlaceChange}
+      />
+    </div>
+  );
+}
+
+/**
+ * What sits under an option's label, lined up with it past the handle: its
+ * picture, then its description and whether it keeps its place, sharing a
+ * line. An open description takes the line whole, and the box wraps under it.
+ */
+function OptionUnderLine({
+  option,
+  disabled,
+  onDescriptionChange,
+  pictures,
+  onKeepInPlaceChange,
+}: Pick<
+  SortableOptionRowProps,
+  | "option"
+  | "disabled"
+  | "onDescriptionChange"
+  | "pictures"
+  | "onKeepInPlaceChange"
+>): JSX.Element {
+  return (
+    <div className="flex flex-col gap-1.5 pl-8 pr-9">
+      {pictures === undefined ? null : (
+        <OptionPicture
+          option={option}
+          disabled={disabled}
+          kind={pictures.kind}
+          onChange={pictures.onChange}
+        />
+      )}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
         {onDescriptionChange === undefined ? null : (
           <OptionDescription
             option={option}
             disabled={disabled}
             onChange={onDescriptionChange}
+          />
+        )}
+        {onKeepInPlaceChange === undefined ? null : (
+          <OptionKeepInPlace
+            option={option}
+            disabled={disabled}
+            onChange={onKeepInPlaceChange}
           />
         )}
       </div>
@@ -1070,6 +1160,7 @@ export function FieldOptionsEditor({
   pictures,
   defaults,
   valuesSwitch,
+  keepInPlace = false,
 }: FieldOptionsEditorProps): JSX.Element {
   // The switch's own id, so two editors' labels never name one another's.
   const switchId = useId();
@@ -1165,6 +1256,22 @@ export function FieldOptionsEditor({
     [options, onOptionsChange]
   );
 
+  // Kept in place, or moving with the rest again, which is stored as no key
+  // at all, as an option saved before the setting is.
+  const handleKeepInPlaceChange = useCallback(
+    (id: string, kept: boolean) => {
+      onOptionsChange(
+        options.map(option => {
+          if (option.id !== id) return option;
+          if (kept) return { ...option, keepInPlace: true };
+          const { keepInPlace: _moving, ...rest } = option;
+          return rest;
+        })
+      );
+    },
+    [options, onOptionsChange]
+  );
+
   const handleDelete = useCallback(
     (id: string) => {
       onOptionsChange(options.filter(option => option.id !== id));
@@ -1253,6 +1360,9 @@ export function FieldOptionsEditor({
                   {...(pictureRow === undefined
                     ? {}
                     : { pictures: pictureRow })}
+                  {...(keepInPlace
+                    ? { onKeepInPlaceChange: handleKeepInPlaceChange }
+                    : {})}
                   defaultMark={markFor(option)}
                   showValue={values.shown}
                 />

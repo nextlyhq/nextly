@@ -961,4 +961,52 @@ describe("Inbox alerts", () => {
     await button("Inbox");
     expect(screen.queryByTestId("inbox-critical-mark")).toBeNull();
   });
+
+  it("leads to the Inbox page from 'Open Inbox' at the popover's foot, closing it", async () => {
+    fill("for-you", [item("f1", "Spring launch was assigned to you")]);
+    renderInbox();
+    await openInbox();
+    const open = screen.getByRole("link", { name: "Open Inbox" });
+    expect(open).toHaveAttribute("href", "/admin/inbox");
+    fireEvent.click(open);
+    expect(vi.mocked(navigateTo)).toHaveBeenCalledWith("/admin/inbox");
+    await waitFor(() =>
+      expect(screen.queryByRole("tablist", { name: "Inbox" })).toBeNull()
+    );
+    // Following it read nothing.
+    expect(unreadOnServer()).toBe(1);
+  });
+
+  it("is a link to the Inbox page on a phone, where the Inbox is in the menu drawer", async () => {
+    const original = window.matchMedia;
+    window.matchMedia = (query: string) =>
+      ({
+        ...original(query),
+        // Only the phone's width matches, so the button knows it is one.
+        matches: query === "(max-width: 767px)",
+      }) as MediaQueryList;
+    try {
+      fill("for-you", [item("f1", "Spring launch was assigned to you")]);
+      renderInbox();
+      const link = await screen.findByRole("link", {
+        name: "Inbox, 1 unread",
+      });
+      expect(link).toHaveAttribute("href", "/admin/inbox");
+      expect(screen.queryByRole("button", { name: /^Inbox/ })).toBeNull();
+    } finally {
+      window.matchMedia = original;
+    }
+  });
+
+  it("leads to the person's notification settings from 'Settings' at the popover's foot, closing it", async () => {
+    fill("for-you", [item("f1", "Spring launch was assigned to you")]);
+    renderInbox();
+    await openInbox();
+    const settings = screen.getByRole("link", { name: "Settings" });
+    expect(settings).toHaveAttribute("href", "/admin/account#notifications");
+    fireEvent.click(settings);
+    await waitFor(() =>
+      expect(screen.queryByRole("tablist", { name: "Inbox" })).toBeNull()
+    );
+  });
 });

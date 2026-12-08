@@ -17,8 +17,8 @@ import {
 
 import { JOB_DISPLAY_STATUSES } from "@admin/types/jobs";
 
-import { dueAt } from "../JobsTable";
 import {
+  dueAt,
   formatJobAge,
   formatJobTimestamp,
   jobStatusPresentation,

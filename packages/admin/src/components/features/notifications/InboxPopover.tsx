@@ -11,6 +11,10 @@
  * chosen once per opening, so marking items read while it is open never moves
  * the person to the other tab. Showing items marks none of them read.
  *
+ * At its foot, "Open Inbox" leads to the Inbox page, where every item is
+ * kept, paged and filtered, and "Settings" to the person's notification
+ * settings; following either closes the popover.
+ *
  * @module components/features/notifications/InboxPopover
  */
 import { Button } from "@nextlyhq/ui";
@@ -18,10 +22,13 @@ import { Content, List, Root, Trigger } from "@radix-ui/react-tabs";
 import type { JSX } from "react";
 import { useState } from "react";
 
+import { Link } from "@admin/components/ui/link";
+import { ROUTES } from "@admin/constants/routes";
 import { cn } from "@admin/lib/utils";
 
 import { InboxRow } from "./InboxRow";
 import type { InboxCounts, InboxTab } from "./notices-api";
+import { NOTIFICATION_SETTINGS_HREF } from "./settings/notification-settings-href";
 import {
   tabCount,
   tabUnread,
@@ -154,6 +161,22 @@ export function InboxPopover({
           ))}
         </Root>
       )}
+      <div className="flex items-center border-t border-border px-4 py-2">
+        <Link
+          href={ROUTES.INBOX}
+          onClick={onFollowLink}
+          className="rounded-sm text-sm font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+        >
+          Open Inbox <span aria-hidden="true">→</span>
+        </Link>
+        <Link
+          href={NOTIFICATION_SETTINGS_HREF}
+          onClick={onFollowLink}
+          className="ml-auto rounded-sm text-sm text-muted-foreground hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+        >
+          Settings
+        </Link>
+      </div>
     </div>
   );
 }

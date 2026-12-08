@@ -354,7 +354,7 @@ describe.each(getConfiguredTestDialects())(
           adapter,
         });
         await startSettled();
-        await nextly.find({ collection: "nbwa" });
+        await nextly.find({ overrideAccess: true, collection: "nbwa" });
         await startSettled();
         await nextly.shutdown();
         return { calls: [...recorder.calls] };

@@ -19,12 +19,19 @@ export const ROUTES = {
   USERS_EDIT: "/admin/users/edit/[id]",
   /** The signed-in person's own account page. */
   ACCOUNT: "/admin/account",
+  /** The signed-in person's own Inbox: every item, paged and filtered. */
+  INBOX: "/admin/inbox",
 
   // Media routes
   MEDIA: "/admin/media",
 
   // Translations
   TRANSLATIONS: "/admin/translations",
+  // One document in one language: an entry by its id, or a Single. Outside
+  // /admin/collections and /admin/singles, whose third segment is a plugin's
+  // document view.
+  TRANSLATION_ENTRY: "/admin/translations/collections/[slug]/[id]",
+  TRANSLATION_SINGLE: "/admin/translations/singles/[slug]",
 
   // Content releases: a batch of documents that goes live at one instant.
   // Top-level rather than nested under a collection, because a release spans
@@ -168,6 +175,9 @@ export const ROUTES = {
   // Languages: the languages content is written in, their order and the
   // default, changed here unless the configuration declares them.
   SETTINGS_LANGUAGES: "/admin/settings/languages",
+  // Activity log: every row of the activity and security records the reader
+  // may see, newest first, with its filters kept in the address.
+  SETTINGS_ACTIVITY_LOG: "/admin/settings/activity-log",
 
   // Plugin routes
   PLUGINS: "/admin/plugins",

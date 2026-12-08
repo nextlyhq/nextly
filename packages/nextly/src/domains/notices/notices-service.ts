@@ -53,6 +53,7 @@ import type { VersionsWhere, VersionsWhereCondition } from "../versions/db-api";
 
 import { holdsAudience } from "./notice-audience";
 import {
+  isCriticalKind,
   registeredNoticeKind,
   NOTICE_REFERENCE_MAX,
   registeredNoticeKinds,
@@ -64,10 +65,16 @@ import {
 import {
   groupIdentity,
   NoticeQuery,
+  tabOfIntent,
   type NoticeFilter,
   type NoticeRow,
   type NoticeTab,
 } from "./notice-query";
+import {
+  NoticeSettings,
+  type NoticeSetting,
+  type NoticeSettingChange,
+} from "./notice-settings";
 
 export { NOTICE_TABS, type NoticeTab } from "./notice-query";
 
@@ -268,6 +275,29 @@ export interface InboxCounts {
   critical: number;
 }
 
+/**
+ * What a person's read may narrow to beyond the filter: one kind (the Inbox
+ * page's kind filter). A group (the filter's `group`) is read with it.
+ *
+ * @experimental
+ */
+export interface NoticeKindScope {
+  /** Only this kind's items; a kind the person may not see reads as empty. */
+  kind?: string;
+}
+
+/**
+ * A kind a person may receive, as the Inbox page's kind filter offers it: its
+ * key, its label, and the view its items are listed in.
+ *
+ * @experimental
+ */
+export interface ReceivableNoticeKind {
+  key: string;
+  label: string;
+  tab: NoticeTab;
+}
+
 /** Notices per page when the caller asks for none, and the most it may. */
 export const DEFAULT_NOTICE_PAGE_SIZE = 20;
 export const MAX_NOTICE_PAGE_SIZE = 100;
@@ -338,6 +368,9 @@ export class NoticesService {
   private tableKnownPresent = false;
   private warnedMissing = false;
 
+  /** Each person's notification settings, read and written on the same db. */
+  private readonly settings: NoticeSettings;
+
   constructor(
     private readonly deps: {
       db: NoticesDb;
@@ -345,7 +378,9 @@ export class NoticesService {
       /** Everyone holding an audience's permission now (`notice-audience`). */
       audienceHolders?: (audience: NoticeAudience) => Promise<string[]>;
     }
-  ) {}
+  ) {
+    this.settings = new NoticeSettings(deps.db);
+  }
 
   /**
    * Whether the notices table exists, probed now if it has not been seen.
@@ -397,8 +432,7 @@ export class NoticesService {
       dedupeKey: identityOf(input.kind, input),
       data,
       intent: input.kind.intent,
-      critical:
-        input.kind.intent === "operational" && input.kind.critical === true,
+      critical: isCriticalKind(input.kind),
       groupKey,
       createdAt: now,
       updatedAt: now,
@@ -442,9 +476,7 @@ export class NoticesService {
    * @returns each person's write, in no particular order
    * @experimental
    */
-  // Public API for a kind that declares an audience. No core kind declares one
-  // yet, so only its tests call it, which the dead-code gate does not count.
-  // fallow-ignore-next-line unused-class-member
+  // Public API for a kind that declares an audience, such as the email check's.
   async recordForAudience<TData>(
     input: RecordForAudienceInput<TData>
   ): Promise<RecordNoticeResult[]> {
@@ -604,25 +636,39 @@ export class NoticesService {
    * fixed.
    */
   async find(
-    query: { userId: string; page?: number; limit?: number } & NoticeFilter
+    query: { userId: string; page?: number; limit?: number } & NoticeFilter &
+      NoticeKindScope
   ): Promise<NoticePage> {
     const page = query.page ?? 1;
     const limit = query.limit ?? DEFAULT_NOTICE_PAGE_SIZE;
     assertPaging(page, limit);
-    const reads = await this.queryFor(query.userId, query);
-    if (reads === null) return { rows: [], total: 0, page, limit };
+    const reads = await this.queryFor(query.userId, query, query.kind);
+    // Before the answer that shows nothing, which also stands for every
+    // kind turned off, so the person's read still closes fixed alerts.
     await this.settleIfAlertsShown(query);
+    if (reads === null) return { rows: [], total: 0, page, limit };
+    if (
+      query.group !== undefined &&
+      !(await this.groupGiven(reads.query, query.userId))
+    ) {
+      return { rows: [], total: 0, page, limit };
+    }
     const [rows, total] = await Promise.all([
       reads.query.page((page - 1) * limit, limit),
       reads.query.count(),
     ]);
-    const sizes = await reads.query.groupSizes(
-      rows.flatMap(row =>
-        row.groupKey === null || !isLive(row)
-          ? []
-          : [{ kind: row.kind, groupKey: row.groupKey }]
-      )
-    );
+    // A group's members listed apart each stand alone, so none is drawn as
+    // the group's row; otherwise each live group's size is read for its row.
+    const sizes =
+      query.group !== undefined
+        ? null
+        : await reads.query.groupSizes(
+            rows.flatMap(row =>
+              row.groupKey === null || !isLive(row)
+                ? []
+                : [{ kind: row.kind, groupKey: row.groupKey }]
+            )
+          );
     return {
       rows: await this.viewsOf(rows, query.userId, sizes),
       total,
@@ -635,11 +681,95 @@ export class NoticesService {
    * How many rows this person's filter shows, each live group once: all of
    * them, the unread ones, one tab's, or its open alerts.
    */
-  async count(query: { userId: string } & NoticeFilter): Promise<number> {
-    const reads = await this.queryFor(query.userId, query);
-    if (reads === null) return 0;
+  async count(
+    query: { userId: string } & NoticeFilter & NoticeKindScope
+  ): Promise<number> {
+    const reads = await this.queryFor(query.userId, query, query.kind);
     await this.settleIfAlertsShown(query);
+    if (reads === null) return 0;
     return reads.query.count();
+  }
+
+  /**
+   * The kinds this person may receive now, in the order they were registered:
+   * what the Inbox page's kind filter offers. Decided by the same rule as
+   * every read and mark ({@link kindVisibleTo}), so the filter never offers a
+   * kind whose items the person would not be shown.
+   *
+   * @experimental
+   */
+  async kinds(userId: string): Promise<ReceivableNoticeKind[]> {
+    // Only kinds shown in their Inbox: one turned off in the app would only
+    // ever list nothing.
+    const shown = await this.settings.shownInApp(
+      userId,
+      await visibleKinds(userId)
+    );
+    return shown.map(kind => ({
+      key: kind.key,
+      label: kind.label,
+      // The tab that lists its items, by the one intent-to-tab mapping.
+      tab: tabOfIntent(kind.intent),
+    }));
+  }
+
+  /**
+   * This person's notification settings: one row per kind they may receive,
+   * in the order kinds were registered, with their two switches, the kind's
+   * defaults, how its email goes, what is locked, and the site's own switch.
+   *
+   * @experimental
+   */
+  async settingsOf(userId: string): Promise<NoticeSetting[]> {
+    return this.settings.list(userId, await visibleKinds(userId));
+  }
+
+  /**
+   * Change one kind's switches for this person. A kind they may not receive
+   * is refused as one that does not exist, and so are the changes its rules
+   * forbid (Email on a kind never emailed, both off on a critical one).
+   *
+   * @returns the kind's row as it now stands
+   * @experimental
+   */
+  async updateSetting(
+    userId: string,
+    kindKey: string,
+    change: NoticeSettingChange
+  ): Promise<NoticeSetting> {
+    const kind = (await visibleKinds(userId)).find(
+      each => each.key === kindKey
+    );
+    if (kind === undefined) {
+      throw NextlyError.notFound({
+        message: "There is no such notification setting.",
+        logContext: { reason: "notice-setting-unknown-kind", kind: kindKey },
+      });
+    }
+    return this.settings.update(userId, kind, change);
+  }
+
+  /**
+   * Every one of this person's kinds back at its defaults.
+   *
+   * @returns how many stored choices were removed
+   * @experimental
+   */
+  async resetSettings(userId: string): Promise<number> {
+    return this.settings.reset(userId);
+  }
+
+  /**
+   * Whether this person's Email is on for a kind: what a notice's email asks
+   * as it is sent, so turning it off stops one already queued.
+   *
+   * @experimental
+   */
+  async emailWanted(
+    userId: string,
+    kind: NoticeKind<unknown>
+  ): Promise<boolean> {
+    return this.settings.emailOn(userId, kind);
   }
 
   /**
@@ -655,9 +785,11 @@ export class NoticesService {
    * @experimental
    */
   async counts(userId: string): Promise<InboxCounts> {
+    // Settled first, so a person who turned every kind off still closes
+    // their fixed alerts by reading.
+    await this.settleOpenAlerts(userId);
     const kinds = await this.kindsFor(userId);
     if (kinds === null) return { total: 0, forYou: 0, alerts: 0, critical: 0 };
-    await this.settleOpenAlerts(userId);
     const db = this.deps.db;
     const of = (filter: NoticeFilter) =>
       new NoticeQuery(db, userId, kinds, filter);
@@ -796,21 +928,26 @@ export class NoticesService {
   async markUndone(input: { userId: string; ids: string[] }): Promise<number> {
     if (input.ids.length === 0) return 0;
     const ids = await this.idsCovered(input.userId, { done: true }, input.ids);
-    return this.updateByIds(ids, { doneAt: null }, [
+    // Brought back counts as recorded now: retention keeps an item 90 days
+    // from its last record, and one kept only because it was Done would
+    // otherwise be deleted on the next pass, just after its person restored
+    // it. It also lists at the top of its tab, where they are looking.
+    return this.updateByIds(ids, { doneAt: null, updatedAt: new Date() }, [
       { column: "doneAt", op: "IS NOT NULL" },
     ]);
   }
 
   /**
-   * Delete notices older than an instant, at most `limit` of them.
+   * Delete notices past the Inbox's windows at `now`, at most `limit` of
+   * them: see {@link deleteExpiredNotices}.
    *
    * Bounded so a retention pass over a large backlog takes it in turns.
    *
    * @returns how many were deleted.
    */
-  async pruneOlderThan(before: Date, limit: number): Promise<number> {
+  async pruneExpired(now: Date, limit: number): Promise<number> {
     if (!(await this.tablePresent())) return 0;
-    return deleteNoticesOlderThan(this.deps.db, before, limit);
+    return deleteExpiredNotices(this.deps.db, now, limit);
   }
 
   /**
@@ -884,10 +1021,14 @@ export class NoticesService {
    * the counts and the red mark agree as soon as anyone reads them.
    *
    * Every such kind is asked, whether or not the person may still see it: an
-   * alert of a kind they have lost stays out of their view, but still closes
-   * once its problem is fixed, so retention can remove it in time.
+   * alert of a kind they have lost, or turned off in the app, stays out of
+   * their view, but still closes once its problem is fixed, so retention can
+   * remove it in time.
    */
   private async settleOpenAlerts(userId: string): Promise<void> {
+    // Run before a read knows it has anything to show, so it waits for the
+    // table itself.
+    if (!(await this.tablePresent())) return;
     const asked: OperationalNoticeKind<unknown>[] = [];
     for (const kind of registeredNoticeKinds()) {
       if (
@@ -1013,13 +1154,48 @@ export class NoticesService {
     }
   }
 
-  /** The kinds this person may see, and the query for a filter over them. */
+  /**
+   * Whether the person was given the key of the group a group query names:
+   * the group's first live item (a group query reads open first, then
+   * newest, the order a group is represented by), the row the list shows
+   * with that key, is one whose snapshot they may read. The key is a digest of the snapshot, so
+   * answering for a key never shown to them (a guess at a withheld snapshot's
+   * contents) would say whether the guess was right; it answers as an empty
+   * group instead.
+   */
+  private async groupGiven(
+    query: NoticeQuery,
+    userId: string
+  ): Promise<boolean> {
+    const [head] = await query.page(0, 1);
+    if (head === undefined) return false;
+    const [shown] = await this.viewsOf([head], userId, new Map());
+    return shown?.group !== null && shown?.group !== undefined;
+  }
+
+  /**
+   * The kinds this person may see, narrowed to `kind` when one is asked for,
+   * and the query for a filter over them. A kind they may not see, or none
+   * registered, reads as nothing, the same answer as a kind with no items, so
+   * the answer says nothing about it.
+   */
   private async queryFor(
     userId: string,
-    filter: NoticeFilter
+    filter: NoticeFilter,
+    kind?: string
   ): Promise<{ kinds: string[]; query: NoticeQuery } | null> {
-    const kinds = await this.kindsFor(userId);
-    if (kinds === null) return null;
+    // A group is one kind's: its key alone could name another kind's group.
+    if (filter.group !== undefined && kind === undefined) {
+      throw NextlyError.invalidInput({
+        message: "A group is read with its kind.",
+        logContext: { reason: "notice-group-without-kind" },
+      });
+    }
+    const visible = await this.kindsFor(userId);
+    if (visible === null) return null;
+    const kinds =
+      kind === undefined ? visible : visible.filter(key => key === kind);
+    if (kinds.length === 0) return null;
     return {
       kinds,
       query: new NoticeQuery(this.deps.db, userId, kinds, filter),
@@ -1032,7 +1208,12 @@ export class NoticesService {
    */
   private async kindsFor(userId: string): Promise<string[] | null> {
     if (!(await this.tablePresent())) return null;
-    const kinds = await visibleKinds(userId);
+    // Those they receive, less those they turned off in the app: hidden from
+    // their Inbox, counts and marks, though still recorded (and emailed,
+    // where their Email is on).
+    const kinds = (
+      await this.settings.shownInApp(userId, await visibleKinds(userId))
+    ).map(kind => kind.key);
     return kinds.length === 0 ? null : kinds;
   }
 
@@ -1078,7 +1259,8 @@ export class NoticesService {
   private async viewsOf(
     rows: NoticeRow[],
     userId: string,
-    groupSizes: ReadonlyMap<string, number>
+    // `null` for a group's members listed apart: each is drawn alone.
+    groupSizes: ReadonlyMap<string, number> | null
   ): Promise<NoticeView[]> {
     const links = new Map<string, ReadonlyMap<string, string> | null>();
     const readable = new Map<string, ReadonlyMap<string, unknown>>();
@@ -1105,6 +1287,10 @@ export class NoticesService {
         .map(r => r.subjectId);
       links.set(kindKey, await kind.link([...new Set(ids)]));
     }
+    // A group's members listed apart each stand alone; otherwise a live row
+    // stands for its group, with the group's size.
+    const groupFor = (row: NoticeRow): NoticeView["group"] =>
+      groupSizes === null ? null : groupOf(row, groupSizes);
     return rows.flatMap(row => {
       const kind = registeredNoticeKind(row.kind);
       // Filtered in the query; a kind unregistered since is skipped, not shown
@@ -1113,7 +1299,7 @@ export class NoticesService {
       const known = links.get(row.kind) ?? null;
       const link = known?.get(row.subjectId) ?? null;
       const gone = known !== null && link === null;
-      const group = groupOf(row, groupSizes);
+      const group = groupFor(row);
       const state = stateOf(row, { link, gone }, group);
       // A subject the person may not read, or one that is gone, which no rule can be asked of
       // any more: nothing of what the snapshot says, failing closed whoever reads it.
@@ -1401,11 +1587,15 @@ function idIn(ids: string[]): VersionsWhereCondition {
 /** What a notice that cannot be shown to its person says in its place. */
 const UNSHOWN_NOTICE_TITLE = "This notice can no longer be shown.";
 
-/** The registered kinds a person may see now ({@link kindVisibleTo}). */
-async function visibleKinds(userId: string): Promise<string[]> {
-  const kinds: string[] = [];
+/**
+ * The registered kinds a person may see now ({@link kindVisibleTo}), in the
+ * order they were registered: what every read and mark covers, and what the
+ * kind filter offers.
+ */
+async function visibleKinds(userId: string): Promise<NoticeKind<unknown>[]> {
+  const kinds: NoticeKind<unknown>[] = [];
   for (const kind of registeredNoticeKinds()) {
-    if (await kindVisibleTo(kind, userId)) kinds.push(kind.key);
+    if (await kindVisibleTo(kind, userId)) kinds.push(kind);
   }
   return kinds;
 }
@@ -1483,7 +1673,7 @@ export interface NoticesPruneDb {
     table: string,
     options: {
       columns: string[];
-      // Nested: retention asks "old by both times, and not an open alert".
+      // Nested: retention asks "past its window, and not an open alert".
       where: VersionsWhere;
       orderBy: { column: string; direction: "asc" | "desc" }[];
       limit: number;
@@ -1494,13 +1684,30 @@ export interface NoticesPruneDb {
   tableExists?(table: string): Promise<boolean>;
 }
 
-/** Remove up to `limit` notices created before `before`, oldest first. */
-export async function deleteNoticesOlderThan(
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * How long the Inbox keeps an item after it was last recorded: its first
+ * record, its latest replacement, or, for an alert, its fix, whichever is
+ * latest. Fixed rather than configured, so no other setting moves it.
+ */
+export const NOTICE_KEPT_MS = 90 * DAY_MS;
+
+/** How long the Inbox keeps a Done item, counted from when it was marked Done. */
+export const DONE_NOTICE_KEPT_MS = 365 * DAY_MS;
+
+/**
+ * Remove up to `limit` notices past the Inbox's windows at `now`, oldest
+ * first: an item {@link NOTICE_KEPT_MS} after it was last recorded, a Done item
+ * {@link DONE_NOTICE_KEPT_MS} after it was marked Done, and never an alert
+ * that is still open.
+ */
+export async function deleteExpiredNotices(
   db: NoticesPruneDb,
-  before: Date,
+  now: Date,
   limit: number
 ): Promise<number> {
-  const prunable = prunableBefore(before);
+  const prunable = expiredAt(now);
   const old = await db.select<{ id: string }>(NOTICES_TABLE, {
     // The ids alone: every row also carries its snapshot, which a delete
     // by id never needs to read.
@@ -1520,25 +1727,51 @@ export async function deleteNoticesOlderThan(
   });
 }
 
-/** What makes a notice prunable: old by both its times, and not an open alert. */
-function prunableBefore(
-  before: Date
-): (VersionsWhereCondition | VersionsWhere)[] {
+/**
+ * What makes a notice expired at `now`. Both cutoffs are instants computed
+ * here and passed as values, never date arithmetic in SQL, so every dialect
+ * compares the same instants.
+ */
+function expiredAt(now: Date): (VersionsWhereCondition | VersionsWhere)[] {
+  const recordedBefore = new Date(now.getTime() - NOTICE_KEPT_MS);
+  const doneBefore = new Date(now.getTime() - DONE_NOTICE_KEPT_MS);
   return [
-    { column: "createdAt", op: "<", value: before },
-    // Old by its latest report too: a changed repeat keeps its first
-    // `createdAt` but is as new as its `updatedAt`.
-    {
-      or: [
-        { column: "updatedAt", op: "IS NULL" },
-        { column: "updatedAt", op: "<", value: before },
-      ],
-    },
+    // Every expired notice was first recorded before the shorter cutoff (a
+    // Done one is marked Done after it is recorded), so this holds for both
+    // windows and lets the `createdAt` index find them, oldest first.
+    { column: "createdAt", op: "<", value: recordedBefore },
     // An alert still open stays until it is fixed, however old.
     {
       or: [
         { column: "intent", op: "=", value: "activity" },
         { column: "resolvedAt", op: "IS NOT NULL" },
+      ],
+    },
+    {
+      or: [
+        // Not Done: kept from when it was last recorded. A changed repeat
+        // keeps its first `createdAt` but is as new as its `updatedAt`, and an
+        // alert fixed today is as new as its fix, so a long-open alert is
+        // still shown fixed rather than gone at once.
+        {
+          and: [
+            { column: "doneAt", op: "IS NULL" },
+            {
+              or: [
+                { column: "updatedAt", op: "IS NULL" },
+                { column: "updatedAt", op: "<", value: recordedBefore },
+              ],
+            },
+            {
+              or: [
+                { column: "resolvedAt", op: "IS NULL" },
+                { column: "resolvedAt", op: "<", value: recordedBefore },
+              ],
+            },
+          ],
+        },
+        // Done: kept from when it was marked Done, however old the item.
+        { column: "doneAt", op: "<", value: doneBefore },
       ],
     },
   ];

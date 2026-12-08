@@ -65,6 +65,9 @@ export const MEDIA_INDEXES = [
   { name: "media_uploaded_at_idx", columns: ["uploadedAt"] },
   // Filter by folder.
   { name: "media_folder_id_idx", columns: ["folderId"] },
+  // Find the records of one stored file by its fingerprint. Not unique: two
+  // records may share one file.
+  { name: "media_sha256_idx", columns: ["sha256"] },
 ] as const satisfies readonly CoreIndex<string>[];
 
 export const NEXTLY_JOBS_INDEXES = [
@@ -105,6 +108,23 @@ export const AUDIT_LOG_INDEXES = [
     name: "audit_log_target_principal_idx",
     columns: ["targetPrincipalKind", "targetPrincipalId"],
   },
+  // The Activity log's filters on this record, each newest first as its
+  // pages read: who acted, by kind (the Source filter, and what an API key
+  // did), and the agent filter's agent, session and door, rare on this record
+  // and so otherwise found by reading it whole.
+  {
+    name: "idx_audit_log_actor_kind",
+    columns: ["actorKind", "createdAt"],
+  },
+  {
+    name: "idx_audit_log_agent_name",
+    columns: ["agentName", "createdAt"],
+  },
+  {
+    name: "idx_audit_log_agent_session",
+    columns: ["agentSessionId", "createdAt"],
+  },
+  { name: "idx_audit_log_door", columns: ["door", "createdAt"] },
 ] as const satisfies readonly CoreIndex<string>[];
 
 export const ACTIVITY_LOG_INDEXES = [
@@ -121,6 +141,17 @@ export const ACTIVITY_LOG_INDEXES = [
     name: "idx_activity_log_agent_session",
     columns: ["agentSessionId", "createdAt"],
   },
+  // The Activity log's filters on this record, each newest first as its
+  // pages read: who acted, by kind (the Source filter, and what an API key
+  // did); one entry's rows (an entry's History opens the log filtered to
+  // it); what was done; and the agent filter's door.
+  {
+    name: "idx_activity_log_actor_type",
+    columns: ["actorType", "createdAt"],
+  },
+  { name: "idx_activity_log_entry", columns: ["entryId", "createdAt"] },
+  { name: "idx_activity_log_action", columns: ["action", "createdAt"] },
+  { name: "idx_activity_log_door", columns: ["door", "createdAt"] },
 ] as const satisfies readonly CoreIndex<string>[];
 
 export const NOTICES_INDEXES = [
@@ -156,6 +187,16 @@ export const NOTICES_INDEXES = [
   {
     name: "nextly_notices_open_idx",
     columns: ["userId", "intent", "resolvedAt"],
+  },
+] as const satisfies readonly CoreIndex<string>[];
+
+export const NOTICE_SETTINGS_INDEXES = [
+  // One choice per person and kind: the row a save replaces, and what a
+  // person's settings and every read of their kinds look up.
+  {
+    name: "nextly_notice_settings_user_kind_uidx",
+    columns: ["userId", "kind"],
+    unique: true,
   },
 ] as const satisfies readonly CoreIndex<string>[];
 
@@ -239,6 +280,22 @@ export const TRANSLATION_SOURCES_INDEXES = [
       "fingerprint",
     ],
     unique: true,
+  },
+] as const satisfies readonly CoreIndex<string>[];
+
+export const TRANSLATION_SUGGESTIONS_INDEXES = [
+  // One open suggestion per text and language of a document. It also serves
+  // reading or removing a document's suggestions by its leading columns.
+  {
+    name: "nextly_translation_suggestions_uidx",
+    columns: ["scopeKind", "scopeSlug", "entryId", "targetLocale", "unitKey"],
+    unique: true,
+  },
+  // One field's suggestions across every document, which a field's rename or
+  // removal reaches.
+  {
+    name: "nextly_translation_suggestions_field_idx",
+    columns: ["scopeKind", "scopeSlug", "fieldPath"],
   },
 ] as const satisfies readonly CoreIndex<string>[];
 

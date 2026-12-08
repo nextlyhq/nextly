@@ -31,6 +31,10 @@ import {
 } from "../../collections/config/define-config";
 import { assertOpensIn } from "../../collections/config/opens-in";
 import type { NextlyServiceConfig } from "../../di/register";
+import {
+  aiLockSnapshot,
+  refuseAIPluginsUnderLock,
+} from "../../domains/ai/ai-switch";
 import { emailRetentionAfterTransform } from "../../domains/email/retention-config";
 import { judgeFieldGroupCyclesAtStart } from "../../domains/field-groups/field-group-cycles";
 import {
@@ -95,6 +99,7 @@ import {
   configurationProblems,
 } from "../../shared/lib/config-problems";
 import { consoleLogger } from "../../shared/types";
+import { isValidatedConfig } from "../../shared/types/config";
 
 import { bundleAndRequire } from "./config-bundler";
 
@@ -935,11 +940,23 @@ async function loadConfigInternal(
 
     // Kept as written: the transformers below receive copies of it
     // (`setupTransformerInput`), and `config` is rebuilt from their result,
-    // so this stays the untransformed config a boot starts from.
-    const appConfig = defineConfig(rawConfig);
+    // so this stays the untransformed config a boot starts from. An export
+    // `defineConfig` already made is taken as it is, since it was validated
+    // and sanitized there and is the config the app's own boot reads; any
+    // other, one the bare `sanitizeConfig` made included, is validated and
+    // sanitized here.
+    const appConfig = isValidatedConfig(rawConfig)
+      ? rawConfig
+      : defineConfig(rawConfig);
     let config = appConfig;
     let deferredExtends: DeferredExtend[] | undefined;
     let fieldsAddedByPlugins: FieldsAddedByPlugins | undefined;
+
+    // AI locked off (`NEXTLY_AI=off`, or the config's `ai: "off"`) refuses a
+    // config listing a plugin that provides AI before any plugin's `setup`
+    // runs, as the boot does, so a command or a reload runs none of its code.
+    const aiLock = aiLockSnapshot(config);
+    refuseAIPluginsUnderLock(config.plugins ?? [], aiLock);
 
     // Resolve (validate + topo order) before running setups, mirroring the
     // runtime boot (register.ts) so both paths agree (D5/D6/D7).
@@ -1016,6 +1033,10 @@ async function loadConfigInternal(
         }
       ).config;
       const transformedPlugins: PluginDefinition[] = transformedConfig.plugins;
+      // A `setup` transformer can add a plugin; the final list is checked
+      // against the lock as it stood before any `setup` ran, so one it added
+      // that provides AI is refused too.
+      refuseAIPluginsUnderLock(transformedPlugins, aiLock);
 
       // Fold plugin contributions. Extend targets that aren't code/plugin
       // entities are DEFERRED (candidate Builder/UI-schema targets) rather than

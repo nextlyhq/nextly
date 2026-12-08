@@ -32,7 +32,61 @@ The Inbox opens on Alerts while Alerts has unread notices, and on For you otherw
 A notice is read when you open it, by clicking it or pressing Enter on it, which also takes you to
 what it is about. Showing a notice in the Inbox never marks it read. **Mark all read** marks every
 unread notice in the tab shown, including those further down than the Inbox shows, and none in the
-other tab. A read notice's menu has **Mark as unread**.
+other tab. A read notice's menu has **Mark as unread**. At the foot of the Inbox, **Open Inbox**
+leads to the Inbox page.
+
+### The Inbox page
+
+The Inbox page, at `/admin/inbox`, keeps every notice you have, not only the newest. It has three
+views:
+
+- **For you** and **Alerts**, as in the Inbox. In Alerts, the open alerts come first, then the fixed
+  ones, each marked "Fixed" with when; a fixed alert leaves the Inbox but stays here.
+- **Done**: the notices you filed away, where **Move back to Inbox** returns them.
+
+Each view is paged, newest first, with the page size the admin's other lists use. You can narrow a
+view to one kind of notice, from the kinds you may receive, and to **Unread only**. Choose notices
+with their boxes to mark them read, unread or Done all at once, or use a notice's own menu.
+
+Opening a notice reads it, as in the Inbox. A notice with nothing to go to opens in place, on the
+page. A row that stands for a group opens to the notices it holds; marking the row read or Done marks
+each of them. Showing the page marks nothing read.
+
+On a phone (narrower than 768px), the Inbox in the menu drawer opens this page rather than a list
+over the drawer.
+
+### Notification settings
+
+In **Account settings › Notifications** (also reached from the Inbox's **Settings** and the Inbox
+page's **Notification settings**), each person chooses, for every kind of notice they may receive,
+whether it reaches them **In the app** and by **Email**. The kinds are listed under For you and
+Alerts. Under Email, the section says how that kind's email is sent: "at once", "if unread after 1
+hour", "at most hourly" or "daily summary". When it is sent is set by the kind, not by the person.
+
+Each switch starts at the kind's default and saves at once, for that person only, on the server. A switch the person never changed keeps following the kind's default, even when a later release changes it.
+**Reset to defaults** puts every kind back.
+
+| Kind                                                | In the app | Email by default     |
+| --------------------------------------------------- | ---------- | -------------------- |
+| Assigned to you, Approved, Changes requested        | on         | on, at once          |
+| Release stopped, Release missed its time (critical) | on         | on, at once          |
+| API key expiring                                    | on         | can't email this one |
+| Someone took over your edit, Invite accepted        | on         | can't email this one |
+
+- **In the app off** hides that kind's notices from your Inbox and its counts. They are still kept,
+  and come back, read or unread as they were, when you turn it on again. Their email still goes if
+  Email is on.
+- **Email off** stops that kind's email to you, including one already waiting to be sent.
+- **A critical alert always reaches you one way.** Turn one of its switches off and the other is
+  locked on, with the reason. A kind that can never be emailed shows "can't email this one"; if it
+  is also critical, In the app is always on.
+- **A workflow email also follows the site's own switch** in that workflow's settings. It is sent
+  only when both are on. Where the site has turned it off in every workflow, the row says "Turned
+  off for this site"; where in some, "Turned off for some workflows".
+
+You are offered only the kinds you may receive. A choice you made for a kind you can no longer
+receive is kept out of the list and ignored, and is used again if you can receive it again. Your
+settings are deleted with your account.
 
 ### Alerts stay until they are fixed
 
@@ -43,8 +97,8 @@ scheduled again, cancelled or published, and an alert whose subject was deleted 
 fixed alert no longer counts toward the Inbox button's number, even if you never read it.
 
 While an alert of a critical kind is open, the Inbox button carries a red mark and says so to screen
-readers ("Inbox, 1 critical alert"), even when nothing is unread. A stopped release and a release
-that missed its time are critical.
+readers ("Inbox, 1 critical alert"), even when nothing is unread. A stopped release, a release
+that missed its time, and email that isn't sending are critical.
 
 ### Who a release alert reaches
 
@@ -71,6 +125,141 @@ dashboard's Needs attention, so an alert and Needs attention agree. One exceptio
 to the exact time it already missed is listed in Needs attention again, but its fixed "missed its time"
 alert doesn't reopen. A release that misses any other time gets a new alert as usual.
 
+### Email isn't sending
+
+While the site's email isn't going out, every super admin and every person who may change the email
+settings has one open alert, "Email isn't sending", linked to the email settings; the Inbox shows when
+it was raised. Queued email (`nextly.email.queue`, and every email Nextly sends itself) raises the
+alert. Email isn't going out when:
+
+- the newest attempt the provider failed came after the newest email that was sent: the provider
+  can't be reached, or refuses the site's key or login. One address the provider refuses, a
+  template that can't be shown, or a queued email the site can no longer read doesn't count, since it
+  says nothing about the provider; or
+- an email has waited more than 15 minutes past its time, which means the queue is behind: usually the
+  site's jobs aren't running (call `/api/jobs/run` every few minutes), or a backlog is more than they
+  get through; or
+- in production, no email provider is set up, so emails are only written to the server log. In
+  development that is the intended setup, and no alert is shown.
+
+The alert says roughly how many emails haven't been sent: "Emails haven't been sent", then "10 or
+more" and "100 or more". It is shown again, unread, only when the number passes 10 or 100, not with
+every email. The dashboard's Needs attention lists the same problem, by the same rule, with the
+exact number up to 99, and "99+" above that. While an outage stays open after its emails were
+cancelled or removed, it lists "1+": at least the email that showed it was never sent.
+
+The site checks at start-up, after every attempt to send a queued email, and on every run of its jobs;
+reading the Inbox checks too. An email sent directly, or the provider's test, runs no check of its
+own: the next run of the jobs, or the next read of the Inbox, sees it.
+A person given the permission while email is still not going out gets the alert at the next check.
+The alert stays open until an email reaches someone after the outage began (a queued email, an email
+sent directly with `nextly.email.send`, or the provider's test from the email settings) and no email is
+waiting past its time. Cancelling the
+emails that failed doesn't fix it, and neither does the site removing them after seven days. Once an
+email has gone out, with no email failed since and none waiting past its time, the alert is fixed for
+everyone, and Needs attention no longer lists it. After you fix the provider, send its test email to
+close the alert without waiting for the next email. A direct send and the provider's test are known from
+the email delivery log: with `email.retention.maxAgeMs: 0` there is no delivery log, so only a queued
+email that goes out ends an outage, and the provider's test can't.
+
+This alert is never emailed, since the email would not arrive, and it can't be turned off in the
+app: in Notification settings its row says "can't email this one", and In the app stays on.
+
+### Who an API key alert reaches
+
+When an API key with an expiry date is 14 days from expiring, the person who created it and every
+super admin get an alert, each their own: "API key "Zapier" expires in 14 days", linked to the key.
+At 3 days the same alert is rewritten to say so, back at the top and unread again, rather than a
+second one arriving. Once the key has expired, it says "API key "Zapier" expired" and stays open.
+Other people, editors included, get none. The number of days is counted when you read the alert, so
+it stays true between checks.
+
+The site's jobs check keys on every run, so an alert arrives on the first run after a key passes
+14 or 3 days. A person made super admin while a key is near its expiry is told on the next run.
+
+The alert is fixed for everyone when the key is revoked. It is also fixed when the key no longer
+expires within 14 days, or no longer exists, on the next jobs run or as soon as someone opens their
+alerts. It is not critical, so it doesn't put the red mark on the Inbox button.
+
+### Who a failed job alert reaches
+
+When a background job fails for good (its attempts are spent), every super admin and everyone who
+may manage background jobs get an alert, each their own: "Job 'email:send' failed: SMTP refused",
+with the first line of the job's last error, credentials and URL queries taken out, at most 200
+characters. Failures of one kind of job group into one row, "3 'email:send' jobs failed". The alert
+links to the Background Jobs screen showing that kind's failed jobs. A failed attempt that will be
+retried tells nobody.
+
+The alert is fixed for everyone when later work under the same dedupe key finishes: the job queued
+again for the same thing ran this time. A job queued without a dedupe key is work of its own, so a
+later job finishing doesn't fix it. Either way, the alert is also fixed once the failed job is no
+longer on the Background Jobs screen: finished and failed jobs are pruned after 7 days unless the site set another window, and the
+alert is fixed as soon as someone opens their alerts after that. It is not critical.
+
+### Who a failed webhook delivery alert reaches
+
+When a webhook delivery fails for good, every super admin and everyone who may manage webhooks get
+an alert, each their own: "A webhook delivery to orders.example.com failed", saying why it will not
+be retried. A delivery fails for good when the address refuses it with a status that is never
+retried (such as a 4xx other than 429), when its retries run out, or when the webhook can't send at all (no
+signing secret, one that can't be read, or an address deliveries may not be sent to). Failures to
+one address group into one row, "3 webhook deliveries failed to orders.example.com". The alert names
+the address's host only, never its path or query, which often carry the receiver's secret, and links
+to the webhook's deliveries.
+
+A delivery ended because its webhook was turned off or deleted tells nobody, and neither does a
+failure that will be retried.
+
+The alert is fixed for everyone when a later delivery to the webhook arrives, or when the webhook is
+turned off or deleted. Asking for a failed delivery to be sent again fixes that delivery's alert, and
+if it fails again, that is a new alert. A webhook turned off some other way is found fixed as soon as
+someone opens their alerts. It is not critical.
+
+Both alerts also declare email, at most once an hour, for when notice emails follow each kind's
+settings; until then, neither is emailed.
+
+### Who an abandoned plugin event alert reaches
+
+When core gives up delivering a plugin's durable event (the subscriber failed every attempt, so it
+won't be tried again), every super admin gets an alert, each their own: "An event to the SEO plugin
+was abandoned". The plugin is named the way the admin's sidebar names it: its label, or the site's
+own label for it, else its name, as the sidebar names it now. Events given up on for one plugin
+group into one row, "2 events to the SEO plugin were abandoned". The alert links to the plugin's
+page, and never repeats what the subscriber threw. Only super admins get it and can read it: not
+people who may change settings, and not anyone granted a `manage-plugin-events` permission a site or
+plugin declares. Someone who stops being a super admin keeps their rows, withheld. A failed attempt
+that will be retried tells nobody. It goes to the Inbox only, never by email.
+
+The alert is fixed for everyone when a later delivery to any of that plugin's subscribers succeeds,
+or when an operator abandons the delivery themselves with `nextly events abandon`. When someone opens
+their alerts, it is also fixed once none of this alert's own deliveries is still given up on, or once
+the site starts without the plugin or with it turned off. Turning the plugin back on doesn't reopen
+it. It is not critical.
+
+Closing is best effort and bounded, so a fixed alert may stay open a little longer. A success or an
+abandon closes at most a thousand of a plugin's open alerts at a time, and stops when its pass runs
+out of time; opening the alerts closes only what it can confirm, in bounded reads. Whatever is left
+closes at the plugin's next success or abandon. An alert is never closed while its problem stands.
+
+### Who is told of a takeover or an accepted invite
+
+When someone takes over a document you were editing, you get a For you item, "Sara took over your
+edit of Homepage", linked to the document. If you still have the document open, its banner tells
+you too. The document is named as you may read it when you open your Inbox: if you may no longer
+read it, the item names nothing, and once the document is deleted the item says so. Taking back
+your own edit, from another tab or through your own API key, tells nobody. When an API key takes
+the document over, the item says "An API key took over your edit".
+
+When someone accepts an invite you sent, you get a For you item, "Lin accepted your invite",
+linked to their user page. An invite sent through an API key counts as sent by the person who made
+the key. You see it only while you may read the users list. An invite sent by the site's own code,
+or before this release, tells nobody when it is accepted, and neither does one whose sender's
+account has been deleted.
+
+Neither can be emailed yet: your notification settings say "can't email this one" for both.
+Saving, publishing or deleting something yourself shows a toast, as before, and never adds anything
+to your Inbox.
+
 ### Done
 
 You can file a notice away as **Done**, so it leaves both tabs and every count. An alert that is
@@ -84,7 +273,8 @@ replaces the old one: the new text, at the top of the list, unread again.
 
 Some kinds of notice group their items, such as failed deliveries to one address. Your unread or
 open items of one group show as one row, marked "grouped", with their count and the newest one's
-time, and they count once. Opening the row reads them all.
+time, and they count once. In the Inbox, opening the row reads them all; on the Inbox page it opens
+to the notices it holds.
 
 Nobody is told about their own action: a notice is never recorded for the person whose act it
 reports.
@@ -94,31 +284,50 @@ browser and on every device you sign in on. The count is asked for again when yo
 admin's browser tab, and every minute while it is open.
 
 A plugin that hides the admin's `notifications` control, through `hide` or `hideDefaults` in its
-`contributes.admin.header`, hides the Inbox button.
+`contributes.admin.header`, hides the Inbox button. The Inbox page still opens at `/admin/inbox`.
 
-Notices are kept for as long as the [activity log](/docs/audit-log) keeps its records (90 days by
-default, set by `audit.retention`), and a person's notices are deleted with their account.
+The Inbox keeps a notice for 90 days after it was last recorded: its first report, its latest
+replacement, or, for an alert, when it was fixed, whichever is latest. A notice marked Done is kept
+for a year from when it was marked Done, and an open alert is kept for as long as it is open. These
+windows are fixed. The [activity log](/docs/audit-log)'s `audit.retention` setting doesn't change
+them, so a site that keeps its activity log forever (`audit.retention: false`), or longer than 90
+days, still has its Inbox cleaned up on these windows. A notice brought back from Done counts as
+recorded at that moment, so its 90 days start again: it shows the time it was brought back and
+moves to the top of its tab. A person's notices are deleted with their account.
 
 ## Reading notices
 
 Over REST, for the signed-in person. The person is always the one signed in: no request can name
 someone else. API keys are refused, since a notice belongs to a person's own inbox.
 
-| Request                                                                                                   | Answer                                                                          |
-| --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| `GET /api/notices?tab=alerts&open=true&page=1&limit=20`                                                   | The standard list envelope, most recently written first. `limit` is at most 100 |
-| `GET /api/notices/count`                                                                                  | `{ "total": 3, "forYou": 2, "alerts": 1, "critical": 1 }`                       |
-| `POST /api/notices/read` with `{ "ids": ["…"] }`, `{ "all": true }` or `{ "all": true, "tab": "alerts" }` | How many were marked. Ids that are not yours are ignored                        |
-| `POST /api/notices/unread` with `{ "ids": ["…"] }`                                                        | How many were made unread again. Ids that are not yours are ignored             |
-| `POST /api/notices/done` with `{ "ids": ["…"] }`                                                          | How many were marked Done. Refused if one of them is an alert still open        |
-| `POST /api/notices/undone` with `{ "ids": ["…"] }`                                                        | How many were moved back from Done                                              |
+| Request                                                                                                   | Answer                                                                           |
+| --------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| `GET /api/notices?tab=alerts&open=true&page=1&limit=20`                                                   | The standard list envelope, most recently written first. `limit` is at most 100  |
+| `GET /api/notices?tab=done&kind=workflows.assigned&unread=true`                                           | The same envelope: one view, one kind, unread only. Its `meta.total` is filtered |
+| `GET /api/notices/count`                                                                                  | `{ "total": 3, "forYou": 2, "alerts": 1, "critical": 1 }`                        |
+| `GET /api/notices/kinds`                                                                                  | The kinds you may receive and show in the app, each `{ key, label, tab }`        |
+| `GET /api/notices/settings`                                                                               | Your notification settings, one row per kind you may receive                     |
+| `PATCH /api/notices/settings` with `{ "kind": "…", "inApp": false }` or `"email"`                         | The kind's row as it now stands. Refused for a critical kind with both off       |
+| `DELETE /api/notices/settings`                                                                            | Every kind back at its defaults                                                  |
+| `POST /api/notices/read` with `{ "ids": ["…"] }`, `{ "all": true }` or `{ "all": true, "tab": "alerts" }` | How many were marked. Ids that are not yours are ignored                         |
+| `POST /api/notices/unread` with `{ "ids": ["…"] }`                                                        | How many were made unread again. Ids that are not yours are ignored              |
+| `POST /api/notices/done` with `{ "ids": ["…"] }`                                                          | How many were marked Done. Refused if one of them is an alert still open         |
+| `POST /api/notices/undone` with `{ "ids": ["…"] }`                                                        | How many were moved back from Done                                               |
 
-`tab` is `for-you` or `alerts`; leave it out for both. `unread=true` lists only unread notices,
-`open=true` only alerts still open, and `done=true` the Done notices instead of the tabs. The count's
+`tab` is `for-you` or `alerts`, or `done` for the Done notices instead of the tabs (`done=true`
+says the same); leave it out for both tabs. Alerts lists open alerts before fixed ones.
+`unread=true` lists only unread notices, `open=true` only alerts still open, and `kind` only one
+kind's notices: a kind you may not receive lists nothing, as a kind with no notices does. With
+`kind`, `group` (a row's `group.key`) lists the notices that row stands for, each on its own. The count's
 `total` is your unread notices in both tabs and `forYou` the unread ones in For you; `alerts` is the
 open alerts and `critical` the open alerts of a critical kind. A group counts once in each.
 
-`tab`, `open`, `done`, the count's fields, `/unread`, `/done` and `/undone`, and the fields below
+A settings row has the kind's `kind`, `label` and `tab`, `critical`, your `inApp` and `email`, its
+`defaults`, `overridden` (whether you set either switch yourself, which "Reset to defaults" undoes), its `emailTiming` (`immediate`, `ifUnread`, `hourly` or `daily`, or `null` for a kind that
+is never emailed), what is `locked`, and `siteEmail` (`on`, `off` or `partly-off`).
+
+`tab`, `open`, `done`, `kind`, `group`, the count's fields, `/kinds`, `/settings`, `/unread`, `/done`
+and `/undone`, and the fields below
 other than `title`, `body`, `kind`, `subject`, `createdAt` and `readAt` are experimental: they may
 change until the Inbox is complete.
 
@@ -161,6 +370,25 @@ const { items: forYouItems } = await nextly.notices.find({
 });
 await nextly.notices.markDone({ userId, ids: [forYouItems[0].id] });
 await nextly.notices.markUndone({ userId, ids: [forYouItems[0].id] });
+
+// Experimental: the kinds the person may receive, and one kind's Done notices.
+const kinds = await nextly.notices.kinds({ userId });
+const doneOfOneKind = await nextly.notices.find({
+  userId,
+  done: true,
+  kind: kinds[0].key,
+});
+
+// Experimental: the person's notification settings.
+// `items`: one row per kind the person may receive, all on one page.
+const { items: settings } = await nextly.notices.settings.get({ userId });
+// `inApp`, `email` or both, as booleans: a change naming neither is refused.
+await nextly.notices.settings.update({
+  userId,
+  kind: "workflows.approved",
+  email: false,
+});
+await nextly.notices.settings.reset({ userId });
 ```
 
 ## Before `nextly migrate`

@@ -12,6 +12,7 @@
 import { expect, type APIRequestContext, type Page } from "@playwright/test";
 
 import { gotoAdmin } from "./support/admin";
+import { OUTLINE_INDENT_PX } from "./support/builder-outline";
 import { LOCK } from "./support/locks";
 import {
   createRuntimeCollection,
@@ -104,7 +105,7 @@ async function drag(
   await page.mouse.down();
   await page.mouse.move(x, y + 12, { steps: 4 });
   await page.mouse.move(
-    x + levels * 20 + (levels ? 6 : 0),
+    x + levels * OUTLINE_INDENT_PX + (levels ? 6 : 0),
     target.y + target.height / 2,
     { steps: 16 }
   );

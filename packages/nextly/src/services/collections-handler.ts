@@ -22,6 +22,8 @@ import {
   type LocalizationSource,
   localizationNow,
 } from "../domains/i18n/localization-source";
+import type { SuggestionAcceptance } from "../domains/i18n/pipeline/acceptance";
+import type { TranslationQueueWorkFilter } from "../domains/i18n/translation-queue-states";
 import { releaseVisibilityFor } from "../domains/releases/release-visibility";
 import { MetaRetentionGate } from "../domains/retention/gate";
 import {
@@ -406,6 +408,19 @@ export class CollectionsHandler {
     params: Parameters<CollectionEntryService["judgeEntryUpdate"]>[0]
   ): Promise<EntryUpdateJudgement> {
     return this.entryService.judgeEntryUpdate(params);
+  }
+
+  /**
+   * Whether this user may update each of these entries of one collection, and
+   * the same of each row once a transaction has locked it, read together: the
+   * one-entry ask's answers, keyed by id. See the mutation service.
+   *
+   * @experimental
+   */
+  judgeEntriesUpdate(
+    params: Parameters<CollectionEntryService["judgeEntriesUpdate"]>[0]
+  ): Promise<Map<string, EntryUpdateJudgement>> {
+    return this.entryService.judgeEntriesUpdate(params);
   }
 
   /**
@@ -898,6 +913,8 @@ export class CollectionsHandler {
     sourceLocales?: boolean;
     /** `"all"`: attach every language's values beside the read's own (`_allLocales`). */
     translations?: "all";
+    /** The translation queue's own condition; see the query service. */
+    translationQueueFilter?: TranslationQueueWorkFilter;
     /** Arbitrary data passed to hooks via context */
     context?: Record<string, unknown>;
     /** The HTTP request behind this operation, when one produced it. */
@@ -1044,6 +1061,8 @@ export class CollectionsHandler {
     wholeDocumentFallback?: boolean;
     /** Attach `_details`; see `CollectionQueryService.getEntry`. */
     details?: boolean;
+    /** See `CollectionEntryService.getEntry`. @internal */
+    otherLanguagesAskedAlone?: boolean;
   }) {
     return this.entryService.getEntry(params);
   }
@@ -1211,6 +1230,12 @@ export class CollectionsHandler {
        */
       restoredFrom?: FieldSources;
       /**
+       * The suggestion this write accepts (see `pipeline/acceptance`).
+       *
+       * @internal
+       */
+      acceptance?: SuggestionAcceptance;
+      /**
        * Set when this write restores a version: held as the working draft, and
        * refused where the document cannot hold one rather than written live.
        */
@@ -1240,6 +1265,9 @@ export class CollectionsHandler {
         // Named for the same reason: dropped, a restore's fields would record
         // no source.
         restoredFrom: params.restoredFrom,
+        // Named for the same reason: dropped, an accepted suggestion would be
+        // recorded as typed, and stay open.
+        acceptance: params.acceptance,
         // Named for the same reason: dropped, a restore could write live.
         requireHeldDraft: params.requireHeldDraft,
         // The API-key scope gates the publish transition; naming it explicitly

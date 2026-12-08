@@ -11,14 +11,12 @@
  * adds it to the media library beside the picture, and leaves the picture as
  * it was; a person who may not add to the library is refused. The picture is
  * read from where the site serves its uploads, which a test has no server
- * for, so that one read is answered from the stored file itself.
+ * for, so that one read is answered by Nextly's own uploads route, as a
+ * site's `/uploads/...` serves it.
  */
 process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
   "test-secret-must-be-at-least-32-characters-long!!";
-
-import { readFile, rmdir } from "node:fs/promises";
-import path from "node:path";
 
 import {
   createTestNextly,
@@ -27,6 +25,7 @@ import {
   type TestNextly,
 } from "@nextlyhq/plugin-sdk/testing";
 import { ServiceContainer } from "nextly";
+import { createUploadsHandlers } from "nextly/api/uploads";
 import { buildClaims, signAccessToken } from "nextly/auth";
 import { defineCollection, text, upload } from "nextly/config";
 import {
@@ -44,14 +43,11 @@ const CSRF = "c".repeat(64);
 const PLUGIN = "@nextlyhq/plugin-seo";
 
 /**
- * The folder an upload's address is read from in a test, as the site serves
- * it: the default local storage keeps `/uploads/…` in `.nextly/uploads`, below
- * the instance's base path and outside `public/`, so an address's path names
- * its file below `.nextly`.
+ * A stored file at its `/uploads/...` path, as the site serves it: through
+ * Nextly's uploads route, which reads it from wherever local storage keeps it.
  */
-function uploadsDir(): string {
-  if (current === undefined) throw new Error("no instance is running");
-  return path.join(current.basePath, ".nextly");
+function servedUpload(pathname: string): Promise<Response> {
+  return createUploadsHandlers().GET(new Request(`${ORIGIN}${pathname}`));
 }
 
 let current: TestNextly | undefined;
@@ -63,20 +59,9 @@ afterEach(async () => {
   for (const id of stored.splice(0)) {
     await current?.nextly.media.delete({ id });
   }
-  const uploads = current === undefined ? undefined : uploadsDir();
+  // The instance's own folder, the uploads below it included, goes with it.
   await current?.destroy();
   current = undefined;
-  if (uploads === undefined) return;
-  // The folders the uploads were put in, where nothing else is left in them.
-  const month = new Date();
-  for (const folder of [
-    `uploads/${String(month.getFullYear())}/${String(month.getMonth() + 1).padStart(2, "0")}`,
-    `uploads/${String(month.getFullYear())}`,
-    "uploads",
-    "",
-  ]) {
-    await rmdir(path.join(uploads, folder)).catch(() => undefined);
-  }
 });
 
 async function boot(
@@ -223,7 +208,7 @@ async function makeShareImage(cookie: string, media: string) {
 
 /**
  * The site serving its uploads: a read of a path the media library stored
- * under `https://example.com` is answered from the stored file. Every other
+ * under `https://example.com` is answered by the uploads route. Every other
  * address is refused, so a read from anywhere else fails the test.
  */
 function serveUploads(status = 200) {
@@ -235,11 +220,7 @@ function serveUploads(status = 200) {
       return new Response(null, { status: 404 });
     }
     if (status !== 200) return new Response(null, { status });
-    return new Response(
-      await readFile(
-        path.join(uploadsDir(), decodeURIComponent(address.pathname))
-      )
-    );
+    return servedUpload(address.pathname);
   });
   return reads;
 }
@@ -330,10 +311,13 @@ describe.each(getConfiguredTestDialects())("social cards (%s)", dialect => {
     });
     const item = made.body.item as { id: string };
 
-    // The file the library holds is the card: read back from where it was
-    // stored, not from what the action said of it.
+    // The file the library holds is the card: read back from where the site
+    // serves it, not from what the action said of it.
     const copy = await t.nextly.media.findByID({ id: item.id });
-    const bytes = await readFile(path.join(uploadsDir(), copy.url));
+    if (copy === null) throw new Error("the card is not in the library");
+    const served = await servedUpload(copy.url);
+    expect(served.status).toBe(200);
+    const bytes = Buffer.from(await served.arrayBuffer());
     const file = await sharp(bytes).metadata();
     expect(file.format).toBe("jpeg");
     expect([file.width, file.height]).toEqual([1200, 630]);

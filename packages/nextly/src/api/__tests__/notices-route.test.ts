@@ -25,6 +25,12 @@ const { requireAuthentication, service } = vi.hoisted(() => ({
     markUnread: vi.fn(async () => 1),
     markDone: vi.fn(async () => 5),
     markUndone: vi.fn(async () => 6),
+    settingsOf: vi.fn(async () => [{ kind: "workflows.assigned" }]),
+    updateSetting: vi.fn(async () => ({ kind: "workflows.assigned" })),
+    resetSettings: vi.fn(async () => 3),
+    kinds: vi.fn(async () => [
+      { key: "workflows.assigned", label: "Assigned to you", tab: "for-you" },
+    ]),
   },
 }));
 
@@ -40,13 +46,20 @@ vi.mock("../../di", () => ({ container: { get: () => service } }));
 const {
   getNotices,
   getNoticeCount,
+  getNoticeKinds,
+  getNoticeSettings,
   markNoticesDone,
   markNoticesRead,
   markNoticesUndone,
   markNoticesUnread,
+  resetNoticeSettings,
+  updateNoticeSetting,
 } = await import("../notices");
 
 const session = { userId: "alice", authMethod: "session" };
+
+/** A group's key as the list gives it: a SHA-256 digest in hex. */
+const GROUP = "a".repeat(64);
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -55,11 +68,21 @@ beforeEach(() => {
 
 const get = (path: string) =>
   new Request(`https://example.test/api/notices${path}`);
-const post = (body: unknown, path = "read") =>
+const post = (body: unknown, path = "read", method = "POST") =>
   new Request(`https://example.test/api/notices/${path}`, {
-    method: "POST",
+    method,
     body: JSON.stringify(body),
     headers: { "Content-Type": "application/json" },
+  });
+const settings = (method: string, body?: unknown) =>
+  new Request("https://example.test/api/notices/settings", {
+    method,
+    ...(body === undefined
+      ? {}
+      : {
+          body: JSON.stringify(body),
+          headers: { "Content-Type": "application/json" },
+        }),
   });
 
 describe("/api/notices", () => {
@@ -99,9 +122,57 @@ describe("/api/notices", () => {
     );
   });
 
+  it("reads the Done view, one kind, unread only and one group, for the signed-in person only", async () => {
+    await getNotices(
+      get("?tab=done&kind=workflows.assigned&unread=true&userId=bob")
+    );
+    expect(service.find).toHaveBeenLastCalledWith({
+      userId: "alice",
+      done: true,
+      kind: "workflows.assigned",
+      unread: true,
+    });
+    await getNotices(
+      get(`?tab=for-you&kind=forms.submitted&group=${GROUP}&userId=bob`)
+    );
+    expect(service.find).toHaveBeenLastCalledWith({
+      userId: "alice",
+      tab: "for-you",
+      kind: "forms.submitted",
+      group: GROUP,
+    });
+  });
+
+  it("keeps reading the Done view by its older spelling, done=true", async () => {
+    await getNotices(get("?done=true&kind=workflows.assigned"));
+    expect(service.find).toHaveBeenLastCalledWith({
+      userId: "alice",
+      done: true,
+      kind: "workflows.assigned",
+    });
+  });
+
+  it("lists the kinds the signed-in person may receive, whatever the query names", async () => {
+    const res = await getNoticeKinds(get("/kinds?userId=bob"));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      items: [
+        { key: "workflows.assigned", label: "Assigned to you", tab: "for-you" },
+      ],
+    });
+    expect(service.kinds.mock.calls).toEqual([["alice"]]);
+    expect(res.headers.get("Cache-Control")).toBe("private, no-store");
+  });
+
   it.each([
     ["open that is not true or false", "?open=1"],
     ["done that is not true or false", "?done=yes"],
+    ["the Done view beside done=false", "?tab=done&done=false"],
+    ["an empty kind", "?kind="],
+    ["a group without its kind", `?group=${GROUP}`],
+    ["a group that is no group's key", "?kind=forms.submitted&group=abc123"],
+    ["a kind longer than any kind's key", `?kind=${"k".repeat(65)}`],
+    ["a tab that does not exist", "?tab=everything"],
   ])("refuses %s", async (_, query) => {
     expect((await getNotices(get(query))).status).toBe(400);
     expect(service.find).not.toHaveBeenCalled();
@@ -226,7 +297,9 @@ describe("/api/notices", () => {
   });
 
   it.each([
-    ["a tab that does not exist", "?tab=done"],
+    // `done` is a view of the list's own (`tab=done`), so a view that does
+    // not exist is spelled otherwise.
+    ["a view that does not exist", "?tab=archived"],
     ["a tab spelled another way", "?tab=For%20you"],
   ])("refuses %s on the list", async (_, query) => {
     expect((await getNotices(get(query))).status).toBe(400);
@@ -253,6 +326,51 @@ describe("/api/notices", () => {
     expect(service.markRead).not.toHaveBeenCalled();
   });
 
+  it("reads, changes and resets the signed-in person's notification settings, whatever the request names", async () => {
+    const read = await getNoticeSettings(
+      new Request("https://example.test/api/notices/settings?userId=bob")
+    );
+    expect(read.status).toBe(200);
+    expect(await read.json()).toMatchObject({
+      items: [{ kind: "workflows.assigned" }],
+    });
+    expect(read.headers.get("Cache-Control")).toBe("private, no-store");
+    expect(service.settingsOf.mock.calls).toEqual([["alice"]]);
+
+    const changed = await updateNoticeSetting(
+      settings("PATCH", { kind: "workflows.assigned", email: false })
+    );
+    expect(changed.status).toBe(200);
+    expect(await changed.json()).toMatchObject({
+      item: { kind: "workflows.assigned" },
+    });
+    expect(service.updateSetting.mock.calls).toEqual([
+      ["alice", "workflows.assigned", { email: false }],
+    ]);
+
+    const reset = await resetNoticeSettings(settings("DELETE"));
+    expect(await reset.json()).toMatchObject({ reset: 3 });
+    expect(service.resetSettings.mock.calls).toEqual([["alice"]]);
+  });
+
+  it.each([
+    [
+      "another person's id",
+      { kind: "workflows.assigned", email: false, userId: "bob" },
+    ],
+    ["no switch", { kind: "workflows.assigned" }],
+    ["no kind", { email: false }],
+    [
+      "a switch that is not true or false",
+      { kind: "workflows.assigned", email: "off" },
+    ],
+  ])("refuses a settings change naming %s", async (_, body) => {
+    expect((await updateNoticeSetting(settings("PATCH", body))).status).toBe(
+      400
+    );
+    expect(service.updateSetting).not.toHaveBeenCalled();
+  });
+
   it("refuses an API key on every route, before reading anything", async () => {
     // Notices are a person's own inbox in the admin; a key has none.
     requireAuthentication.mockResolvedValue({
@@ -262,6 +380,13 @@ describe("/api/notices", () => {
     for (const res of [
       await getNotices(get("")),
       await getNoticeCount(get("/count")),
+      await getNoticeKinds(get("/kinds")),
+      await getNoticeSettings(get("/settings")),
+      await updateNoticeSetting(
+        settings("PATCH", { kind: "workflows.assigned", email: false })
+      ),
+      await resetNoticeSettings(settings("DELETE")),
+      await getNotices(get("?tab=done&kind=workflows.assigned&unread=true")),
       await markNoticesRead(post({ all: true })),
       await markNoticesRead(post({ all: true, tab: "alerts" })),
       await markNoticesUnread(post({ ids: ["n1"] }, "unread")),
@@ -275,6 +400,10 @@ describe("/api/notices", () => {
     }
     expect(service.find).not.toHaveBeenCalled();
     expect(service.counts).not.toHaveBeenCalled();
+    expect(service.kinds).not.toHaveBeenCalled();
+    expect(service.settingsOf).not.toHaveBeenCalled();
+    expect(service.updateSetting).not.toHaveBeenCalled();
+    expect(service.resetSettings).not.toHaveBeenCalled();
     expect(service.markRead).not.toHaveBeenCalled();
     expect(service.markUnread).not.toHaveBeenCalled();
     expect(service.markDone).not.toHaveBeenCalled();

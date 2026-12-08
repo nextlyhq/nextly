@@ -1,5 +1,15 @@
 import { MUST_CHANGE_PASSWORD_CHALLENGE } from "../auth/pipeline/must-change-password";
-import { collectPluginAuditKinds } from "../domains/audit/plugin-audit-kinds";
+import {
+  collectPluginAuditFilters,
+  publishPluginAuditFilters,
+} from "../domains/audit/plugin-audit-filters";
+import {
+  collectPluginAuditKinds,
+  pluginAuditKindsPublished,
+  publishPluginAuditKinds,
+  reportIgnoredAuditLabels,
+  type PublishedPluginAuditKind,
+} from "../domains/audit/plugin-audit-kinds";
 import {
   assertModuleKeysFit,
   assertModuleNames,
@@ -126,6 +136,10 @@ export function assertPluginManifests(plugins: PluginDefinition[]): void {
   // manifest said it would keep, and nothing says so until it is needed.
   // The SAME call the provider makes, so resolution cannot accept a
   // declaration the provider would refuse.
+  // The Type and label each kind declares are published once all are
+  // checked, so the rows of a kind are read under the Type its plugin gave it,
+  // and a kind declared the older way, under "Data and system".
+  const published = new Map<string, PublishedPluginAuditKind>();
   for (const plugin of plugins) {
     // Disabled plugins are skipped, as `collectHookPoints` skips them: a
     // plugin that is off contributes no `ctx.audit`, so there is no trail for
@@ -139,7 +153,28 @@ export function assertPluginManifests(plugins: PluginDefinition[]): void {
       declared,
       plugin.name
     );
+    for (const [kind, entry] of pluginAuditKindsPublished(declared)) {
+      published.set(kind, entry);
+    }
+    // A label with no Type is ignored rather than refused; said once here,
+    // where the declaration is read, rather than on every write.
+    reportIgnoredAuditLabels(plugin.name, declared);
   }
+  publishPluginAuditKinds(published);
+  // The filters plugins add to the Activity log, checked and published for
+  // the same reason: a filter on a column no filter may match is a
+  // configuration error, named at start rather than on the first read.
+  publishPluginAuditFilters(
+    plugins.flatMap(plugin =>
+      plugin.enabled === false || !plugin.contributes?.audit?.filters
+        ? []
+        : collectPluginAuditFilters(
+            pluginAdminSlug(plugin.name),
+            plugin.contributes.audit.filters,
+            plugin.name
+          )
+    )
+  );
   // Before anything reads it. A `clientConfig` that cannot be delivered is a
   // configuration error like an incompatible version, so it belongs with the
   // other fail-fast checks rather than surfacing when the admin first asks for

@@ -11,6 +11,8 @@ import type {
 import type { AuthorableFieldConfig } from "../collections/fields/types/plugin-field";
 import type { JsonValue as JobJsonValue } from "../direct-api/types/jobs";
 import type { GeneratedTypes } from "../direct-api/types/shared";
+import type { PluginAuditFilterDeclaration } from "../domains/audit/plugin-audit-filters";
+import type { PluginAuditKindDeclaration } from "../domains/audit/plugin-audit-kinds";
 import type { RegisteredEmailProvider } from "../domains/email/provider-definition";
 import type { EmailSampleRecords } from "../domains/email/sample-records";
 import type { WrittenDocument } from "../domains/email/written/document";
@@ -69,11 +71,16 @@ export interface PluginPermission {
    */
   danger?: boolean;
   /**
-   * The preset roles (`admin`, `editor`, `author`, `viewer`) that may hold
-   * this permission, each still by its own rule (only Admin takes a
-   * plugin's permission, and Viewer its `read`). `[]` keeps it from every
-   * preset, so only a role granted it by name holds it: for a permission
-   * that opens private data. Left out, every preset's own rule decides.
+   * The preset roles (`admin`, `editor`, `author`, `viewer`) this permission
+   * is for. Each one named takes it as its own meaning allows: an Editor or an
+   * Author takes a plugin's permission it is named for, though an Author never
+   * takes `manage` and a Viewer takes only a `read`. On a collection's
+   * resource, a named role takes it only if the site opens that collection to
+   * the role too, so closing the collection closes the permission. Re-applied at every
+   * seeding, so a site that adds the plugin later, or upgrades, gets the same
+   * grants. `[]` keeps it from every preset, so only a role granted it by name
+   * holds it: for a permission that opens private data. Left out, only Admin
+   * takes a plugin's permission, and Viewer its `read`.
    *
    * @experimental
    */
@@ -1197,9 +1204,26 @@ export interface PluginContributions<W extends AnyWidget = AnyWidget> {
   limits?: Record<string, LimitRule>;
 }
 
-/** @experimental `contributes.audit`: the kinds a plugin writes. */
+/**
+ * @experimental `contributes.audit`: the kinds a plugin writes, and the
+ * filters it adds to the Activity log.
+ */
 export interface PluginAuditDeclaration {
-  kinds: Array<{ kind: string; metadataKeys?: string[] }>;
+  /**
+   * Each kind with the metadata keys it may carry and, together, the Type its
+   * rows are filed under and a label in plain words. A kind declared without
+   * them is filed under "Data and system" by its raw name; once any kind gives
+   * them, every kind must, or the app refuses to start.
+   */
+  kinds: PluginAuditKindDeclaration[];
+  /**
+   * @experimental Filters this plugin adds to the Activity log's agent
+   * filter, each matching one of the columns that record who stood behind a
+   * row (the agent's name, the credential, the door, the agent session). The
+   * log's read takes each as `<plugin>.<name>`. A filter on any other column
+   * is refused when the app starts.
+   */
+  filters?: PluginAuditFilterDeclaration[];
 }
 
 /** @experimental One entry of `contributes.hookPoints`. */

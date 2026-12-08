@@ -65,6 +65,13 @@ export function nextlyJobsMysqlColumns() {
 
     lastError: text("last_error"),
 
+    // See `./postgres.ts`: a running job's cancel mark, and the list of
+    // person actions as JSON text.
+    cancelRequestedAt: datetime("cancel_requested_at", { fsp: 3 }),
+    // See `./postgres.ts`. The width of `dedupe_key`, whose value it holds.
+    releasedDedupeKey: varchar("released_dedupe_key", { length: 191 }),
+    personActions: text("person_actions"),
+
     createdAt: datetime("created_at", { fsp: 3 })
       .$defaultFn(() => new Date())
       .notNull(),

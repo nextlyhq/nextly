@@ -20,13 +20,73 @@ import type { NextlyServiceConfig } from "../../di/register";
 import { eventLanguage } from "../../hooks/hook-language";
 import { entryHeading } from "../../lib/entry-heading";
 import type {
-  ActivityLogAction,
+  RecordedActivityAction,
   ActivityLogService,
+  ActivitySubjectKind,
   ActivityWriteDb,
 } from "../../services/dashboard/activity-log-service";
 import { computeChangedFields } from "../webhooks/envelope";
 
+import {
+  keepDeclaredFacts,
+  type ActivityKindDeclaration,
+} from "./activity-types";
 import { recordableActor } from "./record-settings-activity";
+import {
+  countRunWrite,
+  currentSystemRun,
+  isSystemActor,
+  recordSystemWriteOnce,
+  type RunWriteVerb,
+} from "./system-run";
+
+/** What an entry's or a Single's row may say about its save. */
+const CONTENT_ROW_FACTS = [
+  "changedFields",
+  "published",
+  "publishedWithEdits",
+  "locales",
+  "shared",
+] as const;
+
+/**
+ * The content rows these recorders write, by `subject_kind`, with their Type,
+ * label and facts: the one home of what these kinds of row are. Every row
+ * here is Content, whoever wrote it; an agent's save is found by its Source,
+ * not by a Type of its own.
+ */
+export const CONTENT_ACTIVITY_KINDS = {
+  collection: {
+    type: "content",
+    label: "Entries",
+    facts: CONTENT_ROW_FACTS,
+  },
+  single: {
+    type: "content",
+    label: "Singles",
+    facts: CONTENT_ROW_FACTS,
+  },
+} as const satisfies Record<
+  Exclude<ActivitySubjectKind, "settings">,
+  ActivityKindDeclaration
+>;
+
+/** A content row's kind: an entry of a collection, or a Single. */
+type ContentActivityKind = keyof typeof CONTENT_ACTIVITY_KINDS;
+
+/**
+ * The metadata a content row keeps: its kind's declared facts, any other key
+ * dropped and reported, the row still written.
+ */
+function contentRowFacts(
+  kind: ContentActivityKind,
+  metadata: Record<string, unknown> | undefined
+): Record<string, unknown> | undefined {
+  return keepDeclaredFacts(metadata, CONTENT_ACTIVITY_KINDS[kind].facts, {
+    trail: "activity",
+    kind,
+  });
+}
 
 /**
  * What a write did to whether its document is live, as the write path knows it.
@@ -81,7 +141,7 @@ export function publishesDocument(facts: PublicationFacts): boolean {
 export interface RecordMutationActivityInput {
   /** The language this write was made in; see `RecordMutationEventArgs`. */
   locale?: string | null;
-  action: ActivityLogAction;
+  action: RecordedActivityAction;
   /** Collection slug the entry belongs to. */
   collection: string;
   entryId?: string;
@@ -198,12 +258,86 @@ export function willRecordMutationActivity(
   collection: string,
   actor?: RequestActor | null
 ): actor is RequestActor & { id: string } {
+  // Inside a system run the write is counted, not given a row of its own, so
+  // there are no changed fields to work out.
+  if (currentSystemRun() !== undefined) return false;
   // Whether an actor belongs in the trail is `recordableActor`'s question,
   // asked rather than restated: this file carried its own copy of the rule and
   // the two had to be widened together, which is the drift that docblock warns
   // about. What is local here is the collection's visibility.
   if (!recordableActor(actor)) return false;
   return !collectionViews().hidden.has(collection);
+}
+
+/**
+ * Whether a write took its live document out of live: it was published, and
+ * the write names a status it leaves it in that is not. A write that names no
+ * status after it (a content edit, where an omitted status means the status
+ * stays) left it as it was. A restore is an edit, never an unpublish.
+ */
+function unpublishes(publication: PublicationFacts): boolean {
+  const after = publication.statusAfter;
+  return (
+    publication.restores !== true &&
+    publication.statusBefore === "published" &&
+    typeof after === "string" &&
+    after !== "published"
+  );
+}
+
+/** The verb a run counts an entry's or a Single's write as. */
+function runVerbOf(
+  action: RecordedActivityAction,
+  publication: PublicationFacts | undefined
+): RunWriteVerb {
+  switch (action) {
+    case "create":
+      return "created";
+    case "delete":
+      return "deleted";
+    case "read":
+      return "read";
+    default:
+      if (publication !== undefined && publishesDocument(publication)) {
+        return "published";
+      }
+      return publication !== undefined && unpublishes(publication)
+        ? "unpublished"
+        : "updated";
+  }
+}
+
+/**
+ * What a write the trail gives no row of its own becomes: counted into the
+ * run it was made in, or, for the site's own write outside any run, the one
+ * System row its place gets this start. `true` when the write was settled
+ * here, so the caller writes nothing more.
+ */
+async function settleSystemWrite(
+  db: () => ActivityWriteDb,
+  write: {
+    action: RecordedActivityAction;
+    collection: string;
+    subject: "collection" | "single";
+    publication?: PublicationFacts;
+    actor?: RequestActor | null;
+  }
+): Promise<boolean> {
+  const verb = runVerbOf(write.action, write.publication);
+  const run = currentSystemRun();
+  if (run !== undefined) {
+    await countRunWrite(run, verb, write.collection);
+    return true;
+  }
+  if (!isSystemActor(write.actor)) return false;
+  const service = registeredActivityLogService();
+  if (!service) return true;
+  await recordSystemWriteOnce(
+    `${write.subject}:${write.collection}:${verb}`,
+    { verb, collection: write.collection },
+    row => service.logActivityInTx(db(), row)
+  );
+  return true;
 }
 
 /**
@@ -220,7 +354,7 @@ export function willRecordMutationActivity(
  * the same things in the same shape.
  */
 function updateMetadata(input: {
-  action: ActivityLogAction;
+  action: RecordedActivityAction;
   /** Absent when the write could not assemble its documents: no fields are named. */
   data?: Record<string, unknown>;
   previous?: Record<string, unknown> | null;
@@ -298,12 +432,27 @@ export async function recordMutationActivity(
   db: () => ActivityWriteDb,
   input: RecordMutationActivityInput
 ): Promise<void> {
+  // A hidden collection's writes are nobody's row, in a run or out of one.
+  if (collectionViews().hidden.has(input.collection)) return;
+  if (
+    await settleSystemWrite(db, {
+      action: input.action,
+      collection: input.collection,
+      subject: "collection",
+      ...(input.publication === undefined
+        ? {}
+        : { publication: input.publication }),
+      actor: input.actor,
+    })
+  ) {
+    return;
+  }
   if (!willRecordMutationActivity(input.collection, input.actor)) return;
 
   const service = registeredActivityLogService();
   if (!service) return;
 
-  const metadata = rowMetadata(input);
+  const metadata = contentRowFacts("collection", rowMetadata(input));
   // No name or email is passed: the write resolves both from the account under
   // the same lock that decides whether it still exists. The alternative — the
   // session's copy, carried down from the request — is a snapshot taken before
@@ -386,6 +535,8 @@ export interface RecordSingleActivityInput {
 export function willRecordSingleActivity(
   actor?: RequestActor | null
 ): actor is RequestActor & { id: string } {
+  // Inside a system run the save is counted, with no fields to compare.
+  if (currentSystemRun() !== undefined) return false;
   return (
     recordableActor(actor) !== null &&
     registeredActivityLogService() !== undefined
@@ -409,17 +560,33 @@ export async function recordSingleActivity(
   db: () => ActivityWriteDb,
   input: RecordSingleActivityInput
 ): Promise<void> {
+  if (
+    await settleSystemWrite(db, {
+      action: "update",
+      collection: input.slug,
+      subject: "single",
+      ...(input.publication === undefined
+        ? {}
+        : { publication: input.publication }),
+      actor: input.actor,
+    })
+  ) {
+    return;
+  }
   const actor = recordableActor(input.actor);
   if (!actor) return;
   const service = registeredActivityLogService();
   if (!service) return;
-  const metadata = rowMetadata({
-    action: "update",
-    data: input.data,
-    previous: input.previous,
-    componentRows: input.componentRows,
-    publication: input.publication,
-  });
+  const metadata = contentRowFacts(
+    "single",
+    rowMetadata({
+      action: "update",
+      data: input.data,
+      previous: input.previous,
+      componentRows: input.componentRows,
+      publication: input.publication,
+    })
+  );
   await service.logActivityInTx(db(), {
     actorType: actor.type,
     userId: actor.id,

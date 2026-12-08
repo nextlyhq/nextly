@@ -68,6 +68,7 @@ import {
   publishValueRefusal,
   type PublishPartsRequest,
 } from "../../domains/collections/services/publish-parts";
+import type { UpdateDryRun } from "../../domains/collections/services/update-dry-run";
 import type { DynamicCollectionService } from "../../domains/dynamic-collections";
 import type { SanitizedLocalizationConfig } from "../../domains/i18n/config/types";
 import { EVERY_LOCALE } from "../../domains/i18n/locale-selector";
@@ -75,6 +76,7 @@ import {
   type LocalizationSource,
   localizationNow,
 } from "../../domains/i18n/localization-source";
+import type { SuggestionAcceptance } from "../../domains/i18n/pipeline/acceptance";
 import {
   readInFirstPublishedLanguage,
   readOfEveryLanguage,
@@ -324,6 +326,7 @@ export class CollectionEntryService extends BaseService {
     translationStatus?: boolean;
     where?: unknown;
     translations?: "all";
+    otherLanguagesAskedAlone?: boolean;
   }) {
     return readLanguagesFor(
       this.localization,
@@ -374,7 +377,12 @@ export class CollectionEntryService extends BaseService {
       hookExemptRead?: HookExemptRead;
     } /** The sort, offset and hidden fields, as the query service reads them. */ & Pick<
       Parameters<CollectionQueryService["listEntries"]>[0],
-      "sort" | "offset" | "unknownSort" | "hiddenFields" | "countUpTo"
+      | "sort"
+      | "offset"
+      | "unknownSort"
+      | "hiddenFields"
+      | "countUpTo"
+      | "translationQueueFilter"
     >
   ): Promise<CollectionServiceResult<PaginatedResponse<unknown>>> {
     return (
@@ -549,6 +557,14 @@ export class CollectionEntryService extends BaseService {
     translations?: "all";
     /** Attach `_details`; see `CollectionQueryService.getEntry`. */
     details?: boolean;
+    /**
+     * A read of every translation judged in `locale` alone, each other
+     * language asked alone and withheld where refused (`readLanguagesFor`).
+     * The translation page's read only.
+     *
+     * @internal
+     */
+    otherLanguagesAskedAlone?: boolean;
   }) {
     // Rules are judged in the languages the read was asked in, `locale=all`
     // included; the query reads what that request stands for.
@@ -846,6 +862,19 @@ export class CollectionEntryService extends BaseService {
   }
 
   /**
+   * Whether this user may update each of these entries, and the same of each
+   * row once a transaction has locked it, read together: the one-entry ask's
+   * answers, keyed by id. See the mutation service.
+   *
+   * @experimental
+   */
+  judgeEntriesUpdate(
+    params: Parameters<CollectionMutationService["judgeEntriesUpdate"]>[0]
+  ): Promise<Map<string, EntryUpdateJudgement>> {
+    return this.mutationService.judgeEntriesUpdate(params);
+  }
+
+  /**
    * Whether this caller may make a write naming `nextStatus` of the entry: the
    * lifecycle gate an update asks, only where it moves the row into or out of
    * published, judged without writing. See the mutation service.
@@ -1023,6 +1052,12 @@ export class CollectionEntryService extends BaseService {
        */
       restoredFrom?: FieldSources;
       /**
+       * The suggestion this write accepts (see `pipeline/acceptance`).
+       *
+       * @internal
+       */
+      acceptance?: SuggestionAcceptance;
+      /**
        * Set when this write restores a version: held as the working draft, and
        * refused where the document cannot hold one rather than written live.
        */
@@ -1032,6 +1067,11 @@ export class CollectionEntryService extends BaseService {
        * publish/unpublish transition gate judges the key's OWN grants.
        */
       authenticatedScope?: AuthenticatedScope;
+      /**
+       * @experimental Make the update and roll it back, answering what it
+       * would store (see `update-dry-run`).
+       */
+      dryRun?: UpdateDryRun;
     },
     body: Record<string, unknown>,
     depth?: number
@@ -1057,7 +1097,10 @@ export class CollectionEntryService extends BaseService {
       writeLanguagesFor(this.localization, params.locale),
       () => this.mutationService.updateEntry(params, sent, depth)
     );
-    await this.afterWriteIfRecorded(result, params.disableRevalidate);
+    // A dry run committed nothing, so nothing follows it.
+    if (result.dryRun !== true) {
+      await this.afterWriteIfRecorded(result, params.disableRevalidate);
+    }
     return result;
   }
 

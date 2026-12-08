@@ -1,6 +1,7 @@
 import { mkdtemp, mkdir, writeFile, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -562,6 +563,51 @@ describe("refused-claim", () => {
     expect(hit.message).toContain('"No SaaS"');
     expect(hit.message).toContain("MIT licensed, self-hosted");
   });
+});
+
+describe("refused-claim in the Activity log's docs", () => {
+  /**
+   * The log, its page, filters and export are described as included, and nothing about them,
+   * longer retention or streaming included, is promised free for all time. The two phrases are
+   * written out here rather than read from the check's list, so deleting either from that list
+   * fails this. The pages are this repository's own, read from disk at their own paths, so a
+   * change to which files the check reads that drops this folder fails it too.
+   */
+  const PAGES = ["index.mdx", "recorded.mdx", "export.mdx", "append-only.mdx"];
+  const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
+  const pages = async () =>
+    Object.fromEntries(
+      await Promise.all(
+        PAGES.map(async name => {
+          const rel = `docs/audit-log/${name}`;
+          return [rel, await readFile(join(repoRoot, rel), "utf-8")];
+        })
+      )
+    );
+  // The repository's own exemptions, as the real run reads them: the grants page quotes SQL that
+  // names row-level security, which is allowlisted there by its lines.
+  const allowlist = async () =>
+    JSON.parse(await readFile(join(repoRoot, "scripts/docs-claims-allowlist.json"), "utf-8"));
+  const refused = findings => findings.filter(f => f.check === "refused-claim");
+
+  it("passes the pages as they are", async () => {
+    expect(refused(await findingsFor(await pages(), { allowlist: await allowlist() }))).toEqual([]);
+  });
+
+  it.each(["The log stays free forever.", "Longer retention is always free."])(
+    "fires on %s added to any of the pages, on its line",
+    async sentence => {
+      const tree = await pages();
+      for (const rel of Object.keys(tree)) {
+        const page = `${tree[rel]}\n${sentence}\n`;
+        const line = page.split("\n").length - 1;
+        const hits = refused(
+          await findingsFor({ ...tree, [rel]: page }, { allowlist: await allowlist() })
+        );
+        expect(hits.map(f => [f.file, f.line])).toEqual([[rel, line]]);
+      }
+    }
+  );
 });
 
 describe("naming-rule", () => {

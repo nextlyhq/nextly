@@ -143,6 +143,7 @@ export { nextlyJobsPg as nextlyJobs } from "../jobs/postgres";
 // Each person's own notices; in the bundle for the reason the releases note
 // above gives — this map is what the push creates.
 export { nextlyNoticesPg as nextlyNotices } from "../notices/postgres";
+export { nextlyNoticeSettingsPg as nextlyNoticeSettings } from "../notice-settings/postgres";
 // Each reader's pinned entries and dashboard preferences; in the bundle for
 // the reason the releases note above gives — this map is what the push
 // creates.
@@ -166,6 +167,7 @@ export { nextlyVersionViewsPg as nextlyVersionViews } from "../version-views/pos
 export { nextlyReviewStatesPg as nextlyReviewStates } from "../review-states/postgres";
 export { nextlyTranslationProvenancePg as nextlyTranslationProvenance } from "../translation-provenance/postgres";
 export { nextlyTranslationSourcesPg as nextlyTranslationSources } from "../translation-sources/postgres";
+export { nextlyTranslationSuggestionsPg as nextlyTranslationSuggestions } from "../translation-suggestions/postgres";
 export { nextlyWorkflowSettingsPg as nextlyWorkflowSettings } from "../workflow-settings/postgres";
 export { nextlyScheduleWindowsPg as nextlyScheduleWindows } from "../schedule-windows/postgres";
 // The record of content events; in the bundle so freshPushSchema creates the

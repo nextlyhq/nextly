@@ -30,7 +30,86 @@ export interface PageForms {
    * `missing`, and the block then draws nothing.
    */
   describe(form: FormReference): Promise<FormDrawing | FormUnavailableDrawing>;
+  /**
+   * The page's own way to take its forms' posts, where its route can run
+   * one: each form posts to the page it is on, and a send refused there
+   * draws the page again with every refused field and the visitor's answers,
+   * with or without a script. Absent, forms post to {@link action}, and a
+   * refusal names its first refused field alone.
+   *
+   * A form with a file field always posts to {@link action}.
+   *
+   * @experimental Settles with the page's own form posts.
+   */
+  readonly send?: PageFormSend;
 }
+
+/**
+ * The page's own way to take a post: the server function that takes it, and
+ * the address the page is served at, as a browser reaches it.
+ *
+ * @experimental Settles with the page's own form posts.
+ */
+export interface PageFormSend {
+  readonly action: FormSendAction;
+  /** The page's own address, its app's base path included. */
+  readonly page: string;
+}
+
+/**
+ * A server function taking a form's post on its own page: the state the
+ * form was last drawn with, and what was posted; what to draw next.
+ *
+ * @experimental Settles with the page's own form posts.
+ */
+export type FormSendAction = (
+  previous: FormSendState,
+  posted: FormData
+) => Promise<FormSendState>;
+
+/**
+ * What a form's post on its own page came to, as the form draws it. `null`
+ * before any post.
+ *
+ * - `refused`: every field refused, in the order drawn, and what the visitor
+ *   sent for each field the form can fill again.
+ * - `go`: where the visitor goes now, the receiver's own answer: the form
+ *   saying it was sent, closed or failing, or another page. Only where a
+ *   script runs; with none, the page answers with a redirect there.
+ *
+ * Plain data, since it is written into the page that answers the post.
+ *
+ * @experimental Settles with the page's own form posts.
+ */
+export type FormSendState =
+  | null
+  | {
+      readonly kind: "refused";
+      readonly refused: readonly FormRefusedAnswer[];
+      readonly answers: Readonly<Record<string, readonly string[]>>;
+    }
+  | { readonly kind: "go"; readonly location: string };
+
+/**
+ * One field a send was refused for: its place among the fields the form
+ * draws, its name, and the reason its form's provider gave.
+ *
+ * @experimental Settles with the page's own form posts.
+ */
+export interface FormRefusedAnswer {
+  readonly field: number;
+  readonly name: string;
+  readonly message: string;
+}
+
+/**
+ * The hidden field a form's own script-run copy posts, so the page answers it
+ * with where to go rather than a redirect, which a script-run send would
+ * follow without the page's own navigation.
+ *
+ * @experimental Settles with the page's own form posts.
+ */
+export const FORM_SCRIPT_FIELD = "_script";
 
 /**
  * A form a block picked from a provider: the provider's id and its own
@@ -108,6 +187,7 @@ export interface FormFieldDrawing {
     readonly image?: string;
     /** An icon drawn above a radio's or a checkbox's label (`"lucide:star"`). */
     readonly icon?: string;
+    readonly keepInPlace?: boolean;
   }[];
   /**
    * How a radio's or a checkbox's choices sit: one under another (`list`,

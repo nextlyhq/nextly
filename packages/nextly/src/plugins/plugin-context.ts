@@ -96,6 +96,7 @@ import type { OpenTransactionProbe } from "../shared/lib/open-transaction";
 import { runInPluginTransaction } from "../shared/lib/plugin-transaction-scope";
 import {
   type AfterCommitAdapter,
+  adapterAfterCommit,
   afterCommit as holdUntilCommit,
   runAdapterTransaction,
 } from "../shared/lib/run-adapter-transaction";
@@ -137,6 +138,7 @@ import {
   type PluginJobsNamespace,
 } from "./jobs/plugin-jobs";
 import { createPluginLimits } from "./limits/plugin-limits";
+import { CORE_SECRETS_OWNER } from "./permissions/collect-permissions";
 import { createPluginAudit } from "./plugin-audit-provider";
 import { getPluginAuthApi, getPluginAuthApiFor } from "./plugin-auth-provider";
 import { createPluginCache, type PluginCacheApi } from "./plugin-cache";
@@ -163,9 +165,11 @@ import { createPluginSettings } from "./plugin-settings-provider";
 import { toPluginSingleRecord, wrapSinglesForPlugin } from "./plugin-singles";
 import type { PluginSinglesService } from "./plugin-singles";
 import { isInPluginNamespace } from "./plugin-slug";
+import { usersForPlugin, type PluginUserService } from "./plugin-users";
 import {
-  PLUGIN_VERSIONS_READS,
+  pluginVersionReads,
   pluginVersionWrites,
+  type PluginVersionReads,
   type PluginVersionWrites,
 } from "./plugin-versions";
 import {
@@ -638,8 +642,11 @@ export interface PluginActionRegistry {
  *
  *     // Register hooks
  *     nextly.hooks.on('beforeCreate', 'posts', async (context) => {
- *       // Validate that author exists
- *       const author = await users.findById(context.data.authorId, {});
+ *       // Validate that author exists, read as the plugin itself: a call
+ *       // naming nobody is a signed-out visitor's, and is refused.
+ *       const author = await users.findById(context.data.authorId, {
+ *         as: 'system',
+ *       });
  *       if (!author) {
  *         // A NextlyError, not a plain one: a plain Error reads as a crash and
  *         // its message is replaced before the caller sees it.
@@ -664,20 +671,6 @@ export interface PluginActionRegistry {
  * so a plugin is handed a facade of these methods (`methodFacade`) and
  * nothing else.
  */
-const PLUGIN_USER_METHODS = [
-  "create",
-  "findById",
-  "listUsersByIds",
-  "findByEmail",
-  "listUsers",
-  "update",
-  "delete",
-  "authenticate",
-  "changePassword",
-  "hasPassword",
-  "updateProfile",
-] as const satisfies readonly (keyof UserService)[];
-
 const PLUGIN_EMAIL_METHODS = [
   "send",
   "sendWithTemplate",
@@ -691,10 +684,7 @@ const PLUGIN_EMAIL_METHODS = [
 ] as const satisfies readonly (keyof EmailService)[];
 
 /** @experimental `ctx.services.users`: the plugin view of the user service. */
-export type PluginUserService = Pick<
-  UserService,
-  (typeof PLUGIN_USER_METHODS)[number]
->;
+export type { PluginUserService } from "./plugin-users";
 /** @experimental `ctx.services.media`. */
 export type { PluginMediaService } from "./plugin-media";
 // `ctx.files` and what its calls take and answer, under the names the
@@ -752,16 +742,14 @@ export type QueuedEmailChangeHandler = (
   context: { db: PluginTransaction; transaction: PluginCollectionTransaction }
 ) => void | Promise<void>;
 /** `ctx.services.versions`. */
-export type PluginVersionsService = Pick<
-  VersionsService,
-  (typeof PLUGIN_VERSIONS_READS)[number]
-> &
+export type PluginVersionsService = PluginVersionReads &
   PluginVersionWrites & {
     /**
      * A subject's content events (a document's or a release's),
      * filtered by kind and part, newest first, as `{ items, meta }`; the next
-     * page passes the last item's id as `before`. Runs as the system unless
-     * `opts` names a user (`as: "user"`), who is then judged as REST judges them.
+     * page passes the last item's id as `before`. Checked: as the user `opts`
+     * names (`as: "user"`), judged as REST judges them, or as a visitor when it
+     * names nobody; `as: "system"` runs as the system.
      */
     listEvents(
       subject: ContentEventSubject,
@@ -876,7 +864,8 @@ export interface PluginContext {
   services: {
     /**
      * Collection service for CRUD on dynamic collections. Access methods accept
-     * `ServiceOpts` (`as`/`user`) — secure-by-default; no-user runs as system.
+     * `ServiceOpts` (`as`/`user`): checked by default, as the user named or a
+     * visitor when none is; `as: "system"` runs as the system.
      */
     collections: PluginCollectionService;
     /**
@@ -2973,7 +2962,7 @@ export function createPluginContext(
   // core's for a context built without one. The boot-time name, not the
   // mutable one: a plugin renaming itself in `init` onto a listed name must
   // not reach that name's secrets or webhook types.
-  const owner = plugin === undefined ? "nextly" : bootNameOf(plugin);
+  const owner = plugin === undefined ? CORE_SECRETS_OWNER : bootNameOf(plugin);
 
   const filterRegistry = getFilterRegistry();
   filterRegistry.setLogger(logger);
@@ -3136,7 +3125,7 @@ export function createPluginContext(
       // access like `versions` below, so a context built by a caller that
       // never manages users asks nothing of the service it was handed.
       get users() {
-        return methodFacade(userService.forPlugins(), PLUGIN_USER_METHODS);
+        return usersForPlugin(userService.forPlugins());
       },
       media: mediaForPlugin(mediaService),
       // A plugin's keys are its own: scoped to its name, so two plugins, or a
@@ -3193,7 +3182,7 @@ export function createPluginContext(
       get versions() {
         const versions = getServiceFn("versionsService");
         return Object.freeze({
-          ...methodFacade(versions, PLUGIN_VERSIONS_READS),
+          ...pluginVersionReads(() => versions),
           ...pluginVersionWrites(() => versions, pluginName),
           listEvents: readEventsForPlugin,
         });
@@ -3390,8 +3379,10 @@ function emitAfterCommit(
   }
   // Held while the calling flow is inside a transaction, run now (before
   // this returns) when it is not: the adapter's own rule for what runs after
-  // a commit, so a plugin's event and core's after-commit work agree.
-  void adapter().afterCommit(deliver, error => {
+  // a commit, so a plugin's event and core's after-commit work agree,
+  // delivered outside an in-transaction handler that emitted it, as that work
+  // is.
+  void adapterAfterCommit(adapter(), deliver, error => {
     logger.error("A plugin's event could not be delivered after commit", {
       error: error instanceof Error ? error.message : String(error),
     });

@@ -162,12 +162,13 @@ function FormChoices(props: FieldSettingsControlProps): JSX.Element {
     (next: KitOption[]) => {
       setRows(next);
       const options = next.map(
-        ({ label, value, description, image, icon }) => ({
+        ({ label, value, description, image, icon, keepInPlace }) => ({
           label,
           value,
           ...(description === undefined ? {} : { description }),
           ...(image === undefined ? {} : { image }),
           ...(icon === undefined ? {} : { icon }),
+          ...(keepInPlace === undefined ? {} : { keepInPlace }),
         })
       );
       const form = fromPanelField({ ...field, options });
@@ -217,6 +218,9 @@ function FormChoices(props: FieldSettingsControlProps): JSX.Element {
           }}
           // A value is taken from its label until the author asks to see it.
           valuesSwitch
+          // A choice may keep its place only while the choices are shuffled;
+          // its place is kept, unread, while they aren't.
+          keepInPlace={listed && extras.shuffleChoices === true}
         />
       </fieldset>
       {listed && <ChoiceExtrasSettings {...props} />}
@@ -350,7 +354,7 @@ function ChoiceExtrasSettings(props: FieldSettingsControlProps): JSX.Element {
       <Toggle
         id={`${field.id}-shuffle`}
         label="Shuffle choices"
-        help="Each visitor sees the choices in a new order. “Other” stays last."
+        help="Each visitor sees the choices in a new order. Choices kept in place and “Other” stay where they are."
         checked={extras.shuffleChoices === true}
         readOnly={readOnly}
         // Off is stored as nothing, as a field saved before the setting is.

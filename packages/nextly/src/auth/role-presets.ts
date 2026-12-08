@@ -15,6 +15,7 @@
  * @module auth/role-presets
  */
 
+import { APP_OWNER } from "../plugins/permissions/collect-permissions";
 import { isSystemResource } from "../schemas/_zod/rbac";
 
 /**
@@ -67,11 +68,11 @@ const READ_ONLY_ACTIONS = new Set(["read"]);
 
 /**
  * System resources whose read the Viewer preset does not take: the staff
- * accounts and the API keys. Reading them tells who can sign in and what each
- * key may do, which is not content, and a person given Viewer to look at a
- * site's content has no need of it.
+ * accounts, the API keys and the Activity log. Reading them tells who can
+ * sign in, what each key may do and what everyone did, which is not content,
+ * and a person given Viewer to look at a site's content has no need of it.
  */
-const VIEWER_WITHHELD_READS = new Set(["users", "api-keys"]);
+const VIEWER_WITHHELD_READS = new Set(["users", "api-keys", "activity-log"]);
 
 /**
  * The slugs of the built-in preset roles, the names a collection's
@@ -188,9 +189,26 @@ export function resolvePreset<P extends PresetPermission>(
   return permissions.filter(permission => {
     const opened = reach.presetsFor(permission);
     if (opened !== undefined && !opened.has(preset.slug)) return false;
-    return preset.grants(permission, {
+    // A plugin's permission whose `presets` name this preset is meant for it,
+    // so the preset's blanket "not a plugin's permission" gives way: an Editor
+    // or an Author takes a plugin's "Use AI" that names them. The preset's own
+    // meaning still decides the rest: an author never takes `manage`, a viewer
+    // only a read. A permission the app's config declares keeps the rule it
+    // had: its `presets` only narrow.
+    const named =
+      permission.owner !== null &&
+      permission.owner !== APP_OWNER &&
+      opened !== undefined;
+    // A plugin may spell its action in any case ("Manage"); the preset's own
+    // meaning is written in lower case, so a named permission is judged by
+    // its action lower-cased, or an Author would take a "Manage" it never
+    // takes as "manage". The stored spelling is left as it is.
+    const judged = named
+      ? { ...permission, action: permission.action.toLowerCase() }
+      : permission;
+    return preset.grants(judged, {
       isSystem: isSystemResource(permission.resource),
-      isPlugin: permission.owner !== null,
+      isPlugin: permission.owner !== null && !named,
       isWorkflow: isWorkflow(permission),
     });
   });

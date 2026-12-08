@@ -308,3 +308,44 @@ describe("forms writes, against a choice sending what the Other tick sends", () 
     ).not.toThrow();
   });
 });
+
+describe("forms writes, with a choice kept in place", () => {
+  const withKept = (keepInPlace: unknown) => ({
+    fields: [
+      {
+        type: "radio",
+        name: "answer",
+        label: "Answer",
+        shuffleChoices: true,
+        options: [
+          { label: "Yes", value: "yes" },
+          { label: "None of the above", value: "none", keepInPlace },
+        ],
+      },
+    ],
+  });
+
+  it("stores the choice's place as it is given", () => {
+    const data = withKept(true);
+    expect(() => run(data, "update")).not.toThrow();
+    expect(data.fields[0]!.options[1]).toEqual({
+      label: "None of the above",
+      value: "none",
+      keepInPlace: true,
+    });
+  });
+
+  it("refuses a place that isn't a yes or a no, naming the choices", () => {
+    const error = rejectionFrom(withKept("yes"), "create");
+    expect(NextlyError.is(error)).toBe(true);
+    expect(
+      (error as { publicData?: { errors?: unknown[] } }).publicData?.errors
+    ).toEqual([
+      {
+        path: "fields.0.options.1.keepInPlace",
+        code: "KEEP_IN_PLACE_INVALID",
+        message: "Whether a choice keeps its place must be true or false",
+      },
+    ]);
+  });
+});

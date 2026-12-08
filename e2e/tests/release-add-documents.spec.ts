@@ -221,11 +221,10 @@ test("opens as a sheet from the right with the release beside it, narrows by chi
     await expect(
       chips.getByRole("button", { name: "All collections" })
     ).toHaveAttribute("aria-pressed", "true");
-    await chips.getByRole("button", { name: "Posts" }).click();
-    await expect(chips.getByRole("button", { name: "Posts" })).toHaveAttribute(
-      "aria-pressed",
-      "true"
-    );
+    await chips.getByRole("button", { name: "Posts", exact: true }).click();
+    await expect(
+      chips.getByRole("button", { name: "Posts", exact: true })
+    ).toHaveAttribute("aria-pressed", "true");
     await expect(
       dialog.getByRole("checkbox", { name: `Release e2e author ${stamp}` })
     ).toHaveCount(0);
@@ -235,7 +234,9 @@ test("opens as a sheet from the right with the release beside it, narrows by chi
       rows
         .getByRole("listitem")
         .filter({ has: page.getByRole("checkbox", { name }) })
-        .locator('[data-slot^="badge"]');
+        // The badge itself, "badge" or "badge.<status>", not the dot inside
+        // a status badge ("badge-dot").
+        .locator('[data-slot="badge"], [data-slot^="badge."]');
     await expect(stateOf(`Release e2e ${stamp}-a`)).toHaveText("Draft");
     await expect(stateOf(`Release e2e ${stamp}-b`)).toHaveText("Changed");
     await expectNoAxeViolations(page, { include: '[role="dialog"]' });

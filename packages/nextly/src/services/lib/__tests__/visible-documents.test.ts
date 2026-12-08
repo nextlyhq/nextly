@@ -44,8 +44,10 @@ vi.mock("../../../domains/singles/services/single-document-access", () => ({
     resolveSingleDocumentId(...args) as unknown,
 }));
 
+import { NextlyError } from "../../../errors/nextly-error";
 import {
   resolveDocumentVisibilityScope,
+  settleVisibleDocuments,
   visibleDocuments,
   type DocumentVisibilityScope,
 } from "../document-visibility";
@@ -233,6 +235,57 @@ describe("collection rows", () => {
       caller,
       "en"
     );
+  });
+});
+
+describe("a group whose read failed", () => {
+  const settled = async (rows: ReturnType<typeof row>[]) =>
+    settleVisibleDocuments(
+      rows,
+      r => ({
+        kind: "collection" as const,
+        slug: r.scopeSlug,
+        entryId: r.entryId,
+        locale: r.locale,
+      }),
+      caller,
+      await scopeNow()
+    );
+  /** A refusal wrapping a rule that could not run, as a transaction re-wraps it. */
+  const refusalOverCouldNotRun = () =>
+    NextlyError.forbidden({
+      cause: NextlyError.ruleCouldNotRun({ subject: "posts" }),
+    });
+
+  it("reads a refusal that arrives as an error as an answer, not a failure", async () => {
+    readableDocumentIds.mockRejectedValue(NextlyError.forbidden());
+
+    const result = await settled([row({ entryId: "e1", locale: "en" })]);
+
+    expect(result.visible).toEqual([]);
+    expect(result.failed).toEqual([]);
+  });
+
+  it("reports a refusal that carries a rule that could not run in its causes", async () => {
+    const error = refusalOverCouldNotRun();
+    readableDocumentIds.mockRejectedValue(error);
+
+    const result = await settled([row({ entryId: "e1", locale: "en" })]);
+
+    expect(result.visible).toEqual([]);
+    expect(result.failed).toEqual([{ slug: "posts", locale: "en", error }]);
+  });
+
+  it("still ends the plain walk with the rule that could not run", async () => {
+    readableDocumentIds.mockRejectedValue(refusalOverCouldNotRun());
+
+    await expect(
+      asDocuments(
+        [row({ entryId: "e1", locale: "en" })],
+        caller,
+        await scopeNow()
+      )
+    ).rejects.toMatchObject({ code: "RULE_COULD_NOT_RUN" });
   });
 });
 

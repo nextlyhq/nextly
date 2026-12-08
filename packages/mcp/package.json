@@ -34,6 +34,7 @@
   },
   "devDependencies": {
     "@modelcontextprotocol/client": "2.4.0",
+    "@modelcontextprotocol/ext-tasks": "0.2.3",
     "@nextlyhq/tsconfig": "workspace:*",
     "@types/node": "^22.20.5",
     "nextly": "workspace:*",

@@ -8,6 +8,9 @@ import { z } from "zod";
 
 import { defineOperation, type OperationDefinition } from "../definition";
 
+/** A plan with nothing in it, for the fixtures whose own code no test here calls. */
+const UNCHANGED_PLAN = { steps: [], triggers: [], target: {} };
+
 /** A complete read: every field filled, valid on its own. */
 export function readOperation(
   overrides: Partial<OperationDefinition> = {}
@@ -15,6 +18,7 @@ export function readOperation(
   return {
     ...defineOperation({
       id: "posts.list",
+      version: 1,
       command: ["posts", "list"],
       aliases: [],
       summary: "List posts",
@@ -37,6 +41,10 @@ export function readOperation(
       exitCodes: [],
       source: { kind: "core" },
       stability: "experimental",
+      // A read needs no plan; this one has one, so a test that makes it a
+      // writer changes only the fact it is about.
+      plan: () => Promise.resolve(UNCHANGED_PLAN),
+      run: () => Promise.resolve({ items: [] }),
     }),
     ...overrides,
   };
@@ -64,6 +72,8 @@ export function writeOperation(
     },
     permission: { kind: "permission", name: "publish-posts" },
     dryRun: true,
+    plan: () => Promise.resolve(UNCHANGED_PLAN),
+    run: () => Promise.resolve({ id: "128" }),
     ...overrides,
   });
 }
@@ -74,6 +84,7 @@ export const BULK_THRESHOLD = 25;
 /** Shaped like the content update: a draft write that bulk raises to `change`. */
 export const contentUpdateLike = defineOperation({
   id: "content.update",
+  version: 1,
   command: ["content", "update"],
   aliases: [],
   summary: "Update entries",
@@ -112,6 +123,8 @@ export const contentUpdateLike = defineOperation({
   exitCodes: [],
   source: { kind: "core" },
   stability: "experimental",
+  plan: () => Promise.resolve(UNCHANGED_PLAN),
+  run: () => Promise.resolve({ updated: 1 }),
 });
 
 /** The settings that guard sign-in and security. */
@@ -126,6 +139,7 @@ const SECURITY_KEYS: ReadonlySet<string> = new Set([
  */
 export const settingsSetLike = defineOperation({
   id: "settings.set",
+  version: 1,
   command: ["settings", "set"],
   aliases: [],
   summary: "Change a setting",
@@ -161,6 +175,8 @@ export const settingsSetLike = defineOperation({
   exitCodes: [],
   source: { kind: "core" },
   stability: "experimental",
+  plan: () => Promise.resolve(UNCHANGED_PLAN),
+  run: () => Promise.resolve({ key: "site.title" }),
 });
 
 /**
@@ -169,6 +185,7 @@ export const settingsSetLike = defineOperation({
  */
 export const activityDeleteLike = defineOperation({
   id: "activity.delete",
+  version: 1,
   command: ["activity", "delete"],
   aliases: [],
   summary: "Delete the activity log",
@@ -193,4 +210,6 @@ export const activityDeleteLike = defineOperation({
   exitCodes: [],
   source: { kind: "core" },
   stability: "experimental",
+  plan: () => Promise.resolve(UNCHANGED_PLAN),
+  run: () => Promise.resolve({ deleted: 0 }),
 });

@@ -33,9 +33,19 @@ import { detectIsCi } from "@nextlyhq/telemetry/ci";
 import type { Command } from "commander";
 import pc from "picocolors";
 
-import type { DatabasePlace } from "../shared/lib/database-place";
+import {
+  settingsDisagreement,
+  type DatabasePlace,
+} from "../shared/lib/database-place";
 
-import { databaseTarget, type DatabaseTarget } from "./database-target";
+import {
+  databaseTarget,
+  databaseText,
+  type DatabaseTarget,
+} from "./database-target";
+import { databaseSettingsDisagree } from "./errors/areas/database";
+import type { CliError } from "./errors/cli-error";
+import { recordRunRefusal, startRunWithoutRefusal } from "./errors/run-refusal";
 
 /** The modes a run can be in, as Next.js names them. */
 export const CLI_MODES = ["development", "production", "test"] as const;
@@ -116,6 +126,7 @@ export function loadCliEnvironment(
   // A run starts here: its line is printed, and its database judged, once a run.
   modeLinePrinted = false;
   decided = undefined;
+  startRunWithoutRefusal();
   current = {
     mode,
     folder,
@@ -250,6 +261,15 @@ export function runDatabasePlace(): DatabasePlace | undefined {
 }
 
 /**
+ * The database this run uses, as the run's line names it: the same one answer the line and
+ * `runDatabasePlace` read, for a caller that reports it elsewhere (the JSON document's `target`).
+ * `undefined` when no environment was loaded.
+ */
+export function runDatabaseTarget(): Readonly<DatabaseTarget> | undefined {
+  return runDatabase();
+}
+
+/**
  * The line naming the database a run is about to use, where it is, the
  * run's mode and where its URL came from:
  * `● local · /srv/app/data/nextly.db · SQLite (development; DATABASE_URL from .env)`
@@ -264,12 +284,32 @@ export function modeLine(): string | undefined {
   if (!current || !database) return undefined;
   const facts = `(${current.mode}; DATABASE_URL ${sourceOf(current, "DATABASE_URL")})`;
   if (database.kind === "none") return `● no database ${facts}`;
-  const where = database.dialect
-    ? `${database.target} · ${database.dialect}`
-    : database.target;
+  const where = databaseText(database);
   return database.place === "local"
     ? `● local · ${where} ${facts}`
     : `● LIVE database ${where} ${facts}`;
+}
+
+/**
+ * The run's refusal where `DB_DIALECT` and `DATABASE_URL` name different databases
+ * (`settingsDisagreement`), recorded so the run ends with it, exit 2; undefined where they agree.
+ * Asked by every step that comes before a command uses its database: its first line, which is not
+ * printed for such settings (it could only name a database the command will not open), its
+ * settings check, which reports the refusal as the command reports a missing setting (in the
+ * error shape, or in the document `--json` asks for), and its connection, which throws it before
+ * the driver is loaded, so no SQLite file named after a server's address is created. Only in a
+ * run the program started; an app's own start reads the settings its own way.
+ */
+export function runSettingsRefusal(): CliError | undefined {
+  if (!current) return undefined;
+  const disagreement = settingsDisagreement({
+    url: process.env.DATABASE_URL,
+    dialect: process.env.DB_DIALECT,
+  });
+  if (disagreement === undefined) return undefined;
+  const refusal = databaseSettingsDisagree(disagreement);
+  recordRunRefusal(refusal);
+  return refusal;
 }
 
 /** What a live database's line adds, outside a deploy pipeline. */
@@ -331,9 +371,12 @@ export function announceStart(line: string): void {
  * that reaches a database names the database, whether it is on this machine,
  * the mode it runs in and where its URL came from, and a command that does
  * not stays as quiet as it was. A live database outside a deploy pipeline
- * gets a second line saying how to mark a development copy.
+ * gets a second line saying how to mark a development copy. Settings that
+ * name two different databases get no line: the step that checks them next
+ * refuses them (`runSettingsRefusal`).
  */
 export function announceMode(): void {
+  if (runSettingsRefusal() !== undefined) return;
   if (modeLinePrinted || !writeModeLine) return;
   const line = modeLine();
   if (line === undefined) return;

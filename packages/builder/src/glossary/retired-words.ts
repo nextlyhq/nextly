@@ -148,11 +148,11 @@ const SET_NOUN =
  * the text doesn't say which.
  */
 const HEADER_FOOTER_PLACES = [
-  "packages/plugin-page-builder/src/admin/editor/set-",
-  "packages/plugin-page-builder/src/admin/editor/new-set-dialog.tsx",
-  "packages/plugin-page-builder/src/admin/editor/region-card.tsx",
-  "packages/plugin-page-builder/src/admin/editor/header-footer-group.tsx",
-  "packages/plugin-page-builder/src/admin/editor/editor-top-bar.tsx",
+  "packages/plugin-page-builder/src/admin/editor/header-footer/set-",
+  "packages/plugin-page-builder/src/admin/editor/header-footer/new-set-dialog.tsx",
+  "packages/plugin-page-builder/src/admin/editor/header-footer/region-card.tsx",
+  "packages/plugin-page-builder/src/admin/editor/header-footer/header-footer-group.tsx",
+  "packages/plugin-page-builder/src/admin/editor/top-bar/editor-top-bar.tsx",
   "packages/plugin-page-builder/src/admin/layout-area-client.ts",
   "packages/plugin-page-builder/src/admin/layout-writes-client.ts",
   "packages/plugin-page-builder/src/layout-writes-route.ts",
@@ -260,7 +260,7 @@ const COMPONENT_FIELDS =
 
 /** The Page settings tab of a page's own extra fields, now "More details". */
 const PAGE_SETTINGS_DIALOG =
-  "packages/plugin-page-builder/src/admin/editor/settings-dialog.tsx";
+  "packages/plugin-page-builder/src/admin/editor/page-settings/settings-dialog.tsx";
 
 /**
  * "bind" and its forms; "Upper bound", "lower bound" and "bound by" are

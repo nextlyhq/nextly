@@ -13,10 +13,7 @@
  *
  * @module domains/releases/releases-repository
  */
-import type {
-  TransactionContext,
-  TransactionOptions,
-} from "@nextlyhq/adapter-drizzle/types";
+import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
 import { NextlyError } from "../../errors";
 import { getNextlyLogger } from "../../observability/logger";
@@ -44,6 +41,7 @@ import { rowLockServer } from "../audit/audit-log-writer";
 import type { OperationalNoticeKind } from "../notices/notice-kinds";
 import {
   NoticesService,
+  noticeDedupeKey,
   type NoticesDb,
   type NoticesWriter,
 } from "../notices/notices-service";
@@ -72,6 +70,7 @@ import {
   SYSTEM_RELEASE_EVENT_ACTOR,
   type ReleaseEventActor,
   type ReleaseEventInput,
+  type ReleaseStopReason,
   type LockingReadTx,
   type ReleaseEventTx,
   type ReleaseRunHistory,
@@ -161,12 +160,7 @@ export type ReleasesDbApi = Omit<VersionsDbApi, "select"> & {
    * always has a transaction. An optional member would buy nothing and would
    * hand every caller a silent non-atomic fallback to forget about.
    */
-  transaction<T>(
-    work: (tx: ReleasesTxApi) => Promise<T>,
-    // Only the adapter's own retry of a lost race, which MySQL reports as a
-    // deadlock: a transaction that can run again whole may ask for it.
-    options?: Pick<TransactionOptions, "retryCount">
-  ): Promise<T>;
+  transaction<T>(work: (tx: ReleasesTxApi) => Promise<T>): Promise<T>;
   // The rest of the notices service's surface, which owners' notices are
   // recorded through; only the adapter satisfies this port, and it has each.
 } & Pick<NoticesDb, "dialect" | "tableExists" | "upsert" | "getDrizzle">;
@@ -252,11 +246,39 @@ const USER_ID_CHUNK = 500;
 const PUBLISHER_CHUNK = 100;
 
 /**
- * How many times a chunk of the publishers' alerts runs again after losing a
- * race to another run of the same job: MySQL picks one of the two as a
- * deadlock's loser, each time after the adapter's wait, so a few suffice.
+ * The publishers' job's people, in the order of their alerts' unique key
+ * (the notice's dedupe key, a hex digest), as the unique index stores them.
+ *
+ * Two runs of the job at once write the same alerts. On MySQL a run whose
+ * insert meets the other's uncommitted row waits for a shared lock that also
+ * covers the gap before that row; were the other run's next insert to fall
+ * in that gap, it would wait on the first in turn, and MySQL would end one of
+ * them as a deadlock. Written in key order, every later insert lands after
+ * the row being waited on, never in the gap before it, so the waiting run
+ * only waits. The order of the writes changes nothing else, on any dialect.
  */
-const PUBLISHER_CHUNK_RETRIES = 3;
+function inUniqueKeyOrder<TData>(
+  kind: OperationalNoticeKind<TData>,
+  input: Pick<ReleasePublisherAlertsInput, "releaseId" | "occurrence">,
+  userIds: readonly string[]
+): string[] {
+  // The key `NoticesService.record` writes: the person, the kind and its
+  // subject type, the release and the occurrence.
+  const keyed = userIds.map(userId => ({
+    userId,
+    key: noticeDedupeKey({
+      userId,
+      kind: kind.key,
+      subjectType: kind.subjectType,
+      subjectId: input.releaseId,
+      occurrence: input.occurrence,
+    }),
+  }));
+  // Lowercase hex, so code-unit order is the index's order under MySQL's
+  // case-insensitive collations and under a binary one alike.
+  keyed.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  return keyed.map(entry => entry.userId);
+}
 
 /**
  * Of these people, the ones whose account still exists, read on `tx` or the
@@ -295,6 +317,11 @@ export interface BlockRequest {
    * schedule does.
    */
   revision?: number;
+  /**
+   * Why the caller is stopping this release, for its `release.stopped`
+   * webhook event only: the stop itself is the same whatever the reason.
+   */
+  reason?: ReleaseStopReason;
 }
 
 /** The document a member points at. */
@@ -1651,6 +1678,8 @@ export class ReleasesRepository {
           payload: { scheduledAt: isoOf(entry.scheduledAt) },
           fromState: "scheduled",
           toState: "blocked",
+          // The caller's reason, carried to the stop's webhook event.
+          stopReason: entry.reason,
         });
         // Stopped, the release is no longer overdue: an overdue alert it had
         // is fixed with the stop, which leaves the new stopped alert open.
@@ -1956,24 +1985,26 @@ export class ReleasesRepository {
         occurrence: input.occurrence,
       }))
     );
-    const untold = publishers.filter(
-      userId => !(told.get(input.releaseId)?.has(userId) ?? false)
+    const untold = inUniqueKeyOrder(
+      kind,
+      input,
+      publishers.filter(
+        userId => !(told.get(input.releaseId)?.has(userId) ?? false)
+      )
     );
     if (untold.length === 0) return 0;
     // The alerts first, a chunk of people per transaction, each committed
     // and none holding the release's lock: however many publishers a site
     // has, nothing that schedules, cancels or runs the release waits on this
     // fan-out, and a job stopped part-way leaves its chunks told, which its
-    // retry then passes over.
+    // retry then passes over. Written in the alerts' key order
+    // ({@link inUniqueKeyOrder}), so two runs at once wait on each other
+    // rather than deadlock on MySQL.
     let newlyTold = 0;
     for (let at = 0; at < untold.length; at += PUBLISHER_CHUNK) {
       const chunk = untold.slice(at, at + PUBLISHER_CHUNK);
-      // Two runs of the job at once can lose a race on MySQL's notice rows,
-      // which it reports as a deadlock and rolls the chunk back whole; run
-      // again, each person already told is passed over, so none is told twice.
-      newlyTold += await this.db.transaction(
-        tx => this.recordPublishers(tx, kind, input, snapshot.data, chunk),
-        { retryCount: PUBLISHER_CHUNK_RETRIES }
+      newlyTold += await this.db.transaction(tx =>
+        this.recordPublishers(tx, kind, input, snapshot.data, chunk)
       );
     }
     // Then one short transaction that takes the release's row lock before it

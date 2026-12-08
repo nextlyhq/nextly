@@ -41,6 +41,7 @@ import { and, asc, count, desc, eq, inArray, isNull } from "drizzle-orm";
 
 import { getMediaStorage } from "@nextly/storage";
 
+import { withoutFingerprint } from "../domains/media/hash-backfill/without-fingerprint";
 import {
   inFolderTreeTransaction,
   lockMediaFolders,
@@ -661,7 +662,8 @@ export class MediaFolderService extends BaseService {
             updatedAt: new Date(),
           },
           subfolders,
-          mediaFiles,
+          // Without each file's fingerprint, as every media read hands it out.
+          mediaFiles: mediaFiles.map(withoutFingerprint),
           breadcrumbs,
           meta: {
             total,

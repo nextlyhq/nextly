@@ -169,7 +169,7 @@ describe.each(getConfiguredTestDialects())(
         ],
       });
       await seedPermissionsAndRolePresets();
-      trusted = new Nextly();
+      trusted = new Nextly({ overrideAccess: true });
       // The install's first account holds super-admin.
       const made = await trusted.users.create({
         email: "owner@closed.test",

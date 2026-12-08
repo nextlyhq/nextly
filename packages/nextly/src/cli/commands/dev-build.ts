@@ -129,6 +129,20 @@ interface SyncStatementsRun {
 }
 
 /**
+ * The CLI logger as the services a sync builds take one: their info and debug lines go to the
+ * CLI's debug channel, shown under `--verbose` alone, so a sync's output stays its own summary;
+ * warnings and errors are shown as the CLI shows its own.
+ */
+function quietServiceLogger(logger: CommandContext["logger"]): ServiceLogger {
+  return {
+    info: (msg: string) => logger.debug(msg),
+    warn: (msg: string) => logger.warn(msg),
+    error: (msg: string) => logger.error(msg),
+    debug: (msg: string) => logger.debug(msg),
+  };
+}
+
+/**
  * Runs a sync's own schema statements (the `user_ext` table's, the drop of an orphan's table) in
  * order and returns what a report calls each one that ran. Each waits for a table another session
  * is using in its own tries on one connection (`runStatementsInTries`), bounded by
@@ -259,12 +273,7 @@ export async function claimDeclaredOwners(
   const { logger } = context;
   const { config } = configResult;
   const live = adapter as unknown as DrizzleAdapter;
-  const serviceLogger: ServiceLogger = {
-    info: (msg: string) => logger.debug(msg),
-    warn: (msg: string) => logger.warn(msg),
-    error: (msg: string) => logger.error(msg),
-    debug: (msg: string) => logger.debug(msg),
-  };
+  const serviceLogger = quietServiceLogger(logger);
   const sources = pluginEntitySources(config.plugins ?? []);
   await new SingleRegistryService(live, serviceLogger).claimDeclared(
     config.singles.map(({ slug }) => ({
@@ -301,12 +310,7 @@ export async function syncCollections(
 
   // Create sync service with adapter cast to DrizzleAdapter
   // The CLIDatabaseAdapter is compatible with DrizzleAdapter interface
-  const serviceLogger: ServiceLogger = {
-    info: (msg: string) => logger.debug(msg),
-    warn: (msg: string) => logger.warn(msg),
-    error: (msg: string) => logger.error(msg),
-    debug: (msg: string) => logger.debug(msg),
-  };
+  const serviceLogger = quietServiceLogger(logger);
 
   const syncService = new CollectionSyncService(
     adapter as unknown as DrizzleAdapter,
@@ -425,12 +429,7 @@ export async function syncSingles(
   logger.info("Syncing singles...");
 
   // Create service logger
-  const serviceLogger: ServiceLogger = {
-    info: (msg: string) => logger.debug(msg),
-    warn: (msg: string) => logger.warn(msg),
-    error: (msg: string) => logger.error(msg),
-    debug: (msg: string) => logger.debug(msg),
-  };
+  const serviceLogger = quietServiceLogger(logger);
 
   const singleRegistry = new SingleRegistryService(
     adapter as unknown as DrizzleAdapter,
@@ -554,12 +553,7 @@ export async function syncComponents(
   logger.info("Syncing components...");
 
   // Create service logger
-  const serviceLogger: ServiceLogger = {
-    info: (msg: string) => logger.debug(msg),
-    warn: (msg: string) => logger.warn(msg),
-    error: (msg: string) => logger.error(msg),
-    debug: (msg: string) => logger.debug(msg),
-  };
+  const serviceLogger = quietServiceLogger(logger);
 
   const componentRegistry = new FieldGroupRegistryService(
     adapter as unknown as DrizzleAdapter,
@@ -686,12 +680,7 @@ export async function syncUserFields(
   logger.info("Syncing user fields...");
 
   // Create service logger
-  const serviceLogger: ServiceLogger = {
-    info: (msg: string) => logger.debug(msg),
-    warn: (msg: string) => logger.warn(msg),
-    error: (msg: string) => logger.error(msg),
-    debug: (msg: string) => logger.debug(msg),
-  };
+  const serviceLogger = quietServiceLogger(logger);
 
   const drizzleAdapter = adapter as unknown as DrizzleAdapter;
   const dialect = drizzleAdapter.getCapabilities().dialect;
@@ -833,87 +822,93 @@ export async function performPermissionSeeding(
   try {
     const drizzleAdapter = adapter as unknown as DrizzleAdapter;
 
-    // Adapt the CLI logger to the ServiceLogger interface expected by the
-    // PermissionSeedService. Routing info/debug to the CLI's debug channel
-    // keeps the seeding output concise during dev startup.
-    const serviceLogger: ServiceLogger = {
-      info: (msg: string) => logger.debug(msg),
-      warn: (msg: string) => logger.warn(msg),
-      error: (msg: string) => logger.error(msg),
-      debug: (msg: string) => logger.debug(msg),
-    };
+    // Info and debug go to the CLI's debug channel, keeping the seeding
+    // output concise during dev startup.
+    const serviceLogger = quietServiceLogger(logger);
 
-    const permissionSeedService = new PermissionSeedService(
-      drizzleAdapter,
-      serviceLogger
+    // The seeding retires the stored permission answers and publishes the role
+    // version through the service container's adapter, and the services it
+    // builds log through the container's logger. A CLI process registers
+    // neither, so both are lent for the seeding: without them every write
+    // reported a failed retirement, and every service fell back to a console
+    // logger that prints its debug lines on standard output.
+    const { withCommandServicesLent } = await import(
+      "../utils/lend-command-services"
     );
-
-    // Seed system permissions (users, roles, permissions, media, settings, email-*)
-    const systemResult = await permissionSeedService.seedSystemPermissions();
-
-    // Seed collection permissions (4 CRUD each)
-    const collectionResult =
-      await permissionSeedService.seedAllCollectionPermissions();
-
-    // Seed single permissions (read/update each)
-    const singleResult = await permissionSeedService.seedAllSinglePermissions();
-
-    // Auto-assign newly created permissions to super_admin role
-    const allNewIds = [
-      ...systemResult.newPermissionIds,
-      ...collectionResult.newPermissionIds,
-      ...singleResult.newPermissionIds,
-    ];
-
-    if (allNewIds.length > 0) {
-      await permissionSeedService.assignNewPermissionsToSuperAdmin(allNewIds);
-    }
-
-    // Log summary
-    const totalCreated =
-      systemResult.created + collectionResult.created + singleResult.created;
-    const totalTotal =
-      systemResult.total + collectionResult.total + singleResult.total;
-
-    if (totalCreated > 0) {
-      const parts: string[] = [];
-      if (systemResult.created > 0) {
-        parts.push(`${systemResult.created} system`);
-      }
-      if (collectionResult.created > 0) {
-        parts.push(`${collectionResult.created} collection`);
-      }
-      if (singleResult.created > 0) {
-        parts.push(`${singleResult.created} single`);
-      }
-
-      logger.success(
-        `Permissions: ${parts.join(" + ")} permission(s) created (${totalTotal} total)`
+    await withCommandServicesLent(drizzleAdapter, serviceLogger, async () => {
+      const permissionSeedService = new PermissionSeedService(
+        drizzleAdapter,
+        serviceLogger
       );
 
+      // Seed system permissions (users, roles, permissions, media, settings, email-*)
+      const systemResult = await permissionSeedService.seedSystemPermissions();
+
+      // Seed collection permissions (4 CRUD each)
+      const collectionResult =
+        await permissionSeedService.seedAllCollectionPermissions();
+
+      // Seed single permissions (read/update each)
+      const singleResult =
+        await permissionSeedService.seedAllSinglePermissions();
+
+      // Auto-assign newly created permissions to super_admin role
+      const allNewIds = [
+        ...systemResult.newPermissionIds,
+        ...collectionResult.newPermissionIds,
+        ...singleResult.newPermissionIds,
+      ];
+
       if (allNewIds.length > 0) {
-        logger.debug(
-          `Assigned ${allNewIds.length} new permission(s) to super-admin`
-        );
+        await permissionSeedService.assignNewPermissionsToSuperAdmin(allNewIds);
       }
-    } else {
-      logger.success(`Permissions: all synced (${totalTotal} total)`);
-    }
 
-    // When remove-orphaned mode is enabled, also clean up stale permissions
-    // that no longer map to any existing code-first resource.
-    if (options.removeOrphaned) {
-      const cleanupResult =
-        await permissionSeedService.cleanupOrphanedPermissions();
+      // Log summary
+      const totalCreated =
+        systemResult.created + collectionResult.created + singleResult.created;
+      const totalTotal =
+        systemResult.total + collectionResult.total + singleResult.total;
 
-      if (cleanupResult.created > 0) {
+      if (totalCreated > 0) {
+        const parts: string[] = [];
+        if (systemResult.created > 0) {
+          parts.push(`${systemResult.created} system`);
+        }
+        if (collectionResult.created > 0) {
+          parts.push(`${collectionResult.created} collection`);
+        }
+        if (singleResult.created > 0) {
+          parts.push(`${singleResult.created} single`);
+        }
+
         logger.success(
-          `Permissions cleanup: removed ${cleanupResult.created} orphaned permission(s)`
+          `Permissions: ${parts.join(" + ")} permission(s) created (${totalTotal} total)`
         );
+
+        if (allNewIds.length > 0) {
+          logger.debug(
+            `Assigned ${allNewIds.length} new permission(s) to super-admin`
+          );
+        }
       } else {
-        logger.debug("Permissions cleanup: no orphaned permissions found");
+        logger.success(`Permissions: all synced (${totalTotal} total)`);
       }
-    }
+
+      // When remove-orphaned mode is enabled, also clean up stale permissions
+      // that no longer map to any existing code-first resource.
+      if (options.removeOrphaned) {
+        const cleanupResult =
+          await permissionSeedService.cleanupOrphanedPermissions();
+
+        if (cleanupResult.created > 0) {
+          logger.success(
+            `Permissions cleanup: removed ${cleanupResult.created} orphaned permission(s)`
+          );
+        } else {
+          logger.debug("Permissions cleanup: no orphaned permissions found");
+        }
+      }
+    });
   } catch (error) {
     // Handle fresh DB scenarios gracefully (tables may not exist yet). The
     // immediate message decides: a real seeding failure that merely wraps a
