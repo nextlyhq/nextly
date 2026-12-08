@@ -33,13 +33,18 @@ import { detectIsCi } from "@nextlyhq/telemetry/ci";
 import type { Command } from "commander";
 import pc from "picocolors";
 
-import type { DatabasePlace } from "../shared/lib/database-place";
+import {
+  settingsDisagreement,
+  type DatabasePlace,
+} from "../shared/lib/database-place";
 
 import {
   databaseTarget,
   databaseText,
   type DatabaseTarget,
 } from "./database-target";
+import { databaseSettingsDisagree } from "./errors/areas/database";
+import { refuseRun, startRunWithoutRefusal } from "./errors/run-refusal";
 
 /** The modes a run can be in, as Next.js names them. */
 export const CLI_MODES = ["development", "production", "test"] as const;
@@ -120,6 +125,7 @@ export function loadCliEnvironment(
   // A run starts here: its line is printed, and its database judged, once a run.
   modeLinePrinted = false;
   decided = undefined;
+  startRunWithoutRefusal();
   current = {
     mode,
     folder,
@@ -283,6 +289,24 @@ export function modeLine(): string | undefined {
     : `● LIVE database ${where} ${facts}`;
 }
 
+/**
+ * Refuses the run, exit 2, where `DB_DIALECT` and `DATABASE_URL` name different databases
+ * (`settingsDisagreement`). Asked wherever the run's line may be printed, which is before every
+ * command's first use of its database (its first line, its settings check, its connection), and
+ * under `--quiet` too: so nothing is opened, and no SQLite file named after a server's address is
+ * created. Only in a run the program started; an app's own start reads the settings its own way.
+ */
+function refuseDisagreeingSettings(): void {
+  if (!current) return;
+  const disagreement = settingsDisagreement({
+    url: process.env.DATABASE_URL,
+    dialect: process.env.DB_DIALECT,
+  });
+  if (disagreement !== undefined) {
+    refuseRun(databaseSettingsDisagree(disagreement));
+  }
+}
+
 /** What a live database's line adds, outside a deploy pipeline. */
 const LIVE_HINT =
   "This database isn't on this machine. If it's a development copy: nextly db mark-dev";
@@ -342,9 +366,11 @@ export function announceStart(line: string): void {
  * that reaches a database names the database, whether it is on this machine,
  * the mode it runs in and where its URL came from, and a command that does
  * not stays as quiet as it was. A live database outside a deploy pipeline
- * gets a second line saying how to mark a development copy.
+ * gets a second line saying how to mark a development copy. Settings that
+ * name two different databases are refused first, every time it is asked.
  */
 export function announceMode(): void {
+  refuseDisagreeingSettings();
   if (modeLinePrinted || !writeModeLine) return;
   const line = modeLine();
   if (line === undefined) return;

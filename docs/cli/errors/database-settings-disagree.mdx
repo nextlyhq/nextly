@@ -1,0 +1,26 @@
+---
+title: DATABASE_SETTINGS_DISAGREE
+description: "`DB_DIALECT` names one kind of database and `DATABASE_URL` is the address of another, so the command stopped before opening either."
+---
+
+## Cause
+
+`DB_DIALECT` names one kind of database and `DATABASE_URL` is the address of another, so the command stopped before opening either.
+
+Every command that uses a database opens it as `DB_DIALECT` says. With `DB_DIALECT=sqlite` and a `postgres://`, `postgresql://`, `mysql://` or `mariadb://` address in `DATABASE_URL`, the SQLite driver would read the address as the name of a file and create it in the project folder. With `DB_DIALECT` set to `postgresql` or `mysql` and a SQLite file in `DATABASE_URL` (`file:./data/nextly.db`, or a path such as `./data/nextly.db`), the server's driver would be handed a path. Either way the command would not be using the database you meant, so it stops before it opens anything, with exit status 2. The message names both settings and never repeats the URL, which can carry a password.
+
+This often happens when a project's `.env` sets `DB_DIALECT` for one database and `DATABASE_URL` is set for another in the shell or a deploy's environment.
+
+## Fix
+
+- To use the database the URL names, set `DB_DIALECT` to its dialect: `postgresql` for a `postgres://` or `postgresql://` address, `mysql` for a `mysql://` or `mariadb://` one, `sqlite` for a file.
+- To use the dialect `DB_DIALECT` names, set `DATABASE_URL` to an address of that kind.
+
+## Example
+
+```text
+✗ `DB_DIALECT` is `sqlite`, and `DATABASE_URL` is a PostgreSQL address. Nothing was opened or created.
+  Why:  The two settings name different databases. Opened as SQLite, the address would be read as the name of a file to create.
+  Next: To use the PostgreSQL database, set `DB_DIALECT=postgresql`. To use SQLite, set `DATABASE_URL` to its address, such as `file:./data/nextly.db`.
+  Docs: https://nextlyhq.com/docs/cli/errors/database-settings-disagree  (DATABASE_SETTINGS_DISAGREE)
+```

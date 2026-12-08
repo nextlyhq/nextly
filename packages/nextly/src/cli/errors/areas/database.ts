@@ -32,6 +32,10 @@ export const DATABASE_CODES = defineCodes({
     cause:
       "`DATABASE_URL` names a database of another dialect than the one the migrations are for, so `migrate:create --record-snapshot` would record another database's translation tables.",
   },
+  DATABASE_SETTINGS_DISAGREE: {
+    cause:
+      "`DB_DIALECT` names one kind of database and `DATABASE_URL` is the address of another, so the command stopped before opening either.",
+  },
   DIALECT_NOT_STATED: {
     cause:
       "A command that reads no database could not tell which one its migrations are for: no `--dialect`, no migration file naming one, and no `DB_DIALECT` or `DATABASE_URL`.",
@@ -65,6 +69,31 @@ export function databaseDialectDiffers(
     what: `\`DATABASE_URL\` names a ${DIALECT_NAMES[database]} database, and the migrations are for ${DIALECT_NAMES[migrations]}.`,
     why: "`--record-snapshot` records the translation tables of the database it reads, in a migration written for the migrations' dialect.",
     next: `Point \`DATABASE_URL\` at the ${DIALECT_NAMES[migrations]} database the migrations run on, or pass the \`--dialect\` they are for.`,
+  });
+}
+
+/** How each dialect's address is written, for the fix a disagreement names. */
+const ADDRESS_EXAMPLES: Record<SupportedDialect, string> = {
+  postgresql: "`postgres://user:password@localhost:5432/app`",
+  mysql: "`mysql://user:password@localhost:3306/app`",
+  sqlite: "`file:./data/nextly.db`",
+};
+
+/**
+ * The refusal of a run whose `DB_DIALECT` and `DATABASE_URL` name different databases
+ * (`settingsDisagreement`): opened as `DB_DIALECT` says, a server's address would be a SQLite
+ * file of that name, and a file a server's host, so the run stops before either is opened. It
+ * names both settings and never repeats the URL, which can carry a password.
+ */
+export function databaseSettingsDisagree(disagreement: {
+  stated: SupportedDialect;
+  addressed: SupportedDialect;
+}): CliError {
+  const { stated, addressed } = disagreement;
+  return new CliError("DATABASE_SETTINGS_DISAGREE", {
+    what: `\`DB_DIALECT\` is \`${stated}\`, and \`DATABASE_URL\` is a ${DIALECT_NAMES[addressed]} address. Nothing was opened or created.`,
+    why: `The two settings name different databases. Opened as ${DIALECT_NAMES[stated]}, the address would be read as ${stated === "sqlite" ? "the name of a file to create" : "a server to connect to"}.`,
+    next: `To use the ${DIALECT_NAMES[addressed]} database, set \`DB_DIALECT=${addressed}\`. To use ${DIALECT_NAMES[stated]}, set \`DATABASE_URL\` to its address, such as ${ADDRESS_EXAMPLES[stated]}.`,
   });
 }
 

@@ -14,7 +14,12 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { databasePlace, placeOf, readDatabaseAddress } from "../database-place";
+import {
+  databasePlace,
+  placeOf,
+  readDatabaseAddress,
+  settingsDisagreement,
+} from "../database-place";
 
 import { DATABASE_PLACE_FIXTURES } from "./database-place-fixtures";
 
@@ -94,5 +99,59 @@ describe("where a database is", () => {
       disagrees: false,
     });
     expect(placeOf(address)).toBe("live");
+  });
+});
+
+/**
+ * `DB_DIALECT` and `DATABASE_URL` naming different databases, the settings the CLI refuses before
+ * anything opens. What would separate the rule from a plausible broken one:
+ * - a server's address under `sqlite` read as a SQLite path, which made a stray file of it;
+ * - a SQLite path holding `@` or `?` read as a server's address because it holds one;
+ * - PostgreSQL's socket form (`/run/postgresql shop`) read as a file path;
+ * - a URL of no dialect, or settings with no `DB_DIALECT`, called a disagreement.
+ */
+describe("settings that name two databases", () => {
+  it.each([
+    ["postgres://u:p@db.example.invalid:5432/x", "sqlite", "postgresql"],
+    ["postgresql://localhost/app", "sqlite", "postgresql"],
+    ["POSTGRES://localhost/app", "sqlite", "postgresql"],
+    ["mysql://root:pw@localhost:3306/app", "sqlite", "mysql"],
+    ["mariadb://root:pw@localhost:3306/app", "sqlite", "mysql"],
+    ["postgres://localhost/app", "mysql", "postgresql"],
+    ["mysql://localhost/app", "postgresql", "mysql"],
+    ["file:./data/nextly.db", "postgresql", "sqlite"],
+    ["./data/nextly.db", "mysql", "sqlite"],
+    ["./data/nextly", "postgresql", "sqlite"],
+    ["../nextly.sqlite3", "postgresql", "sqlite"],
+    [":memory:", "postgresql", "sqlite"],
+  ])("%s under DB_DIALECT=%s is a %s address", (url, dialect, addressed) => {
+    expect(settingsDisagreement({ url, dialect })).toEqual({
+      stated: dialect,
+      addressed,
+    });
+    // The place rule reads the same answer: neither database is trusted as local.
+    expect(readDatabaseAddress({ url, dialect })).toMatchObject({
+      disagrees: true,
+    });
+  });
+
+  it.each([
+    ["file:./data/nextly.db", "sqlite"],
+    ["file:./data/my@site.db", "sqlite"],
+    ["file:./data/nextly.db?mode=ro", "sqlite"],
+    ["./data/a@b?.db", "sqlite"],
+    ["./data/nextly", "sqlite"],
+    ["postgres://u:p@localhost:5432/app", "postgresql"],
+    ["/run/postgresql shop", "postgresql"],
+    ["socket:/run/postgresql?db=shop", "postgresql"],
+    ["mysql://u:p@localhost:3306/app", "mysql"],
+    ["libsql://db.example.turso.io", "sqlite"],
+    ["postgres://u:p@localhost:5432/app", undefined],
+    ["file:./data/nextly.db", undefined],
+    ["postgres://u:p@localhost:5432/app", "mssql"],
+    [undefined, "sqlite"],
+    ["", "postgresql"],
+  ])("%s under DB_DIALECT=%s agrees", (url, dialect) => {
+    expect(settingsDisagreement({ url, dialect })).toBeUndefined();
   });
 });

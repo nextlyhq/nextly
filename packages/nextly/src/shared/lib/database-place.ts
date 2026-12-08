@@ -60,9 +60,10 @@ export interface ServerParts {
  *   where any part is not what it should be.
  *
  * `disagrees` is set where `DB_DIALECT` names a dialect other than the one
- * the URL's scheme names. Most commands connect with `DB_DIALECT`'s, but a
- * command that connects without the settings check reads the scheme's, so
- * such settings may reach either database.
+ * the URL is written for (`settingsDisagreement`). Most commands connect with
+ * `DB_DIALECT`'s, but a command that connects without the settings check
+ * reads the scheme's, so such settings may reach either database; the CLI
+ * refuses them before either is opened.
  */
 export type DatabaseAddress =
   | { kind: "none" }
@@ -95,25 +96,73 @@ export interface DatabaseAddressInput {
 
 const DEFAULT_PORTS = { postgresql: "5432", mysql: "3306" } as const;
 
+/** `DB_DIALECT` where it names a dialect this package supports. */
+function namedDialect(stated: string | undefined): Dialect | undefined {
+  return (DIALECTS as readonly string[]).includes(stated ?? "")
+    ? (stated as Dialect)
+    : undefined;
+}
+
+/**
+ * The dialect an address's own form names, whatever `DB_DIALECT` says: a
+ * server's scheme (`postgres:`, `postgresql:`, `mysql:`, `mariadb:`), or a
+ * SQLite file (`file:`, `:memory:`, a path written from a folder or a drive,
+ * or one the URL rules read as a file: `.db`, `.sqlite`, `.sqlite3`).
+ * Undefined where the form names none: another scheme (`libsql:`, `http:`),
+ * PostgreSQL's socket forms (`/run/postgresql shop`, `socket:`), or text no
+ * driver reads as one of these.
+ */
+function dialectAddressed(url: string): Dialect | undefined {
+  if (/^postgres(?:ql)?:\/\//i.test(url)) return "postgresql";
+  if (/^(?:mysql|mariadb):\/\//i.test(url)) return "mysql";
+  if (url === ":memory:" || /^(?:\.{1,2}|~|[a-z]:)[\\/]/i.test(url)) {
+    return "sqlite";
+  }
+  return dialectFromUrl(url) === "sqlite" ? "sqlite" : undefined;
+}
+
+/** `DB_DIALECT` and the dialect `DATABASE_URL`'s own form names, where the two differ. */
+export interface SettingsDisagreement {
+  /** The dialect `DB_DIALECT` names. */
+  stated: Dialect;
+  /** The dialect the address is written for. */
+  addressed: Dialect;
+}
+
+/**
+ * Where `DB_DIALECT` names one dialect and `DATABASE_URL` is written for
+ * another: a server's address under `sqlite`, which the SQLite driver would
+ * open as a file of that name, or a SQLite file under a server's dialect.
+ * Undefined where either names none, or both name the same. A SQLite path
+ * holding `@` or `?` is still a SQLite path. The one rule for it: the place
+ * rule calls such settings live (`placeOf`), and the CLI refuses them before
+ * anything opens (`cli/environment`).
+ */
+export function settingsDisagreement(
+  input: Pick<DatabaseAddressInput, "url" | "dialect">
+): SettingsDisagreement | undefined {
+  const stated = namedDialect(input.dialect);
+  if (stated === undefined || !input.url) return undefined;
+  const addressed = dialectAddressed(input.url);
+  return addressed !== undefined && addressed !== stated
+    ? { stated, addressed }
+    : undefined;
+}
+
 /**
  * The dialect the settings name, read as the CLI's settings check and the
  * site's own settings read it (`statedDialect`): `DB_DIALECT` when it names
  * one, else the one the URL's scheme implies; and whether the two name
- * different dialects. No default stands in where neither names one: an
- * address of no known dialect is not read as one.
+ * different dialects (`settingsDisagreement`). No default stands in where
+ * neither names one: an address of no known dialect is not read as one.
  */
 function dialectOf(
   url: string,
   stated: string | undefined
 ): { dialect: Dialect | undefined; disagrees: boolean } {
-  const named = (DIALECTS as readonly string[]).includes(stated ?? "")
-    ? (stated as Dialect)
-    : undefined;
-  const implied = dialectFromUrl(url);
   return {
-    dialect: named ?? implied,
-    disagrees:
-      implied !== undefined && named !== undefined && implied !== named,
+    dialect: namedDialect(stated) ?? dialectFromUrl(url),
+    disagrees: settingsDisagreement({ url, dialect: stated }) !== undefined,
   };
 }
 
