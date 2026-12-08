@@ -521,13 +521,19 @@ async function moveDocument(
   await lockDocument(tx, document);
   const now = new Date();
   for (const state of states) {
-    const written = await updateReviewState(tx, state, state.revision, {
-      stage: move.to,
-      enteredAt: now,
-      enteredBy: move.mover.id,
-      approval: null,
-      definitionHash,
-    });
+    const written = await updateReviewState(
+      tx,
+      state,
+      state.revision,
+      {
+        stage: move.to,
+        enteredAt: now,
+        enteredBy: move.mover.id,
+        approval: null,
+        definitionHash,
+      },
+      workflow.slug
+    );
     // Under the lock nothing else writes the row; a miss is a fault, not a race to retry.
     if (!written) {
       throw NextlyError.conflict({

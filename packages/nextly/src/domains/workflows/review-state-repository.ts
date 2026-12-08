@@ -22,7 +22,6 @@ import type {
   ReviewScopeKind,
 } from "../../schemas/review-states/types";
 
-import { workflowAttachedTo } from "./registry";
 import type { WaitingPosition } from "./waiting-cursor";
 
 /** A document a workflow is attached to: a collection's entry, or a Single. */
@@ -462,7 +461,9 @@ export async function createReviewState(
   db: ReviewStatesDb,
   part: ReviewPart,
   state: Pick<ReviewState, "stage" | "enteredAt" | "definitionHash"> &
-    ReviewStateChange
+    ReviewStateChange,
+  /** The slug of the workflow the state is written under, as the caller judged it. */
+  workflow: string | null
 ): Promise<ReviewState> {
   const now = new Date();
   await db.insert(REVIEW_STATES_TABLE, {
@@ -479,7 +480,7 @@ export async function createReviewState(
       approval: null,
       ...state,
     }),
-    workflow: workflowStampOf(part),
+    workflow,
     revision: 1,
     createdAt: now,
     updatedAt: now,
@@ -491,7 +492,7 @@ export async function createReviewState(
     dueAt: null,
     approval: null,
     ...state,
-    workflow: workflowStampOf(part),
+    workflow,
     revision: 1,
   };
 }
@@ -504,13 +505,15 @@ export async function updateReviewState(
   db: ReviewStatesDb,
   part: ReviewPart,
   expectedRevision: number,
-  change: ReviewStateChange
+  change: ReviewStateChange,
+  /** The slug of the workflow the change is written under, as the caller judged it. */
+  workflow: string | null
 ): Promise<boolean> {
   const affected = await db.updateCount(
     REVIEW_STATES_TABLE,
     {
       ...toColumns(change),
-      workflow: workflowStampOf(part),
+      ...workflowStamp(workflow),
       // Always moves, so MySQL, which counts changed rows rather than matched ones, reports a write
       // that changes nothing else as the write it is rather than as a miss.
       revision: expectedRevision + 1,
@@ -605,13 +608,15 @@ export function restampReviewStates(
   db: ReviewStatesDb,
   entity: Pick<ReviewDocument, "scopeKind" | "scopeSlug">,
   from: string,
-  to: string
+  to: string,
+  /** The slug of the workflow the states are written under, as the caller judged it. */
+  workflow: string | null
 ): Promise<number> {
   return db.updateCount(
     REVIEW_STATES_TABLE,
     {
       definitionHash: to,
-      workflow: workflowStampOf(entity),
+      ...workflowStamp(workflow),
       updatedAt: new Date(),
     },
     {
@@ -744,15 +749,13 @@ function fromRow(row: ReviewStateRow): ReviewState {
 }
 
 /**
- * The slug every review-state write records (`ReviewState.workflow`): the workflow the collection
- * or Single is attached to as the write is made, or null where none is. The one place a write
- * learns it, so no write can record another.
+ * The workflow column a write over an existing state sets: the slug the caller wrote it under,
+ * and nothing where it has none, so a write never replaces a recorded slug with null (a state
+ * whose slug is lost would read as the current workflow's, and keep an approval given under
+ * another).
  */
-function workflowStampOf(
-  entity: Pick<ReviewDocument, "scopeKind" | "scopeSlug">
-): string | null {
-  return (
-    workflowAttachedTo(entity.scopeKind, entity.scopeSlug)?.workflow.slug ??
-    null
-  );
+function workflowStamp(workflow: string | null): {
+  workflow?: string;
+} {
+  return workflow === null ? {} : { workflow };
 }

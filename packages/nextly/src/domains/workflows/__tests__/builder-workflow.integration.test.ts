@@ -51,13 +51,16 @@ import type { ServiceContainer } from "../../../services";
 import type { CollectionsHandler } from "../../../services/collections-handler";
 import type { CollectionService } from "../../collections/services/collection-service";
 import { defineWorkflow } from "../define-workflow";
+import { followWorkflowsAfterMigrate } from "../../../cli/commands/follow-workflows";
 import { workflowDefinitionHash } from "../hash";
 import { restampReviewStates } from "../review-state-repository";
 import {
+  publishWorkflows,
   workflowAttachedTo,
   workflowFallbackOf,
   type WorkflowFallback,
 } from "../registry";
+import type { Workflow } from "../types";
 import { takeWorkflowStep, type WorkflowCaller } from "../steps";
 
 import {
@@ -133,9 +136,49 @@ const memos = defineCollection({
 /** The built-in Review's definition under another slug: its definition hash is Review's. */
 const echo = reviewWorkflow({ slug: "echo" });
 
+/** Review's definition under `slug`, its review stage renamed (`renamedFrom`): a rename alone. */
+const reviewRenamed = (slug: string) =>
+  defineWorkflow({
+    slug,
+    label: "Review",
+    stages: [
+      { name: "drafting", label: "Drafting" },
+      { name: "underReview", label: "In review", renamedFrom: "inReview" },
+      { name: "approved", label: "Approved", allowsPublish: true },
+    ],
+    steps: [
+      {
+        name: "submit",
+        label: "Submit for review",
+        kind: "submit",
+        from: "drafting",
+        to: "underReview",
+      },
+      {
+        name: "approve",
+        label: "Approve",
+        kind: "approve",
+        from: "underReview",
+        to: "approved",
+        permission: "approve",
+        primary: true,
+      },
+      {
+        name: "requestChanges",
+        label: "Request changes",
+        kind: "request-changes",
+        from: ["underReview", "approved"],
+        to: "drafting",
+        permission: "approve",
+      },
+    ],
+    onEdit: { to: "underReview" },
+    afterPublish: "drafting",
+  });
+
 /** A code collection, attached in one configuration to `desk` and in the next to `echo`. */
 const CODED = "bw_coded";
-const coded = (workflow: ReturnType<typeof reviewWorkflow>) =>
+const coded = (workflow: Workflow) =>
   defineCollection({
     slug: CODED,
     status: true,
@@ -597,7 +640,8 @@ describe.each(getConfiguredTestDialects())(
         db,
         { scopeKind: "collection", scopeSlug: NEWS },
         hash,
-        hash
+        hash,
+        "review"
       );
       expect(await stampOf(NEWS, id)).toBe("review");
     });
@@ -798,6 +842,36 @@ describe.skipIf(!getConfiguredTestDialects().includes("sqlite"))(
       expect(workflowAttachedTo("collection", CODED)?.workflow.slug).toBe(
         "echo"
       );
+      expect(await stateOf(app(), partOf(CODED, id, null))).toBeNull();
+      expect(await refusedBy(() => DOORS[0]!.publish(CODED, id))).toBe(true);
+    });
+
+    it("keeps the recorded workflow through a `nextly migrate` rename in a fresh process, so a later switch still withdraws", async () => {
+      const desk = reviewWorkflow({ slug: "desk" });
+      await boot("sqlite", { alsoCollections: [coded(desk)] });
+      const id = await approvedDraft(CODED);
+
+      // `nextly migrate` in a process of its own: nothing published, the renamed definition judged.
+      const deskRenamed = reviewRenamed("desk");
+      const previous = publishWorkflows(new Map());
+      try {
+        await followWorkflowsAfterMigrate(
+          defineConfig({ collections: [memos, twins, coded(deskRenamed)] }),
+          null,
+          app().adapter,
+          logger as never
+        );
+      } finally {
+        publishWorkflows(previous);
+      }
+      expect(await stampOf(CODED, id)).toBe("desk");
+      expect(
+        (await stateOf(app(), partOf(CODED, id, null)))?.approval
+      ).not.toBeNull();
+
+      // The same definition under another slug, at the next start: the approval is withdrawn.
+      await redeploy({ alsoCollections: [coded(reviewRenamed("echo"))] });
+
       expect(await stateOf(app(), partOf(CODED, id, null))).toBeNull();
       expect(await refusedBy(() => DOORS[0]!.publish(CODED, id))).toBe(true);
     });

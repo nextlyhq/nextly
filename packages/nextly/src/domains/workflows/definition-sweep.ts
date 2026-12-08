@@ -240,12 +240,18 @@ async function movePart(
   beforeRenames: string
 ): Promise<boolean> {
   const to = move.targets.get(state.stage) ?? state.stage;
-  await updateReviewState(tx, state, state.revision, {
-    stage: to,
-    definitionHash: hashAfterMove(registered, move, state, beforeRenames),
-    ...(move.withdraws ? { approval: null, enteredAt: new Date() } : {}),
-  });
   const { workflow } = registered;
+  await updateReviewState(
+    tx,
+    state,
+    state.revision,
+    {
+      stage: to,
+      definitionHash: hashAfterMove(registered, move, state, beforeRenames),
+      ...(move.withdraws ? { approval: null, enteredAt: new Date() } : {}),
+    },
+    workflow.slug
+  );
   // A removed stage read as the first stage, so its part enters review as though from there.
   if (move.withdraws && entersReview(workflow, workflow.firstStage, to)) {
     await pinEnteredReview(tx, documentOf(state), state.part);
@@ -322,7 +328,8 @@ async function followWorkflow(
         tx,
         scope,
         beforeRenames,
-        registered.definitionHash
+        registered.definitionHash,
+        registered.workflow.slug
       );
     }
   }
