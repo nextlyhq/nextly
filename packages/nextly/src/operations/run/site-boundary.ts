@@ -15,7 +15,8 @@
  *   `context` is refused;
  * - for a person's run, a call that carries any key the Direct API reads for
  *   its caller (`CALLER_OPTION_KEYS`: `user`, `actor`, `trusted`,
- *   `overrideAccess`, ...) is refused: the handle names the caller itself;
+ *   `overrideAccess`, ...), or `frameworkFilter`, is refused: the handle
+ *   names the caller itself, and the person's `where` is checked as theirs;
  * - no handle is a thenable: `then` reads as undefined, so awaiting one gives
  *   the handle itself;
  * - a write of the entry or Single the plan read is handed the version the
@@ -119,6 +120,20 @@ const NAMED_READS: ReadonlySet<string> = new Set([
   "releases.listMembers",
   "releases.membersOf",
 ]);
+
+/**
+ * The options a person's call may not carry, whatever their value: each key
+ * the Direct API reads for its caller (`CALLER_OPTION_KEYS`), and
+ * `frameworkFilter`, the framework's word that a `where` is its own, which
+ * exempts it from the filterable-field check. A person's `where` is the
+ * person's, so a filter on a field their rules withhold would answer, row by
+ * row or as a count, what it holds. The job-content client and a plugin's
+ * run-as refuse it the same way.
+ */
+const PERSON_REFUSED_OPTIONS: readonly string[] = [
+  ...CALLER_OPTION_KEYS,
+  "frameworkFilter",
+];
 
 /** What the boundary holds the handle to. */
 interface Bounds {
@@ -371,7 +386,7 @@ function optionsRefusal(
 ): string | undefined {
   if (
     bounds.access.kind === "person" &&
-    CALLER_OPTION_KEYS.some(key => Object.hasOwn(args, key))
+    PERSON_REFUSED_OPTIONS.some(key => Object.hasOwn(args, key))
   ) {
     return "a person's run names no caller and asks for no trust: the handle does";
   }
