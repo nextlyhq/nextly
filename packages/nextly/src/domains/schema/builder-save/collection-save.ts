@@ -107,7 +107,7 @@ import type { VersionsWhereCondition } from "../../versions/db-api";
 import { snapshotRecord } from "../../versions/shared-publish-base";
 import { WORKING_DRAFT_SHAPE } from "../../versions/versions-repository";
 import { busyTableBounds, type BusyTableBounds } from "../busy-table/bounds";
-import { runUnitInTries } from "../busy-table/run-unit";
+import { type BusyTableRun, runUnitInTries } from "../busy-table/run-unit";
 import { boundedStopRecord } from "../busy-table/stopped-record";
 import { unresolvedAttempts } from "../events/migration-state";
 import { SchemaEventsRepository } from "../events/schema-events-repository";
@@ -258,7 +258,7 @@ import {
   withSaveRecords,
   type StartedSave,
 } from "./save-in-progress";
-import { recordSchemaSave } from "./schema-activity";
+import { lockSchemaSaver, recordSchemaSave } from "./schema-activity";
 import {
   appliedFieldsOf,
   appliedRenames,
@@ -4237,15 +4237,18 @@ async function runWritten(
     sql: string,
     unit: { source: string; transaction: boolean },
     after: (db: unknown, statementsExecuted: number) => Promise<void>
-  ) =>
+  ) => {
+    // The last file's transaction also records the save, with its activity row.
+    const recordsTheSave =
+      inLastTransaction !== undefined && running === ordered.at(-1);
     // In each file that deletes removed fields' values, for the values in the tables it is the
     // last to change: before its first statement and inside its transaction, on every try.
-    runHeld(deps, hold, holdIn.get(unit.source), held =>
+    return runHeld(deps, hold, holdIn.get(unit.source), held =>
       runUnitInTries(
         deps.adapter,
         splitSqlStatements(sql, dialect, unit),
         unit,
-        inLastTransaction !== undefined && running === ordered.at(-1)
+        recordsTheSave
           ? async (handle: unknown, statementsExecuted: number) => {
               await after(handle, statementsExecuted);
               await inLastTransaction();
@@ -4255,10 +4258,11 @@ async function runWritten(
           bounds,
           notify: line => deps.logger.warn(line),
           appliedBefore: () => [...applied],
-          ...held,
+          ...saverLockedFirst(deps, held, recordsTheSave && unit.transaction),
         }
       )
     );
+  };
   const ordered =
     files.change.length === 0 && files.adopt !== undefined
       ? [files.adopt]
@@ -4352,7 +4356,8 @@ async function runWritten(
     const adoptedWith = parts.findIndex(part => part.hasSnapshot);
     const adoption = pendingAdoption;
     try {
-      // Every file runs in this one transaction, the deleting one among them.
+      // Every file runs in this one transaction, the deleting one among them. It records the
+      // save where `inLastTransaction` is given, so the person saving is locked first.
       await runHeld(deps, hold, "whole", held =>
         runUnitInTries(
           deps.adapter,
@@ -4383,7 +4388,7 @@ async function runWritten(
             bounds,
             notify: line => deps.logger.warn(line),
             appliedBefore: () => [],
-            ...held,
+            ...saverLockedFirst(deps, held, inLastTransaction !== undefined),
           }
         )
       );
@@ -4891,6 +4896,45 @@ function resumedRefusal(error: unknown): unknown {
         "What of its migration file ran stayed applied, so the file is kept: settle it with `nextly migrate:resolve` before saving again."
       )
     : error;
+}
+
+/** The hooks a unit's tries run around its statements (`BusyTableRun`). */
+type TryHooks = Pick<
+  BusyTableRun,
+  "before" | "beforeResume" | "settled" | "reopened"
+>;
+
+/**
+ * `held`, the hooks of the try whose transaction records the save, with the account of the person
+ * saving locked first (`lockSchemaSaver`), as every recorded change locks it before the rows it
+ * changes: before the hold's own `before` or `beforeResume`, and so before the file's first
+ * statement. On MySQL a schema statement commits the transaction and lets the lock go, so it is
+ * taken again where the transaction opens again for the statements after it (`reopened`).
+ *
+ * `held` as it is where the try does not record the save (`recordsTheSave` false), and for a unit
+ * run outside a transaction, which the caller passes as false too: it holds nothing for the lock
+ * to come before, and its row is written on its own after it.
+ */
+function saverLockedFirst(
+  deps: CollectionSaveDeps,
+  held: ReturnType<typeof triedHoldOf>,
+  recordsTheSave: boolean
+): TryHooks {
+  if (!recordsTheSave) return held;
+  const locked = (db: unknown) => lockSchemaSaver(deps.adapter, db);
+  const { before, beforeResume } = held;
+  return {
+    ...held,
+    before: async db => {
+      await locked(db);
+      await before?.(db);
+    },
+    beforeResume: async db => {
+      await locked(db);
+      await beforeResume?.(db);
+    },
+    reopened: locked,
+  };
 }
 
 /**

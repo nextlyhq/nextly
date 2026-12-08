@@ -14,8 +14,10 @@
  *
  * The rows a deletion of the account reaches: a webhook endpoint the person
  * made, whose creator key is `ON DELETE SET NULL`; a plugin's settings rows
- * naming them, which the deletion clears; and the rows any later recorder
- * writes that point at the account.
+ * naming them, which the deletion clears; the table a Schema Builder save's
+ * migration file alters, where the deletion empties a relationship column
+ * naming them (locked before the file's first statement, `lockSchemaSaver`);
+ * and the rows any later recorder writes that point at the account.
  *
  * Only a person's account is checked by an activity row, so only a person's
  * is locked: an API key's change and the site's own work take no account

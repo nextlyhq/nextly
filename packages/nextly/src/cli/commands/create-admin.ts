@@ -38,6 +38,14 @@
  * {@link FirstAdminSetup}, so the command's own logic is the same whatever
  * backs it.
  *
+ * ## The site's usage data
+ *
+ * No screen shows the "Share anonymous usage data" switch here, so the
+ * command stores where it starts (off where a person said no for the
+ * installer run that made the project or for this machine, on otherwise)
+ * under the same claim, before the account, and says in one line where the
+ * site's usage data stands and how to change it.
+ *
  * **Runtime restriction:** CLI-only. Do NOT import from runtime code.
  *
  * @module cli/commands/create-admin
@@ -82,6 +90,7 @@ import {
 import { getFieldGroupRegistryAliases } from "../../domains/field-groups/storage/registry-schemas";
 import { MetaService } from "../../domains/meta/services/meta-service";
 import { canPrompt } from "../../domains/schema/migrate/can-prompt";
+import { storeFirstAdminSwitch } from "../../domains/usage-data/switch";
 import {
   isFirstAdministratorTaken,
   superAdminRoleHeld,
@@ -141,6 +150,11 @@ export interface FirstAdminDetails {
   email: string;
   name: string;
   password: string | null;
+  /**
+   * Where the site's "Share anonymous usage data" switch starts, stored as
+   * the account is made: {@link CreateAdminIo.usageDataStart}'s answer.
+   */
+  shareUsageData: boolean;
 }
 
 /**
@@ -161,6 +175,11 @@ export interface FirstAdminSetup {
    * meanwhile.
    */
   createAdministrator(details: FirstAdminDetails): Promise<CreationOutcome>;
+  /**
+   * Store the site's usage-data switch as the first administrator's account
+   * is made, as on or off: a plain value Settings can change, never a lock.
+   */
+  storeUsageData(enabled: boolean): Promise<void>;
   spendSetupToken(): Promise<void>;
   /**
    * The id of the account with this email while it is an administrator
@@ -195,6 +214,12 @@ export async function createFirstAdministrator(
     // An existing account would be given the role and keep its own password,
     // so the password just typed would be ignored without a word.
     if (await setup.accountExists(details.email)) return "email-in-use";
+    // The site's usage-data switch, stored after every refusal above, so a
+    // refused run never changes a site's switch, and before the account, so
+    // a switch that cannot be stored fails the run with no account made
+    // rather than leaving an administrator whose "no" was lost. As web setup
+    // stores the screen's choice.
+    await setup.storeUsageData(details.shareUsageData);
     // The checks above answer the common case without writing; creation
     // still refuses for itself, since an administrator or an account can
     // appear between them and the insert.
@@ -250,6 +275,10 @@ export async function previewFirstAdministrator(
             ? `the first administrator, ${details.email}, with no password yet, the super-admin role and its permissions`
             : `the first administrator, ${details.email}, with the super-admin role and its permissions`,
       },
+      {
+        action: "write",
+        target: `the site's usage data switch, ${onOff(details.shareUsageData)} (Settings › General › Usage data changes it)`,
+      },
       { action: "remove", target: "the setup token, spent" },
       ...(details.password === null
         ? [
@@ -269,6 +298,28 @@ export async function previewFirstAdministrator(
     ],
   };
 }
+
+/** A switch's state in the words the command prints it in. */
+function onOff(enabled: boolean): "on" | "off" {
+  return enabled ? "on" : "off";
+}
+
+/**
+ * The one line saying where the site's usage data stands once its first
+ * administrator is made, and how to change it.
+ */
+function usageDataLine(enabled: boolean): string {
+  return enabled
+    ? "Usage data is on for this site. Turn it off in Settings › General › Usage data, or set NEXTLY_TELEMETRY_DISABLED=1 on the server."
+    : "Usage data is off for this site, as you chose. Turn it on in Settings › General › Usage data.";
+}
+
+/**
+ * The `nextly_meta` row store the first-administrator steps go through: the
+ * setup claim and token web setup keeps there, and the site's usage-data
+ * switch.
+ */
+export type FirstAdminMeta = SetupTokenMeta & Pick<MetaService, "set">;
 
 /** The narrow view of the query builder the email check reads through. */
 interface AccountLookup {
@@ -290,13 +341,14 @@ interface AccountLookup {
 /**
  * The first-administrator steps over the CLI's own connection. `meta` is the
  * install's `nextly_meta` row store, where web setup keeps its claim and its
- * token, so the command and a web setup arriving together share one claim.
+ * token, so the command and a web setup arriving together share one claim,
+ * and where the site keeps its usage-data switch.
  * `logger` is the command's own, which the services its writes go through log
  * with.
  */
 export function firstAdminSetupFor(
   adapter: DrizzleAdapter,
-  meta: SetupTokenMeta,
+  meta: FirstAdminMeta,
   env: Readonly<Record<string, string | undefined>> = process.env,
   logger: ServiceLogger = consoleLogger
 ): FirstAdminSetup {
@@ -333,6 +385,13 @@ export function firstAdminSetupFor(
     },
     createAdministrator: details =>
       lent(() => createAdministratorOn(adapter, details)),
+    // Stored as made headless, the one way this command makes the account.
+    storeUsageData: async enabled => {
+      await storeFirstAdminSwitch(meta, {
+        enabled,
+        via: "first-admin-headless",
+      });
+    },
     // Web setup spends the stored token once it has its administrator; so
     // does the command, so no token is left to open setup again.
     spendSetupToken: () => spendSetupToken(meta),
@@ -452,6 +511,12 @@ export interface CreateAdminIo {
    */
   ask(message: string): Promise<string | null>;
   /**
+   * Where the site's usage-data switch starts for the first administrator
+   * made here: off where a person said no for the installer run that made
+   * the project or for this machine, on otherwise.
+   */
+  usageDataStart(): Promise<boolean>;
+  /**
    * Connect to the install's database: its steps, and how to let it go.
    * `readOnly` opens it as a dry run does, and a database that is not there
    * comes back as `missing` instead of being made.
@@ -544,7 +609,7 @@ async function gatherDetails(
     defaultNameFor(email);
   const password = await readAdminPassword(io);
   if (password === undefined) return { problem: adminPasswordsDiffer() };
-  return { email, name, password };
+  return { email, name, password, shareUsageData: await io.usageDataStart() };
 }
 
 /** The name an administrator is given when none is: the email's part before the `@`. */
@@ -686,12 +751,13 @@ async function createOnConnection(
   const outcome = await createFirstAdministrator(setup, details);
   if (outcome === "created" || outcome === "administrator-exists") {
     if (details.password === null) {
-      return linkForPendingAdmin(setup, details.email, outcome, logger, env);
+      return linkForPendingAdmin(setup, details, outcome, logger, env);
     }
     if (outcome === "created") {
       logger.success(
         `Created the first administrator. Sign in as ${details.email}.`
       );
+      logger.info(usageDataLine(details.shareUsageData));
       return 0;
     }
   }
@@ -706,16 +772,16 @@ async function createOnConnection(
  */
 async function linkForPendingAdmin(
   setup: FirstAdminSetup,
-  email: string,
+  details: FirstAdminDetails,
   outcome: "created" | "administrator-exists",
   logger: CommandContext["logger"],
   env: Readonly<Record<string, string | undefined>>
 ): Promise<number> {
-  const pending = await setup.pendingFirstAdmin(email);
+  const pending = await setup.pendingFirstAdmin(details.email);
   if (pending !== null) {
     printSignInLink(
       logger,
-      email,
+      details,
       await setup.issueLink(pending),
       env,
       outcome === "created"
@@ -736,19 +802,24 @@ async function linkForPendingAdmin(
  * Prints the link: what it is and how long it lasts through the logger, and
  * the link itself on standard output, once, as the command's result, whatever
  * `--quiet` says, so an agent or a script running the command can hand it on.
+ * The usage-data line follows the line saying the account was made, only
+ * when this run made it: a new link for an earlier run's account stored
+ * nothing.
  */
 function printSignInLink(
   logger: CommandContext["logger"],
-  email: string,
+  details: FirstAdminDetails,
   link: FirstAdminLinkToken,
   env: Readonly<Record<string, string | undefined>>,
   created: boolean
 ): void {
+  const { email } = details;
   logger.success(
     created
       ? `Created the first administrator, ${email}, with no password yet.`
       : `${email} has no password yet: here is a new sign-in link. The one printed before no longer works.`
   );
+  if (created) logger.info(usageDataLine(details.shareUsageData));
   logger.info(
     `Start the site, then open this link before ${link.expiresAt.toISOString()} to set the password, then sign in with it. It works once.`
   );
@@ -828,6 +899,12 @@ function processIo(context: CommandContext): CreateAdminIo {
     // Ctrl+C at either prompt ends the run with exit 130 (`answered`).
     askSecret: async message => answered(await p.password({ message })),
     ask: async message => answered(await p.text({ message })),
+    // Loaded when asked, with the usage-data package it reads this
+    // machine's setting through.
+    usageDataStart: async () =>
+      (await import("../../domains/usage-data/headless")).headlessUsageStart({
+        env: process.env,
+      }),
     connect: readOnly => connectToInstall(context, readOnly),
     // The run's one answer, as its first line printed it. A command called
     // without the program's environment step (a test calling the action

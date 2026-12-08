@@ -8,7 +8,9 @@
  *   none and prints one link on standard output; the link sets the password and signs in once,
  *   and is refused after.
  * - Without `--verbose`, standard output holds the command's own lines and nothing else, so an
- *   agent reads its result there: no service's debug line. And standard error holds no failed
+ *   agent reads its result there: no service's debug line. One of them says where the site's
+ *   usage data stands: off here, since these runs set `NEXTLY_TELEMETRY_DISABLED`, a person's
+ *   "no" (`users-create-usage-data.integration.test.ts` covers each way it starts). And standard error holds no failed
  *   retirement of the stored permission answers: the command lends its connection to the
  *   services its writes go through, as a running site has it registered.
  */
@@ -113,6 +115,10 @@ function stdoutLines(stdout: string): string[] {
     .filter(line => line.trim() !== "");
 }
 
+/** The line saying the site's usage data is off, as the command prints it. */
+const USAGE_OFF =
+  "ℹ Usage data is off for this site, as you chose. Turn it on in Settings › General › Usage data.";
+
 /** A retirement of the stored permission answers that failed, as the auth log reports one. */
 const FAILED_RETIREMENT =
   "Emptying the retired stored permission answers failed";
@@ -191,6 +197,7 @@ describe.each(getConfiguredTestDialects())(
         expect(run.status, output).toBe(0);
         expect(stdoutLines(run.stdout)).toEqual([
           "✓ Created the first administrator. Sign in as sara@example.com.",
+          USAGE_OFF,
         ]);
         expect(run.stderr).not.toContain(FAILED_RETIREMENT);
         expect(run.stderr).not.toContain("[auth]");
@@ -212,16 +219,17 @@ describe.each(getConfiguredTestDialects())(
         );
         const output = `${run.stdout}\n${run.stderr}`;
         expect(run.status, output).toBe(0);
-        // Standard output is the command's three lines: what it did, how to use the link, and
-        // the link, last and printed once.
+        // Standard output is the command's four lines: what it did, where usage data stands,
+        // how to use the link, and the link, last and printed once.
         const lines = stdoutLines(run.stdout);
-        expect(lines.slice(0, 2), output).toEqual([
+        expect(lines.slice(0, 3), output).toEqual([
           "✓ Created the first administrator, sam@example.com, with no password yet.",
+          USAGE_OFF,
           expect.stringMatching(
             /^ℹ Start the site, then open this link before \S+ to set the password, then sign in with it\. It works once\.$/
           ),
         ]);
-        expect(lines).toHaveLength(3);
+        expect(lines).toHaveLength(4);
         expect(run.stderr).not.toContain(FAILED_RETIREMENT);
         expect(run.stderr).not.toContain("[auth]");
         const link = new URL(lines.at(-1) ?? "");
