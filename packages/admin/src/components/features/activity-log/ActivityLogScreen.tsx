@@ -44,11 +44,7 @@ import {
   type RowView,
 } from "./activity-row-model";
 import type { TargetRef } from "./activity-sentences";
-import {
-  ActivityDetailPanel,
-  type DetailContext,
-  type DetailState,
-} from "./ActivityDetailPanel";
+import { ActivityDetailPanel, type DetailContext } from "./ActivityDetailPanel";
 import {
   ActivityLogBody,
   CountLine,
@@ -67,7 +63,6 @@ import {
   useTargetHref,
   writeFilters,
 } from "./use-activity-log-page";
-import { usePermissionNames } from "./use-permission-names";
 
 /** The width from which the filters sit inline and rows keep a time column. */
 const WIDE_QUERY = "(min-width: 1024px)";
@@ -187,32 +182,26 @@ function namesOf(
   };
 }
 
-/**
- * What the details panel is handed, from the page's clock, choices and
- * links, and the permissions' names while a role's permissions row is open
- * (`detail`).
- */
-function useDetailContext(parts: {
+/** What the details panel is handed, from the page's clock, choices and links. */
+function detailContextOf(parts: {
   clock: SiteClock;
   zone: string;
   hrefOf: (ref: TargetRef) => string | undefined;
   collection: (slug: string) => string;
   role: ((id: string) => string | undefined) | undefined;
-  detail: DetailState | null;
+  permission: ((id: string) => string | undefined) | undefined;
   choices: ActivityLogFilterChoices | undefined;
   session: string | undefined;
   onWho: (who: string) => void;
   onSession: (session: string) => void;
 }): DetailContext {
-  const { choices, detail, ...rest } = parts;
-  const permission = usePermissionNames(detail);
+  const { choices } = parts;
   const labelIn = (
     list: readonly ActivityLogChoice[] | undefined,
     id: string
   ) => list?.find(choice => choice.id === id)?.label;
   return {
-    ...rest,
-    permission,
+    ...parts,
     actionLabel: id => labelIn(choices?.actions, id),
     sourceLabel: id => labelIn(choices?.sources, id),
     // AI is on where the read offers the agent filter; until it answers, no
@@ -378,13 +367,13 @@ export function ActivityLogScreen({
     writeFilters(next, address, true);
   };
 
-  const detailContext = useDetailContext({
+  const detailContext = detailContextOf({
     clock,
     zone,
     hrefOf,
     collection,
     role: rowContext.names.role,
-    detail: row.detail,
+    permission: row.permission,
     choices,
     session: filters.session,
     onWho: who => filterFromPanel({ ...NO_FILTERS, who }),
