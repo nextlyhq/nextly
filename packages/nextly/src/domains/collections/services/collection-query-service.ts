@@ -164,11 +164,15 @@ import {
   buildLocalizedOrderExpr,
   buildTranslationStatusCondition,
   fillCompanionFields,
+  placedComponentTranslations,
   populateCompanionFields,
   populateCompanionFieldsAllLocales,
+  populateComponentOnlyTranslationStatus,
   populateTranslationStatus,
+  readComponentLanguages,
   selectEntryWithCompanion,
   structuresIn,
+  type ComponentLanguage,
   TRANSLATION_FILTER_STATES,
   TRANSLATION_OVERVIEW_KEY,
   type TranslationFilterState,
@@ -1480,24 +1484,26 @@ export class CollectionQueryService extends BaseService {
     if (!this.localization || rows.length === 0) return;
     const companion =
       preloaded ?? (await this.fileManager.loadCompanionSchema(collectionName));
-    if (!companion) return;
     // A public read is told which languages are published and nothing of the
     // work in progress: no pending change and no staleness, which describe
     // drafts it may not see.
     const publicRead = statusFilter?.isPublicRead === true;
-    // Which languages hold a pending change, for this whole page in one query.
-    // Read here rather than inside the join because the versions repository
-    // takes the adapter this service already has, and because a per-row lookup
-    // would turn a list render into one round trip per document.
-    const pendingChangeLocales = publicRead
-      ? undefined
-      : await new VersionsRepository(this.adapter).findPendingChangeLocales(
-          "collection",
-          collectionName,
-          rows
-            .map(r => r.id)
-            .filter((id): id is string => typeof id === "string")
-        );
+    if (!companion) {
+      // No translation table of its own: a collection whose only translatable text is in its
+      // top-level components still has an overview, read from those components alone.
+      await this.populateComponentOnlyTranslationMeta(
+        collectionName,
+        rows,
+        publicRead,
+        revealed
+      );
+      return;
+    }
+    const pendingChangeLocales = await this.pendingChangeLocalesOf(
+      collectionName,
+      rows,
+      publicRead
+    );
     // 🔴 Resolved ONCE and read twice. `populateTranslationStatus` returns immediately for any
     // verdict but `ready`, so probing the column for a companion that is not there introspects a
     // table that does not exist to answer a question nobody will ask — and since a negative column
@@ -1520,9 +1526,17 @@ export class CollectionQueryService extends BaseService {
           ...provenanceFieldsOf(companion.localizedFields),
         }
       : undefined;
+    // A language whose only text is in a top-level component keeps it on that component's own
+    // translation table: read for the whole page at once, so such a language is reported as
+    // translated, and judged stale with the components' stamps beside its own row's.
+    const componentLanguages =
+      readiness === "ready"
+        ? await this.componentLanguagesOf(collectionName, rows, publicRead)
+        : undefined;
     await populateTranslationStatus({
       db: this.db as never,
       companionTable: companion.table,
+      componentLanguages,
       pendingChangeLocales,
       provenance,
       readiness,
@@ -1569,6 +1583,98 @@ export class CollectionQueryService extends BaseService {
       statusValues:
         companion.hasStatus && statusFilter ? statusFilter.values : undefined,
       revealed,
+    });
+  }
+
+  /**
+   * Which languages of the page's documents hold a pending change, for the whole page in one
+   * query; nothing for a public read. Read here rather than inside the join because the versions
+   * repository takes the adapter this service already has, and because a per-row lookup would
+   * turn a list render into one round trip per document.
+   */
+  private async pendingChangeLocalesOf(
+    collectionName: string,
+    rows: Record<string, unknown>[],
+    publicRead: boolean
+  ): Promise<Map<string, Set<string | null>> | undefined> {
+    if (publicRead) return undefined;
+    return new VersionsRepository(this.adapter).findPendingChangeLocales(
+      "collection",
+      collectionName,
+      rows.map(r => r.id).filter((id): id is string => typeof id === "string")
+    );
+  }
+
+  /**
+   * The overview of a page of a collection with no translation table of its own
+   * (`populateComponentOnlyTranslationStatus`): read from its top-level components alone, with
+   * each language's provenance and pending change as `populateTranslationMeta` reads them.
+   * Nothing for a collection whose values are not kept per language, or with no such component.
+   */
+  private async populateComponentOnlyTranslationMeta(
+    collectionName: string,
+    rows: Record<string, unknown>[],
+    publicRead: boolean,
+    revealed: ReadonlySet<unknown> | undefined
+  ): Promise<void> {
+    if (!this.localization) return;
+    const collection =
+      await this.collectionService.getCollection(collectionName);
+    if (!storesPerLanguage(collection as { localized?: unknown })) return;
+    const provenance = (await translationProvenancePresent(
+      this.adapter,
+      this.logger
+    ))
+      ? {
+          scopeKind: "collection" as const,
+          scopeSlug: collectionName,
+          dialect: this.adapter.dialect,
+          ...provenanceFieldsOf([]),
+        }
+      : undefined;
+    await populateComponentOnlyTranslationStatus({
+      adapter: this.adapter,
+      parentTable: collectionTableName(collection, collectionName),
+      fields: collectionFieldsFor(collection),
+      rows,
+      locales: this.localization.locales.map(l => l.code),
+      defaultLocale: this.localization.defaultLocale,
+      staleness: !publicRead,
+      provenance,
+      pendingChangeLocales: await this.pendingChangeLocalesOf(
+        collectionName,
+        rows,
+        publicRead
+      ),
+      revealed,
+    });
+  }
+
+  /**
+   * The page's documents' languages' text in the collection's top-level components
+   * (`readComponentLanguages`), batched over the page; empty for a collection with none. The
+   * stamps are read only where staleness is reported, which a public read is not told.
+   */
+  private async componentLanguagesOf(
+    collectionName: string,
+    rows: Record<string, unknown>[],
+    publicRead: boolean
+  ): Promise<Map<string, ComponentLanguage> | undefined> {
+    if (!this.localization) return undefined;
+    const collection =
+      await this.collectionService.getCollection(collectionName);
+    return readComponentLanguages({
+      adapter: this.adapter,
+      parentTable: collectionTableName(collection, collectionName),
+      fields: collectionFieldsFor(collection),
+      ids: rows
+        .map(r => r.id)
+        .filter(
+          (id): id is string | number =>
+            typeof id === "string" || typeof id === "number"
+        ),
+      locales: this.localization.locales.map(l => l.code),
+      stamps: !publicRead,
     });
   }
 
@@ -1893,8 +1999,10 @@ export class CollectionQueryService extends BaseService {
 
   /**
    * Build the SQL condition for a `_translated` filter. Loads the companion (reusing a
-   * preloaded one) and delegates to {@link buildTranslationStatusCondition}. Returns `undefined`
-   * for non-localized collections or no-op filters.
+   * preloaded one) and delegates to {@link buildTranslationStatusCondition}; a collection with no
+   * translation table of its own is asked of its top-level components alone
+   * ({@link componentOnlyTranslationFilter}). Returns `undefined` for non-localized collections,
+   * for one with neither a translation table nor such a component, and for no-op filters.
    */
   private async buildTranslationStatusFilterCondition(
     collectionName: string,
@@ -1908,7 +2016,14 @@ export class CollectionQueryService extends BaseService {
     if (!this.localization) return undefined;
     const companion =
       preloaded ?? (await this.fileManager.loadCompanionSchema(collectionName));
-    if (!companion) return undefined;
+    if (!companion) {
+      return this.componentOnlyTranslationFilter(
+        collectionName,
+        filter,
+        mainIdColumn,
+        statusFilter
+      );
+    }
     // A public read sees a language's publication, never its drafts. There
     // `translated` and `published` both ask whether the language is published,
     // by the read's own rule (its status alone, a due release counting as
@@ -1943,9 +2058,44 @@ export class CollectionQueryService extends BaseService {
     });
   }
 
-  /** {@link buildTranslationStatusCondition} for `companion`, as this service reads it. */
+  /**
+   * The `_translated` filter of a collection with no translation table of its own, asked of its
+   * top-level components alone: what its overview reads for the same collection
+   * (`populateComponentOnlyTranslationMeta`). `undefined` where the collection keeps no text per
+   * language, or has no such component.
+   *
+   * A public read is answered as its overview answers it, which is told which languages have text
+   * and nothing of the work in progress: `draft` and `stale` find nothing. A component's
+   * translation rows carry no `_status`, and the overview shows a language no status: `published`
+   * then asks what it does show, whether the language has text, as `translated` does.
+   */
+  private async componentOnlyTranslationFilter(
+    collectionName: string,
+    filter: TranslationStatusFilter,
+    mainIdColumn: unknown,
+    statusFilter?: StatusFilter | null
+  ): Promise<ReturnType<typeof buildTranslationStatusCondition>> {
+    if (statusFilter?.isPublicRead === true) {
+      if (filter.state === "draft" || filter.state === "stale") {
+        return sql`1=0`;
+      }
+      if (filter.state === "published") {
+        filter = { locale: filter.locale, state: "translated" };
+      }
+    }
+    return this.translationStatusCondition(null, mainIdColumn, {
+      collectionName,
+      filter,
+    });
+  }
+
+  /**
+   * {@link buildTranslationStatusCondition} for a collection as this service reads it: from its
+   * translation table (`companion`) with its top-level components beside it, or, where it has
+   * none, from the components alone.
+   */
   private async translationStatusCondition(
-    companion: CompanionSchema,
+    companion: CompanionSchema | null,
     mainIdColumn: unknown,
     args: {
       collectionName: string;
@@ -1954,9 +2104,73 @@ export class CollectionQueryService extends BaseService {
   ): Promise<ReturnType<typeof buildTranslationStatusCondition>> {
     const { filter } = args;
     if (!this.localization) return undefined;
+    // A language whose only text is in a top-level component has content, as the overview
+    // reports it (`readComponentLanguages`, resolved from the same tables), so every state reads
+    // those components too, and `stale` their stamps beside the entity's own. Resolved only where
+    // the answer can turn on them: not for `translated` / `missing` / `stale` in the default
+    // language, which are fixed.
+    const fixed =
+      (filter.state === "translated" ||
+        filter.state === "missing" ||
+        filter.state === "stale") &&
+      filter.locale === this.localization.defaultLocale;
+    const collection = fixed
+      ? undefined
+      : await this.collectionService.getCollection(args.collectionName);
+    // A collection whose values are not kept per language translates none of its components'
+    // text, and has nothing to filter by without a translation table.
+    if (
+      collection !== undefined &&
+      companion === null &&
+      !storesPerLanguage(collection as { localized?: unknown })
+    ) {
+      return undefined;
+    }
+    const placed =
+      collection === undefined
+        ? undefined
+        : await placedComponentTranslations(
+            this.adapter,
+            collectionFieldsFor(collection)
+          );
+    // With neither a translation table nor a component whose text a language keeps its own of,
+    // there is nothing to filter by.
+    if (companion === null && placed !== undefined && placed.length === 0) {
+      return undefined;
+    }
+    // Which of their translation tables PHYSICALLY carry `_updated_at`, as the overview asks
+    // before reading their stamps (`readComponentLanguages`): one that predates the column has
+    // none to weigh, and naming it would fail the query. Asked only for `stale`, as the entity's
+    // own column is below.
+    const components =
+      placed === undefined || filter.state !== "stale"
+        ? placed
+        : await Promise.all(
+            placed.map(async component => ({
+              ...component,
+              stamped: await resolveCompanionColumn(
+                this.adapter,
+                component.companionTable,
+                COMPANION_UPDATED_AT_COLUMN
+              ),
+            }))
+          );
     return buildTranslationStatusCondition({
-      ...translationConditionColumns(companion, mainIdColumn),
-      hasStatus: companion.hasStatus,
+      ...(collection !== undefined && components !== undefined
+        ? {
+            parentTableName: collectionTableName(
+              collection,
+              args.collectionName
+            ),
+            components,
+          }
+        : {}),
+      ...(companion === null
+        ? // No translation table of its own: the document's id column alone, no column of its own,
+          // and no status a language is in.
+          { mainIdColumn, localizedColumns: [] }
+        : translationConditionColumns(companion, mainIdColumn)),
+      hasStatus: companion?.hasStatus ?? false,
       // 🔴 The PHYSICAL answer, not the declared one, and it is the same probe the per-row badge
       // resolves — so the tab and the badge cannot disagree about whether the question is even
       // askable for this collection.
@@ -1974,8 +2188,10 @@ export class CollectionQueryService extends BaseService {
       // is deliberately not cached — so on a companion that predates the column, asking here
       // unconditionally would put a catalogue query on every filtered list, twice per page, for a
       // capability the other four states never consult. The one state that needs it pays for it.
+      // Asked only of a translation table: with none, the arm reads the components' stamps alone,
+      // each asked of its own table (`stamped`).
       hasUpdatedAt:
-        filter.state === "stale"
+        filter.state === "stale" && companion !== null
           ? await resolveCompanionColumn(
               this.adapter,
               companion.companionTableName,
@@ -1993,7 +2209,7 @@ export class CollectionQueryService extends BaseService {
             provenance: {
               scopeKind: "collection" as const,
               scopeSlug: args.collectionName,
-              ...provenanceFieldsOf(companion.localizedFields),
+              ...provenanceFieldsOf(companion?.localizedFields ?? []),
             },
           }
         : {}),

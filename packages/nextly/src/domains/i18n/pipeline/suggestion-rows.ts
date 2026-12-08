@@ -296,6 +296,8 @@ interface HeldDraft {
  * row takes its text with it in every language, and its suggestions would be for a text no document
  * has. A row moved within its list keeps them: a row is named by its id. So does a row a held draft
  * still holds, as its draft's records are kept; the document's `drafts` are read where one may.
+ * A structure written `clearedRemoves` and as `null` is an instance the write removed, whose every
+ * text's suggestion goes.
  */
 export async function forgetRemovedRowsSuggestions(
   db: Pick<SuggestionRowsDb, "select" | "delete">,
@@ -305,12 +307,26 @@ export async function forgetRemovedRowsSuggestions(
     field: string;
     /** The structure written, as stored (JSON text allowed). */
     structure: unknown;
+    /**
+     * Whether a structure written as `null` is an instance the write removed, which then holds
+     * no text. A placed component's is; a container's own structure is `null` where nothing was
+     * ever written in it, and its texts' suggestions stay.
+     */
+    clearedRemoves?: boolean;
   }>,
   drafts: () => Promise<readonly HeldDraft[]> = () => Promise.resolve([])
 ): Promise<void> {
   if (written.length === 0) return;
   const structures = new Map(
     written.map(({ field, structure }) => [field, structure])
+  );
+  const clearedAway = new Set(
+    written
+      .filter(
+        ({ clearedRemoves, structure }) =>
+          clearedRemoves === true && parsedValue(structure ?? null) === null
+      )
+      .map(({ field }) => field)
   );
   const rows = await db.select<{
     id: string;
@@ -329,7 +345,8 @@ export async function forgetRemovedRowsSuggestions(
     const address = parseUnitAddress(parsedValue(unitAddress));
     if (address === null || !structures.has(fieldPath)) return [];
     const [, ...steps] = address;
-    return rowIsGone(structures.get(fieldPath), steps)
+    return clearedAway.has(fieldPath) ||
+      rowIsGone(structures.get(fieldPath), steps)
       ? [{ id, steps: stepsToRow(address) }]
       : [];
   });
