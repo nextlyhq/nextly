@@ -21,7 +21,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@admin/components/ui";
-import type { RowRunAction } from "@admin/components/ui/table/data-table";
+import type { RowAction } from "@admin/components/ui/table/data-table";
 import { buildRoute, ROUTES } from "@admin/constants/routes";
 import { navigateTo } from "@admin/lib/navigation";
 import type { Release } from "@admin/types/releases";
@@ -106,15 +106,15 @@ export function releaseActionsFor(release: Release): ReleaseActionOffer[] {
 export function rowActionsFor(
   release: Release,
   open: (dialog: OpenDialog) => void
-): RowRunAction<Release>[] {
-  const openRelease: RowRunAction<Release> = {
+): RowAction<Release>[] {
+  const openRelease: RowAction<Release> = {
     id: "open",
     label: "Open",
     onSelect: () =>
       navigateTo(buildRoute(ROUTES.RELEASES_DETAIL, { id: release.id })),
   };
   const offered = releaseActionsFor(release).map(
-    (entry): RowRunAction<Release> => ({
+    (entry): RowAction<Release> => ({
       ...entry,
       onSelect: () => open({ release, action: entry.id }),
     })

@@ -16,7 +16,7 @@ import { useCallback, useMemo, useState, useEffect } from "react";
 import { Activity, AlertTriangle, Edit, Trash2 } from "@admin/components/icons";
 import {
   type NextlyColumn,
-  type RowAction,
+  type DataTableRowAction,
   rowActionsName,
 } from "@admin/components/ui/table/data-table";
 import {
@@ -291,8 +291,8 @@ export const ApiKeyTable: React.FC<ApiKeyTableProps> = ({
   }, [search, resetPage]);
 
   const rowActions = useCallback(
-    (key: ApiKeyMeta): RowAction<ApiKeyMeta>[] => {
-      const actions: RowAction<ApiKeyMeta>[] = [];
+    (key: ApiKeyMeta): DataTableRowAction<ApiKeyMeta>[] => {
+      const actions: DataTableRowAction<ApiKeyMeta>[] = [];
       // A key's activity is offered whether or not it is still active: what
       // a revoked key did is the likeliest reason to look it up.
       if (activityHrefOf) {

@@ -30,4 +30,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-A row action in an admin list can now lead somewhere: give it `href`, a row's address, in place of `onSelect`, and its menu item is a link, which Cmd-, Ctrl- or middle-click opens in a new tab and a screen reader announces as one. A row it gives no address is drawn disabled. Settings › API Keys uses it for a key's Activity.
+DataTableView's row actions can now be links: an action with `href` (a row's address) in place of `onSelect` is drawn as a link in the row's menu, so it opens in a new tab and is announced as one. Settings › API Keys uses it for a key's Activity.

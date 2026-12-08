@@ -96,7 +96,7 @@ import type {
   DataTableGrouping,
   DataTableRowDetail,
   NextlyColumn,
-  RowAction,
+  DataTableRowAction,
 } from "./types";
 
 /** Controlled selection contract. When supplied, a checkbox column is shown. */
@@ -132,8 +132,11 @@ export interface DataTableViewProps<Row extends object> {
   primaryColumn?: string;
   /** Controlled selection; omit to disable the checkbox column. */
   selection?: DataTableSelection<Row>;
-  /** Per-row action menu (three-dots). */
-  rowActions?: (row: Row) => RowAction<Row>[];
+  /**
+   * Per-row action menu (three-dots): actions that run (`RowAction`), and
+   * actions that lead somewhere, drawn as links (`href`).
+   */
+  rowActions?: (row: Row) => DataTableRowAction<Row>[];
   /**
    * The accessible name of a row's actions button, such as
    * `row => \`Actions for ${row.title}\``. Left out, or `undefined` for a
@@ -593,7 +596,7 @@ function RowActionsMenu<Row extends object>({
   namedForId,
 }: {
   row: Row;
-  actions: RowAction<Row>[];
+  actions: DataTableRowAction<Row>[];
   /** The page's own name for the button, from `rowActionsLabel`. */
   label?: string;
   /** The row's identifying cell, which names the button otherwise. */
@@ -678,11 +681,12 @@ function RowActionsMenu<Row extends object>({
             actions[index - 1]?.destructive !== true;
           // Where an action leads, for one that leads somewhere; an address
           // it can't give for this row leaves the action disabled here.
-          const href = a.href?.(row);
+          const linked = "href" in a;
+          const href = linked ? a.href(row) : undefined;
           const disabled =
             reason !== undefined ||
             (a.isDisabled?.(row) ?? false) ||
-            (a.href !== undefined && href === undefined);
+            (linked && href === undefined);
           const content = (
             <>
               {a.icon}
@@ -903,7 +907,10 @@ export function DataTableView<Row extends object>({
 
   // A plugin-provided `isVisible` predicate that throws must not crash the whole
   // table; isolate each call and hide the action if it throws.
-  const isActionVisible = (action: RowAction<Row>, row: Row): boolean => {
+  const isActionVisible = (
+    action: DataTableRowAction<Row>,
+    row: Row
+  ): boolean => {
     if (!action.isVisible) return true;
     try {
       return action.isVisible(row);

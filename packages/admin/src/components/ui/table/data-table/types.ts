@@ -110,8 +110,8 @@ export interface NextlyColumn<Row extends object = Record<string, unknown>> {
   meta?: Record<string, unknown>;
 }
 
-/** What every per-row action has, whether it runs or leads somewhere. */
-interface RowActionBase<Row extends object> {
+/** A per-row action (rendered into the row's three-dots menu). */
+export interface RowAction<Row extends object = Record<string, unknown>> {
   id: string;
   label: React.ReactNode;
   icon?: React.ReactNode;
@@ -126,31 +126,26 @@ interface RowActionBase<Row extends object> {
   disabledReason?: (row: Row) => string | undefined;
   /** Destructive styling (e.g. delete). */
   destructive?: boolean;
+  onSelect: (row: Row) => void;
 }
 
 /**
- * A per-row action (rendered into the row's three-dots menu): one that runs
- * (`onSelect`), or one that leads somewhere (`href`), never both.
- *
- * An `href` action is drawn as a link inside the menu, so it opens in a new
- * tab like any other link (Cmd-, Ctrl- or middle-click) and is announced as
- * one. Where `href` gives no address for a row, the action is drawn disabled
- * there, as an action that can't run.
+ * A per-row action that leads somewhere rather than running: the row's
+ * address, or none for a row it can't open, where it is drawn disabled as an
+ * action that can't run. Drawn as a link inside the row's menu, so it opens in
+ * a new tab like any other link (Cmd-, Ctrl- or middle-click) and is announced
+ * as one. Only `DataTableView` takes it, beside `RowAction`.
  */
-export type RowAction<Row extends object = Record<string, unknown>> =
-  | RowRunAction<Row>
+interface RowLinkAction<Row extends object>
+  extends Omit<RowAction<Row>, "onSelect"> {
+  href: (row: Row) => string | undefined;
+  onSelect?: never;
+}
+
+/** What a `DataTableView` row's menu draws: actions that run, and actions that lead somewhere. */
+export type DataTableRowAction<Row extends object = Record<string, unknown>> =
+  | RowAction<Row>
   | RowLinkAction<Row>;
-
-/** A row action that runs: what it does with the row. */
-export type RowRunAction<Row extends object = Record<string, unknown>> =
-  RowActionBase<Row> & { onSelect: (row: Row) => void; href?: never };
-
-/** A row action that leads somewhere: the row's address, or none for a row it can't open. */
-type RowLinkAction<Row extends object = Record<string, unknown>> =
-  RowActionBase<Row> & {
-    href: (row: Row) => string | undefined;
-    onSelect?: never;
-  };
 
 /** A bulk action (rendered in the selection bar shown when rows are selected). */
 export interface BulkAction<Row extends object = Record<string, unknown>> {
