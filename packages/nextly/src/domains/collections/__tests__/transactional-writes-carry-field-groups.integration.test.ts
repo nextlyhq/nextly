@@ -263,16 +263,26 @@ describe("transactional writes carry field groups (integration)", () => {
         mutationService: { recordComponentProvenance: () => Promise<void> };
       };
     };
-    vi.spyOn(
-      entryService.entryService.mutationService,
-      "recordComponentProvenance"
-    ).mockRejectedValue(new Error("recording failed"));
+    // Each patch carries a version claim (`_overwrite`), so the batch's items
+    // are written for real and reach their recording, rather than being
+    // refused for no version before anything is written. The first item
+    // records as it would, so the batch is proven to roll a written, recorded
+    // row back together with the failed one.
+    const recorder = entryService.entryService.mutationService;
+    const spy = vi.spyOn(recorder, "recordComponentProvenance");
+    spy.mockImplementationOnce(
+      recorder.recordComponentProvenance.bind(recorder)
+    );
+    spy.mockRejectedValueOnce(new Error("recording failed"));
 
     const result = await booted.service.updateMany(
       "pages",
       created.ids.map(id => ({
         id,
-        data: { seo: { metaTitle: `changed ${id.slice(0, 4)}` } },
+        data: {
+          seo: { metaTitle: `changed ${id.slice(0, 4)}` },
+          _overwrite: true,
+        },
       })),
       { overrideAccess: true }
     );
@@ -282,10 +292,11 @@ describe("transactional writes carry field groups (integration)", () => {
     // The batch answered the integrity abort with its generic accounting: the
     // operational detail of the recording failure stays out of the result.
     expect(
-      result.errors.every(
-        e => !e.error.includes("recording failed")
-      )
+      result.errors.every(e => !e.error.includes("recording failed"))
     ).toBe(true);
+    // Both writes reached their recording: the first recorded for real, and
+    // the second was the failure the batch answered.
+    expect(spy).toHaveBeenCalledTimes(2);
 
     // Every write rolled back with the batch: nothing changed.
     const list = await booted.handler.listEntries({
