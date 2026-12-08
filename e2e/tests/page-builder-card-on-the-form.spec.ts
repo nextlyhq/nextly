@@ -233,13 +233,16 @@ for (const width of [1280, 1440]) {
         expect(pageSpill).toBeLessThanOrEqual(0);
       }
 
-      // "Open in builder" is wholly on screen once scrolled to vertically.
-      // Scrolled to again until it is: the picture above it grows to the
-      // page's own height as the page's images and fonts arrive, which can
-      // move the button after a scroll made while they were still loading.
+      // "Open in builder" is wholly on screen once scrolled to vertically:
+      // to the window's middle, so a sub-pixel position at its edge is not
+      // read as cut off. Scrolled to again until it is: the picture above it
+      // grows to the page's own height as the page's images and fonts arrive,
+      // which can move the button after a scroll made while they loaded.
       const button = openInBuilder(page);
       await expect(async () => {
-        await button.scrollIntoViewIfNeeded();
+        await button.evaluate(element =>
+          element.scrollIntoView({ block: "center" })
+        );
         await expect(button).toBeInViewport({ ratio: 1, timeout: 1_000 });
       }).toPass({ timeout: 15_000 });
       expect(await rightOf(button)).toBeLessThanOrEqual(Math.round(column) + 1);
