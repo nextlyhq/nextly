@@ -46,6 +46,13 @@ export interface CollectedPermission {
  */
 export const APP_OWNER = "app";
 
+/**
+ * The owner core's own one-purpose secrets are kept under, as a context built for no plugin uses
+ * them: a first administrator's sign-in link among them. Reserved as a plugin name beside
+ * {@link APP_OWNER} (`plugins/validate-names`), so no plugin's context can mint or spend them.
+ */
+export const CORE_SECRETS_OWNER = "nextly";
+
 /** Where a permission lands when its plugin does not group its own. */
 export const DEFAULT_PERMISSION_GROUP = "General";
 

@@ -15,6 +15,7 @@ import { z } from "zod";
 
 import { isErrorResponse, requireAnyPermission } from "../auth/middleware";
 import { toNextlyAuthError } from "../auth/middleware/to-nextly-error";
+import { actorFromAuthContext } from "../auth/request-actor";
 import { container } from "../di";
 import {
   SYSTEM_READ_POLICY,
@@ -136,7 +137,11 @@ export const updateGeneralSettings = withErrorHandler(async (req: Request) => {
   }
 
   const service = await getGeneralSettingsService();
-  const updated = await service.updateSettings(parsed.data);
+  // Who saved, for the change's activity row.
+  const updated = await service.updateSettings(
+    parsed.data,
+    actorFromAuthContext(authResult)
+  );
 
   // The settings row is the mutated `item` and the message powers the admin
   // toast. The timezone wrapper rewrites the nested settings fields in-place;

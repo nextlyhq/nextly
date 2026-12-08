@@ -3162,11 +3162,14 @@ function parseReservedWebhookPath(
 /**
  * GET /api/activity-log → one page of the Activity log.
  * GET /api/activity-log/filters → the filters its reader may use.
+ * POST /api/activity-log/export → the filtered log as a CSV or JSON file. Its
+ * address is matched under every method, so the handler refuses any other
+ * as a method not allowed rather than the address reading as missing.
  * GET /api/activity-log/:record/:id → one row, `record` being `activity` or
  * `security`.
  *
- * `filters` is matched before a row's address, which takes two segments, so
- * the two never meet. Any other shape, or any other method, is no route here.
+ * `filters` and `export` take one segment and a row's address two, so they
+ * never meet. Any other shape, or any other method, is no route here.
  */
 function parseActivityLogRoutes(
   resource: string | undefined,
@@ -3176,7 +3179,16 @@ function parseActivityLogRoutes(
   httpMethod: string,
   routeParams: Record<string, string>
 ): ParsedRoute | null {
-  if (resource !== "activity-log" || httpMethod !== "GET") return null;
+  if (resource !== "activity-log") return null;
+  if (id === "export" && subresource === undefined) {
+    return {
+      service: "activityLogRead",
+      operation: "single",
+      method: "exportActivityLog",
+      routeParams,
+    };
+  }
+  if (httpMethod !== "GET") return null;
   if (id === undefined) {
     return {
       service: "activityLogRead",
@@ -3564,16 +3576,21 @@ function parseNoticeRoutes(
 }
 
 /**
- * Parse the translation worklist route.
+ * Parse the translation worklist and queue routes.
  *
- *   GET /api/translations → getTranslationWorklist
+ *   GET /api/translations         → getTranslationWorklist
+ *   GET /api/translations/fields  → getTranslationQueue
  *
  * GET-only and authenticated; the handler owns its own auth, and which rows come
  * back is decided per row by each collection's read rules.
  *
  * Bare rather than nested under a language (`/translations/es`): the language is
  * a filter over one list, not a different resource, and it travels as a query
- * parameter beside the state and the limit it belongs with.
+ * parameter beside the state and the limit it belongs with. `fields` is the one
+ * sub-path: the queue answers per FIELD where the worklist answers per document,
+ * and naming the grain in the path keeps the two answers distinguishable at a
+ * glance. Any other sub-path is refused here rather than answered as the
+ * worklist — an address that names something else must not quietly list.
  */
 function parseTranslationRoutes(
   id: string | undefined,
@@ -3581,13 +3598,23 @@ function parseTranslationRoutes(
   routeParams: Record<string, string>
 ): ParsedRoute | null {
   if (httpMethod !== "GET") return null;
-  if (id !== undefined) return null;
-  return {
-    service: "translations",
-    operation: "list",
-    method: "getTranslationWorklist",
-    routeParams,
-  };
+  if (id === undefined) {
+    return {
+      service: "translations",
+      operation: "list",
+      method: "getTranslationWorklist",
+      routeParams,
+    };
+  }
+  if (id === "fields") {
+    return {
+      service: "translations",
+      operation: "list",
+      method: "getTranslationQueue",
+      routeParams,
+    };
+  }
+  return null;
 }
 
 /**
@@ -4025,8 +4052,8 @@ export function parseRestRoute(
   }
 
   // The Activity log (`/activity-log`, `/activity-log/filters`,
-  // `/activity-log/:record/:id`). Read-only; its handler owns its
-  // authorization.
+  // `/activity-log/export`, `/activity-log/:record/:id`). Read-only but for
+  // the record an export leaves; its handler owns its authorization.
   const activityLogRoute = parseActivityLogRoutes(
     resource,
     id,
@@ -4278,8 +4305,12 @@ export function parseRestRoute(
     if (result) return result;
   }
 
-  // Handle the translation worklist
-  if (resource === "translations") {
+  // Handle the translation worklist and queue. Only a one-segment address is
+  // offered (the bare list, or `fields`): a deeper one names a resource this
+  // service does not have, and must answer not found rather than parse as the
+  // queue — `/api/translations/fields/es` would otherwise quietly serve the
+  // whole queue, the same fall-through the worklist refuses for `/es`.
+  if (resource === "translations" && subresource === undefined) {
     const result = parseTranslationRoutes(id, httpMethod, routeParams);
     if (result) return result;
   }

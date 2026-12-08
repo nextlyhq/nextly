@@ -275,6 +275,8 @@ interface SecurityParts {
   target: SentenceTarget | undefined;
   /** The role a role change names, when it does. */
   role: string | undefined;
+  /** The file format an export was written in, when the row says. */
+  format: string | undefined;
 }
 
 /** A phrase about a person, or a plainer one when the row names none. */
@@ -340,6 +342,12 @@ const SECURITY_PHRASES: Readonly<
     phrase("downloaded a private file from", target),
   "user-deleted": () => phrase("deleted a user"),
   "audit-retention-changed": () => phrase("noticed a new retention window"),
+  "activity-log-exported": ({ format }) =>
+    phrase(
+      format
+        ? `exported the activity log as ${format.toUpperCase()}`
+        : "exported the activity log"
+    ),
 };
 
 /** A security row's phrase, by its kind; undefined for a kind with none. */
@@ -354,6 +362,7 @@ function securitySentence(
     person: item.target?.kind === "user" ? target : undefined,
     target,
     role: roleWords(item.facts, names),
+    format: textFact(item.facts, "format"),
   });
 }
 

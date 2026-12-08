@@ -107,6 +107,8 @@ const FACT_LABELS: Readonly<Record<string, string>> = {
   grants: "Grants",
   state: "State",
   found: "Found",
+  format: "Format",
+  filters: "Filters",
 };
 
 /** Facts drawn in a monospace face. */
@@ -261,8 +263,88 @@ const instantFact: FactFormat = (value, formatInstant) =>
     ? { value: formatInstant(value) }
     : undefined;
 
+/** An export's filters, by the read's own parameter names, as words. */
+const EXPORT_FILTER_WORDS: Readonly<Record<string, string>> = {
+  types: "Type",
+  sources: "Source",
+  who: "Who",
+  target: "Target",
+  action: "Action",
+  agentName: "Agent",
+  agentSessionId: "Session",
+  agentsOnly: "Agents only",
+  agentsFor: "For",
+  door: "Door",
+};
+
+/** One filter's value in words: a list, a `kind:id` pair, or plain text. */
+function exportFilterValue(value: unknown): string | undefined {
+  if (Array.isArray(value))
+    return value.length > 0 ? value.join(", ") : undefined;
+  if (value !== null && typeof value === "object") {
+    return Object.values(value)
+      .filter(part => typeof part === "string")
+      .join(":");
+  }
+  return plainText(value);
+}
+
+/** The named filters, as "Type: security", in the filters' own order. */
+function namedFilterParts(filters: Record<string, unknown>): string[] {
+  return Object.entries(EXPORT_FILTER_WORDS).flatMap(([key, label]) => {
+    const text = exportFilterValue(filters[key]);
+    return text === undefined ? [] : [`${label}: ${text}`];
+  });
+}
+
+/** The date filters, "From …" and "To …", on the site's clock. */
+function dateFilterParts(
+  filters: Record<string, unknown>,
+  formatInstant: (iso: string) => string
+): string[] {
+  return (
+    [
+      ["from", "From"],
+      ["to", "To"],
+    ] as const
+  ).flatMap(([key, label]) => {
+    const at = filters[key];
+    return typeof at === "string" ? [`${label} ${formatInstant(at)}`] : [];
+  });
+}
+
+/** A plugin's filters, by their declared name: "shop.app: Mobile". */
+function pluginFilterParts(filters: Record<string, unknown>): string[] {
+  const plugins = Array.isArray(filters.plugin) ? filters.plugin : [];
+  return plugins.flatMap(plugin => {
+    const { name, value } = (plugin ?? {}) as Record<string, unknown>;
+    return typeof name === "string" ? [`${name}: ${String(value)}`] : [];
+  });
+}
+
+/**
+ * The filters an export was made under, as the row records them (the read's
+ * parsed query: ids, never names), in words: "Type: security · From …".
+ * "No filters" where none was set.
+ */
+const exportFilters: FactFormat = (value, formatInstant) => {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return undefined;
+  }
+  const filters = value as Record<string, unknown>;
+  const parts = [
+    ...namedFilterParts(filters),
+    ...dateFilterParts(filters, formatInstant),
+    ...pluginFilterParts(filters),
+  ];
+  return { value: parts.length > 0 ? parts.join(" · ") : "No filters" };
+};
+
 /** The facts formatted in a way of their own, by key. */
 const FACT_FORMATS: Readonly<Record<string, FactFormat>> = {
+  format: value =>
+    typeof value === "string" ? { value: value.toUpperCase() } : undefined,
+  filters: exportFilters,
   run: value => words(runName(value) ?? plainText(value)),
   outcome: value =>
     typeof value === "string" && Object.hasOwn(OUTCOMES, value)

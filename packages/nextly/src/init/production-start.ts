@@ -12,9 +12,11 @@
  * start the site's first-start time and its random site ID in `nextly_meta`
  * (with the install ID the environment names, once), and the retention
  * windows it starts with, there too, with a security row when they differ
- * from the ones last recorded. A development
- * start (`next dev`) keeps the live sync, writing the bookkeeping from the
- * configuration as it changes.
+ * from the ones last recorded, the activity row of a system run an earlier
+ * process left unfinished, recorded as stopped (`domains/audit/system-run`),
+ * and the row and marker of a plugin's start-up that wrote something. A
+ * development start (`next dev`) keeps the live sync, writing the bookkeeping
+ * from the configuration as it changes.
  *
  * Read from `NODE_ENV` as it is at the call, as the start's other production
  * gates read it (the schema version report, the setup token, the development

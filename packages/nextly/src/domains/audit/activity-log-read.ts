@@ -1434,8 +1434,11 @@ function retentionOf(
 /** How many people, keys, roles or agent names one list of choices offers. */
 const MAX_CHOICES = 500;
 
-/** The labels of the action words. */
-const ACTION_LABELS: Readonly<
+/**
+ * The labels of the action words: the filter's choices, and the Action an
+ * export's row names.
+ */
+export const ACTIVITY_ACTION_LABELS: Readonly<
   Record<(typeof ACTIVITY_ACTIONS)[number], string>
 > = {
   created: "Created",
@@ -1576,7 +1579,8 @@ function securityKindChoices(
     const offered =
       narrowing.kind === "everything" ||
       (narrowing.kind === "some" &&
-        narrowing.securityKinds.includes(kind) &&
+        (narrowing.securityKinds.includes(kind) ||
+          narrowing.ownRows.kinds.includes(kind)) &&
         (readsContent || securityKindReadRule(kind) !== "document"));
     if (offered) kinds.push({ id: kind, label: declared.label });
   }
@@ -1709,7 +1713,7 @@ export async function activityLogFilterChoices(
     actions: [
       ...ACTIVITY_ACTIONS.filter(
         action => !(aiOff && action === "refused")
-      ).map(id => ({ id, label: ACTION_LABELS[id] })),
+      ).map(id => ({ id, label: ACTIVITY_ACTION_LABELS[id] })),
       ...securityKindChoices(
         narrowing,
         content.collections.length + content.singles.length > 0

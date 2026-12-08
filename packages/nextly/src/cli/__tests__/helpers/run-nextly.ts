@@ -30,7 +30,9 @@ export const NEXTLY_RUN_TIMEOUT = 120_000;
 /**
  * Runs `nextly <args>` in `cwd` with this process's environment, telemetry
  * off, and `env` over it; a variable given as `undefined` is removed. It is
- * stopped after `timeoutMs`, `NEXTLY_RUN_TIMEOUT` unless said.
+ * stopped after `timeoutMs`, `NEXTLY_RUN_TIMEOUT` unless said. Its standard
+ * input is a pipe that stays open and sends nothing, or with `stdin: "closed"`
+ * the null device, as `< /dev/null` gives a command in a shell.
  *
  * Asynchronous, so the test worker keeps answering its runner while the CLI
  * compiles and runs, which can take tens of seconds.
@@ -39,7 +41,8 @@ export function runNextly(
   args: string[],
   cwd: string,
   env: Record<string, string | undefined> = {},
-  timeoutMs: number = NEXTLY_RUN_TIMEOUT
+  timeoutMs: number = NEXTLY_RUN_TIMEOUT,
+  stdin: "open" | "closed" = "open"
 ): Promise<{ status: number | null; stdout: string; stderr: string }> {
   const merged: NodeJS.ProcessEnv = {
     ...process.env,
@@ -59,6 +62,7 @@ export function runNextly(
         cwd,
         env: merged,
         timeout: timeoutMs,
+        stdio: [stdin === "closed" ? "ignore" : "pipe", "pipe", "pipe"],
       }
     );
     let stdout = "";
@@ -66,8 +70,9 @@ export function runNextly(
     // A run that never started, timed out or was killed has no status of its
     // own; the reason goes with its output, which a failing assertion prints.
     const stopped: string[] = [];
-    child.stdout.setEncoding("utf8").on("data", chunk => (stdout += chunk));
-    child.stderr.setEncoding("utf8").on("data", chunk => (stderr += chunk));
+    // Piped by the spawn above, so both are always there; the type allows a stream left out.
+    child.stdout?.setEncoding("utf8").on("data", chunk => (stdout += chunk));
+    child.stderr?.setEncoding("utf8").on("data", chunk => (stderr += chunk));
     child.on("error", error => stopped.push(`[runNextly] ${error.message}`));
     child.on("close", (status, signal) => {
       if (signal) stopped.push(`[runNextly] stopped by ${signal}`);

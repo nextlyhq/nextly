@@ -112,6 +112,13 @@ export interface ProvenanceWrite {
    */
   shapes?: ReadonlyMap<string, SharedStructureShape>;
   /**
+   * The containers among `values` whose value is a patch of what is stored, as a top-level
+   * component's instances are written: only the texts it gives are recorded. A text it leaves out
+   * is stored as it was and keeps its record; one it gives as empty is cleared; and the record of
+   * a text goes only with its instance, where the written list no longer holds that.
+   */
+  patchedContainers?: ReadonlySet<string>;
+  /**
    * Each of the document's languages' counters as they stand, read on the write's transaction:
    * what a copy's `sourceRevision` is compared with. Absent, no copy can be shown to come from
    * the source as it is.
@@ -317,8 +324,8 @@ function documentWhere(
 
 /** Each field's live value fingerprint in `locale`, as its rows record them. */
 async function liveFingerprints(
-  db: ProvenanceDb,
-  write: ProvenanceWrite,
+  db: Pick<ProvenanceDb, "select">,
+  write: Pick<ProvenanceWrite, "scopeKind" | "scopeSlug" | "entryId">,
   locale: string
 ): Promise<Map<string, string>> {
   const rows = await db.select<{ fieldPath: string; valueFingerprint: string }>(
@@ -337,6 +344,11 @@ type WriteWithTexts<T extends ProvenanceWrite = ProvenanceWrite> = T & {
   containers: ReadonlySet<string>;
   /** Every text those hold a place for, by its path. */
   texts: ReadonlySet<string>;
+  /**
+   * Every text a patched container's instances hold a place for, given or left out: what a
+   * patch keeps, so only a text whose instance is gone loses its record.
+   */
+  kept: ReadonlySet<string>;
 };
 
 /**
@@ -352,6 +364,7 @@ function withTexts<T extends ProvenanceWrite>(write: T): WriteWithTexts<T> {
   const values: Record<string, unknown> = { ...write.values };
   const claims: Record<string, ProvenanceClaim> = { ...write.claims };
   const texts = new Set<string>();
+  const kept = new Set<string>();
   const taken = new Set<string>();
   for (const address of documentTexts(write.values, {
     names: containers,
@@ -362,15 +375,27 @@ function withTexts<T extends ProvenanceWrite>(write: T): WriteWithTexts<T> {
     if (path.length > TRANSLATION_PROVENANCE_FIELD_PATH_LENGTH) continue;
     if (taken.has(compared)) continue;
     taken.add(compared);
-    texts.add(path);
     const at = unitValueIn(write.values, address);
+    // A text a patch leaves out is stored as it was: it is neither written nor cleared.
+    if (write.patchedContainers?.has(unitField(address)) === true) {
+      kept.add(path);
+      if (!at.found) continue;
+    }
+    texts.add(path);
     values[path] = at.found ? at.value : null;
     const claim =
       ownEntry(write.claims, path) ??
       ownEntry(write.claims, unitField(address));
     if (claim !== undefined) claims[path] = claim;
   }
-  return { ...write, values, claims, texts, containers: new Set(containers) };
+  return {
+    ...write,
+    values,
+    claims,
+    texts,
+    kept,
+    containers: new Set(containers),
+  };
 }
 
 /**
@@ -419,7 +444,10 @@ async function recordTranslationProvenance(
   ]);
 }
 
-/** Removes the record of each text a container written no longer holds, and answers their paths. */
+/**
+ * Removes the record of each text a container written no longer holds, and answers their paths.
+ * A patched container keeps the record of each text its instances still hold a place for.
+ */
 async function forgetGoneTexts(
   db: ProvenanceDb,
   write: WriteWithTexts,
@@ -431,7 +459,8 @@ async function forgetGoneTexts(
       path =>
         isTextPath(path) &&
         write.containers.has(fieldOfPath(path)) &&
-        !write.texts.has(path)
+        !write.texts.has(path) &&
+        !write.kept.has(path)
     ),
     existing
   );
@@ -503,6 +532,11 @@ async function judgeWritten(
 /**
  * What one field or text's own records say of the value a write gives it: that it loses its record
  * or is recorded, that it keeps the one it has, or that its container's is to say.
+ *
+ * A container written as a patch is never forgotten as a whole, though the patch holds no text of
+ * its own: it leaves out the texts stored in the container, whose values stay live, and their
+ * records stay with them, as does the container's own. A text the patch gives as blank is cleared
+ * on its own, as any text is.
  */
 function judgedByRecords(
   write: WriteWithTexts,
@@ -510,7 +544,9 @@ function judgedByRecords(
   existing: ReadonlyMap<string, RecordedPath>,
   live: ReadonlyMap<string, RecordedPath> | undefined
 ): "forgotten" | "changed" | "kept" | "container" {
-  if (holdsNothingHere(write, field)) return "forgotten";
+  if (holdsNothingHere(write, field)) {
+    return write.patchedContainers?.has(field) === true ? "kept" : "forgotten";
+  }
   if (ownEntry(write.claims, field) !== undefined) return "changed";
   const fingerprint = writtenFingerprint(write, field);
   const isOf = (record: RecordedPath | undefined) =>
@@ -1193,6 +1229,100 @@ export async function recordWrittenValues(
   await recordTranslationProvenance(db, { ...write, values });
 }
 
+/**
+ * Records, before a live write of one language moves that language's stamp, each of `fields` the
+ * language holds a value of and no live record describes, where the stamp says the language is
+ * behind its source (`behindOf`): as of unknown origin, made from that source as it no longer
+ * stands ({@link SOURCE_FINGERPRINT_MOVED}).
+ *
+ * Such a value, from before origins were recorded, is judged by the stamp alone, and the write
+ * moves the stamp: a save of one field would otherwise leave the language's other such values
+ * read as up to date though nobody looked at them. Recorded, each stays out of date until it is
+ * written or reviewed.
+ *
+ * The source's value of each, where no record describes it, is recorded as of unknown origin, so
+ * there is a value to find moved. A field whose source value cannot be recorded (blank, or not
+ * reading back as written) is left to the stamp, as before.
+ *
+ * @experimental
+ */
+export async function recordUnrecordedBehind(args: {
+  document: Pick<ProvenanceWrite, "scopeKind" | "scopeSlug" | "entryId">;
+  /** The language written. */
+  locale: string;
+  defaultLocale: string;
+  /** The language's translated fields kept whole, by name, that the write gives no value. */
+  fields: readonly string[];
+  /** Reads each language's stored values on the write's transaction, before the write. */
+  sources: WriteSources;
+  /** The language the stamp holds this one behind, or `null` where it is not behind it. */
+  behindOf: () => Promise<string | null>;
+  now?: Date;
+}): Promise<void> {
+  const { document, locale, sources } = args;
+  if (locale === args.defaultLocale || args.fields.length === 0) return;
+  const recorded = await liveFingerprints(sources.db, document, locale);
+  const unrecorded = args.fields.filter(field => !recorded.has(field));
+  if (unrecorded.length === 0) return;
+  const sourceLocale = await args.behindOf();
+  if (sourceLocale === null || sourceLocale === locale) return;
+  const own = await sources.read(locale);
+  const held = new Map<string, string>();
+  for (const field of unrecorded) {
+    const stored = own.get(field);
+    if (stored !== undefined && !isBlankValue(stored.value)) {
+      held.set(field, stored.fingerprint);
+    }
+  }
+  if (held.size === 0) return;
+  const now = args.now ?? new Date();
+  const sourceRecorded = await liveFingerprints(
+    sources.db,
+    document,
+    sourceLocale
+  );
+  const found =
+    (
+      await unrecordedSources(
+        sources,
+        new Map(
+          [...held.keys()]
+            .filter(field => !sourceRecorded.has(field))
+            .map((field): [string, string] => [field, sourceLocale])
+        )
+      )
+    ).get(sourceLocale) ?? new Map<string, string>();
+  for (const [fieldPath, fingerprint] of found) {
+    await recordUnknownOrigin(
+      sources.db,
+      document,
+      {
+        locale: sourceLocale,
+        fieldPath,
+        valueFingerprint: fingerprint,
+        sourceLocale: null,
+        sourceFingerprint: null,
+      },
+      now
+    );
+  }
+  for (const [fieldPath, fingerprint] of held) {
+    if (!sourceRecorded.has(fieldPath) && !found.has(fieldPath)) continue;
+    await recordUnknownOrigin(
+      sources.db,
+      document,
+      {
+        locale,
+        fieldPath,
+        valueFingerprint: fingerprint,
+        sourceLocale,
+        sourceFingerprint: SOURCE_FINGERPRINT_MOVED,
+      },
+      now
+    );
+  }
+}
+
 /** Whether `field` is a text of the default language, the source of its translations. */
 function isSourceText(write: ProvenanceWrite, field: string): boolean {
   return isTextPath(field) && write.locale === write.defaultLocale;
@@ -1202,13 +1332,18 @@ function isSourceText(write: ProvenanceWrite, field: string): boolean {
  * Forgets the live record of each translation a published draft cleared, and answers their paths.
  * A cleared value has no record in the draft to put live, so nothing else takes the place of the
  * one that describes the value it replaced. A field the publish does not write has no value here.
+ * A container written as a patch is not a cleared field, whatever its patch holds: the texts the
+ * patch leaves out were not cleared, and their live records stay.
  */
 async function forgetCleared(
   db: ProvenanceDb,
   write: ProvenanceWrite
 ): Promise<string[]> {
   const cleared = Object.keys(write.values).filter(
-    field => write.values[field] !== undefined && holdsNothingHere(write, field)
+    field =>
+      write.values[field] !== undefined &&
+      write.patchedContainers?.has(field) !== true &&
+      holdsNothingHere(write, field)
   );
   if (cleared.length === 0) return [];
   const existing = await recordedPaths(db, { ...write, partState: "live" });
@@ -1388,11 +1523,35 @@ interface WrittenStructure {
   /** The structure written, as stored (JSON text allowed). */
   structure: unknown;
   shape: SharedStructureShape;
+  /**
+   * Whether a structure written as `null` is an instance the write removed, which then holds no
+   * row and no text. A placed component's is: its field is `null` once its instance is deleted.
+   * A container's own structure is one for every language and is `null` where nothing was ever
+   * written in it: its texts are still places to translate, and their records stay.
+   */
+  clearedRemoves?: boolean;
+}
+
+/**
+ * Whether a value a write gives a container is an explicit clear of it: `null`, or an empty list
+ * for a repeater. A clear removes what the container held; it is not a patch of it, so nothing
+ * it held is kept as left out.
+ */
+export function clearsContainer(
+  value: unknown,
+  shape: { kind: string } | undefined
+): boolean {
+  return (
+    value === null ||
+    (shape?.kind === "repeater" && Array.isArray(value) && value.length === 0)
+  );
 }
 
 /** Every path a record of a row or a text in a structure may be kept under. */
 function pathsInStructure(written: WrittenStructure): Set<string> {
   const { field, structure, shape } = written;
+  // An instance the write removed holds no row and no text.
+  if (written.clearedRemoves === true && structure === null) return new Set();
   const texts = documentTexts(
     { [field]: structure },
     { names: [field], shapes: new Map([[field, shape]]) }
@@ -1415,7 +1574,8 @@ function pathsInStructure(written: WrittenStructure): Set<string> {
  * its records go with it everywhere, as its text does (`pruneOverlaysOfRemovedRows`), rather than
  * lingering as those of a row a language no longer has. A held draft's records are its own, and go
  * live or are discarded with it. With `sources` (where the table that keeps source text is there),
- * the text only those records named goes too.
+ * the text only those records named goes too. A structure written `clearedRemoves` and as `null`
+ * is an instance the write removed: every record under its field goes.
  *
  * @experimental
  */

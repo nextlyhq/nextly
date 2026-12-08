@@ -1614,6 +1614,9 @@ export class FieldGroupMutationService extends BaseService {
           componentType: null,
           locale,
         });
+        // The data as the write left it names the row each instance is stored as:
+        // one it added carries the id it was given here.
+        instance.id = written.id;
         await this.writeNestedPooled(
           { ...written, fields: componentFields, data: instance },
           { locale, req, write: params.write, assembledFromStorage }
@@ -1770,6 +1773,9 @@ export class FieldGroupMutationService extends BaseService {
             tx,
           }
         );
+        // The data as the write left it names the row each instance is stored as:
+        // one it added carries the id it was given here.
+        instance.id = written.id;
         await this.writeNestedInTx(
           tx,
           { ...nested, ...written },
@@ -1932,6 +1938,9 @@ export class FieldGroupMutationService extends BaseService {
           componentType,
           locale,
         });
+        // The data as the write left it names the row each instance is stored as:
+        // one it added carries the id it was given here.
+        instance.id = written.id;
         await this.writeNestedPooled(
           { ...written, fields: componentFields, data: instance },
           { locale, req, write: params.write, assembledFromStorage }
@@ -2121,6 +2130,9 @@ export class FieldGroupMutationService extends BaseService {
             tx,
           }
         );
+        // The data as the write left it names the row each instance is stored as:
+        // one it added carries the id it was given here.
+        instance.id = written.id;
         await this.writeNestedInTx(
           tx,
           { ...nested, ...written },

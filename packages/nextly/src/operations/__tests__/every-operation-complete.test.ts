@@ -37,6 +37,7 @@ const REQUIRED_FACTS = {
   exitCodes: "it does not list the exit codes it adds",
   source: "it says it comes from nowhere",
   stability: "its stability undefined is neither",
+  run: "it has no run()",
 } satisfies Partial<Record<keyof OperationDefinition, string>>;
 
 /** `op` without `fact`, as plain JavaScript could declare it. */
@@ -137,7 +138,12 @@ describe("the completeness check", () => {
     ],
     [
       "no reason for needing no permission",
-      { doors: ["local"], permission: { kind: "project", reason: "" } },
+      {
+        id: "types.generate",
+        command: ["types", "generate"],
+        doors: ["local"],
+        permission: { kind: "project", reason: "" },
+      },
       "it needs no permission (project) but gives no reason",
     ],
     [
@@ -223,12 +229,14 @@ describe("a declaration plain JavaScript got wrong", () => {
 
   it("refuses doors given as text on a project operation, by name", async () => {
     const project = readOperation({
+      id: "types.generate",
+      command: ["types", "generate"],
       doors: ["local"],
       permission: { kind: "project", reason: "Writes a file in the project." },
     });
     const problems = await problemsOf(withUntyped(project, "doors", "local"));
     expect(problems).toEqual([
-      'Operation "posts.list" from core: it names no doors',
+      'Operation "types.generate" from core: it names no doors',
     ]);
   });
 
