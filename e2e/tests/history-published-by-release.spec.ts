@@ -80,17 +80,24 @@ test("a document a scheduled run published names the release in its history", as
   const at = new Date(Date.now() + 5_000);
   await schedule(page, releaseId, at, "UTC");
 
-  // Once its moment has passed, the next jobs pass runs it: one a manager may
-  // start, from the admin's origin.
+  // Once its moment has passed, a jobs pass runs it: one a manager may
+  // start, from the admin's origin. A pass runs the releases' sweep only
+  // where that job is due among the pass's work, so the first pass after the
+  // moment need not reach it: passes are run until one has.
   await expect
     .poll(() => Date.now(), { timeout: 15_000 })
     .toBeGreaterThan(at.getTime());
-  const pass = await page.request.post(`${API}/jobs/run`, {
-    headers: { Origin: baseURL ?? "" },
-  });
-  expect(pass.ok(), await pass.text()).toBe(true);
   await expect
-    .poll(async () => (await readRelease(page, releaseId)).state)
+    .poll(
+      async () => {
+        const pass = await page.request.post(`${API}/jobs/run`, {
+          headers: { Origin: baseURL ?? "" },
+        });
+        expect(pass.ok(), await pass.text()).toBe(true);
+        return (await readRelease(page, releaseId)).state;
+      },
+      { timeout: 30_000 }
+    )
     .toBe("published");
 
   await openHistory(page, postId);
