@@ -183,7 +183,44 @@ const MEDIA_FINGERPRINT_INDEXED =
 const INVITE_SENDER_ADDED =
   "An invite gains the id of the person who sent it, so they can be told when it is accepted. The column is new and nullable, so every invite an installation holds keeps every value it had and reads as sent by nobody, which tells nobody when it is accepted.";
 
+/** Why a media record gains its admin thumbnails and main color. */
+const MEDIA_ADMIN_THUMBNAILS_ADDED =
+  "A media record gains the URLs of its two admin-only thumbnails and the picture's main color, made at upload and on Replace. Each column is new and nullable, so every record an installation holds keeps every value it had and reads as having none, and the library keeps loading its 480 px thumbnail for it.";
+
 export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
+  {
+    operation: "add column media.thumbnail_96_url: text null",
+    dialects: ["postgresql", "sqlite"],
+    reason: MEDIA_ADMIN_THUMBNAILS_ADDED,
+  },
+  {
+    operation:
+      "add column media.thumbnail_96_url: text null collate utf8mb4_0900_ai_ci",
+    dialects: ["mysql"],
+    reason: MEDIA_ADMIN_THUMBNAILS_ADDED,
+  },
+  {
+    operation: "add column media.thumbnail_320_url: text null",
+    dialects: ["postgresql", "sqlite"],
+    reason: MEDIA_ADMIN_THUMBNAILS_ADDED,
+  },
+  {
+    operation:
+      "add column media.thumbnail_320_url: text null collate utf8mb4_0900_ai_ci",
+    dialects: ["mysql"],
+    reason: MEDIA_ADMIN_THUMBNAILS_ADDED,
+  },
+  {
+    operation: "add column media.main_color: text null",
+    dialects: ["postgresql", "sqlite"],
+    reason: MEDIA_ADMIN_THUMBNAILS_ADDED,
+  },
+  {
+    operation:
+      "add column media.main_color: varchar(7) null collate utf8mb4_0900_ai_ci",
+    dialects: ["mysql"],
+    reason: MEDIA_ADMIN_THUMBNAILS_ADDED,
+  },
   {
     operation: "add column user_invite_tokens.invited_by: text null",
     dialects: ["postgresql", "sqlite"],
