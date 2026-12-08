@@ -18,7 +18,7 @@ process.env.NEXTLY_SECRET = "test-secret-must-be-at-least-32-characters-long!!";
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { eq } from "drizzle-orm";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   createFirstAdministrator,
@@ -33,6 +33,7 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../../../plugins/test-nextly";
+import { UsersService } from "../../../services/users";
 import { buildAuthRouterDeps } from "../../handlers/deps-bridge";
 import { handleFirstAdminLink } from "../../handlers/first-admin-link";
 import { handleLogin } from "../../handlers/login";
@@ -314,6 +315,36 @@ describe.each(getConfiguredTestDialects())(
       expect((await redeem(t, token)).status).toBe(200);
       const again = await issueFirstAdminLink(secretsOf(t), userId);
       expect((await redeem(t, again.token)).status).toBe(401);
+      expect(await signIn(t, PASSWORD)).toBe(200);
+    });
+
+    it("signs in from a rerun's link when the first run's email verification write failed", async () => {
+      // The account commits before its address is vouched for; a failure in between must not leave
+      // an administrator whose every link sets a password login then refuses as unverified.
+      const t = await emptyInstall();
+      const vouch = vi
+        .spyOn(UsersService.prototype, "updateUser")
+        .mockRejectedValueOnce(new Error("the database went away"));
+      // The first run, as the command takes its steps: create, find, link.
+      const firstRun = async () => {
+        const setup = setupOf(t);
+        await createFirstAdministrator(setup, {
+          email: EMAIL,
+          name: "sara",
+          password: null,
+        });
+        const userId = await setup.pendingFirstAdmin(EMAIL);
+        await setup.issueLink(userId as string);
+      };
+      await expect(firstRun()).rejects.toThrow("the database went away");
+      vouch.mockRestore();
+
+      // The rerun with the same email: a new link for the administrator still without a password.
+      const setup = setupOf(t);
+      const userId = await setup.pendingFirstAdmin(EMAIL);
+      expect(userId).not.toBeNull();
+      const link = await setup.issueLink(userId as string);
+      expect((await redeem(t, link.token)).status).toBe(200);
       expect(await signIn(t, PASSWORD)).toBe(200);
     });
 

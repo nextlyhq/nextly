@@ -7,10 +7,12 @@ description: Make the first administrator from the terminal, for an agent or a C
   Experimental. The command, its flags and its output may change in a later release.
 </Callout>
 
-`nextly users create --role admin` makes the site's first administrator on a database on your machine, with no browser and no question. It is the terminal's path beside the admin's setup page, for an agent, a script or a CI job that can't click through `/admin/setup`.
+`nextly users create --role admin` makes the site's first administrator on a database on your machine, with no browser. It is the terminal's path beside the admin's setup page, for an agent, a script or a CI job that can't click through `/admin/setup`.
+
+Run unattended, with `--non-interactive` and `--email`, it asks nothing. It never prompts with standard input closed, in CI, or under a coding agent either. In a terminal it asks for what is missing: the email, the name (leave it empty for the email's part before the `@`), and, without `NEXTLY_ADMIN_PASSWORD`, the password, twice (leave it empty for a one-time sign-in link).
 
 ```bash
-NEXTLY_ADMIN_PASSWORD='A-long-test-password-1' npx nextly users create --role admin --email sara@example.com
+NEXTLY_ADMIN_PASSWORD='A-long-test-password-1' npx nextly users create --role admin --email sara@example.com --non-interactive
 ```
 
 `nextly users create-admin --email <email>` does the same, and `nextly users:create-admin` keeps working.
@@ -21,7 +23,7 @@ NEXTLY_ADMIN_PASSWORD='A-long-test-password-1' npx nextly users create --role ad
 | ----------------- | -------------------------------------------------------------------------------------------------------- |
 | `--role admin`    | Required by `users create`. `admin` is the one role it makes; other accounts are added in the admin.      |
 | `--email <email>` | The administrator's email. Asked at a terminal; required anywhere else.                                  |
-| `--name <name>`   | The administrator's name. Without one it is the part of the email before the `@`; the Users screen changes it. |
+| `--name <name>`   | The administrator's name. Asked at a terminal; without one it is the part of the email before the `@`. The Users screen changes it. |
 | `--dry-run`       | Run the checks and say what would be made, making nothing and printing no link.                          |
 
 There is no password flag: a flag stays in your shell's history and in the process list.

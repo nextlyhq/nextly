@@ -7,7 +7,7 @@ description: "`nextly users create --role admin` was pointed at a live database,
 
 `nextly users create --role admin` was pointed at a live database, where a site's first administrator is made on its setup page with its setup token.
 
-The command makes the first administrator only on a database on this machine: a SQLite file, a socket, `localhost` or another loopback address. Any other address is a live database, whatever the mode, and the command stops before it connects, making nothing. The same holds for `nextly users create-admin` and `nextly users:create-admin`. The database is named as the first line of every command names it.
+The command makes the first administrator only on a database on this machine: a SQLite file (one not reached over `libsql:`, `http:`, `https:`, `ws:` or `wss:`), a socket, `localhost`, `host.docker.internal` (this machine, as a container sees it) or another loopback address. Any other address, such as `db.example.com`, is a live database, whatever the mode, and the command stops before it connects, making nothing. The same holds for `nextly users create-admin` and `nextly users:create-admin`. The database is named as the first line of every command names it.
 
 ## Fix
 

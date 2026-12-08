@@ -334,9 +334,8 @@ export function firstAdminSetupFor(
       // Without a password the account is made with none, and must choose
       // one: the sign-in link's set-password step takes effect only then.
       const withoutPassword = details.password === null;
-      let created;
       try {
-        created = await users.createLocalUser(
+        await users.createLocalUser(
           {
             email: details.email,
             name: details.name,
@@ -359,16 +358,9 @@ export function firstAdminSetupFor(
         }
         throw error;
       }
-      // An account made with no password is left unverified, since nobody
-      // typed a credential for it; the operator chose this address as surely
-      // as one who typed a password, so it is vouched for the same, as the
-      // seeder vouches for its account, and can sign in once the password is
-      // set wherever the site requires a verified address.
-      if (withoutPassword) {
-        await users.updateUser(String(created.id), {
-          emailVerified: new Date(),
-        });
-      }
+      // An account made with no password is left unverified here; it is
+      // vouched for where its link is issued (`issueLink`), the one step the
+      // first run and a rerun after a lost link both take.
       // The role's permissions; the account already holds the role.
       const result = await seedSuperAdmin(adapter, {
         email: details.email,
@@ -392,7 +384,21 @@ export function firstAdminSetupFor(
     spendSetupToken: () => spendSetupToken(meta),
     // The route that redeems a link asks the same question, through the same function.
     pendingFirstAdmin: email => firstAdminAwaitingPassword(adapter, { email }),
-    issueLink: userId => issueFirstAdminLink(linkSecrets, userId),
+    async issueLink(userId) {
+      // An account made with no password is left unverified, since nobody
+      // typed a credential for it; the operator chose this address as surely
+      // as one who typed a password, so it is vouched for the same, as the
+      // seeder vouches for its account, and signs in once the password is set
+      // wherever the site requires a verified address. Here, before each
+      // link, so a rerun mends a first run whose vouching failed after the
+      // account was committed, and no link is ever for an account login would
+      // then refuse.
+      const { ServiceContainer } = await import("../../services/index");
+      await new ServiceContainer(adapter).users.updateUser(userId, {
+        emailVerified: new Date(),
+      });
+      return issueFirstAdminLink(linkSecrets, userId);
+    },
   };
 }
 
