@@ -41,6 +41,10 @@ async function createPage(request: APIRequestContext): Promise<string> {
       title: `Keyboard ${stamp}`,
       slug: `keyboard-${stamp}`,
       status: "draft",
+      // Without the site's header and footer: their links on the canvas are
+      // tab stops of whatever header the site has, which the walk around
+      // the editor to the rail would pass through.
+      noHeaderFooter: true,
       content: {
         formatVersion: 1,
         kind: "page",

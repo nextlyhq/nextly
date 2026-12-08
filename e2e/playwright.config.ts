@@ -74,7 +74,8 @@ const SERVER = process.env.E2E_SERVER === "production" ? "production" : "dev";
  *   (`tests/production/widget-preview.spec.ts`).
  * - `removed-from-code-singles-list`: the Singles list it reads is the Schema
  *   Builder's, which a production build turns off.
- * - `builder-field-gates`, `builder-runtime-collection`, `builder-nested-field`,
+ * - `builder-field-gates`, `builder-runtime-collection`,
+ *   `builder-opens-first-runtime`, `builder-nested-field`,
  *   `builder-repeater-row`, `release-add-documents`, `template-addresses`,
  *   `builder-design-card-address`, `builder-entry-content-rich-text`,
  *   `builders-panel`, `entry-form-widths`: each makes its collection through
@@ -100,6 +101,7 @@ const DEV_SPECS = [
   "**/schema-leaving-translation.spec.ts",
   "**/builder-field-gates.spec.ts",
   "**/builder-runtime-collection.spec.ts",
+  "**/builder-opens-first-runtime.spec.ts",
   "**/builder-nested-field.spec.ts",
   "**/builder-repeater-row.spec.ts",
   "**/release-add-documents.spec.ts",

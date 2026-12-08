@@ -50,7 +50,10 @@ async function seed(page: Page): Promise<{ id: string; slug: string }> {
       },
     },
   });
-  expect(created.ok(), `seeding the page: ${created.status()}`).toBe(true);
+  expect(
+    created.ok(),
+    `seeding the page: ${created.status()} ${await created.text()}`
+  ).toBe(true);
   const id = ((await created.json()) as { item: { id: string } }).item.id;
   return { id, slug };
 }

@@ -412,8 +412,12 @@ test.describe("the inspector", () => {
       "lineHeight",
       "color",
       "textAlign",
+      // Letter spacing and Letter case are up front, as in a text style's
+      // own editor; word spacing is still added from CSS properties.
+      "letterSpacing",
+      "textTransform",
     ]);
-    expect(await addableProperties(page)).toContain("letter-spacing in Text");
+    expect(await addableProperties(page)).toContain("word-spacing in Text");
 
     // An image: the media fit controls show at once in Size, and Text styles
     // its caption.

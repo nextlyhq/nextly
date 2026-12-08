@@ -181,11 +181,24 @@ function hintFor(tree: HTMLElement): HTMLElement | null {
   return id === null ? null : window.document.getElementById(id);
 }
 
+/**
+ * What a screen reader reads of an element: its text, less what is hidden
+ * from it, such as the two drawn parts of a name cut in the middle.
+ */
+function readName(element: Element | null): string | undefined {
+  if (element === null) return undefined;
+  const read = element.cloneNode(true) as Element;
+  for (const hidden of read.querySelectorAll('[aria-hidden="true"]')) {
+    hidden.remove();
+  }
+  return read.textContent ?? "";
+}
+
 /** The rows currently on screen, by their accessible name. */
 function rows(): string[] {
   return screen
     .queryAllByRole("treeitem")
-    .map(element => element.textContent ?? "");
+    .map(element => readName(element) ?? "");
 }
 
 describe("LayersPanel", () => {
@@ -215,7 +228,7 @@ describe("LayersPanel", () => {
     // title is not mistaken for a block's own name. The fallback is already
     // the word, so it carries no second one.
     const label = (id: string) =>
-      window.document.querySelector(`[data-nx-layer="${id}"]`)?.textContent;
+      readName(window.document.querySelector(`[data-nx-layer="${id}"]`));
     const tags = () =>
       [...window.document.querySelectorAll(".nx-layer-row__tag")].map(
         tag => tag.textContent
@@ -773,7 +786,7 @@ describe("a long name in a Layers row", () => {
     const label = labelOf("a");
     const whole = `${title} · Excavators`;
     expect(label.getAttribute("title")).toBe(whole);
-    expect(label.textContent).toBe(whole);
+    expect(readName(label)).toBe(whole);
     // The copy's text in the part that never shrinks, so it stays.
     expect(label.querySelector(".nx-layer-row__label-end")?.textContent).toBe(
       " · Excavators"
@@ -825,7 +838,15 @@ describe("a long name in a Layers row", () => {
     expect(label.querySelector(".nx-layer-row__label-end")?.textContent).toBe(
       name.slice(-10)
     );
-    expect(label.textContent).toBe(name);
+    expect(readName(label)).toBe(name);
+    // Read whole, and the two drawn parts not at all: a screen reader reads
+    // the parts, flex items, as two words.
+    expect(label.querySelector(".nx-sr-only")?.textContent).toBe(name);
+    for (const part of label.querySelectorAll(
+      ".nx-layer-row__label-start, .nx-layer-row__label-end"
+    )) {
+      expect(part.getAttribute("aria-hidden")).toBe("true");
+    }
   });
 
   it("keeps a name no longer than its kept end whole, in one piece", () => {
@@ -1136,7 +1157,7 @@ describe("a Menu's row in Layers", () => {
   }
 
   const label = (id: string) =>
-    window.document.querySelector(`[data-nx-layer="${id}"]`)?.textContent;
+    readName(window.document.querySelector(`[data-nx-layer="${id}"]`));
 
   it("is one row, \"Menu · 5 links\", whatever its links hold", () => {
     registerMenu();

@@ -172,7 +172,11 @@ test.describe("a button style that carries an icon", () => {
     await editArrowStyle(page);
     const section = await iconSection(page);
     await expect(section.getByText("Size", { exact: true })).toBeVisible();
-    await expect(section.getByText("Gap", { exact: true })).toBeVisible();
+    // The label drawn, not the hidden copy of it the saved-values button
+    // beside the field is described by.
+    await expect(
+      section.getByText("Gap", { exact: true }).filter({ visible: true })
+    ).toBeVisible();
 
     const stored = styleWrite(page);
     await section.getByRole("button", { name: "Icon: Choose an icon" }).click();

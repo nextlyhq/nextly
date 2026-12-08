@@ -170,6 +170,9 @@ async function seed(
     data: {
       title: "Placement fields",
       slug: `placement-fields-${tag}`,
+      // Without the site's header and footer, whose links arrive after the
+      // page's blocks and move them down under a double-click aimed at one.
+      noHeaderFooter: true,
       content: { formatVersion: 1, kind: "page", nodes },
     },
   });
@@ -208,8 +211,10 @@ async function headline(page: Page, placementId: string): Promise<Locator> {
 /** Select a placement by clicking its heading, and wait for its panel. */
 async function selectPlacement(page: Page, placementId: string) {
   await (await headline(page, placementId)).click();
+  // The block's card, by its exact name: the panel's own heading below it
+  // names the component too, with its property count.
   await expect(
-    page.getByRole("heading", { name: new RegExp(COMPONENT_TITLE) })
+    page.getByRole("heading", { name: COMPONENT_TITLE, exact: true })
   ).toBeVisible();
 }
 

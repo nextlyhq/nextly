@@ -13,7 +13,9 @@
  *   double-click picks it and closes.
  * - An Image whose library file is gone says so, with Replace.
  *
- * Each test makes its own page, named uniquely, so no lock is needed.
+ * Each test makes its own page, named uniquely. The starter header's tests
+ * read the site default's header, which specs editing headers swap for a
+ * while, so the file holds the site default's lock.
  *
  * @module tests/builder-image-empty-state.spec
  */
@@ -31,6 +33,7 @@ import { canvasFrame, CANVAS_FRAME } from "./support/canvas-frame";
 import { pngBuffer } from "./support/media-files";
 import { uploadImage } from "./support/media-upload";
 import { storedPageNodes } from "./support/stored-page";
+import { LOCK } from "./support/locks";
 import { includingHidden, test } from "./support/test";
 
 const ENTRIES = "/admin/api/collections/pages/entries";
@@ -486,7 +489,10 @@ function rectOf(
 }
 
 test.describe("an Image in the starter header's row", () => {
-  test.describe.configure({ timeout: 180_000 });
+  test.describe.configure({
+    timeout: 180_000,
+    lock: [LOCK.siteDefaultLayout],
+  });
 
   test("is logo-sized while empty, beside the name, with its three choices", async ({
     page,
