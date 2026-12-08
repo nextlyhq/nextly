@@ -13,7 +13,9 @@ import {
   definePluginNoticeKind,
   noticeKindPlugin,
   registeredNoticeKind,
+  stagePluginNoticeKinds,
 } from "../../domains/notices/notice-kinds";
+import { publishedPluginAuditKinds } from "../../domains/audit/plugin-audit-kinds";
 import { componentImportMapPaths } from "../../plugins/codegen/component-import-map";
 import { NO_PLUGIN_CONSENT } from "../../plugins/plugin-consent";
 import type { PluginDefinition } from "../../plugins/plugin-context";
@@ -72,13 +74,36 @@ describe("orderConfigPlugins (CLI resolution — D5/D6/D7)", () => {
         "@acme/billing"
       );
 
-      // A reload down to no plugins resolves nothing; the last plugin's kinds
-      // must still stop being known.
+      // A dev reload down to no plugins resolves nothing; once it commits,
+      // the last plugin's kinds must still stop being known.
+      const reload = stagePluginNoticeKinds();
       orderConfigPlugins([], NO_PLUGIN_CONSENT);
+      // Held while the reload runs...
+      expect(noticeKindPlugin("acme-billing.invoice-paid")).toBe(
+        "@acme/billing"
+      );
+      reload.commit();
+      // ...and gone once it lands.
       expect(registeredNoticeKind("acme-billing.invoice-paid")).toBeUndefined();
     } finally {
       clearNoticeKindsForTests();
     }
+  });
+
+  it("replaces every registry resolution publishes once no plugin is left", () => {
+    // The class, beside the two kinds above: a plugin's audit kinds, which
+    // only resolution publishes, are gone after a reload down to no plugins.
+    const keeper = plugin("@acme/keeper", {
+      contributes: {
+        audit: {
+          kinds: [{ kind: "acme-keeper.kept", type: "data", label: "Kept" }],
+        },
+      },
+    });
+    orderConfigPlugins([keeper], NO_PLUGIN_CONSENT);
+    expect(publishedPluginAuditKinds().has("acme-keeper.kept")).toBe(true);
+    orderConfigPlugins([], NO_PLUGIN_CONSENT);
+    expect(publishedPluginAuditKinds().has("acme-keeper.kept")).toBe(false);
   });
 
   it("returns plugins in dependency (topo) order, not array order", () => {

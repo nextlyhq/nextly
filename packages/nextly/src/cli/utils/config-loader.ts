@@ -37,7 +37,6 @@ import {
 } from "../../domains/ai/ai-switch";
 import { emailRetentionAfterTransform } from "../../domains/email/retention-config";
 import { judgeFieldGroupCyclesAtStart } from "../../domains/field-groups/field-group-cycles";
-import { publishPluginNoticeKinds } from "../../domains/notices/notice-kinds";
 import {
   clearFieldTypes,
   registerFieldType,
@@ -57,7 +56,6 @@ import {
 import { assertBuilderDefinitionsKept } from "../../domains/schema/ui-schema/builder-definitions";
 import { readUiSchema } from "../../domains/schema/ui-schema/loader";
 import { manifestToBuilderEntities } from "../../domains/schema/ui-schema/merge";
-import { publishWebhookEventTypes } from "../../domains/webhooks/event-type-registry";
 import { NextlyError, describeError } from "../../errors/index";
 import type { PluginFieldType } from "../../plugins/contributions";
 import { getCoreVersion } from "../../plugins/core-version";
@@ -71,6 +69,7 @@ import {
 } from "../../plugins/plugin-consent";
 import type { PluginDefinition } from "../../plugins/plugin-context";
 import {
+  assertPluginManifests,
   resolveDeclaredPlugins,
   resolveTransformedPlugins,
 } from "../../plugins/resolve";
@@ -308,13 +307,13 @@ export function orderConfigPlugins(
   consent: PluginConsent
 ): ReturnType<typeof resolveDeclaredPlugins> {
   if (plugins.length === 0) {
-    // Resolution is skipped for an empty list, so nothing it would publish is
-    // published. The webhook event types and the plugins' Inbox kinds are
-    // published empty here, so a config reloaded down to no plugins stops
-    // offering the last one's types, and its kinds stop being shown, chosen
-    // in settings or emailed.
-    publishWebhookEventTypes([]);
-    publishPluginNoticeKinds([]);
+    // Resolution is skipped for an empty list, but what it publishes must
+    // still be replaced: a config reloaded down to no plugins would otherwise
+    // keep the last one's webhook event types, Inbox kinds, audit kinds and
+    // filters, kinds of signed-in person and hook points. The manifest checks
+    // publish every one of them, so run on no plugins they publish each
+    // empty, and a reload's staging installs that when it commits.
+    assertPluginManifests([]);
     return { plugins: [], preSetup: [] };
   }
   return resolveDeclaredPlugins(plugins, {
