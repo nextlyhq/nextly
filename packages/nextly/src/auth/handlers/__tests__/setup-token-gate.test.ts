@@ -115,6 +115,12 @@ async function productionInstall(env: Record<string, string | undefined> = {}) {
     seedPermissions: vi.fn().mockResolvedValue(undefined),
     storeRefreshToken: vi.fn().mockResolvedValue(undefined),
     auditLog: { write: vi.fn().mockResolvedValue(undefined) },
+    // The usage-data switch on an unlocked server, handed in so the shell's
+    // own environment cannot change what setup sees.
+    usageData: {
+      start: async () => ({ startsOn: true, lockedBy: null }),
+      save: async () => {},
+    },
   };
   return { meta, token, deps, createSuperAdmin, limitWithoutValidToken };
 }
@@ -411,6 +417,7 @@ describe("setup in production", () => {
       allowRegistration: false,
       // Core's rule: 8 characters, and bcrypt's 72 bytes.
       passwordRule: { minLength: 8, maxBytes: 72 },
+      usageData: { startsOn: true, lockedBy: null },
     });
     expect(JSON.stringify(body)).not.toContain(token);
   });

@@ -36,9 +36,9 @@ type Env = Readonly<Record<string, string | undefined>>;
 export type UsageLock = "DO_NOT_TRACK" | "NEXTLY_TELEMETRY_DISABLED";
 
 /**
- * How the switch was last set. Only `settings` is written yet; the
- * first-admin spellings are the ones the first account's choice is stored
- * under.
+ * How the switch was last set: in Settings, or by the first administrator's
+ * choice when the account was made, on the screen (`first-admin`) or
+ * headless (`first-admin-headless`).
  */
 const VIA = ["settings", "first-admin", "first-admin-headless"] as const;
 type UsageSwitchVia = (typeof VIA)[number];
@@ -133,6 +133,53 @@ export async function readUsageSwitch(
     usageLock(env),
   ]);
   return stateOf(storedSwitchOf(entry), env, lockedBy);
+}
+
+/**
+ * Where the first-admin screen's switch starts, and the server variable
+ * locking it. `startsOn` is the same answer an unset switch reads as, so the
+ * screen shows what is stored when the person leaves it alone.
+ *
+ * @experimental
+ */
+export async function firstAdminUsageStart(
+  env: Env
+): Promise<{ startsOn: boolean; lockedBy: UsageLock | null }> {
+  return { startsOn: usageSwitchStart(env), lockedBy: await usageLock(env) };
+}
+
+/**
+ * Store the first administrator's choice, as the account is made.
+ *
+ * The choice sent is kept as given: the installer's "no" only set where the
+ * switch started, so a person who ticked it again is stored on. With no
+ * choice sent (an older screen, a direct call) it is stored where the switch
+ * starts. While a server variable locks it, the screen could not change it,
+ * so it is stored where it starts rather than as the forced off: removing the
+ * variable later gives back the person's or the installer's setting.
+ *
+ * Overwrites any value already there: the first administrator is the one
+ * who decides. Who made the choice is not stored, since the account does not
+ * exist yet; `via` records that it was the first administrator.
+ *
+ * @experimental
+ */
+export async function saveFirstAdminChoice(
+  meta: Pick<MetaService, "set">,
+  input: { requested: boolean | undefined; env: Env; now?: Date }
+): Promise<void> {
+  const lockedBy = await usageLock(input.env);
+  const enabled =
+    lockedBy === null && input.requested !== undefined
+      ? input.requested
+      : usageSwitchStart(input.env);
+  const record: StoredSwitch = {
+    enabled,
+    changedAt: (input.now ?? new Date()).toISOString(),
+    changedBy: null,
+    via: "first-admin",
+  };
+  await meta.set(USAGE_META_KEYS.enabled, record);
 }
 
 /** What {@link changeUsageSwitch} reads and writes through. */
