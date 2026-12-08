@@ -62,7 +62,7 @@ import {
 } from "../../field-groups/migration/session";
 import { COMPANION_UPDATED_AT_COLUMN } from "../companion-columns";
 
-import type { CompanionIntrospectAdapter } from "./companion-io";
+import type { CompanionIntrospectAdapter } from "./companion-probes";
 
 export type CompanionReadiness = "ready" | "pre-migration" | "broken";
 
@@ -176,7 +176,7 @@ export async function resolveCompanionReadiness(
   if (await isCompanionReady(adapter, args.companionTableName)) return "ready";
   // Deliberately not remembered. The companion may be created by another process at any moment,
   // and remembering this would keep serving the pre-migration answer until the next reload.
-  const { mainTableHasColumns } = await import("./companion-io");
+  const { mainTableHasColumns } = await import("./companion-probes");
   return (await mainTableHasColumns(
     adapter,
     args.mainTableName,
@@ -260,7 +260,7 @@ async function probeCompanion(
   companionTableName: string,
   tables: Map<string, number>
 ): Promise<boolean> {
-  const { companionTableExists } = await import("./companion-io");
+  const { companionTableExists } = await import("./companion-probes");
   if (!(await companionTableExists(adapter, companionTableName))) {
     // Checked and gone. Dropping it here is what stops an expired verdict lingering as a
     // half-truth for a caller that can only read.
@@ -566,7 +566,7 @@ export async function resolveCompanionColumn(
     columnVerdicts(adapter).get(companionTableName)!.set(column, Date.now());
     return true;
   }
-  const { companionHasColumn } = await import("./companion-io");
+  const { companionHasColumn } = await import("./companion-probes");
   // Deliberately not caught. `companionHasColumn` answers from the table's own column list, so
   // absent is absent and anything that stops the list being read is a failure rather than a claim
   // about the schema — see its own comment. Swallowing here would rebuild exactly the collapse it
