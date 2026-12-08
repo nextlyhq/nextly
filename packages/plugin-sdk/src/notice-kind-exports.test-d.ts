@@ -118,33 +118,60 @@ if (notices !== undefined) {
     occurrence: "paid",
     data: { number: "1001" },
   });
-  // The snapshot is the kind's own. `record` is overloaded, so the checker
-  // reports the mismatch on the call rather than on `data`; nothing else on
-  // this line can fail.
-  // @ts-expect-error: `{ total: 1 }` isn't an invoice-paid snapshot.
-  void notices.record(paid, {
-    to: ["user-1"],
-    subjectId: "inv-1",
-    occurrence: "paid",
-    data: { total: 1 },
-  });
-  // An alert goes to everyone with its audience, and names nobody.
+  // The snapshot is the kind's own: `record`, as a function, accepts the
+  // kind's own snapshot for it and refuses another. Asked of `record`'s type
+  // rather than of a failing call, so the only thing that can make the second
+  // assertion hold is the snapshot's shape.
+  type Record = typeof notices.record;
+  interface ForYouInput<TData> {
+    to: string[];
+    subjectId: string;
+    occurrence: string;
+    data: TData;
+  }
+  expectTypeOf<Record>().toExtend<
+    (
+      kind: typeof paid,
+      input: ForYouInput<{ number: string }>
+    ) => Promise<unknown>
+  >();
+  expectTypeOf<Record>().not.toExtend<
+    (
+      kind: typeof paid,
+      input: ForYouInput<{ total: number }>
+    ) => Promise<unknown>
+  >();
+  // An alert goes to everyone with its audience, and names nobody: `record`
+  // takes an alert's input without people, and refuses one with them.
+  interface AlertInput {
+    subjectId: string;
+    occurrence: string;
+    data: { gateway: string };
+  }
   void notices.record(failing, {
     subjectId: "stripe",
     occurrence: "2026-12-08",
     data: { gateway: "Stripe" },
   });
-  void notices.record(failing, {
-    // @ts-expect-error: an alert takes no people.
-    to: ["user-1"],
-    subjectId: "stripe",
-    occurrence: "2026-12-08",
-    data: { gateway: "Stripe" },
-  });
-  // Only an alert is fixed.
+  expectTypeOf<Record>().toExtend<
+    (kind: typeof failing, input: AlertInput) => Promise<unknown>
+  >();
+  expectTypeOf<Record>().not.toExtend<
+    (
+      kind: typeof failing,
+      input: AlertInput & { to: string[] }
+    ) => Promise<unknown>
+  >();
+  // Only an alert is fixed: `resolve` takes an alert's kind and refuses a
+  // For-you kind.
+  type Resolve = typeof notices.resolve;
   void notices.resolve(failing, { subjectId: "stripe" });
-  // @ts-expect-error: a For-you item isn't fixed.
-  void notices.resolve(paid, { subjectId: "inv-1" });
+  expectTypeOf<Resolve>().toExtend<
+    (kind: typeof failing, input: { subjectId: string }) => Promise<number>
+  >();
+  expectTypeOf<Resolve>().not.toExtend<
+    (kind: typeof paid, input: { subjectId: string }) => Promise<number>
+  >();
   expectTypeOf(notices.resolve(failing, { subjectId: "stripe" })).toEqualTypeOf<
     Promise<number>
   >();

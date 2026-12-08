@@ -44,6 +44,7 @@ import {
   BILLING_PLUGIN,
   billingPlugin,
   INVOICE_PAID,
+  INVOICE_SETTLED,
   ORDER_SHIPPED,
   PAYMENTS_FAILING,
   shopPlugin,
@@ -147,7 +148,14 @@ describe.each(getConfiguredTestDialects())(
       const who = await people(current);
       const ctx = billing.context().notices;
       expect(ctx).toBeDefined();
-      return { t: current, who, ctx: ctx!, db: billing.context().db };
+      return {
+        t: current,
+        who,
+        ctx: ctx!,
+        db: billing.context().db,
+        events: billing.context().events,
+        settled: billing.settled,
+      };
     }
 
     it("makes the plugin's kinds known as the plugin's, and every core kind sits in a namespace no plugin may use", async () => {
@@ -404,6 +412,21 @@ describe.each(getConfiguredTestDialects())(
         expect(
           (await stored(t, PAYMENTS_FAILING.key)).every(row => !row.open)
         ).toBe(true);
+      });
+
+      it("lets a subscriber to an event emitted inside it record once it commits", async () => {
+        const { t, who, db, events, settled } = await site();
+        await db.transaction(async tx => {
+          events.emit(
+            INVOICE_SETTLED,
+            { to: who.admin, number: "1001" },
+            { tx }
+          );
+        });
+        await t.events.settle();
+        // Delivered after the commit, so not refused as inside the transaction.
+        expect(settled).toEqual(["recorded"]);
+        expect(await recipients(t, INVOICE_PAID.key)).toEqual([who.admin]);
       });
 
       it("refuses a record on a read-only snapshot transaction", async () => {

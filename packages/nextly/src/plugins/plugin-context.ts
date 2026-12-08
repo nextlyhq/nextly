@@ -94,6 +94,7 @@ import type { Logger } from "../services/shared";
 import type { UserService } from "../services/users/user-service";
 import type { OpenTransactionProbe } from "../shared/lib/open-transaction";
 import {
+  outsidePluginOwnTransaction,
   runInPluginOwnTransaction,
   runInPluginTransaction,
 } from "../shared/lib/plugin-transaction-scope";
@@ -3343,7 +3344,10 @@ export function createPluginContext(
     ...(plugin?.contributes?.audit ? { audit: createPluginAudit(plugin) } : {}),
     // Only for a plugin that declares Inbox kinds, bound to them: it records
     // and fixes its own, never core's or another plugin's.
-    ...pluginNoticesOf(plugin),
+    // Bound to the plugin's boot-time name (`owner`), which its kinds were
+    // published under, not the mutable one: a plugin renaming itself in
+    // `init` neither loses its own kinds nor takes another plugin's.
+    ...pluginNoticesOf(plugin, owner),
     // Only for a plugin with a collection of files, bound to the collections
     // `self` names, so `ctx.files` reaches exactly the plugin's own.
     ...(declaresFiles(plugin) ? { files: createPluginFiles(self, owner) } : {}),
@@ -3365,11 +3369,15 @@ export function createPluginContext(
  * every refusal, so a refused event is never held.
  */
 function emitAfterCommit(
-  deliver: () => void,
+  deliverInFlow: () => void,
   tx: PluginTransaction | undefined,
   adapter: () => Pick<DrizzleAdapter, "afterCommit">,
   logger: Pick<Logger, "error">
 ): void {
+  // Delivered once the transaction is over, so its subscribers are not inside
+  // it, though the async context the delivery was registered in says so: a
+  // subscriber may then write in a transaction of its own (`ctx.notices`).
+  const deliver = () => outsidePluginOwnTransaction(deliverInFlow);
   if (tx !== undefined) {
     try {
       linkedTransaction(tx, "events.emit").afterCommit(deliver);

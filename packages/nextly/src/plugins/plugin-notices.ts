@@ -134,15 +134,12 @@ export interface PluginNoticesApi {
  * audit kinds.
  */
 export function pluginNoticesOf(
-  plugin:
-    | {
-        name: string;
-        contributes?: { notices?: readonly unknown[] };
-      }
-    | undefined
+  plugin: { contributes?: { notices?: readonly unknown[] } } | undefined,
+  /** The plugin's boot-time name, which its kinds were published under. */
+  owner: string
 ): { notices?: PluginNoticesApi } {
   return plugin?.contributes?.notices?.length
-    ? { notices: createPluginNotices(plugin.name) }
+    ? { notices: createPluginNotices(owner) }
     : {};
 }
 

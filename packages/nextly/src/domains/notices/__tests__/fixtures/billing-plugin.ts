@@ -49,23 +49,55 @@ export const PAYMENTS_FAILING = definePluginNoticeKind({
   channels: { inApp: true, email: false },
 });
 
-/** The plugin, and a way to reach the server context its `init` was given. */
+/** An event the plugin emits when an invoice settles. */
+export const INVOICE_SETTLED = "test-billing.invoice-settled";
+
+/**
+ * The plugin; a way to reach the server context its `init` was given; and
+ * what its `INVOICE_SETTLED` subscriber made of each delivery: "recorded", or
+ * the message its record call was refused with.
+ */
 export function billingPlugin(): {
   plugin: PluginDefinition;
   context: () => PluginContext;
+  settled: string[];
 } {
   let kept: PluginContext | undefined;
+  const settled: string[] = [];
   const plugin = definePlugin({
     name: BILLING_PLUGIN,
     version: "1.0.0",
     nextly: ">=0.0.0",
     admin: { appearance: { label: "Billing" } },
-    contributes: { notices: [INVOICE_PAID, PAYMENTS_FAILING] },
+    contributes: {
+      notices: [INVOICE_PAID, PAYMENTS_FAILING],
+      events: [{ name: INVOICE_SETTLED }],
+    },
     init(ctx) {
       kept = ctx;
+      // Tells the invoice's owner once the settling transaction commits.
+      ctx.events.on<{ to: string; number: string }>(
+        INVOICE_SETTLED,
+        async payload => {
+          try {
+            await ctx.notices?.record(INVOICE_PAID, {
+              to: [payload.to],
+              subjectId: `inv-${payload.number}`,
+              occurrence: "paid",
+              data: { number: payload.number, customer: "Ana's Bakery" },
+            });
+            settled.push("recorded");
+          } catch (error) {
+            settled.push(
+              error instanceof Error ? error.message : String(error)
+            );
+          }
+        }
+      );
     },
   });
   return {
+    settled,
     plugin,
     context: () => {
       if (kept === undefined)

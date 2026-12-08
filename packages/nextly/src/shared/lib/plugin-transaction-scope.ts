@@ -46,6 +46,17 @@ export function runInPluginOwnTransaction<T>(
   return pluginOwnTransaction.run(true, work);
 }
 
+/**
+ * Run `work` no longer marked as inside a plugin's `ctx.db.transaction`: for
+ * work held until that transaction commits, such as an event's delivery,
+ * which runs once it is over but would otherwise inherit the marker with the
+ * async context it was registered in. The async work it starts is unmarked
+ * too.
+ */
+export function outsidePluginOwnTransaction<T>(work: () => T): T {
+  return pluginOwnTransaction.exit(work);
+}
+
 /** True while the caller runs inside a plugin's `ctx.db.transaction`, on any dialect. */
 export function inPluginOwnTransaction(): boolean {
   return pluginOwnTransaction.getStore() === true;

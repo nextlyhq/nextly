@@ -156,10 +156,10 @@ afterEach(() => {
 /** The billing plugin's `ctx.notices`, as its server context carries it. */
 const notices = (): PluginNoticesApi => {
   // Without kinds, a plugin has no ctx.notices (positive control below).
-  const { notices: api } = pluginNoticesOf({
-    name: PLUGIN,
-    contributes: { notices: [PAID, FAILING] },
-  });
+  const { notices: api } = pluginNoticesOf(
+    { contributes: { notices: [PAID, FAILING] } },
+    PLUGIN
+  );
   if (api === undefined) throw new Error("a plugin with kinds has ctx.notices");
   return api;
 };
@@ -532,14 +532,36 @@ describe("before the site has run nextly migrate", () => {
 
 describe("which plugins have ctx.notices", () => {
   it("only one that declares Inbox kinds", () => {
-    expect(pluginNoticesOf({ name: PLUGIN, contributes: {} })).toEqual({});
+    expect(pluginNoticesOf({ contributes: {} }, PLUGIN)).toEqual({});
+    expect(pluginNoticesOf({ contributes: { notices: [] } }, PLUGIN)).toEqual(
+      {}
+    );
+    expect(pluginNoticesOf(undefined, PLUGIN)).toEqual({});
     expect(
-      pluginNoticesOf({ name: PLUGIN, contributes: { notices: [] } })
-    ).toEqual({});
-    expect(pluginNoticesOf(undefined)).toEqual({});
-    expect(
-      pluginNoticesOf({ name: PLUGIN, contributes: { notices: [PAID] } })
-        .notices
+      pluginNoticesOf({ contributes: { notices: [PAID] } }, PLUGIN).notices
     ).toBeDefined();
+  });
+
+  it("records as the name it is given, whatever the definition is called now", async () => {
+    // As built for a plugin that renamed itself in `init` to another plugin's
+    // name: bound to its boot name, it records its own kinds...
+    const renamed = { name: "@acme/shop", contributes: { notices: [PAID] } };
+    const own = pluginNoticesOf(renamed, PLUGIN).notices!;
+    await own.record(PAID, {
+      to: ["ana"],
+      subjectId: "inv-1",
+      occurrence: "paid",
+      data: { number: "1001" },
+    });
+    expect(fakes.recorded.map(each => each.userId)).toEqual(["ana"]);
+    // ...and not the plugin whose name it took.
+    await rejection(
+      own.record(SHIPPED, {
+        to: ["ana"],
+        subjectId: "x",
+        occurrence: "1",
+        data: {},
+      })
+    );
   });
 });
