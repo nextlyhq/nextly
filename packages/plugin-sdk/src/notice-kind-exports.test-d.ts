@@ -122,20 +122,23 @@ if (notices !== undefined) {
   // kind's own snapshot for it and refuses another. Asked of `record`'s type
   // rather than of a failing call, so the only thing that can make the second
   // assertion hold is the snapshot's shape.
-  type Record = typeof notices.record;
+  // Instantiated for each kind's snapshot, so the overloads are compared as
+  // the plain signatures they become for that kind.
+  type RecordPaid = typeof notices.record<{ number: string }>;
+  type RecordFailing = typeof notices.record<{ gateway: string }>;
   interface ForYouInput<TData> {
     to: string[];
     subjectId: string;
     occurrence: string;
     data: TData;
   }
-  expectTypeOf<Record>().toExtend<
+  expectTypeOf<RecordPaid>().toExtend<
     (
       kind: typeof paid,
       input: ForYouInput<{ number: string }>
     ) => Promise<unknown>
   >();
-  expectTypeOf<Record>().not.toExtend<
+  expectTypeOf<RecordPaid>().not.toExtend<
     (
       kind: typeof paid,
       input: ForYouInput<{ total: number }>
@@ -153,10 +156,10 @@ if (notices !== undefined) {
     occurrence: "2026-12-08",
     data: { gateway: "Stripe" },
   });
-  expectTypeOf<Record>().toExtend<
+  expectTypeOf<RecordFailing>().toExtend<
     (kind: typeof failing, input: AlertInput) => Promise<unknown>
   >();
-  expectTypeOf<Record>().not.toExtend<
+  expectTypeOf<RecordFailing>().not.toExtend<
     (
       kind: typeof failing,
       input: AlertInput & { to: string[] }
