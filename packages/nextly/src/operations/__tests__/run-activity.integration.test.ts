@@ -308,8 +308,8 @@ describe.each(getConfiguredTestDialects())(
       expect(JSON.stringify(rows)).not.toContain("activity table unavailable");
     });
 
-    it("records no row for a read, nor for a dry run", async () => {
-      const { n, list, fixtures, ada } = await install(dialect);
+    it("records no row for a read, nor for a dry run, planned or refused", async () => {
+      const { n, list, fixtures, ada, ed } = await install(dialect);
       const read = await local(list, fixtures.list.id, {}, ada);
       expect(read).toMatchObject({ status: "done" });
       const dry = await local(
@@ -320,6 +320,15 @@ describe.each(getConfiguredTestDialects())(
         { dryRun: true }
       );
       expect(dry).toMatchObject({ status: "planned" });
+      // Ed lacks the create permission: his dry run is refused, still unrecorded.
+      const refusedDry = await local(
+        list,
+        fixtures.create.id,
+        { title: "Not made" },
+        ed,
+        { dryRun: true }
+      );
+      expect(refusedDry).toMatchObject({ status: "refused", exitCode: 2 });
       expect(await runRows(n)).toEqual([]);
       // The control: the same write, run for real, is recorded.
       await local(list, fixtures.create.id, { title: "Made" }, ada);
