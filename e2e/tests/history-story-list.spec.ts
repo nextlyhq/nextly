@@ -14,6 +14,11 @@ import { expect, type Page } from "@playwright/test";
 import { test } from "./support/test";
 import { gotoAdmin } from "./support/admin";
 import { expectNoAxeViolations } from "./support/axe";
+import { LOCK } from "./support/locks";
+
+// Writes the playground's authors, or walks the translation queue they
+// fill: see support/locks.ts.
+test.describe.configure({ lock: [LOCK.authorsLanguages] });
 
 const NOTES = "/admin/api/collections/history-notes/entries";
 // A post, for the history that holds a draft: posts keep pending changes. A

@@ -28,6 +28,11 @@ import { expectNoAxeViolations } from "./support/axe";
 import { focusMarkShown } from "./support/focus-mark.mjs";
 import { createEntry, expectOk } from "./support/runtime-collection";
 import { ownSeat, test } from "./support/test";
+import { LOCK } from "./support/locks";
+
+// Writes the playground's authors, or walks the translation queue they
+// fill: see support/locks.ts.
+test.describe.configure({ lock: [LOCK.authorsLanguages] });
 
 const AUTHORS = "/admin/api/collections/authors/entries";
 

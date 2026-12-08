@@ -320,7 +320,7 @@ test("adds three documents from two collections in one action", async ({
 
 test.describe("the linked documents offered next", () => {
   // The describe makes a collection at runtime, which writes migration files and the schema.
-  test.describe.configure({ lock: [LOCK.schema] });
+  test.describe.configure({ lock: [LOCK.authorsLanguages, LOCK.schema] });
 
   // One collection for the describe, not one per test: making one, and
   // removing its migrations after, each write files the dev server reloads

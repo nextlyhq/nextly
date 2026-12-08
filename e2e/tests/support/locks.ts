@@ -98,6 +98,13 @@ export const LOCK = {
    */
   entryArticlesTemplate: "entry-articles-template",
   /**
+   * The playground's authors, kept per language: the translation queue lists
+   * every author missing a language, the most recently updated first, so a
+   * spec walking it from one of its own authors to the next takes this, and
+   * so does every spec that writes authors, any of which can land between.
+   */
+  authorsLanguages: "authors-languages",
+  /**
    * A second `next dev` of the playground, with the files it snapshots and
    * restores in the playground root.
    */
