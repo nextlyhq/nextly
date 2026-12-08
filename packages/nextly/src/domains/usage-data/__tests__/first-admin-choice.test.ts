@@ -61,6 +61,7 @@ describe("saveFirstAdminChoice", () => {
     const meta = fakeMeta();
     await saveFirstAdminChoice(meta, { requested: false, env: {}, now: AT });
     expect(storedSwitch(meta)).toEqual({
+      changeId: expect.any(String),
       enabled: false,
       changedAt: AT.toISOString(),
       changedBy: null,

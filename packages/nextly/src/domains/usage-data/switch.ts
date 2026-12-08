@@ -211,6 +211,7 @@ export async function saveFirstAdminChoice(
       ? input.requested
       : usageSwitchStart(input.env);
   const record: StoredSwitch = {
+    changeId: randomUUID(),
     enabled,
     changedAt: (input.now ?? new Date()).toISOString(),
     changedBy: null,
