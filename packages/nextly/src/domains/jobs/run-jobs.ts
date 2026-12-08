@@ -303,11 +303,31 @@ async function runCandidate(
   alerts: JobFailureAlerts,
   result: RunJobsResult
 ): Promise<void> {
-  const { runnerId, now } = pass;
   // The job's run, opened before the claim so a claim that finishes a cancel
   // records the job too. None for a sweep: it is the site's housekeeping,
   // asked every pass, and would drown the log.
   const run = await openRun(deps, candidate);
+  try {
+    await seeThrough(deps, candidate, pass, alerts, result, run);
+  } catch (error) {
+    // A write that would have ended the job failed, and its transaction went
+    // back with the run's end in it: what this attempt changed is kept for
+    // the attempt that ends the job. A run that did end is left as it is.
+    await leaveRun(run);
+    throw error;
+  }
+}
+
+/** {@link runCandidate}'s claim, attempt and record, with the job's run. */
+async function seeThrough(
+  deps: RunJobsDeps,
+  candidate: JobRow,
+  pass: PassContext,
+  alerts: JobFailureAlerts,
+  result: RunJobsResult,
+  run: SystemRun | undefined
+): Promise<void> {
+  const { runnerId, now } = pass;
   const found = await deps.store.claimForRun(
     candidate.id,
     runnerId,

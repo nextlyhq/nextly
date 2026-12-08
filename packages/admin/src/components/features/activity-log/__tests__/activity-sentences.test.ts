@@ -159,6 +159,22 @@ describe("a phrase for every kind core declares", () => {
     );
   });
 
+  it("says the first start's setup of permissions apart from sample content loaded", () => {
+    const run = (kind: string) =>
+      sentenceOf(
+        item({
+          type: { id: "data", label: "Data and system" },
+          kind: { id: "system-runs", label: "System runs" },
+          what: { action: "run" },
+          target: { kind: "settings", slug: "system-runs" },
+          facts: { run: kind, outcome: "finished" },
+        }),
+        names
+      );
+    expect(said(run("site-setup"))).toBe("set up the site’s permissions");
+    expect(said(run("seed"))).toBe("loaded sample content");
+  });
+
   it("reads any other kind by the label the read sent, never blank or a code", () => {
     const sentence = sentenceOf(
       signIn({

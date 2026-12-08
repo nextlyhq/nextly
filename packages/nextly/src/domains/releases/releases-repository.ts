@@ -88,7 +88,7 @@ import type {
   ReleaseRecheckTarget,
 } from "./release-recheck";
 import { releaseRevalidationIntent } from "./release-revalidation";
-import type { ReleaseRunEnds } from "./release-run-rows";
+import { endSetAsideReleaseIn, type ReleaseRunEnds } from "./release-run-rows";
 import { NO_DECISIONS } from "./release-scope";
 import type { ReleaseDecisions } from "./release-scope";
 import { RELEASE_STOPPED_NOTICE } from "./release-stopped-notice";
@@ -185,7 +185,10 @@ export type ReleasesDbApi = Omit<VersionsDbApi, "select"> & {
  */
 export interface ReleasesTxApi
   extends NoticesWriter,
-    Pick<TransactionContext, "getDrizzle"> {
+    Pick<
+      TransactionContext,
+      "getDrizzle" | "savepoint" | "rollbackToSavepoint" | "releaseSavepoint"
+    > {
   /**
    * Hold one row's lock until the transaction ends. Taken on the release
    * before its revision is read, so two membership changes to one release
@@ -1690,10 +1693,17 @@ export class ReleasesRepository {
         // Stopped, the release is no longer overdue: an overdue alert it had
         // is fixed with the stop, which leaves the new stopped alert open.
         await this.fixSortedAlerts(tx, entry.id);
-        await options.runs?.endIn(tx, entry.id, {
-          outcome: "stopped",
+        // The pass's run, where the drain stops it; otherwise (a stop from
+        // the release's own screen) what earlier passes kept of it.
+        const stopped = {
+          outcome: "stopped" as const,
           ...(entry.reason === undefined ? {} : { reason: entry.reason }),
-        });
+        };
+        if (options.runs !== undefined) {
+          await options.runs.endIn(tx, entry.id, stopped);
+        } else {
+          await endSetAsideReleaseIn(tx, entry.id, stopped);
+        }
       },
       options.unlessBegun === true
         ? async (tx, ids) => {
@@ -2377,6 +2387,8 @@ export class ReleasesRepository {
           toState: "cancelled",
         });
         await this.fixSortedAlerts(tx, id);
+        // What earlier passes applied of it, recorded as its run, cancelled.
+        await endSetAsideReleaseIn(tx, id, { outcome: "cancelled" });
       }
       return advanced;
     });
@@ -2999,7 +3011,13 @@ export class ReleasesRepository {
           await this.tellRanLate(tx, entry, at);
         }
         await this.fixSortedAlerts(tx, entry.id);
-        await options.runs?.endIn(tx, entry.id, { outcome: "published" });
+        // The pass's run, where the drain settles it; otherwise what earlier
+        // passes kept of it, ended here.
+        if (options.runs !== undefined) {
+          await options.runs.endIn(tx, entry.id, { outcome: "published" });
+        } else {
+          await endSetAsideReleaseIn(tx, entry.id, { outcome: "published" });
+        }
       }
     );
     return moved.map(entry => entry.id);

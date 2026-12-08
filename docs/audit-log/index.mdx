@@ -126,16 +126,16 @@ recorded once, when it settles: `finished` once it is published, `failed` with w
 when it can never run. A pass that leaves it scheduled, because a document failed and will be
 tried again or the pass ran out of time, records nothing yet, and the pass that settles it
 counts what every pass changed. Each document it publishes still has its own entry in that
-document's History, as its author. A job cancelled by a person while it waits for its next
-attempt, or a release cancelled after part of it went live, after changing something, is
-recorded as `stopped` a week later by a start of the site, with what it had changed.
+document's History, as its author.
 
-Runs that change nothing get no record: a database upgrade that found nothing to apply, or
-that refused to start before changing anything (its own output says why), a bootstrap seed
-that found everything there, and a plugin whose start-up wrote nothing. A database upgrade
-whose work after the migrations fails (a plugin's `onMigrate`, the steps over data an earlier
-release stored) is recorded as `failed`, even when no migration file applied. What that work
-writes is counted into the upgrade's record, not recorded beside it.
+A job cancelled by a person, or withdrawn, while it waits for its next attempt is recorded then
+as `cancelled`, with what its attempts changed; a release stopped or cancelled from its own
+screen after part of it went live is recorded then too. One that had changed nothing gets no
+record. A record's duration is the time the attempts or passes worked, not the waits between
+them or the days a release was held. A job's or release's record never holds up its end: if
+the database refuses it, the job or release still ends, and the error log names the job or
+release and the error's code. What a job or release kept between attempts or passes, if it is
+deleted before it ends, is recorded as `stopped` by a start of the site a week later.
 
 Nothing is written while a run is going on. A run whose process dies before it ends is
 recorded as `stopped` by the next start of the site, once, with the time it started. This

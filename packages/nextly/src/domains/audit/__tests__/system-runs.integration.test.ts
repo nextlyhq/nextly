@@ -305,8 +305,9 @@ describe.each(getConfiguredTestDialects())("system runs (%s)", dialect => {
       userId: "system",
       entryTitle: "Permissions and first account",
     });
+    // Its own kind of run, which the log words apart from sample content.
     expect(factsOf(afterFirst[0])).toMatchObject({
-      run: "seed",
+      run: "site-setup",
       outcome: "finished",
       counts: { created: first.created },
     });

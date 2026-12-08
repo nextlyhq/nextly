@@ -9,17 +9,21 @@
  * are the whole job's, over every attempt.
  *
  * The row is written by the terminal write itself, in its transaction, beside
- * the job's state (`JobsRepository`): a job recorded as ended always has its
- * row, and a write the lease fence refuses writes none. No other code decides
- * when a job has ended.
+ * the job's state (`JobsRepository`), and a write the lease fence refuses
+ * writes none. No other code decides when a job has ended. The row is never
+ * the end's condition: it is written in a savepoint, and one that cannot be
+ * written is logged as lost while the job's end commits (`recordRunEndIn`),
+ * so a job is never run again for its record.
  *
  * @module domains/jobs/job-run-row
  */
 
-import type { ActivityWriteDb } from "../../services/dashboard/activity-log-service";
 import {
+  appSystemRunTarget,
+  endSetAsideRunIn,
   finishSystemRun,
   openSystemRun,
+  recordRunEndIn,
   setAsideSystemRun,
   type SystemRun,
   type SystemRunOutcome,
@@ -75,7 +79,8 @@ export function openJobRun(
  * an end, the attempt set aside for a retry. Nothing without a run (a sweep's
  * attempt, or a runner with no database to record on).
  *
- * A failure reaches the caller, and so rolls back the write it records.
+ * In a savepoint of `tx` (`recordRunEndIn`): a record that cannot be written
+ * is logged as lost, and the write it records still commits.
  */
 export async function recordJobRunIn(
   tx: JobsTx,
@@ -84,18 +89,40 @@ export async function recordJobRunIn(
   attempts: number = end?.attempts ?? 0
 ): Promise<void> {
   if (end === undefined) return;
-  const db = tx.getDrizzle<ActivityWriteDb>();
   if (ended === "retry") {
-    await setAsideSystemRun(end.run, { tx: db });
+    await recordRunEndIn(tx, end.run, "set-aside", db =>
+      setAsideSystemRun(end.run, { tx: db })
+    );
     return;
   }
-  await finishSystemRun(end.run, RUN_OUTCOME[ended], {
-    tx: db,
-    facts: {
-      attempts,
-      ...(ended === "failed" && end.failedReason !== undefined
-        ? { failedReason: end.failedReason }
-        : {}),
-    },
-  });
+  const outcome = RUN_OUTCOME[ended];
+  await recordRunEndIn(tx, end.run, outcome, db =>
+    finishSystemRun(end.run, outcome, {
+      tx: db,
+      facts: {
+        attempts,
+        ...(ended === "failed" && end.failedReason !== undefined
+          ? { failedReason: end.failedReason }
+          : {}),
+      },
+    })
+  );
+}
+
+/**
+ * Record, on `tx`, the run of job `id` ended outside any attempt (a person
+ * cancelling it while it waits for a retry, or the job withdrawn), from what
+ * its earlier attempts kept: nothing ran now, so a job none of whose attempts
+ * kept anything gets no run row. In a savepoint: a row that cannot be written
+ * is logged as lost, and the end still commits. Nothing where the app holds
+ * no database to record on.
+ */
+export async function endSetAsideJobIn(
+  tx: JobsTx,
+  id: string,
+  outcome: "cancelled"
+): Promise<void> {
+  const target = appSystemRunTarget();
+  if (target === undefined) return;
+  await endSetAsideRunIn(tx, target, { kind: "job", id }, outcome);
 }

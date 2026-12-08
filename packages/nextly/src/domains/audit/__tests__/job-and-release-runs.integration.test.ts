@@ -9,8 +9,13 @@
  *   with the attempts it took and a code, never the error's text; a job a
  *   claim finds cancelled, or one cancelled between its claim and its
  *   handler, is one row, `cancelled`.
- * - The row is written in the transaction that ends the job: a row that
- *   cannot be written leaves the job unfinished rather than ended unrecorded.
+ * - The row is written in the transaction that ends the job, in a savepoint:
+ *   a row the database refuses is logged as lost, with the job's id and the
+ *   failure's code, and the job still ends; it is never run again for it. A
+ *   release whose row is refused still publishes or stops. What a retried
+ *   attempt kept for the row is cleared with it.
+ * - A job deleted while it waited for a retry keeps its counts until their
+ *   lease runs out; then one start records it as stopped and removes them.
  * - A sweep gets no row.
  * - A due release publishing its documents is one `content-releases` row,
  *   recorded as the release for the person who last scheduled it, with the
@@ -33,13 +38,15 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../../../plugins/test-nextly";
+import {
+  getNextlyLogger,
+  setNextlyLogger,
+} from "../../../observability/logger";
 import { CONTENT_EVENTS_TABLE } from "../../../schemas/content-events";
-import { ActivityLogService } from "../../../services/dashboard/activity-log-service";
 import { createJobContentApi } from "../../jobs/job-content-api";
 import { JobRegistry, defineJob } from "../../jobs/job-registry";
-import { openJobRun } from "../../jobs/job-run-row";
 import { JobsRepository } from "../../jobs/jobs-repository";
-import { runJobNow, runSweepNow } from "../../jobs/jobs-runner";
+import { runJobNow, runJobsPass, runSweepNow } from "../../jobs/jobs-runner";
 import { applyDueReleases } from "../../releases/apply-due-releases";
 import { createReleaseMutations } from "../../releases/release-mutations";
 import { createReleasesDrainJob } from "../../releases/releases-drain-job";
@@ -68,11 +75,16 @@ const ENTRIES = 500;
 const NOW = new Date("2026-01-01T00:00:00.000Z");
 /** Past every retry's backoff, so a retried job is due again. */
 const LATER = new Date("2026-01-08T00:00:00.000Z");
+/** A real pause between two goes of a run, longer than either takes. */
+const WAIT_BETWEEN_GOES_MS = 1_500;
 
 let current: TestNextly | undefined;
 
+const savedLogger = getNextlyLogger();
+
 afterEach(async () => {
   vi.restoreAllMocks();
+  setNextlyLogger(savedLogger);
   await current?.destroy();
   current = undefined;
 });
@@ -158,6 +170,113 @@ async function addPerson(t: TestNextly): Promise<void> {
   });
 }
 
+/**
+ * Make every activity insert fail in the database itself: the insert names a
+ * column the table no longer has, so the statement is refused by the server
+ * (on PostgreSQL, putting the transaction in its aborted state) rather than
+ * by code before any SQL runs.
+ */
+async function breakActivityInserts(t: TestNextly): Promise<void> {
+  const quote = (name: string) =>
+    t.adapter.getCapabilities().dialect === "mysql"
+      ? `\`${name}\``
+      : `"${name}"`;
+  await t.adapter.executeQuery(
+    `ALTER TABLE ${quote("activity_log")} DROP COLUMN ${quote("entry_title")}`
+  );
+}
+
+/** Every error the Nextly logger is given from now on, this test's alone. */
+function captureErrors(): object[] {
+  const errors: object[] = [];
+  setNextlyLogger({
+    error: payload => errors.push(payload),
+    warn: () => {},
+    info: () => {},
+    debug: () => {},
+  });
+  return errors;
+}
+
+/** The logged losses of a run's row. */
+function lostRows(errors: object[]): object[] {
+  return errors.filter(
+    error => (error as { kind?: unknown }).kind === "system-run-row-lost"
+  );
+}
+
+/** A logged loss names the failure by its code, never by the database's text. */
+function expectCodeOnly(errors: object[]): void {
+  for (const error of lostRows(errors)) {
+    const code = (error as { code?: unknown }).code;
+    expect(typeof code).toBe("string");
+    expect(JSON.stringify(error)).not.toContain("entry_title");
+  }
+}
+
+/**
+ * Who a job runs as, read as the runner reads it, with a person's Cancel of
+ * job `id` landing during the read: after the claim, before the handler.
+ */
+function cancelledWhileStarting(t: TestNextly, id: string) {
+  return {
+    findUser: async (userId: string) => {
+      await t.adapter.update(
+        "nextly_jobs",
+        { cancel_requested_at: new Date() },
+        { and: [{ column: "id", op: "=", value: id }] }
+      );
+      return { id: userId, isActive: true };
+    },
+    listRoleSlugs: async () => [],
+  };
+}
+
+/** A job type whose first attempt writes a post and fails, to be retried. */
+function flakyRegistry(t: TestNextly, slug: string): JobRegistry {
+  const registry = new JobRegistry();
+  registry.register(
+    defineJob({
+      slug,
+      retry: { maxAttempts: 3 },
+      handler: async () => {
+        await writeAs(t, PERSON, "Before the wait");
+        throw new Error("no");
+      },
+    })
+  );
+  return registry;
+}
+
+/** The harness's run target. */
+function targetOf(t: TestNextly) {
+  const target = systemRunTargetFor(t.adapter);
+  if (target === undefined) throw new Error("the harness holds no run");
+  return target;
+}
+
+/** `days` from now. */
+function daysOn(days: number): Date {
+  return new Date(Date.now() + days * 24 * 60 * 60 * 1000);
+}
+
+/** Move release `id` on, as any change to it does, without changing it. */
+async function bumpRevision(t: TestNextly, id: string): Promise<void> {
+  const [release] = await new ReleasesRepository(t.adapter).findReleases({
+    ids: [id],
+  });
+  await t.adapter.update(
+    "nextly_releases",
+    { revision: (release?.revision ?? 0) + 1 },
+    { and: [{ column: "id", op: "=", value: id }] }
+  );
+}
+
+/** The run counts kept in `nextly_meta` for runs not yet ended. */
+async function carries(t: TestNextly): Promise<unknown[]> {
+  return t.getService("metaService").entriesWithPrefix("activity.run.");
+}
+
 describe.each(getConfiguredTestDialects())("job runs (%s)", dialect => {
   it("records a job that writes 500 entries as one row, as the person it runs as, with the counts", async () => {
     const t = await boot(dialect);
@@ -223,15 +342,22 @@ describe.each(getConfiguredTestDialects())("job runs (%s)", dialect => {
     );
     const id = await enqueue(t, "test:flaky", null);
 
+    const beforeFirst = Date.now();
     expect(
       await runJobNow(t.adapter, registry, id, { now: () => NOW })
     ).toMatchObject({ retried: 1 });
+    const afterFirst = Date.now();
     // The attempt that will be retried writes nothing yet.
     expect(runRows(await rows(t))).toEqual([]);
 
+    // A real wait between the attempts, as a backoff is: the row's duration
+    // is the attempts' working time, not the wait.
+    await new Promise(resolve => setTimeout(resolve, WAIT_BETWEEN_GOES_MS));
+    const beforeSecond = Date.now();
     expect(
       await runJobNow(t.adapter, registry, id, { now: () => LATER })
     ).toMatchObject({ done: 1 });
+    const afterSecond = Date.now();
 
     const all = await rows(t);
     expect(all).toHaveLength(1);
@@ -248,9 +374,15 @@ describe.each(getConfiguredTestDialects())("job runs (%s)", dialect => {
       collections: { posts: { created: 5 } },
     });
     // The first attempt's start: the run spans both.
-    expect(Date.parse(String(factsOf(all[0]).startedAt))).toBeLessThanOrEqual(
-      Date.now()
+    const startedAt = Date.parse(String(factsOf(all[0]).startedAt));
+    expect(startedAt).toBeGreaterThanOrEqual(beforeFirst);
+    expect(startedAt).toBeLessThanOrEqual(afterFirst);
+    // Its duration is both attempts' work, summed, and not the wait.
+    const durationMs = Number(factsOf(all[0]).durationMs);
+    expect(durationMs).toBeLessThanOrEqual(
+      afterFirst - beforeFirst + (afterSecond - beforeSecond)
     );
+    expect(durationMs).toBeLessThan(WAIT_BETWEEN_GOES_MS);
     // Nothing kept for it is left behind.
     expect(
       await t.getService("metaService").entriesWithPrefix("activity.run.")
@@ -330,24 +462,28 @@ describe.each(getConfiguredTestDialects())("job runs (%s)", dialect => {
 
   it("records a job cancelled after its claim and before its handler started as one row, cancelled", async () => {
     const t = await boot(dialect);
-    const id = await enqueue(t, "test:late-cancel", PERSON.id);
-    const repo = new JobsRepository(t.adapter);
-    const job = await repo.claim(id, "runner-1", NOW, 30_000);
-    if (job === null) throw new Error("the job was not claimed");
-    const target = systemRunTargetFor(t.adapter);
-    if (target === undefined) throw new Error("the harness holds no run");
-    const run = await openJobRun(target, job);
-
-    expect(
-      await repo.cancelBeforeStart({
-        id,
-        runnerId: "runner-1",
-        attemptCount: 0,
-        now: NOW,
-        run: { run, attempts: 0 },
+    let ran = 0;
+    const registry = new JobRegistry();
+    registry.register(
+      defineJob({
+        slug: "test:late-cancel",
+        handler: async () => {
+          ran += 1;
+        },
       })
-    ).toBe(true);
+    );
+    const id = await enqueue(t, "test:late-cancel", PERSON.id);
 
+    // The runner's own path: a person's cancel lands while it resolves who
+    // the job runs as, after the claim and before the handler.
+    expect(
+      await runJobNow(t.adapter, registry, id, {
+        now: () => NOW,
+        runAs: cancelledWhileStarting(t, id),
+      })
+    ).toMatchObject({ cancelled: 1, claimed: 1 });
+
+    expect(ran).toBe(0);
     const all = runRows(await rows(t));
     expect(all).toHaveLength(1);
     expect(all[0]).toMatchObject({
@@ -360,29 +496,239 @@ describe.each(getConfiguredTestDialects())("job runs (%s)", dialect => {
       outcome: "cancelled",
       attempts: 0,
     });
-    expect((await repo.findById(id))?.state).toBe("cancelled");
+    expect((await new JobsRepository(t.adapter).findById(id))?.state).toBe(
+      "cancelled"
+    );
   });
 
-  it("leaves a job unfinished, not ended unrecorded, when its row cannot be written", async () => {
+  it("ends a done job whose row cannot be written, runs it no more, and logs the loss with its id and code", async () => {
+    const t = await boot(dialect);
+    const registry = new JobRegistry();
+    let ran = 0;
+    registry.register(
+      defineJob({
+        slug: "test:once",
+        handler: async () => {
+          ran += 1;
+          await writeAs(t, PERSON, "Sent once");
+        },
+      })
+    );
+    const id = await enqueue(t, "test:once", null);
+    await breakActivityInserts(t);
+    const errors = captureErrors();
+
+    expect(
+      await runJobNow(t.adapter, registry, id, { now: () => NOW })
+    ).toMatchObject({ done: 1 });
+
+    // The job ended done, its lease released, despite its row.
+    const job = await new JobsRepository(t.adapter).findById(id);
+    expect(job).toMatchObject({ state: "done", lockedBy: null });
+    // The next pass finds nothing of it to run: its handler ran once.
+    await runJobsPass(t.adapter, registry, { now: () => LATER });
+    expect(ran).toBe(1);
+    expect(lostRows(errors)).toEqual([
+      expect.objectContaining({ id, outcome: "finished", run: "job" }),
+    ]);
+    expectCodeOnly(errors);
+  });
+
+  it("ends a job failed for good whose row cannot be written, and clears what its retried attempt kept", async () => {
+    const t = await boot(dialect);
+    const registry = new JobRegistry();
+    let ran = 0;
+    registry.register(
+      defineJob({
+        slug: "test:hopeless",
+        retry: { maxAttempts: 2 },
+        handler: async () => {
+          ran += 1;
+          await writeAs(t, PERSON, `Try ${ran}`);
+          throw new Error("no");
+        },
+      })
+    );
+    const id = await enqueue(t, "test:hopeless", null);
+    await runJobNow(t.adapter, registry, id, { now: () => NOW });
+    // The first attempt's counts wait for the job's end.
+    expect(await carries(t)).toHaveLength(1);
+    await breakActivityInserts(t);
+    const errors = captureErrors();
+
+    expect(
+      await runJobNow(t.adapter, registry, id, { now: () => LATER })
+    ).toMatchObject({ failed: 1 });
+
+    expect((await new JobsRepository(t.adapter).findById(id))?.state).toBe(
+      "failed"
+    );
+    // Cleared with the lost row: no start records the ended job as stopped.
+    expect(await carries(t)).toEqual([]);
+    await runJobsPass(t.adapter, registry, {
+      now: () => new Date(LATER.getTime() + 7 * 24 * 60 * 60 * 1000),
+    });
+    expect(ran).toBe(2);
+    expect(lostRows(errors)).toEqual([
+      expect.objectContaining({ id, outcome: "failed", run: "job" }),
+    ]);
+    expectCodeOnly(errors);
+  });
+
+  it("ends a job cancelled before its handler started whose row cannot be written", async () => {
     const t = await boot(dialect);
     const registry = new JobRegistry();
     registry.register(
-      defineJob({ slug: "test:quiet", handler: async () => undefined })
+      defineJob({ slug: "test:late-cancel", handler: async () => undefined })
     );
-    const id = await enqueue(t, "test:quiet", null);
-    vi.spyOn(ActivityLogService.prototype, "logActivityInTx").mockRejectedValue(
-      new Error("activity_log is unwritable")
+    const id = await enqueue(t, "test:late-cancel", PERSON.id);
+    await breakActivityInserts(t);
+    const errors = captureErrors();
+
+    expect(
+      await runJobNow(t.adapter, registry, id, {
+        now: () => NOW,
+        runAs: cancelledWhileStarting(t, id),
+      })
+    ).toMatchObject({ cancelled: 1 });
+
+    expect(await new JobsRepository(t.adapter).findById(id)).toMatchObject({
+      state: "cancelled",
+      lockedBy: null,
+    });
+    expect(lostRows(errors)).toEqual([
+      expect.objectContaining({ id, outcome: "cancelled" }),
+    ]);
+  });
+
+  it("keeps a deleted job's retried counts until their lease, then records them stopped once and removes them", async () => {
+    const t = await boot(dialect);
+    const registry = new JobRegistry();
+    registry.register(
+      defineJob({
+        slug: "test:gone",
+        retry: { maxAttempts: 3 },
+        handler: async () => {
+          await writeAs(t, PERSON, "Before the delete");
+          throw new Error("no");
+        },
+      })
     );
+    const id = await enqueue(t, "test:gone", null);
+    await runJobNow(t.adapter, registry, id, { now: () => NOW });
+    // Deleted (pruned, or withdrawn) while it waited for its next attempt.
+    await t.adapter.delete("nextly_jobs", {
+      and: [{ column: "id", op: "=", value: id }],
+    });
+    const target = systemRunTargetFor(t.adapter);
+    if (target === undefined) throw new Error("the harness holds no run");
 
-    await expect(
-      runJobNow(t.adapter, registry, id, { now: () => NOW })
-    ).rejects.toThrow("activity_log is unwritable");
+    // Inside the lease, a start leaves it.
+    expect(await recordStoppedRuns(target, { now: new Date() })).toBe(0);
+    expect(await carries(t)).toHaveLength(1);
+    // Past it, one start records it, and the next finds nothing.
+    const later = new Date(Date.now() + 8 * 24 * 60 * 60 * 1000);
+    expect(await recordStoppedRuns(target, { now: later })).toBe(1);
+    expect(await recordStoppedRuns(target, { now: later })).toBe(0);
+    expect(await carries(t)).toEqual([]);
+    const runs = runRows(await rows(t));
+    expect(runs).toHaveLength(1);
+    expect(runs[0]).toMatchObject({ entryId: id });
+    expect(factsOf(runs[0])).toMatchObject({
+      outcome: "stopped",
+      counts: { created: 1 },
+    });
+  });
 
-    // The job's end went back with its row: still pending, its lease held,
-    // so the runner's next claim after the lease finishes it.
-    const job = await new JobsRepository(t.adapter).findById(id);
-    expect(job?.state).toBe("pending");
-    expect(job?.lockedBy).not.toBeNull();
+  it("records a job cancelled by a person while it waits for a retry as one row, with what its attempt changed", async () => {
+    const t = await boot(dialect);
+    await addPerson(t);
+    const registry = flakyRegistry(t, "test:waiting");
+    const id = await enqueue(t, "test:waiting", null);
+    await runJobNow(t.adapter, registry, id, { now: () => NOW });
+    expect(await carries(t)).toHaveLength(1);
+
+    expect(
+      await new JobsRepository(t.adapter).cancelNotRunning({
+        id,
+        from: "pending",
+        personActions: null,
+        readPersonActions: null,
+        now: NOW,
+      })
+    ).toBe(true);
+
+    const runs = runRows(await rows(t));
+    expect(runs).toHaveLength(1);
+    expect(runs[0]).toMatchObject({ entryId: id, actorType: "system" });
+    expect(factsOf(runs[0])).toMatchObject({
+      outcome: "cancelled",
+      counts: { created: 1 },
+    });
+    expect(await carries(t)).toEqual([]);
+  });
+
+  it("records a job withdrawn while it waits for a retry as one row, and none for one that never ran", async () => {
+    const t = await boot(dialect);
+    await addPerson(t);
+    const registry = flakyRegistry(t, "test:waiting");
+    const ran = await enqueue(t, "test:waiting", null);
+    const never = await enqueue(t, "test:waiting", null);
+    await runJobNow(t.adapter, registry, ran, { now: () => NOW });
+
+    const repo = new JobsRepository(t.adapter);
+    expect(await repo.withdrawUnclaimed(ran)).toBe(true);
+    expect(await repo.withdrawUnclaimed(never)).toBe(true);
+
+    const runs = runRows(await rows(t));
+    expect(runs).toHaveLength(1);
+    expect(runs[0]).toMatchObject({ entryId: ran });
+    expect(factsOf(runs[0])).toMatchObject({
+      outcome: "cancelled",
+      counts: { created: 1 },
+    });
+    expect(await carries(t)).toEqual([]);
+  });
+
+  it("records a job whose lease another runner took once, by the runner that ended it", async () => {
+    const t = await boot(dialect);
+    await addPerson(t);
+    const registry = new JobRegistry();
+    let attempt = 0;
+    let id = "";
+    registry.register(
+      defineJob({
+        slug: "test:overtaken",
+        handler: async () => {
+          attempt += 1;
+          await writeAs(t, PERSON, `Attempt ${attempt}`);
+          if (attempt > 1) return;
+          // This runner stalls past its lease: another takes the job and
+          // finishes it before this one records anything.
+          await t.adapter.update(
+            "nextly_jobs",
+            { locked_by: null, locked_until: null },
+            { and: [{ column: "id", op: "=", value: id }] }
+          );
+          expect(await runJobNow(t.adapter, registry, id)).toMatchObject({
+            done: 1,
+          });
+        },
+      })
+    );
+    id = await enqueue(t, "test:overtaken", null);
+
+    expect(
+      await runJobNow(t.adapter, registry, id, { now: () => NOW })
+    ).toMatchObject({ unrecorded: 1 });
+
+    // The ended job's row is the other runner's; the stalled attempt's kept
+    // counts are dropped by the next start, never recorded as stopped.
+    expect(await recordStoppedRuns(targetOf(t), { now: daysOn(8) })).toBe(0);
+    const runs = runRows(await rows(t));
+    expect(runs).toHaveLength(1);
+    expect(factsOf(runs[0])).toMatchObject({ outcome: "finished" });
+    expect(await carries(t)).toEqual([]);
   });
 
   it("records no row for a sweep", async () => {
@@ -414,6 +760,7 @@ describe.each(getConfiguredTestDialects())("job runs (%s)", dialect => {
 const CREATOR = "release-creator";
 const SCHEDULER = "release-scheduler";
 const AUTHOR = "release-author";
+const SECOND_AUTHOR = "second-author";
 /** The most documents one release holds. */
 const MEMBERS = 200;
 const PAST = new Date("2020-01-01T00:00:00Z");
@@ -438,19 +785,38 @@ async function dueRelease(
     authorOf?: (n: number) => string | null;
   } = {}
 ): Promise<{ releaseId: string; entries: string[] }> {
-  const repo = new ReleasesRepository(t.adapter);
-  const release = await repo.createRelease({
-    title: "Spring launch",
-    createdBy: CREATOR,
-  });
   const entries: string[] = [];
   for (let n = 0; n < count; n += 1) {
-    const id = await writeAs(
-      t,
-      { id: AUTHOR, email: `${AUTHOR}@example.test` },
-      `Spring ${n}`
+    entries.push(
+      await writeAs(
+        t,
+        { id: AUTHOR, email: `${AUTHOR}@example.test` },
+        `Spring ${n}`
+      )
     );
-    entries.push(id);
+  }
+  const releaseId = await scheduledRelease(
+    t,
+    "Spring launch",
+    entries,
+    options
+  );
+  return { releaseId, entries };
+}
+
+/** A release of `entries`, due now, each published by its author. */
+async function scheduledRelease(
+  t: TestNextly,
+  title: string,
+  entries: readonly string[],
+  options: {
+    scheduledBy?: string;
+    authorOf?: (n: number) => string | null;
+  } = {}
+): Promise<string> {
+  const repo = new ReleasesRepository(t.adapter);
+  const release = await repo.createRelease({ title, createdBy: CREATOR });
+  for (const [n, id] of entries.entries()) {
     await repo.addMember(
       {
         releaseId: release.id,
@@ -475,13 +841,24 @@ async function dueRelease(
       ? undefined
       : { kind: "person", userId: options.scheduledBy }
   );
-  return { releaseId: release.id, entries };
+  return release.id;
+}
+
+/** A second author who may publish posts, as AUTHOR may. */
+async function secondAuthorMayPublish(t: TestNextly): Promise<void> {
+  await userWhoMay(t, SECOND_AUTHOR, "read", [POSTS]);
+  await grantTo(t, SECOND_AUTHOR, "update", [POSTS]);
+  await grantTo(t, SECOND_AUTHOR, "publish", [POSTS]);
 }
 
 /** One pass of the release drain over `t`, recording each release's run. */
-function pass(t: TestNextly, away?: ReadonlySet<string>) {
+function pass(
+  t: TestNextly,
+  away?: ReadonlySet<string>,
+  repository: ReleasesRepository = new ReleasesRepository(t.adapter)
+) {
   return applyDueReleases({
-    repository: new ReleasesRepository(t.adapter),
+    repository,
     mutations: createReleaseMutations({
       contentApi: t.nextly,
       lockServer: lockServerOf(t),
@@ -645,32 +1022,184 @@ describe.each(getConfiguredTestDialects())("release runs (%s)", dialect => {
     });
   });
 
-  it("records a release left part-applied as stopped, with what it changed, once its wait runs out", async () => {
+  it("publishes a release whose row cannot be written, and the next pass applies it no more", async () => {
     const t = await boot(dialect);
     await authorMayPublish(t);
+    const { releaseId } = await dueRelease(t, 2);
+    await breakActivityInserts(t);
+    const errors = captureErrors();
+
+    expect(await pass(t)).toMatchObject({ published: 1, applied: 2 });
+
+    const [release] = await new ReleasesRepository(t.adapter).findReleases({
+      ids: [releaseId],
+    });
+    expect(release?.state).toBe("published");
+    expect(await pass(t)).toMatchObject({ due: 0, applied: 0 });
+    expect(lostRows(errors)).toEqual([
+      expect.objectContaining({
+        id: releaseId,
+        outcome: "finished",
+        run: "scheduled-run",
+      }),
+    ]);
+    expectCodeOnly(errors);
+    expect(await carries(t)).toEqual([]);
+  });
+
+  it("stops a release that can never run whose row cannot be written", async () => {
+    const t = await boot(dialect);
+    await authorMayPublish(t);
+    const { releaseId } = await dueRelease(t, 1, { authorOf: () => null });
+    await breakActivityInserts(t);
+    const errors = captureErrors();
+
+    expect(await pass(t)).toMatchObject({ blocked: 1 });
+
+    const [release] = await new ReleasesRepository(t.adapter).findReleases({
+      ids: [releaseId],
+    });
+    expect(release?.state).toBe("blocked");
+    expect(await pass(t)).toMatchObject({ due: 0 });
+    expect(lostRows(errors)).toEqual([
+      expect.objectContaining({ id: releaseId, outcome: "failed" }),
+    ]);
+  });
+
+  it("keeps a release held past its kept counts' lease unrecorded, then records it once when it publishes", async () => {
+    const t = await boot(dialect);
+    await authorMayPublish(t);
+    await secondAuthorMayPublish(t);
     const { releaseId } = await dueRelease(t, 2, {
-      authorOf: n => (n === 0 ? AUTHOR : "second-author"),
+      authorOf: n => (n === 0 ? AUTHOR : SECOND_AUTHOR),
     });
 
-    await pass(t, new Set(["second-author"]));
+    // The second author's document waits; the first went live.
+    await pass(t, new Set([SECOND_AUTHOR]));
     expect(runRows(await rows(t))).toEqual([]);
 
-    // The release is never settled (cancelled by a person, say). A start a
-    // week on records what its pass changed.
-    const target = systemRunTargetFor(t.adapter);
-    if (target === undefined) throw new Error("the harness holds no run");
-    expect(
-      await recordStoppedRuns(target, {
-        now: new Date(Date.now() + 8 * 24 * 60 * 60 * 1000),
-      })
-    ).toBe(1);
+    // A start more than a week on finds the release still scheduled: its
+    // kept counts wait on, with no row.
+    expect(await recordStoppedRuns(targetOf(t), { now: daysOn(8) })).toBe(0);
+    expect(runRows(await rows(t))).toEqual([]);
+    expect(await carries(t)).toHaveLength(1);
+
+    expect(await pass(t)).toMatchObject({ published: 1 });
 
     const runs = runRows(await rows(t));
     expect(runs).toHaveLength(1);
-    expect(runs[0]).toMatchObject({ entryId: releaseId, userId: CREATOR });
+    expect(runs[0]).toMatchObject({ entryId: releaseId });
     expect(factsOf(runs[0])).toMatchObject({
-      outcome: "stopped",
+      outcome: "finished",
+      counts: { published: 2 },
+    });
+    expect(await carries(t)).toEqual([]);
+  });
+
+  it("keeps a release's counts when the settle that ended its run rolls back, and records them when it settles", async () => {
+    const t = await boot(dialect);
+    await authorMayPublish(t);
+    const first = await dueRelease(t, 2);
+    // A second release sharing a document: the two settle as one component.
+    const secondId = await scheduledRelease(t, "Summer launch", [
+      first.entries[1],
+    ]);
+
+    // The second release moves after the plan, so the component's settle
+    // misses its fence, after the first release's run was ended in it.
+    let moved = false;
+    class MovedMidSettle extends ReleasesRepository {
+      override async markReleasesPublished(
+        ...args: Parameters<ReleasesRepository["markReleasesPublished"]>
+      ): Promise<readonly string[]> {
+        if (!moved) {
+          moved = true;
+          await bumpRevision(t, secondId);
+        }
+        return super.markReleasesPublished(...args);
+      }
+    }
+    const firstPass = await pass(t, undefined, new MovedMidSettle(t.adapter));
+    expect(firstPass).toMatchObject({ published: 0 });
+    const appliedForFirst = firstPass.outcomes.filter(
+      o => o.releaseId === first.releaseId && o.failure === null
+    ).length;
+    expect(appliedForFirst).toBeGreaterThan(0);
+    expect(runRows(await rows(t))).toEqual([]);
+
+    expect(await pass(t)).toMatchObject({ published: 2 });
+
+    const firstRow = runRows(await rows(t)).find(
+      row => row.entryId === first.releaseId
+    );
+    expect(factsOf(firstRow ?? ({} as ActivityRow))).toMatchObject({
+      outcome: "finished",
+      counts: { published: appliedForFirst },
+    });
+  });
+
+  it("records a release cancelled after part of it went live as one row, cancelled, with what it changed", async () => {
+    const t = await boot(dialect);
+    await authorMayPublish(t);
+    const { releaseId } = await dueRelease(t, 2, {
+      authorOf: n => (n === 0 ? AUTHOR : SECOND_AUTHOR),
+    });
+    await pass(t, new Set([SECOND_AUTHOR]));
+
+    expect(
+      await new ReleasesRepository(t.adapter).cancelRelease(releaseId, {
+        kind: "person",
+        userId: SCHEDULER,
+      })
+    ).toBe(true);
+
+    const runs = runRows(await rows(t));
+    expect(runs).toHaveLength(1);
+    expect(runs[0]).toMatchObject({
+      collection: "content-releases",
+      entryId: releaseId,
+      userId: CREATOR,
+    });
+    expect(factsOf(runs[0])).toMatchObject({
+      outcome: "cancelled",
       counts: { published: 1 },
     });
+    expect(await carries(t)).toEqual([]);
+  });
+
+  it("records a release stopped from its own screen after part of it went live as one row, with why", async () => {
+    const t = await boot(dialect);
+    await authorMayPublish(t);
+    const { releaseId } = await dueRelease(t, 2, {
+      authorOf: n => (n === 0 ? AUTHOR : SECOND_AUTHOR),
+    });
+    await pass(t, new Set([SECOND_AUTHOR]));
+
+    expect(
+      await new ReleasesRepository(t.adapter).blockReleases([
+        { id: releaseId, scheduledAt: PAST, reason: "not-approved" },
+      ])
+    ).toEqual([releaseId]);
+
+    const runs = runRows(await rows(t));
+    expect(runs).toHaveLength(1);
+    expect(factsOf(runs[0])).toMatchObject({
+      outcome: "failed",
+      failedReason: "not-approved",
+      counts: { published: 1 },
+    });
+    expect(await carries(t)).toEqual([]);
+  });
+
+  it("records no run row for a release cancelled before any pass changed anything", async () => {
+    const t = await boot(dialect);
+    await authorMayPublish(t);
+    const { releaseId } = await dueRelease(t, 1);
+
+    expect(
+      await new ReleasesRepository(t.adapter).cancelRelease(releaseId)
+    ).toBe(true);
+
+    expect(runRows(await rows(t))).toEqual([]);
   });
 });

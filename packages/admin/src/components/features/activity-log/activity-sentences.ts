@@ -92,6 +92,8 @@ const ACTION_VERBS: Readonly<Record<string, string>> = {
 const RUN_PHRASES: Readonly<Record<string, string>> = {
   "database-upgrade": "upgraded the database",
   seed: "loaded sample content",
+  // The first start's seed: permissions and the first account, never content.
+  "site-setup": "set up the site’s permissions",
   "schema-sync": "applied schema changes",
   "plugin-start": "wrote its start-up settings",
   import: "ran an import",

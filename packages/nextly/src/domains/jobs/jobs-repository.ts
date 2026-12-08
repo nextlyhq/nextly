@@ -40,7 +40,11 @@ import type { JobState } from "../../schemas/jobs/types";
 import { isUniqueViolation } from "../../shared/lib/unique-violation";
 
 import { normalizeJobSlug } from "./job-registry";
-import { recordJobRunIn, type JobRunEnd } from "./job-run-row";
+import {
+  endSetAsideJobIn,
+  recordJobRunIn,
+  type JobRunEnd,
+} from "./job-run-row";
 import { MAX_PORTABLE_KEY_LENGTH } from "./portable-key";
 
 const JOBS = "nextly_jobs";
@@ -58,9 +62,14 @@ const JOBS = "nextly_jobs";
  *
  * `getDrizzle` is the transaction's own Drizzle handle: what a job's activity
  * row is written on, beside the write that ends the job, in the transaction
- * that write already holds (`job-run-row`).
+ * that write already holds (`job-run-row`), inside one of its savepoints
+ * where it takes them, so a row that cannot be written never fails the end.
  */
-export interface JobsTx extends Pick<TransactionContext, "getDrizzle"> {
+export interface JobsTx
+  extends Pick<
+    TransactionContext,
+    "getDrizzle" | "savepoint" | "rollbackToSavepoint" | "releaseSavepoint"
+  > {
   select<T = unknown>(table: string, options?: SelectOptions): Promise<T[]>;
   update<T = unknown>(
     table: string,
@@ -779,14 +788,19 @@ export class JobsRepository {
    * already is no longer pending.
    */
   async withdrawUnclaimed(id: string): Promise<boolean> {
-    const removed = await this.db.delete(JOBS, {
-      and: [
-        { column: "id", op: "=", value: id },
-        { column: "state", op: "=", value: "pending" },
-        { column: "lockedBy", op: "IS NULL", value: null },
-      ],
+    // With the run row of a job that ran before (an attempt that changed
+    // something, then waited for a retry), in the same transaction.
+    return this.db.transaction(async tx => {
+      const removed = await tx.delete(JOBS, {
+        and: [
+          { column: "id", op: "=", value: id },
+          { column: "state", op: "=", value: "pending" },
+          { column: "lockedBy", op: "IS NULL", value: null },
+        ],
+      });
+      if (removed > 0) await endSetAsideJobIn(tx, id, "cancelled");
+      return removed > 0;
     });
-    return removed > 0;
   }
 
   /**
@@ -799,12 +813,29 @@ export class JobsRepository {
     keys: readonly string[]
   ): Promise<number> {
     if (keys.length === 0) return 0;
-    return this.db.delete(JOBS, {
-      and: [
-        { column: "dedupeKey", op: "IN", value: [...keys] },
-        { column: "state", op: "=", value: "pending" },
-        { column: "lockedBy", op: "IS NULL", value: null },
-      ],
+    const unclaimed = [
+      { column: "dedupeKey", op: "IN" as const, value: [...keys] },
+      { column: "state", op: "=" as const, value: "pending" },
+      { column: "lockedBy", op: "IS NULL" as const, value: null },
+    ];
+    // The jobs removed are read first, under the same conditions, so each
+    // one's run row (where an earlier attempt kept one) is written with the
+    // delete, in its transaction.
+    return this.db.transaction(async tx => {
+      const rows = await tx.select<{ id: string }>(JOBS, {
+        columns: ["id"],
+        where: { and: unclaimed },
+        forUpdate: true,
+      });
+      if (rows.length === 0) return 0;
+      const removed = await tx.delete(JOBS, {
+        and: [
+          { column: "id", op: "IN", value: rows.map(row => row.id) },
+          ...unclaimed,
+        ],
+      });
+      for (const row of rows) await endSetAsideJobIn(tx, row.id, "cancelled");
+      return removed;
     });
   }
 
@@ -1127,32 +1158,37 @@ export class JobsRepository {
     readPersonActions: string | null;
     now: Date;
   }): Promise<boolean> {
-    const affected = await this.db.updateCount(
-      JOBS,
-      { ...cancelledRow(input.now), person_actions: input.personActions },
-      {
-        and: [
-          { column: "id", op: "=", value: input.id },
-          { column: "state", op: "=", value: input.from },
-          historyIs(input.readPersonActions),
-          ...(input.from === "pending"
-            ? [
-                {
-                  or: [
-                    { column: "lockedUntil", op: "IS NULL" as const },
-                    {
-                      column: "lockedUntil",
-                      op: "<=" as const,
-                      value: input.now,
-                    },
-                  ],
-                },
-              ]
-            : []),
-        ],
-      }
-    );
-    return affected > 0;
+    // With the run row of a job that ran before (an attempt that changed
+    // something, then waited for a retry), in the same transaction.
+    return this.db.transaction(async tx => {
+      const affected = await tx.updateCount(
+        JOBS,
+        { ...cancelledRow(input.now), person_actions: input.personActions },
+        {
+          and: [
+            { column: "id", op: "=", value: input.id },
+            { column: "state", op: "=", value: input.from },
+            historyIs(input.readPersonActions),
+            ...(input.from === "pending"
+              ? [
+                  {
+                    or: [
+                      { column: "lockedUntil", op: "IS NULL" as const },
+                      {
+                        column: "lockedUntil",
+                        op: "<=" as const,
+                        value: input.now,
+                      },
+                    ],
+                  },
+                ]
+              : []),
+          ],
+        }
+      );
+      if (affected > 0) await endSetAsideJobIn(tx, input.id, "cancelled");
+      return affected > 0;
+    });
   }
 
   /**
@@ -1190,6 +1226,24 @@ export class JobsRepository {
     );
     return affected > 0;
   }
+}
+
+/**
+ * Whether job `id` is still going (waiting, or held by a runner), has ended
+ * (done, failed or cancelled), or is gone: what a start asks before it
+ * records a job's kept run counts as stopped.
+ */
+export async function jobRunOwnerState(
+  db: Pick<JobsDatabase, "select">,
+  id: string
+): Promise<"live" | "ended" | "gone"> {
+  const [row] = await db.select<{ state: JobState }>(JOBS, {
+    columns: ["state"],
+    where: { and: [{ column: "id", op: "=", value: id }] },
+    limit: 1,
+  });
+  if (row === undefined) return "gone";
+  return row.state === "pending" || row.state === "running" ? "live" : "ended";
 }
 
 /**
