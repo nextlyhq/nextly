@@ -1008,7 +1008,14 @@ export interface TranslationStatusFilter {
  * blank=untranslated rule (spec §8): "translated" = a companion row with a non-blank field.
  */
 export function buildTranslationStatusCondition(args: {
-  companionTableName: string;
+  /**
+   * The entity's own translation table. Absent for an entity with none (`parentTableName` and
+   * `components` are then given): its only translatable text is in its top-level components, so a
+   * language has content only there and no status of its own, and `stale` weighs its components'
+   * stamps and records alone, as the overview reads such an entity
+   * (`populateComponentOnlyTranslationStatus`).
+   */
+  companionTableName?: string;
   mainIdColumn: unknown;
   /** Localized companion columns (snake_case) for the non-blank test. */
   localizedColumns: string[];
@@ -1056,15 +1063,8 @@ export function buildTranslationStatusCondition(args: {
    */
   components?: readonly PlacedComponentTranslations[];
 }): SQL | undefined {
-  const {
-    companionTableName,
-    mainIdColumn,
-    localizedColumns,
-    hasStatus,
-    defaultLocale,
-    filter,
-  } = args;
-  const t = sql.identifier(companionTableName);
+  const { mainIdColumn, localizedColumns, hasStatus, defaultLocale, filter } =
+    args;
   const { locale, state } = filter;
   const isDefault = locale === defaultLocale;
 
@@ -1080,10 +1080,14 @@ export function buildTranslationStatusCondition(args: {
           sql` OR `
         )
       : sql`1=0`;
-  const nonBlank = nonBlankOn(t);
 
-  const rowFor = (cond: SQL) =>
-    sql`SELECT 1 FROM ${t} WHERE ${t}.${sql.identifier("_parent")} = ${mainIdColumn} AND ${t}.${sql.identifier("_locale")} = ${locale} AND (${cond})`;
+  // The language's own row, where the entity has a translation table of its own. With none, the
+  // language's text is all in its components and it has no status of its own: no arm below is
+  // then asked for a row.
+  const own =
+    args.companionTableName === undefined
+      ? undefined
+      : ownRowsOf(args.companionTableName, mainIdColumn, locale, nonBlankOn);
 
   // The language's text in the entity's top-level components, as the overview counts it
   // (`componentContent`): one EXISTS per placed component, ORed. Correlated with the document
@@ -1101,11 +1105,18 @@ export function buildTranslationStatusCondition(args: {
           })
         );
   // "The language has content": its own row's text, or a component's. Exactly the entity-only
-  // condition where it has no component, so such an entity's SQL is unchanged.
+  // condition where it has no component, so such an entity's SQL is unchanged; the components'
+  // alone where the entity has no table of its own, and nothing's where it has neither.
+  const content = [
+    ...(own === undefined ? [] : [sql`EXISTS (${own.rowFor(own.nonBlank)})`]),
+    ...inComponents,
+  ];
   const hasContent =
-    inComponents.length === 0
-      ? sql`EXISTS (${rowFor(nonBlank)})`
-      : sql`(EXISTS (${rowFor(nonBlank)}) OR ${sql.join(inComponents, sql` OR `)})`;
+    content.length === 0
+      ? sql`1=0`
+      : content.length === 1
+        ? content[0]
+        : sql`(${sql.join(content, sql` OR `)})`;
 
   switch (state) {
     case "translated":
@@ -1116,7 +1127,8 @@ export function buildTranslationStatusCondition(args: {
       return isDefault ? sql`1=0` : sql`NOT ${hasContent}`;
     case "draft":
     case "published":
-      if (!hasStatus) return undefined;
+      // No row of its own carries a status where the entity has no table of its own.
+      if (own === undefined || !hasStatus) return undefined;
       // The lifecycle state AND actual content. `_status` alone is not enough:
       // a companion row can carry a status while every localized column is
       // still blank, and such a row satisfied BOTH this arm and `missing`
@@ -1134,11 +1146,11 @@ export function buildTranslationStatusCondition(args: {
       // row's, as the overview reports it, and the content beside it may be that row's text or a
       // component's (`inComponents`), as the overview's `translated` counts either. A language
       // with component text and no row of its own has no status, and is in neither tab.
-      return sql`EXISTS (${rowFor(sql`${statusIn(sql`${t}.${sql.identifier("_status")}`, state === "published" && args.publicStates ? args.publicStates : [state])} AND (${inComponents.length === 0 ? nonBlank : sql`${nonBlank} OR ${sql.join(inComponents, sql` OR `)}`})`)})`;
+      return sql`EXISTS (${own.rowFor(sql`${statusIn(sql`${own.t}.${sql.identifier("_status")}`, state === "published" && args.publicStates ? args.publicStates : [state])} AND (${inComponents.length === 0 ? own.nonBlank : sql`${own.nonBlank} OR ${sql.join(inComponents, sql` OR `)}`})`)})`;
     case "stale":
       // Translated, but the source moved afterwards.
       //
-      // 🔴 `1=0`, never `undefined`, in BOTH refusing branches, and the difference is the whole
+      // 🔴 `1=0`, never `undefined`, in EVERY refusing branch, and the difference is the whole
       // safety of this arm. `undefined` means "no restriction", so a worklist tab asking "what
       // needs review" would answer with EVERY document of a collection that cannot answer the
       // question at all — confidently, with nothing on screen to suggest the collection was the
@@ -1146,10 +1158,27 @@ export function buildTranslationStatusCondition(args: {
       // question honestly returns.
       //
       // The default locale IS the source, so it cannot be stale against itself.
-      if (isDefault || args.hasUpdatedAt !== true) return sql`1=0`;
+      if (isDefault) return sql`1=0`;
+      if (own === undefined) {
+        // No row of its own: stale by the components' stamps and records alone, as the overview
+        // reads an entity with no translation table. With no component either, nothing is known to
+        // be stale.
+        if (parentTableName === undefined || inComponents.length === 0) {
+          return sql`1=0`;
+        }
+        return sql`(${hasContent} AND ${componentStaleCondition({
+          mainIdColumn,
+          parentTableName,
+          components: args.components ?? [],
+          locale,
+          defaultLocale,
+          provenance: args.provenance,
+        })})`;
+      }
+      if (args.hasUpdatedAt !== true) return sql`1=0`;
       if (parentTableName === undefined || inComponents.length === 0) {
         return buildStaleCondition({
-          table: t,
+          table: own.t,
           mainIdColumn,
           locale,
           defaultLocale,
@@ -1161,13 +1190,13 @@ export function buildTranslationStatusCondition(args: {
       // stale by its own row (`readStaleLocales`, which asks no content of the row) or with its
       // components' stamps weighed beside the row's (`componentLanguageStale`).
       return sql`(${hasContent} AND (${buildStaleCondition({
-        table: t,
+        table: own.t,
         mainIdColumn,
         locale,
         defaultLocale,
         provenance: args.provenance,
       })} OR ${componentStaleCondition({
-        table: t,
+        table: own.t,
         mainIdColumn,
         parentTableName,
         components: args.components ?? [],
@@ -1178,6 +1207,29 @@ export function buildTranslationStatusCondition(args: {
     default:
       return undefined;
   }
+}
+
+/**
+ * The language's own row in the entity's translation table, as {@link buildTranslationStatusCondition}
+ * reads it: the table, whether the row holds text, and the row's `SELECT` for a condition.
+ */
+function ownRowsOf(
+  table: string,
+  mainIdColumn: unknown,
+  locale: string,
+  nonBlankOn: (ref: CompanionTableRef) => SQL
+): {
+  t: CompanionTableRef;
+  nonBlank: SQL;
+  rowFor: (cond: SQL) => SQL;
+} {
+  const t = sql.identifier(table);
+  return {
+    t,
+    nonBlank: nonBlankOn(t),
+    rowFor: (cond: SQL) =>
+      sql`SELECT 1 FROM ${t} WHERE ${t}.${sql.identifier("_parent")} = ${mainIdColumn} AND ${t}.${sql.identifier("_locale")} = ${locale} AND (${cond})`,
+  };
 }
 
 /**
@@ -1332,11 +1384,18 @@ function latestStampSql(rowSets: readonly SQL[]): SQL {
  * (`buildStaleCondition`, ORed beside this) judges it, as `readStaleLocales` does beside
  * `componentLanguageStale` in the overview.
  *
+ * An entity with no translation table of its own (`table` absent) is read from its components
+ * alone, as the overview reads it (`populateComponentOnlyTranslationStatus`): its languages'
+ * stamps are their components', and no field of its own is asked of a row. With none of its
+ * components stamped either, there is no stamp to compare, and only its records can say that the
+ * language is stale.
+ *
  * Inside an EXISTS so the answer is true or false, never UNKNOWN: a missing stamp makes the
  * comparison UNKNOWN, which a `NOT` around the filter would otherwise keep UNKNOWN too.
  */
 function componentStaleCondition(args: {
-  table: CompanionTableRef;
+  /** The entity's own translation table; absent for an entity with none. */
+  table?: CompanionTableRef;
   mainIdColumn: unknown;
   parentTableName: string;
   components: readonly PlacedComponentTranslations[];
@@ -1350,7 +1409,9 @@ function componentStaleCondition(args: {
   );
   const stampIn = (language: SQL): SQL =>
     latestStampSql([
-      entityStampSql(table, mainIdColumn, language),
+      ...(table === undefined
+        ? []
+        : [entityStampSql(table, mainIdColumn, language)]),
       ...stamped.map(component =>
         componentStampSql({
           component,
@@ -1369,14 +1430,18 @@ function componentStaleCondition(args: {
     defaultLocale: args.defaultLocale,
   });
   const noRow = sql.identifier("nx_stale_no_row");
+  // With no row set to read a stamp from, there is none to compare: never stale by stamp.
+  const comparable = table !== undefined || stamped.length > 0;
   return sql`EXISTS (
     SELECT 1 FROM (SELECT 1 AS ${sql.identifier("nx_one")}) ${sql.identifier("nx_stale_anchor")}
-    LEFT JOIN ${table} ${noRow} ON 1=0
+    ${table === undefined ? sql`` : sql`LEFT JOIN ${table} ${noRow} ON 1=0`}
     WHERE ${languageStale({
-      byStamp: sql`${stampIn(source)} > ${stampIn(target)}`,
+      byStamp: comparable
+        ? sql`${stampIn(source)} > ${stampIn(target)}`
+        : sql`1=0`,
       entryId,
       locale: target,
-      row: sql`${noRow}`,
+      row: table === undefined ? undefined : sql`${noRow}`,
       provenance: args.provenance,
     })}
   )`;
@@ -1472,8 +1537,11 @@ function languageStale(args: {
   byStamp: SQL;
   entryId: SQL;
   locale: SQL;
-  /** The language's own translation row, whose values say which fields it holds. */
-  row: SQL;
+  /**
+   * The language's own translation row, whose values say which fields it holds. Absent for an
+   * entity with no translation table of its own, which has no field to ask of a row.
+   */
+  row?: SQL;
   provenance: ProvenanceScope | undefined;
 }): SQL {
   return args.provenance

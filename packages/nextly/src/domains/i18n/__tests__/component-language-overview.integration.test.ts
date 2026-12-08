@@ -31,7 +31,10 @@ import {
 import { TRANSLATION_PROVENANCE_TABLE } from "../../../schemas/translation-provenance";
 import type { CollectionsHandler } from "../../../services/collections-handler";
 import type { SingleEntryService } from "../../../services/singles/single-entry-service";
-import type { LocaleTranslationMeta } from "../companion-join";
+import type {
+  LocaleTranslationMeta,
+  TranslationFilterState,
+} from "../companion-join";
 
 // Each test boots its own site, which on MySQL alone takes most of the default 30 seconds.
 vi.setConfig({ testTimeout: 90_000, hookTimeout: 90_000 });
@@ -487,3 +490,198 @@ describe("the language overview of a document whose only translatable text is a 
     }
   );
 });
+
+/**
+ * A site whose collection keeps no translatable text of its own, only its repeater component's,
+ * and publishes: the collection has no translation table, so the list's language filter is asked
+ * of the component alone, and a visitor's read of it is bounded to what is published.
+ */
+async function bootComponentOnlyList(dialect: TestDialect): Promise<void> {
+  t = await createTestNextly({
+    dialect,
+    seedPublic: true,
+    localization: { locales: ["en", "es", "fr"], defaultLocale: "en" },
+    fieldGroups: [
+      defineFieldGroup({
+        slug: "clo_feature",
+        localized: true,
+        fields: [text({ name: "label" })],
+      }),
+    ],
+    collections: [
+      defineCollection({
+        slug: "clo_bare_list",
+        localized: true,
+        status: true,
+        access: { read: () => true },
+        fields: [
+          text({ name: "code", localized: false }),
+          fieldGroup({
+            name: "features",
+            component: "clo_feature",
+            repeatable: true,
+          }),
+        ],
+      }),
+    ],
+  });
+}
+
+/** An entry of the component-only list, its component holding one instance in English. */
+async function madeListed(status: "published" | "draft" = "published") {
+  const created = await handler().createEntry(
+    { collectionName: "clo_bare_list", overrideAccess: true, locale: "en" },
+    { code: "a-1", features: [{ label: "Fast" }], status }
+  );
+  expect(created.success, JSON.stringify(created)).toBe(true);
+  return {
+    kind: "collection" as const,
+    id: (created.data as { id: string }).id,
+  };
+}
+
+/** A person's save of the entry's `data` in `locale`. */
+async function saveListed(
+  document: Document,
+  locale: string,
+  data: Record<string, unknown>
+): Promise<void> {
+  const saved = await handler().updateEntry(
+    {
+      collectionName: "clo_bare_list",
+      entryId: document.id,
+      overrideAccess: true,
+      locale,
+      user: { id: "ann" },
+    },
+    { ...data, _overwrite: true }
+  );
+  expect(saved, JSON.stringify(saved)).toMatchObject({ success: true });
+}
+
+/** A person's save of the entry's one instance's label in `locale`. */
+async function saveLabel(
+  document: Document,
+  locale: string,
+  label: string
+): Promise<void> {
+  const read = await handler().getEntry({
+    collectionName: "clo_bare_list",
+    entryId: document.id,
+    overrideAccess: true,
+  });
+  const [instance] = (read.data as unknown as { features: { id: string }[] })
+    .features;
+  await saveListed(document, locale, {
+    features: [{ id: instance.id, label }],
+  });
+}
+
+/** The component-only list's entry, its per-language overview as the admin reads it. */
+async function overviewOfListed(
+  document: Document
+): Promise<Record<string, LocaleTranslationMeta>> {
+  const read = await handler().getEntry({
+    collectionName: "clo_bare_list",
+    entryId: document.id,
+    translationStatus: true,
+    overrideAccess: true,
+  });
+  expect(read.success, JSON.stringify(read)).toBe(true);
+  return (read.data as Record<string, unknown>)._translations as Record<
+    string,
+    LocaleTranslationMeta
+  >;
+}
+
+/**
+ * The component-only list's entries the language filter keeps for `state` in Spanish: a
+ * visitor's read, bounded to what is published, or an admin's.
+ */
+async function listedBare(
+  state: TranslationFilterState,
+  visitor = false
+): Promise<string[]> {
+  const answer = await handler().listEntries({
+    collectionName: "clo_bare_list",
+    where: { _translated: { locale: "es", state } },
+    ...(visitor ? {} : { overrideAccess: true }),
+    limit: 50,
+  } as never);
+  expect(answer.success, JSON.stringify(answer)).toBe(true);
+  return (answer.data as { docs: { id: string }[] }).docs
+    .map(doc => doc.id)
+    .sort();
+}
+
+/** What the component-only list's total counts for `state` in Spanish, as the admin reads it. */
+async function countedBare(state: TranslationFilterState): Promise<number> {
+  const answer = await handler().countEntries({
+    collectionName: "clo_bare_list",
+    where: { _translated: { locale: "es", state } },
+    overrideAccess: true,
+  } as never);
+  expect(answer.success, JSON.stringify(answer)).toBe(true);
+  return (answer.data as { totalDocs: number }).totalDocs;
+}
+
+describe.each(getConfiguredTestDialects())(
+  "the language filter of a collection whose only translatable text is a top-level component's (%s)",
+  dialect => {
+    // Broken by the filter being dropped for a collection with no translation table of its own,
+    // as it was: Translated and Missing both listed every entry, while the overview read one
+    // entry as translated and the other as missing.
+    it("filters a component-only collection by translated and missing, as its overview reads it", async () => {
+      await bootComponentOnlyList(dialect);
+      const translated = await madeListed();
+      await saveLabel(translated, "es", "rápido");
+      // CONTROL: an entry with no Spanish anywhere.
+      const untouched = await madeListed();
+      expect((await overviewOfListed(translated)).es.translated).toBe(true);
+      expect((await overviewOfListed(untouched)).es.translated).toBe(false);
+
+      expect(await listedBare("translated")).toEqual([idOf(translated)]);
+      expect(await listedBare("missing")).toEqual([idOf(untouched)]);
+      // The total beside each page is counted under the same filter.
+      expect(await countedBare("translated")).toBe(1);
+      expect(await countedBare("missing")).toBe(1);
+    });
+
+    // Broken the same way: Needs review listed every entry, the one with no Spanish too.
+    it("lists a component-only collection's entry as stale once the English text moves after its Spanish, as its overview reads it", async () => {
+      await bootComponentOnlyList(dialect);
+      const document = await madeListed();
+      await saveLabel(document, "es", "rápido");
+      // CONTROL: an entry with no Spanish anywhere, which nothing can be stale in.
+      const untouched = await madeListed();
+      expect((await overviewOfListed(document)).es.stale).toBeUndefined();
+      expect(await listedBare("stale")).toEqual([]);
+
+      await aSecondLater();
+      await saveLabel(document, "en", "Fast, changed");
+      expect((await overviewOfListed(document)).es.stale).toBe(true);
+      expect((await overviewOfListed(untouched)).es.stale).toBeUndefined();
+      expect(await listedBare("stale")).toEqual([idOf(document)]);
+    });
+
+    // A visitor's read is told which languages have text and nothing of the work in progress, as
+    // its overview is. A component's translation rows carry no status of a language's own, so
+    // `published` asks what the overview shows: whether the language has text.
+    it("answers a visitor's read of a component-only collection as its overview does", async () => {
+      await bootComponentOnlyList(dialect);
+      const translated = await madeListed();
+      await saveLabel(translated, "es", "rápido");
+      // CONTROL: an entry with no Spanish anywhere.
+      const untouched = await madeListed();
+      // A draft with Spanish text, which a visitor's read does not list at all.
+      const draft = await madeListed("draft");
+      await saveLabel(draft, "es", "borrador");
+      expect(await listedBare("published", true)).toEqual([idOf(translated)]);
+
+      expect(await listedBare("translated", true)).toEqual([idOf(translated)]);
+      expect(await listedBare("missing", true)).toEqual([idOf(untouched)]);
+      expect(await listedBare("draft", true)).toEqual([]);
+      expect(await listedBare("stale", true)).toEqual([]);
+    });
+  }
+);

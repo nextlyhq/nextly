@@ -1968,8 +1968,10 @@ export class CollectionQueryService extends BaseService {
 
   /**
    * Build the SQL condition for a `_translated` filter. Loads the companion (reusing a
-   * preloaded one) and delegates to {@link buildTranslationStatusCondition}. Returns `undefined`
-   * for non-localized collections or no-op filters.
+   * preloaded one) and delegates to {@link buildTranslationStatusCondition}; a collection with no
+   * translation table of its own is asked of its top-level components alone
+   * ({@link componentOnlyTranslationFilter}). Returns `undefined` for non-localized collections,
+   * for one with neither a translation table nor such a component, and for no-op filters.
    */
   private async buildTranslationStatusFilterCondition(
     collectionName: string,
@@ -1983,7 +1985,14 @@ export class CollectionQueryService extends BaseService {
     if (!this.localization) return undefined;
     const companion =
       preloaded ?? (await this.fileManager.loadCompanionSchema(collectionName));
-    if (!companion) return undefined;
+    if (!companion) {
+      return this.componentOnlyTranslationFilter(
+        collectionName,
+        filter,
+        mainIdColumn,
+        statusFilter
+      );
+    }
     // A public read sees a language's publication, never its drafts. There
     // `translated` and `published` both ask whether the language is published,
     // by the read's own rule (its status alone, a due release counting as
@@ -2018,9 +2027,44 @@ export class CollectionQueryService extends BaseService {
     });
   }
 
-  /** {@link buildTranslationStatusCondition} for `companion`, as this service reads it. */
+  /**
+   * The `_translated` filter of a collection with no translation table of its own, asked of its
+   * top-level components alone: what its overview reads for the same collection
+   * (`populateComponentOnlyTranslationMeta`). `undefined` where the collection keeps no text per
+   * language, or has no such component.
+   *
+   * A public read is answered as its overview answers it, which is told which languages have text
+   * and nothing of the work in progress: `draft` and `stale` find nothing. A component's
+   * translation rows carry no `_status`, and the overview shows a language no status: `published`
+   * then asks what it does show, whether the language has text, as `translated` does.
+   */
+  private async componentOnlyTranslationFilter(
+    collectionName: string,
+    filter: TranslationStatusFilter,
+    mainIdColumn: unknown,
+    statusFilter?: StatusFilter | null
+  ): Promise<ReturnType<typeof buildTranslationStatusCondition>> {
+    if (statusFilter?.isPublicRead === true) {
+      if (filter.state === "draft" || filter.state === "stale") {
+        return sql`1=0`;
+      }
+      if (filter.state === "published") {
+        filter = { locale: filter.locale, state: "translated" };
+      }
+    }
+    return this.translationStatusCondition(null, mainIdColumn, {
+      collectionName,
+      filter,
+    });
+  }
+
+  /**
+   * {@link buildTranslationStatusCondition} for a collection as this service reads it: from its
+   * translation table (`companion`) with its top-level components beside it, or, where it has
+   * none, from the components alone.
+   */
   private async translationStatusCondition(
-    companion: CompanionSchema,
+    companion: CompanionSchema | null,
     mainIdColumn: unknown,
     args: {
       collectionName: string;
@@ -2042,6 +2086,15 @@ export class CollectionQueryService extends BaseService {
     const collection = fixed
       ? undefined
       : await this.collectionService.getCollection(args.collectionName);
+    // A collection whose values are not kept per language translates none of its components'
+    // text, and has nothing to filter by without a translation table.
+    if (
+      collection !== undefined &&
+      companion === null &&
+      !storesPerLanguage(collection as { localized?: unknown })
+    ) {
+      return undefined;
+    }
     const placed =
       collection === undefined
         ? undefined
@@ -2049,6 +2102,11 @@ export class CollectionQueryService extends BaseService {
             this.adapter,
             collectionFieldsFor(collection)
           );
+    // With neither a translation table nor a component whose text a language keeps its own of,
+    // there is nothing to filter by.
+    if (companion === null && placed !== undefined && placed.length === 0) {
+      return undefined;
+    }
     // Which of their translation tables PHYSICALLY carry `_updated_at`, as the overview asks
     // before reading their stamps (`readComponentLanguages`): one that predates the column has
     // none to weigh, and naming it would fail the query. Asked only for `stale`, as the entity's
@@ -2076,15 +2134,16 @@ export class CollectionQueryService extends BaseService {
             components,
           }
         : {}),
-      companionTableName: companion.companionTableName,
+      companionTableName: companion?.companionTableName,
       mainIdColumn,
-      localizedColumns: companion.localizedFields.map(f => f.column),
+      // No translation table of its own: no column of its own, and no status a language is in.
+      localizedColumns: companion?.localizedFields.map(f => f.column) ?? [],
       // A number, date or JSON column is non-blank when not null: compared
       // with an empty string, PostgreSQL refuses the filter.
-      nonTextColumns: companion.localizedFields
+      nonTextColumns: companion?.localizedFields
         .filter(f => f.nonText)
         .map(f => f.column),
-      hasStatus: companion.hasStatus,
+      hasStatus: companion?.hasStatus ?? false,
       // 🔴 The PHYSICAL answer, not the declared one, and it is the same probe the per-row badge
       // resolves — so the tab and the badge cannot disagree about whether the question is even
       // askable for this collection.
@@ -2102,8 +2161,10 @@ export class CollectionQueryService extends BaseService {
       // is deliberately not cached — so on a companion that predates the column, asking here
       // unconditionally would put a catalogue query on every filtered list, twice per page, for a
       // capability the other four states never consult. The one state that needs it pays for it.
+      // Asked only of a translation table: with none, the arm reads the components' stamps alone,
+      // each asked of its own table (`stamped`).
       hasUpdatedAt:
-        filter.state === "stale"
+        filter.state === "stale" && companion !== null
           ? await resolveCompanionColumn(
               this.adapter,
               companion.companionTableName,
@@ -2121,7 +2182,7 @@ export class CollectionQueryService extends BaseService {
             provenance: {
               scopeKind: "collection" as const,
               scopeSlug: args.collectionName,
-              ...provenanceFieldsOf(companion.localizedFields),
+              ...provenanceFieldsOf(companion?.localizedFields ?? []),
             },
           }
         : {}),
