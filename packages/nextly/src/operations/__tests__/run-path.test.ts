@@ -653,7 +653,9 @@ describe("the site's data as a boundary, not a default", () => {
       (name: string) =>
       (args: Record<string, unknown> = {}) => {
         calls.push({ method: name, args });
-        return answers[name]?.(args) ?? Promise.resolve({ items: [], item: {} });
+        return (
+          answers[name]?.(args) ?? Promise.resolve({ items: [], item: {} })
+        );
       };
     return {
       calls,

@@ -136,9 +136,7 @@ function namesTarget(bounds: Bounds, args: Record<string, unknown>): boolean {
   if ("single" in version) {
     return args.single === version.single || args.slug === version.single;
   }
-  return (
-    args.collection === version.collection && namedId(args) === version.id
-  );
+  return args.collection === version.collection && namedId(args) === version.id;
 }
 
 /**
@@ -456,7 +454,10 @@ function ownCopy(
  * keys; anything else (a list, a date, bytes, text) is kept as it is. A
  * call's own options (`copies` not yet begun) keep `OPAQUE_OPTIONS` as given.
  */
-function ownArgument(value: unknown, copies?: WeakMap<object, unknown>): unknown {
+function ownArgument(
+  value: unknown,
+  copies?: WeakMap<object, unknown>
+): unknown {
   if (
     !isRecord(value) ||
     Array.isArray(value) ||
@@ -494,11 +495,7 @@ function viewOf<T extends object>(
 }
 
 /** A namespace of the Direct API, held to `held`. */
-function boundedNamespace(
-  namespace: object,
-  held: Held,
-  path: string
-): object {
+function boundedNamespace(namespace: object, held: Held, path: string): object {
   const { bounds } = held;
   return viewOf(key => {
     const call = `${path}.${key}`;
