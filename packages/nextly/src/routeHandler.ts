@@ -121,7 +121,12 @@ import { handleScheduledWorkRequest } from "./api/scheduled-work";
 import { getSchemaJournal } from "./api/schema-journal";
 import { getTranslationQueue } from "./api/translation-queue";
 import { getTranslationWorklist } from "./api/translations";
-import { getUsageData, updateUsageData } from "./api/usage-data";
+import {
+  dismissUsageNotice,
+  getUsageData,
+  getUsageNotice,
+  updateUsageData,
+} from "./api/usage-data";
 import {
   deleteWidgetLayout,
   getWidgetLayout,
@@ -536,12 +541,25 @@ async function handleGeneralSettingsRequest(
 
 /**
  * Delegate a usage-data request to its handler, which manages its own auth
- * and body (`/api/usage-data`, @experimental).
+ * and body (`/api/usage-data` and its notice, @experimental). The notice's
+ * two paths are told apart by the parsed method, then each takes one verb;
+ * the bare path keeps the switch's two.
  */
 async function handleUsageDataRequest(
   req: Request,
-  httpMethod: string
+  httpMethod: string,
+  method: string | undefined
 ): Promise<Response> {
+  if (method === "getUsageNotice") {
+    return httpMethod === "GET"
+      ? getUsageNotice(req)
+      : methodNotAllowed(req, ["GET"]);
+  }
+  if (method === "dismissUsageNotice") {
+    return httpMethod === "POST"
+      ? dismissUsageNotice(req)
+      : methodNotAllowed(req, ["POST"]);
+  }
   switch (httpMethod) {
     case "GET":
       return getUsageData(req);
@@ -1917,7 +1935,7 @@ async function serveServiceRequest(
 
   // ==================== USAGE DATA DIRECT DISPATCH ====================
   if (service === "usageData") {
-    return handleUsageDataRequest(req, httpMethod);
+    return handleUsageDataRequest(req, httpMethod, method);
   }
 
   // ==================== DASHBOARD DIRECT DISPATCH ====================
