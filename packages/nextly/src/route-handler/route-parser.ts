@@ -4359,6 +4359,30 @@ export function parseRestRoute(
     return { service: "usageData", operation, method, routeParams };
   }
 
+  // The usage data notice for the person asking (@experimental): `/notice` reads it and
+  // `/notice/dismiss` keeps their dismissal. Named by path, whatever the verb, so the handler
+  // answers a verb it does not serve as not allowed; any other tail is an unknown route.
+  if (
+    resource === "usage-data" &&
+    id === "notice" &&
+    subId === undefined &&
+    (subresource === undefined || subresource === "dismiss")
+  ) {
+    return subresource === undefined
+      ? {
+          service: "usageData",
+          operation: "single",
+          method: "getUsageNotice",
+          routeParams,
+        }
+      : {
+          service: "usageData",
+          operation: "update",
+          method: "dismissUsageNotice",
+          routeParams,
+        };
+  }
+
   // Handle General Settings endpoint
   if (resource === "general-settings") {
     const method =
