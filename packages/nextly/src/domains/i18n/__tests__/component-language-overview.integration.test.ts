@@ -540,9 +540,12 @@ async function madeListed(status: "published" | "draft" = "published") {
   };
 }
 
+/** An entry of the component-only list: a collection's document, which alone has an id. */
+type Listed = Extract<Document, { kind: "collection" }>;
+
 /** A person's save of the entry's `data` in `locale`. */
 async function saveListed(
-  document: Document,
+  document: Listed,
   locale: string,
   data: Record<string, unknown>
 ): Promise<void> {
@@ -561,7 +564,7 @@ async function saveListed(
 
 /** A person's save of the entry's one instance's label in `locale`. */
 async function saveLabel(
-  document: Document,
+  document: Listed,
   locale: string,
   label: string
 ): Promise<void> {
@@ -579,7 +582,7 @@ async function saveLabel(
 
 /** The component-only list's entry, its per-language overview as the admin reads it. */
 async function overviewOfListed(
-  document: Document
+  document: Listed
 ): Promise<Record<string, LocaleTranslationMeta>> {
   const read = await handler().getEntry({
     collectionName: "clo_bare_list",
