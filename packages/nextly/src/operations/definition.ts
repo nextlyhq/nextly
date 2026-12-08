@@ -186,6 +186,110 @@ export interface OperationRaise<Input> {
 }
 
 /**
+ * The person a run acts as, as the door that asked named them.
+ *
+ * @experimental
+ */
+export interface RunPerson {
+  readonly id: string;
+  /** Their name, or their email where the account has no name. */
+  readonly name: string;
+}
+
+/**
+ * How a run may reach the site's data, decided by the run path before the
+ * operation's own code is called.
+ *
+ * - `person`: as this person, held to their permissions.
+ * - `maintenance`: schema upkeep or a repair on the person's machine or in a
+ *   deploy, with access checks off; `by` says who asked for it (the person,
+ *   the deployment, or no one while the database has no administrator yet).
+ * - `project`: only files in the project; no site data at all.
+ *
+ * @experimental
+ */
+export type OperationAccess =
+  | { readonly kind: "person"; readonly person: RunPerson }
+  | {
+      readonly kind: "maintenance";
+      readonly reason: string;
+      readonly by: RunPerson | "deployment" | null;
+    }
+  | { readonly kind: "project"; readonly reason: string };
+
+/**
+ * Something a run would set off beyond its own change, which a plan lists so
+ * a person deciding on it sees it: webhooks sent, emails sent, search updated.
+ *
+ * @experimental
+ */
+export interface OperationTrigger {
+  readonly kind: "webhook" | "email" | "search";
+  /** How many, where the plan can tell. */
+  readonly count?: number;
+  /** One line naming what is set off, such as the webhook's address. */
+  readonly detail?: string;
+}
+
+/**
+ * What an operation's `plan` answers: what the run would do, what it would
+ * set off, and the target as it read it. The run path turns this into the
+ * run's plan, with its level, its ID and a fingerprint of the target.
+ *
+ * @experimental
+ */
+export interface OperationPlanDraft {
+  /** What it would do, one line each, in order. */
+  readonly steps: readonly string[];
+  readonly triggers: readonly OperationTrigger[];
+  /**
+   * What the run would change, as read now: an entry's state, a setting's
+   * value. Raise rules read it, and its fingerprint is compared before a run
+   * bound to the plan goes ahead, so it must hold every value the change
+   * depends on.
+   */
+  readonly target: Readonly<Record<string, unknown>>;
+}
+
+/**
+ * A run's plan: what the run would do and set off, the run's level, an ID,
+ * and a fingerprint of the operation, its input and its target.
+ *
+ * @experimental
+ */
+export interface OperationPlan extends OperationPlanDraft {
+  /** A UUIDv7, so plans sort by when they were made. */
+  readonly id: string;
+  /** `sha256:<hex>` over the operation, its version, the input and the target. */
+  readonly fingerprint: string;
+  readonly level: RiskLevel;
+  /** Whether "Always allow" may cover this run. */
+  readonly alwaysAllow: boolean;
+  readonly effects: OperationEffects;
+}
+
+/**
+ * What an operation's own code is given: the door the run came through and
+ * how it may reach the site's data.
+ *
+ * @experimental
+ */
+export interface OperationContext {
+  readonly door: Door;
+  readonly access: OperationAccess;
+}
+
+/**
+ * What an operation's `run` is given besides its input: the context, and the
+ * plan the run path made and checked, or null for a read that has none.
+ *
+ * @experimental
+ */
+export interface OperationRunContext extends OperationContext {
+  readonly plan: OperationPlan | null;
+}
+
+/**
  * One operation, as its owner declares it. Every field without a `?` is
  * required, so a declaration that leaves one out does not compile.
  */
@@ -269,6 +373,33 @@ export interface OperationDefinition<
   readonly toolNameAliases?: readonly OperationToolNameAlias[];
   /** A link to its section of the reference. */
   readonly docs?: string;
+  /**
+   * Works out what a run would do, by reading only: never writes. Required of
+   * every operation that may write (a level above `read`, or a raise rule),
+   * which the list checks when it is assembled; a plain read has no plan.
+   * Declared as a method so a list can hold operations whose inputs differ,
+   * and with no `this`, so the run path may hold it apart from the
+   * declaration.
+   *
+   * @experimental
+   */
+  plan?(
+    this: void,
+    context: OperationContext,
+    input: SchemaOutput<In>
+  ): Promise<OperationPlanDraft>;
+  /**
+   * Does the work, through the service that owns the data, as `context.access`
+   * allows. Only the run path calls it, after the input, the door, the
+   * permission, the plan and the approval rules have all let the run go ahead.
+   *
+   * @experimental
+   */
+  run(
+    this: void,
+    context: OperationRunContext,
+    input: SchemaOutput<In>
+  ): Promise<SchemaOutput<Out>>;
 }
 
 /**

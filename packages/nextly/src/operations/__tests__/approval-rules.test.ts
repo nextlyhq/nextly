@@ -1,0 +1,150 @@
+/**
+ * The approval rules shipped for the `local` and `deploy` doors. They answer
+ * only what is already settled: on the person's own machine every run goes
+ * ahead; in a deploy the deployment runs its short list; elsewhere a read
+ * goes ahead and every other run is refused, naming that its approvals are
+ * not available yet.
+ *
+ * What separates them from a plausible broken set: a rule that lets
+ * everything through (the "no invented auto-approve" case) passes every
+ * local row and fails the site and chat rows; one that refuses everything
+ * fails the local rows. So each door is asked at every level, with the
+ * answer for each written out.
+ */
+import { describe, expect, it } from "vitest";
+
+import { CliError } from "../../cli/errors/cli-error";
+import { RISK_LEVELS, type Door, type RiskLevel } from "../definition";
+import {
+  LOCAL_AND_DEPLOY_APPROVALS,
+  type ApprovalQuestion,
+} from "../run/approval";
+import { DEPLOY_DOOR_OPERATIONS } from "../start-up-checks";
+
+function question(
+  door: Door,
+  level: RiskLevel,
+  overrides: Partial<ApprovalQuestion> = {}
+): ApprovalQuestion {
+  return {
+    operation: { id: "posts.publish", command: ["posts", "publish"] },
+    door,
+    caller: "person",
+    level,
+    alwaysAllow: true,
+    effects: {
+      destroys: false,
+      idempotent: true,
+      outside: false,
+      spendsAi: false,
+    },
+    triggers: [],
+    planId: "0193b1f4-0000-7000-8000-000000000000",
+    ...overrides,
+  };
+}
+
+/** What each door answers at each level: `run`, or the refusal's code. */
+const EXPECTED: Readonly<Record<Door, Readonly<Record<RiskLevel, string>>>> = {
+  local: { read: "run", draft: "run", change: "run", critical: "run" },
+  site: {
+    read: "run",
+    draft: "APPROVALS_NOT_AVAILABLE",
+    change: "APPROVALS_NOT_AVAILABLE",
+    critical: "APPROVALS_NOT_AVAILABLE",
+  },
+  chat: {
+    read: "run",
+    draft: "APPROVALS_NOT_AVAILABLE",
+    change: "APPROVALS_NOT_AVAILABLE",
+    critical: "APPROVALS_NOT_AVAILABLE",
+  },
+  // An operation that is not on the deployment's list, which a deploy refuses
+  // at every level.
+  deploy: {
+    read: "APPROVALS_NOT_AVAILABLE",
+    draft: "APPROVALS_NOT_AVAILABLE",
+    change: "APPROVALS_NOT_AVAILABLE",
+    critical: "APPROVALS_NOT_AVAILABLE",
+  },
+};
+
+async function answerOf(q: ApprovalQuestion): Promise<string> {
+  const answer = await LOCAL_AND_DEPLOY_APPROVALS.decide(q);
+  if (answer.kind === "run") return "run";
+  if (answer.kind === "refuse") return answer.error.code;
+  return "hold";
+}
+
+describe("the approval rules for this machine and a deploy", () => {
+  it.each(Object.keys(EXPECTED) as Door[])(
+    "answer each level on the %s door as settled",
+    async door => {
+      const answers = Object.fromEntries(
+        await Promise.all(
+          RISK_LEVELS.map(async level => [
+            level,
+            await answerOf(question(door, level)),
+          ])
+        )
+      );
+      expect(answers).toEqual(EXPECTED[door]);
+    }
+  );
+
+  it("let the deployment run each operation on its list, at every level, and nothing else", async () => {
+    expect(DEPLOY_DOOR_OPERATIONS.length).toBeGreaterThan(0);
+    for (const id of DEPLOY_DOOR_OPERATIONS) {
+      for (const level of RISK_LEVELS) {
+        expect(
+          await answerOf(
+            question("deploy", level, {
+              operation: { id, command: id.split(".") },
+              caller: "deployment",
+            })
+          ),
+          `${id} at ${level}`
+        ).toBe("run");
+      }
+    }
+    // The same operation asked for by someone other than the deployment.
+    expect(
+      await answerOf(
+        question("deploy", "change", {
+          operation: { id: "migrate", command: ["migrate"] },
+          caller: "person",
+        })
+      )
+    ).toBe("APPROVALS_NOT_AVAILABLE");
+  });
+
+  it("never decide for a run on this machine by its effects or whether it reaches outside", async () => {
+    const answer = await answerOf(
+      question("local", "critical", {
+        alwaysAllow: false,
+        effects: {
+          destroys: true,
+          idempotent: false,
+          outside: true,
+          spendsAi: true,
+        },
+        triggers: [{ kind: "email", count: 400 }],
+        caller: "none",
+      })
+    );
+    expect(answer).toBe("run");
+  });
+
+  it("name the command, the level and the door when they refuse, with exit 2's kind of fix", async () => {
+    const answer = await LOCAL_AND_DEPLOY_APPROVALS.decide(
+      question("site", "change")
+    );
+    expect(answer.kind).toBe("refuse");
+    const error = answer.kind === "refuse" ? answer.error : undefined;
+    expect(error).toBeInstanceOf(CliError);
+    expect(error?.what).toContain("`nextly posts publish`");
+    expect(error?.what).toContain("change run");
+    expect(error?.what).toContain("saved site");
+    expect(error?.what).toContain("Nothing was changed.");
+  });
+});

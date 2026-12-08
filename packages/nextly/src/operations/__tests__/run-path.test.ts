@@ -1,0 +1,802 @@
+/**
+ * The one run path, on fixture operations through every door.
+ *
+ * What separates a correct path from a plausible broken one, case by case:
+ * - order: a path that plans before checking the door or the permission reads
+ *   what the person may not read, so each refusal is asserted with the
+ *   operation's own code never called, and the order of the steps is read off
+ *   the log they write, not assumed;
+ * - the permission checked is the operation's own, named in the refusal, and
+ *   a refusal exits 2 where bad input exits 1;
+ * - access checks are never off except for maintenance on this machine or in a
+ *   deploy and for project work, re-checked when the run happens rather than
+ *   trusted from the list's assembly;
+ * - a dry run returns the plan and never reaches the operation's `run` or the
+ *   approval rules;
+ * - the approval rules are given the run's level (raised by its input), not
+ *   the declared one, and their answer is obeyed: a hold or a refusal runs
+ *   nothing;
+ * - a run bound to a plan whose target changed runs nothing and returns a
+ *   fresh plan, while one whose target did not change runs (the control that
+ *   tells a working check from one that always refuses).
+ */
+import { beforeEach, describe, expect, it } from "vitest";
+
+import { CliError } from "../../cli/errors/cli-error";
+import type { Door, OperationDefinition } from "../definition";
+import { assembleOperationList, type OperationList } from "../list";
+import type { ApprovalAnswer } from "../run/approval";
+import type { OperationRunOutcome, RunCaller } from "../run/request";
+import { runOperation, type RunnableOperation } from "../run/run-operation";
+
+import {
+  coreFixtures,
+  DEPLOYMENT,
+  newWorld,
+  NO_ONE,
+  personCaller,
+  recordingRules,
+  runFixtures,
+  spiesOf,
+  type RunFixtures,
+  type RunWorld,
+} from "./run-fixtures";
+
+/** Every permission a fixture needs. */
+const ALL_PERMISSIONS = [
+  "read-posts",
+  "create-posts",
+  "publish-posts",
+  "delete-posts",
+  "update-posts",
+];
+
+const UUID_V7 =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+let world: RunWorld;
+let fixtures: RunFixtures;
+let list: OperationList;
+
+beforeEach(async () => {
+  world = newWorld();
+  fixtures = runFixtures(world);
+  list = await assembleOperationList({
+    core: coreFixtures(fixtures),
+    plugins: [{ name: "@nextlyhq/plugin-seo", operations: [fixtures.report] }],
+  });
+});
+
+/** The code of the CLI error `outcome` ended with. */
+function codeOf(outcome: OperationRunOutcome): string | undefined {
+  return outcome.error instanceof CliError ? outcome.error.code : undefined;
+}
+
+/** The terminal's sentences of `outcome`'s error. */
+function wordsOf(outcome: OperationRunOutcome): string {
+  const error = outcome.error;
+  if (error instanceof CliError)
+    return `${error.what} ${error.why} ${error.next}`;
+  return error instanceof Error ? error.message : "";
+}
+
+/** Whether `op`'s own code was called at all. */
+function touched(op: OperationDefinition): boolean {
+  const spies = spiesOf(op);
+  return (
+    (spies.plan?.mock.calls.length ?? 0) > 0 || spies.run.mock.calls.length > 0
+  );
+}
+
+describe("a run that goes ahead", () => {
+  it("checks the input, the permission, then plans, asks the rules, and runs, in that order", async () => {
+    const rules = recordingRules(world);
+    const outcome = await list.run(
+      {
+        operation: "posts.publish",
+        input: { id: "128" },
+        door: "local",
+        caller: personCaller(world, ALL_PERMISSIONS),
+      },
+      { approval: rules }
+    );
+    expect(outcome).toMatchObject({
+      status: "done",
+      exitCode: 0,
+      result: { id: "128" },
+    });
+    expect(world.log).toEqual([
+      "holds:publish-posts",
+      "plan:posts.publish",
+      "decide:posts.publish",
+      "run:posts.publish",
+    ]);
+    expect(world.posts.get("128")?.status).toBe("published");
+  });
+
+  it("hands the operation's code the parsed input, the door, the person and the plan it checked", async () => {
+    const caller = personCaller(world, ALL_PERMISSIONS);
+    const outcome = await list.run(
+      {
+        operation: "posts.publish",
+        input: { id: "128", extra: "dropped" },
+        door: "site",
+        caller,
+      },
+      { approval: recordingRules(world) }
+    );
+    const [context, input] = spiesOf(fixtures.publish).run.mock.calls[0];
+    expect(input).toEqual({ id: "128" });
+    expect(context).toMatchObject({
+      door: "site",
+      access: { kind: "person", person: caller.person },
+    });
+    expect(context.plan).toBe(outcome.plan);
+    expect(outcome.plan?.id).toMatch(UUID_V7);
+  });
+
+  it("runs a plain read without a plan, and asks the rules about it all the same", async () => {
+    const rules = recordingRules(world);
+    const outcome = await list.run(
+      {
+        operation: "posts.list",
+        input: {},
+        door: "local",
+        caller: personCaller(world, ["read-posts"]),
+      },
+      { approval: rules }
+    );
+    expect(outcome).toMatchObject({
+      status: "done",
+      exitCode: 0,
+      result: { items: [{ id: "128" }] },
+    });
+    expect(outcome.plan).toBeUndefined();
+    expect(rules.questions).toMatchObject([{ level: "read", planId: null }]);
+    expect(spiesOf(fixtures.list).run.mock.calls[0][0].plan).toBeNull();
+  });
+});
+
+describe("input that does not parse", () => {
+  it("is refused with exit 1 before anything else is asked", async () => {
+    const caller = personCaller(world, ALL_PERMISSIONS);
+    const rules = recordingRules(world);
+    const outcome = await list.run(
+      { operation: "posts.publish", input: { id: 128 }, door: "local", caller },
+      { approval: rules }
+    );
+    expect(outcome).toMatchObject({ status: "invalid", exitCode: 1 });
+    expect(wordsOf(outcome)).toContain("id");
+    expect(world.log).toEqual([]);
+  });
+
+  it("names an operation the list does not have, with exit 1", async () => {
+    const outcome = await list.run(
+      { operation: "posts.nope", input: {}, door: "local", caller: NO_ONE },
+      { approval: recordingRules(world) }
+    );
+    expect(outcome).toMatchObject({ status: "invalid", exitCode: 1 });
+    expect(wordsOf(outcome)).toContain("posts.nope");
+  });
+});
+
+describe("the door", () => {
+  /** A caller each door can bring, holding every permission a fixture needs. */
+  function callerFor(door: Door): RunCaller {
+    return door === "deploy"
+      ? DEPLOYMENT
+      : personCaller(world, ALL_PERMISSIONS, { superAdmin: true });
+  }
+
+  /** One operation on each set of doors the list allows, with input that parses. */
+  function onEachSetOfDoors(): [OperationDefinition, unknown][] {
+    return [
+      [fixtures.reset, {}], // local
+      [fixtures.share, {}], // site
+      [fixtures.list, {}], // local, site
+      [fixtures.migrate, {}], // local, deploy
+      [fixtures.find, {}], // chat
+    ];
+  }
+
+  const DOORS: readonly Door[] = ["local", "deploy", "site", "chat"];
+
+  it("refuses every door an operation does not declare, with exit 2, before anything is read, naming its doors and the command that reaches one", async () => {
+    let refusedCount = 0;
+    for (const [op, input] of onEachSetOfDoors()) {
+      for (const door of DOORS.filter(d => !op.doors.includes(d))) {
+        world.log.length = 0;
+        const outcome = await list.run(
+          { operation: op.id, input, door, caller: callerFor(door) },
+          { approval: recordingRules(world) }
+        );
+        expect(outcome, `${op.id} on ${door}`).toMatchObject({
+          status: "refused",
+          exitCode: 2,
+        });
+        expect(codeOf(outcome)).toBe("OPERATION_DOOR_REFUSED");
+        expect(world.log, `${op.id} on ${door}`).toEqual([]);
+        expect(touched(op)).toBe(false);
+        const words = wordsOf(outcome);
+        if (op.doors.includes("local")) {
+          expect(words).toContain(`\`nextly ${op.command.join(" ")}\``);
+          expect(words).toContain("on this machine");
+        }
+        if (op.doors.includes("site")) expect(words).toContain("saved site");
+        if (op.doors.includes("deploy"))
+          expect(words).toContain("deploy pipeline");
+        if (op.doors.includes("chat")) expect(words).toContain("chat app");
+        refusedCount++;
+      }
+    }
+    // 3 + 3 + 2 + 2 + 3 refusals: the loop ran over every pair it should have.
+    expect(refusedCount).toBe(13);
+  });
+
+  it("lets each operation run on every door it declares (control)", async () => {
+    let ran = 0;
+    for (const [op, input] of onEachSetOfDoors()) {
+      for (const door of op.doors) {
+        const outcome = await list.run(
+          { operation: op.id, input, door, caller: callerFor(door) },
+          { approval: recordingRules(world) }
+        );
+        expect(outcome, `${op.id} on ${door}`).toMatchObject({
+          status: "done",
+          exitCode: 0,
+        });
+        ran++;
+      }
+    }
+    expect(ran).toBe(7);
+  });
+
+  it("checks the door before the input's permission, so a refused door asks nothing of the person", async () => {
+    const caller = personCaller(world, []);
+    const outcome = await list.run(
+      {
+        operation: "posts.publish",
+        input: { id: "128" },
+        door: "chat",
+        caller,
+      },
+      { approval: recordingRules(world) }
+    );
+    expect(codeOf(outcome)).toBe("OPERATION_DOOR_REFUSED");
+    expect(caller.holds).not.toHaveBeenCalled();
+  });
+});
+
+describe("the permission", () => {
+  it("refuses a person without the operation's permission with exit 2, naming it, before the operation's code is called", async () => {
+    const caller = personCaller(world, ["read-posts", "update-posts"]);
+    const rules = recordingRules(world);
+    const outcome = await list.run(
+      {
+        operation: "posts.publish",
+        input: { id: "128" },
+        door: "local",
+        caller,
+      },
+      { approval: rules }
+    );
+    expect(outcome).toMatchObject({ status: "refused", exitCode: 2 });
+    expect(codeOf(outcome)).toBe("ACTING_PERSON_NOT_PERMITTED");
+    expect(wordsOf(outcome)).toContain("`publish-posts`");
+    expect(wordsOf(outcome)).toContain("Ed Editor");
+    expect(world.log).toEqual(["holds:publish-posts"]);
+    expect(touched(fixtures.publish)).toBe(false);
+    expect(world.posts.get("128")?.status).toBe("draft");
+  });
+
+  it("refuses a dry run the same way, returning no plan", async () => {
+    const outcome = await list.run(
+      {
+        operation: "posts.publish",
+        input: { id: "128" },
+        door: "local",
+        caller: personCaller(world, []),
+        dryRun: true,
+      },
+      { approval: recordingRules(world) }
+    );
+    expect(outcome).toMatchObject({ status: "refused", exitCode: 2 });
+    expect(outcome.plan).toBeUndefined();
+    expect(touched(fixtures.publish)).toBe(false);
+  });
+
+  it("checks each operation's own permission, on every door it runs on", async () => {
+    const checked: string[] = [];
+    for (const [op, door] of [
+      [fixtures.list, "site"],
+      [fixtures.create, "local"],
+      [fixtures.purge, "site"],
+    ] as const) {
+      const caller = personCaller(world, []);
+      await list.run(
+        { operation: op.id, input: op.examples[0].input, door, caller },
+        { approval: recordingRules(world) }
+      );
+      checked.push(
+        ...caller.holds.mock.calls.map(([name]) => `${op.id}:${String(name)}`)
+      );
+    }
+    expect(checked).toEqual([
+      "posts.list:read-posts",
+      "posts.create:create-posts",
+      "posts.purge:delete-posts",
+    ]);
+  });
+});
+
+describe("access checks are never off", () => {
+  it("refuses an operation on the site's data with no person, on every door it runs on, before anything is read", async () => {
+    let refusals = 0;
+    for (const op of [
+      fixtures.list,
+      fixtures.create,
+      fixtures.publish,
+      fixtures.share,
+      fixtures.find,
+    ]) {
+      for (const door of op.doors) {
+        for (const caller of [NO_ONE, DEPLOYMENT]) {
+          const outcome = await list.run(
+            { operation: op.id, input: op.examples[0].input, door, caller },
+            { approval: recordingRules(world) }
+          );
+          expect(outcome, `${op.id} on ${door}`).toMatchObject({
+            status: "refused",
+            exitCode: 2,
+          });
+          expect(codeOf(outcome)).toBe("OPERATION_NEEDS_PERSON");
+          refusals++;
+        }
+      }
+    }
+    expect(refusals).toBe(16);
+    expect(world.log).toEqual([]);
+  });
+
+  it("runs a plugin's read of its own data only as a person, with no stored permission asked", async () => {
+    const refused = await list.run(
+      { operation: "seo.report", input: {}, door: "local", caller: NO_ONE },
+      { approval: recordingRules(world) }
+    );
+    expect(codeOf(refused)).toBe("OPERATION_NEEDS_PERSON");
+    const caller = personCaller(world, []);
+    const ran = await list.run(
+      { operation: "seo.report", input: {}, door: "local", caller },
+      { approval: recordingRules(world) }
+    );
+    expect(ran).toMatchObject({ status: "done", exitCode: 0 });
+    expect(caller.holds).not.toHaveBeenCalled();
+    expect(spiesOf(fixtures.report).run.mock.calls[0][0].access).toEqual({
+      kind: "person",
+      person: caller.person,
+    });
+  });
+
+  it("gives an operation on the site's data the person's access, never trust", async () => {
+    for (const op of [
+      fixtures.list,
+      fixtures.create,
+      fixtures.publish,
+      fixtures.purge,
+    ]) {
+      const caller = personCaller(world, ALL_PERMISSIONS);
+      await list.run(
+        {
+          operation: op.id,
+          input: op.examples[0].input,
+          door: "local",
+          caller,
+        },
+        { approval: recordingRules(world) }
+      );
+      expect(spiesOf(op).run.mock.calls[0][0].access, op.id).toEqual({
+        kind: "person",
+        person: caller.person,
+      });
+    }
+  });
+
+  it("runs maintenance without access checks on this machine, as no one before an administrator exists, and in a deploy as the deployment", async () => {
+    await list.run(
+      { operation: "migrate", input: {}, door: "local", caller: NO_ONE },
+      { approval: recordingRules(world) }
+    );
+    await list.run(
+      { operation: "migrate", input: {}, door: "deploy", caller: DEPLOYMENT },
+      { approval: recordingRules(world) }
+    );
+    const [onThisMachine, inDeploy] = spiesOf(
+      fixtures.migrate
+    ).run.mock.calls.map(([context]) => context.access);
+    expect(onThisMachine).toMatchObject({ kind: "maintenance", by: null });
+    expect(inDeploy).toMatchObject({ kind: "maintenance", by: "deployment" });
+  });
+
+  it("refuses maintenance that removes data to a person who is not a super-admin, and runs it for one who is", async () => {
+    const editor = personCaller(world, ALL_PERMISSIONS);
+    const refused = await list.run(
+      { operation: "db.reset", input: {}, door: "local", caller: editor },
+      { approval: recordingRules(world) }
+    );
+    expect(refused).toMatchObject({ status: "refused", exitCode: 2 });
+    expect(codeOf(refused)).toBe("LOCAL_OWNER_NOT_SUPER_ADMIN");
+    expect(touched(fixtures.reset)).toBe(false);
+
+    const admin = personCaller(world, [], {
+      superAdmin: true,
+      name: "Ada Admin",
+    });
+    const ran = await list.run(
+      { operation: "db.reset", input: {}, door: "local", caller: admin },
+      { approval: recordingRules(world) }
+    );
+    expect(ran).toMatchObject({ status: "done", exitCode: 0 });
+    expect(spiesOf(fixtures.reset).run.mock.calls[0][0].access).toMatchObject({
+      kind: "maintenance",
+      by: admin.person,
+    });
+
+    // Maintenance that removes nothing asks no role of the person.
+    const migrated = await list.run(
+      {
+        operation: "migrate",
+        input: {},
+        door: "local",
+        caller: personCaller(world, []),
+      },
+      { approval: recordingRules(world) }
+    );
+    expect(migrated).toMatchObject({ status: "done", exitCode: 0 });
+  });
+
+  it("gives project work no site data and no person, on this machine", async () => {
+    const outcome = await list.run(
+      { operation: "types.generate", input: {}, door: "local", caller: NO_ONE },
+      { approval: recordingRules(world) }
+    );
+    expect(outcome).toMatchObject({ status: "done", exitCode: 0 });
+    expect(spiesOf(fixtures.types).run.mock.calls[0][0].access).toEqual({
+      kind: "project",
+      reason: "Writes the generated types file in the project.",
+    });
+  });
+
+  /**
+   * `op` declared on `doors`, as no assembled list would let it be: the run
+   * path must refuse it on its own, not rely on the list's check.
+   */
+  async function handBuilt(
+    op: OperationDefinition,
+    doors: Door[]
+  ): Promise<RunnableOperation> {
+    const shown = list.byId(op.id);
+    if (shown === undefined) throw new Error(`no ${op.id}`);
+    return { ...shown, doors, plan: op.plan, run: op.run };
+  }
+
+  it.each([
+    ["maintenance", "site"],
+    ["maintenance", "chat"],
+    ["project", "site"],
+    ["project", "deploy"],
+  ] as const)(
+    "refuses %s declared on the %s door when it runs, whatever the list let through",
+    async (kind, door) => {
+      const op = kind === "maintenance" ? fixtures.migrate : fixtures.types;
+      const outcome = await runOperation(
+        await handBuilt(op, [door]),
+        {
+          operation: op.id,
+          input: {},
+          door,
+          caller:
+            door === "deploy"
+              ? DEPLOYMENT
+              : personCaller(world, ALL_PERMISSIONS, { superAdmin: true }),
+        },
+        { approval: recordingRules(world) }
+      );
+      expect(outcome).toMatchObject({ status: "refused", exitCode: 2 });
+      expect(codeOf(outcome)).toBe("OPERATION_DOOR_REFUSED");
+      expect(touched(op)).toBe(false);
+    }
+  );
+});
+
+describe("a dry run", () => {
+  it("returns the plan, with its level, what it sets off, an ID and a fingerprint, and changes nothing", async () => {
+    const rules = recordingRules(world);
+    const outcome = await list.run(
+      {
+        operation: "posts.publish",
+        input: { id: "128" },
+        door: "local",
+        caller: personCaller(world, ALL_PERMISSIONS),
+        dryRun: true,
+      },
+      { approval: rules }
+    );
+    expect(outcome).toMatchObject({
+      status: "planned",
+      exitCode: 0,
+      result: null,
+    });
+    expect(outcome.plan).toMatchObject({
+      level: "change",
+      steps: ['Publish "Spring menu"'],
+      triggers: [
+        { kind: "webhook", count: 1, detail: "https://hooks.example/publish" },
+      ],
+      target: { id: "128", status: "draft", title: "Spring menu" },
+    });
+    expect(outcome.plan?.id).toMatch(UUID_V7);
+    expect(outcome.plan?.fingerprint).toMatch(/^sha256:[0-9a-f]{64}$/);
+    expect(spiesOf(fixtures.publish).run).not.toHaveBeenCalled();
+    expect(rules.decide).not.toHaveBeenCalled();
+    expect(world.posts.get("128")?.status).toBe("draft");
+  });
+
+  it("is refused with exit 1 for an operation that offers none, before anything is read", async () => {
+    const outcome = await list.run(
+      {
+        operation: "types.generate",
+        input: {},
+        door: "local",
+        caller: NO_ONE,
+        dryRun: true,
+      },
+      { approval: recordingRules(world) }
+    );
+    expect(outcome).toMatchObject({ status: "invalid", exitCode: 1 });
+    expect(wordsOf(outcome)).toContain("dry run");
+    expect(touched(fixtures.types)).toBe(false);
+  });
+});
+
+describe("the approval rules", () => {
+  it("are given each run's level, raised by its input, with its effects and what it sets off", async () => {
+    const rules = recordingRules(world);
+    const caller = personCaller(world, ALL_PERMISSIONS);
+    const ids = (count: number) =>
+      Array.from({ length: count }, (_, i) => String(i + 1));
+    for (const [operation, input] of [
+      ["posts.list", {}],
+      ["posts.create", { title: "Spring" }],
+      ["posts.publish", { id: "128" }],
+      ["posts.purge", { id: "128" }],
+      ["posts.update", { ids: ids(25) }],
+      ["posts.update", { ids: ids(26) }],
+    ] as const) {
+      await list.run(
+        { operation, input, door: "local", caller },
+        { approval: rules }
+      );
+    }
+    expect(
+      rules.questions.map(q => [
+        q.operation.id,
+        q.level,
+        q.effects.destroys,
+        q.triggers.length,
+      ])
+    ).toEqual([
+      ["posts.list", "read", false, 0],
+      ["posts.create", "draft", false, 0],
+      ["posts.publish", "change", false, 1],
+      ["posts.purge", "critical", true, 0],
+      ["posts.update", "draft", false, 0],
+      ["posts.update", "change", false, 0],
+    ]);
+    expect(
+      rules.questions.every(q => q.door === "local" && q.caller === "person")
+    ).toBe(true);
+    expect(rules.questions[2].planId).toMatch(UUID_V7);
+  });
+
+  it("hold a run for approval with exit 5, returning the plan and the request, and nothing runs", async () => {
+    const approval = {
+      id: "apr_1",
+      link: "https://example.com/admin/approvals/apr_1",
+      expiresAt: "2026-12-08T12:00:00.000Z",
+      state: "waiting",
+    } as const;
+    const outcome = await list.run(
+      {
+        operation: "posts.publish",
+        input: { id: "128" },
+        door: "site",
+        caller: personCaller(world, ALL_PERMISSIONS),
+      },
+      { approval: recordingRules(world, { kind: "hold", approval }) }
+    );
+    expect(outcome).toMatchObject({
+      status: "held",
+      exitCode: 5,
+      approval,
+      result: null,
+    });
+    expect(outcome.plan?.level).toBe("change");
+    expect(spiesOf(fixtures.publish).run).not.toHaveBeenCalled();
+    expect(world.posts.get("128")?.status).toBe("draft");
+  });
+
+  it("refuse a run with exit 2 and their own error, and nothing runs", async () => {
+    const error = new CliError("APPROVALS_NOT_AVAILABLE", {
+      what: "No.",
+      why: "Rules.",
+      next: "Wait.",
+    });
+    const answer: ApprovalAnswer = { kind: "refuse", error };
+    const outcome = await list.run(
+      {
+        operation: "posts.publish",
+        input: { id: "128" },
+        door: "site",
+        caller: personCaller(world, ALL_PERMISSIONS),
+      },
+      { approval: recordingRules(world, answer) }
+    );
+    expect(outcome).toMatchObject({ status: "refused", exitCode: 2, error });
+    expect(spiesOf(fixtures.publish).run).not.toHaveBeenCalled();
+  });
+});
+
+describe("a run bound to a plan", () => {
+  async function planOf(input: unknown = { id: "128" }) {
+    const outcome = await list.run(
+      {
+        operation: "posts.publish",
+        input,
+        door: "local",
+        caller: personCaller(world, ALL_PERMISSIONS),
+        dryRun: true,
+      },
+      { approval: recordingRules(world) }
+    );
+    if (!outcome.plan) throw new Error("no plan");
+    return outcome.plan;
+  }
+
+  function boundRun(
+    planned: { id: string; fingerprint: string },
+    input: unknown = { id: "128" }
+  ) {
+    const rules = recordingRules(world);
+    return {
+      rules,
+      outcome: list.run(
+        {
+          operation: "posts.publish",
+          input,
+          door: "local",
+          caller: personCaller(world, ALL_PERMISSIONS),
+          boundTo: { planId: planned.id, fingerprint: planned.fingerprint },
+        },
+        { approval: rules }
+      ),
+    };
+  }
+
+  it("runs when its target is as the plan found it (control)", async () => {
+    const planned = await planOf();
+    const { outcome } = boundRun(planned);
+    expect(await outcome).toMatchObject({ status: "done", exitCode: 0 });
+    expect(
+      spiesOf(fixtures.publish).run.mock.calls[0][0].plan.fingerprint
+    ).toBe(planned.fingerprint);
+    expect(world.posts.get("128")?.status).toBe("published");
+  });
+
+  it("changes nothing when its target was edited since, returning a fresh plan with exit 2", async () => {
+    const planned = await planOf();
+    const post = world.posts.get("128");
+    if (post) post.title = "Spring menu (edited)";
+    const { outcome: pending, rules } = boundRun(planned);
+    const outcome = await pending;
+    expect(outcome).toMatchObject({ status: "refused", exitCode: 2 });
+    expect(codeOf(outcome)).toBe("OPERATION_PLAN_CHANGED");
+    expect(outcome.plan?.fingerprint).not.toBe(planned.fingerprint);
+    expect(outcome.plan?.id).not.toBe(planned.id);
+    expect(outcome.plan?.target).toMatchObject({
+      title: "Spring menu (edited)",
+    });
+    expect(wordsOf(outcome)).toContain(outcome.plan?.id ?? "?");
+    expect(spiesOf(fixtures.publish).run).not.toHaveBeenCalled();
+    expect(rules.decide).not.toHaveBeenCalled();
+    expect(world.posts.get("128")?.status).toBe("draft");
+  });
+
+  it("changes nothing when asked with other input than the plan's", async () => {
+    world.posts.set("129", { status: "draft", title: "Spring menu" });
+    const planned = await planOf({ id: "128" });
+    const outcome = await boundRun(planned, { id: "129" }).outcome;
+    expect(codeOf(outcome)).toBe("OPERATION_PLAN_CHANGED");
+    expect(world.posts.get("129")?.status).toBe("draft");
+  });
+
+  it("is refused with exit 1 for a read, which has no plan to bind to", async () => {
+    const outcome = await list.run(
+      {
+        operation: "posts.list",
+        input: {},
+        door: "local",
+        caller: personCaller(world, ALL_PERMISSIONS),
+        boundTo: { planId: "p", fingerprint: "sha256:00" },
+      },
+      { approval: recordingRules(world) }
+    );
+    expect(outcome).toMatchObject({ status: "invalid", exitCode: 1 });
+    expect(touched(fixtures.list)).toBe(false);
+  });
+});
+
+describe("an operation's own code going wrong", () => {
+  it("ends a plan that throws with exit 1, and runs nothing", async () => {
+    const plan = spiesOf(fixtures.publish).plan;
+    plan?.mockImplementationOnce(() =>
+      Promise.reject(new Error("lost the connection"))
+    );
+    const outcome = await list.run(
+      {
+        operation: "posts.publish",
+        input: { id: "128" },
+        door: "local",
+        caller: personCaller(world, ALL_PERMISSIONS),
+      },
+      { approval: recordingRules(world) }
+    );
+    expect(outcome).toMatchObject({ status: "failed", exitCode: 1 });
+    expect(wordsOf(outcome)).toContain("lost the connection");
+    expect(spiesOf(fixtures.publish).run).not.toHaveBeenCalled();
+  });
+
+  it("ends a plan that answers something that is not a plan with exit 1, and runs nothing", async () => {
+    spiesOf(fixtures.publish).plan?.mockImplementationOnce(() =>
+      Promise.resolve({ steps: "publish", triggers: [], target: {} })
+    );
+    const outcome = await list.run(
+      {
+        operation: "posts.publish",
+        input: { id: "128" },
+        door: "local",
+        caller: personCaller(world, ALL_PERMISSIONS),
+      },
+      { approval: recordingRules(world) }
+    );
+    expect(outcome).toMatchObject({ status: "failed", exitCode: 1 });
+    expect(spiesOf(fixtures.publish).run).not.toHaveBeenCalled();
+  });
+
+  it("ends a run that throws with exit 1 and its error", async () => {
+    const error = new Error("disk full");
+    spiesOf(fixtures.create).run.mockImplementationOnce(() =>
+      Promise.reject(error)
+    );
+    const outcome = await list.run(
+      {
+        operation: "posts.create",
+        input: { title: "Spring" },
+        door: "local",
+        caller: personCaller(world, ALL_PERMISSIONS),
+      },
+      { approval: recordingRules(world) }
+    );
+    expect(outcome).toMatchObject({ status: "failed", exitCode: 1, error });
+  });
+});
+
+describe("what the list shows a door", () => {
+  it("holds no operation's own code: a door can run one only through the list's run", () => {
+    expect(list.operations.length).toBe(11);
+    for (const op of list.operations) {
+      expect(Object.keys(op), op.id).not.toContain("plan");
+      expect(Object.keys(op), op.id).not.toContain("run");
+      expect("run" in op, op.id).toBe(false);
+    }
+  });
+});

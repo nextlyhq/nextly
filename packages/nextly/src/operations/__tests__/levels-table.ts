@@ -45,6 +45,61 @@ export const DEPLOY_DOOR_ROWS: readonly string[] = [
   "migrations.status",
 ];
 
+/**
+ * The only operations that may run with access checks off, as schema upkeep:
+ * bringing the schema up to the code, checking that it is, and the repairs.
+ * Stated here independently of the declarations, so a content operation
+ * declared `maintenance` to skip the checks fails the test that reads this.
+ */
+export const MAINTENANCE_ROWS: readonly string[] = [
+  "db.reset",
+  "db.sync",
+  "doctor",
+  "migrate",
+  "migrations.check",
+  "migrations.status",
+  "repair.columns",
+  "repair.field-groups",
+  "repair.image-sizes",
+  "repair.permissions",
+  "repair.plaintext-passwords",
+  "repair.zoned-dates",
+  "schema.prune",
+];
+
+/**
+ * The only operations that may run as project work, touching files in the
+ * project and no site data: types, migration files, schema pull, widgets and
+ * adding plugins.
+ */
+export const PROJECT_ROWS: readonly string[] = [
+  "migrations.create",
+  "plugins.add",
+  "schema.pull",
+  "types.check",
+  "types.generate",
+  "widgets.new",
+];
+
+/**
+ * Each operation in `operations` declared to run without access checks
+ * (`maintenance` or `project`) that its set does not hold, as a sentence.
+ */
+export function accessOffProblems(
+  operations: readonly Pick<ListedOperation, "id" | "permission">[]
+): string[] {
+  const sets = { maintenance: MAINTENANCE_ROWS, project: PROJECT_ROWS };
+  return operations.flatMap(op => {
+    const kind = op.permission.kind;
+    if (kind !== "maintenance" && kind !== "project") return [];
+    return sets[kind].includes(op.id)
+      ? []
+      : [
+          `"${op.id}" is declared ${kind}, which only the fixed ${kind} set may be`,
+        ];
+  });
+}
+
 /** Each way `operations` differs from `table`, as a sentence. */
 export function levelsTableProblems(
   operations: readonly ListedOperation[],

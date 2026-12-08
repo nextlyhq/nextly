@@ -37,6 +37,7 @@ const REQUIRED_FACTS = {
   exitCodes: "it does not list the exit codes it adds",
   source: "it says it comes from nowhere",
   stability: "its stability undefined is neither",
+  run: "it has no run()",
 } satisfies Partial<Record<keyof OperationDefinition, string>>;
 
 /** `op` without `fact`, as plain JavaScript could declare it. */

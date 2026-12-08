@@ -185,6 +185,53 @@ describe("an operation that writes", () => {
   });
 });
 
+describe("an operation's own code", () => {
+  it("is refused without a plan where it writes", async () => {
+    const problems = await refusal({
+      core: [writeOperation({ plan: undefined })],
+    });
+    expect(problems).toEqual([
+      'Operation "posts.publish" from core: it may write but has no plan()',
+    ]);
+  });
+
+  it("is refused without a plan when only an input raises it above read", async () => {
+    const problems = await refusal({
+      core: [
+        readOperation({
+          plan: undefined,
+          dryRun: true,
+          raise: [{ when: "always", level: "draft", applies: () => true }],
+        }),
+      ],
+    });
+    expect(problems).toEqual([
+      'Operation "posts.list" from core: it may write but has no plan()',
+    ]);
+  });
+
+  it("needs no plan for a plain read (control)", async () => {
+    const list = await assembleOperationList({
+      core: [readOperation({ plan: undefined })],
+    });
+    expect(list.byId("posts.list")?.level).toBe("read");
+  });
+
+  it.each([
+    ["run", "a function", "it has no run()"],
+    ["plan", "a plan", 'its plan is "a plan", not a function'],
+  ])("refuses a %s that is %s", async (fact, _value, refusal_) => {
+    const op = {
+      ...writeOperation(),
+      [fact]: "a plan",
+    } as unknown as OperationDefinition;
+    const problems = await refusal({ core: [op] });
+    expect(problems).toEqual([
+      `Operation "posts.publish" from core: ${refusal_}`,
+    ]);
+  });
+});
+
 describe("a level an input could lower", () => {
   it("is refused at registration", async () => {
     const problems = await refusal({

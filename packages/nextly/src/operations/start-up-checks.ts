@@ -470,6 +470,26 @@ const dryRunProblems: DefinitionCheck = op => {
   return [];
 };
 
+/**
+ * Its own code: a `run`, and a `plan` wherever it may write, since a run that
+ * changes something is planned first (its level, what it sets off, the
+ * fingerprint a bound run is held to). A plain read has no plan.
+ */
+const handlerProblems: DefinitionCheck = op => {
+  const problems: string[] = [];
+  if (typeof op.run !== "function") problems.push("it has no run()");
+  if (op.plan !== undefined && typeof op.plan !== "function") {
+    problems.push(`its plan is ${quoted(op.plan)}, not a function`);
+  } else if (
+    op.plan === undefined &&
+    RISK_LEVELS.includes(op.level) &&
+    (op.level !== "read" || raises(op))
+  ) {
+    problems.push("it may write but has no plan()");
+  }
+  return problems;
+};
+
 /** Whether it runs in the background. */
 const longProblems: DefinitionCheck = op =>
   typeof op.long === "boolean"
@@ -707,6 +727,7 @@ const DEFINITION_CHECKS: readonly DefinitionCheck[] = [
   deployDoorProblems,
   permissionProblems,
   dryRunProblems,
+  handlerProblems,
   longProblems,
   secretMarkProblems,
   contentMarkProblems,
