@@ -103,6 +103,7 @@ import {
 } from "../../i18n/read-in-language";
 import { resolveCompanionSchemaReadiness } from "../../i18n/runtime/companion-readiness";
 import { withComponentShapes } from "../../i18n/runtime/component-shapes";
+import { withoutFingerprint } from "../../media/hash-backfill/without-fingerprint";
 import {
   NO_DECISIONS,
   type ReleaseDecisions,
@@ -3741,7 +3742,8 @@ export class CollectionRelationshipService extends BaseService {
         // path by default, which the app's pages resolve on any host, or a
         // cloud adapter's absolute URL (normalizeMediaUrls). A consumer that
         // hands one outside the app makes it absolute with toPublicMediaUrl.
-        return normalizeMediaUrls(camel);
+        // Without the file's fingerprint, as every media read hands it out.
+        return normalizeMediaUrls(withoutFingerprint(camel));
       });
     } catch (error) {
       // Raised, not swallowed — same contract as the Singles read path. An

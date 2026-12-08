@@ -10,7 +10,7 @@ import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ui } from "./clack-recorder";
+import { ui, usage } from "./clack-recorder";
 import {
   type FakeRun,
   HERMETIC,
@@ -26,14 +26,10 @@ import {
 vi.mock("@clack/prompts", async () =>
   (await import("./clack-recorder")).clack()
 );
-// Every usage event the run sends, to check none carries the string.
-const events = vi.hoisted(() => [] as unknown[]);
-vi.mock("@nextlyhq/telemetry", async () => ({
-  ...(await import("./clack-recorder")).telemetry(),
-  capture: (...event: unknown[]) => {
-    events.push(event);
-  },
-}));
+// Every usage event the run sends is recorded, to check none carries the string.
+vi.mock("@nextlyhq/telemetry", async () =>
+  (await import("./clack-recorder")).telemetry()
+);
 
 const USER = "ct_user";
 const PASSWORD = "Ct-S3cr3t-Pw";
@@ -46,7 +42,7 @@ let fakes: FakeRun;
 
 beforeEach(async () => {
   ui.reset();
-  events.length = 0;
+  usage.reset();
   captureConsole();
   dir = await makeWorkdir("nextly-conn-cli-");
   work = path.join(dir, "work");
@@ -72,8 +68,8 @@ async function exists(file: string): Promise<boolean> {
 
 function holdsNoSecret(text: string) {
   // The usage events too: the run sent at least its failure.
-  expect(events.length).toBeGreaterThan(0);
-  const everything = [text, JSON.stringify(events)].join("\n");
+  expect(usage.events.map(sent => sent.event)).toContain("install_failed");
+  const everything = [text, JSON.stringify(usage.events)].join("\n");
   for (const secret of [USER, PASSWORD, QUERY_SECRET]) {
     expect(everything).not.toContain(secret);
   }
@@ -142,9 +138,7 @@ describe("the connection test before anything is written", () => {
       [
         "my-app",
         "-t",
-        "blog",
-        "--approach",
-        "code-first",
+        "blank",
         "-d",
         "sqlite",
         "--yes",

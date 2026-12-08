@@ -19,18 +19,30 @@
  * - **Database:** the adapter's own read of its connection
  *   (`readDatabaseHealth`): the server's version, a round trip, and whether
  *   the connection is encrypted, read from the session.
+ * - **Scheduled work:** the health domain's one rule for whether it is late
+ *   or not running (`readScheduledWorkHealth`), read once per request
+ *   however many readers ask.
  * - **The newest version, email, jobs, runtime and plugins:** the health
  *   domain's reads (`domains/health`), each answered on its own, so one that
  *   fails leaves its line "Couldn't check" and the card still drawn.
  *
  * The attention digest reads only what its items count (migrations, schema
- * changes, storage and the database's connection), never the registry or the
- * jobs table, so Needs your attention does not wait on the newest-version
- * read.
+ * changes, storage, the database's connection and scheduled work), never the
+ * registry, so Needs your attention does not wait on the newest-version read.
+ *
+ * ## Problems come from sources
+ *
+ * Each source is one read of its facts and the problems counted from them
+ * ({@link ProblemSource}): the install's own facts, and scheduled work. A
+ * source's read is shared by its problems and is the card's line for it, and
+ * a source that cannot be read fails its own items alone. A further source,
+ * such as webhook endpoints about to be switched off, joins the list with
+ * its own read and problems, and its own line on the card, without changing
+ * the ones here.
  *
  * None of these is computed here a second way: the card and the attention
- * items are two views of {@link readSystemHealth}, so they cannot disagree
- * about what is wrong.
+ * items are two views of the same reads, so they cannot disagree about what
+ * is wrong.
  *
  * ## Only a super-admin is answered
  *
@@ -41,6 +53,8 @@
  *
  * @module services/dashboard/system-health-source
  */
+
+import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
 import {
   callerIsSuperAdmin,
@@ -60,6 +74,11 @@ import {
   pluginsHealth,
   readRuntimeHealth,
 } from "../../domains/health/runtime-health";
+import {
+  readScheduledWorkHealth,
+  SCHEDULED_WORK_DOCS,
+  type ScheduledWorkHealth,
+} from "../../domains/health/scheduled-work-health";
 import { readSchemaProblems } from "../../domains/schema/events/schema-problems";
 import type { DigestReader } from "../../domains/widgets/attention/digest";
 import {
@@ -68,6 +87,7 @@ import {
   type SystemHealthMigrationStatus,
 } from "../../domains/widgets/core-widgets/system-health";
 import { boundCaller } from "../../domains/widgets/declaration/read-services";
+import type { WidgetScope } from "../../domains/widgets/widget-scope";
 import { NextlyError } from "../../errors/nextly-error";
 import { assertBootMigrationsSettled } from "../../init/boot-migrations-gate";
 import { getCoreVersion } from "../../plugins/core-version";
@@ -249,16 +269,37 @@ async function readProblemFacts(): Promise<ProblemFacts> {
 }
 
 /**
- * The install's health, as System health draws it: the problem facts, and
- * the version's channel, the environment, email, jobs, runtime and plugins,
- * each read on its own beside them.
+ * What a source's read is handed: the request's instant, and the work the
+ * request's readers share, so a read two of them make is made once.
  */
-async function readSystemHealth(): Promise<SystemHealthData> {
+export interface ProblemReadContext {
+  now?: Date;
+  scope?: WidgetScope;
+}
+
+/** Whether scheduled work is running, read once for the request. */
+function readScheduledWork(
+  context: ProblemReadContext
+): Promise<ScheduledWorkHealth> {
+  return readScheduledWorkHealth(
+    container.get<DrizzleAdapter>("adapter"),
+    context
+  );
+}
+
+/**
+ * The install's health, as System health draws it: the problem facts, and
+ * the version's channel, the environment, email, jobs, scheduled work,
+ * runtime and plugins, each read on its own beside them.
+ */
+async function readSystemHealth(
+  context: ProblemReadContext
+): Promise<SystemHealthData> {
   const adapter = container.get<AdapterLike>("adapter");
   const config = container.get<NextlyServiceConfig>("config");
   const version = getCoreVersion();
   const label = environmentLabel();
-  const [facts, latest, email, jobs] = await Promise.all([
+  const [facts, latest, email, jobs, scheduledWork] = await Promise.all([
     readProblemFacts(),
     readLatestVersion(version),
     orNull(() =>
@@ -271,6 +312,7 @@ async function readSystemHealth(): Promise<SystemHealthData> {
     orNull(() =>
       readJobsHealth(adapter.getDrizzle(), adapter.dialect, new Date())
     ),
+    orNull(() => readScheduledWork(context)),
   ]);
   return {
     version,
@@ -279,6 +321,7 @@ async function readSystemHealth(): Promise<SystemHealthData> {
     ...facts,
     email,
     jobs,
+    scheduledWork,
     runtime: readRuntimeHealth(process.cwd()),
     plugins: pluginsHealth(config.plugins),
   };
@@ -290,15 +333,11 @@ function maySeeSystemHealth(caller: ReadCaller): Promise<boolean> {
 }
 
 /**
- * The "System problems" kind: one item per problem System health reports,
- * each with why it matters and where to go about it: critical, but for a
- * connection whose encryption could not be read in production, a warning.
- *
- * A migration has no page in the admin, and the System health card may not
- * be placed, so a migration's item links nowhere: its reason names the
- * command that says which migrations, and what to do about them.
+ * One problem System health reports, counted from its source's facts: one
+ * item of the "System problems" kind, with why it matters and where to go
+ * about it. Critical unless it says otherwise.
  */
-const SYSTEM_PROBLEMS: readonly {
+interface SystemProblem<Facts> {
   id: string;
   label: string;
   reason: string;
@@ -306,8 +345,27 @@ const SYSTEM_PROBLEMS: readonly {
   link?: string;
   help?: string;
   single?: true;
-  count: (health: ProblemFacts) => number;
-}[] = [
+  count: (facts: Facts) => number;
+}
+
+/**
+ * One source of System health problems: a read of its facts, made once for
+ * all of its problems, and the problems counted from them.
+ */
+interface ProblemSource<Facts> {
+  read: (context: ProblemReadContext) => Promise<Facts>;
+  problems: readonly SystemProblem<Facts>[];
+}
+
+/**
+ * The install's own problems: critical, but for a connection whose
+ * encryption could not be read in production, a warning.
+ *
+ * A migration has no page in the admin, and the System health card may not
+ * be placed, so a migration's item links nowhere: its reason names the
+ * command that says which migrations, and what to do about them.
+ */
+const INSTALL_PROBLEMS: readonly SystemProblem<ProblemFacts>[] = [
   {
     id: "core/system-migrations-failed",
     label: "Failed migrations",
@@ -364,31 +422,92 @@ const SYSTEM_PROBLEMS: readonly {
 ];
 
 /**
+ * Scheduled work's problems, one per level, each at its own level: late is a
+ * warning, not running (a scheduled release missed) critical. Each is one
+ * thing rather than a count; when it last ran and how many releases were
+ * missed are on the card, and the overdue releases are an item of their own
+ * for anyone who may read releases. Both link to the setup guide: Run now is
+ * on Background Jobs.
+ */
+const SCHEDULED_WORK_PROBLEMS: readonly SystemProblem<ScheduledWorkHealth>[] = [
+  {
+    id: "core/system-scheduled-work-late",
+    label: "Scheduled work is late",
+    reason:
+      "Jobs have waited more than 15 minutes and no jobs pass has run them.",
+    severity: "warning",
+    help: SCHEDULED_WORK_DOCS,
+    single: true,
+    count: work => (work.level === "late" ? 1 : 0),
+  },
+  {
+    id: "core/system-scheduled-work-not-running",
+    // Short, so a narrow row still shows the label whole; the reason opens
+    // with the missed release.
+    label: "Scheduled work isn't running",
+    reason:
+      "A scheduled release was missed: no jobs pass has run in 15 minutes.",
+    help: SCHEDULED_WORK_DOCS,
+    single: true,
+    count: work => (work.level === "not-running" ? 1 : 0),
+  },
+];
+
+/**
+ * A source's readers, given who may see them: its facts read once for all
+ * of its problems, and only after the caller is known to see them. A read
+ * that fails fails this source's items alone.
+ */
+function readersOf<Facts>(source: ProblemSource<Facts>) {
+  return (
+    visible: () => Promise<boolean>,
+    context: ProblemReadContext
+  ): DigestReader[] => {
+    let facts: Promise<Facts> | undefined;
+    const read = () => (facts ??= source.read(context));
+    return source.problems.map(problem => ({
+      id: problem.id,
+      kind: "system" as const,
+      label: problem.label,
+      reason: problem.reason,
+      severity: problem.severity ?? ("critical" as const),
+      ...(problem.link === undefined ? {} : { link: problem.link }),
+      ...(problem.help === undefined ? {} : { help: problem.help }),
+      ...(problem.single === undefined ? {} : { single: problem.single }),
+      owner: "core",
+      visible,
+      read: async () => problem.count(await read()),
+    }));
+  };
+}
+
+/**
+ * Every source of System health problems, in the order their items are
+ * listed when they tie.
+ */
+const PROBLEM_SOURCES = [
+  readersOf({ read: () => readProblemFacts(), problems: INSTALL_PROBLEMS }),
+  readersOf({ read: readScheduledWork, problems: SCHEDULED_WORK_PROBLEMS }),
+];
+
+/**
  * A reader for each system problem, for the attention digest. A reader who is
  * not a super-admin is shown none, as on an install with nothing wrong; so is
  * one whose roles could not be read, since `callerIsSuperAdmin` fails closed.
- * The problem facts are read once for all of them, and only after the caller is known
- * to be a super-admin: each item's own budget bounds it, and a read that fails
- * fails these items alone.
+ * Each source's facts are read once for all of its problems, and only after
+ * the caller is known to be a super-admin: each item's own budget bounds it,
+ * and a read that fails fails its own source's items alone.
+ *
+ * `context` carries the request's instant and shared work, so a dashboard
+ * batch that answers System health too reads scheduled work once.
  */
-export function systemProblemReaders(caller: ReadCaller): DigestReader[] {
+export function systemProblemReaders(
+  caller: ReadCaller,
+  context: ProblemReadContext = {}
+): DigestReader[] {
   let allowed: Promise<boolean> | undefined;
   const visible = () => (allowed ??= maySeeSystemHealth(caller));
-  let health: Promise<ProblemFacts> | undefined;
-  const read = () => (health ??= readProblemFacts());
-  return SYSTEM_PROBLEMS.map(problem => ({
-    id: problem.id,
-    kind: "system" as const,
-    label: problem.label,
-    reason: problem.reason,
-    severity: problem.severity ?? ("critical" as const),
-    ...(problem.link === undefined ? {} : { link: problem.link }),
-    ...(problem.help === undefined ? {} : { help: problem.help }),
-    ...(problem.single === undefined ? {} : { single: problem.single }),
-    owner: "core",
-    visible,
-    read: async () => problem.count(await read()),
-  }));
+  return PROBLEM_SOURCES.flatMap(readers => readers(visible, context));
 }
 
 /**
@@ -397,13 +516,16 @@ export function systemProblemReaders(caller: ReadCaller): DigestReader[] {
  * super-admin.
  */
 export function registerSystemHealthSource(): void {
-  provideSystemHealth(async services => {
+  provideSystemHealth(async (services, opts) => {
     const caller = boundCaller(services);
     if (!(await maySeeSystemHealth(caller))) {
       throw NextlyError.forbidden({
         logContext: { reason: "system-health-super-admin-required" },
       });
     }
-    return readSystemHealth();
+    return readSystemHealth({
+      ...(opts.now === undefined ? {} : { now: opts.now }),
+      ...(opts.scope === undefined ? {} : { scope: opts.scope }),
+    });
   });
 }

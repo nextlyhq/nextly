@@ -73,6 +73,29 @@ describe("parseWhereParam", () => {
     ).toEqual(["FILTER_INVALID_OPERAND"]);
   });
 
+  it.each([
+    [
+      "at the top level",
+      { _translationQueue: { locale: "fr", work: "missing" } },
+    ],
+    [
+      "inside and",
+      { and: [{ _translationQueue: { locale: "fr", work: "missing" } }] },
+    ],
+  ])(
+    "refuses the translation queue's condition %s, as a key naming no field",
+    (_name, where) => {
+      // The queue's per-field predicate is asked by the queue's own read, and
+      // by no filter a request carries, from the query string or a body.
+      expect(
+        refusal(() => parseWhereParam(JSON.stringify(where))).codes
+      ).toEqual(["FILTER_UNKNOWN_FIELD"]);
+      expect(refusal(() => readClientWhere(where)).codes).toEqual([
+        "FILTER_UNKNOWN_FIELD",
+      ]);
+    }
+  );
+
   it("refuses a __proto__ field key from JSON", () => {
     // JSON.parse makes `__proto__` an own key. Accepted, it was later
     // assigned onto a rebuilt filter, which set the prototype instead of a

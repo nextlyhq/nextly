@@ -14,10 +14,9 @@
  *
  * ## What `overrideAccess` means here
  *
- * The Direct API is a trusted in-process caller and defaults to
- * `overrideAccess: true`, exactly as the rest of this package does. A caller
- * that wants the permission checks — a route handler acting for a person — passes
- * `overrideAccess: false` with the acting `userId`. Trusted and anonymous are
+ * The Direct API checks a call by default, exactly as the rest of this package
+ * does: a call acting for a person passes the acting `userId`, and trusted
+ * server code passes `overrideAccess: true`. Trusted and anonymous are
  * separate fields rather than one inferred from the other, because folding them
  * together is how an unauthenticated request acquires system authority.
  *
@@ -65,10 +64,10 @@ import { accessOptions, mergeConfig } from "./helpers";
  * Who the call acts as, and whether its permissions are checked.
  *
  * Both fields fall back to the INSTANCE configuration, not to a constant. An
- * instance built with `getNextly({ overrideAccess: false, user })` is asking for
- * every operation on it to be checked, and a namespace that defaulted to `true`
- * on its own would bypass that silently — the one failure where a caller has
- * asked for enforcement and been given none.
+ * instance built with `new Nextly({ overrideAccess: false, user })` is asking
+ * for every operation on it to be checked, and a namespace that defaulted to
+ * `true` on its own would bypass that silently — the one failure where a
+ * caller has asked for enforcement and been given none.
  *
  * `user` is read from the same `DirectAPIConfig.user` every other namespace
  * uses, so an instance configured once acts consistently across all of them.
@@ -79,7 +78,7 @@ export interface ReleaseCallerArgs {
    * a checked call with nobody to check is a call that can only be refused.
    */
   userId?: string | null;
-  /** Defaults to the instance's setting, which itself defaults to `true`. */
+  /** Defaults to the instance's setting, which itself defaults to `false`. */
   overrideAccess?: boolean;
   /**
    * The scoped API key's own grants, when the TRANSPORT already resolved them.
@@ -442,7 +441,8 @@ function actorOf(ctx: NextlyContext, args: ReleaseCallerArgs) {
     userId: overridesIdentity
       ? (args.userId ?? null)
       : (access.user?.id ?? null),
-    overrideAccess: access.overrideAccess ?? true,
+    // Only `true` is trust, as every Direct API call reads it.
+    overrideAccess: access.overrideAccess === true,
     // A scope supplied WITH the call belongs to that call and always wins: a
     // REST request resolved it for the identity it is serving. An inherited one
     // travels only while the identity does.

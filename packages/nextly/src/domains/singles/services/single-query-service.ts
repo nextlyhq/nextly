@@ -192,6 +192,7 @@ import {
   type SharedStructureShape,
   splitStoredValue,
 } from "../../i18n/shared-structure";
+import { withoutFingerprint } from "../../media/hash-backfill/without-fingerprint";
 import {
   NO_RELEASE_VISIBILITY,
   type ReleaseVisibility,
@@ -3854,8 +3855,8 @@ export class SingleQueryService extends BaseService {
       return rows.map(row => {
         const camel = keysToCamelCase(row) as Record<string, unknown>;
         // URLs as the storage wrote them, as the relationship path returns
-        // them (normalizeMediaUrls).
-        return normalizeMediaUrls(camel);
+        // them (normalizeMediaUrls), and without the file's fingerprint.
+        return normalizeMediaUrls(withoutFingerprint(camel));
       });
     } catch (error) {
       // Raised, not swallowed. Returning [] here degrades a failed fetch into

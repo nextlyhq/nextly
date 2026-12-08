@@ -16,9 +16,14 @@ import {
   setNextlyLogger,
   type NextlyLogger,
 } from "../../../observability/logger";
-import { applyDueReleases, settleableComponents } from "../apply-due-releases";
+import {
+  applyDueReleases,
+  settleableComponents,
+  stopReasonsOf,
+} from "../apply-due-releases";
 import type {
   ApplyDueReleasesDeps,
+  MaterialisationOutcome,
   ReleaseMutations,
 } from "../apply-due-releases";
 import type { DrainMemberRow, ReleaseRow } from "../releases-repository";
@@ -1795,5 +1800,98 @@ describe("applyDueReleases asks whether each document going live is held back", 
     ).toEqual([["e1"], ["e1"]]);
     expect(publish).toHaveBeenCalledTimes(1);
     expect(retried).toMatchObject({ applied: 1, blocked: 0, published: 1 });
+  });
+});
+
+describe("the reason each stopped release is given", () => {
+  /** One action's outcome for release `releaseId`. */
+  const outcome = (
+    releaseId: string,
+    failure: MaterialisationOutcome["failure"],
+    heldForAnother?: true
+  ): MaterialisationOutcome => ({
+    ref: {
+      scopeKind: "collection",
+      scopeSlug: "posts",
+      entryId: `${releaseId}-${failure ?? "ok"}`,
+      locale: null,
+    },
+    memberId: `m-${releaseId}`,
+    releaseId,
+    effect: "publish",
+    failure,
+    ...(heldForAnother ? { heldForAnother } : {}),
+  });
+
+  /** The outcomes, counting how many times they are walked from the start. */
+  function countedWalks(outcomes: readonly MaterialisationOutcome[]) {
+    const walks = { count: 0 };
+    const iterable: Iterable<MaterialisationOutcome> = {
+      [Symbol.iterator]() {
+        walks.count += 1;
+        return outcomes[Symbol.iterator]();
+      },
+    };
+    return { iterable, walks };
+  }
+
+  it("gives every release its own reason from one walk of the outcomes", () => {
+    const outcomes = [
+      // Withdrawn approvals, and one failure a retry could fix, which does not
+      // count against the release: still not approved.
+      outcome("approval", "NOT_APPROVED"),
+      outcome("approval", "WRITE_FAILED"),
+      outcome("approval", "NOT_APPROVED"),
+      // A withdrawn approval beside another lasting failure: a document problem.
+      outcome("mixed", "NOT_APPROVED"),
+      outcome("mixed", "AUTHOR_UNAVAILABLE"),
+      // A lasting failure, with a passing action and one a retry could fix beside it.
+      outcome("author", null),
+      outcome("author", "WRITE_FAILED"),
+      outcome("author", "NO_RECORDED_AUTHOR"),
+      // Held only for another release's document: no failure of its own.
+      outcome("held", "NOT_APPROVED", true),
+      // Only failures a retry could fix: none that stopped it.
+      outcome("transient", "IDENTITY_LOOKUP_FAILED"),
+      // A lasting failure of its own, interleaved after the others.
+      outcome("approval", null),
+      outcome("late", "LOCALE_SCOPE_UNSUPPORTED"),
+    ];
+    const { iterable, walks } = countedWalks(outcomes);
+    const permanent = new Set(["approval", "mixed", "author", "held", "late"]);
+
+    const reasonOf = stopReasonsOf(permanent, iterable);
+    const reasons = Object.fromEntries(
+      [
+        "approval",
+        "mixed",
+        "author",
+        "held",
+        "transient",
+        "late",
+        // A release sharing a document with them, with no outcome at all.
+        "beside",
+      ].map(id => [id, reasonOf(id)])
+    );
+
+    expect(reasons).toEqual({
+      approval: "not-approved",
+      mixed: "document-problem",
+      author: "document-problem",
+      held: "shares-documents",
+      transient: "shares-documents",
+      late: "document-problem",
+      beside: "shares-documents",
+    });
+    // Seven releases asked about, and the outcomes walked once for all of them.
+    expect(walks.count).toBe(1);
+  });
+
+  it("says a release that is not itself broken shares documents, whatever its outcomes say", () => {
+    const reasonOf = stopReasonsOf(new Set(["other"]), [
+      outcome("beside", "AUTHOR_UNAVAILABLE"),
+    ]);
+
+    expect(reasonOf("beside")).toBe("shares-documents");
   });
 });

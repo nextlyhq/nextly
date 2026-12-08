@@ -72,8 +72,8 @@ import {
   useWithStoredReferences,
 } from "@admin/hooks/queries/useStoredReferences";
 import { useStartRecoveryPointRead } from "@admin/hooks/useAutosaveRecovery";
-import { useCan } from "@admin/hooks/useCan";
 import { useAsksTranslationStatus } from "@admin/hooks/useCanRequest";
+import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
 import { autosaveScopeFor } from "@admin/hooks/useDocumentAutosave";
 import { useDocumentTitle } from "@admin/hooks/useDocumentTitle";
 import { useEditorLocale } from "@admin/hooks/useEditorLocale";
@@ -455,8 +455,10 @@ export default function EditEntryPage({
   // answer is on its way the view and the edit slots hold their writes as the
   // editor does, since the answer on screen grants nothing in the new one.
   const customViewAnswer = useUpdateAnswer(slug ?? "");
-  // The releases list is gated, as the banner says: asked only with the grant.
-  const canReadReleases = useCan("read-content-releases");
+  // The releases list is gated, as the banner says: asked only by someone
+  // who may read releases, by the admin's one releases capability.
+  const canReadReleases =
+    useCurrentUserPermissions().capabilities.canViewReleases;
   // A collection removed from code refuses every write to its entries, so the
   // custom view and the edit slots are handed their writes held, as a
   // reader's are, whoever opens it.
@@ -873,6 +875,9 @@ export default function EditEntryPage({
             <EntryForm
               shownCopy={shownCopy}
               smartPublish={publishing.smartPublish}
+              onPublishOthers={
+                removedFromCode ? undefined : publishing.publishOthers
+              }
               revealOutline={<EditEntryPageSkeleton />}
               revealWaiting={partsStartup.pending || !monoFaceReady}
               /* A standing fact about the whole document, so a band across the
@@ -880,7 +885,7 @@ export default function EditEntryPage({
              Inside the editor rather than above it: the editor's row pulls up
              over the page's top inset, and a banner placed before it slid
              under the sticky header. It does not touch the per-language
-             staleness markers in the language panel — those answer a different
+             staleness marks in the Languages menu — those answer a different
              question, and a stale translation inside a scheduled release is
              exactly where an editor needs both. */
               documentBanner={

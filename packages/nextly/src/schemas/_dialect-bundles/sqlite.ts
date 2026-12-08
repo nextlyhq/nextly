@@ -117,6 +117,7 @@ export { nextlyJobsSqlite as nextlyJobs } from "../jobs/sqlite";
 // Each person's own notices; in the bundle for the reason the releases note
 // above gives — this map is what the push creates.
 export { nextlyNoticesSqlite as nextlyNotices } from "../notices/sqlite";
+export { nextlyNoticeSettingsSqlite as nextlyNoticeSettings } from "../notice-settings/sqlite";
 // Each reader's pinned entries and dashboard preferences; in the bundle for
 // the reason the releases note above gives — this map is what the push
 // creates.

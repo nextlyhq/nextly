@@ -23,6 +23,7 @@ import {
   Switch,
 } from "@nextlyhq/ui";
 import type React from "react";
+import { useEffect, useRef } from "react";
 import { Controller, useFieldArray, useForm } from "react-hook-form";
 
 import {
@@ -87,7 +88,14 @@ export interface WebhookFormProps {
   eventTypesFailed?: boolean;
   /** Names of headers already configured (values are hidden), shown read-only. */
   existingHeaderNames?: string[];
-  onSubmit: (values: WebhookFormValues) => void;
+  /**
+   * Save the values. It may answer with a promise of the values the endpoint
+   * holds once saved, or `null` when nothing was saved: the form then resets
+   * to them, so a save that keeps the page open leaves nothing unsaved.
+   */
+  onSubmit: (
+    values: WebhookFormValues
+  ) => void | Promise<WebhookFormValues | null>;
   isPending: boolean;
   submitLabel: string;
   pendingLabel: string;
@@ -107,6 +115,19 @@ export const WebhookForm: React.FC<WebhookFormProps> = ({
     resolver: zodResolver(webhookFormSchema),
     defaultValues: defaultValues ?? EMPTY_VALUES,
   });
+
+  // The endpoint's stored Enabled, as the page last read it. When something
+  // else on the page changes it (Enable in the endpoint's notice), only this
+  // field follows, value and default alike, so every other unsaved edit stays.
+  const storedEnabled = defaultValues?.enabled;
+  const seenEnabled = useRef(storedEnabled);
+  useEffect(() => {
+    if (storedEnabled === undefined || storedEnabled === seenEnabled.current) {
+      return;
+    }
+    seenEnabled.current = storedEnabled;
+    form.resetField("enabled", { defaultValue: storedEnabled });
+  }, [form, storedEnabled]);
 
   const headers = useFieldArray({ control: form.control, name: "headers" });
   const allEvents = form.watch("allEvents");
@@ -136,7 +157,12 @@ export const WebhookForm: React.FC<WebhookFormProps> = ({
       });
       return;
     }
-    onSubmit(values);
+    const saving = onSubmit(values);
+    if (saving instanceof Promise) {
+      void saving.then(saved => {
+        if (saved !== null) form.reset(saved);
+      });
+    }
   };
 
   const eventError = form.formState.errors.eventTypes?.message;

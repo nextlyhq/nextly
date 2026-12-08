@@ -76,14 +76,20 @@ interface PluginVersions {
     },
     opts?: ServiceOpts
   ): Promise<unknown>;
-  get(ref: VersionRef, versionNo: number): Promise<{ label?: string | null }>;
+  get(
+    ref: VersionRef,
+    versionNo: number,
+    opts?: ServiceOpts
+  ): Promise<{ label?: string | null }>;
   getAutosave(
     ref: VersionRef,
-    createdBy: string | null
+    createdBy: string | null,
+    opts?: ServiceOpts
   ): Promise<{ snapshot: unknown } | undefined>;
   listEvents(
     subject: { kind: "collection"; slug: string; id: string },
-    query?: { kinds?: string[] }
+    query?: { kinds?: string[] },
+    opts?: { as: "system" }
   ): Promise<{
     items: {
       actorKind: string;
@@ -253,7 +259,9 @@ describe.each(getConfiguredTestDialects())(
         await expect(
           versions.setLabel(ref, 1, "refused", undefined, asUser(readerId))
         ).rejects.toMatchObject({ code: "FORBIDDEN", statusCode: 403 });
-        expect((await versions.get(ref, 1)).label ?? null).toBeNull();
+        expect(
+          (await versions.get(ref, 1, { as: "system" })).label ?? null
+        ).toBeNull();
       });
 
       it("is refused as not found to a person who may not read the document", async () => {
@@ -261,7 +269,9 @@ describe.each(getConfiguredTestDialects())(
         await expect(
           versions.setLabel(ref, 1, "hidden", undefined, asUser(blindId))
         ).rejects.toMatchObject({ code: "NOT_FOUND", statusCode: 404 });
-        expect((await versions.get(ref, 1)).label ?? null).toBeNull();
+        expect(
+          (await versions.get(ref, 1, { as: "system" })).label ?? null
+        ).toBeNull();
       });
 
       it("is refused to a public caller as an anonymous one", async () => {
@@ -269,13 +279,17 @@ describe.each(getConfiguredTestDialects())(
         await expect(
           versions.setLabel(ref, 1, "public", undefined, { as: "public" })
         ).rejects.toMatchObject({ code: "AUTH_REQUIRED", statusCode: 401 });
-        expect((await versions.get(ref, 1)).label ?? null).toBeNull();
+        expect(
+          (await versions.get(ref, 1, { as: "system" })).label ?? null
+        ).toBeNull();
       });
 
       it("is made for a person who may read and update", async () => {
         const ref = refOf(NOTES, await published(NOTES, "d"));
         await versions.setLabel(ref, 1, "named", undefined, asUser(editorId));
-        expect((await versions.get(ref, 1)).label).toBe("named");
+        expect((await versions.get(ref, 1, { as: "system" })).label).toBe(
+          "named"
+        );
       });
 
       it("is recorded as the caller's when the call names no namer", async () => {
@@ -289,7 +303,9 @@ describe.each(getConfiguredTestDialects())(
         );
         const { items } = await versions.listEvents(
           { kind: "collection", slug: NOTES, id },
-          { kinds: ["named"] }
+          { kinds: ["named"] },
+          // The test reads the record as the system; the call under test is above.
+          { as: "system" }
         );
         expect(items.map(e => [e.actorKind, e.actorId])).toEqual([
           ["person", editorId],
@@ -307,7 +323,9 @@ describe.each(getConfiguredTestDialects())(
             asUser(editorId)
           )
         ).rejects.toMatchObject({ code: "FORBIDDEN", statusCode: 403 });
-        expect((await versions.get(ref, 1)).label ?? null).toBeNull();
+        expect(
+          (await versions.get(ref, 1, { as: "system" })).label ?? null
+        ).toBeNull();
       });
 
       it("hands back no field the caller may not read", async () => {
@@ -351,7 +369,9 @@ describe.each(getConfiguredTestDialects())(
         );
         const { items } = await versions.listEvents(
           { kind: "collection", slug: NOTES, id },
-          { kinds: ["named"] }
+          { kinds: ["named"] },
+          // The test reads the record as the system; the call under test is above.
+          { as: "system" }
         );
         expect(items.map(e => e.actorName)).toEqual(["Editor"]);
       });
@@ -369,10 +389,14 @@ describe.each(getConfiguredTestDialects())(
             permissions: [`read-${NOTES}`, `update-${NOTES}`],
           },
         });
-        expect((await versions.get(ref, 1)).label).toBe("by a key");
+        expect((await versions.get(ref, 1, { as: "system" })).label).toBe(
+          "by a key"
+        );
         const { items } = await versions.listEvents(
           { kind: "collection", slug: NOTES, id },
-          { kinds: ["named"] }
+          { kinds: ["named"] },
+          // The test reads the record as the system; the call under test is above.
+          { as: "system" }
         );
         expect(items).toEqual([]);
       });
@@ -392,7 +416,9 @@ describe.each(getConfiguredTestDialects())(
               asUser(editorId)
             )
         );
-        expect((await versions.get(ref, 1)).label).toBe("from a frame");
+        expect((await versions.get(ref, 1, { as: "system" })).label).toBe(
+          "from a frame"
+        );
       });
 
       it("hands the document's read hooks the context the plugin passes", async () => {
@@ -412,13 +438,29 @@ describe.each(getConfiguredTestDialects())(
         } finally {
           unregisterHook("beforeRead", NOTES, refuseWhenAsked as never);
         }
-        expect((await versions.get(ref, 1)).label ?? null).toBeNull();
+        expect(
+          (await versions.get(ref, 1, { as: "system" })).label ?? null
+        ).toBeNull();
       });
 
-      it("stays trusted for the plugin acting as itself", async () => {
+      it("stays trusted for the plugin acting as itself, when it asks", async () => {
         const ref = refOf(NOTES, await published(NOTES, "e"));
-        await versions.setLabel(ref, 1, "by the plugin");
-        expect((await versions.get(ref, 1)).label).toBe("by the plugin");
+        await versions.setLabel(ref, 1, "by the plugin", undefined, {
+          as: "system",
+        });
+        expect((await versions.get(ref, 1, { as: "system" })).label).toBe(
+          "by the plugin"
+        );
+      });
+
+      it("is checked as a visitor's when it asks for nothing", async () => {
+        const ref = refOf(NOTES, await published(NOTES, "e2"));
+        await expect(
+          versions.setLabel(ref, 1, "by nobody")
+        ).rejects.toMatchObject({ code: "AUTH_REQUIRED", statusCode: 401 });
+        expect(
+          (await versions.get(ref, 1, { as: "system" })).label ?? null
+        ).toBeNull();
       });
     });
 
@@ -464,7 +506,9 @@ describe.each(getConfiguredTestDialects())(
         const { items } = await versions.listEvents(
           { kind: "collection", slug: NOTES, id: ref.entryId },
           // The kind as history stores it.
-          { kinds: ["draft-discarded"] }
+          { kinds: ["draft-discarded"] },
+          // The test reads the record as the system; the call under test is above.
+          { as: "system" }
         );
         expect(items.map(e => [e.actorKind, e.actorId])).toEqual([
           ["person", editorId],
@@ -527,7 +571,9 @@ describe.each(getConfiguredTestDialects())(
             asUser(readerId)
           )
         ).rejects.toMatchObject({ code: "FORBIDDEN", statusCode: 403 });
-        expect(await versions.getAutosave(ref, readerId)).toBeUndefined();
+        expect(
+          await versions.getAutosave(ref, readerId, { as: "system" })
+        ).toBeUndefined();
       });
 
       it("is refused where the collection's autosave is off, even to an editor", async () => {
@@ -542,7 +588,9 @@ describe.each(getConfiguredTestDialects())(
           statusCode: 403,
           publicMessage: "Autosave is turned off for this collection.",
         });
-        expect(await versions.getAutosave(ref, editorId)).toBeUndefined();
+        expect(
+          await versions.getAutosave(ref, editorId, { as: "system" })
+        ).toBeUndefined();
       });
 
       it("is kept for a person who may read and update, where autosave is on", async () => {
@@ -551,7 +599,9 @@ describe.each(getConfiguredTestDialects())(
           { ref, status: "draft", snapshot, createdBy: editorId },
           asUser(editorId)
         );
-        expect(await versions.getAutosave(ref, editorId)).toBeDefined();
+        expect(
+          await versions.getAutosave(ref, editorId, { as: "system" })
+        ).toBeDefined();
       });
 
       it("is refused to an API key, keeping the owner's own recovery point", async () => {
@@ -575,7 +625,10 @@ describe.each(getConfiguredTestDialects())(
             }
           )
         ).rejects.toMatchObject({ code: "FORBIDDEN", statusCode: 403 });
-        expect((await versions.getAutosave(ref, editorId))?.snapshot).toEqual({
+        expect(
+          (await versions.getAutosave(ref, editorId, { as: "system" }))
+            ?.snapshot
+        ).toEqual({
           title: "owner's work",
         });
       });
@@ -585,17 +638,22 @@ describe.each(getConfiguredTestDialects())(
         // accepted, as it always was: a function is left out, and toJSON is
         // what is kept.
         const ref = refOf(NOTES, await published(NOTES, "t"));
-        await versions.autosave({
-          ref,
-          status: "draft",
-          snapshot: {
-            title: "typing",
-            draw: () => "not data",
-            when: { toJSON: () => "2026-10-20" },
+        await versions.autosave(
+          {
+            ref,
+            status: "draft",
+            snapshot: {
+              title: "typing",
+              draw: () => "not data",
+              when: { toJSON: () => "2026-10-20" },
+            },
+            createdBy: ownerId,
           },
-          createdBy: ownerId,
-        });
-        expect((await versions.getAutosave(ref, ownerId))?.snapshot).toEqual({
+          { as: "system" }
+        );
+        expect(
+          (await versions.getAutosave(ref, ownerId, { as: "system" }))?.snapshot
+        ).toEqual({
           title: "typing",
           when: "2026-10-20",
         });
@@ -607,7 +665,9 @@ describe.each(getConfiguredTestDialects())(
           { ref, status: "draft", snapshot },
           asUser(editorId)
         );
-        expect(await versions.getAutosave(ref, editorId)).toBeDefined();
+        expect(
+          await versions.getAutosave(ref, editorId, { as: "system" })
+        ).toBeDefined();
       });
 
       it("is refused when it names someone else as the author, and nothing is kept", async () => {
@@ -618,18 +678,20 @@ describe.each(getConfiguredTestDialects())(
             asUser(editorId)
           )
         ).rejects.toMatchObject({ code: "FORBIDDEN", statusCode: 403 });
-        expect(await versions.getAutosave(ref, ownerId)).toBeUndefined();
+        expect(
+          await versions.getAutosave(ref, ownerId, { as: "system" })
+        ).toBeUndefined();
       });
 
-      it("stays trusted for the plugin acting as itself", async () => {
+      it("stays trusted for the plugin acting as itself, when it asks", async () => {
         const ref = refOf(NOTES, await published(NOTES, "i"));
-        await versions.autosave({
-          ref,
-          status: "draft",
-          snapshot,
-          createdBy: ownerId,
-        });
-        expect(await versions.getAutosave(ref, ownerId)).toBeDefined();
+        await versions.autosave(
+          { ref, status: "draft", snapshot, createdBy: ownerId },
+          { as: "system" }
+        );
+        expect(
+          await versions.getAutosave(ref, ownerId, { as: "system" })
+        ).toBeDefined();
       });
     });
 
@@ -637,13 +699,18 @@ describe.each(getConfiguredTestDialects())(
       it("are left out, as REST leaves them out, for the plugin acting as itself", async () => {
         const ref = refOf(SECRETS, await published(SECRETS, "n"));
         const snapshot = { title: "typing", pin: "4321" };
-        await versions.autosave({
-          ref,
-          status: "draft",
-          snapshot,
-          createdBy: ownerId,
+        await versions.autosave(
+          {
+            ref,
+            status: "draft",
+            snapshot,
+            createdBy: ownerId,
+          },
+          { as: "system" }
+        );
+        const stored = await versions.getAutosave(ref, ownerId, {
+          as: "system",
         });
-        const stored = await versions.getAutosave(ref, ownerId);
         expect(stored?.snapshot).toEqual({ title: "typing" });
         expect(snapshot, "the plugin's own object is not changed").toEqual({
           title: "typing",
@@ -653,13 +720,18 @@ describe.each(getConfiguredTestDialects())(
 
       it("are left out of a snapshot that is a list of rows", async () => {
         const ref = refOf(SECRETS, await published(SECRETS, "u"));
-        await versions.autosave({
-          ref,
-          status: "draft",
-          snapshot: [{ title: "typing", pin: "4321" }],
-          createdBy: ownerId,
+        await versions.autosave(
+          {
+            ref,
+            status: "draft",
+            snapshot: [{ title: "typing", pin: "4321" }],
+            createdBy: ownerId,
+          },
+          { as: "system" }
+        );
+        const stored = await versions.getAutosave(ref, ownerId, {
+          as: "system",
         });
-        const stored = await versions.getAutosave(ref, ownerId);
         expect(stored?.snapshot).toEqual([{ title: "typing" }]);
       });
 
@@ -669,7 +741,10 @@ describe.each(getConfiguredTestDialects())(
           { ref, status: "draft", snapshot: { title: "typing", pin: "4321" } },
           asUser(editorId)
         );
-        expect((await versions.getAutosave(ref, editorId))?.snapshot).toEqual({
+        expect(
+          (await versions.getAutosave(ref, editorId, { as: "system" }))
+            ?.snapshot
+        ).toEqual({
           title: "typing",
         });
       });
@@ -686,7 +761,9 @@ describe.each(getConfiguredTestDialects())(
             asUser(editorId)
           )
         ).rejects.toMatchObject({ code: "FORBIDDEN", statusCode: 403 });
-        expect(await versions.getAutosave(ref, editorId)).toBeUndefined();
+        expect(
+          await versions.getAutosave(ref, editorId, { as: "system" })
+        ).toBeUndefined();
       });
 
       it("refuses a checked discard, even to an editor", async () => {
@@ -700,15 +777,15 @@ describe.each(getConfiguredTestDialects())(
         ).rejects.toMatchObject({ code: "FORBIDDEN", statusCode: 403 });
       });
 
-      it("stays trusted for the plugin acting as itself", async () => {
+      it("stays trusted for the plugin acting as itself, when it asks", async () => {
         const ref = pageRef("page-c");
-        await versions.autosave({
-          ref,
-          status: "draft",
-          snapshot,
-          createdBy: ownerId,
-        });
-        expect(await versions.getAutosave(ref, ownerId)).toBeDefined();
+        await versions.autosave(
+          { ref, status: "draft", snapshot, createdBy: ownerId },
+          { as: "system" }
+        );
+        expect(
+          await versions.getAutosave(ref, ownerId, { as: "system" })
+        ).toBeDefined();
       });
     });
   }

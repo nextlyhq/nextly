@@ -14,6 +14,7 @@ import {
   transactionTableProbe,
   type DashboardLogger,
 } from "../../dashboard/table-presence";
+import { stampBehindOf } from "../../i18n/companion-join";
 import {
   forgetRemovedRowsSuggestions,
   translationSuggestionsPresent,
@@ -24,6 +25,7 @@ import {
   clearsContainer,
   copySourceRevisions,
   forgetRemovedRowsProvenance,
+  recordUnrecordedBehind,
   recordWrittenValues,
   translationProvenancePresent,
 } from "../../i18n/provenance/record-provenance";
@@ -231,7 +233,7 @@ async function forgetRemovedSingleRows(
 async function singleWriteSources(
   deps: SingleProvenanceDeps,
   tx: TransactionContext,
-  write: SingleProvenanceWrite,
+  write: SingleWrittenLanguage,
   /** The component fields the write sent, whose source text is read beside the translation row's. */
   componentFields?: {
     shapes: ReadonlyMap<string, SharedStructureShape>;
@@ -290,6 +292,66 @@ async function singleWriteSources(
       componentReader
     ),
   };
+}
+
+/** What of a write of a Single says which language it writes, of what, and where. */
+type SingleWrittenLanguage = Pick<
+  SingleProvenanceWrite,
+  | "slug"
+  | "entryId"
+  | "locale"
+  | "values"
+  | "localizedFields"
+  | "languagesTable"
+  | "companionTable"
+  | "parentTable"
+>;
+
+/**
+ * Before a live write of one language of a Single moves its stamp: each value of that language from
+ * before origins were recorded, which the write gives no value, is recorded as made from a source
+ * that has since changed, where the stamp says the language is behind (`recordUnrecordedBehind`),
+ * as a collection's write records them. Nothing is recorded for a site without languages, or until
+ * the table is there.
+ *
+ * @experimental
+ */
+export async function recordSingleUnrecordedBehind(
+  deps: SingleProvenanceDeps,
+  tx: TransactionContext,
+  write: SingleWrittenLanguage
+): Promise<void> {
+  const { defaultLocale } = deps;
+  if (defaultLocale === undefined || write.locale === defaultLocale) return;
+  const companionTableName = write.languagesTable;
+  if (companionTableName === undefined) return;
+  if (!(await singleProvenanceRecorded(deps, tx))) return;
+  const sources = await singleWriteSources(deps, tx, write);
+  if (sources === undefined) return;
+  const scope = { scopeKind: "single" as const, scopeSlug: write.slug };
+  await recordUnrecordedBehind({
+    document: { ...scope, entryId: write.entryId },
+    locale: write.locale,
+    defaultLocale,
+    // A container's text is recorded by its own paths, never read whole.
+    fields: write.localizedFields
+      .filter(
+        field =>
+          field.sharedStructure === undefined &&
+          !Object.hasOwn(write.values, field.column)
+      )
+      .map(field => field.name),
+    sources,
+    behindOf: () =>
+      stampBehindOf(tx.getDrizzle(), {
+        companionTableName,
+        dialect: deps.adapter.dialect,
+        entryId: write.entryId,
+        locale: write.locale,
+        defaultLocale,
+        scope,
+      }),
+  });
 }
 
 /**

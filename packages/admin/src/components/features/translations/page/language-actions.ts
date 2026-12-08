@@ -32,6 +32,8 @@ export interface ActionFacts {
   removed: boolean;
   isDirty: boolean;
   isSaving: boolean;
+  /** Whether a workflow is attached: a save puts the language in review. */
+  inWorkflow: boolean;
 }
 
 /** The action the main button is. */
@@ -91,13 +93,14 @@ function waitingSentence(
 
 /**
  * Whether Publish stores what is unsaved first: only where no reader is shown
- * it by that save. Anywhere else Save does it, whose own sentence says so.
+ * it by that save, and not under a workflow, where a save asks for the review
+ * again. Anywhere else Save does it, whose own sentence says so.
  */
 function storesFirst(
-  { isDirty, readOnly }: ActionFacts,
+  { isDirty, readOnly, inWorkflow }: ActionFacts,
   reach: SaveReach
 ): boolean {
-  return isDirty && !readOnly && reach === "nobody";
+  return isDirty && !readOnly && reach === "nobody" && !inWorkflow;
 }
 
 function publishableNow(

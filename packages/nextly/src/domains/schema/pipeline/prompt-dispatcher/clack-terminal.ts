@@ -31,6 +31,7 @@ import {
   resolveDataLossConsent,
   type Deletion,
 } from "../../migrate/data-loss-consent";
+import { assertMayConsentToDataLoss } from "../../migrate/data-loss-consent-check";
 import { consentForColumn } from "../../repair-columns/consent";
 import {
   describeClassed,
@@ -312,6 +313,9 @@ export class ClackTerminalPromptDispatcher implements PromptDispatcher {
       env: process.env,
       honours: ["NEXTLY_ALLOW_CODE_FIRST_DROPS"],
     });
+    // Clearing values is deleting data: a consent given, or a question about to be asked, is
+    // honoured only for whoever may consent to that.
+    if (consent.given !== null || interactive) assertMayConsentToDataLoss();
     const judged = lossy.map(event => ({
       event,
       consent: consentForColumn(

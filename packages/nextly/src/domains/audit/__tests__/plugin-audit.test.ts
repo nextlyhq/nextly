@@ -7,11 +7,20 @@ import {
   publishPrincipalKinds,
 } from "../../../plugins/principals/registry";
 import { auditLog as postgresAuditLog } from "../../../schemas/audit/postgres";
+import type { PluginDefinition } from "../../../plugins/plugin-context";
+import { resolvePlugins } from "../../../plugins/resolve";
+import { auditKindReading } from "../kind-readings";
 import { projectPluginAuditEvent } from "../plugin-audit";
-import { collectPluginAuditKinds } from "../plugin-audit-kinds";
+import {
+  collectPluginAuditKinds,
+  type PluginAuditKindDeclaration,
+} from "../plugin-audit-kinds";
 
+// One spy for every logger the code under test asks for, so a test can read
+// the warnings a projection gave.
+const warn = vi.hoisted(() => vi.fn());
 vi.mock("../../../observability/logger", () => ({
-  getNextlyLogger: () => ({ warn: vi.fn(), error: vi.fn(), info: vi.fn() }),
+  getNextlyLogger: () => ({ warn, error: vi.fn(), info: vi.fn() }),
 }));
 
 const SLUG = "acme-auth";
@@ -523,5 +532,316 @@ describe("projectPluginAuditEvent: a plugin-defined person", () => {
       actorUserId: "u1",
       targetPrincipal: { kind: "acme-accounts:account", id: "acc_1" },
     });
+  });
+});
+
+/** A plugin named `@acme/auth` (slug `acme-auth`) declaring these kinds. */
+function auditPlugin(kinds: PluginAuditKindDeclaration[]): PluginDefinition {
+  return {
+    name: "@acme/auth",
+    version: "1.0.0",
+    nextly: "*",
+    contributes: { audit: { kinds } },
+  };
+}
+
+/** Start an app with `plugin`: the resolution a boot runs first. */
+function start(plugin: PluginDefinition): void {
+  resolvePlugins([plugin], { coreVersion: "1.0.0" });
+}
+
+/** The refusal `run` throws, or undefined when it starts. */
+function refusal(run: () => unknown): NextlyError | undefined {
+  try {
+    run();
+  } catch (error) {
+    if (error instanceof NextlyError) return error;
+    throw error;
+  }
+  return undefined;
+}
+
+describe("a plugin's kinds with their Type and label", () => {
+  afterEach(() => {
+    // Leave nothing published for the next test: an app with no plugins.
+    resolvePlugins([], { coreVersion: "1.0.0" });
+  });
+
+  it("REFUSES to start a plugin giving its kinds a Type when one kind has none, naming that kind", () => {
+    // A JavaScript plugin has no types to stop it: the start is where a kind
+    // its author forgot to place is caught, before its rows land in a Type
+    // nobody chose.
+    const caught = refusal(() =>
+      start(
+        auditPlugin([
+          {
+            kind: `${SLUG}.identity-linked`,
+            type: "security",
+            label: "Identity linked",
+          },
+          { kind: `${SLUG}.identity-unlinked` },
+        ])
+      )
+    );
+    expect(caught).toBeDefined();
+    expect(caught?.logContext).toMatchObject({
+      reason: "plugin-audit-kind-type-missing",
+      plugin: "@acme/auth",
+      auditKind: `${SLUG}.identity-unlinked`,
+    });
+    expect(caught?.logMessage).toContain(`"${SLUG}.identity-unlinked"`);
+  });
+
+  it("REFUSES a kind with a Type and no label, naming it", () => {
+    const caught = refusal(() =>
+      start(
+        auditPlugin([
+          // Past the types, as a JavaScript plugin passes it.
+          { kind: `${SLUG}.identity-linked`, type: "security" } as never,
+        ])
+      )
+    );
+    expect(caught?.logContext).toMatchObject({
+      reason: "plugin-audit-kind-label-missing",
+      auditKind: `${SLUG}.identity-linked`,
+    });
+  });
+
+  it("REFUSES a Type that is not one of the six", () => {
+    const caught = refusal(() =>
+      start(
+        auditPlugin([
+          {
+            kind: `${SLUG}.identity-linked`,
+            type: "logins",
+            label: "Identity linked",
+          } as never,
+        ])
+      )
+    );
+    expect(caught?.logContext).toMatchObject({
+      reason: "plugin-audit-kind-type-unknown",
+      auditKind: `${SLUG}.identity-linked`,
+    });
+  });
+
+  it("REFUSES a label that cannot be shown: blank, or holding a control character", () => {
+    for (const label of ["   ", "Linked\nFAKE Signed in"]) {
+      const caught = refusal(() =>
+        start(
+          auditPlugin([
+            { kind: `${SLUG}.identity-linked`, type: "security", label },
+          ])
+        )
+      );
+      expect(caught?.logContext).toMatchObject({
+        reason: "plugin-audit-kind-label-invalid",
+      });
+    }
+  });
+
+  it("starts a plugin declaring its kinds the older way, and files each under Data and system by its raw name", () => {
+    expect(
+      refusal(() => start(auditPlugin([{ kind: `${SLUG}.identity-linked` }])))
+    ).toBeUndefined();
+    expect(auditKindReading(`${SLUG}.identity-linked`)).toEqual({
+      type: "data",
+      label: `${SLUG}.identity-linked`,
+    });
+  });
+
+  it("files a declared kind under the Type and label its plugin gave it", () => {
+    // The positive control for the fallback above: without it, a reading that
+    // answered Data and system for every plugin kind would pass that test.
+    start(
+      auditPlugin([
+        {
+          kind: `${SLUG}.identity-linked`,
+          type: "security",
+          label: " Identity linked ",
+        },
+      ])
+    );
+    expect(auditKindReading(`${SLUG}.identity-linked`)).toEqual({
+      type: "security",
+      label: "Identity linked",
+    });
+  });
+
+  it("forgets a plugin's kinds when the app starts again without it", () => {
+    start(
+      auditPlugin([
+        {
+          kind: `${SLUG}.identity-linked`,
+          type: "security",
+          label: "Identity linked",
+        },
+      ])
+    );
+    resolvePlugins([], { coreVersion: "1.0.0" });
+    expect(auditKindReading(`${SLUG}.identity-linked`).type).toBe("data");
+  });
+});
+
+describe("projectPluginAuditEvent: a fact its kind does not declare", () => {
+  beforeEach(() => warn.mockClear());
+
+  it("is dropped with a warning naming the kind and the fact, and the row is still written", () => {
+    const projected = projectPluginAuditEvent(
+      {
+        kind: `${SLUG}.identity-linked`,
+        metadata: { provider: "google", email: "someone@example.com" },
+      },
+      kinds(),
+      "@acme/auth"
+    );
+    expect(projected?.metadata).toEqual({ provider: "google" });
+    expect(warn).toHaveBeenCalledWith({
+      kind: "activity-fact-dropped",
+      trail: "audit",
+      activityKind: `${SLUG}.identity-linked`,
+      reason: "undeclared",
+      facts: ["email"],
+    });
+    // Never the value.
+    expect(JSON.stringify(warn.mock.calls)).not.toContain(
+      "someone@example.com"
+    );
+  });
+
+  it("warns about nothing when every fact is declared", () => {
+    projectPluginAuditEvent(
+      { kind: `${SLUG}.identity-linked`, metadata: { provider: "google" } },
+      kinds(),
+      "@acme/auth"
+    );
+    expect(warn).not.toHaveBeenCalled();
+  });
+});
+
+describe("an older plugin's kind keeps what it kept before Types existed", () => {
+  // A plugin that declares its kinds without a Type is not on the newer
+  // contract and must lose nothing: the same keys kept, the same dropped.
+  const older = () =>
+    collectPluginAuditKinds("acme-legacy", [
+      { kind: "acme-legacy.linked", metadataKeys: ["provider", "attempts"] },
+      { kind: "acme-legacy.unlinked" },
+    ]);
+
+  it("keeps every key it declared, with its value", () => {
+    const projected = projectPluginAuditEvent(
+      {
+        kind: "acme-legacy.linked",
+        actorUserId: "u1",
+        metadata: { provider: "google", attempts: 2 },
+      },
+      older(),
+      "@acme/legacy"
+    );
+    expect(projected?.metadata).toEqual({ provider: "google", attempts: 2 });
+  });
+
+  it("keeps no key on a kind that declared none, as it never did", () => {
+    const projected = projectPluginAuditEvent(
+      {
+        kind: "acme-legacy.unlinked",
+        actorUserId: "u1",
+        metadata: { provider: "google" },
+      },
+      older(),
+      "@acme/legacy"
+    );
+    // The row is still written, without the key.
+    expect(projected).not.toBeNull();
+    expect(projected?.metadata).toEqual({});
+  });
+});
+
+describe("a label alone does not opt a plugin into Types", () => {
+  afterEach(() => {
+    resolvePlugins([], { coreVersion: "1.0.0" });
+  });
+  beforeEach(() => warn.mockClear());
+
+  it("starts a JavaScript plugin whose kind carries a stray label and no Type, ignores the label once, and files the kind by its raw name", () => {
+    expect(
+      refusal(() =>
+        start(
+          auditPlugin([
+            // Past the types: a JavaScript plugin may carry it.
+            { kind: `${SLUG}.identity-linked`, label: "Linked" } as never,
+            { kind: `${SLUG}.identity-unlinked` },
+          ])
+        )
+      )
+    ).toBeUndefined();
+    expect(auditKindReading(`${SLUG}.identity-linked`)).toEqual({
+      type: "data",
+      label: `${SLUG}.identity-linked`,
+    });
+    const ignored = warn.mock.calls.filter(
+      ([payload]) =>
+        (payload as { kind?: string }).kind === "plugin-audit-label-ignored"
+    );
+    expect(ignored).toEqual([
+      [
+        expect.objectContaining({
+          plugin: "@acme/auth",
+          auditKinds: [`${SLUG}.identity-linked`],
+        }),
+      ],
+    ]);
+  });
+
+  it("still refuses a label-only kind once another kind gives a Type", () => {
+    const caught = refusal(() =>
+      start(
+        auditPlugin([
+          {
+            kind: `${SLUG}.identity-linked`,
+            type: "security",
+            label: "Identity linked",
+          },
+          { kind: `${SLUG}.identity-unlinked`, label: "Unlinked" } as never,
+        ])
+      )
+    );
+    expect(caught?.logContext).toMatchObject({
+      reason: "plugin-audit-kind-type-missing",
+      auditKind: `${SLUG}.identity-unlinked`,
+    });
+  });
+});
+
+describe("an older plugin's undeclared facts are reported once per kind", () => {
+  beforeEach(() => warn.mockClear());
+
+  /** How many fact-drop warnings `writes` writes of one kind give. */
+  function dropsAfter(writes: number, reportUndeclaredOnce: boolean): number {
+    const declared = kinds();
+    for (let n = 0; n < writes; n += 1) {
+      projectPluginAuditEvent(
+        {
+          kind: `${SLUG}.identity-linked`,
+          metadata: { provider: "google", email: "someone@example.com" },
+        },
+        declared,
+        "@acme/auth",
+        { reportUndeclaredOnce }
+      );
+    }
+    return warn.mock.calls.filter(
+      ([payload]) =>
+        (payload as { kind?: string }).kind === "activity-fact-dropped"
+    ).length;
+  }
+
+  it("warns once however many times an older plugin writes the key", () => {
+    expect(dropsAfter(3, true)).toBe(1);
+  });
+
+  it("warns on every write of a plugin on the newer contract", () => {
+    // The control: a projection that never warned would pass the case above.
+    expect(dropsAfter(3, false)).toBe(3);
   });
 });

@@ -149,14 +149,17 @@ export function installTemplates(ctx: InitContext, def: Definition): string {
               transaction,
               templates,
               copy,
-              data
+              data,
+              { as: "system" }
             ),
         },
         tx,
         id
       ),
     deleteInTransaction: (tx, slug, id) =>
-      ctx.services.collections.deleteEntryInTransaction(tx, slug, id),
+      ctx.services.collections.deleteEntryInTransaction(tx, slug, id, {
+        as: "system",
+      }),
   });
   // A template written while its collection is deleted holds the
   // collection in its own transaction, so the two take turns: see
@@ -209,7 +212,7 @@ export function installTemplates(ctx: InitContext, def: Definition): string {
             transaction,
             templates,
             id,
-            {}
+            { as: "system" }
           ),
         // Named by the field the collection names its entries by, and
         // its value read as core reads a title, so the dialog shows the

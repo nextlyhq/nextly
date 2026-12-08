@@ -21,6 +21,7 @@ import { getCoreVersion } from "../plugins/core-version";
 import { registerAddCommand } from "./commands/add.command";
 import { registerBuildCommand } from "./commands/build.command";
 import { registerClearPlaintextPasswordsCommand } from "./commands/clear-plaintext-passwords.command";
+import { registerCodemodsCommand } from "./commands/codemods.command";
 import { registerCreateAdminCommand } from "./commands/create-admin.command";
 // What: import the renamed one-shot sync command.
 import { registerDbSyncCommand } from "./commands/db-sync.command";
@@ -52,11 +53,15 @@ import { registerSetupTokenCommand } from "./commands/setup-token.command";
 import { registerTelemetryCommand } from "./commands/telemetry.command";
 import { registerUpgradeCommand } from "./commands/upgrade.command";
 import { registerWebhooksPruneCommand } from "./commands/webhooks-prune.command";
+import { registerWhoamiCommand } from "./commands/whoami.command";
 import { registerWorkflowStrandedCommands } from "./commands/workflow-stranded.command";
 import { createContext, type CommandContext } from "./context";
 import { CLI_MODES, setModeLineWriter } from "./environment";
 import { addExitCodesHelp } from "./exit-codes";
 import { declareFirstLine, ownLine, printFirstLine } from "./first-line";
+import { beginLocalOwnerRun } from "./local-owner/setup-only";
+import { outputModeOf } from "./render/output-mode";
+import { agentDetectedIn, jsonHintFor, promptsOff } from "./render/terminal";
 import { refuseHelpForUnknownCommands } from "./unknown-command-help";
 
 export {
@@ -191,10 +196,6 @@ ${pc.bold("Documentation:")}
     // First, before anything a command loads: only an action reaches this
     // hook, so `--help`, `--version` and an unknown command never run it.
     await options.beforeAction?.(thisCommand);
-    // The run's `--non-interactive`, for every prompt the command may reach.
-    setNonInteractive(
-      thisCommand.opts<{ nonInteractive?: boolean }>().nonInteractive === true
-    );
     // A cancel at any prompt a command reaches ends the run with exit 130.
     setCancelEndsRun(true);
     // The line naming the database goes to stderr, so a command's `--json` output stays one
@@ -207,6 +208,13 @@ ${pc.bold("Documentation:")}
     // The command's first line, before any of its code is imported: loading it takes
     // seconds, and the run should say at once what it is doing.
     printFirstLine(actionCommand);
+    await applyRunDefaults(thisCommand, actionCommand);
+    // Which command runs, so that one needing a person meets the local owner rule at its first
+    // connection to a database on this machine, and setup work never does.
+    beginLocalOwnerRun(
+      actionCommand,
+      thisCommand.opts<{ verbose?: boolean; color?: boolean }>()
+    );
     currentCommand = thisCommand.name();
     // A telemetry command handles its own init, and its dry run must open no
     // consent store at all.
@@ -234,6 +242,35 @@ ${pc.bold("Documentation:")}
   });
 
   return program;
+}
+
+/**
+ * The defaults a run's caller decides: no prompt for `--non-interactive` or for a detected coding
+ * agent, which has no one at the keyboard even at a terminal; and for an agent running a command
+ * that takes `--json` as text, one line on standard error saying so. Detection chooses only these
+ * (`render/terminal.ts`): the output stays text until `--json` or `NEXTLY_OUTPUT=json` asks for
+ * JSON, and nothing a run may do changes with it.
+ */
+async function applyRunDefaults(
+  program: Command,
+  actionCommand: Command
+): Promise<void> {
+  const globals = program.opts<{ nonInteractive?: boolean; quiet?: boolean }>();
+  const agentDetected = await agentDetectedIn(process.env);
+  setNonInteractive(
+    promptsOff({
+      nonInteractive: globals.nonInteractive === true,
+      agentDetected,
+    })
+  );
+  const hint = jsonHintFor({
+    mode: outputModeOf(actionCommand.opts<{ json?: boolean }>(), process.env),
+    conditions: { agentDetected },
+    takesJson: actionCommand.options.some(option => option.long === "--json"),
+  });
+  if (hint !== undefined && globals.quiet !== true) {
+    process.stderr.write(`${hint}\n`);
+  }
 }
 
 // ============================================================================
@@ -290,6 +327,10 @@ function registerCommands(program: Command): void {
   // Plan B — one-shot bookkeeping consolidation.
   registerUpgradeCommand(program);
 
+  // Reports the code in a project that a change in Nextly affects, changing
+  // no file (experimental).
+  registerCodemodsCommand(program);
+
   // Permissions commands
   attachCommand(program, createPermissionsCleanupCommand());
   attachCommand(program, createMediaCommand());
@@ -299,6 +340,9 @@ function registerCommands(program: Command): void {
 
   // Telemetry sub-command (status/enable/disable/reset)
   registerTelemetryCommand(program);
+
+  // Who the command line acts as on this project's database, and choosing them (experimental).
+  registerWhoamiCommand(program);
 }
 
 /**

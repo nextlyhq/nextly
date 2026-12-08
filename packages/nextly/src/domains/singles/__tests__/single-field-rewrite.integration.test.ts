@@ -817,13 +817,16 @@ describe.each(getConfiguredTestDialects())(
       await save(t, SITE, { layout: "wide", status: "published" });
       const version = await versionOf(t, SITE);
       expect(pluginCtx).toBeDefined();
-      await pluginCtx!.services.collections.rewriteField({
-        single: SITE,
-        field: "layout",
-        expectedVersion: version,
-        set: { value: "narrow" },
-        reason: REASON,
-      });
+      await pluginCtx!.services.collections.rewriteField(
+        {
+          single: SITE,
+          field: "layout",
+          expectedVersion: version,
+          set: { value: "narrow" },
+          reason: REASON,
+        },
+        { as: "system" }
+      );
       expect((await read(t, SITE)).layout).toBe("narrow");
       const rewrite = (await events(t, SITE)).find(
         e => e.kind === "field-rewritten"

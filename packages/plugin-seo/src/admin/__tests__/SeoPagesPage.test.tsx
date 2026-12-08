@@ -216,7 +216,7 @@ const rowOf = (name: string) => {
 /** Chooses `action` from the menu of the row of the page named `name`. */
 async function rowAction(name: string, action: string): Promise<void> {
   const user = userEvent.setup();
-  await user.click(rowOf(name).getByRole("button", { name: "Row actions" }));
+  await user.click(rowOf(name).getByRole("button", { name: /^Actions for / }));
   await user.click(await screen.findByRole("menuitem", { name: action }));
 }
 
@@ -496,7 +496,7 @@ describe("the list", () => {
     expect(row.getByText("Set by the page's own code")).toBeTruthy();
     expect(row.getByText("Authors has SEO off")).toBeTruthy();
     const user = userEvent.setup();
-    await user.click(row.getByRole("button", { name: "Row actions" }));
+    await user.click(row.getByRole("button", { name: /^Actions for / }));
     expect(
       await screen.findByRole("menuitem", {
         name: "Inspect what search engines receive",

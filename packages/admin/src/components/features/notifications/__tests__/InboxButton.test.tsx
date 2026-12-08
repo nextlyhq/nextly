@@ -997,4 +997,16 @@ describe("Inbox alerts", () => {
       window.matchMedia = original;
     }
   });
+
+  it("leads to the person's notification settings from 'Settings' at the popover's foot, closing it", async () => {
+    fill("for-you", [item("f1", "Spring launch was assigned to you")]);
+    renderInbox();
+    await openInbox();
+    const settings = screen.getByRole("link", { name: "Settings" });
+    expect(settings).toHaveAttribute("href", "/admin/account#notifications");
+    fireEvent.click(settings);
+    await waitFor(() =>
+      expect(screen.queryByRole("tablist", { name: "Inbox" })).toBeNull()
+    );
+  });
 });

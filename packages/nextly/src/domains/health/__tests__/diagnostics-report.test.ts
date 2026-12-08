@@ -30,6 +30,11 @@ const HEALTHY: SystemHealthData = {
   storage: { status: "ok", type: "vercel-blob" },
   email: { provider: "Resend" },
   jobs: { queued: 2, running: 0, failed: 0 },
+  scheduledWork: {
+    level: "none",
+    lastPassStartedAt: "2026-11-10T17:15:09.000Z",
+    missedReleases: 0,
+  },
   runtime: { node: "24.11.0", next: "16.4.2", react: "19.2.0" },
   plugins: [
     { name: "@nextlyhq/plugin-form-builder", version: "0.0.2-alpha.74" },
@@ -73,6 +78,7 @@ describe("buildDiagnosticsReport", () => {
       "Storage: Vercel Blob · last write OK",
       "Email: Resend",
       "Background jobs: 2 queued · 0 running · 0 failed in 24 h",
+      "Scheduled work: OK · last pass 2026-11-10 17:15 UTC · 0 missed releases",
       "Plugins (2):",
       "  @nextlyhq/plugin-form-builder 0.0.2-alpha.74",
       "  @nextlyhq/plugin-seo 0.0.2-alpha.74",
@@ -106,6 +112,11 @@ describe("buildDiagnosticsReport", () => {
         },
         email: { provider: null },
         jobs: { queued: 0, running: 1, failed: 3 },
+        scheduledWork: {
+          level: "not-running",
+          lastPassStartedAt: null,
+          missedReleases: 2,
+        },
         plugins: [],
       },
       {
@@ -125,6 +136,7 @@ describe("buildDiagnosticsReport", () => {
       "Storage: S3 · last write failed 2026-11-10 08:00 UTC",
       "Email: not set up",
       "Background jobs: 0 queued · 1 running · 3 failed in 24 h",
+      "Scheduled work: not running · last pass never · 2 missed releases",
       "Plugins (0):",
       "Content: 1 collection · 0 Singles · 1 user · localization off",
       "Errors in the last 24 h: 10000 or more (server errors, this server process)",
@@ -149,9 +161,32 @@ describe("buildDiagnosticsReport", () => {
     expect(sqlite).not.toContain("encrypted");
   });
 
+  it('says "OK" with "last pass never" when nothing is due and no pass ever ran, never "running"', () => {
+    // The level is fine while the site is new, under next dev or with
+    // nothing due; that is no claim that anything has run.
+    const text = report({
+      scheduledWork: {
+        level: "none",
+        lastPassStartedAt: null,
+        missedReleases: 0,
+      },
+    });
+    expect(text).toContain(
+      "Scheduled work: OK · last pass never · 0 missed releases"
+    );
+    expect(
+      text.split("\n").filter(line => line.startsWith("Scheduled work:"))
+    ).toEqual(["Scheduled work: OK · last pass never · 0 missed releases"]);
+  });
+
   it("says unknown for a line that could not be read", () => {
     const lines = report(
-      { email: null, jobs: null, runtime: { node: "24.11.0" } },
+      {
+        email: null,
+        jobs: null,
+        scheduledWork: null,
+        runtime: { node: "24.11.0" },
+      },
       {
         content: {
           collections: null,
@@ -163,6 +198,7 @@ describe("buildDiagnosticsReport", () => {
     );
     expect(lines).toContain("Email: unknown");
     expect(lines).toContain("Background jobs: unknown");
+    expect(lines).toContain("Scheduled work: unknown");
     expect(lines).toContain(
       "Runtime: Node 24.11.0 · Next.js unknown · React unknown"
     );
@@ -201,6 +237,11 @@ describe("buildDiagnosticsReport", () => {
       },
       email: { provider: `SMTP ${EMAIL}` },
       jobs: { queued: 0, running: 0, failed: 0 },
+      scheduledWork: {
+        level: "late",
+        lastPassStartedAt: URL,
+        missedReleases: 0,
+      },
       runtime: { node: KEY, next: URL, react: NAME },
       plugins: [
         { name: URL, version: "1.0.0" },
@@ -237,6 +278,9 @@ describe("buildDiagnosticsReport", () => {
       expect(text).toContain("Database: PostgreSQL 17.2 · 4 ms round trip");
       expect(text).toContain("Storage: unknown · last write failed");
       expect(text).toContain("Email: unknown");
+      expect(text).toContain(
+        "Scheduled work: late · last pass unknown · 0 missed releases"
+      );
       expect(text).toContain("  unknown 1.0.0");
       expect(text).toContain("  my-plugin unknown");
       expect(text).toContain("3 locales (en)");

@@ -81,31 +81,55 @@ The two approaches are not mutually exclusive: a code-first project can add UI-d
 
 ## Non-interactive usage
 
-```bash
-# Blog with code-first approach
-pnpm create nextly-app@alpha my-blog --template blog --approach code-first
+Every answer has a flag, so a script, a CI job or a coding agent can make the same project with no questions.
 
-# Blank project with PostgreSQL
-pnpm create nextly-app@alpha my-app --template blank --database postgresql
+```bash
+# Blank project with PostgreSQL, the connection string on standard input
+printf '%s' "$DATABASE_URL" | pnpm create nextly-app@alpha my-app --start blank --db postgres --database-url - --yes
+
+# A site for Vercel with Page Builder and SEO
+pnpm create nextly-app@alpha my-site --host vercel --features page-builder,seo --yes
 
 # A plugin package with its playground app
-pnpm create nextly-app@alpha my-plugin --template plugin
+pnpm create nextly-app@alpha my-plugin --start plugin --yes
 
-# Skip prompts entirely (defaults: blank, SQLite, local storage)
-pnpm create nextly-app@alpha my-app -y
+# Check everything and print the plan as JSON; writes nothing
+pnpm create nextly-app@alpha my-app --yes --dry-run --json
+
+# Start from a team's preset file
+pnpm create nextly-app@alpha my-app --preset ./team.json
 ```
+
+Without a terminal, a run missing an answer stops before writing anything and names every flag it needs. `--json` (or `NEXTLY_OUTPUT=json`) writes one JSON document to standard output and everything else to standard error, and never asks. Without a terminal the output carries no colour or cursor codes.
 
 ## CLI flags
 
-| Flag                | Short | Description                                                  | Default            |
-| ------------------- | ----- | ------------------------------------------------------------ | ------------------ |
-| `--yes`             | `-y`  | Skip prompts and use defaults (blank, SQLite, local storage) | `false`            |
-| `--template <name>` | `-t`  | Project template: `blank`, `blog`, `plugin`                  | Interactive prompt |
-| `--approach <type>` | `-a`  | Schema approach: `code-first`, `visual`                      | Interactive prompt |
-| `--database <db>`   | `-d`  | Database: `sqlite`, `postgresql`, `mysql`                    | Interactive prompt |
-| `--branch <branch>` | `-b`  | Git branch to take the template from                         | This release       |
-| `--version`         | `-V`  | Print the CLI version                                        |                    |
-| `--help`            | `-h`  | Show help text                                               |                    |
+| Flag                      | Short | Description                                                                                    | Default                                   |
+| ------------------------- | ----- | ---------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| `--start <start>`         |       | `website`, `blank`, `plugin`                                                                   | `website`                                 |
+| `--host <host>`           |       | Where the site runs: `unsure`, `vercel`, `server`                                              | `unsure`                                  |
+| `--db <db>`               |       | `sqlite`, `postgres`, `mysql`                                                                  | `sqlite`; `postgres` with `vercel`        |
+| `--database-url <url>`    |       | Connection string, or `-` to read it from standard input                                       | `DATABASE_URL`                            |
+| `--features <list>`       |       | Comma-separated `page-builder`, `seo`, `forms`, `languages`, or `none`                         | Website: `page-builder,seo,forms`         |
+| `--languages <list>`      |       | Language codes such as `fr,pt-BR`; English is always first                                     | `en`                                      |
+| `--images <storage>`      |       | `local`, `vercel-blob`, `s3`, `uploadthing`, `later`                                           | `vercel-blob` with `vercel`; else `local` |
+| `--agents <list>`         |       | Comma-separated `claude-code`, `cursor`, `codex`, or `none`                                    | all three                                 |
+| `--agent-rules <yes\|no>` |       | Whether the coding tools get their permission rules; recorded in the plan, not set up yet      | `yes`                                     |
+| `--package-manager <pm>`  |       | `npm`, `pnpm`, `yarn`, `bun`                                                                   | the one that ran the CLI                  |
+| `--git` / `--no-git`      |       | Make a git repository; recorded in the plan, not made yet                                      | `--git` outside a repository              |
+| `--preset <name\|file>`   |       | Start from a saved preset or a preset file; any other flag wins                                |                                           |
+| `--yes`                   | `-y`  | Take the default for every answer not given                                                    | `false`                                   |
+| `--dry-run`               |       | Check everything, the connection included, and print the plan; write, install and send nothing | `false`                                   |
+| `--json`                  |       | One JSON document on standard output; asks nothing                                             | `false`                                   |
+| `--branch <branch>`       | `-b`  | Git branch to take the Blog template from                                                      | This release                              |
+| `--version`               | `-V`  | Print the CLI version                                                                          |                                           |
+| `--help`                  | `-h`  | Show help text                                                                                 |                                           |
+
+The Website start is not in this release yet: until it is, a run whose plan says Website, as `--yes` does, makes a Blank project and says so. Features, other languages, image storage, the coding tools' permission rules and the git repository are in the plan, and are not set up at creation yet: this release makes no repository and writes no permission rules, whatever `--git` and `--agent-rules` say.
+
+A preset is a JSON file of answers with a format version, `{ "version": 1, "answers": { "start": "blank" } }`, and never holds the project name or a connection string; a key it doesn't know is refused. Saved presets live in `presets/` in your Nextly settings folder. Its JSON Schema is published as `create-nextly-app/preset.schema.json`.
+
+The old flags keep working for a few releases and print their new spelling once: `-t`/`--template blank|plugin` is `--start`, `-d`/`--database` is `--db` (`postgresql` is accepted for `postgres`), and `--no-skills` is `--agents none`. `-a`/`--approach` changes nothing now, since code and the Schema Builder mix freely; the Blog template (`-t blog`) still reads it.
 
 Run `pnpm create nextly-app@alpha --help` for the inline reference.
 

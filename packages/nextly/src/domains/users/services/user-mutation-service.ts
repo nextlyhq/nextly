@@ -79,6 +79,10 @@ import {
   newExternalIdentityRow,
   type ExternalIdentityFacts,
 } from "../../../schemas/external-identities";
+import {
+  NOTICE_SETTINGS_TABLE,
+  noticeSettingsTables,
+} from "../../../schemas/notice-settings";
 import { NOTICES_TABLE, noticesTables } from "../../../schemas/notices";
 import { PLUGIN_SETTINGS_TABLE } from "../../../schemas/plugin-settings/table-name";
 import {
@@ -101,12 +105,17 @@ import { storageTypeToken } from "../../../shared/lib/plugin-storage";
 import { requireFilterValue } from "../../../shared/lib/require-filter-value";
 import { isUniqueViolation } from "../../../shared/lib/unique-violation";
 import type { UserConfig, UserFieldConfig } from "../../../users/config/types";
+import { rowLockServer } from "../../audit/audit-log-writer";
 import { eraseActorPersonalData } from "../../audit/erase-actor-personal-data";
 import { beginStaffUserDeletion } from "../../audit/erase-principal";
 import {
   buildAcceptInviteLink,
   generateInviteTokenValue,
 } from "../../auth/lib/invite-token";
+import {
+  lockSecurityActor,
+  type SecurityActor,
+} from "../../auth/services/api-key-service";
 import { refuseLinkingPublicRole } from "../../auth/services/public-role";
 import {
   refuseGrantingSuperAdmin,
@@ -119,6 +128,10 @@ import {
   type TokenTable,
 } from "../../auth/services/token-account-binding";
 import {
+  deletionActor,
+  recordUserDeleted,
+} from "../../auth/services/user-role-service";
+import {
   entryStillReferenced,
   referrersHolding,
 } from "../../collections/services/entry-still-referenced";
@@ -127,6 +140,7 @@ import {
   eraseRecipientDeliveries,
   eraseUnnamedRecipientDeliveries,
 } from "../../email/erase-recipient";
+import { erasePersonFromJobActions } from "../../jobs/erase-person-from-job-actions";
 import { revalidateMedia } from "../../media/revalidate-media";
 import { pluginSettingsSecrets } from "../../plugins/settings-service";
 import { stopReleasesHolding } from "../../releases/early-stop";
@@ -746,6 +760,28 @@ export class UserMutationService extends BaseService {
 
     this.erasableTables.add(table);
     return "stamped";
+  }
+
+  /**
+   * Whether the jobs table keeps who retried or cancelled each job, so a
+   * deletion erases the person from it. Asked of the catalogue through `tx`,
+   * the deletion's own transaction: catalogue reads cannot fail for a missing
+   * table or column, so asking inside it is safe, and it never opens another
+   * connection while the deletion holds one. A table without the column (a
+   * database not migrated since it arrived) has no such entries to erase, and
+   * a missing table reads the same way.
+   */
+  private async jobPersonActionsStored(tx: unknown): Promise<boolean> {
+    const marker = "nextly_jobs.person_actions";
+    if (this.erasableTables.has(marker)) return true;
+    const snapshot = await introspectLiveSnapshot(tx, this.dialect, [
+      "nextly_jobs",
+    ]);
+    const present = (
+      snapshot.tables.find(t => t.name === "nextly_jobs")?.columns ?? []
+    ).some(c => c.name === "person_actions");
+    if (present) this.erasableTables.add(marker);
+    return present;
   }
 
   /**
@@ -1871,11 +1907,14 @@ export class UserMutationService extends BaseService {
    * @throws NextlyError on DB errors via fromDatabaseError.
    *
    * @param caller - Who the write is made for; see {@link UserWriteCaller}.
+   * @param by - Who is making the change, named by the security rows of the
+   *   roles it gives or takes; none for trusted server code.
    */
   async updateUser(
     userId: number | string,
     changes: UpdateUserData,
-    caller: UserWriteCaller = "app"
+    caller: UserWriteCaller = "app",
+    by?: SecurityActor
   ): Promise<UserMutationResponse> {
     try {
       // The person's own to set, through their profile: refused here, first,
@@ -2307,7 +2346,8 @@ export class UserMutationService extends BaseService {
               hasRoleUpdates = await services.userRoles.replaceUserRoles(
                 String(currentUser.id),
                 requestedRoleIds,
-                tx
+                tx,
+                by
               );
             }
             if (withCustomFields) await writeCustomFields(txDb);
@@ -2925,13 +2965,17 @@ export class UserMutationService extends BaseService {
    * the public message stays generic. The id flows only through logContext.
    *
    * @param actor - Who initiated the delete, recorded for event attribution.
+   * @param by - Who the deletion's security row names, when the caller knows
+   *   better than `actor` can say: a Direct API call scoped to a key, whose
+   *   maker is the call's user. Omitted, it is found from `actor`.
    * @throws NextlyError(NOT_FOUND) when the user does not exist.
    * @throws NextlyError on DB errors via fromDatabaseError.
    */
   async deleteUser(
     userId: number | string,
     actor?: RequestActor,
-    caller: UserWriteCaller = "app"
+    caller: UserWriteCaller = "app",
+    by?: SecurityActor
   ): Promise<void> {
     const { users, userRoles, media } = this.tables;
     // A plugin may not remove an account that reaches super-admin. Checked
@@ -3066,6 +3110,9 @@ export class UserMutationService extends BaseService {
     // not run `nextly migrate` has no notices table, and a delete against it
     // would abort the transaction and the deletion with it.
     const noticesExist = await this.tablePresent(NOTICES_TABLE);
+    // Their notification settings, theirs alone: probed out here for the
+    // reason notices are.
+    const noticeSettingsExist = await this.tablePresent(NOTICE_SETTINGS_TABLE);
 
     // Which version of each document the person last looked at: theirs alone,
     // keyed by their id, so it goes with the account. Probed out here for the
@@ -3168,6 +3215,19 @@ export class UserMutationService extends BaseService {
           { kind: "delete", userId }
         );
 
+        // Who is deleting, and their account locked now: after the
+        // super-admin lock and before the account this removes, the order
+        // every change to people and their access locks in. Taken last,
+        // inside the deletion's security row, it would wait behind locks this
+        // deletion already holds.
+        const deletedBy = by ?? (await deletionActor(txDb, actor));
+        await lockSecurityActor(
+          txDb,
+          rowLockServer(this.adapter, this.dialect),
+          users,
+          deletedBy
+        );
+
         // Read the removed account's identity INSIDE the transaction, right
         // before the delete, so the event reports the row actually being
         // removed. Email and name are read (external systems key on email, not
@@ -3254,6 +3314,12 @@ export class UserMutationService extends BaseService {
         );
         await this.eraseOwnedRows(
           txDb,
+          noticeSettingsTables(this.dialect).nextlyNoticeSettings,
+          String(userId),
+          noticeSettingsExist
+        );
+        await this.eraseOwnedRows(
+          txDb,
           versionViewsTables(this.dialect).nextlyVersionViews,
           String(userId),
           versionViewsExist
@@ -3289,6 +3355,18 @@ export class UserMutationService extends BaseService {
             String(userId),
             new Date(),
             unstampedAuditTables
+          );
+        }
+        // The background jobs they retried or cancelled keep the action and
+        // when, without saying it was them. In the transaction for the same
+        // reason. By the id as stored, read from the locked preimage: an action
+        // records that spelling, and MySQL's usual collation finds an account
+        // by any letter case of it.
+        if (await this.jobPersonActionsStored(txDb)) {
+          await erasePersonFromJobActions(
+            txDb,
+            String(preimage.id),
+            this.dialect
           );
         }
 
@@ -3460,6 +3538,12 @@ export class UserMutationService extends BaseService {
               actor: actor ?? null,
             }
           );
+          // The security log's row for the deletion, last in its
+          // transaction: after every erasure above, so it is written once
+          // the person is gone and names them only by the account's id. On
+          // a database whose log is missing or behind the code the insert
+          // fails and is undone alone, and the deletion still commits.
+          await recordUserDeleted(txDb, actor, deletedBy, String(preimage.id));
         }
       });
     } catch (err) {

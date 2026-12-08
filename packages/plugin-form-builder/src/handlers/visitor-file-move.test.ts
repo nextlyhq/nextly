@@ -228,6 +228,25 @@ function fakeMove(
   return { deps, updateEntry, deleteFile, deleteMedia };
 }
 
+describe("the media library, as the move reads and frees it", () => {
+  it("asks as the plugin itself on every call, since a call naming nobody is a visitor's", async () => {
+    const { deps } = fakeMove([{ id: "0001", media: "m1", submission: "s1" }]);
+    await expect(moveMediaItem(deps, "m1")).resolves.toBe("moved");
+    const system = { as: "system" };
+    const media = vi.mocked(deps.media);
+    expect(media.findById.mock.calls.length).toBeGreaterThan(0);
+    for (const call of media.findById.mock.calls) {
+      expect(call[1]).toEqual(system);
+    }
+    expect(media.readBytes.mock.calls.length).toBeGreaterThan(0);
+    for (const call of media.readBytes.mock.calls) {
+      expect(call[2]).toEqual(system);
+    }
+    expect(media.isInUse.mock.calls).toEqual([["m1", system]]);
+    expect(media.delete.mock.calls).toEqual([["m1", system]]);
+  });
+});
+
 describe("a file the move has already switched", () => {
   it("writes no answer again that names nothing to change", async () => {
     const { deps, updateEntry } = fakeMove(
@@ -368,8 +387,8 @@ describe("a file that fails to move", () => {
       files: { storageOf: () => ({ type: "s3", local: false }) },
     } as unknown as Parameters<typeof moveWhereKept>[0];
     await moveWhereKept(ctx, deps, new Date(Date.now() + 60_000));
-    expect(deps.media.delete).toHaveBeenCalledWith("m2");
-    expect(deps.media.delete).not.toHaveBeenCalledWith("m1");
+    const deleted = vi.mocked(deps.media.delete).mock.calls.map(c => c[0]);
+    expect(deleted).toEqual(["m2"]);
     expect(deps.logger.error).toHaveBeenCalledWith(
       expect.stringContaining("could not be moved this time"),
       expect.objectContaining({ mediaId: "m1" })

@@ -318,7 +318,7 @@ describe("the entry table's declared bulk actions", () => {
       ],
     });
     await user.click(
-      table().getAllByRole("button", { name: "Row actions" })[0]!
+      table().getAllByRole("button", { name: /^Actions for / })[0]!
     );
     const menu = await screen.findByRole("menu");
     const parts = [...menu.children].map(part =>

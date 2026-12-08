@@ -10,6 +10,7 @@
 
 import pc from "picocolors";
 
+import { runConsentRefusal } from "../local-owner/setup-only";
 import type { Logger } from "../utils/logger";
 
 import type { CliError } from "./cli-error";
@@ -90,8 +91,24 @@ export function exitWithError(
   error: unknown,
   status: 1 | 2 | 3 = 1
 ): never {
-  printCliError(logger, error);
-  return process.exit(status);
+  const ending = endingOf(error, status);
+  printCliError(logger, ending.error);
+  return process.exit(ending.status);
+}
+
+/**
+ * What a run that failed with `error` ends with: the refusal of a consent to delete data where
+ * the run met one (`runConsentRefusal`), exit 2, whatever wrapped it on the way out (a pipeline
+ * that reports a failure as a result, a command that words it as its own); `error` otherwise.
+ */
+function endingOf(
+  error: unknown,
+  status: 1 | 2 | 3
+): { error: unknown; status: 1 | 2 | 3 } {
+  const refused = runConsentRefusal();
+  return refused === undefined
+    ? { error, status }
+    : { error: refused, status: 2 };
 }
 
 /**
@@ -104,8 +121,9 @@ export function failWithError(
   error: unknown,
   status: 1 | 2 | 3 = 1
 ): void {
-  printCliError(logger, error);
-  process.exitCode = status;
+  const ending = endingOf(error, status);
+  printCliError(logger, ending.error);
+  process.exitCode = ending.status;
 }
 
 /**

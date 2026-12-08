@@ -10,6 +10,12 @@ import type { Command } from "commander";
 
 import { REPAIR_COLUMNS_EXIT_HELP } from "../domains/schema/repair-columns/exit-code";
 
+import { declaredFirstLine } from "./first-line";
+import { COMMAND_KINDS } from "./local-owner/setup-only";
+import {
+  endsWithOperationExitCodes,
+  exitCodesBlock,
+} from "./render/exit-codes";
 import { STARTUP_PROBE_ENV, STARTUP_PROBE_EXIT } from "./startup-probe";
 
 /**
@@ -19,11 +25,8 @@ import { STARTUP_PROBE_ENV, STARTUP_PROBE_EXIT } from "./startup-probe";
  */
 const SHARED_EXIT_CODES = `0 done or nothing to do · 1 failed or refused · ${STARTUP_PROBE_EXIT} stopped by the start-up probe (${STARTUP_PROBE_ENV} is set) · 130 interrupted`;
 
-/**
- * The codes a command adds to the shared ones, keyed by its name as typed after
- * `nextly` (a subcommand with its parent's name before it, as `media orphans`).
- */
-export const COMMAND_EXIT_CODES: Readonly<Record<string, readonly string[]>> = {
+/** The codes particular commands add, before the local owner rule's. */
+const OWN_EXIT_CODES: Readonly<Record<string, readonly string[]>> = {
   // `migrateExitCode`: an edited applied file is told apart from any other
   // failure.
   migrate: ["2 an applied migration file was edited since it ran"],
@@ -34,29 +37,85 @@ export const COMMAND_EXIT_CODES: Readonly<Record<string, readonly string[]>> = {
   "generate:types": [
     "with --check: 2 the component map is out of step with the config, 1 it could not be checked",
   ],
+  // `runWhoami`'s refusals.
+  whoami: [
+    "2 acts as no one: no administrator yet, the chosen person can no longer act, or the database is not on this machine",
+  ],
+};
+
+/**
+ * What a command that acts as a person adds (`local-owner/setup-only`): the local owner rule's
+ * refusals, which end it with 2 before it changes anything.
+ */
+const PERSON_EXIT_CODES: readonly string[] = [
+  "2 refused on a database on this machine: no administrator yet, or the person it acts as can no longer act or may not do this",
+];
+
+/**
+ * What setup work that may reach a database adds: once the database has an administrator, the
+ * chosen person can no longer act, and for a command that drops or rewrites data or accounts, the
+ * person is no super-admin.
+ */
+const SETUP_EXIT_CODES: Readonly<Record<"setup" | "super-admin", string>> = {
+  setup:
+    "2 refused on a database on this machine with an administrator: the person chosen can no longer act",
+  "super-admin":
+    "2 refused on a database on this machine with an administrator: the person chosen can no longer act, or is not a super-admin",
+};
+
+/**
+ * The codes `command`, named `words`, ends with beyond the shared ones: its own, and the local
+ * owner rule's where it may reach a database (`first-line`'s declaration says whether it may).
+ */
+function ownExitCodes(command: Command, words: string): readonly string[] {
+  const own = COMMAND_EXIT_CODES[words] ?? [];
+  const kind = COMMAND_KINDS[words];
+  if (kind !== "setup" && kind !== "super-admin") return own;
+  const first = declaredFirstLine(command);
+  const mayConnect =
+    first !== undefined &&
+    (first.kind === "database" ||
+      (first.kind === "start" && first.database !== "no database"));
+  return mayConnect ? [...own, SETUP_EXIT_CODES[kind]] : own;
+}
+
+/**
+ * The codes a command adds to the shared ones, keyed by its name as typed after
+ * `nextly` (a subcommand with its parent's name before it, as `media orphans`).
+ */
+export const COMMAND_EXIT_CODES: Readonly<Record<string, readonly string[]>> = {
+  ...OWN_EXIT_CODES,
+  ...Object.fromEntries(
+    Object.entries(COMMAND_KINDS)
+      .filter(([, kind]) => kind === "person")
+      .map(([words]) => [
+        words,
+        [...(OWN_EXIT_CODES[words] ?? []), ...PERSON_EXIT_CODES],
+      ])
+  ),
 };
 
 /** The block that ends a help: the shared codes, then `own`. */
 function exitCodesHelp(own: readonly string[]): string {
-  return [
-    "",
-    "Exit codes:",
-    `  ${SHARED_EXIT_CODES}`,
-    ...own.map(line => `  ${line}`),
-  ].join("\n");
+  return exitCodesBlock(SHARED_EXIT_CODES, own);
 }
 
-/** Ends the help of every command under `parent`, at any depth, with its exit codes. */
+/**
+ * Ends the help of every command under `parent`, at any depth, with its exit codes; a command
+ * built from the operation list already ends with its operation's, and takes no second block.
+ */
 function addCommandsExitCodesHelp(
   parent: Command,
   prefix: readonly string[]
 ): void {
   for (const command of parent.commands) {
     const path = [...prefix, command.name()];
-    command.addHelpText(
-      "after",
-      exitCodesHelp(COMMAND_EXIT_CODES[path.join(" ")] ?? [])
-    );
+    if (!endsWithOperationExitCodes(command)) {
+      command.addHelpText(
+        "after",
+        exitCodesHelp(ownExitCodes(command, path.join(" ")))
+      );
+    }
     addCommandsExitCodesHelp(command, path);
   }
 }

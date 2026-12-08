@@ -13,8 +13,10 @@ import { COMMAND_CODES } from "./areas/commands";
 import { CONFIG_CODES } from "./areas/config";
 import { DATABASE_CODES } from "./areas/database";
 import { GENERAL_CODES } from "./areas/general";
+import { LOCAL_OWNER_CODES } from "./areas/local-owner";
 import { MIGRATE_CREATE_CODES } from "./areas/migrate-create";
 import { MIGRATION_CODES } from "./areas/migrations";
+import { OPERATION_CODES } from "./areas/operations";
 import { PLUGIN_CONFIG_CODES } from "./areas/plugin-config";
 import { PLUGIN_CODES } from "./areas/plugins";
 import { SCHEMA_CODES } from "./areas/schema";
@@ -34,6 +36,8 @@ export const CLI_ERROR_AREAS = [
   PLUGIN_CONFIG_CODES,
   UPGRADE_CODES,
   COMMAND_CODES,
+  LOCAL_OWNER_CODES,
+  OPERATION_CODES,
   GENERAL_CODES,
 ] as const;
 
@@ -48,6 +52,8 @@ export const CLI_ERROR_CODES = {
   ...PLUGIN_CONFIG_CODES,
   ...UPGRADE_CODES,
   ...COMMAND_CODES,
+  ...LOCAL_OWNER_CODES,
+  ...OPERATION_CODES,
   ...GENERAL_CODES,
 } as const satisfies Record<string, CliCodeDefinition>;
 

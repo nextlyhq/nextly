@@ -11,6 +11,8 @@ import type {
 import type { AuthorableFieldConfig } from "../collections/fields/types/plugin-field";
 import type { JsonValue as JobJsonValue } from "../direct-api/types/jobs";
 import type { GeneratedTypes } from "../direct-api/types/shared";
+import type { PluginAuditFilterDeclaration } from "../domains/audit/plugin-audit-filters";
+import type { PluginAuditKindDeclaration } from "../domains/audit/plugin-audit-kinds";
 import type { RegisteredEmailProvider } from "../domains/email/provider-definition";
 import type { EmailSampleRecords } from "../domains/email/sample-records";
 import type { WrittenDocument } from "../domains/email/written/document";
@@ -1202,9 +1204,26 @@ export interface PluginContributions<W extends AnyWidget = AnyWidget> {
   limits?: Record<string, LimitRule>;
 }
 
-/** @experimental `contributes.audit`: the kinds a plugin writes. */
+/**
+ * @experimental `contributes.audit`: the kinds a plugin writes, and the
+ * filters it adds to the Activity log.
+ */
 export interface PluginAuditDeclaration {
-  kinds: Array<{ kind: string; metadataKeys?: string[] }>;
+  /**
+   * Each kind with the metadata keys it may carry and, together, the Type its
+   * rows are filed under and a label in plain words. A kind declared without
+   * them is filed under "Data and system" by its raw name; once any kind gives
+   * them, every kind must, or the app refuses to start.
+   */
+  kinds: PluginAuditKindDeclaration[];
+  /**
+   * @experimental Filters this plugin adds to the Activity log's agent
+   * filter, each matching one of the columns that record who stood behind a
+   * row (the agent's name, the credential, the door, the agent session). The
+   * log's read takes each as `<plugin>.<name>`. A filter on any other column
+   * is refused when the app starts.
+   */
+  filters?: PluginAuditFilterDeclaration[];
 }
 
 /** @experimental One entry of `contributes.hookPoints`. */

@@ -245,7 +245,13 @@ export type Target = (typeof TARGETS)[number];
  *   data (`GET /api/email-templates/[id]/sample-records`), from a template
  *   whose records are read from the target.
  *
- * The last five were added after the others, and come last, so every column
+ * - `direct-default`: the Direct API called with no access options at all,
+ *   as a site's own server code calls it. Unnamed and not asked for trust,
+ *   it is checked and judged as a visitor, so it is asked the visitor's rows.
+ * - `service-default`: a plugin service called with no `as` and no caller,
+ *   judged the same way.
+ *
+ * The last seven were added after the others, and come last, so every column
  * already in the answers file keeps its place.
  */
 export const DOORS = [
@@ -264,6 +270,8 @@ export const DOORS = [
   "capabilities",
   "bulk",
   "sample",
+  "direct-default",
+  "service-default",
 ] as const;
 export type Door = (typeof DOORS)[number];
 
@@ -277,6 +285,8 @@ export const WRITING_DOORS: readonly Door[] = [
   "direct",
   "service",
   "bulk",
+  "direct-default",
+  "service-default",
 ];
 
 /**
@@ -428,6 +438,22 @@ const REACH: Record<Door, Reach> = {
     },
   },
   service: { callers: PRESENTED, targets: { collection: ACTIONS } },
+  // A call naming nobody and asking for no trust is a visitor's, at the
+  // Direct API and a plugin service alike, so only the visitor is asked, of
+  // every target the checked door asks a visitor of.
+  "direct-default": {
+    callers: ["visitor"],
+    targets: {
+      collection: ACTIONS,
+      single: READ_UPDATE,
+      media: READ,
+      users: READ,
+      "single-pub": PUBLISHING,
+      roles: READ,
+      deliveries: READ_RETRY,
+    },
+  },
+  "service-default": { callers: ["visitor"], targets: { collection: ACTIONS } },
   entity: {
     callers: [...STAFF, "key-without-rows"],
     targets: { collection: READ, single: READ },
@@ -496,6 +522,11 @@ const REACH: Record<Door, Reach> = {
 const REACH_WITHOUT_SERVICE: Partial<Record<Door, Reach>> = {
   rest: { callers: NOT_VISITOR, targets: { collection: READ, single: READ } },
   direct: { callers: PRESENTED, targets: { collection: READ, single: READ } },
+  // A call naming nobody is a visitor's, with or without the service.
+  "direct-default": {
+    callers: ["visitor"],
+    targets: { collection: READ, single: READ },
+  },
   can: { callers: NOT_VISITOR, targets: { collection: READ, single: READ } },
   entity: { callers: NOT_VISITOR, targets: { collection: READ, single: READ } },
   population: {
@@ -535,6 +566,8 @@ const REACH_BY_SETUP: Record<Setup, Partial<Record<Door, Reach>>> = {
     population: REACH.population,
     system: REACH.system,
     bulk: REACH.bulk,
+    "direct-default": REACH["direct-default"],
+    "service-default": REACH["service-default"],
   },
   // Every door that reads or writes entries of a collection, and population.
   closed: {
@@ -547,6 +580,8 @@ const REACH_BY_SETUP: Record<Setup, Partial<Record<Door, Reach>>> = {
     lock: REACH.lock,
     bulk: REACH.bulk,
     sample: REACH.sample,
+    "direct-default": REACH["direct-default"],
+    "service-default": REACH["service-default"],
   },
 };
 

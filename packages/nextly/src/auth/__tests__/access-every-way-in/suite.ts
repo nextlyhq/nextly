@@ -130,6 +130,8 @@ const ASKS_THE_DECISION: ReadonlySet<Door> = new Set<Door>([
   "widget",
   "capabilities",
   "sample",
+  "direct-default",
+  "service-default",
 ]);
 
 const ANSWERS_FILE = join(__dirname, "answers-today.txt");
