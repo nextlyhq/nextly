@@ -78,6 +78,7 @@ import {
   anyFieldGroupHasAccessRule,
   hasFieldAccessRule,
 } from "../shared/lib/field-level-registry";
+import { rowsReadOf } from "../types/pagination";
 
 import { readCaller, PRIVATE_NO_STORE_HEADERS } from "./authenticated-read";
 import { respondList, type PaginationMeta } from "./response-shapes";
@@ -494,6 +495,11 @@ export const getTranslationQueue = withErrorHandler(async (req: Request) => {
         };
       }
       const docs = (result.data.docs ?? []) as Record<string, unknown>[];
+      // The rows the query returned, before the read's hooks had them. Where
+      // the next page starts and whether the read filled its limit are read
+      // off these, so a hook that turns the page around or hands back fewer
+      // rows moves neither.
+      const rowsRead = result.data.rowsRead ?? rowsReadOf(docs);
       // A count that contradicts its own rows did not run, as on the worklist:
       // the source is named as unconsulted and its rows are left out, so
       // `notConsulted` keeps ONE meaning.
@@ -586,12 +592,12 @@ export const getTranslationQueue = withErrorHandler(async (req: Request) => {
           fields,
         });
       }
-      const lastRow = docs.length > 0 ? docs[docs.length - 1] : undefined;
+      const last = rowsRead.last;
       return {
         slug: coll.slug,
         failed: false,
         documents,
-        readCount: docs.length,
+        readCount: rowsRead.count,
         // The collection's own count, where every document it finds holds
         // work the caller is shown, and this page kept every row it read: a
         // row the read's own rules left no readable field of is left out
@@ -608,12 +614,12 @@ export const getTranslationQueue = withErrorHandler(async (req: Request) => {
                 documents.length === docs.length
               ? result.data.totalDocs
               : documents.length,
-        ...(lastRow === undefined
+        ...(last === undefined
           ? {}
           : {
               lastRead: [
-                worklistUpdatedAt(lastRow.updatedAt ?? lastRow.updated_at),
-                worklistId(lastRow),
+                worklistUpdatedAt(last.updatedAt),
+                worklistId({ id: last.id }),
               ] as [string, string],
             }),
       };

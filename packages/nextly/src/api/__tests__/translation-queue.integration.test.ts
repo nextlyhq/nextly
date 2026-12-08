@@ -116,6 +116,8 @@ vi.mock(
 );
 
 import { expireCompanionReadiness } from "../../domains/i18n/runtime/companion-readiness";
+import { registerHook, unregisterHook } from "../../hooks";
+import type { HookHandler } from "../../hooks/types";
 import { TRANSLATION_PROVENANCE_TABLE } from "../../schemas/translation-provenance";
 import {
   grantTo,
@@ -511,6 +513,83 @@ describe("the translation queue, per field", () => {
     // start.
     const pageIds = served.filter(d => d.collection === "pages").map(d => d.id);
     expect(pageIds.sort()).toEqual([...ids].sort());
+  });
+
+  it("starts its next page after the last row its read returned, though a read hook turns the page around", async () => {
+    const t = await boot();
+    const [oldest, middle, newest] = [
+      await createPage(t, { title: "C" }),
+      await createPage(t, { title: "B" }),
+      await createPage(t, { title: "A" }),
+    ];
+    // Stamped one after another, ten seconds apart: A is the most recent.
+    const adapter = t.adapter as unknown as {
+      executeQuery(statement: string): Promise<unknown>;
+    };
+    await adapter.executeQuery("UPDATE dc_pages SET updated_at = 1767225600");
+    await adapter.executeQuery(
+      `UPDATE dc_pages SET updated_at = 1767225580 WHERE id = '${oldest}'`
+    );
+    await adapter.executeQuery(
+      `UPDATE dc_pages SET updated_at = 1767225590 WHERE id = '${middle}'`
+    );
+    // A read hook hands each page back oldest first.
+    const turnAround: HookHandler = ctx =>
+      [...(ctx.data as Record<string, unknown>[])].reverse();
+    registerHook("afterRead", "pages", turnAround);
+
+    try {
+      const pages = await wholeQueue("locale=de&state=missing&limit=2");
+      // The first read returns A then B, and the hook turns them around. The
+      // queue sets its page back in its own order, and the next page starts
+      // after B, the last row the read returned: taken after the last row the
+      // hook left, it would start after A and ask for B again.
+      expect(pages.flatMap(p => p.items).map(d => d.id)).toEqual([
+        newest,
+        middle,
+        oldest,
+      ]);
+    } finally {
+      unregisterHook("afterRead", "pages", turnAround);
+    }
+  });
+
+  it("starts its next page after the last row its read returned, though a read hook hands back fewer", async () => {
+    const t = await boot();
+    const [oldest, middle, newest] = [
+      await createPage(t, { title: "C" }),
+      await createPage(t, { title: "B" }),
+      await createPage(t, { title: "A" }),
+    ];
+    const adapter = t.adapter as unknown as {
+      executeQuery(statement: string): Promise<unknown>;
+    };
+    await adapter.executeQuery("UPDATE dc_pages SET updated_at = 1767225600");
+    await adapter.executeQuery(
+      `UPDATE dc_pages SET updated_at = 1767225580 WHERE id = '${oldest}'`
+    );
+    await adapter.executeQuery(
+      `UPDATE dc_pages SET updated_at = 1767225590 WHERE id = '${middle}'`
+    );
+    // A read hook hands back only the first row of each page.
+    const firstOnly: HookHandler = ctx =>
+      (ctx.data as Record<string, unknown>[]).slice(0, 1);
+    registerHook("afterRead", "pages", firstOnly);
+
+    try {
+      const pages = await wholeQueue("locale=de&state=missing&limit=2");
+      // The first read fills its limit with A and B, and the hook hands back A
+      // alone. B stays out, as the hook means it to, and the read is not at
+      // its end: the next page starts after B and reaches C. Counted after the
+      // hook, the read would look too short for its limit, and C would never
+      // be reached.
+      expect(pages.flatMap(p => p.items).map(d => d.id)).toEqual([
+        newest,
+        oldest,
+      ]);
+    } finally {
+      unregisterHook("afterRead", "pages", firstOnly);
+    }
   });
 
   it("answers in the canonical list envelope, its paging flags agreeing with the cursor", async () => {
