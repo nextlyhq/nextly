@@ -363,7 +363,7 @@ describe("inside the plugin's own transaction", () => {
       'without its "tx"',
     ],
   ])("refuses %s, writing nothing", async (_what, call, words) => {
-    const error = await rejection(runInPluginTransaction(call));
+    const error = await rejection(runInPluginTransaction(async () => call()));
     expect(error.publicMessage).toContain(words);
     expect(fakes.recorded).toEqual([]);
     expect(fakes.resolved).toEqual([]);
