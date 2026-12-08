@@ -34,4 +34,6 @@ A collection or Single made in the Schema Builder can use a review workflow: the
 
 Settings now lists every workflow a collection or Single may use, one nothing attaches yet included, so its stages can be labelled before it is used. Two new routes serve the Schema Builder: `GET /admin/api/workflows/candidates` (the workflows it may name, for whoever may change a schema) and `GET /admin/api/workflows/fallbacks` (the collections and Singles whose workflow could not be used), also on the Direct API as `nextly.workflows.candidates` and `nextly.workflows.fallbacks`.
 
+A review state now records which workflow it was written under, so a collection or Single moved to a workflow of another slug has its approvals withdrawn, even where both define the same stages and steps. The column is new and empty on existing rows, which read as the current workflow, so the upgrade withdraws nothing; `nextly migrate` adds it, and until then a start leaves review state as it is.
+
 Nothing changes for existing sites: no collection gets a workflow it did not choose. The registry gains a nullable `workflow` column on every database, which `nextly migrate` adds.

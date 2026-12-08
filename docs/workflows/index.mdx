@@ -206,7 +206,10 @@ one by itself: not on creation, and not on an upgrade.
 
 **Changing or removing it.** A collection that gets a workflow, or changes to another, keeps its
 published entries live, and every unpublished part starts at the new workflow's first stage, as a
-part in [a stage the workflow no longer has](#when-a-stage-is-removed) does. Removing the workflow
+part in [a stage the workflow no longer has](#when-a-stage-is-removed) does. A change to a
+workflow of another slug always withdraws the approvals given under the old one, recorded in each
+document's history, even where the two define the same stages and steps; this holds for a
+workflow attached in code too. Removing the workflow
 removes the collection's review state, all of it or none, and records that in each document's
 history, so held drafts are free to publish. The drafts the workflow turned on stay on, so an edit
 held as a draft is still there and publishing it promotes it; turning version history off is what

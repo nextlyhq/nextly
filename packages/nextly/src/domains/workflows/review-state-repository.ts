@@ -22,6 +22,7 @@ import type {
   ReviewScopeKind,
 } from "../../schemas/review-states/types";
 
+import { workflowAttachedTo } from "./registry";
 import type { WaitingPosition } from "./waiting-cursor";
 
 /** A document a workflow is attached to: a collection's entry, or a Single. */
@@ -60,6 +61,11 @@ export interface ReviewState extends ReviewPart {
   dueAt: Date | null;
   approval: ReviewApproval | null;
   definitionHash: string;
+  /**
+   * The slug of the workflow the state was written under; null on a state written before it was
+   * recorded, which reads as the workflow its collection or Single has now.
+   */
+  workflow?: string | null;
   revision: number;
 }
 
@@ -118,6 +124,8 @@ interface ReviewStateRow {
   approvedBy: string | null;
   approvedAt: Date | string | number | null;
   definitionHash: string;
+  /** Absent on a read of a table from before the column. */
+  workflow?: string | null;
   revision: number | string;
 }
 
@@ -471,6 +479,7 @@ export async function createReviewState(
       approval: null,
       ...state,
     }),
+    workflow: workflowStampOf(part),
     revision: 1,
     createdAt: now,
     updatedAt: now,
@@ -482,6 +491,7 @@ export async function createReviewState(
     dueAt: null,
     approval: null,
     ...state,
+    workflow: workflowStampOf(part),
     revision: 1,
   };
 }
@@ -500,6 +510,7 @@ export async function updateReviewState(
     REVIEW_STATES_TABLE,
     {
       ...toColumns(change),
+      workflow: workflowStampOf(part),
       // Always moves, so MySQL, which counts changed rows rather than matched ones, reports a write
       // that changes nothing else as the write it is rather than as a miss.
       revision: expectedRevision + 1,
@@ -598,7 +609,11 @@ export function restampReviewStates(
 ): Promise<number> {
   return db.updateCount(
     REVIEW_STATES_TABLE,
-    { definitionHash: to, updatedAt: new Date() },
+    {
+      definitionHash: to,
+      workflow: workflowStampOf(entity),
+      updatedAt: new Date(),
+    },
     {
       and: [
         { column: "scopeKind", op: "=", value: entity.scopeKind },
@@ -723,6 +738,21 @@ function fromRow(row: ReviewStateRow): ReviewState {
           }
         : null,
     definitionHash: row.definitionHash,
+    workflow: row.workflow ?? null,
     revision: Number(row.revision),
   };
+}
+
+/**
+ * The slug every review-state write records (`ReviewState.workflow`): the workflow the collection
+ * or Single is attached to as the write is made, or null where none is. The one place a write
+ * learns it, so no write can record another.
+ */
+function workflowStampOf(
+  entity: Pick<ReviewDocument, "scopeKind" | "scopeSlug">
+): string | null {
+  return (
+    workflowAttachedTo(entity.scopeKind, entity.scopeSlug)?.workflow.slug ??
+    null
+  );
 }

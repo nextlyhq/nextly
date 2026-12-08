@@ -618,7 +618,11 @@ async function withdrawUnderDefinition(
   );
 }
 
-/** Whether the database holds the review states table: none before its migrations. */
+/**
+ * Whether the database holds the review states table as this release reads it: none before its
+ * migrations, and none to read before `nextly migrate` adds its `workflow` column, which every
+ * read of the table names.
+ */
 async function reviewStatesTableExists(
   adapter: DrizzleAdapter
 ): Promise<boolean> {
@@ -627,7 +631,7 @@ async function reviewStatesTableExists(
     adapter.getCapabilities().dialect,
     [REVIEW_STATES_TABLE]
   );
-  return live.has(REVIEW_STATES_TABLE);
+  return live.get(REVIEW_STATES_TABLE)?.has("workflow") === true;
 }
 
 /**

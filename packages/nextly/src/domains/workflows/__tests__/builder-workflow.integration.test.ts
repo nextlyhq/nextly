@@ -52,6 +52,7 @@ import type { CollectionsHandler } from "../../../services/collections-handler";
 import type { CollectionService } from "../../collections/services/collection-service";
 import { defineWorkflow } from "../define-workflow";
 import { workflowDefinitionHash } from "../hash";
+import { restampReviewStates } from "../review-state-repository";
 import {
   workflowAttachedTo,
   workflowFallbackOf,
@@ -129,6 +130,20 @@ const memos = defineCollection({
   fields: [text({ name: "title" })],
 });
 
+/** The built-in Review's definition under another slug: its definition hash is Review's. */
+const echo = reviewWorkflow({ slug: "echo" });
+
+/** A code collection, attached in one configuration to `desk` and in the next to `echo`. */
+const CODED = "bw_coded";
+const coded = (workflow: ReturnType<typeof reviewWorkflow>) =>
+  defineCollection({
+    slug: CODED,
+    status: true,
+    versions: { drafts: true },
+    workflow,
+    fields: [text({ name: "title" })],
+  });
+
 type Doc = Record<string, unknown>;
 
 let current: TestNextly | undefined;
@@ -159,12 +174,23 @@ const logger = {
 /** Boots with Memos (on `legal`) in code, and, where `withLegal` is false, without either. */
 async function boot(
   dialect: TestDialect,
-  options: { adapter?: TestNextly["adapter"]; withLegal?: boolean } = {}
+  options: {
+    adapter?: TestNextly["adapter"];
+    withLegal?: boolean;
+    /** Code collections beside Memos and Twins. */
+    alsoCollections?: ReturnType<typeof defineCollection>[];
+    /** The workflows the configuration lists. */
+    workflows?: ReturnType<typeof reviewWorkflow>[];
+  } = {}
 ): Promise<TestNextly> {
   current = await createTestNextly({
     dialect,
     logger: logger as never,
-    collections: options.withLegal === false ? [] : [memos, twins],
+    collections: [
+      ...(options.withLegal === false ? [] : [memos, twins]),
+      ...(options.alsoCollections ?? []),
+    ],
+    ...(options.workflows ? { workflows: options.workflows } : {}),
     ...(options.adapter ? { adapter: options.adapter } : {}),
   });
   expect(current.adapter.dialect).toBe(dialect);
@@ -174,7 +200,9 @@ async function boot(
 }
 
 /** Boots again on the same database, as a deploy's start does (SQLite only). */
-async function redeploy(options: { withLegal?: boolean } = {}) {
+async function redeploy(
+  options: Omit<Parameters<typeof boot>[1] & object, "adapter"> = {}
+) {
   const adapter = app().adapter;
   clearServices();
   vi.unstubAllEnvs();
@@ -309,6 +337,28 @@ async function take(
     ],
     caller,
   });
+}
+
+/** A draft of `slug` submitted and approved by Rita, who holds `approve` on it. */
+async function approvedDraft(slug: string): Promise<string> {
+  const rita = await person(app(), `rita-${slug}`, [["approve", slug]]);
+  const id = await draftOf(slug);
+  await take(slug, id, "submit", { kind: "system" });
+  await take(slug, id, "approve", rita);
+  expect(
+    (await stateOf(app(), partOf(slug, id, null)))?.approval
+  ).not.toBeNull();
+  return id;
+}
+
+/** The workflow slug the part's stored review state was written under, as the row holds it. */
+async function stampOf(slug: string, id: string): Promise<unknown> {
+  const rows = await (
+    app().adapter as unknown as DrizzleAdapter
+  ).executeQuery<Doc>(
+    `SELECT workflow FROM nextly_review_states WHERE scope_slug = '${slug}' AND entry_id = '${id}'`
+  );
+  return rows[0]?.workflow;
 }
 
 /** Each door the publish gate guards, publishing a whole document of `slug`. */
@@ -473,6 +523,83 @@ describe.each(getConfiguredTestDialects())(
       expect(workflowAttachedTo("collection", NEWS)?.workflow.slug).toBe(
         "review"
       );
+    });
+
+    it("withdraws an approval when the collection changes to a workflow of another slug with the same definition", async () => {
+      expect(workflowDefinitionHash(echo)).toBe(
+        workflowDefinitionHash(reviewWorkflow())
+      );
+      await boot(dialect, { workflows: [echo] });
+      await builderCollection(NEWS, {
+        status: true,
+        versions: true,
+        workflow: "review",
+      });
+      const id = await approvedDraft(NEWS);
+
+      await builderUpdate(NEWS, { workflow: "echo" });
+
+      expect(workflowAttachedTo("collection", NEWS)?.workflow.slug).toBe(
+        "echo"
+      );
+      expect(await stateOf(app(), partOf(NEWS, id, null))).toBeNull();
+      expect(
+        (await workflowEvents(app(), NEWS, id)).map(event => event.kind)
+      ).toContain("workflow-detached");
+      expect(await refusedBy(() => DOORS[0]!.publish(NEWS, id))).toBe(true);
+      expect(await storedStatus(NEWS, id)).not.toBe("published");
+    });
+
+    it("keeps an approval when the same workflow is saved again", async () => {
+      await boot(dialect, { workflows: [echo] });
+      await builderCollection(NEWS, {
+        status: true,
+        versions: true,
+        workflow: "review",
+      });
+      const id = await approvedDraft(NEWS);
+
+      await builderUpdate(NEWS, { workflow: "review" });
+
+      expect(
+        (await stateOf(app(), partOf(NEWS, id, null)))?.approval
+      ).not.toBeNull();
+      await DOORS[0]!.publish(NEWS, id);
+      expect(await storedStatus(NEWS, id)).toBe("published");
+    });
+
+    it("records on every review-state write the workflow it was written under", async () => {
+      await boot(dialect);
+      await builderCollection(NEWS, {
+        status: true,
+        versions: true,
+        workflow: "review",
+      });
+      const db = app().adapter as unknown as DrizzleAdapter;
+      const clear = (id: string) =>
+        db.executeQuery(
+          `UPDATE nextly_review_states SET workflow = NULL WHERE entry_id = '${id}'`
+        );
+      const rita = await person(app(), "rita", [["approve", NEWS]]);
+      const id = await draftOf(NEWS);
+
+      // A part's first review state.
+      await take(NEWS, id, "submit", { kind: "system" });
+      expect(await stampOf(NEWS, id)).toBe("review");
+      // A step on a state that holds none yet.
+      await clear(id);
+      await take(NEWS, id, "approve", rita);
+      expect(await stampOf(NEWS, id)).toBe("review");
+      // A definition's states pointed at another hash.
+      await clear(id);
+      const hash = workflowDefinitionHash(reviewWorkflow());
+      await restampReviewStates(
+        db,
+        { scopeKind: "collection", scopeSlug: NEWS },
+        hash,
+        hash
+      );
+      expect(await stampOf(NEWS, id)).toBe("review");
     });
 
     it("refuses a save naming a workflow the site does not define, and writes nothing", async () => {
@@ -658,6 +785,43 @@ describe.skipIf(!getConfiguredTestDialects().includes("sqlite"))(
           reason: "missing",
         });
       }
+    });
+
+    it("withdraws an approval when a restart attaches a code collection to a workflow of another slug with the same definition", async () => {
+      const desk = reviewWorkflow({ slug: "desk" });
+      expect(workflowDefinitionHash(desk)).toBe(workflowDefinitionHash(echo));
+      await boot("sqlite", { alsoCollections: [coded(desk)] });
+      const id = await approvedDraft(CODED);
+
+      await redeploy({ alsoCollections: [coded(echo)] });
+
+      expect(workflowAttachedTo("collection", CODED)?.workflow.slug).toBe(
+        "echo"
+      );
+      expect(await stateOf(app(), partOf(CODED, id, null))).toBeNull();
+      expect(await refusedBy(() => DOORS[0]!.publish(CODED, id))).toBe(true);
+    });
+
+    it("withdraws nothing on an upgrade, where every review state records no workflow yet", async () => {
+      await boot("sqlite");
+      await builderCollection(NEWS, {
+        status: true,
+        versions: true,
+        workflow: "review",
+      });
+      const id = await approvedDraft(NEWS);
+      // A review state written before the release that records the workflow.
+      await (app().adapter as unknown as DrizzleAdapter).executeQuery(
+        "UPDATE nextly_review_states SET workflow = NULL"
+      );
+
+      await redeploy();
+
+      expect(
+        (await stateOf(app(), partOf(NEWS, id, null)))?.approval
+      ).not.toBeNull();
+      await DOORS[0]!.publish(NEWS, id);
+      expect(await storedStatus(NEWS, id)).toBe("published");
     });
 
     it("starts with no workflow where the collection no longer keeps drafts", async () => {
