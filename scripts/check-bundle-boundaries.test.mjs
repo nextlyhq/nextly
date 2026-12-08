@@ -115,6 +115,29 @@ describe("a boundary", () => {
     expect(boundaryProblems(ENGINE, base)).toEqual([]);
   });
 
+  /* The bundler may put a lazy loader in a chunk an entry loads up front; calling it is what loads the dependency. */
+  it("holds when a chunk an entry loads up front reaches the dependency only through import()", () => {
+    pkg({
+      "index.mjs": 'import { load } from "./loader.mjs"; export { load };',
+      "loader.mjs":
+        'async function load() { return (await import("engine/icons")).set; } export { load };',
+      ...CLEAN_TYPES,
+    });
+    expect(boundaryProblems(ENGINE, base)).toEqual([]);
+  });
+
+  it("fails when a chunk an entry loads up front imports the dependency as well as loading it lazily", () => {
+    pkg({
+      "index.mjs": 'import "./loader.mjs";',
+      "loader.mjs":
+        'import { X } from "engine"; export const load = () => import("engine/icons"); export { X };',
+      ...CLEAN_TYPES,
+    });
+    expect(boundaryProblems(ENGINE, base)).toEqual([
+      expect.stringMatching(/^dist\/loader\.mjs carries the engine/),
+    ]);
+  });
+
   it("fails when an entry statically reaches a chunk that imports the dependency", () => {
     pkg({
       "index.mjs": 'import "./shared.mjs";',

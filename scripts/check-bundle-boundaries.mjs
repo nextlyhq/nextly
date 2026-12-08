@@ -7,14 +7,15 @@
  * - No chunk a published browser entry loads before it renders carries the dependency. "Before
  *   it renders" is the static import closure of every entry the package's `exports` map names; a
  *   chunk reached only through a dynamic `import()` is loaded by the view that needs it.
- * - Some chunk the package ships does carry it. Without this the first check passes on a build
+ * - Some chunk the package ships does carry it, or loads it lazily. Without this the first check passes on a build
  *   that dropped the dependency, or on a marker that no longer matches it, and says nothing.
  * - No declaration file in the named directories imports or names it, so no published type
  *   reaches the dependency's types.
  *
  * A chunk carries a dependency when it imports the dependency's specifier (the dependency left
  * external) or holds its marker, a string literal the dependency's own code always contains (the
- * dependency bundled in, where minifying has removed every module name).
+ * dependency bundled in, where minifying has removed every module name). A dynamic `import()` of
+ * the specifier is a lazy load, not a carry: it ships the dependency without loading it early.
  *
  * A dependency that is never shipped names the packages whose builds must not carry it at all:
  * no chunk, eager or lazy, imports it or holds its marker, and no declaration file names it. Its
@@ -200,11 +201,42 @@ export function eagerChunks(graph, entries) {
   return seen;
 }
 
-/** Whether a chunk carries the boundary's dependency, imported or bundled in. */
+/**
+ * The module specifiers a built chunk names, split by how it loads them: `eager` for imports and
+ * re-exports, which run before the chunk does, and `lazy` for a dynamic `import()` of a literal,
+ * which runs only when the code holding it is called.
+ */
+export function chunkSpecifiers(code, fileName) {
+  const eager = new Set();
+  const lazy = new Set();
+  walk(parseSource(code, fileName).program, node => {
+    const source = literalText(node.source);
+    if (!source) return;
+    if (node.type === "ImportExpression") lazy.add(source);
+    else if (/^(Import|Export\w*)Declaration$/.test(node.type))
+      eager.add(source);
+  });
+  return { eager, lazy };
+}
+
+/**
+ * Whether a chunk carries the boundary's dependency, imported or bundled in. A dynamic `import()`
+ * of the dependency does not carry it: the dependency is fetched when that code runs, which is
+ * how a view loads it lazily, even when the bundler places the loader in a chunk an entry loads
+ * before it renders.
+ */
 export function carries(chunk, boundary, fileName) {
   if (chunk.includes(boundary.marker)) return true;
   if (!chunk.includes(boundary.specifier)) return false;
-  return [...specifiersOf(chunk, fileName)].some(source =>
+  return [...chunkSpecifiers(chunk, fileName).eager].some(source =>
+    names(source, boundary.specifier)
+  );
+}
+
+/** Whether a chunk loads the boundary's dependency through a dynamic `import()` of it. */
+export function loadsLazily(chunk, boundary, fileName) {
+  if (!chunk.includes(boundary.specifier)) return false;
+  return [...chunkSpecifiers(chunk, fileName).lazy].some(source =>
     names(source, boundary.specifier)
   );
 }
@@ -239,7 +271,14 @@ export function boundaryProblems(boundary, base = root) {
       rel =>
         `dist/${rel} carries the ${boundary.name} (${boundary.specifier}) and an entry loads it before rendering`
     );
-  if (carrying.length === 0) {
+  // Shipping the dependency means carrying it in some chunk or loading it lazily from one; a build
+  // with neither has dropped it, or its marker no longer matches.
+  const shipped =
+    carrying.length > 0 ||
+    [...graph.values()].some(chunk =>
+      loadsLazily(chunk.code, boundary, chunk.file)
+    );
+  if (!shipped) {
     problems.push(
       `no chunk of ${boundary.packageDir}/dist carries the ${boundary.name}: is "${boundary.marker}" still its marker?`
     );

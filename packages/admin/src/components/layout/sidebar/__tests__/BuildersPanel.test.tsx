@@ -2,8 +2,7 @@
  * The Builders panel: every collection, Single and field group under its
  * heading, User fields as a fourth, a find box that narrows every group, how
  * many places use each field group, the open entity marked, each plugin's
- * entities folded under the plugin and read-only, and the schema changes for
- * a super admin once that page exists.
+ * entities folded under the plugin and read-only.
  */
 import {
   cleanup,
@@ -17,7 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AdminBranding } from "@admin/types/branding";
 
-const { branding, status, reads, who, routes } = vi.hoisted(() => ({
+const { branding, status, reads, routes } = vi.hoisted(() => ({
   branding: {
     plugins: [
       {
@@ -32,16 +31,12 @@ const { branding, status, reads, who, routes } = vi.hoisted(() => ({
   status: { isUnavailable: false, retry: () => undefined },
   /** How many times each list was asked for, to see which reads ran. */
   reads: { singles: 0, fieldGroups: 0 },
-  who: { isSuperAdmin: false },
   routes: {} as Record<string, unknown>,
 }));
 
 vi.mock("@admin/context/providers/BrandingProvider", () => ({
   useBranding: () => branding,
   useBrandingStatus: () => status,
-}));
-vi.mock("@admin/hooks/useCurrentUserPermissions", () => ({
-  useCurrentUserPermissions: () => who,
 }));
 vi.mock("@admin/pages/registry", () => ({ routeConfig: routes }));
 vi.mock("@admin/components/features/dashboard/PluginMenuItems", () => ({
@@ -94,7 +89,6 @@ beforeEach(() => {
   status.isUnavailable = false;
   reads.singles = 0;
   reads.fieldGroups = 0;
-  who.isSuperAdmin = false;
   for (const key of Object.keys(routes)) delete routes[key];
   // The user fields route as the table declares it: a Builder route, opened
   // with the settings read grant.
@@ -284,42 +278,6 @@ describe("the Builders panel", () => {
     expect(
       within(group("Field groups")).queryByRole("link", { name: /^New/ })
     ).toBeNull();
-  });
-});
-
-describe("the panel's Schema changes link", () => {
-  it("is drawn for a super admin once a page answers at its address", () => {
-    who.isSuperAdmin = true;
-    routes["/admin/builder/schema-changes"] = {};
-    renderPanel();
-    expect(
-      screen.getByRole("link", { name: "Schema changes" }).getAttribute("href")
-    ).toBe("/admin/builder/schema-changes");
-  });
-
-  it("is not drawn for an admin who is not a super admin", () => {
-    routes["/admin/builder/schema-changes"] = {};
-    renderPanel();
-    expect(screen.queryByRole("link", { name: "Schema changes" })).toBeNull();
-  });
-
-  it("is named by the find box like any entity", () => {
-    who.isSuperAdmin = true;
-    routes["/admin/builder/schema-changes"] = {};
-    renderPanel();
-    const find = screen.getByRole("textbox", {
-      name: "Find a collection, Single or field group",
-    });
-    fireEvent.change(find, { target: { value: "posts" } });
-    expect(screen.queryByRole("link", { name: "Schema changes" })).toBeNull();
-    fireEvent.change(find, { target: { value: "schema" } });
-    expect(screen.getByRole("link", { name: "Schema changes" })).toBeTruthy();
-  });
-
-  it("is not drawn while no page answers at its address", () => {
-    who.isSuperAdmin = true;
-    renderPanel();
-    expect(screen.queryByRole("link", { name: "Schema changes" })).toBeNull();
   });
 });
 
