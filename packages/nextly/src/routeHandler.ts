@@ -121,6 +121,7 @@ import { handleScheduledWorkRequest } from "./api/scheduled-work";
 import { getSchemaJournal } from "./api/schema-journal";
 import { getTranslationQueue } from "./api/translation-queue";
 import { getTranslationWorklist } from "./api/translations";
+import { getUsageData, updateUsageData } from "./api/usage-data";
 import {
   deleteWidgetLayout,
   getWidgetLayout,
@@ -459,6 +460,8 @@ export const DIRECT_DISPATCH_SERVICES: ReadonlySet<string> = new Set<string>([
   "ai",
   "jobs",
   "generalSettings",
+  // The usage-data switch (`/api/usage-data`).
+  "usageData",
   "languages",
   "previewLinks",
   "previewUrl",
@@ -528,6 +531,24 @@ async function handleGeneralSettingsRequest(
         status: 405,
         headers: { "Content-Type": "application/json" },
       });
+  }
+}
+
+/**
+ * Delegate a usage-data request to its handler, which manages its own auth
+ * and body (`/api/usage-data`, @experimental).
+ */
+async function handleUsageDataRequest(
+  req: Request,
+  httpMethod: string
+): Promise<Response> {
+  switch (httpMethod) {
+    case "GET":
+      return getUsageData(req);
+    case "PATCH":
+      return updateUsageData(req);
+    default:
+      return methodNotAllowed(req, ["GET", "PATCH"]);
   }
 }
 
@@ -1892,6 +1913,11 @@ async function serveServiceRequest(
   // ==================== GENERAL SETTINGS DIRECT DISPATCH ====================
   if (service === "generalSettings") {
     return handleGeneralSettingsRequest(req, httpMethod);
+  }
+
+  // ==================== USAGE DATA DIRECT DISPATCH ====================
+  if (service === "usageData") {
+    return handleUsageDataRequest(req, httpMethod);
   }
 
   // ==================== DASHBOARD DIRECT DISPATCH ====================
