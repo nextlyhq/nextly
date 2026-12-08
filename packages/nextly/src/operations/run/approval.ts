@@ -46,6 +46,12 @@ export interface ApprovalQuestion {
   readonly triggers: readonly OperationTrigger[];
   /** The plan's ID, or null for a read that has no plan. */
   readonly planId: string | null;
+  /**
+   * Whether only the plan is asked for, not the run: a dry run, or a bound
+   * run whose plan changed. The rules answer as for the run itself, and must
+   * not start an approval request for it.
+   */
+  readonly dryRun: boolean;
 }
 
 /**

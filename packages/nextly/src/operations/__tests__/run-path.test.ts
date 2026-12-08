@@ -20,10 +20,12 @@
  *   fresh plan, while one whose target did not change runs (the control that
  *   tells a working check from one that always refuses).
  */
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CliError } from "../../cli/errors/cli-error";
-import type { Door, OperationDefinition } from "../definition";
+import { NextlyError } from "../../errors/nextly-error";
+import type { Nextly } from "../../direct-api/nextly";
+import type { Door, OperationAccess, OperationDefinition } from "../definition";
 import { assembleOperationList, type OperationList } from "../list";
 import {
   LOCAL_AND_DEPLOY_APPROVALS,
@@ -519,6 +521,80 @@ describe("access checks are never off", () => {
   );
 });
 
+describe("the site's data handed to the operation's code", () => {
+  /** Handles that record the access each was asked for, and hand back a marker. */
+  function recordingSite() {
+    const asked: OperationAccess[] = [];
+    return {
+      asked,
+      forAccess: vi.fn((access: OperationAccess) => {
+        asked.push(access);
+        return { nextly: { marker: access.kind } as unknown as Nextly };
+      }),
+    };
+  }
+
+  it("is the door's handle for the access the run path decided, given to the plan and the run alike", async () => {
+    const site = recordingSite();
+    const caller = personCaller(world, ALL_PERMISSIONS);
+    await list.run(
+      {
+        operation: "posts.publish",
+        input: { id: "128" },
+        door: "local",
+        caller,
+      },
+      { approval: recordingRules(world), site }
+    );
+    expect(site.asked).toEqual([{ kind: "person", person: caller.person }]);
+    const planContext = spiesOf(fixtures.publish).plan?.mock.calls[0][0];
+    const runContext = spiesOf(fixtures.publish).run.mock.calls[0][0];
+    expect(planContext.site).toEqual({ nextly: { marker: "person" } });
+    expect(runContext.site).toBe(planContext.site);
+  });
+
+  it("is asked for maintenance with the maintenance access, and never for project work, which gets none", async () => {
+    const site = recordingSite();
+    await list.run(
+      { operation: "migrate", input: {}, door: "local", caller: NO_ONE },
+      { approval: recordingRules(world), site }
+    );
+    await list.run(
+      { operation: "types.generate", input: {}, door: "local", caller: NO_ONE },
+      { approval: recordingRules(world), site }
+    );
+    expect(site.asked).toMatchObject([{ kind: "maintenance", by: null }]);
+    expect(spiesOf(fixtures.types).run.mock.calls[0][0].site).toBeNull();
+  });
+
+  it("is never asked for before the access is decided, nor for a refused run", async () => {
+    const site = recordingSite();
+    await list.run(
+      {
+        operation: "posts.publish",
+        input: { id: "128" },
+        door: "local",
+        caller: personCaller(world, []),
+      },
+      { approval: recordingRules(world), site }
+    );
+    expect(site.forAccess).not.toHaveBeenCalled();
+  });
+
+  it("is null where the door gives none", async () => {
+    await list.run(
+      {
+        operation: "posts.publish",
+        input: { id: "128" },
+        door: "local",
+        caller: personCaller(world, ALL_PERMISSIONS),
+      },
+      { approval: recordingRules(world) }
+    );
+    expect(spiesOf(fixtures.publish).run.mock.calls[0][0].site).toBeNull();
+  });
+});
+
 describe("who may ask through which door", () => {
   /** `op` as the run path reads it, declared on `doors`. */
   function onDoors(op: OperationDefinition, doors: Door[]): RunnableOperation {
@@ -680,9 +756,10 @@ describe("a dry run", () => {
     expect(outcome.plan?.id).toMatch(UUID_V7);
     expect(outcome.plan?.fingerprint).toMatch(/^sha256:[0-9a-f]{64}$/);
     expect(spiesOf(fixtures.publish).run).not.toHaveBeenCalled();
-    // The rules are asked the same question a real run would ask them.
+    // The rules are asked the question a real run would ask them, marked as
+    // a dry run so they start no approval request for it.
     expect(rules.questions).toMatchObject([
-      { operation: { id: "posts.publish" }, level: "change" },
+      { operation: { id: "posts.publish" }, level: "change", dryRun: true },
     ]);
     expect(world.posts.get("128")?.status).toBe("draft");
   });
@@ -766,7 +843,9 @@ describe("the approval rules", () => {
       ["posts.update", "change", false, 0],
     ]);
     expect(
-      rules.questions.every(q => q.door === "local" && q.caller === "person")
+      rules.questions.every(
+        q => q.door === "local" && q.caller === "person" && !q.dryRun
+      )
     ).toBe(true);
     expect(rules.questions[2].planId).toMatch(UUID_V7);
   });
@@ -938,7 +1017,7 @@ describe("a run bound to a plan", () => {
     expect(world.posts.get("128")?.status).toBe("published");
   });
 
-  it("changes nothing when its target was edited since, with exit 2 and no plan or target in the refusal", async () => {
+  it("changes nothing when its target was edited since, returning the fresh plan with exit 2 where a dry run would be allowed", async () => {
     const planned = await planOf();
     const post = world.posts.get("128");
     if (post) post.title = "Spring menu (edited)";
@@ -946,11 +1025,34 @@ describe("a run bound to a plan", () => {
     const outcome = await pending;
     expect(outcome).toMatchObject({ status: "refused", exitCode: 2 });
     expect(codeOf(outcome)).toBe("OPERATION_PLAN_CHANGED");
-    expect(outcome.plan).toBeUndefined();
-    expect(wordsOf(outcome)).not.toContain("Spring menu");
+    expect(outcome.plan?.fingerprint).not.toBe(planned.fingerprint);
+    expect(outcome.plan?.id).not.toBe(planned.id);
+    expect(outcome.plan?.target).toMatchObject({
+      title: "Spring menu (edited)",
+    });
     expect(spiesOf(fixtures.publish).run).not.toHaveBeenCalled();
-    expect(rules.decide).toHaveBeenCalledTimes(1);
+    // Asked once, as a dry run of the same request would ask, and never
+    // allowed to go on to the run.
+    expect(rules.questions).toMatchObject([{ dryRun: true }]);
     expect(world.posts.get("128")?.status).toBe("draft");
+  });
+
+  it("returns no fresh plan, and the rules' own refusal, where a dry run of the same request would be refused", async () => {
+    const outcome = await list.run(
+      {
+        operation: "posts.retitle",
+        input: { id: "128", title: "Summer" },
+        door: "site",
+        caller: personCaller(world, ALL_PERMISSIONS),
+        boundTo: { planId: "p", fingerprint: "sha256:00" },
+      },
+      { approval: LOCAL_AND_DEPLOY_APPROVALS }
+    );
+    expect(outcome).toMatchObject({ status: "refused", exitCode: 2 });
+    expect(codeOf(outcome)).toBe("APPROVALS_NOT_AVAILABLE");
+    expect(outcome.plan).toBeUndefined();
+    expect(JSON.stringify(outcome)).not.toContain("Spring menu");
+    expect(spiesOf(fixtures.retitle).run).not.toHaveBeenCalled();
   });
 
   it("changes nothing when what it would set off changed since, its target the same", async () => {
@@ -968,6 +1070,35 @@ describe("a run bound to a plan", () => {
     const outcome = await boundRun(planned, { id: "129" }).outcome;
     expect(codeOf(outcome)).toBe("OPERATION_PLAN_CHANGED");
     expect(world.posts.get("129")?.status).toBe("draft");
+  });
+
+  it("changes nothing when the owning service finds the target changed inside its own transaction, returning the fresh plan", async () => {
+    const planned = await planOf();
+    // The service's own check, as a save handed an old version answers it,
+    // after the run path's comparison passed: an edit in between.
+    spiesOf(fixtures.publish).run.mockImplementationOnce(() => {
+      const post = world.posts.get("128");
+      if (post) post.title = "Edited meanwhile";
+      return Promise.reject(
+        new NextlyError({
+          code: "STALE_VERSION",
+          publicMessage: "This entry changed since it was read.",
+        })
+      );
+    });
+    const outcome = await boundRun(planned).outcome;
+    expect(outcome).toMatchObject({ status: "refused", exitCode: 2 });
+    expect(codeOf(outcome)).toBe("OPERATION_PLAN_CHANGED");
+    expect(outcome.plan?.target).toMatchObject({ title: "Edited meanwhile" });
+    expect(outcome.plan?.fingerprint).not.toBe(planned.fingerprint);
+  });
+
+  it("ends any other failure of the owning service as a failure, with exit 1 (control)", async () => {
+    spiesOf(fixtures.publish).run.mockImplementationOnce(() =>
+      Promise.reject(NextlyError.conflict({ message: "Another conflict." }))
+    );
+    const outcome = await boundRun(await planOf()).outcome;
+    expect(outcome).toMatchObject({ status: "failed", exitCode: 1 });
   });
 
   it("is refused with exit 1 for a read, which has no plan to bind to", async () => {
@@ -1069,6 +1200,50 @@ describe("an operation's own code going wrong", () => {
     expect(post.status).toBe("published");
     expect(outcome.plan?.target).toMatchObject({ status: "draft" });
     expect(outcome.plan?.triggers).toEqual([{ kind: "webhook", count: 1 }]);
+  });
+
+  it("ends a run whose approval rules throw with exit 1, running nothing and returning no plan", async () => {
+    const error = new Error("rules unreachable");
+    const outcome = await list.run(
+      {
+        operation: "posts.publish",
+        input: { id: "128" },
+        door: "local",
+        caller: personCaller(world, ALL_PERMISSIONS),
+      },
+      {
+        approval: {
+          decide: () => Promise.reject(error),
+        },
+      }
+    );
+    expect(outcome).toMatchObject({ status: "failed", exitCode: 1, error });
+    expect(outcome.plan).toBeUndefined();
+    expect(spiesOf(fixtures.publish).run).not.toHaveBeenCalled();
+  });
+
+  it("keeps bytes the plan read as read, though the operation's code changes them afterwards", async () => {
+    const hash = Uint8Array.from([1, 2, 3]);
+    spiesOf(fixtures.publish).plan?.mockImplementationOnce(() =>
+      Promise.resolve({ steps: ["Publish"], triggers: [], target: { hash } })
+    );
+    spiesOf(fixtures.publish).run.mockImplementationOnce(() => {
+      hash[0] = 9;
+      return Promise.resolve({ id: "128" });
+    });
+    const outcome = await list.run(
+      {
+        operation: "posts.publish",
+        input: { id: "128" },
+        door: "local",
+        caller: personCaller(world, ALL_PERMISSIONS),
+      },
+      { approval: recordingRules(world) }
+    );
+    expect(outcome).toMatchObject({ status: "done", exitCode: 0 });
+    expect(Array.from(outcome.plan?.target.hash as Uint8Array)).toEqual([
+      1, 2, 3,
+    ]);
   });
 
   it("ends a run that throws with exit 1 and its error", async () => {

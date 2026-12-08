@@ -12,6 +12,8 @@
  * @module operations/definition
  * @experimental
  */
+import type { Nextly } from "../direct-api/nextly";
+
 import type {
   SchemaInput,
   SchemaOutput,
@@ -272,14 +274,35 @@ export interface OperationPlan extends OperationPlanDraft {
 }
 
 /**
- * What an operation's own code is given: the door the run came through and
- * how it may reach the site's data.
+ * How an operation's own code reaches the site's data: the Direct API, as
+ * the access the run path decided allows, made by the door the run came
+ * through.
+ *
+ * @experimental
+ */
+export interface OperationSite {
+  /**
+   * Checked as the person for `person` access; trusted only for
+   * `maintenance`, the one kind that runs without access checks and reaches
+   * site data.
+   */
+  readonly nextly: Nextly;
+}
+
+/**
+ * What an operation's own code is given: the door the run came through, how
+ * it may reach the site's data, and the handle to reach it with.
  *
  * @experimental
  */
 export interface OperationContext {
   readonly door: Door;
   readonly access: OperationAccess;
+  /**
+   * The site's data, or null for project work, which reaches none, and on a
+   * door that gives none.
+   */
+  readonly site: OperationSite | null;
 }
 
 /**
