@@ -44,9 +44,10 @@ const ADMIN_ONLY_KEYS = [
 export function withoutAdminMediaFields<T extends object>(
   row: T
 ): Omit<T, AdminOnlyField> {
-  const rest: Record<string, unknown> = { ...row };
-  for (const key of ADMIN_ONLY_KEYS) delete rest[key];
-  return rest as Omit<T, AdminOnlyField>;
+  const dropped = new Set<string>(ADMIN_ONLY_KEYS);
+  return Object.fromEntries(
+    Object.entries(row).filter(([key]) => !dropped.has(key))
+  ) as Omit<T, AdminOnlyField>;
 }
 
 /**
