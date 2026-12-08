@@ -2106,6 +2106,15 @@ jobs:
         env:
           E2E_FOLDED_BLOCKS_ONLY: "1"
 
+      # The spec of the site default's first fill, by itself, on a site where
+      # that fill is still to come: every run above spends it as it starts
+      # (see FIRST_FILL_SPECS in e2e/playwright.config.ts).
+      - name: Run the browser test of the site default's first fill
+        if: ${{ !cancelled() && matrix.specs == 'modes' }}
+        run: pnpm --filter @nextlyhq/e2e test:e2e
+        env:
+          E2E_FIRST_FILL_ONLY: "1"
+
       # One report per part, named by it: artifact names are unique in a run.
       - name: Upload report
         if: ${{ !cancelled() }}

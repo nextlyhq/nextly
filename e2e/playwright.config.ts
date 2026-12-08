@@ -162,6 +162,18 @@ const FOLDED_BLOCKS_SPECS = ["**/*-folded-blocks.spec.ts"];
 const FOLDED_BLOCKS_ONLY = process.env.E2E_FOLDED_BLOCKS_ONLY === "1";
 
 /**
+ * The spec of the site default's first fill: the first header or footer an
+ * author publishes takes the starter's place in the default, once per site.
+ * Every other run spends that fill as it starts (`global-setup`), so no
+ * spec's seeded header changes the default another reads; this one runs by
+ * itself (`E2E_FIRST_FILL_ONLY=1`), on a site where the fill is still to come.
+ */
+const FIRST_FILL_SPECS = ["**/builder-first-header-fills-default.spec.ts"];
+
+/** Only the spec of the site default's first fill. */
+const FIRST_FILL_ONLY = process.env.E2E_FIRST_FILL_ONLY === "1";
+
+/**
  * The page builder's specs (`builder-*`, so a new one joins them). They are
  * about two fifths of the suite's tests and most of its time, since each one
  * opens the editor, so CI runs them apart from the rest, and shards each
@@ -198,7 +210,8 @@ if (
   (DEV_SPECS_ONLY ||
     HEADER_FOOTER_IN_CODE_ONLY ||
     LANGUAGES_UNLOCKED_ONLY ||
-    FOLDED_BLOCKS_ONLY)
+    FOLDED_BLOCKS_ONLY ||
+    FIRST_FILL_ONLY)
 ) {
   throw new Error(
     "E2E_PAGE_BUILDER_SPECS=only cannot be combined with a run of one mode's specs"
@@ -219,9 +232,11 @@ const RUN_OUTPUT = DEV_SPECS_ONLY
       ? "languages-unlocked"
       : FOLDED_BLOCKS_ONLY
         ? "folded-blocks"
-        : EVERY_DIALECT_ONLY
-          ? E2E_DATABASE.dialect
-          : "suite";
+        : FIRST_FILL_ONLY
+          ? "first-fill"
+          : EVERY_DIALECT_ONLY
+            ? E2E_DATABASE.dialect
+            : "suite";
 
 /**
  * The commands that start each server, after the database is emptied.
@@ -265,6 +280,7 @@ export default defineConfig({
     ...(HEADER_FOOTER_IN_CODE_ONLY ? [] : HEADER_FOOTER_IN_CODE_SPECS),
     ...(LANGUAGES_UNLOCKED_ONLY ? [] : LANGUAGES_UNLOCKED_SPECS),
     ...(FOLDED_BLOCKS_ONLY ? [] : FOLDED_BLOCKS_SPECS),
+    ...(FIRST_FILL_ONLY ? [] : FIRST_FILL_SPECS),
     ...(PAGE_BUILDER_SELECTION === "without" ? PAGE_BUILDER_SPECS : []),
   ],
   ...(PAGE_BUILDER_SELECTION === "only"
@@ -276,6 +292,7 @@ export default defineConfig({
     : {}),
   ...(LANGUAGES_UNLOCKED_ONLY ? { testMatch: LANGUAGES_UNLOCKED_SPECS } : {}),
   ...(FOLDED_BLOCKS_ONLY ? { testMatch: FOLDED_BLOCKS_SPECS } : {}),
+  ...(FIRST_FILL_ONLY ? { testMatch: FIRST_FILL_SPECS } : {}),
   ...(EVERY_DIALECT_ONLY ? { grep: new RegExp(EVERY_DIALECT) } : {}),
   outputDir: `./.playwright/results/${RUN_OUTPUT}`,
 
