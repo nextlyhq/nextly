@@ -118,26 +118,41 @@ function targetVersionIn(
   bounds: Bounds,
   call: string,
   args: Record<string, unknown>
-): "data" | "call" | "none" | undefined {
+): VersionCarrier | undefined {
   const version = bounds.version;
   if (version === undefined) return undefined;
   if ("single" in version) {
-    if (call === "updateSingle" && args.slug === version.single) return "data";
-    // A restore of the Single takes its version beside its other options.
-    return call === "versions.restore" && args.single === version.single
-      ? "call"
+    return args.single === version.single || args.slug === version.single
+      ? SINGLE_CARRIERS.get(call)
       : undefined;
   }
-  if (
-    args.collection !== version.collection ||
-    String(args.id) !== version.id
-  ) {
-    return undefined;
-  }
-  if (["update", "publish", "unpublish"].includes(call)) return "data";
-  if (call === "versions.restore") return "call";
-  return call === "delete" ? "none" : undefined;
+  return args.collection === version.collection &&
+    String(args.id) === version.id
+    ? ENTRY_CARRIERS.get(call)
+    : undefined;
 }
+
+/** Where a write carries the version of what it writes (`targetVersionIn`). */
+type VersionCarrier = "data" | "call" | "none";
+
+/**
+ * For a Single: its update, and a restore of it, which takes the version
+ * beside its options. A map, so a call named like something every object
+ * inherits (`constructor`) answers nothing.
+ */
+const SINGLE_CARRIERS: ReadonlyMap<string, VersionCarrier> = new Map([
+  ["updateSingle", "data"],
+  ["versions.restore", "call"],
+]);
+
+/** For an entry: its saves, a restore of it, and a delete, which takes no version. */
+const ENTRY_CARRIERS: ReadonlyMap<string, VersionCarrier> = new Map([
+  ["update", "data"],
+  ["publish", "data"],
+  ["unpublish", "data"],
+  ["versions.restore", "call"],
+  ["delete", "none"],
+]);
 
 /** The calls that can write entries of a collection the way they choose them. */
 const COLLECTION_WRITES: ReadonlySet<string> = new Set([
@@ -148,6 +163,14 @@ const COLLECTION_WRITES: ReadonlySet<string> = new Set([
   "bulkDelete",
   "versions.restore",
 ]);
+
+/** The entry a call names by a non-empty `id`, or undefined. */
+function namedId(args: Record<string, unknown>): string | undefined {
+  const id = args.id;
+  if (typeof id !== "string" && typeof id !== "number") return undefined;
+  const text = String(id);
+  return text === "" ? undefined : text;
+}
 
 /** The options that pick entries other than by one `id`. */
 const OTHER_SELECTORS = ["where", "ids"] as const;
@@ -170,13 +193,8 @@ function pickedOtherwise(
   if (!COLLECTION_WRITES.has(call) || args.collection !== version.collection) {
     return undefined;
   }
-  const id = args.id;
-  const named =
-    (typeof id === "string" || typeof id === "number") && String(id) !== ""
-      ? String(id)
-      : undefined;
   const pickedByOther = OTHER_SELECTORS.some(key => Object.hasOwn(args, key));
-  return call !== "bulkDelete" && !pickedByOther && named === version.id
+  return call !== "bulkDelete" && !pickedByOther && namedId(args) === version.id
     ? undefined
     : "a write of the plan's collection names the plan's own entry by id, and nothing else";
 }
