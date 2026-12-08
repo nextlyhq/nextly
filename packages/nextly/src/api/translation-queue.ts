@@ -31,7 +31,7 @@ import { isBlank } from "../domains/i18n/blank-value";
 import { COMPANION_UPDATED_AT_COLUMN } from "../domains/i18n/companion-columns";
 import { appLocalization } from "../domains/i18n/configured-locales";
 import {
-  mayUpdateIn,
+  mayUpdateInEach,
   type TranslatedDocument,
 } from "../domains/i18n/pipeline/document-access";
 import {
@@ -817,8 +817,9 @@ function positionOf(
  * live record stands for it.
  *
  * Asked only of the documents a draft stands in, so a page with none asks
- * nothing. Null where the answer could not be had: an undecidable caller is
- * not one who may see every draft.
+ * nothing, and asked together, so a page's answers cost a pair of reads
+ * rather than a pair a document. Null where the answer could not be had: an
+ * undecidable caller is not one who may see every draft.
  */
 async function draftsShownTo(
   source: Pick<TranslatedDocument, "kind" | "slug">,
@@ -830,24 +831,13 @@ async function draftsShownTo(
   const shown = new Map<string, Record<string, FieldAnswer>>();
   const withDraft = ids.filter(id => read.has(documentLanguageKey(id, locale)));
   try {
-    const mayUpdate = await inBoundedBatches(
-      withDraft,
-      AUTHORIZATION_CONCURRENCY,
-      id =>
-        mayUpdateIn(
-          source.kind === "collection"
-            ? { kind: "collection", slug: source.slug, id }
-            : { kind: "single", slug: source.slug },
-          caller,
-          locale
-        )
-    );
-    withDraft.forEach((id, at) => {
+    const mayUpdate = await mayUpdateInEach(source, caller, locale, withDraft);
+    for (const id of withDraft) {
       const key = documentLanguageKey(id, locale);
       const record = read.get(key);
-      if (mayUpdate[at] === true && record !== undefined)
+      if (mayUpdate.get(id) === true && record !== undefined)
         shown.set(key, record);
-    });
+    }
     return shown;
   } catch {
     return null;

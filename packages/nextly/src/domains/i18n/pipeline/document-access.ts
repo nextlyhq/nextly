@@ -37,6 +37,10 @@ import {
   singleDocumentEditable,
 } from "../../singles/services/single-document-access";
 import { rowKeys } from "../shared-structure";
+import {
+  AUTHORIZATION_CONCURRENCY,
+  inBoundedBatches,
+} from "../services/translation-worklist-service";
 
 import { applyComponentUpdateRules } from "./component-field-access";
 import {
@@ -246,6 +250,71 @@ export async function mayUpdateIn(
   locale: string
 ): Promise<boolean> {
   return (await documentEdit(document, caller, locale)).allowed;
+}
+
+/**
+ * Whether the caller may update each document of one source in `locale`, keyed
+ * by id, by the gate its update asks: {@link mayUpdateIn} of each, asked
+ * together where the source is a collection. The stored rows are read in one
+ * select, the gate is asked once, which decides nothing per entry, and a rule's
+ * filter is matched against every stored row in one select — the answers an
+ * entry at a time gives, without its reads per entry. A held draft is shown on
+ * these answers alone, as on {@link mayUpdateIn}'s.
+ *
+ * A caller trusted over the rules is read a document at a time, and a caller
+ * with nobody to judge may update none, both as {@link mayUpdateIn} answers
+ * them. A Single is one document, so its answers are asked one at a time. A
+ * failure of the service asked is thrown, as a one-document ask's is: the
+ * answerer decides what an outage names.
+ */
+export async function mayUpdateInEach(
+  source: Pick<TranslatedDocument, "kind" | "slug">,
+  caller: DocumentCaller,
+  locale: string,
+  ids: readonly string[]
+): Promise<Map<string, boolean>> {
+  const documentOf = (id: string): TranslatedDocument =>
+    source.kind === "collection"
+      ? { kind: "collection", slug: source.slug, id }
+      : { kind: "single", slug: source.slug };
+  if (caller.overrideAccess === true) {
+    const read = await inBoundedBatches(ids, AUTHORIZATION_CONCURRENCY, id =>
+      readDocumentIn(documentOf(id), caller, locale)
+    );
+    return new Map(ids.map((id, at) => [id, read[at] !== null]));
+  }
+  // Nobody to judge: an update is no visitor's.
+  if (caller.user === undefined) return new Map(ids.map(id => [id, false]));
+  const { user, authenticatedScope } = caller;
+  if (source.kind === "single") {
+    // Sets its own rule language, as the Single's update does, which asks its
+    // rule once too.
+    const editable = await inBoundedBatches(ids, AUTHORIZATION_CONCURRENCY, () =>
+      singleDocumentEditable(source.slug, {
+        user,
+        routeAuthorized: false,
+        locale,
+        actor: authenticatedScope,
+        request: caller.request,
+        context: caller.context,
+      })
+    );
+    return new Map(ids.map((id, at) => [id, editable[at] === true]));
+  }
+  // Asked as the one-document ask is, in the languages its update is asked in.
+  if (ids.length === 0) return new Map();
+  const judged = await withRuleLanguage(
+    registeredWriteLanguagesFor(locale),
+    () =>
+      getService("collectionsHandler").judgeEntriesUpdate({
+        collectionName: source.slug,
+        entryIds: ids,
+        user,
+        locale,
+        authenticatedScope,
+      })
+  );
+  return new Map(ids.map(id => [id, judged.get(id)?.allowed === true]));
 }
 
 /**

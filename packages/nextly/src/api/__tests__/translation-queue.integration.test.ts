@@ -1090,6 +1090,78 @@ describe("the translation queue, per field", () => {
     ]);
   });
 
+  it("names a page of three held drafts only by the document the caller may update", async () => {
+    // One collection whose update rule answers a filter: the public pages may
+    // be changed, the private ones may not. The draft check asks the page's
+    // documents together, so this holds it to the one-document answer per
+    // document: one answer for the page would show all three drafts or none.
+    current = await createTestNextly({
+      collections: [
+        defineCollection({
+          slug: "guides",
+          localized: true,
+          access: {
+            read: () => true,
+            update: () =>
+              ({ team: { equals: "public" } }) as unknown as boolean,
+          },
+          fields: [
+            text({ name: "title", localized: true }),
+            text({ name: "summary", localized: true }),
+            text({ name: "team", localized: false }),
+          ],
+        }),
+      ],
+      localization: { locales: ["en", "de"], defaultLocale: "en" },
+    });
+    const t = current;
+    await userWhoMay(t, "u1", "read", ["guides"]);
+    await grantTo(t, "u1", "update", ["guides"]);
+    const { entry } = writerOf(t, "guides");
+    const ids: string[] = [];
+    for (const [title, team] of [
+      ["Public", "public"],
+      ["Held one", "private"],
+      ["Held two", "private"],
+    ] as const) {
+      const id = await createIn(t, "guides", { title, summary: "S", team });
+      await entry(id, "de", { title: `${title} (de)`, summary: "S (de)" });
+      ids.push(id);
+    }
+    // Each German title's record becomes a held draft's, left behind by the
+    // English title, while the live German title is made from the new English
+    // and is current. On all three, only the draft says there is work.
+    const sql = t.adapter as unknown as {
+      executeQuery(statement: string): Promise<unknown>;
+    };
+    for (const id of ids) {
+      await sql.executeQuery(
+        `UPDATE ${TRANSLATION_PROVENANCE_TABLE} SET part_state = 'draft' WHERE scope_slug = 'guides' AND entry_id = '${id}' AND locale = 'de' AND field_path = 'title'`
+      );
+    }
+    for (const id of ids) {
+      await entry(id, "en", { title: "Moved" });
+      await entry(id, "de", { title: "Neu" });
+    }
+
+    const { items, meta } = await queue("locale=de&state=outOfDate");
+    // The public one's draft is the caller's to see, and its title is named
+    // by the draft's record. The private ones the caller may not change, so
+    // their live records stand, and those are current: no field of either is
+    // work, and neither is counted.
+    expect(items.map(d => d.id)).toEqual([ids[0]]);
+    expect(items[0]?.fields).toEqual([
+      {
+        name: "title",
+        label: "title",
+        state: "outOfDate",
+        origin: "person",
+        sourceLocale: "en",
+      },
+    ]);
+    expect(meta.total).toBe(1);
+  });
+
   it("names no field by a Single's held draft record for a caller who may not update it", async () => {
     const t = await boot(false, true);
     const single = (locale: string, data: Record<string, unknown>) =>

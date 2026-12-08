@@ -356,6 +356,7 @@ import {
 import {
   componentFieldShapesOf,
   withComponentShapes,
+  withComponentShapesOf,
 } from "../../i18n/runtime/component-shapes";
 import {
   sameSharedStructure,
@@ -15092,6 +15093,107 @@ export class CollectionMutationService extends BaseService {
   }
 
   /**
+   * {@link judgeEntryUpdate} of several entries of one collection, keyed by id.
+   * Each answer is the one {@link judgeEntryUpdate} gives that entry: an entry
+   * that is not there is refused before anything of it is judged, the gate is
+   * answered, and a rule's filter is matched against the stored row. The reads
+   * are shared rather than repeated — the stored rows in one select, the gate
+   * asked once, which decides nothing per entry (`entryId` names the entry a
+   * refusal speaks of), and a filter matched against every stored row in one
+   * select, as {@link entriesWithinWriteFilter} matches a release's entries.
+   *
+   * @experimental
+   */
+  async judgeEntriesUpdate(params: {
+    collectionName: string;
+    entryIds: readonly string[];
+    user?: UserContext;
+    authenticatedScope?: AuthenticatedScope;
+    /** The language the write acts in, which a rule's filter is matched in. */
+    locale?: string;
+  }): Promise<Map<string, EntryUpdateJudgement>> {
+    const refused: EntryUpdateJudgement = {
+      allowed: false,
+      stillAllowed: () => Promise.resolve(false),
+    };
+    const answers = new Map<string, EntryUpdateJudgement>();
+    const ids = [...new Set(params.entryIds)];
+    if (ids.length === 0) return answers;
+    const stored = await this.storedEntries(params.collectionName, ids);
+    const present = ids.filter(id => {
+      if (stored.has(id)) return true;
+      answers.set(id, refused);
+      return false;
+    });
+    if (present.length === 0) return answers;
+    const gate = {
+      collectionName: params.collectionName,
+      operation: "update" as const,
+      user: params.user,
+      // Never overridden: this exists to apply the document's rules.
+      overrideAccess: false,
+      authenticatedScope: params.authenticatedScope,
+    };
+    const access = await this.accessService.checkCollectionWrite(gate);
+    if (access.denied) {
+      for (const id of present) answers.set(id, refused);
+      return answers;
+    }
+    const schema = (await this.fileManager.loadDynamicSchema(
+      params.collectionName
+    )) as Record<string, SQLWrapper | undefined> & { id: SQLWrapper };
+    const match = await this.prepareFilteredWrite(
+      params.collectionName,
+      "update",
+      schema,
+      access,
+      { locale: params.locale }
+    );
+    const filter = access.filter;
+    if (!match || !filter) {
+      // No filter was answered: the gate's own answer covers every entry, and
+      // a row locked later has no filter to be matched against, as the
+      // one-entry ask answers with no check to run again.
+      for (const id of present) {
+        answers.set(id, {
+          allowed: true,
+          stillAllowed: () => Promise.resolve(true),
+        });
+      }
+      return answers;
+    }
+    const found = await this.storedWriteMatches(
+      this.db,
+      schema,
+      present,
+      match
+    );
+    for (const id of present) {
+      // A row the match no longer finds is answered as the one-entry ask
+      // answers one it read and then does not: inside, with the filter kept
+      // for the row lock a write of it would take, where it is answered again.
+      const entry = found.get(id) ?? writeMatchOf(undefined);
+      if (!entry.exists || entry.writes) {
+        const check: FilteredWriteCheck = {
+          match,
+          params: gate,
+          filter,
+          reads: entry.reads,
+        };
+        answers.set(id, {
+          allowed: true,
+          stillAllowed: async tx =>
+            (await this.refusalOutsideWriteFilters(tx, schema, id, [check])) ===
+            null,
+        });
+      } else {
+        answers.set(id, refused);
+      }
+    }
+    return answers;
+  }
+
+  /**
    * The status a write in `locale` is classified against, as the update's own
    * gate classifies it: where the collection keeps its status per language,
    * the write names that language's companion `_status`, and the gate judges
@@ -16059,6 +16161,8 @@ export class CollectionMutationService extends BaseService {
       translation: {
         writeLocale: string;
         companionData: Record<string, unknown>;
+        /** The language row's table, whose stamp column verdict the preflight settled. */
+        companionTableName?: string;
       } | null;
       provenance?: { collectionName: string; partState?: "live" | "draft" };
     }
@@ -16077,11 +16181,13 @@ export class CollectionMutationService extends BaseService {
     // the write. Whether it is there is settled before the write's
     // transaction, as readiness is; here only the remembered verdict is read.
     // Settled first: the work below queries (the component shapes), and a
-    // query a refused recovery makes would fail the write all the same.
+    // query a refused recovery makes would fail the write all the same. The
+    // table is the translation's own, which the write named, not a read.
     if (
+      translation.companionTableName === undefined ||
       cachedCompanionColumn(
         this.adapter,
-        provenance.companionTableName,
+        translation.companionTableName,
         COMPANION_UPDATED_AT_COLUMN
       ) !== true
     ) {
