@@ -61,62 +61,52 @@ definePlugin({
   contributes: { notices: [paid, failing] },
 });
 
-defineNoticeKind({
-  key: "acme-billing.offer",
-  // @ts-expect-error: no kind advertises.
-  intent: "promotional",
-  label: "Offer",
-  subjectType: "offer",
-  data: z.object({}),
-  render: () => ({ title: "Offer" }),
-  audience: { action: "read", resource: "invoices" },
-});
+// What a declaration may say, as object types, so each refusal is pinned to
+// the one field that differs from a declaration that compiles.
+interface ActivityShape {
+  key: string;
+  intent: "activity";
+  label: string;
+  subjectType: string;
+  data: z.ZodType<{ number: string }>;
+  render: (data: { number: string }) => { title: string };
+  audience: { action: string; resource: string };
+}
+type AlertShape = Omit<ActivityShape, "intent"> & { intent: "operational" };
 
-defineNoticeKind({
-  key: "acme-billing.down",
-  intent: "operational",
-  label: "Down",
-  subjectType: "gateway",
-  data: z.object({}),
-  render: () => ({ title: "Down" }),
-  audience: { action: "read", resource: "invoices" },
-  // @ts-expect-error: a plugin's kind is never critical.
-  critical: true,
-});
+// Positive controls: both compile as they are.
+expectTypeOf<ActivityShape>().toExtend<NoticeKind<{ number: string }>>();
+expectTypeOf<AlertShape>().toExtend<NoticeKind<{ number: string }>>();
+expectTypeOf<AlertShape & { resolve: () => Promise<Set<string>> }>().toExtend<
+  NoticeKind<{ number: string }>
+>();
+expectTypeOf<
+  ActivityShape & { channels: { email: true; emailTiming: "ifUnread" } }
+>().toExtend<NoticeKind<{ number: string }>>();
 
-defineNoticeKind({
-  key: "acme-billing.paid-again",
-  intent: "activity",
-  label: "Paid",
-  subjectType: "invoice",
-  data: z.object({}),
-  render: () => ({ title: "Paid" }),
-  audience: { action: "read", resource: "invoices" },
-  // @ts-expect-error: only an alert is fixed.
-  resolve: async () => new Set<string>(),
-});
-
-// @ts-expect-error: a plugin's kind always names its audience.
-defineNoticeKind({
-  key: "acme-billing.anyone",
-  intent: "activity",
-  label: "Anyone",
-  subjectType: "invoice",
-  data: z.object({}),
-  render: () => ({ title: "Anyone" }),
-});
-
-defineNoticeKind({
-  key: "acme-billing.digest",
-  intent: "activity",
-  label: "Digest",
-  subjectType: "invoice",
-  data: z.object({}),
-  render: () => ({ title: "Digest" }),
-  audience: { action: "read", resource: "invoices" },
-  // @ts-expect-error: core sends a plugin's item only if unread after an hour.
-  channels: { email: true, emailTiming: "daily" },
-});
+// No kind advertises.
+expectTypeOf<
+  Omit<ActivityShape, "intent"> & { intent: "promotional" }
+>().not.toExtend<NoticeKind<{ number: string }>>();
+// A plugin's kind is never critical, true or false.
+expectTypeOf<AlertShape & { critical: true }>().not.toExtend<
+  NoticeKind<{ number: string }>
+>();
+expectTypeOf<ActivityShape & { critical: false }>().not.toExtend<
+  NoticeKind<{ number: string }>
+>();
+// Only an alert is fixed.
+expectTypeOf<
+  ActivityShape & { resolve: () => Promise<Set<string>> }
+>().not.toExtend<NoticeKind<{ number: string }>>();
+// A plugin's kind always names its audience.
+expectTypeOf<Omit<ActivityShape, "audience">>().not.toExtend<
+  NoticeKind<{ number: string }>
+>();
+// Core sends a plugin's item only if unread after an hour.
+expectTypeOf<
+  ActivityShape & { channels: { email: true; emailTiming: "daily" } }
+>().not.toExtend<NoticeKind<{ number: string }>>();
 
 declare const ctx: PluginContext;
 const notices = ctx.notices;
@@ -128,11 +118,14 @@ if (notices !== undefined) {
     occurrence: "paid",
     data: { number: "1001" },
   });
+  // The snapshot is the kind's own. `record` is overloaded, so the checker
+  // reports the mismatch on the call rather than on `data`; nothing else on
+  // this line can fail.
+  // @ts-expect-error: `{ total: 1 }` isn't an invoice-paid snapshot.
   void notices.record(paid, {
     to: ["user-1"],
     subjectId: "inv-1",
     occurrence: "paid",
-    // @ts-expect-error: the snapshot is the kind's own.
     data: { total: 1 },
   });
   // An alert goes to everyone with its audience, and names nobody.

@@ -205,37 +205,52 @@ describe("recording an alert", () => {
 });
 
 describe("a kind that isn't the plugin's own", () => {
-  it.each([
-    ["another plugin's", SHIPPED, "acme-shop.order-shipped"],
-    [
-      "one it never declared",
-      definePluginNoticeKind({ ...PAID, key: "acme-billing.not-declared" }),
-      "acme-billing.not-declared",
-    ],
-  ])(
-    "refuses %s, logging the plugin and the kind, and writes nothing",
-    async (_what, kind, key) => {
-      const error = await rejection(
-        notices().record(kind, {
-          to: ["ana"],
-          subjectId: "x",
-          occurrence: "1",
-          data: {} as never,
-        })
-      );
-      expect(error.publicMessage).toContain(key);
-      expect(error.publicMessage).toContain(PLUGIN);
-      expect(fakes.recorded).toEqual([]);
-      expect(warned).toEqual([
-        expect.objectContaining({
-          kind: "plugin-notice-failed",
-          plugin: PLUGIN,
-          operation: "record",
-          noticeKind: key,
-        }),
-      ]);
-    }
-  );
+  /** The refusal of a record of `key`, logged, with nothing written. */
+  async function refusedRecord(
+    call: Promise<unknown>,
+    key: string
+  ): Promise<void> {
+    const error = await rejection(call);
+    expect(error.publicMessage).toContain(key);
+    expect(error.publicMessage).toContain(PLUGIN);
+    expect(fakes.recorded).toEqual([]);
+    expect(warned).toEqual([
+      expect.objectContaining({
+        kind: "plugin-notice-failed",
+        plugin: PLUGIN,
+        operation: "record",
+        noticeKind: key,
+      }),
+    ]);
+  }
+
+  it("refuses another plugin's, logging the plugin and the kind, and writes nothing", async () => {
+    await refusedRecord(
+      notices().record(SHIPPED, {
+        to: ["ana"],
+        subjectId: "x",
+        occurrence: "1",
+        data: {},
+      }),
+      "acme-shop.order-shipped"
+    );
+  });
+
+  it("refuses one it never declared, logging the plugin and the kind, and writes nothing", async () => {
+    const undeclared = definePluginNoticeKind({
+      ...PAID,
+      key: "acme-billing.not-declared",
+    });
+    await refusedRecord(
+      notices().record(undeclared, {
+        to: ["ana"],
+        subjectId: "x",
+        occurrence: "1",
+        data: { number: "1" },
+      }),
+      "acme-billing.not-declared"
+    );
+  });
 
   it("refuses to fix another plugin's alert", async () => {
     await rejection(

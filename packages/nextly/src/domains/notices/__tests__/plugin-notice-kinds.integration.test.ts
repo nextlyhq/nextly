@@ -305,8 +305,8 @@ describe.each(getConfiguredTestDialects())(
           db: t.adapter as never,
           email: {
             isConfigured: async () => true,
-            send: async (message: { to: string }) => {
-              sent.push(message.to);
+            send: async (message: { to: string | string[] }) => {
+              sent.push(String(message.to));
               return { success: true } as never;
             },
           },
