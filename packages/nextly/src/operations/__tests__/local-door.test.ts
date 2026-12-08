@@ -182,6 +182,9 @@ describe("a permission not spelled as stored", () => {
       );
       if (caller.kind !== "person") throw new Error("no person");
       await expect(caller.holds(permission)).resolves.toBe(false);
+      // Refused before the gate: a guessed need never reaches it. The next
+      // test is the control, where the recorder does see one.
+      expect(gate.needs).toEqual([]);
     }
   );
 });

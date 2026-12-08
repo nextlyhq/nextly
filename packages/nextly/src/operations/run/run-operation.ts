@@ -57,7 +57,7 @@ import type {
   ApprovalRequestRef,
 } from "./approval";
 import { makePlan } from "./plan";
-import { boundedSite, targetChangedUnderWrite } from "./site-boundary";
+import { boundedSite } from "./site-boundary";
 import {
   RUN_EXIT_CODES,
   type OperationRunDependencies,
@@ -176,11 +176,14 @@ async function planFor(
   input: unknown
 ): Promise<{ plan: OperationPlan | null } | { outcome: OperationRunOutcome }> {
   if (op.plan === undefined) return { plan: null };
+  const phase = inPhase(context, "plan");
   try {
-    const draft = await op.plan(inPhase(context, "plan"), input);
+    const draft = await op.plan(phase.context, input);
     return { plan: makePlan(op, input, draft) };
   } catch (error) {
     return { outcome: ended("failed", { error }) };
+  } finally {
+    await phase.close();
   }
 }
 
@@ -208,6 +211,14 @@ function contextFor(
   }
 }
 
+/** One phase's context, and how to end the phase (`BoundedHandle.close`). */
+interface Phase<C extends OperationContext> {
+  readonly context: C;
+  readonly close: () => Promise<NextlyError | undefined>;
+}
+
+const NOTHING_HELD = (): Promise<undefined> => Promise.resolve(undefined);
+
 /**
  * `context` as one phase of the run is given it: the site's data held to the
  * boundary of that phase (`site-boundary.ts`): read-only while planning, and
@@ -216,20 +227,18 @@ function contextFor(
 function inPhase<C extends OperationContext>(
   context: C,
   phase: "plan" | "run"
-): C {
+): Phase<C> {
   if (context.site === null || context.access.kind === "project") {
-    return context;
+    return { context, close: NOTHING_HELD };
   }
   const plan =
     "plan" in context ? (context.plan as OperationPlan | null) : null;
-  return {
-    ...context,
-    site: boundedSite(context.site, {
-      phase,
-      access: context.access,
-      ...(plan?.version === undefined ? {} : { version: plan.version }),
-    }),
-  };
+  const handle = boundedSite(context.site, {
+    phase,
+    access: context.access,
+    ...(plan?.version === undefined ? {} : { version: plan.version }),
+  });
+  return { context: { ...context, site: handle.site }, close: handle.close };
 }
 
 /** The plan an outcome carries: none for an operation that makes none. */
@@ -487,12 +496,16 @@ async function rulesAnswer(
   };
 }
 
+/** How the operation's own code ended: what it answered, or what it threw. */
+type Ran = { threw: false; result: unknown } | { threw: true; error: unknown };
+
 /**
- * Runs the operation's own code, and answers how it ended. A refusal by the
- * owning service because the target changed since the plan ends as a changed
- * plan's refusal: the rules let this run go ahead, so a dry run of it would
- * be shown its plan, and the fresh one goes back where planning again
- * succeeds.
+ * Runs the operation's own code, and answers how it ended, once every call
+ * it started through the handle has settled. A refusal by the owning
+ * service because the target changed since the plan, caught by the code or
+ * not, ends as a changed plan's refusal: the rules let this run go ahead,
+ * so a dry run of it would be shown its plan, and the fresh one goes back
+ * where planning again succeeds.
  */
 async function ranToEnd(
   op: RunnableOperation,
@@ -501,35 +514,55 @@ async function ranToEnd(
   input: unknown,
   dependencies: OperationRunDependencies
 ): Promise<OperationRunOutcome> {
+  const phase = inPhase(context, "run");
+  let ran: Ran;
   try {
-    const result = await op.run(inPhase(context, "run"), input);
-    return ended("done", { result, ...withPlan(context.plan) });
+    ran = { threw: false, result: await op.run(phase.context, input) };
   } catch (error) {
-    if (!targetChangedUnderWrite(error)) {
-      return ended("failed", { error, ...withPlan(context.plan) });
-    }
-    const stopped = operationStoppedAtChangedTarget(op.command);
-    // The fresh plan goes back only where a dry run of the same request would
-    // show one: the access is decided again first, as that dry run would
-    // decide it, so a caller who has since lost the operation's permission
-    // gets the stopped run's refusal, with no plan.
-    const access = await accessFor(op, request.door, request.caller).catch(
-      () => undefined
-    );
-    if (access === undefined || access.kind === "refused") {
-      return ended("refused", { error: stopped });
-    }
-    const fresh = await planFor(
-      op,
-      { door: context.door, access: access.access, site: context.site },
-      input
-    );
-    return changedPlanRefusal(
-      op,
-      request,
-      "plan" in fresh ? fresh.plan : null,
-      stopped,
-      dependencies
-    );
+    ran = { threw: true, error };
   }
+  const stale = await phase.close();
+  if (stale !== undefined) {
+    return stoppedAtChangedTarget(op, request, context, input, dependencies);
+  }
+  return ran.threw
+    ? ended("failed", { error: ran.error, ...withPlan(context.plan) })
+    : ended("done", { result: ran.result, ...withPlan(context.plan) });
+}
+
+/**
+ * How a run the owning service stopped, because its target changed since
+ * the plan, ends: its refusal, with the fresh plan where a dry run of the
+ * same request would be shown one.
+ */
+async function stoppedAtChangedTarget(
+  op: RunnableOperation,
+  request: OperationRunRequest,
+  context: OperationRunContext,
+  input: unknown,
+  dependencies: OperationRunDependencies
+): Promise<OperationRunOutcome> {
+  const stopped = operationStoppedAtChangedTarget(op.command);
+  // The fresh plan goes back only where a dry run of the same request would
+  // show one: the access is decided again first, as that dry run would
+  // decide it, so a caller who has since lost the operation's permission
+  // gets the stopped run's refusal, with no plan.
+  const access = await accessFor(op, request.door, request.caller).catch(
+    () => undefined
+  );
+  if (access === undefined || access.kind === "refused") {
+    return ended("refused", { error: stopped });
+  }
+  const fresh = await planFor(
+    op,
+    { door: context.door, access: access.access, site: context.site },
+    input
+  );
+  return changedPlanRefusal(
+    op,
+    request,
+    "plan" in fresh ? fresh.plan : null,
+    stopped,
+    dependencies
+  );
 }

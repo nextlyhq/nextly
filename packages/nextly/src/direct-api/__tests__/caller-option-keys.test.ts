@@ -83,6 +83,42 @@ describe("a namespace reading its caller off a call", () => {
     });
   });
 
+  /**
+   * Each read of a caller option straight off a call's arguments in `source`:
+   * `args.userId`, `args?.userId`, `args["userId"]` or `"userId" in args`.
+   * (A destructuring is left alone: the namespace destructures these keys
+   * only to keep them out of what it passes on, and discards them.)
+   */
+  function directReads(source: string): string[] {
+    return CALLER_OPTION_KEYS.flatMap(key => [
+      ...source.matchAll(
+        new RegExp(
+          [
+            `\\bargs\\??\\.${key}\\b`,
+            `\\bargs\\??\\.?\\[\\s*["'\`]${key}["'\`]\\s*\\]`,
+            `["']${key}["']\\s+in\\s+args\\b`,
+          ].join("|"),
+          "g"
+        )
+      ),
+    ]).map(match => match[0]);
+  }
+
+  it("finds a caller option read off the arguments however it is written, and not one read through the shared reader (control)", () => {
+    for (const read of [
+      "const id = args.userId;",
+      "const trusted = args?.overrideAccess;",
+      'const trusted = args["overrideAccess"];',
+      "const trusted = args?.['overrideAccess'];",
+      'if ("userRoles" in args) {}',
+    ]) {
+      expect(directReads(read), read).not.toEqual([]);
+    }
+    expect(
+      directReads('const userId = ownCallerOption(args, "userId");')
+    ).toEqual([]);
+  });
+
   it("is the only way the releases namespace reads one: no identity option is read off its arguments directly", () => {
     const source = readFileSync(
       join(
@@ -96,13 +132,8 @@ describe("a namespace reading its caller off a call", () => {
       // Comments say what the code does; only the code is judged.
       .replace(/\/\*[\s\S]*?\*\//g, "")
       .replace(/\/\/[^\n]*/g, "");
-    // The control: the scan reads the file, and finds the shared reader.
+    // The scan reads the file: it finds the shared reader there.
     expect(source).toContain('ownCallerOption(args, "userId")');
-    const direct = CALLER_OPTION_KEYS.flatMap(key => [
-      ...source.matchAll(
-        new RegExp(`\\bargs\\??\\.${key}\\b|["']${key}["']\\s+in\\s+args`, "g")
-      ),
-    ]).map(match => match[0]);
-    expect(direct).toEqual([]);
+    expect(directReads(source)).toEqual([]);
   });
 });

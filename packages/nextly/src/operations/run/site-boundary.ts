@@ -19,7 +19,13 @@
  * - a write of the entry or Single the plan read is handed the version the
  *   plan read, and may not ask to overwrite whatever is stored, so the
  *   owning service refuses it inside its own transaction when the target
- *   changed since.
+ *   changed since; a write of it that can't be handed that version is
+ *   refused;
+ * - once the owning service refused a write of the target as stale, the
+ *   handle writes nothing more, and the run ends stopped even where the
+ *   operation's code caught that refusal (`closeHandle`);
+ * - once the run ends, the handle answers no call, and the run's outcome
+ *   waits for every call it started to settle (`closeHandle`).
  *
  * A refused call rejects, and a refused property throws, `FORBIDDEN`, which
  * ends the run as a failure.
@@ -92,6 +98,22 @@ interface Bounds {
   readonly version?: OperationPlanVersion;
 }
 
+/** What one handle keeps of the calls made through it. */
+interface Ledger {
+  /** False once the phase it was made for ended: it answers no call. */
+  open: boolean;
+  /** The owning service's first refusal of a write of the plan's target as stale. */
+  stale: NextlyError | undefined;
+  /** The calls started through it that have not settled. */
+  readonly inFlight: Set<Promise<unknown>>;
+}
+
+/** What `boundedCall` checks and records a call against. */
+interface Held {
+  readonly bounds: Bounds;
+  readonly ledger: Ledger;
+}
+
 function refused(why: string, call: string): NextlyError {
   return NextlyError.forbidden({
     logContext: { reason: "operation-handle-boundary", call, why },
@@ -107,29 +129,36 @@ function listed(bounds: Bounds): boolean {
   return bounds.phase === "plan" || bounds.access.kind === "person";
 }
 
+/** Whether a call with `args` names the plan's own target: its entry by id, or its Single. */
+function namesTarget(bounds: Bounds, args: Record<string, unknown>): boolean {
+  const version = bounds.version;
+  if (version === undefined) return false;
+  if ("single" in version) {
+    return args.single === version.single || args.slug === version.single;
+  }
+  return (
+    args.collection === version.collection && namedId(args) === version.id
+  );
+}
+
 /**
  * Where a write of the plan's own target carries its version, or undefined
  * for a call that doesn't write that target: `data` for an update or a
  * publish of the entry and a Single's update; the call itself for a restore
- * of the entry (`versions.restore` takes `_rev` and `_overwrite` beside its
- * other options); `none` for a delete of the entry, which takes no version.
+ * (`versions.restore` takes `_rev` and `_overwrite` beside its other
+ * options); `none` for a delete of the entry, which takes no version.
  */
 function targetVersionIn(
   bounds: Bounds,
   call: string,
   args: Record<string, unknown>
 ): VersionCarrier | undefined {
-  const version = bounds.version;
-  if (version === undefined) return undefined;
-  if ("single" in version) {
-    return args.single === version.single || args.slug === version.single
-      ? SINGLE_CARRIERS.get(call)
-      : undefined;
-  }
-  return args.collection === version.collection &&
-    String(args.id) === version.id
-    ? ENTRY_CARRIERS.get(call)
-    : undefined;
+  if (!namesTarget(bounds, args)) return undefined;
+  const carriers =
+    bounds.version !== undefined && "single" in bounds.version
+      ? SINGLE_CARRIERS
+      : ENTRY_CARRIERS;
+  return carriers.get(call);
 }
 
 /** Where a write carries the version of what it writes (`targetVersionIn`). */
@@ -221,13 +250,36 @@ function unversioned(
     : "a write of the plan's own target names the version the plan read, or none";
 }
 
+/**
+ * Why a write naming the plan's own target is refused, or undefined: one
+ * that has nowhere to carry the plan's version (a translation accepted into
+ * it, a workflow step of it, ...) could write it past that version unseen.
+ */
+function uncarried(
+  bounds: Bounds,
+  call: string,
+  args: Record<string, unknown>,
+  read: boolean
+): string | undefined {
+  return !read &&
+    namesTarget(bounds, args) &&
+    targetVersionIn(bounds, call, args) === undefined
+    ? "a write of the plan's own target that can't be held to the version the plan read"
+    : undefined;
+}
+
 /** Why a write of the plan's target, or of its collection, is refused, or undefined. */
 function targetRefusal(
   bounds: Bounds,
   call: string,
-  args: Record<string, unknown>
+  args: Record<string, unknown>,
+  read: boolean
 ): string | undefined {
-  return pickedOtherwise(bounds, call, args) ?? unversioned(bounds, call, args);
+  return (
+    pickedOtherwise(bounds, call, args) ??
+    uncarried(bounds, call, args, read) ??
+    unversioned(bounds, call, args)
+  );
 }
 
 /** Why a plan's call `name` with `args` is refused, or undefined: a plan only reads, and creates nothing. */
@@ -253,7 +305,8 @@ function planRefusal(
 function optionsRefusal(
   bounds: Bounds,
   call: string,
-  args: Record<string, unknown>
+  args: Record<string, unknown>,
+  read: boolean
 ): string | undefined {
   if (
     bounds.access.kind === "person" &&
@@ -261,7 +314,7 @@ function optionsRefusal(
   ) {
     return "a person's run names no caller and asks for no trust: the handle does";
   }
-  return targetRefusal(bounds, call, args);
+  return targetRefusal(bounds, call, args, read);
 }
 
 /** Why the call (`name`, at `call`) with `args` is refused under `bounds`, or undefined. */
@@ -275,7 +328,7 @@ function refusalOf(
   const planWhy =
     bounds.phase === "plan" ? planRefusal(name, args, read) : undefined;
   if (planWhy !== undefined) return planWhy;
-  return isRecord(args) ? optionsRefusal(bounds, call, args) : undefined;
+  return isRecord(args) ? optionsRefusal(bounds, call, args, read) : undefined;
 }
 
 /**
@@ -299,68 +352,96 @@ function versioned(bounds: Bounds, call: string, args: unknown): unknown {
 }
 
 /**
- * The errors the owning service answered a write of the plan's own target
- * with because it changed since the plan (`STALE_VERSION`): told apart here,
- * where the write is known to be the target's, from a stale write of any
- * other entry, which the run path reports as the failure it is.
+ * `result`, a write of the plan's target, its refusal as stale by the owning
+ * service (the target changed since the plan) kept on `ledger`: told apart
+ * there, where the write is known to be the target's, from a stale write of
+ * any other entry, which the run path reports as the failure it is.
  */
-const TARGET_STALE = new WeakSet<object>();
-
-/** Whether `error` is the owning service refusing a write of the plan's own target as stale. */
-export function targetChangedUnderWrite(error: unknown): boolean {
-  return typeof error === "object" && error !== null && TARGET_STALE.has(error);
-}
-
-/** `result`, a write of the plan's target, with a stale refusal of it marked as such. */
-function markedTargetWrite(result: unknown): unknown {
+function markedTargetWrite(result: unknown, ledger: Ledger): unknown {
   if (!(result instanceof Promise)) return result;
   return result.catch((error: unknown) => {
     if (NextlyError.is(error) && error.code === "STALE_VERSION") {
-      TARGET_STALE.add(error);
+      ledger.stale ??= error;
     }
     throw error;
   });
 }
 
-/** `fn`, a call of `on` named `name`, held to `bounds`. */
+/** `result`, kept on `ledger` until it settles. */
+function tracked(result: unknown, ledger: Ledger): unknown {
+  if (!(result instanceof Promise)) return result;
+  const settles: Promise<unknown> = result.then(
+    () => ledger.inFlight.delete(settles),
+    () => ledger.inFlight.delete(settles)
+  );
+  ledger.inFlight.add(settles);
+  return result;
+}
+
+/** Why the handle `ledger` keeps takes no call now, or undefined. */
+function ledgerRefusal(ledger: Ledger, read: boolean): string | undefined {
+  if (!ledger.open) return "the run has ended: its handle answers no call";
+  return ledger.stale !== undefined && !read
+    ? "the plan's target changed under this run: it writes nothing more"
+    : undefined;
+}
+
+/** `fn`, a call of `on` named `name`, held to `held`. */
 function boundedCall(
   on: object,
   fn: (...a: unknown[]) => unknown,
-  bounds: Bounds,
+  held: Held,
   name: string,
   call: string,
   read: boolean
 ): (...args: unknown[]) => unknown {
+  const { bounds, ledger } = held;
   return (...given: unknown[]) => {
     // What the service is handed, and what the check reads: the arguments'
     // own keys alone, so a key a caller hid on a prototype never reaches a
     // reader that would have found it (`"userId" in args`).
-    const args = given.map(ownArgument);
-    const why = refusalOf(bounds, name, call, args[0], read);
+    const args = given.map(value => ownArgument(value));
+    const why =
+      ledgerRefusal(ledger, read) ??
+      refusalOf(bounds, name, call, args[0], read);
     if (why !== undefined) return Promise.reject(refused(why, call));
-    const result = fn.apply(on, [
-      versioned(bounds, call, args[0]),
-      ...args.slice(1),
-    ]);
+    const result = tracked(
+      fn.apply(on, [versioned(bounds, call, args[0]), ...args.slice(1)]),
+      ledger
+    );
     const first = args[0];
     return isRecord(first) && targetVersionIn(bounds, call, first) !== undefined
-      ? markedTargetWrite(result)
+      ? markedTargetWrite(result, ledger)
       : result;
   };
 }
 
 /**
+ * The options a call's hooks are handed as they are: what the boundary
+ * judges no key of and the Direct API reads no caller from, which may hold
+ * anything a hook wants (a circular record, a class's instance).
+ */
+const OPAQUE_OPTIONS: ReadonlySet<string> = new Set(["context"]);
+
+/**
  * `value`, an object of options, as a fresh plain object of its own
  * enumerable string keys, the objects of options within it copied the same
- * way (`ownArgument`).
+ * way (`ownArgument`); `copies` holds what was copied already, so a value
+ * met again (a circular one) is the same copy, not copied again.
  */
-function ownCopy(value: object): Record<string, unknown> {
+function ownCopy(
+  value: object,
+  copies: WeakMap<object, unknown>,
+  top: boolean
+): Record<string, unknown> {
   const copy: Record<string, unknown> = {};
+  copies.set(value, copy);
   for (const key of Object.keys(value)) {
     const entry: unknown = (value as Record<string, unknown>)[key];
     // Defined rather than assigned, so a key such as `__proto__` stays a key.
     Object.defineProperty(copy, key, {
-      value: ownArgument(entry),
+      value:
+        top && OPAQUE_OPTIONS.has(key) ? entry : ownArgument(entry, copies),
       enumerable: true,
       writable: true,
       configurable: true,
@@ -372,9 +453,10 @@ function ownCopy(value: object): Record<string, unknown> {
 /**
  * One argument of a call, or one value within it, as the service is handed
  * it: an object of options, whatever its prototype, becomes a copy of its own
- * keys; anything else (a list, a date, bytes, text) is kept as it is.
+ * keys; anything else (a list, a date, bytes, text) is kept as it is. A
+ * call's own options (`copies` not yet begun) keep `OPAQUE_OPTIONS` as given.
  */
-function ownArgument(value: unknown): unknown {
+function ownArgument(value: unknown, copies?: WeakMap<object, unknown>): unknown {
   if (
     !isRecord(value) ||
     Array.isArray(value) ||
@@ -383,7 +465,8 @@ function ownArgument(value: unknown): unknown {
   ) {
     return value;
   }
-  return ownCopy(value);
+  if (copies?.has(value)) return copies.get(value);
+  return ownCopy(value, copies ?? new WeakMap(), copies === undefined);
 }
 
 /** A view of `target` whose properties are answered by `answer`, and can't be changed. */
@@ -410,12 +493,13 @@ function viewOf<T extends object>(
   });
 }
 
-/** A namespace of the Direct API, held to `bounds`. */
+/** A namespace of the Direct API, held to `held`. */
 function boundedNamespace(
   namespace: object,
-  bounds: Bounds,
+  held: Held,
   path: string
 ): object {
+  const { bounds } = held;
   return viewOf(key => {
     const call = `${path}.${key}`;
     // Only the namespace's own keys: what it inherits (`valueOf`,
@@ -425,7 +509,7 @@ function boundedNamespace(
     }
     const value: unknown = Reflect.get(namespace, key, namespace);
     if (isRecord(value) && typeof value !== "function") {
-      return boundedNamespace(value, bounds, call);
+      return boundedNamespace(value, held, call);
     }
     if (typeof value !== "function") {
       if (listed(bounds)) throw refused("not on the list", call);
@@ -435,7 +519,7 @@ function boundedNamespace(
     return boundedCall(
       namespace,
       value as (...a: unknown[]) => unknown,
-      bounds,
+      held,
       key,
       call,
       read
@@ -443,19 +527,21 @@ function boundedNamespace(
   }, path);
 }
 
-/** The Direct API, held to `bounds`. */
-function boundedNextly(nextly: object, bounds: Bounds): object {
+/** The Direct API, held to `held`. */
+function boundedNextly(nextly: object, held: Held): object {
   const namespaces = new Map<string, object>();
   return viewOf(key => {
-    const value: unknown = Reflect.get(nextly, key, nextly);
+    // The list first: a property off it is never read, so a getter of one
+    // does no work before the refusal.
     const read = TOP_READS.has(key);
     const open = read || TOP_WRITES.has(key) || NAMESPACES.has(key);
-    if (listed(bounds) && !open) throw refused("not on the list", key);
+    if (listed(held.bounds) && !open) throw refused("not on the list", key);
+    const value: unknown = Reflect.get(nextly, key, nextly);
     if (typeof value === "function") {
       return boundedCall(
         nextly,
         value as (...a: unknown[]) => unknown,
-        bounds,
+        held,
         key,
         key,
         read
@@ -464,18 +550,50 @@ function boundedNextly(nextly: object, bounds: Bounds): object {
     if (!isRecord(value)) return value;
     const done = namespaces.get(key);
     if (done !== undefined) return done;
-    const view = boundedNamespace(value, bounds, key);
+    const view = boundedNamespace(value, held, key);
     namespaces.set(key, view);
     return view;
   }, "nextly");
+}
+
+/**
+ * A handle to `site` as one phase of an operation's code may use it, held to
+ * `bounds`, and how to close it when that phase ends (`closeHandle`).
+ */
+export interface BoundedHandle {
+  readonly site: OperationSite;
+  /**
+   * Ends the phase: the handle answers no call from now on, and this settles
+   * once every call it started has settled, with the owning service's
+   * refusal of a write of the plan's target as stale, if there was one.
+   */
+  readonly close: () => Promise<NextlyError | undefined>;
 }
 
 /** `site` as the operation's code may use it, held to `bounds`. */
 export function boundedSite(
   site: OperationSite,
   bounds: Bounds
-): OperationSite {
-  return Object.freeze({
-    nextly: boundedNextly(site.nextly, bounds) as OperationSite["nextly"],
-  });
+): BoundedHandle {
+  const ledger: Ledger = { open: true, stale: undefined, inFlight: new Set() };
+  return {
+    site: Object.freeze({
+      nextly: boundedNextly(site.nextly, {
+        bounds,
+        ledger,
+      }) as OperationSite["nextly"],
+    }),
+    close: () => closeHandle(ledger),
+  };
+}
+
+/** Closes the handle `ledger` keeps (`BoundedHandle.close`). */
+async function closeHandle(ledger: Ledger): Promise<NextlyError | undefined> {
+  ledger.open = false;
+  // No call starts once closed, so the set only shrinks; asked again until
+  // empty all the same.
+  while (ledger.inFlight.size > 0) {
+    await Promise.allSettled([...ledger.inFlight]);
+  }
+  return ledger.stale;
 }
