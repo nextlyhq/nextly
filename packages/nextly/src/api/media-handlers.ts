@@ -86,6 +86,7 @@ import { NextlyError } from "../errors/nextly-error";
 import { getCachedNextly, getNextly, type GetNextlyOptions } from "../init";
 import { withTimezoneFormatting } from "../lib/date-formatting";
 import { getNextlyLogger } from "../observability/logger";
+import { withAdminThumbnails } from "../services/media/admin-thumbnails";
 import type {
   MediaService,
   ListMediaOptions,
@@ -600,7 +601,23 @@ const mediaIdsSchema = z
   .min(1)
   .max(MEDIA_IDS_PER_READ);
 
-async function handleListMedia(request: Request): Promise<Response> {
+/**
+ * `items` as this mount hands them out: on the admin's gated mount with each
+ * one's admin thumbnails and main color, read for them all at once; on the
+ * public mount as every other media read hands them out, without.
+ */
+async function forMount<T extends { id: string }>(
+  items: readonly T[],
+  admin: boolean
+): Promise<T[]> {
+  if (!admin) return [...items];
+  return withAdminThumbnails(getService("adapter"), items);
+}
+
+async function handleListMedia(
+  request: Request,
+  admin: boolean
+): Promise<Response> {
   const mediaService = await getMediaService();
   const { searchParams } = new URL(request.url);
   const context = createRequestContext();
@@ -612,7 +629,9 @@ async function handleListMedia(request: Request): Promise<Response> {
   const asked = mediaIdsAskedIn(searchParams);
   if (asked !== undefined) {
     const ids = parseAtBoundary(mediaIdsSchema, asked);
-    return mediaByIdsResponse(await mediaService.findByIds(ids, context));
+    return mediaByIdsResponse(
+      await forMount(await mediaService.findByIds(ids, context), admin)
+    );
   }
 
   const options: ListMediaOptions = {
@@ -624,7 +643,10 @@ async function handleListMedia(request: Request): Promise<Response> {
   };
 
   const result = await mediaService.listMedia(options, context);
-  return mediaListResponse(result, options);
+  return mediaListResponse(
+    { ...result, data: await forMount(result.data, admin) },
+    options
+  );
 }
 
 /** The file a request sends as `file`, checked against the upload schema. */
@@ -695,7 +717,12 @@ async function handleUploadMedia(
     actor
   );
 
-  return respondMutation("Media uploaded.", mediaFile, { status: 201 });
+  // Only the gated mount serves an upload, and it is the admin's own answer.
+  return respondMutation(
+    "Media uploaded.",
+    (await forMount([mediaFile], true))[0],
+    { status: 201 }
+  );
 }
 
 /**
@@ -716,16 +743,23 @@ async function handleReplaceMedia(
     createAuthenticatedContext(authUserId),
     actor
   );
-  return respondMutation("Media file replaced.", mediaFile);
+  // Only the gated mount serves a Replace, and it is the admin's own answer.
+  return respondMutation(
+    "Media file replaced.",
+    (await forMount([mediaFile], true))[0]
+  );
 }
 
-async function handleGetMedia(mediaId: string): Promise<Response> {
+async function handleGetMedia(
+  mediaId: string,
+  admin: boolean
+): Promise<Response> {
   const mediaService = await getMediaService();
   const context = createRequestContext();
 
   const mediaFile = await mediaService.findById(mediaId, context);
 
-  return respondDoc(mediaFile);
+  return respondDoc((await forMount([mediaFile], admin))[0]);
 }
 
 async function handleUpdateMedia(
@@ -926,7 +960,8 @@ function parseAtBoundary<T>(schema: z.ZodType<T>, value: unknown): T {
 
 async function handleGetFolderContents(
   request: Request,
-  folderId: string
+  folderId: string,
+  admin: boolean
 ): Promise<Response> {
   const mediaService = await getMediaService();
   const context = createRequestContext();
@@ -939,10 +974,16 @@ async function handleGetFolderContents(
 
   // Folder contents is a structured object (folder, subfolders, mediaFiles,
   // breadcrumbs); ship it bare via respondData for non-CRUD reads.
-  return respondData(contents as unknown as Record<string, unknown>);
+  return respondData({
+    ...contents,
+    mediaFiles: await forMount(contents.mediaFiles, admin),
+  });
 }
 
-async function handleGetRootContents(request: Request): Promise<Response> {
+async function handleGetRootContents(
+  request: Request,
+  admin: boolean
+): Promise<Response> {
   const mediaService = await getMediaService();
   const context = createRequestContext();
 
@@ -952,7 +993,10 @@ async function handleGetRootContents(request: Request): Promise<Response> {
     folderPageQuery(request)
   );
 
-  return respondData(contents as unknown as Record<string, unknown>);
+  return respondData({
+    ...contents,
+    mediaFiles: await forMount(contents.mediaFiles, admin),
+  });
 }
 
 /**
@@ -1336,10 +1380,10 @@ export function createMediaHandlers(options?: MediaHandlerOptions) {
         let response: Response;
         switch (route.type) {
           case "list-media":
-            response = await handleListMedia(request);
+            response = await handleListMedia(request, requireAuth);
             break;
           case "get-media":
-            response = await handleGetMedia(route.mediaId!);
+            response = await handleGetMedia(route.mediaId!, requireAuth);
             break;
           case "list-folders":
             response = await handleListFolders(request);
@@ -1348,10 +1392,14 @@ export function createMediaHandlers(options?: MediaHandlerOptions) {
             response = await handleGetFolder(route.folderId!);
             break;
           case "get-folder-contents":
-            response = await handleGetFolderContents(request, route.folderId!);
+            response = await handleGetFolderContents(
+              request,
+              route.folderId!,
+              requireAuth
+            );
             break;
           case "get-root-contents":
-            response = await handleGetRootContents(request);
+            response = await handleGetRootContents(request, requireAuth);
             break;
           case "media-counts":
             response = await handleMediaCounts();

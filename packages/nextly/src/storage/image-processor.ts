@@ -14,7 +14,7 @@
 import type { default as SharpDefault } from "sharp";
 
 import { isAnimatedPng } from "./animated-png";
-import { loadSharp } from "./sharp-loader";
+import { loadSharp, SHARP_INSTALL_COMMAND } from "./sharp-loader";
 import type { ImageMetadata, ProcessedImage } from "./types";
 
 type SharpModule = typeof SharpDefault;
@@ -500,4 +500,33 @@ function processedOf(output: {
       size: output.data.length,
     },
   };
+}
+
+/**
+ * Whether this server has already said it cannot make thumbnails. Once per
+ * start: an install without image processing uploads many images, and a
+ * warning on each would bury every other line of its log.
+ */
+let warnedNoImageProcessing = false;
+
+/**
+ * Say, once per server start, that an image was stored without thumbnails:
+ * this install has no image processing, so the media library loads each
+ * image's original, and how to add it. Called at an image upload that found
+ * no image library; later ones stay quiet.
+ */
+export function warnNoImageProcessingOnce(logger: {
+  warn(message: string, context?: Record<string, unknown>): void;
+}): void {
+  if (warnedNoImageProcessing) return;
+  warnedNoImageProcessing = true;
+  logger.warn(
+    `[MediaService] No image processing on this install, so no thumbnails were made for uploaded images and the media library will load their originals. Add the image library with \`${SHARP_INSTALL_COMMAND}\` and restart to make thumbnails for new uploads.`,
+    { event: "media.no_image_processing" }
+  );
+}
+
+/** Forget that the warning was given, so a test can see it again. */
+export function resetNoImageProcessingWarningForTests(): void {
+  warnedNoImageProcessing = false;
 }

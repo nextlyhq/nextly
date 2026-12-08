@@ -29,6 +29,11 @@ import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
 import { actorForWrite, type RequestActor } from "../../auth/request-actor";
 import { NextlyError } from "../../errors/nextly-error";
+import {
+  storeUploadDerivatives,
+  type StoredDerivatives,
+  type UploadDerivativesDeps,
+} from "../../services/media/upload-derivatives";
 import type { Logger } from "../../shared/types";
 import { refusesUpload } from "../../storage/image-processor";
 import type { UploadOptions, UploadResult } from "../../storage/types";
@@ -83,8 +88,7 @@ export interface ReplaceMediaFileDeps {
     getDimensions(
       buffer: Buffer
     ): Promise<{ width: number; height: number } | null>;
-    generateThumbnail(buffer: Buffer): Promise<{ buffer: Buffer } | null>;
-  };
+  } & UploadDerivativesDeps["images"];
   logger: Logger;
   /**
    * How many records outside content (avatars, logos) keep an address,
@@ -109,34 +113,10 @@ function nameAfterReplace(current: string, replacement: string): string {
   return `${old ? current.slice(0, -old.length) : current}${next}`;
 }
 
-/** The new file and its thumbnail, stored, with what the row records of them. */
+/** The new file and its derived files, stored, with what the row records of them. */
 interface StoredReplacement {
   changes: Record<string, unknown>;
   paths: string[];
-}
-
-/**
- * The new image's thumbnail, stored, or `null`. A thumbnail is derived and
- * never essential, so one that cannot be made leaves the file without one.
- */
-async function storeThumbnail(
-  deps: ReplaceMediaFileDeps,
-  file: ReplacementFile
-): Promise<UploadResult | null> {
-  try {
-    const thumbnail = await deps.images.generateThumbnail(file.buffer);
-    if (!thumbnail) return null;
-    return await deps.storage.upload(thumbnail.buffer, {
-      filename: `thumb_${file.filename}`,
-      mimeType: "image/jpeg",
-      collection: "media",
-    });
-  } catch (error) {
-    deps.logger.warn("[MediaService] Thumbnail generation failed", {
-      error: error instanceof Error ? error.message : String(error),
-    });
-    return null;
-  }
 }
 
 /** Refuse a file that claims to be an image and is not one. */
@@ -158,7 +138,7 @@ function replacementChanges(
   current: Media,
   file: ReplacementFile,
   stored: UploadResult,
-  thumbnail: UploadResult | null,
+  derived: StoredDerivatives | null,
   dimensions: { width: number; height: number } | null
 ): Record<string, unknown> {
   return {
@@ -175,7 +155,12 @@ function replacementChanges(
     width: dimensions?.width ?? null,
     height: dimensions?.height ?? null,
     url: stored.url,
-    thumbnailUrl: thumbnail?.url ?? null,
+    thumbnailUrl: derived?.thumbnailUrl ?? null,
+    // The new file's admin thumbnails and main color, made as an upload makes
+    // them; the old file's go with its other files once the change commits.
+    thumbnail96Url: derived?.thumbnail96Url ?? null,
+    thumbnail320Url: derived?.thumbnail320Url ?? null,
+    mainColor: derived?.mainColor ?? null,
     // No `sizes`: the media table no longer declares it, and a database from
     // before image sizes were removed keeps it as the only record of where
     // the item's size files are. Left as it is, it goes on naming them for
@@ -189,7 +174,7 @@ function replacementChanges(
   };
 }
 
-/** Store the new file and, for an image, its thumbnail. */
+/** Store the new file and, for an image, its thumbnails and main color. */
 async function storeReplacement(
   deps: ReplaceMediaFileDeps,
   current: Media,
@@ -207,10 +192,12 @@ async function storeReplacement(
     collection: "media",
     ...(contentDisposition ? { contentDisposition } : {}),
   });
-  const thumbnail = image ? await storeThumbnail(deps, file) : null;
+  const derived = image
+    ? await storeUploadDerivatives(deps, file, current.id)
+    : null;
   return {
-    paths: thumbnail ? [stored.path, thumbnail.path] : [stored.path],
-    changes: replacementChanges(current, file, stored, thumbnail, dimensions),
+    paths: [stored.path, ...(derived?.stored ?? []).map(each => each.path)],
+    changes: replacementChanges(current, file, stored, derived, dimensions),
   };
 }
 

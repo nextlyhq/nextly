@@ -89,6 +89,10 @@ import type {
 } from "../types/media";
 
 import { BaseService } from "./base-service";
+import {
+  storeUploadDerivatives,
+  type StoredDerivatives,
+} from "./media/upload-derivatives";
 import type { Logger } from "./shared";
 
 /**
@@ -624,7 +628,10 @@ export class MediaService extends BaseService {
       const isImage = isImageMimeType(mimeType);
       let width: number | null = null;
       let height: number | null = null;
-      let thumbnailUrl: string | null = null;
+      // Made here rather than at the insert, so a warning about a part of the
+      // image that could not be made names the item it belongs to.
+      const mediaId = crypto.randomUUID();
+      let derived: StoredDerivatives | null = null;
 
       if (isImage) {
         const validity = await this.imageProcessor.isValidImage(file);
@@ -646,42 +653,19 @@ export class MediaService extends BaseService {
           height = dimensions.height;
         }
 
-        try {
-          const thumbnail = await this.imageProcessor.generateThumbnail(file);
-          // Null means no image processing on this install. The upload keeps
-          // its file and simply carries no thumbnail, rather than failing for
-          // a derived artefact that was never essential to storing it.
-          if (thumbnail) {
-            const thumbnailFilename = `thumb_${filename}`;
-            const thumbnailResult = await withRetry(
-              () =>
-                this.storage.upload(thumbnail.buffer, {
-                  filename: thumbnailFilename,
-                  mimeType: "image/jpeg",
-                  collection: "media",
-                }),
-              {
-                maxAttempts: 3,
-                baseDelayMs: 500,
-                shouldRetry: isTransientError,
-                onRetry: (err, attempt) => {
-                  // A storage error can quote a signed URL; errorForLog
-                  // strips its credentials and query before it is logged.
-                  this.logger.warn(
-                    `[MediaService] Thumbnail upload retry ${attempt}`,
-                    { error: errorForLog(err) }
-                  );
-                },
-              }
-            );
-            thumbnailUrl = thumbnailResult.url;
-          }
-        } catch (error) {
-          this.logger.warn("[MediaService] Thumbnail generation failed", {
-            error: errorForLog(error),
-          });
-          // Continue without thumbnail
-        }
+        // The 480 px thumbnail, the two admin thumbnails and the main color,
+        // from one decode, each stored beside the original. A part that
+        // cannot be made or stored is left out with a warning naming the
+        // item; the upload keeps its file either way.
+        derived = await storeUploadDerivatives(
+          {
+            images: this.imageProcessor,
+            storage: this.storage,
+            logger: this.logger,
+          },
+          { buffer: file, filename },
+          mediaId
+        );
       }
 
       const uploadResult = await withRetry(
@@ -708,7 +692,6 @@ export class MediaService extends BaseService {
       );
 
       const now = new Date();
-      const mediaId = crypto.randomUUID();
 
       const mediaRecord = {
         id: mediaId,
@@ -725,7 +708,13 @@ export class MediaService extends BaseService {
         height,
         duration: null,
         url: uploadResult.url,
-        thumbnailUrl,
+        thumbnailUrl: derived?.thumbnailUrl ?? null,
+        // The admin's own list and tile thumbnails and the color a tile holds
+        // its space with. Recorded here; every read strips them, and only the
+        // admin's gated mount hands them out.
+        thumbnail96Url: derived?.thumbnail96Url ?? null,
+        thumbnail320Url: derived?.thumbnail320Url ?? null,
+        mainColor: derived?.mainColor ?? null,
         // The upload's own alt text: writing `null` here dropped what every
         // caller gave.
         altText: altText ?? null,
