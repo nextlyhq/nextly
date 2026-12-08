@@ -173,8 +173,13 @@ async function addPerson(t: TestNextly): Promise<void> {
 /**
  * Make every activity insert fail in the database itself: the insert names a
  * column the table no longer has, so the statement is refused by the server
- * (on PostgreSQL, putting the transaction in its aborted state) rather than
- * by code before any SQL runs.
+ * rather than by code before any SQL runs.
+ *
+ * PostgreSQL is the dialect these cases prove the savepoint on: a refused
+ * statement puts its transaction in the aborted state, and only the rollback
+ * to the savepoint lets the end commit. MySQL rolls back just the statement,
+ * and SQLite refuses it as it is prepared, so there the cases hold with or
+ * without the savepoint; they show the end commits and the loss is logged.
  */
 async function breakActivityInserts(t: TestNextly): Promise<void> {
   const quote = (name: string) =>
@@ -206,10 +211,22 @@ function lostRows(errors: object[]): object[] {
 }
 
 /** A logged loss names the failure by its code, never by the database's text. */
-function expectCodeOnly(errors: object[]): void {
-  for (const error of lostRows(errors)) {
-    const code = (error as { code?: unknown }).code;
-    expect(typeof code).toBe("string");
+/** The code each server refuses an insert naming a missing column with. */
+const MISSING_COLUMN: Record<TestDialect, string> = {
+  postgresql: "42703",
+  mysql: "ER_BAD_FIELD_ERROR",
+  sqlite: "SQLITE_ERROR",
+};
+
+/**
+ * A logged loss names the failure by the database's own code for it, never
+ * by the database's text.
+ */
+function expectCodeOnly(errors: object[], dialect: TestDialect): void {
+  const lost = lostRows(errors);
+  expect(lost.length).toBeGreaterThan(0);
+  for (const error of lost) {
+    expect((error as { code?: unknown }).code).toBe(MISSING_COLUMN[dialect]);
     expect(JSON.stringify(error)).not.toContain("entry_title");
   }
 }
@@ -531,7 +548,7 @@ describe.each(getConfiguredTestDialects())("job runs (%s)", dialect => {
     expect(lostRows(errors)).toEqual([
       expect.objectContaining({ id, outcome: "finished", run: "job" }),
     ]);
-    expectCodeOnly(errors);
+    expectCodeOnly(errors, dialect);
   });
 
   it("ends a job failed for good whose row cannot be written, and clears what its retried attempt kept", async () => {
@@ -572,7 +589,7 @@ describe.each(getConfiguredTestDialects())("job runs (%s)", dialect => {
     expect(lostRows(errors)).toEqual([
       expect.objectContaining({ id, outcome: "failed", run: "job" }),
     ]);
-    expectCodeOnly(errors);
+    expectCodeOnly(errors, dialect);
   });
 
   it("ends a job cancelled before its handler started whose row cannot be written", async () => {
@@ -687,6 +704,36 @@ describe.each(getConfiguredTestDialects())("job runs (%s)", dialect => {
       outcome: "cancelled",
       counts: { created: 1 },
     });
+    expect(await carries(t)).toEqual([]);
+  });
+
+  it("cancels a job waiting for a retry whose row cannot be written, and clears what its attempt kept", async () => {
+    const t = await boot(dialect);
+    await addPerson(t);
+    const registry = flakyRegistry(t, "test:waiting");
+    const id = await enqueue(t, "test:waiting", null);
+    await runJobNow(t.adapter, registry, id, { now: () => NOW });
+    expect(await carries(t)).toHaveLength(1);
+    await breakActivityInserts(t);
+    const errors = captureErrors();
+
+    expect(
+      await new JobsRepository(t.adapter).cancelNotRunning({
+        id,
+        from: "pending",
+        personActions: null,
+        readPersonActions: null,
+        now: NOW,
+      })
+    ).toBe(true);
+
+    expect((await new JobsRepository(t.adapter).findById(id))?.state).toBe(
+      "cancelled"
+    );
+    expect(lostRows(errors)).toEqual([
+      expect.objectContaining({ id, outcome: "cancelled", run: "job" }),
+    ]);
+    expectCodeOnly(errors, dialect);
     expect(await carries(t)).toEqual([]);
   });
 
@@ -1043,7 +1090,7 @@ describe.each(getConfiguredTestDialects())("release runs (%s)", dialect => {
         run: "scheduled-run",
       }),
     ]);
-    expectCodeOnly(errors);
+    expectCodeOnly(errors, dialect);
     expect(await carries(t)).toEqual([]);
   });
 
@@ -1188,6 +1235,36 @@ describe.each(getConfiguredTestDialects())("release runs (%s)", dialect => {
       failedReason: "not-approved",
       counts: { published: 1 },
     });
+    expect(await carries(t)).toEqual([]);
+  });
+
+  it("cancels a release part of which went live whose row cannot be written, and clears what its pass kept", async () => {
+    const t = await boot(dialect);
+    await authorMayPublish(t);
+    const { releaseId } = await dueRelease(t, 2, {
+      authorOf: n => (n === 0 ? AUTHOR : SECOND_AUTHOR),
+    });
+    await pass(t, new Set([SECOND_AUTHOR]));
+    expect(await carries(t)).toHaveLength(1);
+    await breakActivityInserts(t);
+    const errors = captureErrors();
+
+    expect(
+      await new ReleasesRepository(t.adapter).cancelRelease(releaseId)
+    ).toBe(true);
+
+    const [release] = await new ReleasesRepository(t.adapter).findReleases({
+      ids: [releaseId],
+    });
+    expect(release?.state).toBe("cancelled");
+    expect(lostRows(errors)).toEqual([
+      expect.objectContaining({
+        id: releaseId,
+        outcome: "cancelled",
+        run: "scheduled-run",
+      }),
+    ]);
+    expectCodeOnly(errors, dialect);
     expect(await carries(t)).toEqual([]);
   });
 

@@ -135,6 +135,8 @@ export async function openReleaseRuns(
       });
     },
     async setAsideRest() {
+      // A release this pass changed nothing of opens no transaction here
+      // (`setAsideSystemRun`): only what a pass changed is written.
       for (const run of runs.values()) await setAsideSystemRun(run);
     },
   };

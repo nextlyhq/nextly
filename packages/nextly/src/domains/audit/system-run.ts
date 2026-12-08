@@ -51,11 +51,15 @@ import {
   serializeOnSqlite,
 } from "../../shared/lib/run-adapter-transaction";
 import {
+  takesSavepoints,
   underSavepoint,
   type SavepointHolder,
 } from "../../shared/lib/under-savepoint";
 import { consoleLogger, SYSTEM_CONTEXT, type Logger } from "../../shared/types";
-import { isWriteIntegrityFailure } from "../../shared/write-integrity";
+import {
+  isWriteIntegrityFailure,
+  markWriteIntegrityFailure,
+} from "../../shared/write-integrity";
 import { isMissingTable } from "../field-groups/migration/session";
 import { jobRunOwnerState } from "../jobs/job-run-owner";
 import { MetaService } from "../meta/services/meta-service";
@@ -866,6 +870,10 @@ export async function setAsideSystemRun(
     return;
   }
   run.ended = true;
+  // A go that changed nothing opens no transaction of its own: what earlier
+  // goes kept waits under its lease, which the start's sweep renews for as
+  // long as the run's job or release is still going (`settledByOwner`).
+  if (!run.changed) return;
   try {
     await runAdapterTransaction(
       run.target.adapter.transaction.bind(run.target.adapter),
@@ -955,6 +963,13 @@ async function writeRunEndIn(
     return false;
   } catch (error) {
     if (isWriteIntegrityFailure(error)) throw error;
+    // Without savepoints (TiDB) nothing was rolled back but the statement,
+    // unless the server ended the whole transaction: a deadlock, or a lock
+    // wait it gave up on. That transaction is gone, and must not be taken
+    // for one that can still commit.
+    if (!takesSavepoints(tx) && endedTheTransaction(error)) {
+      throw markWriteIntegrityFailure(error);
+    }
     getNextlyLogger().error({
       kind: "system-run-row-lost",
       message:
@@ -966,6 +981,35 @@ async function writeRunEndIn(
     });
     return true;
   }
+}
+
+/** MySQL's codes for a deadlock and a lock wait given up on. */
+const TRANSACTION_ENDING_CODES: ReadonlySet<unknown> = new Set([
+  "ER_LOCK_DEADLOCK",
+  "ER_LOCK_WAIT_TIMEOUT",
+  1213,
+  1205,
+]);
+
+/**
+ * Whether `error`, or the driver error it wraps, is a deadlock or a lock wait
+ * the server gave up on, either of which can end the whole transaction.
+ */
+function endedTheTransaction(error: unknown): boolean {
+  return [error, causeOf(error)].some(
+    source =>
+      source !== null &&
+      typeof source === "object" &&
+      (TRANSACTION_ENDING_CODES.has((source as { code?: unknown }).code) ||
+        TRANSACTION_ENDING_CODES.has((source as { errno?: unknown }).errno))
+  );
+}
+
+/** The error `error` wraps (a query error's driver error), if any. */
+function causeOf(error: unknown): unknown {
+  return error !== null && typeof error === "object"
+    ? (error as { cause?: unknown }).cause
+    : undefined;
 }
 
 /**
@@ -1079,15 +1123,33 @@ async function setAsideMarker(
   return keptMarker(run.target, run, db);
 }
 
-/** The marker kept under `run`'s id for a run of its kind, read locked on `db`. */
+/**
+ * The marker kept under `run`'s id for a run of its kind, read locked on `db`,
+ * or `undefined` where there is none.
+ *
+ * Read plainly first, and locked only once it is known to exist. A locked read
+ * of a key that is not there takes a gap lock on MySQL under repeatable read,
+ * and two transactions holding the same gap that then insert into it
+ * deadlock; the loser's whole transaction is rolled back, the write that
+ * ended a job's attempt included. A key absent at the plain read has nothing
+ * to fold or renew, and the same run never ends twice at once.
+ */
 async function keptMarker(
   target: SystemRunTarget,
   run: { kind: SystemRunKind; id: string },
   db: ActivityWriteDb
 ): Promise<RunMarker | undefined> {
-  const entry = await metaOf(target).getEntry(MARKER_PREFIX + run.id, db, {
-    lock: true,
-  });
+  const meta = metaOf(target);
+  const key = MARKER_PREFIX + run.id;
+  if (!(await meta.getEntry(key, db)).present) return undefined;
+  return markerFor(run, await meta.getEntry(key, db, { lock: true }));
+}
+
+/** A stored entry as `run`'s marker, or `undefined` for none or another's. */
+function markerFor(
+  run: { kind: SystemRunKind; id: string },
+  entry: { present: boolean; value?: unknown }
+): RunMarker | undefined {
   if (!entry.present) return undefined;
   const marker = markerOf(entry.value);
   return marker?.id === run.id && marker.kind === run.kind ? marker : undefined;
@@ -1095,18 +1157,43 @@ async function keptMarker(
 
 /**
  * Keep what this go of a carried run changed and how long it worked, added to
- * its earlier goes', with the lease renewed: every go renews it, one that
- * changed nothing included, since the run is still going. A run with nothing
- * kept and nothing changed keeps nothing. Written in one statement
- * (`MetaService.upsert`), so two goes setting aside at once never collide on
- * the key.
+ * its earlier goes', with the lease renewed. A go that changed nothing renews
+ * what earlier goes kept, and keeps nothing where they kept nothing.
+ *
+ * A go that changed something writes its key first, a fresh marker where none
+ * is kept (`insertIfAbsent`: `ON CONFLICT DO NOTHING`, or MySQL's no-op
+ * update), and only then locks it: the lock is a record lock on a row that
+ * exists, never a gap lock on one that does not (see {@link keptMarker}), so
+ * two runs setting aside at once never deadlock. Then what it kept is folded
+ * with this go's and written back in one statement (`MetaService.upsert`).
  */
 async function keepSetAside(run: OpenRun, db: ActivityWriteDb): Promise<void> {
-  const earlier = await setAsideMarker(run, db);
-  if (earlier === undefined && !run.changed) return;
+  const meta = metaOf(run.target);
+  const key = MARKER_PREFIX + run.id;
+  if (!run.changed) {
+    const kept = await keptMarker(run.target, run, db);
+    if (kept !== undefined) await meta.upsert(key, keptWith(run, kept), db);
+    return;
+  }
+  // An empty marker, so what is read back under the lock is only what
+  // earlier goes kept, never this go's own counts twice.
+  await meta.insertIfAbsent(
+    key,
+    { ...keptWith(run, undefined), counts: {}, workedMs: 0 },
+    db
+  );
+  const kept = markerFor(run, await meta.getEntry(key, db, { lock: true }));
+  await meta.upsert(key, keptWith(run, kept), db);
+}
+
+/**
+ * The marker a carried run keeps once this go is added to what earlier goes
+ * kept (`earlier`), its lease renewed.
+ */
+function keptWith(run: OpenRun, earlier: RunMarker | undefined): RunMarker {
   const counts = copyCounts(run.counts);
   addStoredCounts(counts, earlier?.counts);
-  const marker: RunMarker = {
+  return {
     kind: run.kind,
     id: run.id,
     title: run.title,
@@ -1116,7 +1203,6 @@ async function keepSetAside(run: OpenRun, db: ActivityWriteDb): Promise<void> {
     counts: storedCounts(counts),
     workedMs: (earlier?.workedMs ?? 0) + workedMs(run),
   };
-  await metaOf(run.target).upsert(MARKER_PREFIX + run.id, marker, db);
 }
 
 /**
@@ -1710,19 +1796,37 @@ export function forgetRecordedSystemWrites(): void {
 }
 
 /**
- * Why a run failed, as a code a row may keep: an error's own `code` when it
- * is a plain identifier, otherwise its class name. Never its message, which
- * can carry a database's or a remote service's text.
+ * Why a run failed, as a code a row may keep: the error's own `code`, or the
+ * code of the driver error it wraps (a query error carries the database's own
+ * as its cause), when it is a plain identifier or a five-character SQLSTATE
+ * (`42703`); else the wrapped error's `errno`; otherwise the error's class
+ * name. Never its message, which can carry a database's or a remote service's
+ * text.
  */
 export function failureCode(error: unknown): string {
-  const code =
-    error !== null && typeof error === "object"
-      ? (error as { code?: unknown }).code
+  for (const source of [error, causeOf(error)]) {
+    const code =
+      source !== null && typeof source === "object"
+        ? (source as { code?: unknown }).code
+        : undefined;
+    if (typeof code === "string" && isPlainCode(code)) return code;
+  }
+  const cause = causeOf(error);
+  const errno =
+    cause !== null && typeof cause === "object"
+      ? (cause as { errno?: unknown }).errno
       : undefined;
-  if (typeof code === "string" && /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/.test(code)) {
-    return code;
+  if (typeof errno === "number" && Number.isInteger(errno)) {
+    return String(errno);
   }
   return error instanceof Error ? error.name : "unknown";
+}
+
+/** Whether `code` is an identifier-like code or a SQLSTATE, never free text. */
+function isPlainCode(code: string): boolean {
+  return (
+    /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/.test(code) || /^[0-9A-Z]{5}$/.test(code)
+  );
 }
 
 function errorText(error: unknown): string {

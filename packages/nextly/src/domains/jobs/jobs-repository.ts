@@ -823,8 +823,8 @@ export class JobsRepository {
     // one's run row (where an earlier attempt kept one) is written with the
     // delete, in its transaction.
     return this.db.transaction(async tx => {
-      const rows = await tx.select<{ id: string }>(JOBS, {
-        columns: ["id"],
+      const rows = await tx.select<{ id: string; attemptCount: number }>(JOBS, {
+        columns: ["id", "attemptCount"],
         where: { and: unclaimed },
         forUpdate: true,
       });
@@ -835,7 +835,13 @@ export class JobsRepository {
           ...unclaimed,
         ],
       });
-      for (const row of rows) await endSetAsideJobIn(tx, row.id, "cancelled");
+      // Only a job an attempt ran can have kept anything: one with none
+      // charged is skipped, without a savepoint or a read of its own.
+      for (const row of rows) {
+        if (row.attemptCount > 0) {
+          await endSetAsideJobIn(tx, row.id, "cancelled");
+        }
+      }
       return removed;
     });
   }
