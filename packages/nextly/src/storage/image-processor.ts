@@ -60,6 +60,40 @@ export interface ImageProcessorDeps {
 const THUMBNAIL_BOX = 480;
 
 /**
+ * The squares, in pixels, the two admin-only thumbnails are fitted inside: a
+ * list row's and a grid tile's. Fixed in core, never configured, and not
+ * offered to the website: they exist so the library loads small files.
+ */
+export const ADMIN_THUMBNAIL_BOXES = [96, 320] as const;
+
+/** One of the admin-only thumbnail squares. */
+export type AdminThumbnailBox = (typeof ADMIN_THUMBNAIL_BOXES)[number];
+
+/** What making an upload's derived files produced, each part on its own. */
+export interface UploadDerivatives {
+  /** The 480 px JPEG thumbnail, as `generateThumbnail` makes it. */
+  thumbnail: ProcessedImage | null;
+  /** The admin-only WebP thumbnails, by the square each is fitted inside. */
+  adminThumbnails: Partial<Record<AdminThumbnailBox, ProcessedImage>>;
+  /** The picture's main color, as `#rrggbb`. */
+  mainColor: string | null;
+  /** The parts that could not be made, to report; the rest still stand. */
+  failed: UploadDerivativePart[];
+}
+
+/** A part of an upload's derived files, as a failure names it. */
+export type UploadDerivativePart =
+  | "thumbnail"
+  | `thumbnail${AdminThumbnailBox}`
+  | "mainColor";
+
+/** A channel value as two hex digits. */
+const hexByte = (value: number): string =>
+  Math.max(0, Math.min(255, Math.round(value)))
+    .toString(16)
+    .padStart(2, "0");
+
+/**
  * The most pixels an original may have for a copy to be made of it: 50
  * million, past a full-frame camera's 45. A copy is made while a visitor
  * waits, and decoding takes about four bytes a pixel, so the limit is what
@@ -159,6 +193,95 @@ export class ImageProcessor {
         size: processed.data.length,
       },
     };
+  }
+
+  /**
+   * Everything an upload derives from an image, from ONE decode of it: the
+   * 480 px thumbnail, the admin-only thumbnails fitted inside 96 and 320 px
+   * squares, and the picture's main color. Null where this install has no
+   * image processing.
+   *
+   * The original is decoded and fitted inside 480 once, to raw pixels; every
+   * part is made from those, so an upload pays one decode and a few small
+   * resizes rather than a decode per file. The 480 thumbnail is encoded from
+   * them exactly as `generateThumbnail` encodes it. The admin thumbnails are
+   * WebP, keep transparency, and are never larger than the original. The
+   * color is the dominant color the image library reports for the 96 px
+   * square, the same picture at the size the list shows it.
+   *
+   * Each part is made on its own: one that fails is named in `failed` and
+   * left out, and the others stand, as an upload keeps its file when a
+   * thumbnail fails. A decode that fails fails every part.
+   */
+  async uploadDerivatives(buffer: Buffer): Promise<UploadDerivatives | null> {
+    const sharp = await this.sharp();
+    if (!sharp) return null;
+    const result: UploadDerivatives = {
+      thumbnail: null,
+      adminThumbnails: {},
+      mainColor: null,
+      failed: [],
+    };
+    let fitted: {
+      data: Buffer;
+      info: { width: number; height: number; channels: 1 | 2 | 3 | 4 };
+    };
+    try {
+      fitted = await sharp(buffer)
+        .resize(THUMBNAIL_BOX, THUMBNAIL_BOX, {
+          fit: "inside",
+          withoutEnlargement: true,
+        })
+        // Eight bits a channel, as the JPEG and WebP encoders take them, so a
+        // 16-bit PNG reads back as the pixels those encoders would have had.
+        .raw({ depth: "uchar" })
+        .toBuffer({ resolveWithObject: true });
+    } catch {
+      result.failed.push(
+        "thumbnail",
+        ...ADMIN_THUMBNAIL_BOXES.map(box => `thumbnail${box}` as const),
+        "mainColor"
+      );
+      return result;
+    }
+    const decoded = () =>
+      sharp(fitted.data, {
+        raw: {
+          width: fitted.info.width,
+          height: fitted.info.height,
+          channels: fitted.info.channels,
+        },
+      });
+    try {
+      result.thumbnail = processedOf(
+        await decoded()
+          .jpeg({ quality: 80, progressive: true })
+          .toBuffer({ resolveWithObject: true })
+      );
+    } catch {
+      result.failed.push("thumbnail");
+    }
+    for (const box of ADMIN_THUMBNAIL_BOXES) {
+      try {
+        result.adminThumbnails[box] = processedOf(
+          await decoded()
+            .resize(box, box, { fit: "inside", withoutEnlargement: true })
+            .webp({ quality: 75, effort: 4 })
+            .toBuffer({ resolveWithObject: true })
+        );
+      } catch {
+        result.failed.push(`thumbnail${box}`);
+      }
+    }
+    try {
+      const { dominant } = await decoded()
+        .resize(96, 96, { fit: "inside", withoutEnlargement: true })
+        .stats();
+      result.mainColor = `#${hexByte(dominant.r)}${hexByte(dominant.g)}${hexByte(dominant.b)}`;
+    } catch {
+      result.failed.push("mainColor");
+    }
+    return result;
   }
 
   /**
@@ -361,4 +484,20 @@ export function getImageProcessor(): ImageProcessor {
  */
 export function resetImageProcessor(): void {
   processorInstance = null;
+}
+
+/** A resized output as the processor hands it back. */
+function processedOf(output: {
+  data: Buffer;
+  info: { width: number; height: number; format: string };
+}): ProcessedImage {
+  return {
+    buffer: output.data,
+    metadata: {
+      width: output.info.width,
+      height: output.info.height,
+      format: output.info.format,
+      size: output.data.length,
+    },
+  };
 }
