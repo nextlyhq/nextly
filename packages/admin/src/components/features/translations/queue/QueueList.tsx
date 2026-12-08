@@ -279,6 +279,9 @@ export function QueueList({
                         <span className="truncate">{item.fieldLabel}</span>{" "}
                         {/* A missing value is a filled chip, an out-of-date one an outlined chip. */}
                         <Badge
+                          // A quiet chip for work nobody has written yet and a
+                          // bare outline for work that has, each a look the
+                          // admin's badge has.
                           variant={
                             item.state === "missing" ? "default" : "outline"
                           }

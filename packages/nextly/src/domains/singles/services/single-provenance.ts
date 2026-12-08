@@ -14,6 +14,7 @@ import {
   transactionTableProbe,
   type DashboardLogger,
 } from "../../dashboard/table-presence";
+import { COMPANION_UPDATED_AT_COLUMN } from "../../i18n/companion-columns";
 import { stampBehindOf } from "../../i18n/companion-join";
 import {
   forgetRemovedRowsSuggestions,
@@ -43,8 +44,14 @@ import {
   type SharedStructureWritten,
   withStructuresBefore,
 } from "../../i18n/runtime/companion-io";
-import { cachedCompanionReadiness } from "../../i18n/runtime/companion-readiness";
-import { componentFieldShapesOf } from "../../i18n/runtime/component-shapes";
+import {
+  cachedCompanionColumn,
+  cachedCompanionReadiness,
+} from "../../i18n/runtime/companion-readiness";
+import {
+  componentFieldShapesOf,
+  withComponentShapes,
+} from "../../i18n/runtime/component-shapes";
 import {
   assembleStoredValue,
   type SharedStructureShape,
@@ -282,7 +289,12 @@ async function singleWriteSources(
         db: tx.getDrizzle(),
         companion: {
           table: write.companionTable,
-          localizedFields: write.localizedFields,
+          // Component placements resolved, so a container the write left out reads its
+          // component text beside its own: this recovery moves the stamp that judges it.
+          localizedFields: await withComponentShapes(
+            write.localizedFields,
+            tx.getDrizzle()
+          ),
         },
         // Remembered, never resolved here: the write resolved it, and a probe of
         // a missing table aborts a PostgreSQL transaction.
@@ -311,8 +323,8 @@ type SingleWrittenLanguage = Pick<
  * Before a live write of one language of a Single moves its stamp: each value of that language from
  * before origins were recorded, which the write gives no value, is recorded as made from a source
  * that has since changed, where the stamp says the language is behind (`recordUnrecordedBehind`),
- * as a collection's write records them. Nothing is recorded for a site without languages, or until
- * the table is there.
+ * as a collection's write records them, a group or repeater by each of its texts. Nothing is
+ * recorded for a site without languages, or until the table is there.
  *
  * @experimental
  */
@@ -326,6 +338,20 @@ export async function recordSingleUnrecordedBehind(
   const companionTableName = write.languagesTable;
   if (companionTableName === undefined) return;
   if (!(await singleProvenanceRecorded(deps, tx))) return;
+  // The stamp is asked only of a table known to carry its column. A write
+  // into one made before the column gives no stamp of its own, and a
+  // question naming the column would fail the write. Whether it is there is
+  // settled before the write's transaction, as readiness is; here only the
+  // remembered verdict is read.
+  if (
+    cachedCompanionColumn(
+      deps.adapter,
+      companionTableName,
+      COMPANION_UPDATED_AT_COLUMN
+    ) !== true
+  ) {
+    return;
+  }
   const sources = await singleWriteSources(deps, tx, write);
   if (sources === undefined) return;
   const scope = { scopeKind: "single" as const, scopeSlug: write.slug };
@@ -333,11 +359,19 @@ export async function recordSingleUnrecordedBehind(
     document: { ...scope, entryId: write.entryId },
     locale: write.locale,
     defaultLocale,
-    // A container's text is recorded by its own paths, never read whole.
+    // A container is not read whole: each of its texts is recorded by its own
+    // path.
     fields: write.localizedFields
       .filter(
         field =>
           field.sharedStructure === undefined &&
+          !Object.hasOwn(write.values, field.column)
+      )
+      .map(field => field.name),
+    containers: write.localizedFields
+      .filter(
+        field =>
+          field.sharedStructure !== undefined &&
           !Object.hasOwn(write.values, field.column)
       )
       .map(field => field.name),
