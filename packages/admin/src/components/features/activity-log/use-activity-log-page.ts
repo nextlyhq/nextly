@@ -31,7 +31,7 @@ import type { DetailState } from "./ActivityDetailPanel";
 
 /** What the page says when the read refused a filter the address held. */
 const REFUSED_NOTICE =
-  "A filter in this address wasn’t recognised, so it was left out.";
+  "A filter in this address wasn’t recognized, so it was left out.";
 const AI_OFF_NOTICE =
   "AI is turned off for this site, so the agent filter isn’t available.";
 

@@ -330,7 +330,7 @@ describe("the queue's list", () => {
     const { QueueList } = await import("../QueueList");
     renderWithProviders(
       <QueueList
-        pages={[{ documents: [row], meta: { total: 1, limit: 50 } }]}
+        pages={[{ documents: [row], meta: { total: 1 } }]}
         selected={undefined}
         removedKeys={new Set()}
         isLoading={false}
@@ -368,7 +368,7 @@ describe("the queue's list", () => {
     const { QueueList } = await import("../QueueList");
     const nothing = (notConsulted: string[]) => (
       <QueueList
-        pages={[{ documents: [], meta: { total: 0, limit: 50, notConsulted } }]}
+        pages={[{ documents: [], meta: { total: 0, notConsulted } }]}
         selected={undefined}
         removedKeys={new Set()}
         isLoading={false}
@@ -403,7 +403,7 @@ describe("the queue's list", () => {
         pages={[
           {
             documents: [row],
-            meta: { total: 3, limit: 50, nextCursor: "abc" },
+            meta: { total: 3, nextCursor: "abc" },
           },
         ]}
         selected={undefined}
@@ -429,7 +429,7 @@ describe("the queue's list", () => {
         pages={[
           {
             documents: [],
-            meta: { total: 3, limit: 50, nextCursor: "abc" },
+            meta: { total: 3, nextCursor: "abc" },
           },
         ]}
         selected={undefined}

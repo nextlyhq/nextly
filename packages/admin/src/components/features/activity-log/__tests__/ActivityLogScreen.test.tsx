@@ -675,7 +675,7 @@ describe("a filter the read refused", () => {
     renderScreen("?who=user:gone&type=content");
     expect(
       await screen.findByText(
-        "A filter in this address wasn’t recognised, so it was left out."
+        "A filter in this address wasn’t recognized, so it was left out."
       )
     ).toBeTruthy();
     expect(window.location.search).toBe("?type=content");
@@ -689,7 +689,7 @@ describe("a filter the read refused", () => {
       .mockResolvedValueOnce(page([signIn()]));
     renderScreen("?who=user:gone&type=content");
     const words =
-      "A filter in this address wasn’t recognised, so it was left out.";
+      "A filter in this address wasn’t recognized, so it was left out.";
     expect(await screen.findByText(words)).toBeTruthy();
     act(() => {
       window.history.replaceState(null, "", "?type=security");
