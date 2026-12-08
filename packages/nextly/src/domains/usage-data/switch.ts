@@ -39,9 +39,9 @@ type Env = Readonly<Record<string, string | undefined>>;
 export type UsageLock = "DO_NOT_TRACK" | "NEXTLY_TELEMETRY_DISABLED";
 
 /**
- * How the switch was last set. Only `settings` is written yet; the
- * first-admin spellings are the ones the first account's choice is stored
- * under.
+ * How the switch was last set: in Settings, or by the first administrator's
+ * choice when the account was made, on the screen (`first-admin`) or
+ * headless (`first-admin-headless`).
  */
 const VIA = ["settings", "first-admin", "first-admin-headless"] as const;
 type UsageSwitchVia = (typeof VIA)[number];
@@ -267,4 +267,31 @@ async function insertedAs(
   await meta.insertIfAbsent(key, value, tx);
   const landed = storedSwitchOf(await meta.getEntry(key, tx));
   return landed?.changeId === value.changeId;
+}
+
+/**
+ * Store the switch as the first administrator's account is made: `enabled`
+ * as given, with `via` saying how that account was made, and no one's id,
+ * since the account does not exist yet. Overwrites any value already there,
+ * because the first administrator is the one who decides. Records no
+ * activity row: a starting value is not a change anyone made.
+ *
+ * @experimental
+ */
+export async function storeFirstAdminSwitch(
+  meta: Pick<MetaService, "set">,
+  input: {
+    enabled: boolean;
+    via: Exclude<UsageSwitchVia, "settings">;
+    now?: Date;
+  }
+): Promise<void> {
+  const record: StoredSwitch = {
+    changeId: randomUUID(),
+    enabled: input.enabled,
+    changedAt: (input.now ?? new Date()).toISOString(),
+    changedBy: null,
+    via: input.via,
+  };
+  await meta.set(USAGE_META_KEYS.enabled, record);
 }

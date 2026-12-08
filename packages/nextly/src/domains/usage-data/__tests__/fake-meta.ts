@@ -32,6 +32,11 @@ export function fakeMeta(seed: Record<string, unknown> = {}) {
           : { present: true as const, value: JSON.parse(raw) };
       }
     ),
+    // An unconditional write, as the first administrator's choice is stored.
+    set: vi.fn(async (key: string, value: unknown, executor?: unknown) => {
+      executors.push(executor);
+      rows.set(key, JSON.stringify(value));
+    }),
     insertIfAbsent: vi.fn(
       async (key: string, value: unknown, executor?: unknown) => {
         executors.push(executor);

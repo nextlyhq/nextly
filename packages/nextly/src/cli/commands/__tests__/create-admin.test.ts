@@ -2,8 +2,11 @@
  * `nextly users:create-admin`: the first administrator is created under the
  * setup claim and only while nobody is administrator, the password comes from
  * the environment or a prompt and is held to setup's rules, and there is no
- * password argument. The database steps are covered on every dialect in
- * `create-admin.integration.test.ts`.
+ * password argument. The site's usage-data switch is stored under the same
+ * claim, after every refusal and before the account, and one line says where
+ * it stands. The database steps are covered on every dialect in
+ * `create-admin.integration.test.ts`, and the switch as a real run stores it
+ * in `users-create-usage-data.integration.test.ts`.
  */
 import { Command } from "commander";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -24,7 +27,18 @@ import {
 
 const STRONG = "Correct-Horse-Battery-9";
 
-const DETAILS = { email: "ada@example.com", name: "Ada", password: STRONG };
+const DETAILS = {
+  email: "ada@example.com",
+  name: "Ada",
+  password: STRONG,
+  shareUsageData: true,
+};
+
+/** The usage-data lines, word for word: on, and off. */
+const USAGE_ON =
+  "Usage data is on for this site. Turn it off in Settings › General › Usage data, or set NEXTLY_TELEMETRY_DISABLED=1 on the server.";
+const USAGE_OFF =
+  "Usage data is off for this site, as you chose. Turn it on in Settings › General › Usage data.";
 
 /** What the command printed on standard error, where a refusal's error shape goes. */
 let stderr: string[] = [];
@@ -66,6 +80,9 @@ function recordingSetup(
     createAdministrator: vi.fn(async () => {
       steps.push("create");
       return "created" as const;
+    }),
+    storeUsageData: vi.fn(async (_enabled: boolean) => {
+      steps.push("usage");
     }),
     spendSetupToken: vi.fn(async () => void steps.push("spend")),
     pendingFirstAdmin: vi.fn(async () => {
@@ -113,6 +130,7 @@ function io(over: Partial<CreateAdminIo> = {}): CreateAdminIo & {
     interactive: false,
     askSecret: vi.fn(async () => null),
     ask: vi.fn(async () => null),
+    usageDataStart: vi.fn(async () => true),
     connect: vi.fn(async () => ({ setup, close: async () => undefined })),
     database: () => LOCAL,
     databaseUrl: "file:/app/data/nextly.db",
@@ -155,11 +173,39 @@ describe("createFirstAdministrator", () => {
       "claim",
       "check",
       "email",
+      "usage",
       "create",
       "spend",
       "release",
     ]);
     expect(setup.createAdministrator).toHaveBeenCalledWith(DETAILS);
+    expect(setup.storeUsageData).toHaveBeenCalledWith(true);
+  });
+
+  it("stores the usage-data switch as the details say, off included", async () => {
+    const setup = recordingSetup();
+    expect(
+      await createFirstAdministrator(setup, {
+        ...DETAILS,
+        shareUsageData: false,
+      })
+    ).toBe("created");
+    expect(setup.storeUsageData).toHaveBeenCalledTimes(1);
+    expect(setup.storeUsageData).toHaveBeenCalledWith(false);
+  });
+
+  it("fails with no account made when the usage-data switch cannot be stored", async () => {
+    const setup = recordingSetup({
+      storeUsageData: vi.fn(async () => {
+        throw new Error("nextly_meta went away");
+      }),
+    });
+    await expect(createFirstAdministrator(setup, DETAILS)).rejects.toThrow(
+      "nextly_meta went away"
+    );
+    expect(setup.createAdministrator).not.toHaveBeenCalled();
+    expect(setup.spendSetupToken).not.toHaveBeenCalled();
+    expect(setup.steps.at(-1)).toBe("release");
   });
 
   it("refuses, creating nothing, once an administrator exists", async () => {
@@ -171,6 +217,8 @@ describe("createFirstAdministrator", () => {
     );
     expect(setup.createAdministrator).not.toHaveBeenCalled();
     expect(setup.spendSetupToken).not.toHaveBeenCalled();
+    // A refused run leaves the site's switch as it was.
+    expect(setup.storeUsageData).not.toHaveBeenCalled();
     expect(setup.steps).toContain("release");
   });
 
@@ -179,6 +227,7 @@ describe("createFirstAdministrator", () => {
     expect(await createFirstAdministrator(setup, DETAILS)).toBe("email-in-use");
     expect(setup.accountExists).toHaveBeenCalledWith(DETAILS.email);
     expect(setup.createAdministrator).not.toHaveBeenCalled();
+    expect(setup.storeUsageData).not.toHaveBeenCalled();
     expect(setup.spendSetupToken).not.toHaveBeenCalled();
     expect(setup.steps.at(-1)).toBe("release");
   });
@@ -190,6 +239,7 @@ describe("createFirstAdministrator", () => {
     );
     expect(setup.administratorExists).not.toHaveBeenCalled();
     expect(setup.createAdministrator).not.toHaveBeenCalled();
+    expect(setup.storeUsageData).not.toHaveBeenCalled();
   });
 
   it.each(["administrator-exists", "email-in-use"] as const)(
@@ -297,6 +347,7 @@ describe("runCreateAdmin", () => {
       email: DETAILS.email,
       name: "ada",
       password: null,
+      shareUsageData: true,
     });
     expect(setup.issueLink).toHaveBeenCalledWith("user-1");
     // The link alone, on standard output, as the command's result.
@@ -320,6 +371,7 @@ describe("runCreateAdmin", () => {
       email: "sara.k@example.com",
       name: "sara.k",
       password: STRONG,
+      shareUsageData: true,
     });
   });
 
@@ -434,6 +486,81 @@ describe("runCreateAdmin", () => {
     ).toBe(0);
     expect(everythingPrinted(ctx)).toContain("A real run would refuse");
     expect(everythingPrinted(ctx)).toContain("Setup is already complete");
+  });
+
+  it.each([
+    [true, USAGE_ON],
+    [false, USAGE_OFF],
+  ])(
+    "stores the usage-data switch where it starts (on: %s) and says so in one line after the account's",
+    async (startsOn, line) => {
+      const ctx = context();
+      const setup = recordingSetup();
+      const run = io({
+        env: { [ADMIN_PASSWORD_ENV]: STRONG },
+        usageDataStart: vi.fn(async () => startsOn),
+        connect: vi.fn(async () => ({ setup, close: async () => undefined })),
+      });
+      expect(await runCreateAdmin({ email: DETAILS.email }, ctx, run)).toBe(0);
+      expect(setup.storeUsageData).toHaveBeenCalledWith(startsOn);
+      expect(ctx.logger.success).toHaveBeenCalledWith(
+        `Created the first administrator. Sign in as ${DETAILS.email}.`
+      );
+      // One usage-data line, and it is the one for where the switch was stored.
+      const usageLines = everythingPrinted(ctx)
+        .split("\n")
+        .filter(printed => printed.startsWith("Usage data is"));
+      expect(usageLines).toEqual([line]);
+      expect(ctx.logger.info).toHaveBeenCalledWith(line);
+    }
+  );
+
+  it("without a password, says where usage data stands after the account's line and before the link's", async () => {
+    const ctx = context();
+    const setup = recordingSetup();
+    const run = io({
+      usageDataStart: vi.fn(async () => false),
+      connect: vi.fn(async () => ({ setup, close: async () => undefined })),
+    });
+    expect(await runCreateAdmin({ email: DETAILS.email }, ctx, run)).toBe(0);
+    expect(setup.storeUsageData).toHaveBeenCalledWith(false);
+    const info = (ctx.logger.info as ReturnType<typeof vi.fn>).mock.calls.map(
+      call => String(call[0])
+    );
+    expect(info[0]).toBe(USAGE_OFF);
+    expect(info[1]).toMatch(/^Start the site, then open this link/);
+    expect(info).toHaveLength(2);
+  });
+
+  it("a new link for an earlier run's administrator stores no switch and says nothing of usage data", async () => {
+    const ctx = context();
+    const setup = recordingSetup({
+      administratorExists: vi.fn(async () => true),
+    });
+    const run = io({
+      connect: vi.fn(async () => ({ setup, close: async () => undefined })),
+    });
+    expect(await runCreateAdmin({ email: DETAILS.email }, ctx, run)).toBe(0);
+    expect(setup.issueLink).toHaveBeenCalled();
+    expect(setup.storeUsageData).not.toHaveBeenCalled();
+    expect(everythingPrinted(ctx)).not.toContain("Usage data is");
+  });
+
+  it("under --dry-run, names the usage-data switch it would store and stores none", async () => {
+    const ctx = context();
+    const setup = recordingSetup();
+    const run = io({
+      env: { [ADMIN_PASSWORD_ENV]: STRONG },
+      usageDataStart: vi.fn(async () => false),
+      connect: vi.fn(async () => ({ setup, close: async () => undefined })),
+    });
+    expect(
+      await runCreateAdmin({ email: DETAILS.email, dryRun: true }, ctx, run)
+    ).toBe(0);
+    expect(everythingPrinted(ctx)).toContain(
+      "the site's usage data switch, off"
+    );
+    expect(setup.storeUsageData).not.toHaveBeenCalled();
   });
 
   it.each([false, true])(
