@@ -251,8 +251,8 @@ describe.each(getConfiguredTestDialects())(
             key: editor,
             gated: true,
           })
-        ).json as unknown as { mediaFiles: Doc[] }
-      ).mediaFiles.find(each => each.id === id);
+        ).json as unknown as { files: Doc[] }
+      ).files.find(each => each.id === id);
 
       for (const answer of [fromUpload, one, list, byIds, contents]) {
         expect(answer).toBeDefined();

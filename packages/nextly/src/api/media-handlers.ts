@@ -972,7 +972,7 @@ async function handleGetFolderContents(
     folderPageQuery(request)
   );
 
-  // Folder contents is a structured object (folder, subfolders, mediaFiles,
+  // Folder contents is a structured object (folder, subfolders, files,
   // breadcrumbs); ship it bare via respondData for non-CRUD reads.
   // The public mount sends the contents as every read hands them out.
   if (!admin) {
@@ -980,7 +980,7 @@ async function handleGetFolderContents(
   }
   return respondData({
     ...contents,
-    mediaFiles: await forMount(contents.mediaFiles, true),
+    files: await forMount(contents.files, true),
   });
 }
 
@@ -1003,7 +1003,7 @@ async function handleGetRootContents(
   }
   return respondData({
     ...contents,
-    mediaFiles: await forMount(contents.mediaFiles, true),
+    files: await forMount(contents.files, true),
   });
 }
 
