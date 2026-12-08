@@ -201,6 +201,10 @@ test("opens a page as a form from the builder and back, by keyboard alone", asyn
     name: "Open in builder",
     exact: true,
   });
+  // The row is added once the admin has read which views the page opens in,
+  // and the reader's access to them, which can come after the menu opens:
+  // arrowing down a menu without it ends at its last row.
+  await expect(inBuilder).toBeVisible();
   await pressUntilFocused(page, inBuilder, "ArrowDown", 20);
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(builderAt(id));
