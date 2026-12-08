@@ -11,13 +11,18 @@
  * field that workflow cannot hold, though the entity saved holds no workflow, and removing one is
  * never refused. Every other save keeps the usual order: the fields applied, then the settings
  * written once the apply lands, so a workflow added or changed is judged with the fields applied.
+ * Where the settings written first are refused for the workflow, nothing was written, and the save
+ * goes on in the usual order: the fields it changes may be what lets the workflow attach.
  *
  * @module hooks/useSettingsBeforeApply
  */
 import { useCallback, useRef } from "react";
 
 import { toast } from "@admin/components/ui";
-import { apiErrorMessage } from "@admin/lib/api/parseApiError";
+import {
+  apiErrorMessage,
+  validationIssues,
+} from "@admin/lib/api/parseApiError";
 import type { SettingChange } from "@admin/lib/builder/settings-changes";
 
 /**
@@ -83,10 +88,19 @@ export function useSettingsBeforeApply({
       fellBack &&
       settingChanges.some(change => JUDGED_AS_STORED.has(change.key));
     if (!removesWorkflow && !restoresFallenBack) return;
-    await new Promise<void>((resolve, reject) =>
-      write({ onSuccess: resolve, onError: reject })
-    );
-    landed.current = true;
+    try {
+      await new Promise<void>((resolve, reject) =>
+        write({ onSuccess: resolve, onError: reject })
+      );
+      landed.current = true;
+    } catch (error) {
+      // Refused for the workflow, the settings wrote nothing: the fields this save changes may be
+      // what lets the choice attach (a field the workflow cannot hold, removed), so the save goes
+      // on in the usual order, the fields applied and the settings written after. Any other
+      // refusal stops the save.
+      if (!validationIssues(error).some(issue => issue.path === "workflow"))
+        throw error;
+    }
   }, [fellBack, settingChanges, workflowAfter, write]);
 
   const afterApply = useCallback(async () => {

@@ -99,4 +99,61 @@ describe("useSettingsBeforeApply", () => {
       expect.stringContaining("Review's permissions clash with the collection")
     );
   });
+
+  it("applies the fields first after all where writing the settings first is refused for the workflow", async () => {
+    // A workflow that fell back for a field it cannot hold (a password field): the fields this
+    // save removes are what let the new choice attach, so its settings, written first, are
+    // judged against the field still stored and refused, and nothing was written.
+    const refused = Object.assign(new Error("Validation failed."), {
+      status: 400,
+      code: "VALIDATION_ERROR",
+      data: {
+        errors: [
+          {
+            path: "workflow",
+            message: "Review cannot hold the password field secret.",
+          },
+        ],
+      },
+    });
+    const order: string[] = [];
+    let writes = 0;
+    const { result } = renderHook(() =>
+      useSettingsBeforeApply({
+        fellBack: true,
+        settingChanges: [{ ...workflowChange, to: "Review" }],
+        workflowAfter: "review",
+        write: handlers => {
+          writes += 1;
+          if (writes === 1) {
+            order.push("settings refused");
+            handlers.onError(refused);
+          } else {
+            order.push("settings");
+            handlers.onSuccess();
+          }
+        },
+      })
+    );
+    await result.current.beforeApply();
+    order.push("apply");
+    await result.current.afterApply();
+    expect(order).toEqual(["settings refused", "apply", "settings"]);
+  });
+
+  it("stops the save where writing the settings first is refused for another reason", async () => {
+    const refused = Object.assign(new Error("Forbidden."), {
+      status: 403,
+      code: "FORBIDDEN",
+    });
+    const { result } = renderHook(() =>
+      useSettingsBeforeApply({
+        fellBack: true,
+        settingChanges: [{ ...workflowChange, to: "Review" }],
+        workflowAfter: "review",
+        write: handlers => handlers.onError(refused),
+      })
+    );
+    await expect(result.current.beforeApply()).rejects.toBe(refused);
+  });
 });
