@@ -24,6 +24,7 @@ import {
 } from "../../../auth/access/rule-language";
 import type { AuthenticatedScope } from "../../../auth/authenticated-scope";
 import { currentPrincipal } from "../../../auth/principal-scope";
+import type { RequestActor } from "../../../auth/request-actor";
 import { getService } from "../../../di";
 import { NextlyError } from "../../../errors";
 import { errorFromServiceEnvelope } from "../../../errors/from-service-envelope";
@@ -62,6 +63,11 @@ export interface DocumentCaller {
   fieldAccessUser?: UserContext;
   request?: Request;
   context?: Record<string, unknown>;
+  /**
+   * Who a review that writes no text (a suggestion dismissed, a translation kept as it is) is
+   * recorded as: the person, or the key itself when one was used. None writes no row.
+   */
+  actor?: RequestActor;
 }
 
 /**

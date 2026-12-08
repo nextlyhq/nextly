@@ -44,6 +44,7 @@ import { getColumns, sql, type SQL } from "drizzle-orm";
 
 import type { RequestActor } from "../../auth/request-actor";
 import { getDialectTables } from "../../database/index";
+import { isMissingColumnError } from "../../database/missing-column";
 import { NEXTLY_ERROR_STATUS } from "../../errors/error-codes";
 import { NextlyError } from "../../errors/nextly-error";
 import { env } from "../../lib/env";
@@ -788,7 +789,8 @@ async function writeRow(
   target: AuditTarget,
   event: AuditEvent,
   tx: unknown,
-  secrets: () => readonly string[]
+  secrets: () => readonly string[],
+  strict = false
 ): Promise<ErasureAwareOutcome> {
   const { adapter, dialect, schema, table, usersTable } = target;
   const input = auditRowInput(event, table, usersTable);
@@ -806,12 +808,21 @@ async function writeRow(
         )
       : insertErasureAware(executor, server, input);
   const joinsCaller = tx !== undefined;
+  // A strict row joined to the caller's transaction is written in it as it
+  // is, through the handle the caller gave, on PostgreSQL and MySQL alike:
+  // it needs no savepoint of its own, since a row that cannot be stored
+  // fails the change rather than being undone alone. A row naming a person
+  // is refused first where it would leave its transaction. SQLite runs its
+  // writes one at a time as it always does (`runLockedWrite`).
+  if (joinsCaller && strict && dialect !== "sqlite") {
+    return writeStrictInCaller(adapter, dialect, tx, namesPerson, write);
+  }
   if (
     joinsCaller &&
     dialect === "mysql" &&
     savepointLandsInTransaction(adapter, tx)
   ) {
-    return writeInMysqlSavepoint(tx, () => write(tx as ErasureAwareDb));
+    return writeInSavepoint(tx, () => write(tx as ErasureAwareDb));
   }
   if (joinsCaller && namesPerson) {
     refuseRowLeavingItsTransaction(adapter, dialect, tx);
@@ -828,6 +839,25 @@ async function writeRow(
     { namesPerson, needsLock: joinsCaller || erasureNeedsLock(input) },
     "audit write"
   );
+}
+
+/**
+ * Write a strict row in the caller's transaction `tx` as it is, refusing
+ * first a row naming a person that would leave its transaction.
+ */
+function writeStrictInCaller<R>(
+  adapter: unknown,
+  dialect: SupportedDialect,
+  tx: unknown,
+  namesPerson: boolean,
+  write: (executor: ErasureAwareDb) => Promise<R>
+): Promise<R> {
+  if (namesPerson) refuseRowLeavingItsTransaction(adapter, dialect, tx);
+  // In a savepoint set through the transaction's own handle, so a row the
+  // writer then absorbs (a log behind the code, `write`) is undone alone and
+  // the change goes on; on PostgreSQL a failed insert would otherwise end the
+  // whole transaction.
+  return writeInSavepoint(tx, () => write(tx as ErasureAwareDb));
 }
 
 /**
@@ -985,9 +1015,11 @@ interface StatementDb {
 }
 
 /**
- * Run `write` in a savepoint of the caller's MySQL transaction `tx`.
+ * Run `write` in a savepoint of the caller's transaction `tx`, set through
+ * `tx` itself: on MySQL for every joined row, and on PostgreSQL for a strict
+ * one, whose failed insert would otherwise end the whole transaction.
  *
- * A nested transaction joins MySQL's flat, and any failure inside one fails
+ * On MySQL a nested transaction joins flat, and any failure inside one fails
  * the whole change at its commit, so the row is written in a savepoint the
  * writer sets itself. A row that cannot be stored (a missing column, a
  * missing table) is rolled back to the savepoint, alone, and the change
@@ -997,7 +1029,7 @@ interface StatementDb {
  * longer be rolled back to: those escape the writer, so the change fails
  * rather than report success for work that is gone.
  */
-async function writeInMysqlSavepoint<R>(
+async function writeInSavepoint<R>(
   tx: unknown,
   write: () => Promise<R>
 ): Promise<R> {
@@ -1035,6 +1067,19 @@ function escapesWriter(err: unknown): boolean {
   );
 }
 
+/**
+ * Whether a row's failure refuses the change it records: any failure of a
+ * strict write, but one. A security log behind the code, an install whose
+ * `audit_log` lacks a column this code writes because `nextly migrate` has
+ * not run yet, loses the row and keeps the change, as every writer's rows
+ * do, so the upgrade window never stops people being given roles or keys
+ * being revoked. Told by the one reading of a missing column
+ * (`isMissingColumnError`), never by a message's wording.
+ */
+function refusesChange(err: unknown, options: AuditWriteOptions): boolean {
+  return options.strict === true && !isMissingColumnError(err);
+}
+
 /** Report a row that could not be written, which the change goes on without. */
 function reportWriteFailure(event: AuditEvent, err: unknown): void {
   getNextlyLogger().warn({
@@ -1068,7 +1113,13 @@ export function buildAuditLogWriter(
           }
           return;
         }
-        const outcome = await writeRow(target, event, options.tx, secrets);
+        const outcome = await writeRow(
+          target,
+          event,
+          options.tx,
+          secrets,
+          options.strict === true
+        );
         if (outcome.targetAbsent) reportTargetAbsent(event);
 
         // Offer a retention pass, for the same reason content writes do: there
@@ -1083,7 +1134,7 @@ export function buildAuditLogWriter(
       } catch (err) {
         // The one failure that escapes: the caller's transaction is gone. A
         // strict write lets every failure escape (`AuditWriteOptions.strict`).
-        if (escapesWriter(err) || options.strict) throw err;
+        if (escapesWriter(err) || refusesChange(err, options)) throw err;
         reportWriteFailure(event, err);
       }
     },

@@ -47,6 +47,16 @@ const SRC = join(
 /** The gate. A write inside it retires the caches by construction. */
 const GATE = "writingPermissions";
 
+/**
+ * The proof that the gate is held around a whole piece of work, and the
+ * method a write is made through under it (`HeldPermissionGate` in the
+ * permission service). Only `HeldPermissionGate.around` makes one, and it
+ * takes the gate first; a write through `covers` counts as gated only where
+ * an enclosing function is handed that proof by its type.
+ */
+const HELD_GATE = "HeldPermissionGate";
+const HELD_COVERS = "covers";
+
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
     const full = join(dir, entry.name);
@@ -126,14 +136,41 @@ function boundToTable(
   return namesTable(textOf(source, n.init), aliases) ? n.id.name : null;
 }
 
-/** Is this node a call to the gate? */
+/**
+ * Is this node a call to the gate itself? Named exactly: a method that only
+ * shares its name (`this.gate.writingPermissions`) may retire nothing.
+ */
 function isGateCall(source: Source, n: Node): boolean {
-  return n.type === "CallExpression" && textOf(source, n.callee).endsWith(GATE);
+  return n.type === "CallExpression" && textOf(source, n.callee) === GATE;
+}
+
+/** Is this node a call to `<proof>.covers(...)`, whatever the proof is held by? */
+function isCoversCall(n: Node): boolean {
+  return (
+    n.type === "CallExpression" &&
+    n.callee.type === "MemberExpression" &&
+    !n.callee.computed &&
+    n.callee.property.type === "Identifier" &&
+    n.callee.property.name === HELD_COVERS
+  );
+}
+
+/** Does this function take a parameter typed as the proof that the gate is held? */
+function takesHeldGate(source: Source, n: Node): boolean {
+  const isFunction =
+    n.type === "FunctionExpression" ||
+    n.type === "ArrowFunctionExpression" ||
+    n.type === "FunctionDeclaration";
+  if (!isFunction) return false;
+  return n.params.some(param =>
+    new RegExp(`:\\s*${HELD_GATE}\\b`).test(textOf(source, param))
+  );
 }
 
 /** The gate hands the table to its callback, so the parameter is the table. */
 function gateParameter(source: Source, n: Node): string | null {
-  if (n.type !== "CallExpression" || !isGateCall(source, n)) return null;
+  if (n.type !== "CallExpression") return null;
+  if (!isGateCall(source, n) && !isCoversCall(n)) return null;
   if (n.arguments.length !== 2) return null;
   const run = n.arguments[1];
   if (
@@ -215,14 +252,29 @@ function holdsFunction(value: Node | null): boolean {
   );
 }
 
-/** Every table write in one source, whether the gate encloses it, and where it sits. */
-function tableWrites(source: Source): { gated: boolean; enclosing: string }[] {
+/**
+ * How a write is gated: by the gate itself around it (`gate`), through the
+ * held proof's `covers` inside a function handed that proof (`held`), or not
+ * at all (`false`).
+ */
+type Gating = "gate" | "held" | false;
+
+/** How the write `ancestors` lead to is gated. */
+function gatingAt(source: Source, ancestors: readonly Node[]): Gating {
+  if (ancestors.some(above => isGateCall(source, above))) return "gate";
+  const covered = ancestors.some(above => isCoversCall(above));
+  const proven = ancestors.some(above => takesHeldGate(source, above));
+  return covered && proven ? "held" : false;
+}
+
+/** Every table write in one source, how it is gated, and where it sits. */
+function tableWrites(source: Source): { gated: Gating; enclosing: string }[] {
   const aliases = aliasesIn(source);
-  const found: { gated: boolean; enclosing: string }[] = [];
+  const found: { gated: Gating; enclosing: string }[] = [];
   walk(source.program, (n, ancestors) => {
     if (!isTableWrite(source, n, aliases)) return;
     found.push({
-      gated: ancestors.some(above => isGateCall(source, above)),
+      gated: gatingAt(source, ancestors),
       enclosing: enclosingName(source, ancestors),
     });
   });
@@ -236,11 +288,11 @@ function tableWrites(source: Source): { gated: boolean; enclosing: string }[] {
  * The controls below need the real matcher rather than a description of it: a
  * reader built for the test would agree with the test and not with the rule.
  */
-function gatingOf(code: string): boolean[] {
+function gatingOf(code: string): Gating[] {
   return tableWrites(read(code, "probe.ts")).map(write => write.gated);
 }
 
-type Write = { where: string; gated: boolean };
+type Write = { where: string; gated: Gating };
 
 function writesIn(file: string): Write[] {
   const text = readFileSync(file, "utf-8");
@@ -272,8 +324,8 @@ const WRITES = [
   "domains/auth/services/permission-seed-service.ts:returnPermissionToPresets",
   "domains/auth/services/permission-seed-service.ts:writeOrphanMark",
   "domains/auth/services/permission-service.ts:ensureAgainst",
-  "domains/auth/services/permission-service.ts:ensureAgainst",
-  "domains/auth/services/permission-service.ts:removePermissionRow",
+  "domains/auth/services/permission-service.ts:insert",
+  "domains/auth/services/permission-service.ts:removePermission",
   "domains/auth/services/permission-service.ts:updatePermission",
   "domains/auth/services/role-permission-service.ts:addPermissionToRole",
   "domains/auth/services/role-permission-service.ts:healReversedSlug",
@@ -288,6 +340,44 @@ describe("a write to a permission row goes through the gate", () => {
 
   it("names them, so the set cannot drift without being seen", () => {
     expect(writes.map(w => w.where).sort()).toEqual(WRITES);
+  });
+
+  it("tells the writes made under the held proof apart, and names them", () => {
+    expect(
+      writes
+        .filter(w => w.gated === "held")
+        .map(w => w.where)
+        .sort()
+    ).toEqual([
+      "domains/auth/services/permission-service.ts:ensureAgainst",
+      "domains/auth/services/permission-service.ts:insert",
+    ]);
+  });
+
+  it("does not take a method that only shares the gate's name for it", () => {
+    expect(
+      gatingOf(`const { permissions } = this.tables;
+         await this.gate.writingPermissions(permissions, () =>
+           this.db.delete(permissions).where(eq(permissions.id, id))
+         );`)
+    ).toEqual([false]);
+  });
+
+  it("takes a write through covers as gated only where the held proof is handed in", () => {
+    expect(
+      gatingOf(`async function loose(held: unknown) {
+           await held.covers(this.tables.permissions, table =>
+             this.db.delete(table).where(eq(table.id, id))
+           );
+         }`)
+    ).toEqual([false]);
+    expect(
+      gatingOf(`async function proven(held: HeldPermissionGate) {
+           await held.covers(this.tables.permissions, table =>
+             this.db.delete(table).where(eq(table.id, id))
+           );
+         }`)
+    ).toEqual(["held"]);
   });
 
   it("leaves none of them outside it", () => {
@@ -320,7 +410,7 @@ describe("a write to a permission row goes through the gate", () => {
       gatingOf(`await writingPermissions(this.tables.permissions, table =>
            this.db.delete(table).where(eq(table.id, id))
          );`)
-    ).toEqual([true]);
+    ).toEqual(["gate"]);
   });
 
   it("sees a write bound to a local name", () => {

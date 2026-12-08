@@ -96,6 +96,11 @@ const SECURITY_TARGETS: Record<string, readonly (ActivityLogTarget | null)[]> =
     ],
     "audit-retention-changed": [null],
     "activity-log-exported": [null],
+    "permission-created": [null],
+    "permission-updated": [null],
+    "permission-deleted": [null],
+    "identity-unlinked": [PERSON],
+    "file.uploaded": [COLLECTION, ENTRY],
   };
 
 const names = {
@@ -606,5 +611,72 @@ describe("what a sentence names", () => {
       gone: false,
       ref: { kind: "entry", slug: "posts", id: "post-1" },
     });
+  });
+});
+
+describe("the changes a person makes to access, files and the site's settings", () => {
+  it("names a permission's definition by slug, a sign-in provider unlinked, and an upload's outcome", () => {
+    const security = (
+      kind: string,
+      facts: Record<string, unknown>,
+      target: ActivityLogTarget | null = null
+    ) =>
+      said(
+        sentenceOf(
+          signIn({
+            kind: { id: kind, label: kind },
+            what: { action: kind },
+            target,
+            facts,
+          }),
+          names
+        )
+      );
+    expect(
+      security("permission-created", { permission: "delete-widgets" })
+    ).toBe("created the permission delete-widgets");
+    expect(security("permission-updated", {})).toBe("changed a permission");
+    expect(
+      security("identity-unlinked", { provider: "acme-sso" }, PERSON)
+    ).toBe("unlinked the sign-in provider acme-sso from Omar Haddad");
+    expect(security("file.uploaded", { outcome: "ready" }, COLLECTION)).toBe(
+      "uploaded a private file to Blog posts"
+    );
+    expect(security("file.uploaded", { outcome: "rejected" }, COLLECTION)).toBe(
+      "had a private file rejected in Blog posts"
+    );
+  });
+
+  it("names the user fields and the languages by what changed, not as the site's settings", () => {
+    const setting = (action: string, facts: Record<string, unknown>) =>
+      said(
+        sentenceOf(
+          item({
+            kind: { id: "settings", label: "Settings" },
+            what: { action },
+            target: { kind: "settings", slug: "settings" },
+            facts,
+          }),
+          names
+        )
+      );
+    expect(setting("create", { area: "user-fields" })).toBe(
+      "added a user field"
+    );
+    expect(setting("delete", { area: "user-fields" })).toBe(
+      "removed a user field"
+    );
+    expect(
+      setting("update", {
+        area: "languages",
+        operation: "add",
+        languages: ["de", "en"],
+      })
+    ).toBe("added a language (de, en)");
+    expect(
+      setting("update", { area: "languages", operation: "setDefault" })
+    ).toBe("changed the default language");
+    // The site's general settings keep their own wording.
+    expect(setting("update", { area: "general" })).toBe("changed Settings");
   });
 });

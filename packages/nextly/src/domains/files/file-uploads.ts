@@ -22,6 +22,7 @@
  */
 import { createHash, randomUUID } from "node:crypto";
 
+import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 import { z } from "zod";
 
 import {
@@ -40,6 +41,7 @@ import {
   canonicalMimeType,
   DEFAULT_ACCEPTED_FORMATS,
 } from "../../services/upload-validation/mime";
+import { withOnWritten } from "../../shared/lib/on-written";
 import type { PrivateFileStore } from "../../storage/private-files";
 import { isStorageReadTooLarge } from "../../storage/read-errors";
 import { getMediaStorage } from "../../storage/storage";
@@ -50,6 +52,7 @@ import {
   isUploader,
   type FileCaller,
 } from "./file-caller";
+import { uploadRowWriter } from "./upload-row";
 
 /** How long an upload link lasts, in seconds: the storage layer's own cap. */
 export const UPLOAD_LINK_SECONDS = 300;
@@ -179,21 +182,29 @@ type FileCallerUser = StaffCaller["read"]["user"];
 type FileCallerScope = NonNullable<StaffCaller["read"]["authenticatedScope"]>;
 type FileCallerActor = StaffCaller["actor"];
 
-/** A trusted write of a file's own fields, which no caller may make. */
+/**
+ * A trusted write of a file's own fields, which no caller may make.
+ * `onWritten` runs last in the write's own transaction, on each attempt of
+ * it: what it throws fails the write.
+ */
 export async function writeFileFields(
   slug: string,
   id: string,
-  fields: Record<string, unknown>
+  fields: Record<string, unknown>,
+  onWritten?: (tx: TransactionContext) => Promise<void>
 ): Promise<void> {
   unwrapServiceResult(
     await collections().updateEntry(
-      {
-        collectionName: slug,
-        entryId: id,
-        overrideAccess: true,
-        depth: 0,
-        disableRevalidate: true,
-      },
+      withOnWritten(
+        {
+          collectionName: slug,
+          entryId: id,
+          overrideAccess: true,
+          depth: 0,
+          disableRevalidate: true,
+        },
+        onWritten
+      ),
       { ...fields, _overwrite: true }
     ),
     { reason: "file-fields-not-written", collection: slug }
@@ -413,15 +424,82 @@ export async function rejectFile(
   files: PrivateFileStore,
   slug: string,
   entry: FileEntry,
-  reason: RejectReason
+  reason: RejectReason,
+  /**
+   * Who confirmed the upload the rejection settles, whose `file.uploaded` row
+   * is then written in the entry's own transaction; none for the site's own
+   * sweep of abandoned uploads.
+   */
+  confirmedBy?: FileCaller
 ): Promise<void> {
+  // The entry first: its bytes go only once it reads `rejected`, so a write
+  // that fails leaves the upload pending with its bytes, to be confirmed or
+  // swept again, never pending with none.
+  await writeFileFields(
+    slug,
+    entry.id,
+    { fileStatus: "rejected", rejectReason: reason },
+    confirmedBy === undefined
+      ? undefined
+      : uploadRowWriter(confirmedBy, slug, entry.id, {
+          outcome: "rejected",
+          reason,
+        })
+  );
   if (typeof entry.storageKey === "string" && files.owns(entry.storageKey)) {
     await files.delete(entry.storageKey);
   }
-  await writeFileFields(slug, entry.id, {
-    fileStatus: "rejected",
-    rejectReason: reason,
-  });
+}
+
+/**
+ * Make the entry ready, pointed at the checked copy at `finalKey`, and record
+ * it in the same transaction (`file.uploaded`). Where the write fails, the
+ * checked copy goes unless the entry points at it, and the failure is what
+ * the caller is told.
+ */
+async function settleReady(
+  files: PrivateFileStore,
+  caller: FileCaller,
+  slug: string,
+  id: string,
+  checked: { sha256: string; finalKey: string }
+): Promise<void> {
+  try {
+    await writeFileFields(
+      slug,
+      id,
+      {
+        fileStatus: "ready",
+        sha256: checked.sha256,
+        storageKey: checked.finalKey,
+      },
+      uploadRowWriter(caller, slug, id, { outcome: "ready" })
+    );
+  } catch (error) {
+    // A copy left behind is only unused bytes; the write's own failure is
+    // what the caller is told, whatever becomes of it.
+    await dropUnclaimedCopy(files, slug, id, checked.finalKey).catch(
+      () => undefined
+    );
+    throw error;
+  }
+}
+
+/**
+ * After a confirm's entry write failed, remove the checked copy it stored at
+ * `finalKey`, unless the entry points at it: a confirm of the same bytes
+ * that finished meanwhile stored the same copy and made it the file. The
+ * upload's own bytes are left, so the confirm can be asked again.
+ */
+async function dropUnclaimedCopy(
+  files: PrivateFileStore,
+  slug: string,
+  id: string,
+  finalKey: string
+): Promise<void> {
+  const now = await fileEntry(slug, id);
+  if (now?.storageKey === finalKey) return;
+  await files.delete(finalKey);
 }
 
 /** Whether an upload that started at `createdAt` has waited past `seconds`. */
@@ -475,7 +553,7 @@ export async function completeUpload(
   const files = getMediaStorage().getPrivateFiles(slug);
   const key = String(entry.storageKey);
   if (waitedTooLong(entry.createdAt, collection.policy.pendingTimeout)) {
-    await rejectFile(files, slug, entry, "abandoned");
+    await rejectFile(files, slug, entry, "abandoned", caller);
     throw rejectedError(slug, "abandoned");
   }
 
@@ -500,7 +578,7 @@ export async function completeUpload(
   }
   const claimedSize = Number(entry.size);
   if (head.size !== claimedSize) {
-    await rejectFile(files, slug, entry, "size-mismatch");
+    await rejectFile(files, slug, entry, "size-mismatch", caller);
     throw rejectedError(slug, "size-mismatch");
   }
   const bytes = await storedBytes(files, key, collection.policy.maxSize);
@@ -511,12 +589,12 @@ export async function completeUpload(
     uploadNotFound(slug, "upload-bytes-vanished");
   }
   if (bytes === "too-large" || bytes.length !== claimedSize) {
-    await rejectFile(files, slug, entry, "size-mismatch");
+    await rejectFile(files, slug, entry, "size-mismatch", caller);
     throw rejectedError(slug, "size-mismatch");
   }
   const content = await detectAndCompareMime(bytes, String(entry.mimeType));
   if (!content.ok) {
-    await rejectFile(files, slug, entry, "type-mismatch");
+    await rejectFile(files, slug, entry, "type-mismatch", caller);
     throw rejectedError(slug, "type-mismatch");
   }
 
@@ -527,11 +605,7 @@ export async function completeUpload(
   const sha256 = createHash("sha256").update(bytes).digest("hex");
   const finalKey = confirmedKeyFor(files, key, sha256);
   await files.put(finalKey, bytes, { mimeType: String(entry.mimeType) });
-  await writeFileFields(slug, entry.id, {
-    fileStatus: "ready",
-    sha256,
-    storageKey: finalKey,
-  });
+  await settleReady(files, caller, slug, entry.id, { sha256, finalKey });
   await files.delete(key);
   return confirmed(entry);
 }

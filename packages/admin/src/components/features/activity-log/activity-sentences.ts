@@ -342,6 +342,15 @@ function aboutPerson(
   return parts.person ? withPerson(parts.person) : phrase(without);
 }
 
+/** "created the permission delete-widgets", or a permission when the row names none. */
+function permissionPhrase(
+  verb: string,
+  facts: Record<string, unknown> | undefined
+): string {
+  const slug = textFact(facts, "permission");
+  return slug ? `${verb} the permission ${slug}` : `${verb} a permission`;
+}
+
 /** "made a preview link to <target>", or the phrase alone when it names none. */
 function toTarget(verb: string, target: SentenceTarget | undefined): Sentence {
   return target ? phrase(`${verb} to`, target) : phrase(verb);
@@ -500,6 +509,27 @@ const SECURITY_PHRASES: Readonly<
     ),
   "role-deleted": ({ role, facts }) =>
     phrase(`deleted ${theRole(role, "a role")}`, undefined, holdersTail(facts)),
+  "file.uploaded": ({ target, facts }) =>
+    textFact(facts, "outcome") === "rejected"
+      ? phrase("had a private file rejected in", target)
+      : phrase("uploaded a private file to", target),
+  "permission-created": ({ facts }) =>
+    phrase(permissionPhrase("created", facts)),
+  "permission-updated": ({ facts }) =>
+    phrase(permissionPhrase("changed", facts)),
+  "permission-deleted": ({ facts }) =>
+    phrase(permissionPhrase("deleted", facts)),
+  "identity-unlinked": ({ facts, ...parts }) => {
+    const provider = textFact(facts, "provider");
+    const what = provider
+      ? `unlinked the sign-in provider ${provider}`
+      : "unlinked a sign-in provider";
+    return aboutPerson(
+      { facts, ...parts },
+      person => phrase(`${what} from`, person),
+      what
+    );
+  },
   "user-deleted": () => phrase("deleted a user"),
   "audit-retention-changed": () => phrase("noticed a new retention window"),
   "activity-log-exported": ({ format }) =>
@@ -709,6 +739,7 @@ const AREA_SENTENCES: Readonly<
   "email-deliveries": emailDeliverySentence,
   webhooks: webhookSentence,
   schema: schemaSentence,
+  settings: siteSettingsSentence,
 };
 
 /** A settings area's row: a run, a search, or a change to the area. */
@@ -733,11 +764,95 @@ function settingsSentence(
   return verb === undefined ? undefined : phrase(verb, target);
 }
 
+/** Each change to the site's languages, by the `operation` the row names. */
+const LANGUAGE_PHRASES: Readonly<Record<string, string>> = {
+  add: "added a language",
+  update: "changed a language",
+  reorder: "reordered the languages",
+  remove: "removed a language",
+  setDefault: "changed the default language",
+};
+
+/** Each change to the user fields, by the row's action. */
+const USER_FIELD_PHRASES: Readonly<Record<string, string>> = {
+  create: "added a user field",
+  update: "changed the user fields",
+  delete: "removed a user field",
+};
+
+/**
+ * A row of the site's own settings: the user fields and the languages by
+ * what changed (`siteSettingsAreaSentence`), any other area as a change to
+ * the settings.
+ */
+function siteSettingsSentence(item: ActivityLogItem): Sentence | undefined {
+  const own = siteSettingsAreaSentence(item);
+  if (own !== undefined) return own;
+  const { action } = item.what;
+  return Object.hasOwn(SETTINGS_VERBS, action)
+    ? phrase(SETTINGS_VERBS[action], live(item.kind.label, false, undefined))
+    : undefined;
+}
+
+/**
+ * A row about one of the site's own settings areas that has a phrase of its
+ * own, by the `area` it names: the user fields, or the languages with the
+ * codes they touched. Undefined for any other.
+ */
+function siteSettingsAreaSentence(item: ActivityLogItem): Sentence | undefined {
+  const area = textFact(item.facts, "area");
+  if (area === "user-fields") {
+    const words = USER_FIELD_PHRASES[item.what.action];
+    return words === undefined ? undefined : phrase(words);
+  }
+  if (area === "languages") {
+    const operation = textFact(item.facts, "operation") ?? "update";
+    const words = Object.hasOwn(LANGUAGE_PHRASES, operation)
+      ? LANGUAGE_PHRASES[operation]
+      : "changed the languages";
+    const codes = item.facts?.languages;
+    const list =
+      Array.isArray(codes) && codes.length > 0
+        ? ` (${codes.filter(code => typeof code === "string").join(", ")})`
+        : "";
+    return phrase(`${words}${list}`);
+  }
+  return undefined;
+}
+
+/**
+ * A review of a translation that wrote no text of it, by the review the row
+ * names (`translation`): "dismissed a suggestion for title (ES) in “Hello”",
+ * "kept title (ES) as it is in “Hello”". Never worded as a save.
+ */
+function translationReviewSentence(
+  item: ActivityLogItem,
+  target: SentenceTarget | undefined
+): Sentence | undefined {
+  const review = textFact(item.facts, "translation");
+  if (review === undefined) return undefined;
+  const fields = item.facts?.changedFields;
+  const field =
+    Array.isArray(fields) && typeof fields[0] === "string"
+      ? fields[0]
+      : "a field";
+  const where = item.locale ? `${field} (${item.locale.toUpperCase()})` : field;
+  const verb =
+    review === "suggestion-dismissed"
+      ? `dismissed a suggestion for ${where} in`
+      : review === "kept-as-is"
+        ? `kept ${where} as it is in`
+        : undefined;
+  return verb === undefined ? undefined : phrase(verb, target);
+}
+
 /** A content row's phrase: its event's verb and its entry or Single. */
 function contentSentence(
   item: ActivityLogItem,
   target: SentenceTarget | undefined
 ): Sentence | undefined {
+  const review = translationReviewSentence(item, target);
+  if (review !== undefined) return review;
   const { event, action } = item.what;
   const verb =
     event !== undefined && Object.hasOwn(EVENT_VERBS, event)
