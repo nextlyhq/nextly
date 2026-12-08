@@ -7,7 +7,8 @@
  * - A job whose first attempt fails and is retried is still one row, its
  *   counts every attempt's; a job that fails for good is one row, `failed`,
  *   with the attempts it took and a code, never the error's text; a job a
- *   claim finds cancelled is one row, `cancelled`.
+ *   claim finds cancelled, or one cancelled between its claim and its
+ *   handler, is one row, `cancelled`.
  * - The row is written in the transaction that ends the job: a row that
  *   cannot be written leaves the job unfinished rather than ended unrecorded.
  * - A sweep gets no row.
@@ -36,6 +37,7 @@ import { CONTENT_EVENTS_TABLE } from "../../../schemas/content-events";
 import { ActivityLogService } from "../../../services/dashboard/activity-log-service";
 import { createJobContentApi } from "../../jobs/job-content-api";
 import { JobRegistry, defineJob } from "../../jobs/job-registry";
+import { openJobRun } from "../../jobs/job-run-row";
 import { JobsRepository } from "../../jobs/jobs-repository";
 import { runJobNow, runSweepNow } from "../../jobs/jobs-runner";
 import { applyDueReleases } from "../../releases/apply-due-releases";
@@ -324,6 +326,41 @@ describe.each(getConfiguredTestDialects())("job runs (%s)", dialect => {
       outcome: "cancelled",
       attempts: 1,
     });
+  });
+
+  it("records a job cancelled after its claim and before its handler started as one row, cancelled", async () => {
+    const t = await boot(dialect);
+    const id = await enqueue(t, "test:late-cancel", PERSON.id);
+    const repo = new JobsRepository(t.adapter);
+    const job = await repo.claim(id, "runner-1", NOW, 30_000);
+    if (job === null) throw new Error("the job was not claimed");
+    const target = systemRunTargetFor(t.adapter);
+    if (target === undefined) throw new Error("the harness holds no run");
+    const run = await openJobRun(target, job);
+
+    expect(
+      await repo.cancelBeforeStart({
+        id,
+        runnerId: "runner-1",
+        attemptCount: 0,
+        now: NOW,
+        run: { run, attempts: 0 },
+      })
+    ).toBe(true);
+
+    const all = runRows(await rows(t));
+    expect(all).toHaveLength(1);
+    expect(all[0]).toMatchObject({
+      collection: "background-jobs",
+      entryId: id,
+      actorType: "automation",
+      userId: PERSON.id,
+    });
+    expect(factsOf(all[0])).toMatchObject({
+      outcome: "cancelled",
+      attempts: 0,
+    });
+    expect((await repo.findById(id))?.state).toBe("cancelled");
   });
 
   it("leaves a job unfinished, not ended unrecorded, when its row cannot be written", async () => {
