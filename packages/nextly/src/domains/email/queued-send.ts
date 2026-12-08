@@ -755,6 +755,14 @@ export function queuedEmailKey(id: string): string {
 const TEMPLATE_FAILURES = new WeakSet<EmailFailure>();
 
 /**
+ * Failures of the site's own, found before any provider was asked: a queued
+ * message that can no longer be opened (its secret changed, say). Stored with
+ * a mark, so the rule for whether email is sending never reads one as the
+ * provider's (`failureIsTheProviders`).
+ */
+const LOCAL_FAILURES = new WeakSet<EmailFailure>();
+
+/**
  * The failure an attempt that threw is recorded with.
  *
  * Thrown before any provider answered: the send refused its own input, the
@@ -856,7 +864,7 @@ async function sendOnce(
 
 /**
  * A failure as the queue's row records it, with no address, and whether
- * the template caused it.
+ * the template, or anything else of the site's own, caused it.
  */
 function storedFailure(failure: EmailFailure): string {
   return JSON.stringify({
@@ -864,6 +872,7 @@ function storedFailure(failure: EmailFailure): string {
     ...(failure.status !== undefined ? { status: failure.status } : {}),
     reason: storableError(failure.reason),
     ...(TEMPLATE_FAILURES.has(failure) ? { template: true } : {}),
+    ...(LOCAL_FAILURES.has(failure) ? { local: true } : {}),
   });
 }
 
@@ -1022,12 +1031,15 @@ async function startAttempt(
   }
   opened ??= openQueuedMessage(held.message, row.id, deps.secrets);
   if (!opened) {
+    // The site's fault, not the provider's, which was never asked.
+    const unreadable: EmailFailure = {
+      retryable: false,
+      reason: "The queued message could not be read.",
+    };
+    LOCAL_FAILURES.add(unreadable);
     await settleRow(deps.adapter, row, facts, {
       state: "failed",
-      failure: {
-        retryable: false,
-        reason: "The queued message could not be read.",
-      },
+      failure: unreadable,
     });
     return undefined;
   }
@@ -1053,6 +1065,34 @@ async function messageCleared(
     .where(eq(table.id, id))
     .limit(1)) as Array<{ message: string | null }>;
   return held !== undefined && held.message === null;
+}
+
+/**
+ * What an attempt threw before any provider was asked (the queuing plugin's
+ * handler refusing the change to sending, or the row's own write), so the
+ * failure its last attempt is settled with is the site's own, never read as
+ * the provider's by "Email isn't sending".
+ */
+const THROWN_BEFORE_SEND = new WeakSet<object>();
+
+/** Run `work`, marking what it throws as thrown before any provider was asked. */
+async function beforeSend<T>(work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (error) {
+    // A thrown primitive cannot be marked, and is read as the provider's.
+    if (typeof error === "object" && error !== null) {
+      THROWN_BEFORE_SEND.add(error);
+    }
+    throw error;
+  }
+}
+
+/** Whether `error` was thrown before any provider was asked. */
+function thrownBeforeSend(error: unknown): boolean {
+  return (
+    typeof error === "object" && error !== null && THROWN_BEFORE_SEND.has(error)
+  );
 }
 
 async function awaitRetry(
@@ -1111,8 +1151,13 @@ export async function attemptQueuedEmail(
     attempt: context.attempt,
     at: context.now,
   };
-  const message = await startAttempt(deps, row, facts);
-  if (!message) return;
+  const message = await beforeSend(() => startAttempt(deps, row, facts));
+  if (!message) {
+    // Settled without a send (a message that could not be read, or one a
+    // cancel cleared): checked as every other settled attempt is.
+    await checkSendingAfterAttempt(context.now);
+    return;
+  }
 
   let finals: FinalRecipient[] = [];
   let provider: SentProvider | undefined;
@@ -1154,6 +1199,8 @@ export async function attemptQueuedEmail(
   const told = recipients ? { recipients } : {};
   if (!failure) {
     await settleRow(deps.adapter, row, facts, { state: "sent", ...told });
+    // A send that goes through may be the one that ends an outage.
+    await checkSendingAfterAttempt(context.now);
     return;
   }
   if (!failure.retryable || context.attempt >= QUEUED_EMAIL_MAX_ATTEMPTS) {
@@ -1168,11 +1215,19 @@ export async function attemptQueuedEmail(
         ? { state: "cancelled", failure, ...told, cancel: { by: "request" } }
         : { state: "failed", failure, ...told }
     );
+    // A failure may be the start of an outage, or one going on.
+    await checkSendingAfterAttempt(context.now);
     return;
   }
-  if (!(await awaitRetry(deps.adapter, row, facts, { failure, ...told }))) {
-    return;
-  }
+  const retrying = await awaitRetry(deps.adapter, row, facts, {
+    failure,
+    ...told,
+  });
+  // Checked before the retry is handed back, as the job queue records it as
+  // this attempt's error and nothing runs after; and when a cancel settled
+  // the email instead, as every settled attempt is.
+  await checkSendingAfterAttempt(context.now);
+  if (!retrying) return;
   // To the job queue, which records this as the attempt's error and backs off.
   throw new NextlyError({
     code: "EXTERNAL_SERVICE_ERROR",
@@ -1213,11 +1268,30 @@ export function createQueuedEmailJob(
             error,
             context
           ).catch(() => undefined);
+          // Settled failed: a failure the rule may count, checked as a
+          // settled attempt's outcome is.
+          await checkSendingAfterAttempt(context.now);
         }
         throw error;
       }
     },
   });
+}
+
+/**
+ * The "Email isn't sending" check every settled attempt ends with, loaded when
+ * an attempt first makes it: the rule and what it reads stay out of every
+ * module that imports the queue. Never throws, as the check itself never
+ * does; one that cannot be loaded is made by the next attempt.
+ */
+async function checkSendingAfterAttempt(now: Date): Promise<void> {
+  try {
+    const { checkEmailSendingQuietly } = await import("./email-not-sending");
+    await checkEmailSendingQuietly(now);
+  } catch {
+    // Not loadable here: the next attempt, the jobs runner or an Inbox read
+    // checks it.
+  }
 }
 
 /**
@@ -1234,6 +1308,7 @@ async function failExhausted(
 ): Promise<void> {
   const table = emailQueueTableFor(adapter.getCapabilities().dialect);
   const failure = thrownAttemptFailure(error);
+  if (thrownBeforeSend(error)) LOCAL_FAILURES.add(failure);
   const [row] = (await adapter
     .getDrizzle<QueueDb>()
     .select({ id: table.id, scope: table.scope })

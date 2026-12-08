@@ -1,1 +1,4 @@
-{ "title": "Audit Log", "pages": ["index", "append-only", "export"] }
+{
+  "title": "Activity log",
+  "pages": ["index", "recorded", "export", "append-only"]
+}
