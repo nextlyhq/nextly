@@ -157,6 +157,9 @@ async function open(
   theme: Theme,
   ready: () => Promise<void>
 ): Promise<void> {
+  // The signed-out screens follow the system's scheme, the signed-in ones
+  // the stored theme: both are set.
+  await page.emulateMedia({ colorScheme: theme });
   await page.addInitScript(
     ([key, value]) => window.localStorage.setItem(key, value),
     [THEME_STORAGE_KEY, theme] as const
