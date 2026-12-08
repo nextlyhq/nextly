@@ -147,7 +147,7 @@ describe.each(getConfiguredTestDialects())(
       const who = await people(current);
       const ctx = billing.context().notices;
       expect(ctx).toBeDefined();
-      return { t: current, who, ctx: ctx! };
+      return { t: current, who, ctx: ctx!, db: billing.context().db };
     }
 
     it("makes the plugin's kinds known as the plugin's, and every core kind sits in a namespace no plugin may use", async () => {
@@ -297,6 +297,133 @@ describe.each(getConfiguredTestDialects())(
       ).toBe(true);
     });
 
+    /** The queued email jobs for plugins' items, with when each may run. */
+    async function queued(t: TestNextly) {
+      const rows = await t.adapter.select<Record<string, unknown>>(
+        "nextly_jobs",
+        {
+          where: {
+            and: [{ column: "slug", op: "=", value: PLUGIN_NOTICE_EMAIL_JOB }],
+          },
+        }
+      );
+      return rows.map(row => {
+        const input =
+          typeof row.input === "string"
+            ? (JSON.parse(row.input) as { noticeId: unknown })
+            : (row.input as { noticeId: unknown });
+        // Read as each dialect answers it: a Date, or epoch milliseconds,
+        // or text, under the column's name or the field's.
+        const at = row.runAt ?? row.run_at;
+        return {
+          noticeId: String(input.noticeId),
+          runAt:
+            at instanceof Date
+              ? at
+              : new Date(typeof at === "number" ? at : String(at)),
+        };
+      });
+    }
+
+    describe("inside the plugin's own transaction", () => {
+      /** The plugin's own work failed after it recorded: its transaction rolls back. */
+      class PluginWorkFailed extends Error {}
+
+      it.each([
+        ["an alert", "record it once the transaction is over"],
+        ["a For-you item without its tx", 'without its "tx"'],
+        ["a fix without its tx", 'without its "tx"'],
+      ])("refuses %s, writing nothing", async (what, words) => {
+        const { t, who, ctx, db } = await site();
+        const call = () => {
+          if (what === "an alert") {
+            return ctx.record(PAYMENTS_FAILING, {
+              subjectId: "stripe",
+              occurrence: "1",
+              data: { gateway: "Stripe" },
+            });
+          }
+          if (what === "a fix without its tx") {
+            return ctx.resolve(PAYMENTS_FAILING, { subjectId: "stripe" });
+          }
+          return ctx.record(INVOICE_PAID, { to: [who.admin], ...PAID("1001") });
+        };
+        await expect(db.transaction(async () => call())).rejects.toThrow(words);
+        expect(await stored(t, INVOICE_PAID.key)).toEqual([]);
+        expect(await stored(t, PAYMENTS_FAILING.key)).toEqual([]);
+      });
+
+      it("writes a For-you item and its email with the plugin's tx, kept when it commits", async () => {
+        const { t, who, ctx, db } = await site();
+        await db.transaction(async tx => {
+          await ctx.record(INVOICE_PAID, {
+            to: [who.admin],
+            ...PAID("1001"),
+            tx,
+          });
+        });
+        expect(await recipients(t, INVOICE_PAID.key)).toEqual([who.admin]);
+        expect(await queued(t)).toHaveLength(1);
+      });
+
+      it("rolls the item and its email back with the plugin's own work", async () => {
+        const { t, who, ctx, db } = await site();
+        await expect(
+          db.transaction(async tx => {
+            await ctx.record(INVOICE_PAID, {
+              to: [who.admin],
+              ...PAID("1001"),
+              tx,
+            });
+            throw new PluginWorkFailed("the plugin's own write failed");
+          })
+        ).rejects.toThrow(PluginWorkFailed);
+        expect(await stored(t, INVOICE_PAID.key)).toEqual([]);
+        expect(await queued(t)).toEqual([]);
+      });
+
+      it("fixes an alert with the plugin's tx, and undoes the fix with it", async () => {
+        const { t, ctx, db } = await site();
+        await ctx.record(PAYMENTS_FAILING, {
+          subjectId: "stripe",
+          occurrence: "1",
+          data: { gateway: "Stripe" },
+        });
+        await expect(
+          db.transaction(async tx => {
+            await ctx.resolve(PAYMENTS_FAILING, { subjectId: "stripe", tx });
+            throw new PluginWorkFailed("the plugin's own write failed");
+          })
+        ).rejects.toThrow(PluginWorkFailed);
+        expect(
+          (await stored(t, PAYMENTS_FAILING.key)).every(row => row.open)
+        ).toBe(true);
+        await db.transaction(async tx => {
+          await ctx.resolve(PAYMENTS_FAILING, { subjectId: "stripe", tx });
+        });
+        expect(
+          (await stored(t, PAYMENTS_FAILING.key)).every(row => !row.open)
+        ).toBe(true);
+      });
+
+      it("refuses a record on a read-only snapshot transaction", async () => {
+        const { t, who, ctx, db } = await site();
+        await expect(
+          db.transaction(
+            async tx => {
+              await ctx.record(INVOICE_PAID, {
+                to: [who.admin],
+                ...PAID("1001"),
+                tx,
+              });
+            },
+            { isolation: "snapshot" }
+          )
+        ).rejects.toThrow("read-only");
+        expect(await stored(t, INVOICE_PAID.key)).toEqual([]);
+      });
+    });
+
     describe("its email", () => {
       /** What the job sent, by address, and the job that sends it. */
       function sending(t: TestNextly) {
@@ -316,36 +443,6 @@ describe.each(getConfiguredTestDialects())(
         return { sent, run };
       }
 
-      /** The queued email jobs for plugins' items, with when each may run. */
-      async function queued(t: TestNextly) {
-        const rows = await t.adapter.select<Record<string, unknown>>(
-          "nextly_jobs",
-          {
-            where: {
-              and: [
-                { column: "slug", op: "=", value: PLUGIN_NOTICE_EMAIL_JOB },
-              ],
-            },
-          }
-        );
-        return rows.map(row => {
-          const input =
-            typeof row.input === "string"
-              ? (JSON.parse(row.input) as { noticeId: unknown })
-              : (row.input as { noticeId: unknown });
-          // Read as each dialect answers it: a Date, or epoch milliseconds,
-          // or text, under the column's name or the field's.
-          const at = row.runAt ?? row.run_at;
-          return {
-            noticeId: String(input.noticeId),
-            runAt:
-              at instanceof Date
-                ? at
-                : new Date(typeof at === "number" ? at : String(at)),
-          };
-        });
-      }
-
       it("is queued with the item to go an hour later, and goes while it is unread", async () => {
         const { t, who, ctx } = await site();
         const before = Date.now();
@@ -355,6 +452,10 @@ describe.each(getConfiguredTestDialects())(
         expect(job?.noticeId).toBe(item?.id);
         expect(job!.runAt.getTime()).toBeGreaterThanOrEqual(
           before + PLUGIN_NOTICE_EMAIL_DELAY_MS - 1000
+        );
+        // And not later: an hour, give or take the test's own minute.
+        expect(job!.runAt.getTime()).toBeLessThan(
+          Date.now() + PLUGIN_NOTICE_EMAIL_DELAY_MS + 60_000
         );
         const { sent, run } = sending(t);
         await run(item!.id);

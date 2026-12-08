@@ -19,6 +19,17 @@ const fakes = vi.hoisted(() => ({
   failRecordFor: null as string | null,
   /** Whether the notices table exists yet (`nextly migrate` has run). */
   migrated: true,
+  /** Whether the plugin transaction a `tx` stands for is a read-only snapshot. */
+  snapshot: false,
+}));
+
+// A plugin's transaction handle, as the link answers for it: whether it is a
+// read-only snapshot, and the adapter transaction its work runs on.
+vi.mock("./database/plugin-transaction-link", () => ({
+  linkedTransaction: () => ({
+    readOnly: fakes.snapshot,
+    run: async (work: (tx: unknown) => unknown) => work("plugin-tx"),
+  }),
 }));
 
 vi.mock("../domains/notices/notice-audience", () => ({
@@ -71,7 +82,7 @@ import {
 } from "../domains/notices/notice-kinds";
 import { NextlyError } from "../errors/nextly-error";
 import { setNextlyLogger } from "../observability/logger";
-import { runInPluginTransaction } from "../shared/lib/plugin-transaction-scope";
+import { runInPluginOwnTransaction } from "../shared/lib/plugin-transaction-scope";
 
 import { createPluginNotices } from "./plugin-notices";
 
@@ -117,6 +128,7 @@ beforeEach(() => {
   fakes.emailed = [];
   fakes.failRecordFor = null;
   fakes.migrated = true;
+  fakes.snapshot = false;
   warned.length = 0;
   setNextlyLogger({
     error: () => undefined,
@@ -178,6 +190,82 @@ describe("recording a For-you item", () => {
     expect(error.publicMessage).toContain('pass them as "to"');
     expect(fakes.recorded).toEqual([]);
   });
+});
+
+describe("a For-you kind's own visibility rule", () => {
+  it("drops a named person its `visible` hides it from, though they hold the audience", async () => {
+    const private_ = definePluginNoticeKind({
+      ...PAID,
+      key: "acme-billing.private",
+      visible: async userId => userId !== "ana",
+    });
+    publishPluginNoticeKinds([{ plugin: PLUGIN, kind: private_ }]);
+    await notices().record(private_, {
+      to: ["ana", "ben"],
+      subjectId: "inv-1",
+      occurrence: "paid",
+      data: { number: "1001" },
+    });
+    // Both hold the audience; only ben passes the kind's own rule.
+    expect(fakes.recorded.map(each => each.userId)).toEqual(["ben"]);
+  });
+});
+
+describe("with the plugin's transaction", () => {
+  const TX = {} as never;
+
+  it("writes a For-you item and its email on that transaction", async () => {
+    await notices().record(PAID, {
+      to: ["ana"],
+      subjectId: "inv-1",
+      occurrence: "paid",
+      data: { number: "1001" },
+      tx: TX,
+    });
+    expect(fakes.recorded).toEqual([{ userId: "ana", tx: "plugin-tx" }]);
+    expect(fakes.emailed).toEqual(["notice-ana"]);
+  });
+
+  it("refuses an alert given only a transaction: it names nobody and takes none", async () => {
+    const error = await rejection(
+      notices().record(FAILING, {
+        subjectId: "stripe",
+        occurrence: "1",
+        data: { gateway: "Stripe" },
+        tx: TX,
+      } as never)
+    );
+    expect(error.publicMessage).toContain("is an alert");
+    expect(fakes.recorded).toEqual([]);
+  });
+
+  it.each([
+    [
+      "a record",
+      () =>
+        notices().record(PAID, {
+          to: ["ana"],
+          subjectId: "inv-1",
+          occurrence: "paid",
+          data: { number: "1001" },
+          tx: {} as never,
+        }),
+    ],
+    [
+      "a fix",
+      () =>
+        notices().resolve(FAILING, { subjectId: "stripe", tx: {} as never }),
+    ],
+  ])(
+    "refuses %s on a read-only snapshot, writing nothing",
+    async (_what, call) => {
+      fakes.snapshot = true;
+      const error = await rejection(Promise.resolve().then(() => call()));
+      expect(error.publicMessage).toContain("read-only");
+      expect(fakes.recorded).toEqual([]);
+      expect(fakes.resolved).toEqual([]);
+    }
+  );
 });
 
 describe("recording an alert", () => {
@@ -363,7 +451,9 @@ describe("inside the plugin's own transaction", () => {
       'without its "tx"',
     ],
   ])("refuses %s, writing nothing", async (_what, call, words) => {
-    const error = await rejection(runInPluginTransaction(async () => call()));
+    const error = await rejection(
+      runInPluginOwnTransaction(async () => call())
+    );
     expect(error.publicMessage).toContain(words);
     expect(fakes.recorded).toEqual([]);
     expect(fakes.resolved).toEqual([]);

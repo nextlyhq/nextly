@@ -93,7 +93,10 @@ import type { MediaService } from "../services/media/media-service";
 import type { Logger } from "../services/shared";
 import type { UserService } from "../services/users/user-service";
 import type { OpenTransactionProbe } from "../shared/lib/open-transaction";
-import { runInPluginTransaction } from "../shared/lib/plugin-transaction-scope";
+import {
+  runInPluginOwnTransaction,
+  runInPluginTransaction,
+} from "../shared/lib/plugin-transaction-scope";
 import {
   type AfterCommitAdapter,
   adapterAfterCommit,
@@ -1998,10 +2001,15 @@ function buildPluginDatabase(
           ? transactions.transaction.bind(transactions)
           : <R>(work: (tx: AdapterTransactionHandles) => Promise<R>) =>
               transactions.transaction(work, adapterOptions),
+        // Marked as the plugin's own on every dialect, for the services
+        // that must not write beside it (`inPluginOwnTransaction`); and on
+        // SQLite as well for those whose side effects its rollback reaches.
         (tx: AdapterTransactionHandles) =>
-          dialect() === "sqlite"
-            ? runInPluginTransaction(() => run(tx))
-            : run(tx)
+          runInPluginOwnTransaction(() =>
+            dialect() === "sqlite"
+              ? runInPluginTransaction(() => run(tx))
+              : run(tx)
+          )
       );
     },
   };

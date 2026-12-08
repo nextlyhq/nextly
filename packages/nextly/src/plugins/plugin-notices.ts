@@ -35,7 +35,7 @@ import {
 } from "../domains/notices/notice-kinds";
 import { NextlyError } from "../errors/nextly-error";
 import { getNextlyLogger } from "../observability/logger";
-import { inPluginTransaction } from "../shared/lib/plugin-transaction-scope";
+import { inPluginOwnTransaction } from "../shared/lib/plugin-transaction-scope";
 
 import type { PluginTransaction } from "./database/plugin-database";
 import { linkedTransaction } from "./database/plugin-transaction-link";
@@ -209,7 +209,10 @@ async function resolveOwn(
       logContext: { noticeKind: kind.key },
     });
   }
-  if (input.tx === undefined) assertOutsidePluginTransaction(kind, "resolve");
+  const link =
+    input.tx === undefined
+      ? outsidePluginTransaction(kind, "resolve")
+      : writableLink(input.tx, "notices.resolve");
   const service = getService("noticesService");
   if (!(await service.ready())) return 0;
   const target = {
@@ -217,10 +220,8 @@ async function resolveOwn(
     subjectId: input.subjectId,
     ...(input.occurrence === undefined ? {} : { occurrence: input.occurrence }),
   };
-  if (input.tx === undefined) return service.resolve(target);
-  return linkedTransaction(input.tx, "notices.resolve").run(tx =>
-    service.resolve(target, tx)
-  );
+  if (link === undefined) return service.resolve(target);
+  return link.run(tx => service.resolve(target, tx));
 }
 
 /** Either record input, as a call from plain JavaScript may pass it. */
@@ -248,10 +249,16 @@ async function recordOwn(
   // a bad call fails the same on a site that hasn't run `nextly migrate` yet.
   checkedNoticeData({ ...fields, userId: "" });
   assertAddressing(kind, input);
-  if (input.tx === undefined) assertOutsidePluginTransaction(kind, "record");
+  const link =
+    input.tx === undefined
+      ? outsidePluginTransaction(kind, "record")
+      : writableLink(input.tx, "notices.record");
   const service = getService("noticesService");
   // Without the table (before `nextly migrate`), nothing is written.
   if (!(await service.ready())) return { recorded: 0 };
+  // Every read before the first write, and none through the plugin's
+  // transaction: who holds the audience is asked of the pool, so a person or
+  // role the plugin's own uncommitted work adds isn't seen yet.
   const people = await recipientsOf(kind, input, kindVisibleTo);
   const { enqueuePluginNoticeEmail } = await import(
     "../domains/notices/plugin-notice-email"
@@ -269,8 +276,7 @@ async function recordOwn(
       return result.created || result.replaced === true;
     };
   let recorded = 0;
-  if (input.tx !== undefined) {
-    const link = linkedTransaction(input.tx, "notices.record");
+  if (link !== undefined) {
     for (const userId of people) {
       if (await link.run(writeFor(userId))) recorded += 1;
     }
@@ -333,11 +339,11 @@ function assertAddressing(kind: NoticeKind<unknown>, input: RecordInput): void {
  * plugin's does: one call, two outcomes. An alert never takes the handle, so
  * it is recorded once the plugin's transaction is over.
  */
-function assertOutsidePluginTransaction(
+function outsidePluginTransaction(
   kind: NoticeKind<unknown>,
   operation: "record" | "resolve"
-): void {
-  if (!inPluginTransaction()) return;
+): undefined {
+  if (!inPluginOwnTransaction()) return undefined;
   throw NextlyError.invalidInput({
     message:
       kind.intent === "operational" && operation === "record"
@@ -345,6 +351,24 @@ function assertOutsidePluginTransaction(
         : `The Inbox kind "${kind.key}" was used inside a ctx.db.transaction callback without its "tx": pass the handle the callback received.`,
     logContext: { noticeKind: kind.key, operation },
   });
+}
+
+/**
+ * The plugin transaction behind `tx`, refused when it is a read-only snapshot
+ * (`{ isolation: "snapshot" }`): the plugin's own writes through it are
+ * refused, so a notice is too, on SQLite as on the dialects whose database
+ * refuses it. Asked before anything is written.
+ */
+function writableLink(tx: PluginTransaction, operation: string) {
+  const link = linkedTransaction(tx, operation);
+  if (link.readOnly) {
+    throw NextlyError.invalidInput({
+      message:
+        'A ctx.db.transaction opened with { isolation: "snapshot" } is read-only: record or fix an Inbox item in a transaction of your own.',
+      logContext: { operation, reason: "write-in-snapshot-transaction" },
+    });
+  }
+  return link;
 }
 
 /** Everyone who holds an alert's audience now. */

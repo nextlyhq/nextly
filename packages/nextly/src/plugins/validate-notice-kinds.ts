@@ -161,6 +161,17 @@ function assertPluginKind(plugin: string, kind: AnyPluginNoticeKind): void {
  * core keeps for a plugin's item, and an audience always.
  */
 function assertReachesPeople(plugin: string, kind: AnyPluginNoticeKind): void {
+  // A site switch over its email would be shown in each person's settings
+  // and kept by nothing: core sends a plugin's item, and has no such switch.
+  const siteEmail: unknown = kind.siteEmail;
+  if (siteEmail !== undefined) {
+    throw refused(
+      plugin,
+      kind,
+      "plugin-notice-kind-site-email",
+      "declares a site email switch, which only core's kinds report: a plugin's item is sent by core, by the person's own Email setting"
+    );
+  }
   // Core sends a plugin's item an hour after it if it is still unread; it
   // sends nothing at once, which is for critical alerts, and no hourly or
   // daily summaries yet. A kind saying otherwise would be shown to people

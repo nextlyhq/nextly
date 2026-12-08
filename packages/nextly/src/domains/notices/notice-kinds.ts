@@ -288,7 +288,7 @@ export type NoticeKind<TData = unknown> =
 
 /** What a plugin's kind declares, whatever its intent. */
 interface PluginNoticeKindFields<TData>
-  extends Omit<NoticeKindFields<TData>, "audience" | "channels"> {
+  extends Omit<NoticeKindFields<TData>, "audience" | "channels" | "siteEmail"> {
   /**
    * The permission a person must hold to receive the kind. Required of a
    * plugin's kind, so no item of a plugin's reaches someone without it.
@@ -301,6 +301,12 @@ interface PluginNoticeKindFields<TData>
    * sends a plugin's item an hour after it if it is still unread.
    */
   channels?: PluginNoticeChannels;
+  /**
+   * Core's areas report a site switch they apply where they send. Core sends
+   * a plugin's item itself, and keeps no such switch for a plugin, so a
+   * plugin's kind has none to report.
+   */
+  siteEmail?: never;
 }
 
 /** How a plugin's kind reaches people by default. @experimental */
@@ -360,6 +366,7 @@ export interface AnyPluginNoticeKind {
   audience: NoticeAudience;
   critical?: never;
   channels?: PluginNoticeChannels;
+  siteEmail?: never;
   data: z.ZodType<unknown>;
   render(data: unknown, context: NoticeRenderContext): NoticeText;
 }

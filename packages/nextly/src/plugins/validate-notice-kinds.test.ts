@@ -197,6 +197,19 @@ describe("collectPluginNoticeKinds", () => {
     }
   );
 
+  it("refuses a site email switch, cast past the type, which nothing would keep", () => {
+    const error = refusal(() =>
+      collectPluginNoticeKinds([
+        plugin([kind({ siteEmail: async () => "off" })]),
+      ])
+    );
+    expect(named(error)).toMatchObject({
+      reason: "plugin-notice-kind-site-email",
+      plugin: PLUGIN,
+      kind: "acme-billing.invoice-paid",
+    });
+  });
+
   it("accepts ifUnread, the timing core sends a plugin's item by", () => {
     expect(
       collectPluginNoticeKinds([

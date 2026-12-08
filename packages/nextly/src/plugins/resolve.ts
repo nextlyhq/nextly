@@ -349,8 +349,11 @@ function duplicateChallengeIdError(
  * The single shared plugin resolver used by both the CLI and the runtime.
  * Validates compatibility, then returns dependency order. Fail-fast.
  *
- * Pure, so the boot (`register.ts`) and the CLI (`config-loader.ts`) resolve a
- * plugin list the same way.
+ * One function, so the boot (`register.ts`) and the CLI (`config-loader.ts`)
+ * resolve a plugin list the same way. Not pure: what it checks it also
+ * publishes for later readers (hook points, kinds of signed-in person,
+ * webhook event types, plugins' Inbox kinds), each replacing what an earlier
+ * resolution published.
  */
 export function resolvePlugins(
   plugins: PluginDefinition[],
