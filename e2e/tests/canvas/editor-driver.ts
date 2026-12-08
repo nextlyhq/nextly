@@ -186,6 +186,28 @@ export async function clickBlock(
 }
 
 /**
+ * Press the selected block's toolbar "More actions", reaching it as an
+ * author's pointer does: up from the selected block, straight to the button.
+ *
+ * The bar is drawn above the block, often over the block before it, and a
+ * pointer that comes onto the bar from another block is taken to point at
+ * that block, so the bar lets it through. A pointer coming up from the
+ * selection is heading for the buttons. A test's pointer jumps rather than
+ * moves, so it is put on the selection first, under the button.
+ */
+export async function pressBlockMenu(page: Page, id: string): Promise<void> {
+  const more = page
+    .getByTestId("canvas")
+    .getByRole("button", { name: "More actions" });
+  await expect(more).toBeVisible();
+  const button = await more.boundingBox();
+  if (button === null) throw new Error("[e2e] the block menu drew no box");
+  const selected = await boxOf(page, id);
+  await page.mouse.move(button.x + button.width / 2, selected.y + 2);
+  await more.click();
+}
+
+/**
  * A point a given fraction of the way across the first run of text inside an
  * element, in main-page coordinates.
  *

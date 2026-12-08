@@ -32,6 +32,7 @@ import {
   OPEN_BUILDER_ACTION,
   openEditorWith,
   PAGE_BUILDER_CARD,
+  pressBlockMenu,
   pressSave,
 } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
@@ -175,9 +176,9 @@ function blockMenu(page: Page): Locator {
     .getByRole("button", { name: "More actions" });
 }
 
-/** Pick one of the More actions menu's items. */
-async function fromMenu(page: Page, name: string): Promise<void> {
-  await blockMenu(page).click();
+/** Pick one of the More actions menu's items, for the selected block `id`. */
+async function fromMenu(page: Page, id: string, name: string): Promise<void> {
+  await pressBlockMenu(page, id);
   await page.getByRole("menuitem", { name, exact: true }).click();
   await expect(page.getByRole("menu")).toHaveCount(0);
 }
@@ -185,7 +186,7 @@ async function fromMenu(page: Page, name: string): Promise<void> {
 /** Copy one block's style from its menu. */
 async function copyStyleOf(page: Page, id: string): Promise<void> {
   await clickBlock(page, id);
-  await fromMenu(page, "Copy style");
+  await fromMenu(page, id, "Copy style");
 }
 
 /** Show the canvas at one device. */
@@ -275,7 +276,7 @@ test.describe("Copy style and Paste style", () => {
 
     await clickBlock(page, FIRST);
     await clickBlock(page, SECOND, ["Shift"]);
-    await fromMenu(page, "Paste style");
+    await fromMenu(page, FIRST, "Paste style");
 
     for (const id of [FIRST, SECOND]) {
       const target = await block(page, id);
@@ -341,7 +342,7 @@ test.describe("Copy style and Paste style", () => {
     await openEditorWith(page, NODES, PLAIN);
     await copyStyleOf(page, PLAIN);
     await clickBlock(page, FIRST);
-    await fromMenu(page, "Paste style");
+    await fromMenu(page, FIRST, "Paste style");
     await expect(await block(page, FIRST)).not.toHaveCSS("font-size", "56px");
 
     await pressSave(page);
@@ -361,7 +362,7 @@ test.describe("Copy style and Paste style", () => {
     await openEditorWith(page, NODES, SOURCE);
     await copyStyleOf(page, SOURCE);
     await clickBlock(page, PICTURE);
-    await fromMenu(page, "Paste style");
+    await fromMenu(page, PICTURE, "Paste style");
     await expect(
       page.getByText("2 settings don't apply to Image.", { exact: true })
     ).toBeVisible();
@@ -389,7 +390,7 @@ test.describe("Copy style and Paste style", () => {
         await headerSettled(page, SOURCE);
       }
       await clickBlock(page, SOURCE);
-      await blockMenu(page).click();
+      await pressBlockMenu(page, SOURCE);
       for (const name of ["Copy style", "Paste style"]) {
         await expect(
           page.getByRole("menuitem", { name, exact: true })
