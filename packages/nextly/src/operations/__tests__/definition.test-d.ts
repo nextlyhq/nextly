@@ -42,6 +42,7 @@ expectTypeOf<RequiredKeys<OperationDefinition>>().toEqualTypeOf<
   | "exitCodes"
   | "source"
   | "stability"
+  | "run"
 >();
 
 // Off unless declared, or only present to replace a derived value.
@@ -54,6 +55,7 @@ expectTypeOf<OptionalKeys<OperationDefinition>>().toEqualTypeOf<
   | "docs"
   | "printsSecret"
   | "content"
+  | "plan"
 >();
 
 // Each effect is required too.
@@ -97,6 +99,8 @@ const update = defineOperation({
   exitCodes: [],
   source: { kind: "core" },
   stability: "experimental",
+  plan: () => Promise.resolve({ steps: [], triggers: [], target: {} }),
+  run: (_context, input) => Promise.resolve({ updated: input.ids.length }),
 });
 expectTypeOf(update.examples[0].input).toEqualTypeOf<{
   ids: string[];
@@ -113,3 +117,18 @@ expectTypeOf(update).toExtend<OperationDefinition>();
 // does: the view's "Always allow" mark is a plain yes or no.
 declare const listedOp: ListedOperation;
 expectTypeOf(levelForRun(listedOp, { input: {} })).toEqualTypeOf<RunLevel>();
+
+// Its own code reads the input as parsed, and answers with the output's shape.
+expectTypeOf<Parameters<typeof update.run>[1]>().toEqualTypeOf<{
+  ids: string[];
+  limit: number;
+}>();
+expectTypeOf<ReturnType<typeof update.run>>().toEqualTypeOf<
+  Promise<{ updated: number }>
+>();
+
+// What the list shows a door holds none of an operation's own code, so a door
+// can only run one through the list's run path.
+expectTypeOf<
+  Extract<keyof ListedOperation, "plan" | "run">
+>().toEqualTypeOf<never>();
