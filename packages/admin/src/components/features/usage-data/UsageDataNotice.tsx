@@ -88,17 +88,6 @@ export function UsageDataNotice(): JSX.Element {
               {words.body}
             </p>
           </div>
-          <div className="col-start-3 row-start-1 -mr-0.5 -mt-1.5">
-            <Button
-              type="button"
-              variant="ghost"
-              aria-label="Dismiss the usage data notice"
-              onClick={dismissHere}
-              className="size-8 p-0 text-muted-foreground hover:text-foreground"
-            >
-              <X aria-hidden="true" className="size-4" />
-            </Button>
-          </div>
           <div className="col-start-2 flex flex-wrap gap-2">
             <Button
               asChild
@@ -109,6 +98,19 @@ export function UsageDataNotice(): JSX.Element {
               <Link href={REVIEW_HREF} onClick={() => dismiss(version)}>
                 Review in Settings
               </Link>
+            </Button>
+          </div>
+          {/* After the link in the source, so Tab reaches "Review in Settings"
+              first; the grid still draws it at the top right. */}
+          <div className="col-start-3 row-start-1 -mr-0.5 -mt-1.5">
+            <Button
+              type="button"
+              variant="ghost"
+              aria-label="Dismiss the usage data notice"
+              onClick={dismissHere}
+              className="size-8 p-0 text-muted-foreground hover:text-foreground"
+            >
+              <X aria-hidden="true" className="size-4" />
             </Button>
           </div>
         </section>
