@@ -331,7 +331,7 @@ export const WEBHOOK_DISABLED_NOTICE: OperationalNoticeKind<WebhookDisabledNotic
       inApp: true,
       email: "always",
       emailAlwaysReason:
-        "Always on: a disabled webhook's missed events are kept only 30 days by default",
+        "Always sent: a disabled webhook's missed events are kept 30 days.",
       emailTiming: "immediate",
     },
   });

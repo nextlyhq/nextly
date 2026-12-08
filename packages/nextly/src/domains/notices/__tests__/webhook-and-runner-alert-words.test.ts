@@ -148,7 +148,7 @@ describe("a kind whose email always goes", () => {
       email: true,
       locked: { inApp: false, email: true },
       emailAlwaysReason:
-        "Always on: a disabled webhook's missed events are kept only 30 days by default",
+        "Always sent: a disabled webhook's missed events are kept 30 days.",
     });
   });
 });

@@ -251,7 +251,7 @@ describe("the Notifications section", () => {
         emailTiming: "immediate",
         locked: { inApp: false, email: true },
         emailAlwaysReason:
-          "Always on: a disabled webhook's missed events are kept only 30 days by default",
+          "Always sent: a disabled webhook's missed events are kept 30 days.",
       }),
     ]);
     const email = await screen.findByRole("switch", {
@@ -261,7 +261,7 @@ describe("the Notifications section", () => {
     expect(email).toBeDisabled();
     expect(
       screen.getByText(
-        "Always on: a disabled webhook's missed events are kept only 30 days by default"
+        "Always sent: a disabled webhook's missed events are kept 30 days."
       )
     ).toBeVisible();
     // Not the critical kinds' reason: this one is a warning.
