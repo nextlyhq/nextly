@@ -262,6 +262,15 @@ const USER_FIELDS_METHODS: Record<string, MethodHandler<UserFieldsServices>> = {
 };
 
 /**
+ * The methods {@link USER_FIELDS_METHODS} dispatches, by name: read from the
+ * map itself, so a method added to it is in this list. What a check over
+ * every dispatched operation enumerates.
+ */
+export const USER_FIELDS_METHOD_NAMES: readonly string[] = Object.freeze(
+  Object.keys(USER_FIELDS_METHODS)
+);
+
+/**
  * Dispatch a user-fields method call. Resolves the config + optional
  * services from DI. The config is required (the listFields fallback
  * path still needs it to look up `users.fields`), but the field
