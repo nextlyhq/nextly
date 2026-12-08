@@ -159,6 +159,10 @@ const FORM_USAGE_KEPT =
 const FORM_VISITOR_WORDS_KEPT =
   "The words visitors see on forms (their buttons and messages), edited per language, are kept in a hidden Single from the first edit after the upgrade; until then forms show today's words. The table is new, so nothing an installation held lives in it.";
 
+/** Why each person's choices of how notices reach them get a table (#5619). */
+const NOTICE_SETTINGS_KEPT =
+  "Each person can choose how each kind of notice reaches them, in the app and by email, and a row is kept only where they changed a kind's default. The table is new, so nothing an installation held lives in it, and everyone follows each kind's default until they change it.";
+
 /**
  * Why the webhooks table gains its failure-run and switch-off columns: how
  * many deliveries in a row failed for good and since when, and when and why
@@ -1405,5 +1409,9 @@ export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
   {
     operation: "create table single_form_visitor_words",
     reason: FORM_VISITOR_WORDS_KEPT,
+  },
+  {
+    operation: "create table nextly_notice_settings",
+    reason: NOTICE_SETTINGS_KEPT,
   },
 ];
