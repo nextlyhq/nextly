@@ -305,9 +305,6 @@ server code through `ctx.notices`. These are experimental.
 import { defineNoticeKind, definePlugin } from "@nextlyhq/plugin-sdk";
 import { z } from "nextly/zod";
 
-// Your plugin's own code, which says when an invoice is paid.
-import { onInvoicePaid } from "./billing";
-
 // For you: told to the people the plugin names.
 export const invoicePaid = defineNoticeKind({
   key: "acme-billing.invoice-paid",
@@ -338,15 +335,23 @@ export default definePlugin({
   nextly: ">=0.0.0",
   contributes: { notices: [invoicePaid, paymentsFailing] },
   init(ctx) {
-    onInvoicePaid(
-      async (invoice: { id: string; number: string; ownerId: string }, paidBy: string | null) => {
-        await ctx.notices?.record(invoicePaid, {
-          to: [invoice.ownerId],
-          actor: paidBy,
-          subjectId: invoice.id,
-          occurrence: "paid",
-          data: { number: invoice.number },
-        });
+    // Told once an invoice is paid. Recorded from `afterCommit`, once the
+    // write is over: a record is refused inside the write's transaction.
+    ctx.hooks.on<{ id: string; number: string; ownerId: string; status: string }>(
+      "afterUpdate",
+      "invoices",
+      async hook => {
+        const invoice = hook.data;
+        if (invoice?.status !== "paid" || hook.originalData?.status === "paid") return;
+        await hook.afterCommit?.(() =>
+          ctx.notices?.record(invoicePaid, {
+            to: [invoice.ownerId],
+            actor: hook.user?.id ?? null,
+            subjectId: invoice.id,
+            occurrence: "paid",
+            data: { number: invoice.number },
+          })
+        );
       }
     );
   },
@@ -389,10 +394,11 @@ kind, data its schema refuses, the database) rejects and is logged with the plug
 nothing else is undone. Each person's item is written on its own, so the plugin's own write stands.
 
 A record is never made inside a transaction: it reads whom it reaches first, and writes each
-person's item on its own. Inside one (a `ctx.db.transaction` callback, an `onInTransaction` hook,
-or core's own write a hook runs in), a record is refused. Record once the transaction is over: from
-a hook's `afterCommit`, or from a subscriber to an event the plugin emitted with `tx`, which runs
-then. A fix may be made inside one: pass `tx`, the handle the callback or in-transaction hook
+person's item on its own. Inside one, a record is refused: a `ctx.db.transaction` callback, an
+`onInTransaction` hook, and an ordinary hook that runs inside the write's own transaction, such as
+`beforeCreate` or `afterUpdate` before the write commits. Record once the transaction is over: from
+the hook's `afterCommit`, as the example above does, or from a subscriber to an event the plugin
+emitted with `tx`, which runs then. A fix may be made inside one: pass `tx`, the handle the callback or in-transaction hook
 receives, to `ctx.notices.resolve`, and the fix stands or falls with that transaction; without
 `tx`, a fix inside a transaction is refused. A
 plugin's items follow every rule on this page: read state, settings, repeats and groups, Done and how
