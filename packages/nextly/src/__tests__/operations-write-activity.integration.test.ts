@@ -66,7 +66,6 @@ import type { WebhookEndpointService } from "../domains/webhooks/services/webhoo
 import { CORE_OPERATIONS } from "../operations/core";
 import type { OperationDefinition, RiskLevel } from "../operations/definition";
 import { levelRank } from "../operations/levels";
-import { defineCollection, text } from "../config";
 import { MemoryPrivateStorage } from "../domains/files/__tests__/memory-private-storage";
 import type { UserFieldDefinitionService } from "../domains/users/services/user-field-definition-service";
 import { definePlugin } from "../plugins/plugin-context";
