@@ -14,7 +14,8 @@
  *
  * Two rules hold whatever is stored:
  *
- * - A kind that can never be emailed (`email: "never"`) has its Email off.
+ * - A kind that can never be emailed (`email: "never"`) has its Email off,
+ *   and one whose email always goes (`email: "always"`) has it on.
  * - A critical kind never has both off: the one left on is locked, and a
  *   write that would turn both off is refused. A critical kind that can never
  *   be emailed is therefore always in the app.
@@ -75,6 +76,11 @@ export interface NoticeSetting {
   emailTiming: NoticeEmailTiming | null;
   /** The switches the person cannot change now, and why is the kind's. */
   locked: { inApp: boolean; email: boolean };
+  /**
+   * Why Email is locked on, for a kind whose email always goes, in the
+   * kind's own words; `null` for every other kind.
+   */
+  emailAlwaysReason: string | null;
   /** The site's own switch over its email, where the kind's area has one. */
   siteEmail: NoticeSiteEmail;
 }
@@ -127,8 +133,10 @@ function channelDefaults(kind: NoticeKind<unknown>): {
 } {
   const channels = kind.channels ?? {};
   const never = channels.email === "never";
-  // Compared inline so the type narrows to a boolean.
-  const email = channels.email === "never" ? false : (channels.email ?? true);
+  const email = emailUnderRule(
+    kind,
+    typeof channels.email === "boolean" ? channels.email : true
+  );
   return {
     // The declared defaults under the same rules a choice is held to, so a
     // kind declared both off and critical starts, and resets, in the app.
@@ -138,6 +146,17 @@ function channelDefaults(kind: NoticeKind<unknown>): {
     },
     emailTiming: never ? null : (channels.emailTiming ?? "ifUnread"),
   };
+}
+
+/**
+ * Email as a kind's own rule leaves `chosen`: off for a kind never emailed,
+ * on for one always emailed, and as chosen for any other.
+ */
+function emailUnderRule(kind: NoticeKind<unknown>, chosen: boolean): boolean {
+  const rule = kind.channels?.email;
+  if (rule === "never") return false;
+  if (rule === "always") return true;
+  return chosen;
 }
 
 /**
@@ -155,7 +174,7 @@ function effective(
     inApp: stored?.inApp ?? defaults.inApp,
     email: stored?.email ?? defaults.email,
   };
-  const email = kind.channels?.email === "never" ? false : choice.email;
+  const email = emailUnderRule(kind, choice.email);
   // Never both off for a critical kind: in the app is the one kept.
   const inApp = isCriticalKind(kind) && !email ? true : choice.inApp;
   return { inApp, email };
@@ -170,10 +189,11 @@ function lockedOf(
   choice: NoticeChoice
 ): NoticeSetting["locked"] {
   const never = kind.channels?.email === "never";
+  const always = kind.channels?.email === "always";
   const critical = isCriticalKind(kind);
   return {
     inApp: critical && !choice.email,
-    email: never || (critical && !choice.inApp),
+    email: never || always || (critical && !choice.inApp),
   };
 }
 
@@ -195,6 +215,10 @@ async function settingOf(
       stored !== undefined && (stored.inApp !== null || stored.email !== null),
     emailTiming,
     locked: lockedOf(kind, choice),
+    emailAlwaysReason:
+      kind.channels?.email === "always"
+        ? (kind.channels.emailAlwaysReason ?? null)
+        : null,
     siteEmail: await siteEmailOf(kind),
   };
 }
@@ -279,7 +303,8 @@ export class NoticeSettings {
 
   /**
    * Save one kind's change for this person, refusing what the rules forbid:
-   * Email on for a kind never emailed, and both off for a critical kind.
+   * Email on for a kind never emailed, Email off for one always emailed,
+   * and both off for a critical kind.
    * A switch set to its default is stored as null and follows it; a row
    * following both defaults is removed rather than stored.
    *
@@ -442,6 +467,12 @@ function refuseForbidden(kind: NoticeKind<unknown>, next: NoticeChoice): void {
     throw NextlyError.conflict({
       message: "This kind of notification can't be emailed.",
       logContext: { reason: "notice-setting-never-emailed", kind: kind.key },
+    });
+  }
+  if (kind.channels?.email === "always" && !next.email) {
+    throw NextlyError.conflict({
+      message: "This kind of notification is always emailed.",
+      logContext: { reason: "notice-setting-always-emailed", kind: kind.key },
     });
   }
   if (isCriticalKind(kind) && !next.inApp && !next.email) {

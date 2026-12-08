@@ -267,6 +267,8 @@ function EmailCell({
         label={label}
         checked={shown.email}
         locked={row.locked.email}
+        // A kind whose email always goes says why in its own words.
+        reason={row.emailAlwaysReason ?? CRITICAL_REASON}
         saving={shown.saving}
         onChange={value => shown.save({ email: value })}
       />
@@ -284,18 +286,22 @@ function EmailCell({
 
 /**
  * A switch named by its kind and channel. Locked, it cannot be changed and
- * says why: a critical kind always reaches the person one way.
+ * says why: a critical kind always reaches the person one way, unless its
+ * row gives a reason of its own.
  */
 function SettingSwitch({
   label,
   checked,
   locked,
+  reason = CRITICAL_REASON,
   saving,
   onChange,
 }: {
   label: string;
   checked: boolean;
   locked: boolean;
+  /** Why it is locked, said beside it. */
+  reason?: string;
   /** Its row's change is being saved: it takes presses again once it is. */
   saving: boolean;
   onChange: (value: boolean) => void;
@@ -317,7 +323,7 @@ function SettingSwitch({
       {locked ? (
         <span className="flex items-start gap-1 text-xs text-muted-foreground">
           <Lock aria-hidden="true" className="mt-0.5 h-3 w-3 shrink-0" />
-          {CRITICAL_REASON}
+          {reason}
         </span>
       ) : null}
     </div>
