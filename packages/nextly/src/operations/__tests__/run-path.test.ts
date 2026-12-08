@@ -1538,6 +1538,154 @@ describe("the site's data as a boundary, not a default", () => {
     }
   );
 
+  it("ends the plan's handle before the run: a read kept from planning is refused, the run's own read is answered", async () => {
+    const fake = fakeNextly();
+    let planned: Nextly | undefined;
+    let kept: unknown;
+    let own: unknown;
+    const outcome = await runWith(
+      fake.nextly,
+      n => {
+        planned = n;
+        return Promise.resolve();
+      },
+      async n => {
+        if (planned === undefined) throw new Error("no plan handle");
+        kept = await planned.find({ collection: "posts" }).catch(e => e);
+        own = await n.find({ collection: "posts" });
+        return { id: "128" };
+      }
+    );
+    expect(outcome).toMatchObject({ status: "done" });
+    expect(kept).toMatchObject({ code: "FORBIDDEN" });
+    expect(own).toEqual({ items: [], item: {} });
+    expect(fake.calls.map(c => c.method)).toEqual(["find"]);
+  });
+
+  it("refuses a call through an ended handle before reading its options", async () => {
+    const fake = fakeNextly();
+    let kept: Nextly | undefined;
+    await runWith(
+      fake.nextly,
+      () => Promise.resolve(),
+      n => {
+        kept = n;
+        return Promise.resolve({ id: "128" });
+      }
+    );
+    if (kept === undefined) throw new Error("no handle");
+    let read = false;
+    const options = {
+      get collection() {
+        read = true;
+        throw new Error("an option that throws when read");
+      },
+    };
+    const call = (kept as unknown as { find(a: unknown): Promise<unknown> })
+      .find;
+    let answer: Promise<unknown> | undefined;
+    expect(() => {
+      answer = call(options);
+    }).not.toThrow();
+    await expect(answer).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(read).toBe(false);
+  });
+
+  it("refuses, after its target's stale write, a read of a Single that would create it, and still answers one that won't", async () => {
+    const fake = fakeNextly({ update: () => Promise.reject(staleVersion()) });
+    const answers: unknown[] = [];
+    const outcome = await runWith(
+      fake.nextly,
+      () => Promise.resolve(),
+      async n => {
+        await n
+          .update({ collection: "posts", id: "128", data: { title: "C" } })
+          .catch(() => undefined);
+        answers.push(
+          await n.findSingle({ slug: "footer" } as never).catch(e => e)
+        );
+        answers.push(
+          await n
+            .findSingle({ slug: "footer", createIfMissing: false } as never)
+            .catch(e => e)
+        );
+        return { id: "128" };
+      },
+      { collection: "posts", id: "128", rev: "7" }
+    );
+    expect(codeOf(outcome)).toBe("OPERATION_STOPPED_AT_CHANGED_TARGET");
+    expect(answers[0]).toMatchObject({ code: "FORBIDDEN" });
+    expect(fake.calls.map(c => c.method)).toEqual(["update", "findSingle"]);
+    expect(fake.calls[1]?.args.createIfMissing).toBe(false);
+  });
+
+  it("leaves no rejection unhandled when the code starts its target's write and never awaits it", async () => {
+    const unhandled: unknown[] = [];
+    const listen = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", listen);
+    try {
+      const fake = fakeNextly({
+        update: () => Promise.reject(staleVersion()),
+      });
+      const outcome = await runWith(
+        fake.nextly,
+        () => Promise.resolve(),
+        n => {
+          void n.update({
+            collection: "posts",
+            id: "128",
+            data: { title: "C" },
+          });
+          return Promise.resolve({ id: "128" });
+        },
+        { collection: "posts", id: "128", rev: "7" }
+      );
+      expect(codeOf(outcome)).toBe("OPERATION_STOPPED_AT_CHANGED_TARGET");
+      // Unhandled rejections are reported after the microtasks settle.
+      await new Promise(resolve => setTimeout(resolve, 20));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", listen);
+    }
+  });
+
+  it.each([
+    ["the plan's", 1],
+    ["the run's", 2],
+  ])(
+    "ends as a failure, never a throw, when the door's handle can't be read for %s phase",
+    async (_, failingRead) => {
+      let reads = 0;
+      const site = {
+        get nextly(): Nextly {
+          reads += 1;
+          if (reads === failingRead) throw new Error("the handle is gone");
+          return fakeNextly().nextly;
+        },
+      };
+      spiesOf(fixtures.publish).plan?.mockImplementationOnce(() =>
+        Promise.resolve({
+          steps: ["Publish"],
+          triggers: [],
+          target: { id: "128" },
+        })
+      );
+      spiesOf(fixtures.publish).run.mockImplementationOnce(() =>
+        Promise.resolve({ id: "128" })
+      );
+      const outcome = await list.run(
+        {
+          operation: "posts.publish",
+          input: { id: "128" },
+          door: "local",
+          caller: personCaller(world, ALL_PERMISSIONS),
+        },
+        { approval: recordingRules(world), site: { forAccess: () => site } }
+      );
+      expect(outcome).toMatchObject({ status: "failed", exitCode: 1 });
+    }
+  );
+
   it("refuses a call through the handle once the run has ended", async () => {
     const fake = fakeNextly();
     let kept: Nextly | undefined;

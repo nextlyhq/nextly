@@ -180,8 +180,11 @@ async function planFor(
   made: PlansMade
 ): Promise<{ plan: OperationPlan | null } | { outcome: OperationRunOutcome }> {
   if (op.plan === undefined) return { plan: null };
-  const phase = inPhase(context, "plan");
+  let phase: Phase<OperationContext> | undefined;
   try {
+    // Inside the `try`: a door's handle that can't be read ends the plan as
+    // a failure, never as a throw out of the run.
+    phase = inPhase(context, "plan");
     const draft = await op.plan(phase.context, input);
     const plan = makePlan(op, input, draft);
     made.latest = plan;
@@ -189,7 +192,7 @@ async function planFor(
   } catch (error) {
     return { outcome: ended("failed", { error }) };
   } finally {
-    await phase.close();
+    await phase?.close();
   }
 }
 
@@ -551,14 +554,17 @@ async function ranToEnd(
   dependencies: OperationRunDependencies,
   made: PlansMade
 ): Promise<OperationRunOutcome> {
-  const phase = inPhase(context, "run");
+  let phase: Phase<OperationRunContext> | undefined;
   let ran: Ran;
   try {
+    // Inside the `try`, as for the plan: a handle that can't be read ends
+    // the run as a failure, with its plan.
+    phase = inPhase(context, "run");
     ran = { threw: false, result: await op.run(phase.context, input) };
   } catch (error) {
     ran = { threw: true, error };
   }
-  const stale = await phase.close();
+  const stale = await phase?.close();
   if (stale !== undefined) {
     return stoppedAtChangedTarget(
       op,
