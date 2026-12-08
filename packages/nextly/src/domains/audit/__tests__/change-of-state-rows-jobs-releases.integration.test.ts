@@ -567,12 +567,12 @@ describe.each(getConfiguredTestDialects())(
         timezone: "UTC",
         ...person(founder),
       });
-      await t.nextly.releases.cancel({ id: release.id, ...person(founder) });
       await t.nextly.releases.removeMember({
         releaseId: release.id,
         memberId: member.id,
         ...person(founder),
       });
+      await t.nextly.releases.cancel({ id: release.id, ...person(founder) });
 
       const rows = await releaseRows(t);
       expect(operations(rows)).toEqual(
@@ -631,18 +631,18 @@ describe.each(getConfiguredTestDialects())(
       });
     });
 
-    it("records a document scheduled into a new release as the release made, the document added and the release scheduled", async () => {
+    it("records a document scheduled on its own as the release made, the document added and the release scheduled", async () => {
       const { t, founder } = await boot(dialect);
       const post = await create(t, POSTS, "On its own");
 
       const { release } = await t.nextly.releases.scheduleDocument({
-        into: "new",
+        into: "own",
         title: "One post",
         at: LATER,
         timezone: "UTC",
         document: doc(POSTS, post),
         ...person(founder),
-      } as never);
+      });
 
       const rows = await releaseRows(t);
       expect(operations(rows)).toEqual(
