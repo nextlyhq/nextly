@@ -6,9 +6,12 @@ import { describe, expect, it, vi } from "vitest";
 
 import { render, screen } from "@admin/__tests__/utils";
 
-vi.mock("@admin/components/features/translations/queue/TranslationQueue", () => ({
-  TranslationQueue: () => null,
-}));
+vi.mock(
+  "@admin/components/features/translations/queue/TranslationQueue",
+  () => ({
+    TranslationQueue: () => null,
+  })
+);
 
 import TranslationsPage from "./index";
 

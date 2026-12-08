@@ -36,11 +36,12 @@ import {
 
 import {
   invalidateApiKeyPermissionsCache,
-  lockSecurityActor,
   securityActorColumns,
   type SecurityActor,
 } from "./api-key-service";
+import { recordPeopleChange } from "./people-change-row";
 import { refuseLinkingPublicRole } from "./public-role";
+import { lockAccountsInOrder } from "./security-actor";
 import { refuseGrantingSuperAdmin } from "./super-admin-grant";
 
 /**
@@ -99,16 +100,7 @@ async function recordRoleChange(
   if (ends && !Number.isNaN(ends.getTime())) {
     metadata.expiresAt = ends.toISOString();
   }
-  const event: AuditEvent = {
-    kind,
-    targetUserId: userId,
-    metadata,
-    ...securityActorColumns(by, metadata),
-  };
-  await buildAuditLogWriter(getService as (name: string) => unknown).write(
-    event,
-    { tx }
-  );
+  await recordPeopleChange(tx, kind, by, { targetUserId: userId, metadata });
 }
 
 /**
@@ -116,7 +108,7 @@ async function recordRoleChange(
  * `tx`, written by the deletion once it has erased the person: it names who
  * deleted them and the deleted account's id, and nothing that identifies the
  * person. A key that deleted it is named by its maker, with the key's id in
- * the metadata; `by` is that actor, as {@link deletionActor} read it. A row
+ * the metadata; `by` is that actor, as {@link securityActorFor} read it. A row
  * that cannot be stored never fails the deletion.
  */
 export async function recordUserDeleted(
@@ -143,12 +135,12 @@ export async function recordUserDeleted(
 }
 
 /**
- * Who made a deletion, as its row names them: a person, or a key with its
- * maker's account; none for trusted server code. Read in `tx` before the
- * deletion locks the account it removes, so the deletion can lock this one
- * first, as every other change locks its actor's account first.
+ * Who made a change to people or their access, as its security row names
+ * them: a person, or a key with its maker's account; none for trusted server
+ * code. Read in `tx` before the change locks the rows it writes, so the
+ * change can lock this account first, as every such change does.
  */
-export async function deletionActor(
+export async function securityActorFor(
   tx: unknown,
   actor: RequestActor | undefined
 ): Promise<SecurityActor | undefined> {
@@ -243,7 +235,7 @@ export class UserRoleService extends BaseService {
           { userId: storedUserId, roleId: storedRoleId }
         );
         // After the super-admin lock, before the assignment's own rows.
-        await this.lockActor(tx, opts?.by);
+        await this.lockActor(tx, opts?.by, storedUserId);
         // One moment for the check and the replacement below, so the row this
         // request found lapsed is the row it replaces. Taken once the lock is
         // held: a role that lapsed while this request waited for it grants
@@ -370,7 +362,7 @@ export class UserRoleService extends BaseService {
           { kind: "unassignRole", userId, roleId }
         );
         // After the super-admin lock, before the assignment's own rows.
-        await this.lockActor(tx, by);
+        await this.lockActor(tx, by, userId);
         // The ids as the assignment row spells them, for its security row:
         // MySQL matches ids case-insensitively, so the request's spelling
         // can differ from the stored one.
@@ -469,7 +461,7 @@ export class UserRoleService extends BaseService {
     const { roles, userRoles } = this.tables;
     // Before this method's own rows; the update calling it took the
     // super-admin lock first.
-    await this.lockActor(tx, by);
+    await this.lockActor(tx, by, userId);
     // The Public role is what visitors hold, never anyone's role.
     await refuseLinkingPublicRole(
       tx as LastSuperAdminTx,
@@ -539,13 +531,22 @@ export class UserRoleService extends BaseService {
     return true;
   }
 
-  /** Lock the account of who is making a role change (see {@link lockSecurityActor}). */
-  private lockActor(tx: unknown, by: SecurityActor | undefined): Promise<void> {
-    return lockSecurityActor(
+  /**
+   * Lock the account of who is making a role change and the account whose
+   * roles change, shared, in ascending id order (`lockAccountsInOrder`): the
+   * change's security row checks both, and a change made the other way
+   * round at the same moment takes them in the same order.
+   */
+  private lockActor(
+    tx: unknown,
+    by: SecurityActor | undefined,
+    holderId: string
+  ): Promise<void> {
+    return lockAccountsInOrder(
       tx,
       rowLockServer(this.adapter, this.dialect),
       this.tables.users,
-      by
+      [{ userId: by?.userId }, { userId: holderId }]
     );
   }
 

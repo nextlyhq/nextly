@@ -175,7 +175,22 @@ const MEDIA_FINGERPRINT_ADDED =
 const MEDIA_FINGERPRINT_INDEXED =
   "Finds the records of one stored file by its fingerprint. Not unique, since two records may share one file, so it refuses no existing row; an index changes no stored value.";
 
+/** Why an invite gains the person who sent it. */
+const INVITE_SENDER_ADDED =
+  "An invite gains the id of the person who sent it, so they can be told when it is accepted. The column is new and nullable, so every invite an installation holds keeps every value it had and reads as sent by nobody, which tells nobody when it is accepted.";
+
 export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
+  {
+    operation: "add column user_invite_tokens.invited_by: text null",
+    dialects: ["postgresql", "sqlite"],
+    reason: INVITE_SENDER_ADDED,
+  },
+  {
+    operation:
+      "add column user_invite_tokens.invited_by: varchar(191) null collate utf8mb4_0900_ai_ci",
+    dialects: ["mysql"],
+    reason: INVITE_SENDER_ADDED,
+  },
   {
     operation: "add column media.sha256: text null",
     dialects: ["sqlite"],

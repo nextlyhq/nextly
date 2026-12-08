@@ -31,6 +31,7 @@ import { z } from "zod";
 
 import { isErrorResponse, requireAnyPermission } from "../auth/middleware";
 import { toNextlyAuthError } from "../auth/middleware/to-nextly-error";
+import { actorFromAuthContext, type RequestActor } from "../auth/request-actor";
 import { container } from "../di";
 import { offsetPaginationToMeta } from "../dispatcher/helpers/service-envelope";
 import {
@@ -522,8 +523,10 @@ export function resendMissedWebhookEvents(
   req: Request,
   id: string
 ): Promise<Response> {
-  return answerMissedEvents(req, "resend-missed", async () => {
-    const result = await (await getWebhookService()).resendMissedEvents(id);
+  return answerMissedEvents(req, "resend-missed", async person => {
+    const result = await (
+      await getWebhookService()
+    ).resendMissedEvents(id, person);
     // Offer the post-response fast drain so the new deliveries go out
     // promptly; the scheduled drain is the backstop.
     if (result.resent > 0 && container.has("webhookFastDrainScheduler")) {
@@ -547,26 +550,27 @@ export function declineMissedWebhookEvents(
   req: Request,
   id: string
 ): Promise<Response> {
-  return answerMissedEvents(req, "decline-missed", async () => {
-    await (await getWebhookService()).declineMissedEvents(id);
+  return answerMissedEvents(req, "decline-missed", async person => {
+    await (await getWebhookService()).declineMissedEvents(id, person);
     return respondAction("Missed events will not be resent.", { id });
   });
 }
 
 /**
  * The one gate both answers to the missed-events offer pass: a signed-in
- * person who may manage webhooks, then `answer`.
+ * person who may manage webhooks, then `answer`, told who answered, as the
+ * request's authentication names them.
  */
 function answerMissedEvents(
   req: Request,
   action: "resend-missed" | "decline-missed",
-  answer: () => Promise<Response>
+  answer: (person: RequestActor) => Promise<Response>
 ): Promise<Response> {
   return withErrorHandler(async (request: Request) => {
     const authResult = await requireWebhookPermission(request, "update");
     if (isErrorResponse(authResult)) throw toNextlyAuthError(authResult);
     if (authResult.authMethod !== "session") denySessionOnly(action);
-    return answer();
+    return answer(actorFromAuthContext(authResult));
   })(req);
 }
 
@@ -610,7 +614,8 @@ export const createWebhook = withErrorHandler(
     const service = await getWebhookService();
     const { endpoint, secret } = await service.createEndpoint(
       validated,
-      authResult.userId
+      authResult.userId,
+      actorFromAuthContext(authResult)
     );
 
     return respondMutation(
@@ -655,7 +660,11 @@ export function updateWebhook(req: Request, id: string): Promise<Response> {
     }
 
     const service = await getWebhookService();
-    const updated = await service.updateEndpoint(id, validated);
+    const updated = await service.updateEndpoint(
+      id,
+      validated,
+      actorFromAuthContext(authResult)
+    );
 
     return respondMutation("Webhook endpoint updated.", updated);
   })(req);
@@ -681,7 +690,7 @@ export function deleteWebhook(req: Request, id: string): Promise<Response> {
     if (authResult.authMethod !== "session") denySessionOnly("delete");
 
     const service = await getWebhookService();
-    await service.deleteEndpoint(id);
+    await service.deleteEndpoint(id, actorFromAuthContext(authResult));
 
     return respondAction("Webhook endpoint deleted.", { id });
   })(req);
@@ -776,7 +785,11 @@ export function rotateWebhookSecret(
     }
 
     const service = await getWebhookService();
-    const { endpoint, secret } = await service.rotateSecret(id, validated);
+    const { endpoint, secret } = await service.rotateSecret(
+      id,
+      validated,
+      actorFromAuthContext(authResult)
+    );
 
     return respondMutation("Webhook signing secret rotated.", {
       doc: endpoint,
@@ -805,7 +818,10 @@ export function expireWebhookOldSecrets(
     if (authResult.authMethod !== "session") denySessionOnly("expire-secrets");
 
     const service = await getWebhookService();
-    const updated = await service.expireOldSecrets(id);
+    const updated = await service.expireOldSecrets(
+      id,
+      actorFromAuthContext(authResult)
+    );
 
     return respondMutation("Old signing secrets expired.", updated);
   })(req);
