@@ -492,6 +492,7 @@ export class NoticesService {
    *   order
    * @experimental
    */
+  // Public API for a kind that declares an audience, such as the email check's.
   async recordForAudience<TData>(
     input: RecordForAudienceInput<TData>
   ): Promise<AudienceRecordResult[]> {

@@ -958,6 +958,27 @@ export class UserMutationService extends BaseService {
   private static readonly WRITE_PATH_PRUNE_BATCHES = 2;
 
   /**
+   * The person an invite sent by `actor` comes from: a person themselves, and
+   * for an API key the account that made it, as the key acts for its maker.
+   * Null for the app's own code, a plugin's person, and a key no longer
+   * found: nobody to tell.
+   */
+  private async inviterOf(actor?: RequestActor): Promise<string | null> {
+    if (actor?.id === undefined) return null;
+    if (actor.type === "user") return actor.id;
+    if (actor.type !== "apiKey") return null;
+    // A key request whose key id was not resolved carries its maker's user id
+    // instead (`actorFromAuthContext`); no key has that id, so it keeps no
+    // sender, and nobody is told rather than someone guessed.
+    const [key] = await this.adapter.select<{ userId: unknown }>("api_keys", {
+      columns: ["userId"],
+      where: { and: [{ column: "id", op: "=", value: actor.id }] },
+      limit: 1,
+    });
+    return typeof key?.userId === "string" ? key.userId : null;
+  }
+
+  /**
    * Record `user.created` in the SAME transaction that inserts the account.
    *
    * One implementation for both creation paths. They had diverged: the local
@@ -1583,6 +1604,9 @@ export class UserMutationService extends BaseService {
       // hash, atomically with the user, guarantees the two never diverge:
       // either the user and their live link both exist, or neither does.
       const inviteValue = isInvite ? generateInviteTokenValue() : null;
+      // Who sends the invite, kept with it so they can be told when it is
+      // accepted. Read before the transaction opens.
+      const invitedBy = inviteValue ? await this.inviterOf(actor) : null;
 
       // Extract custom field values before the transaction
       const hasExt = this.hasCustomFields();
@@ -1601,6 +1625,7 @@ export class UserMutationService extends BaseService {
           userId: newUserId,
           tokenHash: inviteValue.tokenHash,
           expires: inviteValue.expiresAt,
+          invitedBy,
         });
       };
 

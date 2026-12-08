@@ -27,6 +27,7 @@ import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
 import { container } from "../../di/container";
 import { entryHeadingSource } from "../../lib/entry-heading";
+import { documentSubjectId } from "../../services/lib/document-notices";
 import type { CollectionRegistryService } from "../collections/services/collection-registry-service";
 import type { ContentEventActor } from "../content-events/actor";
 import type { EmailService } from "../email/services/email-service";
@@ -41,7 +42,6 @@ import {
   type ReviewDocument,
 } from "./review-state-repository";
 import {
-  documentSubjectId,
   WORKFLOW_APPROVED_NOTICE,
   WORKFLOW_ASSIGNED_NOTICE,
   WORKFLOW_CHANGES_REQUESTED_NOTICE,
