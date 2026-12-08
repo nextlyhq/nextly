@@ -376,6 +376,21 @@ const MEDIA_APPLY: ProjectGuard = {
   configOutsideProject: mediaConfigOutsideProject,
 };
 
+/**
+ * `nextly media make-thumbnails` without `--dry-run`, which stores files and
+ * records them on media items: refused from outside the project as `--apply`
+ * is, in its own words.
+ */
+const MAKE_THUMBNAILS_RUN = {
+  ran: "nextly media make-thumbnails was run",
+  to: "make its thumbnails",
+};
+const MAKE_THUMBNAILS: ProjectGuard = {
+  outsideProject: cwd => mediaApplyOutsideProject(cwd, MAKE_THUMBNAILS_RUN),
+  configOutsideProject: (configPath, cwd) =>
+    mediaConfigOutsideProject(configPath, cwd, MAKE_THUMBNAILS_RUN),
+};
+
 /** `nextly media reindex-usage`, which rebuilds the database's usage record. */
 const REINDEX_USAGE: ProjectGuard = {
   outsideProject: cwd => mediaReindexOutsideProject(cwd),
@@ -574,6 +589,41 @@ export async function mediaRemoveSizesAction(
         dropUnderLock: dropSizesUnderSchemaLock(drizzle),
         say: line => console.log(line),
       });
+    }
+  );
+}
+
+/**
+ * The action of `nextly media make-thumbnails`, loaded when it runs: gives
+ * image items uploaded before admin thumbnails existed their thumbnails and
+ * main color. A real run writes files and rows, so it refuses from outside
+ * the project; `--dry-run` only reads.
+ */
+export async function mediaMakeThumbnailsAction(
+  cmdOptions: { dryRun?: boolean },
+  cmd: Command
+): Promise<void> {
+  const dryRun = cmdOptions.dryRun === true;
+  await runMediaCommand(
+    cmd,
+    dryRun ? null : MAKE_THUMBNAILS,
+    async ({ context, drizzle, mediaStorage }) => {
+      const { runMakeThumbnails } = await import(
+        "../../domains/media/make-thumbnails"
+      );
+      const { getImageProcessor } = await import(
+        "../../storage/image-processor"
+      );
+      return runMakeThumbnails(
+        {
+          adapter: drizzle,
+          storage: mediaStorage,
+          source: mediaStorage.getAdapterForCollection("media"),
+          images: getImageProcessor(),
+          logger: context.logger,
+        },
+        { dryRun, say: line => console.log(line) }
+      );
     }
   );
 }
