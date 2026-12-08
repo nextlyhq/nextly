@@ -11,7 +11,7 @@
  *
  * @module domains/audit/__tests__/safe-values.test
  */
-import { getTableColumns, getTableName, type Table } from "drizzle-orm";
+import { getColumns, getTableName, type Table } from "drizzle-orm";
 import { beforeEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 
 const warn = vi.hoisted(() => vi.fn());
@@ -79,7 +79,7 @@ interface ColumnShape {
 function columnOf(dialect: string, table: string, column: string): ColumnShape {
   const found = DIALECT_TABLES[dialect].find(t => getTableName(t) === table);
   if (!found) throw new Error(`no ${table} table on ${dialect}`);
-  const shape = Object.values(getTableColumns(found)).find(
+  const shape = Object.values(getColumns(found)).find(
     each => each.name === column
   );
   if (!shape) throw new Error(`no ${table}.${column} column on ${dialect}`);
