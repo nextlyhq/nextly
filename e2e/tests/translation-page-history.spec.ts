@@ -15,11 +15,6 @@ import { gotoAdmin, type Theme } from "./support/admin";
 import { expectNoAxeViolations } from "./support/axe";
 import { createEntry, expectOk } from "./support/runtime-collection";
 import { ownSeat, test } from "./support/test";
-import { LOCK } from "./support/locks";
-
-// Writes the playground's authors, or walks the translation queue they
-// fill: see support/locks.ts.
-test.describe.configure({ lock: [LOCK.authorsLanguages] });
 
 const AUTHORS = "/admin/api/collections/authors/entries";
 const ENGLISH = "Wrote the first published program.";

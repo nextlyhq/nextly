@@ -12,11 +12,6 @@ import { expect, type Page } from "@playwright/test";
 
 import { gotoAdmin } from "./support/admin";
 import { test } from "./support/test";
-import { LOCK } from "./support/locks";
-
-// Writes the playground's authors, or walks the translation queue they
-// fill: see support/locks.ts.
-test.describe.configure({ lock: [LOCK.authorsLanguages] });
 
 const AUTHORS = "/admin/api/collections/authors/entries";
 

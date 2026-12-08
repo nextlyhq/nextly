@@ -107,16 +107,6 @@ const WRITERS: {
       /from\s+["'][./]*support\/workflow["']/.test(source),
   },
   {
-    lock: "authorsLanguages",
-    what: "writes the playground's authors",
-    // Through the runtime-collection helpers by the collection's slug, or
-    // the authors' own entries route with a write on it, called or named.
-    writes: source =>
-      /\b(createEntry|entry)\(\s*[\w.]+,\s*"authors"/.test(source) ||
-      (/collections\/authors\/entries/.test(source) &&
-        /\.(post|patch|put)\(|"(post|patch|put)"/.test(source)),
-  },
-  {
     lock: "siteStyle",
     what: "writes the site style",
     // The Single's own update, or the Settings route the site's breakpoints

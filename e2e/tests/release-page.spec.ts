@@ -17,11 +17,6 @@ import { expectNoAxeViolations } from "./support/axe";
 import { signInAsLimitedUser, type LimitedUser } from "./support/limited-user";
 import { ok } from "./support/releases-api";
 import { includingHidden, test } from "./support/test";
-import { LOCK } from "./support/locks";
-
-// Writes the playground's authors, or walks the translation queue they
-// fill: see support/locks.ts.
-test.describe.configure({ lock: [LOCK.authorsLanguages] });
 
 const API = "/admin/api";
 
