@@ -48,7 +48,10 @@ import {
   cachedCompanionColumn,
   cachedCompanionReadiness,
 } from "../../i18n/runtime/companion-readiness";
-import { componentFieldShapesOf } from "../../i18n/runtime/component-shapes";
+import {
+  componentFieldShapesOf,
+  withComponentShapes,
+} from "../../i18n/runtime/component-shapes";
 import {
   assembleStoredValue,
   type SharedStructureShape,
@@ -286,7 +289,12 @@ async function singleWriteSources(
         db: tx.getDrizzle(),
         companion: {
           table: write.companionTable,
-          localizedFields: write.localizedFields,
+          // Component placements resolved, so a container the write left out reads its
+          // component text beside its own: this recovery moves the stamp that judges it.
+          localizedFields: await withComponentShapes(
+            write.localizedFields,
+            tx.getDrizzle()
+          ),
         },
         // Remembered, never resolved here: the write resolved it, and a probe of
         // a missing table aborts a PostgreSQL transaction.

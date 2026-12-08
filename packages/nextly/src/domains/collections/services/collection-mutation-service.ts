@@ -16071,8 +16071,15 @@ export class CollectionMutationService extends BaseService {
     if (locale === defaultLocale) return;
     if (!(await this.provenanceRecorded(tx))) return;
     const db = tx.getDrizzle();
-    const companion = await this.fileManager.loadCompanionSchema(
-      provenance.collectionName,
+    // Containers' component placements are resolved beside the load, so an omitted
+    // container's component text is read by the recovery as a written one is: the shape
+    // `field.sharedStructure` holds before that leaves those texts out of the overlay
+    // (`placingComponents`), and this write moves the stamp they are judged by.
+    const companion = await withComponentShapesOf(
+      await this.fileManager.loadCompanionSchema(
+        provenance.collectionName,
+        db
+      ),
       db
     );
     // The stamp is asked only of a table known to carry its column. A write
