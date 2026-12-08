@@ -386,6 +386,12 @@ export async function applyInlineFieldGroupWriteAccess(params: {
    * inline instance is judged by `operation` wherever it is held.
    */
   stored?: Record<string, unknown>;
+  /**
+   * Whether the instances in their own tables are left to the save that
+   * writes them there, the write's own question. A probe of what a write
+   * would refuse asks them too, and says so.
+   */
+  inlineOnly?: boolean;
 }): Promise<void> {
   const { access, operation } = params;
   if (access.overrideAccess) return;
@@ -402,7 +408,7 @@ export async function applyInlineFieldGroupWriteAccess(params: {
     operation,
     access: withGrants(access, params.executor),
     // One stored in its own table is judged by the save that writes it there.
-    inlineOnly: true,
+    inlineOnly: params.inlineOnly ?? true,
     existing: params.stored
       ? await storedInstanceKeys(params.stored, params.fields, fieldGroupFields)
       : undefined,

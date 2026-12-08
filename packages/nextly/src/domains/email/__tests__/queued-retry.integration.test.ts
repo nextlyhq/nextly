@@ -273,9 +273,15 @@ describe.each(getConfiguredTestDialects())(
       await passAt(before);
       expect(calls).toHaveLength(1);
 
-      // Retried, it is due at that same moment.
+      // Backed off an hour, then retried: due from the retry, so a trigger
+      // just after it sends it, long before the backoff would have ended.
+      await t.adapter.updateCount(
+        "nextly_jobs",
+        { nextAttemptAt: new Date(Date.now() + 60 * 60 * 1000) },
+        { and: [{ column: "id", op: "=", value: jobId }] }
+      );
       await t.nextly.email.retryQueued({ id });
-      await passAt(before);
+      await passAt(new Date());
       expect(await queued(t, id)).toMatchObject({ state: "sent" });
       expect(calls).toHaveLength(2);
     });

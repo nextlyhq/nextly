@@ -120,9 +120,11 @@ interface AttemptLogEntry {
 
 /**
  * The transaction surface delivery needs (subset of the adapter tx): the lease
- * claim and finalization, and the switch-off's email job queued beside it.
+ * claim and finalization, the switch-off's email job queued beside it, and
+ * the Drizzle handle the switch-off's activity row is written through.
  */
-export interface DeliverTx extends Pick<TransactionContext, "insert"> {
+export interface DeliverTx
+  extends Pick<TransactionContext, "insert" | "getDrizzle"> {
   select<T = unknown>(table: string, options?: SelectOptions): Promise<T[]>;
   update<T = unknown>(
     table: string,

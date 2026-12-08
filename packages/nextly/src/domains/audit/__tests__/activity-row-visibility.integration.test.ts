@@ -299,6 +299,32 @@ vi.mock("../../../auth/access/entity-read", async importOriginal => {
   };
 });
 
+/**
+ * A settings area's permission lookup, made to fail on demand: the area is
+ * asked for the permission it states, so this is how its check cannot be
+ * answered.
+ */
+const permissionCheck = vi.hoisted(() => ({
+  failsFor: undefined as string | undefined,
+}));
+
+vi.mock("../../../auth/access/route-gate-adapters", async importOriginal => {
+  const actual =
+    await importOriginal<
+      typeof import("../../../auth/access/route-gate-adapters")
+    >();
+  return {
+    ...actual,
+    holdsPermissionAnswer: (
+      ...args: Parameters<typeof actual.holdsPermissionAnswer>
+    ) =>
+      permissionCheck.failsFor !== undefined &&
+      args[0] === permissionCheck.failsFor
+        ? Promise.reject(new Error("the permission lookup failed"))
+        : actual.holdsPermissionAnswer(...args),
+  };
+});
+
 const POSTS = "av_posts";
 const PAGES = "av_pages";
 /** Closed to super-admin in code: health or pay records, say. */
@@ -331,6 +357,7 @@ let current: TestNextly | undefined;
 afterEach(async () => {
   scopeLookup.fails = undefined;
   areaCheck.failsFor = undefined;
+  permissionCheck.failsFor = undefined;
   probe.failsFor = undefined;
   ruleFailure.on = false;
   ownerCheck.failNext = 0;
@@ -2215,7 +2242,7 @@ describe.each(getConfiguredTestDialects())(
       const f = await boot(dialect);
       // The control: the same owner, with every check answering.
       expect((await viewerOf(f.owner)).kind).toBe("resolved");
-      areaCheck.failsFor = "email-providers";
+      permissionCheck.failsFor = "read-email-providers";
       for (const reader of [f.owner, f.admin]) {
         const viewer = await viewerOf(reader);
         expect(viewer).toEqual({ kind: "none", reason: "unresolved" });
