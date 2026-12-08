@@ -20,6 +20,7 @@ import {
   builderWorkflowTargetsOfDefinition,
   currentWorkflowJudgement,
   judgeWorkflowAttachments,
+  listedWorkflows,
   publishWorkflowFallbacks,
   publishWorkflowJudgement,
   publishWorkflows,
@@ -345,9 +346,9 @@ describe("the fallback warning", () => {
     ).toBe(
       "Collection `news` names the workflow `gone` in ui-schema.json, which cannot be used: " +
         "the site defines no workflow named `gone`: define it in code, or name another. " +
-        "Until this is fixed it has no workflow: its review state is removed and its drafts can " +
-        "be published without review. Choose another workflow in the Schema Builder, or restore " +
-        "the one it names."
+        "Until this is fixed it has no workflow: its publishing is no longer held by `gone`, so " +
+        "its drafts can be published without review. Choose another workflow in the Schema " +
+        "Builder, or restore the one it names."
     );
   });
 });
@@ -425,6 +426,28 @@ describe("workflows the configuration lists for the Schema Builder", () => {
       )
     ).toEqual([
       "workflows[0]: Pass a workflow from `defineWorkflow` or `reviewWorkflow`.",
+    ]);
+  });
+
+  it("refuses a listed `null`, at its place, rather than reading it", async () => {
+    const refused = await judgeWorkflowAttachments(
+      { workflows: [null as unknown as Workflow] },
+      null,
+      NO_REGISTRY
+    ).then(
+      () => null,
+      (error: unknown) =>
+        (
+          error as {
+            publicData?: { errors?: { path: string; code: string }[] };
+          }
+        ).publicData?.errors
+    );
+    expect(refused).toEqual([
+      expect.objectContaining({
+        path: "workflows[0]",
+        code: "workflow_not_defined",
+      }),
     ]);
   });
 
@@ -661,15 +684,57 @@ describe("a Builder save that names a workflow", () => {
   });
 
   it("judges the entity as the save leaves it, in place of its stored self", async () => {
-    // Stored with drafts off; the save turns them on: judged as saved, it passes.
+    // Stored naming a workflow the site does not define, with drafts off; the save names Review
+    // and turns drafts on. Judged as saved it passes; a judge that kept the stored self beside it
+    // would find that self's fallback and refuse.
     await expect(
       assertBuilderWorkflowNamed(saved("review"), "collection", {
         config: {},
         builder: {
-          collections: [builderTarget("news", undefined, { status: false })],
+          collections: [builderTarget("news", "gone", { status: false })],
         },
         source: NO_REGISTRY,
       })
     ).resolves.toBeUndefined();
+  });
+});
+
+describe("the judgement in force", () => {
+  it("registers a workflow the configuration only lists from the configuration's file", async () => {
+    const judgement = await judgeWorkflowAttachments(
+      { workflows: [legal] },
+      "/app/nextly.config.ts",
+      NO_REGISTRY
+    );
+    publishWorkflowJudgement(judgement);
+
+    expect(
+      listedWorkflows().find(entry => entry.workflow.slug === "legal")
+    ).toMatchObject({ configPath: "/app/nextly.config.ts", collections: [] });
+    // The built-in Review is registered by no file.
+    expect(
+      listedWorkflows().find(entry => entry.workflow.slug === "review")
+        ?.configPath
+    ).toBeNull();
+  });
+
+  it("keeps the Builder registries a judgement could not read, until a registry alone replaces it", async () => {
+    const judgement = await judgeWorkflowAttachments({}, null, NO_REGISTRY);
+    publishWorkflowJudgement({
+      ...judgement,
+      builderRowsUnread: ["dynamic_singles"],
+    });
+
+    expect(currentWorkflowJudgement().builderRowsUnread).toEqual([
+      "dynamic_singles",
+    ]);
+    // A rolled-back reload puts back what it replaced, the unread registries included.
+    const previous = publishWorkflowJudgement(judgement);
+    expect(previous.builderRowsUnread).toEqual(["dynamic_singles"]);
+    expect(currentWorkflowJudgement().builderRowsUnread).toBeUndefined();
+
+    publishWorkflowJudgement(previous);
+    publishWorkflows(new Map());
+    expect(currentWorkflowJudgement().builderRowsUnread).toBeUndefined();
   });
 });

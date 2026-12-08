@@ -73,10 +73,13 @@ async function refreshBuilderWorkflows(
       db?: { uiSchemaFile?: string };
     }
   >("config");
-  // The configuration file the code's workflows were registered from, kept as the start found it.
+  // The configuration file the code's workflows were registered from, kept as the start found it:
+  // the published judgement's own, else the one an attached workflow shows.
   const configPath =
+    registry.currentWorkflowJudgement().configPath ??
     registry.registeredWorkflows().find(entry => entry.builtIn !== true)
-      ?.configPath ?? null;
+      ?.configPath ??
+    null;
   const judgement = await judgeWorkflowsWithBuilderRows(
     adapter,
     config,

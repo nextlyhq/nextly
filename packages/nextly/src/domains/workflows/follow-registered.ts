@@ -15,7 +15,7 @@
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
 import { withdrawApprovalsUnderEarlierDefinitions } from "./approval-follows-content";
-import { followWorkflowDefinitions } from "./definition-sweep";
+import { followedMovesOf, followWorkflowDefinitions } from "./definition-sweep";
 import type { RegisteredWorkflow } from "./registry";
 
 /** Follow the definitions `workflows` carry, then withdraw approvals given under earlier ones. */
@@ -26,4 +26,28 @@ export async function followRegisteredWorkflows(
   const registered = [...workflows];
   await followWorkflowDefinitions(adapter, registered);
   await withdrawApprovalsUnderEarlierDefinitions(adapter, registered);
+}
+
+/**
+ * Whether two registries give the reconciliation above nothing different to do: the same
+ * workflows, each by the same definition (its hash) and the same stage renames and moves
+ * (`followedMovesOf`, which the hash leaves out), attached to the same collections and Singles.
+ */
+export function registriesAlike(
+  a: ReadonlyMap<string, RegisteredWorkflow>,
+  b: ReadonlyMap<string, RegisteredWorkflow>
+): boolean {
+  if (a.size !== b.size) return false;
+  const sameSet = (x: readonly string[], y: readonly string[]) =>
+    x.length === y.length && x.every(each => y.includes(each));
+  return [...a].every(([slug, entry]) => {
+    const other = b.get(slug);
+    return (
+      other !== undefined &&
+      other.definitionHash === entry.definitionHash &&
+      followedMovesOf(other) === followedMovesOf(entry) &&
+      sameSet(entry.collections, other.collections) &&
+      sameSet(entry.singles, other.singles)
+    );
+  });
 }

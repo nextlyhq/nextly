@@ -11,6 +11,8 @@
  * - A reload that removes a listed workflow ends its review cycles: an approval given under it is
  *   gone, so a reload that restores the workflow makes no old approval current again, and the
  *   draft cannot be published without another review.
+ * - A reload that adds `renamedFrom` to a stage renamed earlier moves the parts left in the old
+ *   name, though the definition hash leaves `renamedFrom` out.
  *
  * The plausible broken surface: the reload publishes its judgement, but the configuration the
  * services read keeps the workflows the process started with, so a save judges, and refreshes, by
@@ -32,6 +34,7 @@ import type { CollectionsHandler } from "../../../services/collections-handler";
 import { defineWorkflow } from "../define-workflow";
 import { workflowAttachedTo, workflowFallbackOf } from "../registry";
 import { takeWorkflowStep } from "../steps";
+import type { Workflow } from "../types";
 
 import { partOf, person, stateOf, versionOf } from "./helpers/step-harness";
 
@@ -69,6 +72,42 @@ const copyedit = defineWorkflow({
   ],
 });
 
+/**
+ * Draft → review → done, its review stage named `review`, then `checking` with no hint, then
+ * `checking` again, `renamedFrom: "review"`: the same definition hash as the second.
+ */
+const triage = (review: string, renamedFrom?: string) =>
+  defineWorkflow({
+    slug: "triage",
+    label: "Triage",
+    stages: [
+      { name: "draft", label: "Draft" },
+      {
+        name: review,
+        label: "Review",
+        ...(renamedFrom === undefined ? {} : { renamedFrom }),
+      },
+      { name: "done", label: "Done", allowsPublish: true },
+    ],
+    steps: [
+      {
+        name: "submit",
+        label: "Submit",
+        kind: "submit",
+        from: "draft",
+        to: review,
+      },
+      {
+        name: "approve",
+        label: "Approve",
+        kind: "approve",
+        from: review,
+        to: "done",
+        permission: "triage",
+      },
+    ],
+  });
+
 const NEWS = "bwr_news";
 
 let current: TestNextly | undefined;
@@ -81,7 +120,7 @@ afterEach(async () => {
 
 async function boot(
   dialect: TestDialect,
-  workflows: (typeof copyedit)[]
+  workflows: Workflow[]
 ): Promise<void> {
   current = await createTestNextly({ dialect, workflows });
   // The Builder applies what it saves, and a reload applies the configuration, only in development.
@@ -194,6 +233,46 @@ describe.each(getConfiguredTestDialects())(
         refused = true;
       }
       expect(refused).toBe(true);
+    });
+
+    it("a reload that adds `renamedFrom` to a stage renamed earlier moves the parts left in the old name", async () => {
+      await boot(dialect, [triage("review")]);
+      await builderCreate({ status: true, versions: true, workflow: "triage" });
+      const handler = current!.getService(
+        "collectionsHandler"
+      ) as CollectionsHandler;
+      const created = await handler.createEntry(
+        { collectionName: NEWS, overrideAccess: true },
+        { title: "Waiting" }
+      );
+      const id = (created.data as { id?: string } | undefined)?.id as string;
+      const part = partOf(NEWS, id, null);
+      await takeWorkflowStep(current!.adapter, {
+        document: { scopeKind: "collection", scopeSlug: NEWS, entryId: id },
+        step: "submit",
+        parts: [null],
+        seen: [
+          {
+            part: null,
+            revision: 0,
+            version: await versionOf(current!, NEWS, id, null),
+          },
+        ],
+        caller: { kind: "system" },
+      });
+      expect((await stateOf(current!, part))?.stage).toBe("review");
+
+      // Renamed with no hint: the part is left in a stage the workflow no longer has.
+      loaded.config = defineConfig({ workflows: [triage("checking")] });
+      await reloadNextlyConfig();
+      expect((await stateOf(current!, part))?.stage).toBe("review");
+
+      // The hint added: the definition hash is the same, but the sweep has a move to make.
+      loaded.config = defineConfig({
+        workflows: [triage("checking", "review")],
+      });
+      await reloadNextlyConfig();
+      expect((await stateOf(current!, part))?.stage).toBe("checking");
     });
 
     it("a reload adds a listed workflow: a Builder collection may name it at once", async () => {

@@ -305,6 +305,19 @@ async function moveDocument(
   }
 }
 
+/**
+ * What the sweep reads of `registered` beyond its definition hash, which leaves stage renames out:
+ * the moves its stages name (`renamedFrom`, and a removed stage's destination) and the hash those
+ * renames restamp from. Two registrations alike in this, their hash and their attachments give
+ * the sweep nothing new to do.
+ */
+export function followedMovesOf(registered: RegisteredWorkflow): string {
+  return JSON.stringify({
+    beforeRenames: definitionHashBeforeRenames(registered.workflow),
+    moves: deployMovesOf(registered).map(move => [...move.targets]),
+  });
+}
+
 /** Every move `registered`'s definition names, and the restamp a rename allows, on `tx`. */
 async function followWorkflow(
   tx: TransactionContext,
