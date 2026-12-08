@@ -16,7 +16,7 @@ import { useCallback, useMemo, useState, useEffect } from "react";
 import { Activity, AlertTriangle, Edit, Trash2 } from "@admin/components/icons";
 import {
   type NextlyColumn,
-  type RowAction,
+  type DataTableRowAction,
   rowActionsName,
 } from "@admin/components/ui/table/data-table";
 import {
@@ -25,7 +25,6 @@ import {
 } from "@admin/components/ui/table/list-view";
 import { PAGINATION } from "@admin/constants/pagination";
 import { usePagination } from "@admin/hooks/usePagination";
-import { navigateTo } from "@admin/lib/navigation";
 import type { ApiKeyMeta } from "@admin/services/apiKeyApi";
 
 // ============================================================
@@ -292,12 +291,11 @@ export const ApiKeyTable: React.FC<ApiKeyTableProps> = ({
   }, [search, resetPage]);
 
   const rowActions = useCallback(
-    (key: ApiKeyMeta): RowAction<ApiKeyMeta>[] => {
-      const actions: RowAction<ApiKeyMeta>[] = [];
+    (key: ApiKeyMeta): DataTableRowAction<ApiKeyMeta>[] => {
+      const actions: DataTableRowAction<ApiKeyMeta>[] = [];
       // A key's activity is offered whether or not it is still active: what
       // a revoked key did is the likeliest reason to look it up.
       if (activityHrefOf) {
-        const href = activityHrefOf(key);
         actions.push({
           id: "activity",
           // Named with the key, so a menu read on its own says whose it is.
@@ -307,7 +305,8 @@ export const ApiKeyTable: React.FC<ApiKeyTableProps> = ({
             </>
           ),
           icon: <Activity className="h-4 w-4" />,
-          onSelect: () => navigateTo(href),
+          // A link, so it opens in a new tab like any other.
+          href: activityHrefOf,
         });
       }
       // A revoked key is read-only: nothing to edit or revoke. The rest is
