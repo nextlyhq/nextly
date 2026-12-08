@@ -777,7 +777,9 @@ test.describe("an address naming a language on the editor", () => {
     const editor = `/collections/authors/${id}`;
 
     await gotoAdmin(page, editor);
-    await page.getByRole("button", { name: "Open Spanish" }).click();
+    // Spanish is a row of the header's Languages menu.
+    await page.getByRole("button", { name: /^Languages/ }).click();
+    await page.getByRole("menuitem", { name: /^Spanish/ }).click();
     await expect(page).toHaveURL(`/admin${translationPath(id, "locale=es")}`);
     await expect(saveButton(page)).toBeVisible();
     // Within the admin, so a move of its router and not a load of the page.
@@ -978,11 +980,13 @@ test.describe("a site with one language", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     const { id } = await createAuthor(page, { jobTitle: "Mathematician" });
     const editor = `/collections/authors/${id}`;
-    const openSpanish = page.getByRole("button", { name: "Open Spanish" });
+    // The header's Languages button, the way to every other language, which
+    // a site with fewer than two languages does not draw.
+    const languages = page.getByRole("button", { name: /^Languages/ });
 
     // With the site's three languages, the editor offers the others.
     await gotoAdmin(page, editor);
-    await expect(openSpanish).toBeVisible();
+    await expect(languages).toBeVisible();
 
     // The languages arrive with the startup request and with admin-meta; both
     // are answered from here as a one-language site would answer them.
@@ -993,12 +997,12 @@ test.describe("a site with one language", () => {
     await expect(page).toHaveURL(`/admin${editor}`);
     await expect(editorSave(page)).toBeVisible();
     await expect(editorRole(page)).toHaveValue("Mathematician");
-    await expect(openSpanish).toHaveCount(0);
+    await expect(languages).toHaveCount(0);
 
     await gotoAdmin(page, `${editor}?locale=es`);
     await expect(editorSave(page)).toBeVisible();
     await expect(editorRole(page)).toHaveValue("Mathematician");
-    await expect(openSpanish).toHaveCount(0);
+    await expect(languages).toHaveCount(0);
     await expect(page).toHaveURL(`/admin${editor}?locale=es`);
   });
 });
