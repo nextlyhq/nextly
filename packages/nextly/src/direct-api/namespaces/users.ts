@@ -345,7 +345,10 @@ export function createUsersNamespace(ctx: NextlyContext): UsersNamespace {
       );
       await ctx.identityService.unlinkExternalIdentity(
         args.userId,
-        args.identityId
+        args.identityId,
+        // Who the call names, for the unlink's security row; none is trusted
+        // server code, recorded as core.
+        directApiSecurityActor(ctx.defaultConfig, args)
       );
       // The unlinked identity's own id, as the delete's `item` carries the
       // deleted user's: something concrete to chain on.

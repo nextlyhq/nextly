@@ -112,6 +112,7 @@ import {
   relationshipValidationView,
 } from "../../../shared/lib/field-transform";
 import { fieldWriteCaller } from "../../../shared/lib/field-write-caller";
+import { onWrittenOf } from "../../../shared/lib/on-written";
 import {
   carryStoredPasswords,
   type FieldGroupReach,
@@ -6946,9 +6947,12 @@ export class SingleMutationService extends BaseService {
             user: options.user,
             context: sharedContext,
           });
-          // What an accepted suggestion does beside the save, on each attempt
-          // too.
-          await options.acceptance?.onWritten(tx);
+          // What the caller does beside the save (`onWritten`), on each
+          // attempt too, told the Single as the row lock found it, where it
+          // was read for the hooks.
+          await onWrittenOf(options)?.(tx, {
+            before: previousDoc ?? undefined,
+          });
           // After the in-transaction phase, whose writes go through this `tx`
           // too, so the after-hooks see what the transaction commits; read
           // only where there are after-hooks to hand it to. Decoded as the

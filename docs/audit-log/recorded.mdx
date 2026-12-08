@@ -4,8 +4,10 @@ description: Every kind of record the Activity log keeps, by Type, and what it l
 ---
 
 The Activity log records changes as they happen. A change to content or settings is recorded in
-the same transaction as the change, so a change rolled back leaves no record; a failed sign-in is
-recorded although its request fails. Each record keeps who acted, what it was about, when, and the names
+the same transaction as the change, so a change rolled back leaves no record, and a change to
+people, access, files or the site's settings that a person makes fails rather than going ahead
+without its record; a failed sign-in is recorded although its request fails. Each record keeps
+who acted, what it was about, when, and the names
 of the fields a change touched, never what they held. Work the site does on its own is recorded
 once per run, not once per document it changes (see [System runs](#system-runs)). Who may see each
 record is on [Who reads what](/docs/audit-log#who-reads-what).
@@ -17,6 +19,7 @@ record is on [Who reads what](/docs/audit-log#who-reads-what).
 | An entry created, saved, published, unpublished or deleted | A change by a person, an API key or an agent, through the admin, the REST API, or the Direct API on someone's behalf |
 | A Single saved, published or unpublished | Any change to a Single |
 | A release renamed or deleted | In the admin or through the API |
+| A suggested translation dismissed, or a translation kept as it is after its source changed | In the admin or through the API. Recorded on the document, in the language reviewed, naming the field and which it was. Never the text |
 
 A record about an entry deleted since is kept, without the entry's title or id (see
 [Who reads what](/docs/audit-log#who-reads-what)).
@@ -33,6 +36,8 @@ A record about an entry deleted since is kept, without the entry's title or id (
 | A webhook switched off by the site after it kept failing | How many failures in a row ended it, and the last answer's HTTP status. Recorded as the System |
 | A webhook's missed events resent or declined | Which was done, and how many events were sent again |
 | A webhook's signing secret rotated, or its old secrets ended | Which was done. Never a secret |
+| User fields, the fields you add to accounts, created, changed, deleted or reordered | The field by its name, and the names of its details changed; for a reorder, the fields that moved |
+| The site's languages saved | Which change it was (added, changed, reordered, removed or made the default), the languages it touched by code, and the names of their details changed. Never a label |
 
 ## People and access
 
@@ -52,6 +57,8 @@ A record about an entry deleted since is kept, without the entry's title or id (
 | Role taken away | The role |
 | API key created, changed or revoked | The key by id and name, its access, its role and when it expires; for a change, which details changed. Never the key itself |
 | Owners' access to a collection changed | The collection, before and after, and whether it was changed in the admin or in your configuration |
+| Permission created, changed or deleted through the API | The permission by id and name; for a change, which details changed. The permissions Nextly and your configuration declare have no record |
+| Login provider unlinked | The account, the provider, and the link's id. Never what the provider knows the person by, or their address |
 
 ## Sign-ins and security
 
@@ -63,6 +70,7 @@ A record about an entry deleted since is kept, without the entry's title or id (
 | Cross-site request blocked | The path and method asked. No actor |
 | Preview link created, revoked, or all of a document's revoked | What the link opens and when it expires. Never the link |
 | Private file downloaded | The collection, the entry and how the file was handed over. Never the file's address |
+| Private file uploaded | The collection, the entry, and whether the upload's confirm made the file ready or rejected it, and why. Never the file's name or where it is stored |
 
 These records keep the request's IP address and browser, which only owners see.
 
@@ -208,11 +216,6 @@ The log leaves out:
 - **Runs that changed nothing**, such as a database upgrade with nothing to apply (see
   [System runs](#system-runs)).
 - **A few changes to people and settings**, not recorded yet:
-  - user fields, the fields you add to accounts, created, changed, deleted or reordered;
-  - a login provider's identity unlinked from an account;
-  - a permission's own definition made, changed or deleted through the API (roles and what they
-    grant are recorded);
-  - the site's languages saved;
   - a release made, scheduled or given an entry (one renamed or deleted is recorded);
   - a person retrying or cancelling a background job;
   - a plugin added to or removed from your configuration.
