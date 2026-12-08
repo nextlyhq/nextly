@@ -39,7 +39,6 @@ import type { VersionScopeKind } from "../../schemas/versions/types";
 import type { RowLockServer } from "../../shared/lib/row-lock";
 import { uuidV7 } from "../../utils/uuid-v7";
 import { rowLockServer } from "../audit/audit-log-writer";
-import { lockAccountsInOrder } from "../auth/services/security-actor";
 import type { OperationalNoticeKind } from "../notices/notice-kinds";
 import {
   NoticesService,
@@ -922,12 +921,11 @@ async function lockActorFirst(
   server: RowLockServer
 ): Promise<void> {
   if (by.kind !== "person") return;
-  await lockAccountsInOrder(
-    tx.getDrizzle(),
-    server,
-    getDialectTables(server.dialect).users,
-    [{ userId: by.userId }]
-  );
+  // The existence-check lock every write naming a person takes, as the
+  // event's own read of their name does (`readOneUnderLock`); a change
+  // names one person, so there is no order among accounts to keep.
+  const users = getDialectTables(server.dialect).users;
+  await readOneUnderLock(tx, server, users, by.userId, { id: users.id });
 }
 
 /**
