@@ -79,6 +79,26 @@ describe("settings whose DB_DIALECT and DATABASE_URL name different databases", 
   );
 
   it(
+    "gives `--json` its document: the refusal on standard output, as JSON, and exit 2",
+    async () => {
+      const run = await nextly(["migrate:status", "--json"], {
+        DB_DIALECT: "sqlite",
+        DATABASE_URL: SERVER_URL,
+      });
+      const output = `${run.stdout}\n${run.stderr}`;
+      expect(run.status, output).toBe(2);
+      // Standard output is one document a caller can parse, and it says what to fix.
+      const document = JSON.parse(run.stdout) as { error?: unknown };
+      expect(String(document.error)).toContain(
+        "`DB_DIALECT` is `sqlite`, and `DATABASE_URL` is a PostgreSQL address."
+      );
+      expect(output).not.toContain("u:p@");
+      expect(existsSync(join(project, "postgres:"))).toBe(false);
+    },
+    NEXTLY_RUN_TIMEOUT
+  );
+
+  it(
     "refuses a SQLite file under a server's dialect with 2, naming both settings",
     async () => {
       const before = folderSnapshot(project);
