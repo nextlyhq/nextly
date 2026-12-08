@@ -23,9 +23,9 @@ import {
 } from "@nextlyhq/blocks-engine";
 import { whenClickedOf } from "@nextlyhq/blocks-react";
 
-import type { EditorState } from "../../store/editor-state";
 import type { BuilderOp } from "../../op-vocabulary";
 import { authoredName } from "../../panels/layers/layers";
+import type { EditorState } from "../../store/editor-state";
 
 /** The block whose pictures these are. */
 export const GALLERY_BLOCK = "core/gallery";
