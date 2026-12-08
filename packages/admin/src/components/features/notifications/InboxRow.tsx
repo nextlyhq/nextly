@@ -115,6 +115,7 @@ export function InboxRow({
           <AlertActions
             notice={notice}
             className="pb-3 pl-9 pr-4"
+            onOpened={markOpened}
             onFollowLink={onFollowLink}
           />
         ) : null}

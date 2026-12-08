@@ -112,7 +112,12 @@ export function InboxPageRow({
         <RowMenu notice={notice} view={view} />
       </div>
       {open && !grouped ? (
-        <AlertActions notice={notice} className="pb-3 pl-14 pr-4" />
+        // Its endpoint action reads it through the row's own opening.
+        <AlertActions
+          notice={notice}
+          className="pb-3 pl-14 pr-4"
+          onOpened={markOpened}
+        />
       ) : null}
       {expanded ? (
         <div id={detailId} className="pb-3 pl-12 pr-4">

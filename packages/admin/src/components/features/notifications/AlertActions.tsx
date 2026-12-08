@@ -66,11 +66,17 @@ const LINK_CLASS =
 export function AlertActions({
   notice,
   className,
+  onOpened,
   onFollowLink,
 }: {
   notice: Notice;
   /** Where the block sits under the row's text. */
   className?: string;
+  /**
+   * The row's own opening, which marks the item read: following the
+   * endpoint is opening the alert, so it is read as its title would be.
+   */
+  onOpened: () => void;
   /** Called as a link is followed, so the Inbox can close. */
   onFollowLink?: () => void;
 }): JSX.Element | null {
@@ -87,7 +93,11 @@ export function AlertActions({
           <ScheduledWorkFix />
         </Suspense>
       ) : (
-        <EndpointFix notice={notice} onFollowLink={onFollowLink} />
+        <EndpointFix
+          notice={notice}
+          onOpened={onOpened}
+          onFollowLink={onFollowLink}
+        />
       )}
       <p className="text-xs text-muted-foreground">
         {notice.kind === SCHEDULED_WORK_KIND
@@ -103,9 +113,11 @@ export function AlertActions({
 /** Enable, for a disabled endpoint; the endpoint itself, while failing. */
 function EndpointFix({
   notice,
+  onOpened,
   onFollowLink,
 }: {
   notice: Notice;
+  onOpened: () => void;
   onFollowLink?: () => void;
 }): JSX.Element | null {
   const link = notice.subject.gone ? null : notice.subject.link;
@@ -120,7 +132,17 @@ function EndpointFix({
         aria-label={
           disabled ? `Enable: open ${name}` : `Open the endpoint ${name}`
         }
-        onClick={() => onFollowLink?.()}
+        // Following it opens the alert, so it is read, through the row's
+        // own opening: the same mark its title makes.
+        onClick={() => {
+          onOpened();
+          onFollowLink?.();
+        }}
+        // A middle click opens the endpoint in a new browser tab: it is
+        // opened, so it is read, though the Inbox stays open.
+        onAuxClick={event => {
+          if (event.button === 1) onOpened();
+        }}
       >
         {disabled ? "Enable" : "Open the endpoint"}
         <ArrowRight className="size-3.5" aria-hidden />
