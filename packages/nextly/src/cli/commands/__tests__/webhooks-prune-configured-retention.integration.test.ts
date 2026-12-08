@@ -31,6 +31,7 @@ import {
   NEXTLY_RUN_TIMEOUT,
   runNextly,
 } from "../../__tests__/helpers/run-nextly";
+import { account, makeSuperAdmin } from "../../__tests__/helpers/local-people";
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -78,6 +79,9 @@ describe.each(getConfiguredTestDialects())(
         // Points DATABASE_URL at a database of its own for this test.
         instance = await createTestNextly({ dialect });
       }
+      // An administrator, whom the command acts as on this database on this machine.
+      await account(instance, "retention-admin", "Admin", new Date());
+      await makeSuperAdmin(instance, "retention-admin");
       // An enabled endpoint, so a pass removes only events already fanned
       // out, which every event here is.
       await instance.adapter.insert("nextly_webhooks", {

@@ -345,6 +345,20 @@ export const SECURITY_KINDS = {
       "agentReadsAfter",
     ],
   },
+  /**
+   * A person began exporting the Activity log. Written once, before the
+   * file's first byte leaves, so an export stopped or cut short by its host
+   * still leaves its trace. Names who exported, with the request's IP
+   * address and browser. Facts: the `format` (`csv` or `json`) and the
+   * `filters` the export was made under, as the read parsed them (ids, never
+   * names). No row count and no outcome: the row is written before either is
+   * known, and a written row is never changed.
+   */
+  "activity-log-exported": {
+    type: "data",
+    label: "Activity log exported",
+    facts: ["format", "filters"],
+  },
 } as const satisfies Record<string, ActivityKindDeclaration>;
 
 /** A kind of row core writes to the security log. */

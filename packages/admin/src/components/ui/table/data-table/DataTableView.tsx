@@ -59,6 +59,7 @@ import { ChevronRight } from "@admin/components/icons";
 import { useRememberedListPager } from "@admin/components/shared/loading-frame/list-rows";
 import { Pagination } from "@admin/components/shared/pagination";
 import type { PaginationProps } from "@admin/components/shared/pagination/types";
+import { Link } from "@admin/components/ui/link";
 import { navigateTo } from "@admin/lib/navigation";
 import { cn } from "@admin/lib/utils";
 
@@ -95,7 +96,7 @@ import type {
   DataTableGrouping,
   DataTableRowDetail,
   NextlyColumn,
-  RowAction,
+  DataTableRowAction,
 } from "./types";
 
 /** Controlled selection contract. When supplied, a checkbox column is shown. */
@@ -131,8 +132,11 @@ export interface DataTableViewProps<Row extends object> {
   primaryColumn?: string;
   /** Controlled selection; omit to disable the checkbox column. */
   selection?: DataTableSelection<Row>;
-  /** Per-row action menu (three-dots). */
-  rowActions?: (row: Row) => RowAction<Row>[];
+  /**
+   * Per-row action menu (three-dots): actions that run (`RowAction`), and
+   * actions that lead somewhere, drawn as links (`href`).
+   */
+  rowActions?: (row: Row) => DataTableRowAction<Row>[];
   /**
    * The accessible name of a row's actions button, such as
    * `row => \`Actions for ${row.title}\``. Left out, or `undefined` for a
@@ -592,7 +596,7 @@ function RowActionsMenu<Row extends object>({
   namedForId,
 }: {
   row: Row;
-  actions: RowAction<Row>[];
+  actions: DataTableRowAction<Row>[];
   /** The page's own name for the button, from `rowActionsLabel`. */
   label?: string;
   /** The row's identifying cell, which names the button otherwise. */
@@ -675,32 +679,56 @@ function RowActionsMenu<Row extends object>({
             a.destructive === true &&
             index > 0 &&
             actions[index - 1]?.destructive !== true;
+          // Where an action leads, for one that leads somewhere; an address
+          // it can't give for this row leaves the action disabled here.
+          const linked = "href" in a;
+          const href = linked ? a.href(row) : undefined;
+          const disabled =
+            reason !== undefined ||
+            (a.isDisabled?.(row) ?? false) ||
+            (linked && href === undefined);
+          const content = (
+            <>
+              {a.icon}
+              {reason === undefined ? (
+                a.label
+              ) : (
+                // The reason under the action, in the menu's muted text, so
+                // the author reads why it can't run rather than meeting a
+                // dimmed item with nothing to say.
+                <span className="flex flex-col gap-0.5">
+                  <span>{a.label}</span>
+                  <span className="text-xs text-muted-foreground">
+                    {reason}
+                  </span>
+                </span>
+              )}
+            </>
+          );
           return (
             <Fragment key={a.id}>
               {apart ? <DropdownMenuSeparator /> : null}
-              <DropdownMenuItem
-                disabled={
-                  reason !== undefined || (a.isDisabled?.(row) ?? false)
-                }
-                onSelect={() => a.onSelect(row)}
-                variant={a.destructive ? "destructive" : undefined}
-                className={cn(reason !== undefined && "items-start")}
-              >
-                {a.icon}
-                {reason === undefined ? (
-                  a.label
-                ) : (
-                  // The reason under the action, in the menu's muted text, so
-                  // the author reads why it can't run rather than meeting a
-                  // dimmed item with nothing to say.
-                  <span className="flex flex-col gap-0.5">
-                    <span>{a.label}</span>
-                    <span className="text-xs text-muted-foreground">
-                      {reason}
-                    </span>
-                  </span>
-                )}
-              </DropdownMenuItem>
+              {href !== undefined && !disabled ? (
+                // A link that is still the menu's item: the menu keeps its
+                // role and its focus order, Enter follows it, a plain click
+                // routes and closes the menu, and a modified or middle click
+                // is the browser's own, opening a new tab.
+                <DropdownMenuItem
+                  asChild
+                  variant={a.destructive ? "destructive" : undefined}
+                >
+                  <Link href={href}>{content}</Link>
+                </DropdownMenuItem>
+              ) : (
+                <DropdownMenuItem
+                  disabled={disabled}
+                  onSelect={() => a.onSelect?.(row)}
+                  variant={a.destructive ? "destructive" : undefined}
+                  className={cn(reason !== undefined && "items-start")}
+                >
+                  {content}
+                </DropdownMenuItem>
+              )}
             </Fragment>
           );
         })}
@@ -879,7 +907,10 @@ export function DataTableView<Row extends object>({
 
   // A plugin-provided `isVisible` predicate that throws must not crash the whole
   // table; isolate each call and hide the action if it throws.
-  const isActionVisible = (action: RowAction<Row>, row: Row): boolean => {
+  const isActionVisible = (
+    action: DataTableRowAction<Row>,
+    row: Row
+  ): boolean => {
     if (!action.isVisible) return true;
     try {
       return action.isVisible(row);

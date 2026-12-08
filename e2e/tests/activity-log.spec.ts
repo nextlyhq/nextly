@@ -133,8 +133,12 @@ test("lists the owner's changes newest first, each with its Type", async ({
   const times = instants.flatMap(each => (each ? [Date.parse(each)] : []));
   expect(times.length).toBe(order.length);
   expect([...times].sort((x, y) => y - x)).toEqual(times);
-  // The sign-in that made this file's account came before its changes.
-  expect(at(signedIn)).toBeGreaterThan(at(saved));
+  // The sign-in that made this file's account came no later than its
+  // changes. Compared by time, not by place: rows written in one second hold
+  // the same instant on SQLite and MySQL, which keep whole seconds, and the
+  // read orders a tie by record (the security record first) and then by id,
+  // never by when each was written.
+  expect(times[at(signedIn)]).toBeLessThanOrEqual(times[at(saved)]);
   await expect(row(page, saved)).toContainText("Content");
   await expect(row(page, created)).toContainText("People and access");
   await expect(row(page, signedIn).first()).toContainText(

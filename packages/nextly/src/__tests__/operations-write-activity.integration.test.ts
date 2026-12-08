@@ -63,7 +63,10 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../plugins/test-nextly";
-import { DIRECT_DISPATCH_SERVICES } from "../routeHandler";
+import {
+  createDynamicHandlers,
+  DIRECT_DISPATCH_SERVICES,
+} from "../routeHandler";
 import { ServiceContainer } from "../services";
 import type { GeneralSettingsService } from "../services/general-settings/general-settings-service";
 import type { ServiceType } from "../dispatcher/types";
@@ -76,6 +79,7 @@ import {
 import {
   makeRole,
   makeUser,
+  sessionCookie,
 } from "../domains/audit/__tests__/security-rows-fixture";
 
 let handle: TestNextly | undefined;
@@ -568,10 +572,43 @@ const LEDGER: Record<string, Entry> = {
   ),
   "previewUrl.*": exempt("read-only", "Answers a document's preview address."),
   "contentEvents.*": exempt("read-only", "Reads a subject's content events."),
-  "activityLogRead.*": exempt(
+  "activityLogRead.listActivityLog": exempt(
     "read-only",
     "The activity log's one read of activity and security rows together."
   ),
+  "activityLogRead.getActivityLogFilters": exempt(
+    "read-only",
+    "The choices the activity log's filters offer this reader."
+  ),
+  "activityLogRead.getActivityLogRow": exempt(
+    "read-only",
+    "One row of the activity log, as its reader may see it."
+  ),
+  // A read of the log that records it was made, as the admin's Export button
+  // asks for it: it changes no table, and writes its own security row.
+  "activityLogRead.exportActivityLog": {
+    reads: true,
+    recordsItself: ["activity-log-exported"],
+    run: async site => {
+      const path = ["activity-log", "export"];
+      const response = await createDynamicHandlers().POST(
+        new Request(`http://localhost/api/${path.join("/")}`, {
+          method: "POST",
+          headers: {
+            cookie: await sessionCookie(site.admin),
+            origin: "http://localhost",
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ format: "csv", filters: {} }),
+        }),
+        { params: Promise.resolve({ params: path }) }
+      );
+      if (response.status !== 200) {
+        throw new Error(`the export answered ${response.status}`);
+      }
+      await response.text();
+    },
+  },
   "scheduledWork.*": exempt(
     "read-only",
     "Answers whether scheduled work runs."
@@ -607,6 +644,17 @@ const settingsPlugin = definePlugin({
 const PLUGIN_SETTINGS_METHODS = ["getPluginSettings", "updatePluginSettings"];
 
 /**
+ * The methods of the Activity log's route, which branches on them in code
+ * as the plugin settings route does: named as the route parser names them.
+ */
+const ACTIVITY_LOG_METHODS = [
+  "listActivityLog",
+  "getActivityLogFilters",
+  "exportActivityLog",
+  "getActivityLogRow",
+];
+
+/**
  * The writers a request reaches outside both service tables: the custom
  * sidebar groups' admin route and the auth router. The one hand-kept part of
  * the population, because neither is routed through a table.
@@ -621,6 +669,7 @@ const METHOD_MAPS: Readonly<Record<string, readonly string[]>> = {
   identities: IDENTITY_METHOD_NAMES,
   userFields: USER_FIELDS_METHOD_NAMES,
   pluginSettings: PLUGIN_SETTINGS_METHODS,
+  activityLogRead: ACTIVITY_LOG_METHODS,
 };
 
 /** The structures a request is routed through, for the population. */
@@ -867,6 +916,26 @@ describe.each(getConfiguredTestDialects())(
           declared: { reads: true },
           run: rename("Written"),
         },
+        {
+          name: "planted.read-unrecorded",
+          declared: { reads: true, recordsItself: ["activity-log-exported"] },
+          run: async () => {},
+        },
+        {
+          name: "planted.read-recorded",
+          declared: { reads: true, recordsItself: ["settings"] },
+          run: async () => {
+            await recordSettingsActivity({
+              action: "update",
+              collection: "settings",
+              entityId: "planted-read",
+              entityTitle: "Planted read",
+              changedFields: ["name"],
+              actor: { type: "user", id: site.admin },
+              required: true,
+            });
+          },
+        },
       ]);
       // Each planted operation was run and read.
       expect(observations.map(o => o.name)).toEqual([
@@ -874,11 +943,14 @@ describe.each(getConfiguredTestDialects())(
         "planted.recorded",
         "planted.nothing",
         "planted.read-that-writes",
+        "planted.read-unrecorded",
+        "planted.read-recorded",
       ]);
       expect(findings.map(f => [f.name, f.verdict, f.changedTables])).toEqual([
         ["planted.silent", "unrecorded", ["roles"]],
         ["planted.nothing", "inert", []],
         ["planted.read-that-writes", "wrote", ["roles"]],
+        ["planted.read-unrecorded", "unrecorded", []],
       ]);
     });
 

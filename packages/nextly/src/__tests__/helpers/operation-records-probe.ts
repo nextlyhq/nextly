@@ -20,6 +20,9 @@
  *   reach the mechanism, not a pass);
  * - `wrote`: it was declared to read and changed a table.
  *
+ * A read that records it was made (an export of the log) changes no table
+ * and is held to writing its row: `unrecorded` where it wrote none.
+ *
  * What it cannot see, stated rather than covered badly: work an operation
  * leaves to run after it returns (a job queued, an after-commit hook) is read
  * only as far as it ran by then; and a change that undoes itself before the
@@ -40,8 +43,11 @@ const LOG_TABLES = ["activity_log", "audit_log"] as const;
 export type Declared =
   /** It changes state and writes one of these rows: kinds or namespaces. */
   | { readonly records: readonly string[] }
-  /** It changes nothing. */
-  | { readonly reads: true };
+  /**
+   * It changes nothing; where `recordsItself` names rows, it writes one of
+   * them, the record that it was made.
+   */
+  | { readonly reads: true; readonly recordsItself?: readonly string[] };
 
 /** One operation, as the probe runs it. */
 export interface ProbedOperation {
@@ -170,7 +176,12 @@ export function judge(
 ): Finding | undefined {
   const changed = seen.changedTables.length > 0;
   if ("reads" in declared) {
-    return changed ? { ...seen, verdict: "wrote" } : undefined;
+    if (changed) return { ...seen, verdict: "wrote" };
+    const itself = declared.recordsItself;
+    return itself === undefined ||
+      seen.rowsWritten.some(what => itself.includes(what))
+      ? undefined
+      : { ...seen, verdict: "unrecorded" };
   }
   if (!changed) return { ...seen, verdict: "inert" };
   const recorded = seen.rowsWritten.some(what =>
