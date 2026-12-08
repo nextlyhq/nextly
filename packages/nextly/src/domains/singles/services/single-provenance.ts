@@ -486,6 +486,12 @@ export async function recordSingleProvenance(
     patchedContainers: new Set(
       componentFields === undefined ? [] : componentFields.patched
     ),
+    // A component's text is kept in the components' own tables, which the Single's own row's
+    // revision covers: a copy of one is judged against that revision, not against the languages'
+    // counters a component-only save leaves where they were.
+    componentFields: new Set(
+      componentFields === undefined ? [] : componentFields.shapes.keys()
+    ),
     // Each language's counter as it stands, for a copy to be judged against the version of its
     // source it says it read.
     languageRevisions: await copySourceRevisions(tx.getDrizzle<SelectsRows>(), {

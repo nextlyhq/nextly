@@ -35,6 +35,8 @@ import {
   type ProvenancePartState,
   type ProvenanceScopeKind,
 } from "../../../schemas/translation-provenance";
+import { parsedValue } from "../../../shared/lib/json-column-value";
+import { isPlainObject } from "../../../shared/lib/plain-copy";
 import {
   tablePresence,
   type DashboardLogger,
@@ -42,8 +44,6 @@ import {
 } from "../../dashboard/table-presence";
 import { quoteIdent } from "../../schema/pipeline/sql-templates/identifier-quoting";
 import { quoteSqlLiteral } from "../../schema/utils/sql-literal";
-import { parsedValue } from "../../../shared/lib/json-column-value";
-import { isPlainObject } from "../../../shared/lib/plain-copy";
 import {
   DOCUMENT_REVISION_COLUMN,
   readLanguageRevisions,
@@ -131,19 +131,32 @@ export interface ProvenanceWrite {
   patchedContainers?: ReadonlySet<string>;
   /**
    * Each of the document's languages' counters as they stand, read on the write's transaction:
-   * what a copy's `sourceRevision` is compared with. Absent, no copy can be shown to come from
-   * the source as it is — unless the write says which revision its document's own row stood at
-   * before it ({@link ProvenanceWrite.ownRevision}), for a document whose languages keep no
-   * counters of their own.
+   * what a copy's `sourceRevision` is compared with, by the copied field's storage. Absent, no
+   * copy of a field on the languages' rows can be shown to come from the source as it is —
+   * unless the write says which revision its document's own row stood at before it
+   * ({@link ProvenanceWrite.ownRevision}), for a document whose languages keep no counters of
+   * their own. A component's text ({@link ProvenanceWrite.componentFields}) is judged against
+   * that revision whatever counters the languages keep.
    */
   languageRevisions?: ReadonlyMap<string, number>;
   /**
    * The document's own row's revision as the write read it, before the write moved it. A document
    * whose translated values keep no translation table — a collection or Single whose only text is
    * a top-level component's — counts every language on that row, so a copy's `sourceRevision` is
-   * compared with it where {@link ProvenanceWrite.languageRevisions} names no counters.
+   * compared with it where {@link ProvenanceWrite.languageRevisions} names no counters. A copy of
+   * a component's text ({@link ProvenanceWrite.componentFields}) is compared with it too, on a
+   * document that keeps counters as well: the revision covers the components, whose text a
+   * component-only save alone moves.
    */
   ownRevision?: number;
+  /**
+   * The fields among `values` whose text is stored in the components' own tables — a top-level
+   * component's instances — which the document's own row's revision covers: a save of one alone
+   * moves that revision and no language's counter, so a copy of a component's text is judged
+   * against {@link ProvenanceWrite.ownRevision} whatever counters
+   * {@link ProvenanceWrite.languageRevisions} holds.
+   */
+  componentFields?: ReadonlySet<string>;
   /** The site's default language: the source every other language is made from. */
   defaultLocale: string;
   savedBy?: RequestActor;
@@ -188,26 +201,37 @@ export function translationProvenancePresent(
 
 /**
  * Whether a copy was made from its source language as that language now stands: it says which
- * version of the source it read (`sourceRevision`), and the source's counter has not moved since.
- * A copy that does not say cannot be shown to, so it is not.
+ * version of the source it read (`sourceRevision`), and the source has not moved since. A copy
+ * that does not say cannot be shown to, so it is not.
+ *
+ * The version is judged by the storage the copied field keeps its text in. A field on the
+ * languages' rows is judged by its source language's counter there. A component's text is kept in
+ * the components' own tables, which the document's own row's revision covers — a component-only
+ * save moves that revision and no language's counter — so a copy of one is judged against the
+ * row's revision, as a copy on a document whose languages keep no counters is.
  */
 function copiedFromCurrentSource(
   claim: Extract<ProvenanceClaim, { origin: "copy" }>,
+  field: string,
   write: ProvenanceWrite
 ): boolean {
   if (claim.sourceRevision === undefined) return false;
-  const now = write.languageRevisions?.get(claim.sourceLocale);
-  if (now !== undefined) {
-    return (
-      languageCounterInVersion(claim.sourceRevision, claim.sourceLocale) === now
-    );
+  if (write.componentFields?.has(fieldOfPath(field)) !== true) {
+    const now = write.languageRevisions?.get(claim.sourceLocale);
+    if (now !== undefined) {
+      return (
+        languageCounterInVersion(claim.sourceRevision, claim.sourceLocale) ===
+        now
+      );
+    }
+    if (write.languageRevisions !== undefined) return false;
   }
   // A document whose languages keep no counters of their own — its translated values live on its
-  // own row — says which version of the source it read with the version the row stood at: the
-  // copy is of the source as it stands when that is the revision the write read before it moved
-  // it. Where the write names no such revision, nothing shows the copy current.
+  // own row — says which version of the source it read with the version the row stood at, and so
+  // does a copy of a component's text on a document that keeps counters as well: the copy is of
+  // the source as it stands when that is the revision the write read before it moved it. Where
+  // the write names no such revision, nothing shows the copy current.
   return (
-    write.languageRevisions === undefined &&
     write.ownRevision !== undefined &&
     storedVersionOf(claim.sourceRevision)?.main === write.ownRevision
   );
@@ -318,16 +342,21 @@ function sourceFingerprintOf(
   const claim = ownEntry(write.claims, field);
   if (claim?.origin === "suggestion") return claim.sourceFingerprint;
   const live = sources.get(origin.sourceLocale)?.get(field) ?? null;
-  return madeFromAnother(write, claim, live) ? SOURCE_FINGERPRINT_MOVED : live;
+  return madeFromAnother(write, field, claim, live)
+    ? SOURCE_FINGERPRINT_MOVED
+    : live;
 }
 
 /** Whether a value is claimed of a version of its source that is not its `live` one. */
 function madeFromAnother(
   write: ProvenanceWrite,
+  field: string,
   claim: ProvenanceClaim | undefined,
   live: string | null
 ): boolean {
-  if (claim?.origin === "copy") return !copiedFromCurrentSource(claim, write);
+  if (claim?.origin === "copy") {
+    return !copiedFromCurrentSource(claim, field, write);
+  }
   return (
     claim?.origin === "translated" &&
     claim.sourceFingerprint !== undefined &&
@@ -447,8 +476,8 @@ function clearedContainerInside(
   let level: unknown = values;
   for (const segment of address) {
     const value = parsedValue(level);
-    if (!isPlainObject(value)) return false;
     if ("field" in segment) {
+      if (!isPlainObject(value)) return false;
       if (!Object.hasOwn(value, segment.field)) return false;
       const next = value[segment.field];
       // The container stands cleared, and the address keeps walking inside it:
@@ -458,6 +487,9 @@ function clearedContainerInside(
       level = next;
       continue;
     }
+    // A row of a list, or an instance of a repeatable component: the way in
+    // may lead through one before it reaches a field, so the object check
+    // above is the field segment's alone and this keeps its own.
     if (!Array.isArray(value) || !("row" in segment)) return false;
     const index = rowKeys(value).indexOf(segment.row);
     if (index === -1) return false;
@@ -896,7 +928,10 @@ function sourcesWithNoRecord(
       continue;
     }
     const claim = ownEntry(write.claims, field);
-    if (claim?.origin === "copy" && !copiedFromCurrentSource(claim, write)) {
+    if (
+      claim?.origin === "copy" &&
+      !copiedFromCurrentSource(claim, field, write)
+    ) {
       continue;
     }
     unrecorded.set(field, sourceLocale);

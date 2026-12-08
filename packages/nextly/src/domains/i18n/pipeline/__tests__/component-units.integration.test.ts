@@ -21,6 +21,7 @@ import {
   defineFieldGroup,
   defineSingle,
   fieldGroup,
+  group,
   text,
 } from "../../../../config";
 import { container } from "../../../../di/container";
@@ -34,6 +35,7 @@ import {
 import type { CollectionService } from "../../../../services/collections";
 import type { CollectionsHandler } from "../../../../services/collections-handler";
 import type { SingleEntryService } from "../../../../services/singles/single-entry-service";
+import { SOURCE_FINGERPRINT_MOVED } from "../../../../schemas/translation-provenance";
 import { TRANSLATION_SOURCES_TABLE } from "../../../../schemas/translation-sources";
 import { TRANSLATION_SUGGESTIONS_TABLE } from "../../../../schemas/translation-suggestions";
 import { valueFingerprint } from "../../provenance/value-fingerprint";
@@ -45,6 +47,9 @@ import {
 } from "../suggestions";
 import { unitProvenancePath, type UnitAddress } from "../unit-address";
 import { translationUnits } from "../units";
+
+/** The collection branch of `TranslatedDocument`, whose entries carry an id. */
+type CollectionDocument = Extract<TranslatedDocument, { kind: "collection" }>;
 
 // Each test boots its own site, which on MySQL alone takes most of the default 30 seconds.
 vi.setConfig({ testTimeout: 90_000, hookTimeout: 90_000 });
@@ -1484,7 +1489,10 @@ describe.each(getConfiguredTestDialects())(
     });
 
     /** A page of the contributed collection, written in English. */
-    async function booted(): Promise<{ document: TranslatedDocument; id: string }> {
+    async function booted(): Promise<{
+      document: TranslatedDocument;
+      id: string;
+    }> {
       t = await createTestNextly({
         dialect,
         localization: { locales: ["en", "es"], defaultLocale: "en" },
@@ -1527,12 +1535,91 @@ describe.each(getConfiguredTestDialects())(
         })
       );
     });
+
+    it("recovers the English source a Spanish save is made from, though nothing recorded it", async () => {
+      const { document, id } = await booted();
+      // The English value stands with no record of it, as one written before
+      // origins were recorded has.
+      await t!.adapter.delete(PROVENANCE, {
+        and: [
+          { column: "scopeSlug", op: "=", value: "grouped" },
+          { column: "entryId", op: "=", value: id },
+        ],
+      });
+
+      const saved = await handler().updateEntry(
+        {
+          collectionName: "grouped",
+          entryId: id,
+          overrideAccess: true,
+          locale: "es",
+        },
+        { seo: { metaTitle: "Meta es" }, _overwrite: true }
+      );
+      expect(saved).toMatchObject({ success: true });
+      // Made from the English source as it stands, read out of the component's
+      // own table: the translation is then found out of date once it moves,
+      // rather than left of an unknown source for good.
+      expect(await recordsOf(document, "es")).toContainEqual(
+        expect.objectContaining({
+          fieldPath: "seo#.metaTitle",
+          partState: "live",
+          sourceLocale: "en",
+          sourceFingerprint: valueFingerprint("Meta"),
+        })
+      );
+    });
+
+    it("answers the language filter for the placement the group holds", async () => {
+      const { id } = await booted();
+      const saved = await handler().updateEntry(
+        {
+          collectionName: "grouped",
+          entryId: id,
+          overrideAccess: true,
+          locale: "es",
+        },
+        { seo: { metaTitle: "Meta es" }, _overwrite: true }
+      );
+      expect(saved).toMatchObject({ success: true });
+      // A second page with no component text anywhere.
+      const empty = (await t!.nextly.create({
+        collection: "grouped",
+        locale: "en",
+        data: {},
+      } as never)) as unknown as { item: { id: string } };
+
+      const listed = async (
+        state: "translated" | "missing",
+        locale: string
+      ): Promise<string[]> => {
+        const answer = await handler().listEntries({
+          collectionName: "grouped",
+          where: { _translated: { locale, state } },
+          overrideAccess: true,
+          limit: 50,
+        } as never);
+        expect(answer.success, JSON.stringify(answer)).toBe(true);
+        return (answer.data as { docs: { id: string }[] }).docs
+          .map(doc => doc.id)
+          .sort();
+      };
+
+      // Spanish: the page whose component holds the text is translated, the
+      // one with none is missing.
+      expect(await listed("translated", "es")).toEqual([id]);
+      expect(await listed("missing", "es")).toEqual([empty.item.id]);
+      // The default language is never missing, and the filter is still asked:
+      // dropped instead of answered, it would list every page as missing in
+      // English.
+      expect(await listed("missing", "en")).toEqual([]);
+    });
   }
 );
 
 describe.each(getConfiguredTestDialects())(
   "a patch that clears a container inside a component instance (%s)",
-    dialect => {
+  dialect => {
     /** The path the nested component's text is recorded under. */
     const nestedPath = (instanceId: string): string =>
       unitProvenancePath([
@@ -1547,7 +1634,7 @@ describe.each(getConfiguredTestDialects())(
      * component, written in English, with the instance's saved id.
      */
     async function booted(): Promise<{
-      document: TranslatedDocument;
+      document: CollectionDocument;
       instanceId: string;
     }> {
       t = await createTestNextly({
@@ -1601,7 +1688,7 @@ describe.each(getConfiguredTestDialects())(
 
     /** Spanish goes live with its own text for the nested component. */
     async function savedInSpanish(
-      document: TranslatedDocument,
+      document: CollectionDocument,
       instanceId: string
     ): Promise<void> {
       const live = await handler().updateEntry(
@@ -1682,6 +1769,21 @@ describe.each(getConfiguredTestDialects())(
       );
     }
 
+    /** The version a Spanish read publishes, to save from. */
+    async function spanishRev(): Promise<string> {
+      const read = await singles().get("home", {
+        overrideAccess: true,
+        locale: "es",
+      });
+      expect(read, JSON.stringify(read)).toMatchObject({ success: true });
+      const rev = read.data?._rev;
+      expect(
+        rev,
+        "a Spanish read publishes the version its saves are made from"
+      ).toEqual(expect.any(String));
+      return rev as string;
+    }
+
     it("writes no translation row of its own", async () => {
       await boot(dialect);
       const english = await singles().update(
@@ -1691,22 +1793,25 @@ describe.each(getConfiguredTestDialects())(
       );
       expect(english).toMatchObject({ success: true });
       // POPULATION CONTROL: the English save seeds no Spanish row.
-      expect(
-        (await translationRows()).some(row => row._locale === "es")
-      ).toBe(false);
+      expect((await translationRows()).some(row => row._locale === "es")).toBe(
+        false
+      );
 
       // A save of a top-level component's text alone puts nothing on the
       // translation row: it invents no row there, as a translation nobody
-      // made is one nothing can be out of date against.
+      // made is one nothing can be out of date against. The save is made
+      // from the version a Spanish read publishes, as an admin's save is —
+      // the claim an overwrite never makes — so a save that answered it by
+      // inventing the row fails the control below.
       const saved = await singles().update(
         "home",
-        { features: [{ label: "Fast" }], _overwrite: true },
+        { features: [{ label: "Fast" }], _rev: await spanishRev() },
         { overrideAccess: true, locale: "es" }
       );
       expect(saved).toMatchObject({ success: true });
-      expect(
-        (await translationRows()).some(row => row._locale === "es")
-      ).toBe(false);
+      expect((await translationRows()).some(row => row._locale === "es")).toBe(
+        false
+      );
     });
 
     it("leaves the translation row's version alone", async () => {
@@ -1736,14 +1841,255 @@ describe.each(getConfiguredTestDialects())(
       expect(before).toBeDefined();
 
       // The component save claims no version of a language it writes nothing
-      // to: its counter stays as the translation left it.
+      // to: its counter stays as the translation left it. The save is made
+      // from the version a Spanish read publishes, as an admin's save is —
+      // the claim an overwrite never makes — so a save that answered it by
+      // moving the counter fails the control below.
       const componentOnly = await singles().update(
         "home",
-        { features: [{ label: "rápido" }], _overwrite: true },
+        { features: [{ label: "rápido" }], _rev: await spanishRev() },
         { overrideAccess: true, locale: "es" }
       );
       expect(componentOnly).toMatchObject({ success: true });
       expect(await revisionOf()).toBe(before);
+    });
+
+    // A component-only save moves the document's own revision — components
+    // are covered by it — and no language's counter. A copy of a component's
+    // text is therefore judged against that revision, never against a counter
+    // the edit left where it was: one naming the revision read before the
+    // edit was made from a value that no longer stands.
+    it("judges a component copy against a revision component edits move", async () => {
+      await boot(dialect);
+      const document: TranslatedDocument = { kind: "single", slug: "home" };
+      expect(
+        await singles().update(
+          "home",
+          { title: "Home", features: [{ label: "Fast" }], _overwrite: true },
+          { overrideAccess: true, locale: "en" }
+        )
+      ).toMatchObject({ success: true });
+      const [id] = await featureIds(document);
+      // The version of the source the copy will say it read, before the edit.
+      const before = (
+        (await singles().get("home", { overrideAccess: true, locale: "en" }))
+          .data as Record<string, unknown>
+      )._rev as string;
+      expect(typeof before).toBe("string");
+
+      // A component-only save in English: the source's text moves, and no
+      // language's counter does.
+      expect(
+        await singles().update(
+          "home",
+          { features: [{ id, label: "Slow" }], _overwrite: true },
+          { overrideAccess: true, locale: "en" }
+        )
+      ).toMatchObject({ success: true });
+
+      // A copy into Spanish naming the pre-edit revision: it was made from
+      // "Fast", which no longer stands, so it reads out of date — never as
+      // made from the source as it stands now.
+      expect(
+        await singles().update(
+          "home",
+          {
+            features: [{ id, label: "Fast" }],
+            _provenance: {
+              [`features#${id}.label`]: {
+                origin: "copy",
+                sourceLocale: "en",
+                sourceRevision: before,
+              },
+            },
+            _overwrite: true,
+          },
+          { overrideAccess: true, locale: "es" }
+        )
+      ).toMatchObject({ success: true });
+      expect(await recordsOf(document, "es")).toContainEqual(
+        expect.objectContaining({
+          fieldPath: `features#${id}.label`,
+          partState: "live",
+          origin: "copy",
+          sourceLocale: "en",
+          sourceFingerprint: SOURCE_FINGERPRINT_MOVED,
+        })
+      );
+
+      // The control: a copy naming the revision the source stands at now is
+      // made from it as it is, and keeps the fingerprint of what it was made
+      // from.
+      const current = (
+        (await singles().get("home", { overrideAccess: true, locale: "en" }))
+          .data as Record<string, unknown>
+      )._rev as string;
+      expect(
+        await singles().update(
+          "home",
+          {
+            features: [{ id, label: "Lento" }],
+            _provenance: {
+              [`features#${id}.label`]: {
+                origin: "copy",
+                sourceLocale: "en",
+                sourceRevision: current,
+              },
+            },
+            _overwrite: true,
+          },
+          { overrideAccess: true, locale: "es" }
+        )
+      ).toMatchObject({ success: true });
+      expect(await recordsOf(document, "es")).toContainEqual(
+        expect.objectContaining({
+          fieldPath: `features#${id}.label`,
+          partState: "live",
+          origin: "copy",
+          sourceLocale: "en",
+          sourceFingerprint: valueFingerprint("Slow"),
+        })
+      );
+    });
+  }
+);
+
+describe.each(getConfiguredTestDialects())(
+  "a patch that clears a group inside a component instance (%s)",
+  dialect => {
+    /** The path the cleared group's text is recorded under. */
+    const textPath = (instanceId: string): string =>
+      unitProvenancePath([
+        { field: "cards" },
+        { row: instanceId },
+        { field: "detail" },
+        { field: "title" },
+      ]);
+
+    /**
+     * A page of one repeatable component whose instance holds a group, written
+     * in English, with the instance's saved id.
+     */
+    async function booted(): Promise<{
+      document: CollectionDocument;
+      instanceId: string;
+    }> {
+      t = await createTestNextly({
+        dialect,
+        localization: { locales: ["en", "es"], defaultLocale: "en" },
+        fieldGroups: [
+          defineFieldGroup({
+            slug: "gc_card",
+            localized: true,
+            fields: [
+              group({ name: "detail", fields: [text({ name: "title" })] }),
+            ],
+          }),
+        ],
+        collections: [
+          defineCollection({
+            slug: "gcards",
+            localized: true,
+            fields: [
+              fieldGroup({
+                name: "cards",
+                component: "gc_card",
+                repeatable: true,
+              }),
+            ],
+          }),
+        ],
+      });
+      const created = (await t.nextly.create({
+        collection: "gcards",
+        locale: "en",
+        data: { cards: [{ detail: { title: "A" } }] },
+      } as never)) as unknown as { item: { id: string } };
+      const read = await handler().getEntry({
+        collectionName: "gcards",
+        entryId: created.item.id,
+        locale: "en",
+        overrideAccess: true,
+      });
+      const [instanceId] = (
+        read.data as unknown as { cards: { id: string }[] }
+      ).cards.map(row => row.id);
+      return {
+        document: { kind: "collection", slug: "gcards", id: created.item.id },
+        instanceId,
+      };
+    }
+
+    /** Spanish goes live with its own text for the group. */
+    async function savedInSpanish(
+      document: CollectionDocument,
+      instanceId: string
+    ): Promise<void> {
+      const live = await handler().updateEntry(
+        {
+          collectionName: document.slug,
+          entryId: document.id,
+          overrideAccess: true,
+          locale: "es",
+        },
+        {
+          cards: [{ id: instanceId, detail: { title: "A es" } }],
+          _overwrite: true,
+        }
+      );
+      expect(live).toMatchObject({ success: true });
+      expect(await recordsOf(document, "es")).toContainEqual(
+        expect.objectContaining({
+          fieldPath: textPath(instanceId),
+          partState: "live",
+        })
+      );
+    }
+
+    // Broken by the walk that tells a cleared container from a text left out
+    // taking the instance's list for something no row can be selected from:
+    // the cleared text read as one the patch left out, and kept its record.
+    it("forgets the record of a text the patch cleared with its group", async () => {
+      const { document, instanceId } = await booted();
+      await savedInSpanish(document, instanceId);
+      // The patch names the group as null: the text inside it is cleared, and
+      // its record goes with the value.
+      const cleared = await handler().updateEntry(
+        {
+          collectionName: document.slug,
+          entryId: document.id,
+          overrideAccess: true,
+          locale: "es",
+        },
+        { cards: [{ id: instanceId, detail: null }], _overwrite: true }
+      );
+      expect(cleared).toMatchObject({ success: true });
+      expect(await recordsOf(document, "es")).not.toContainEqual(
+        expect.objectContaining({ fieldPath: textPath(instanceId) })
+      );
+    });
+
+    it("keeps the record of a text the patch leaves out with its group", async () => {
+      const { document, instanceId } = await booted();
+      await savedInSpanish(document, instanceId);
+      // The patch names the instance alone: the group is left out, stored as
+      // it was, and its text's record stands.
+      const kept = await handler().updateEntry(
+        {
+          collectionName: document.slug,
+          entryId: document.id,
+          overrideAccess: true,
+          locale: "es",
+        },
+        { cards: [{ id: instanceId }], _overwrite: true }
+      );
+      expect(kept).toMatchObject({ success: true });
+      expect(await recordsOf(document, "es")).toContainEqual(
+        expect.objectContaining({
+          fieldPath: textPath(instanceId),
+          partState: "live",
+        })
+      );
     });
   }
 );
