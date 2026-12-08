@@ -8,7 +8,8 @@ the same transaction as the change, so a change rolled back leaves no record, an
 people, access, files or the site's settings that a person makes fails rather than going ahead
 without its record; a failed sign-in is recorded although its request fails. Each record keeps
 who acted, what it was about, when, and the names
-of the fields a change touched, never what they held. Work the site does on its own is recorded
+of the fields a change touched, never what they held, except a short list of safe settings whose
+before and after are kept (see [Before and after](#before-and-after)). Work the site does on its own is recorded
 once per run, not once per document it changes (see [System runs](#system-runs)). Who may see each
 record is on [Who reads what](/docs/audit-log#who-reads-what).
 
@@ -30,13 +31,13 @@ A record about an entry deleted since is kept, without the entry's title or id (
 |---|---|
 | Email providers changed | The provider's type, and the names of the fields changed |
 | Email templates changed | The template's kind and what was done to it |
-| The site's general settings, or the admin's custom sidebar groups, changed | Which of the two, and the names of the fields changed |
+| The site's general settings, or the admin's custom sidebar groups, changed | Which of the two, and the names of the fields changed; for the site name, its name before and after |
 | Plugin and workflow settings changed | The plugin or workflow, and the names of the fields changed |
-| A webhook added, changed, switched off or on, or deleted | The webhook by name, and the names of the fields changed. Never its address, a header or a secret |
+| A webhook added, changed, switched off or on, or deleted | The webhook by name, and the names of the fields changed; when a person switched it off or on, before and after. Never its address, a header or a secret |
 | A webhook switched off by the site after it kept failing | How many failures in a row ended it, and the last answer's HTTP status. Recorded as the System |
 | A webhook's missed events resent or declined | Which was done, and how many events were sent again |
 | A webhook's signing secret rotated, or its old secrets ended | Which was done. Never a secret |
-| User fields, the fields you add to accounts, created, changed, deleted or reordered | The field by its name, and the names of its details changed; for a reorder, the fields that moved |
+| User fields, the fields you add to accounts, created, changed, deleted or reordered | The field by its name, and the names of its details changed; for Required and Active, before and after; for a reorder, the fields that moved |
 | The site's languages saved | Which change it was (added, changed, reordered, removed or made the default), the languages it touched by code, and the names of their details changed. Never a label |
 
 ## People and access
@@ -50,7 +51,7 @@ A record about an entry deleted since is kept, without the entry's title or id (
 | User deactivated or reactivated | Nothing more: the account was switched off, or on again |
 | User deleted | Nothing that identifies the person |
 | Role created | The role, the permissions it was created holding and the roles it inherits |
-| Role changed | The role, the names of its details that changed, and the roles it now inherits or no longer does |
+| Role changed | The role, the names of its details that changed, and the roles it now inherits or no longer does; for a new name, the name before and after |
 | Role's permissions changed | The role, and the permissions one save gave and took away, by name |
 | Role deleted | The role, and how many people held it |
 | Role given | The role, and when the assignment ends |
@@ -209,6 +210,26 @@ once per start, as the plugin's start-up run (see [System runs](#system-runs)). 
 signs in, such as a shop's customer, appears in the security records, never as the actor of a
 content or settings change.
 
+## Before and after
+
+For a short list of safe settings, a record keeps the value before and after the change, and its
+details show them as "old → new". The list is fixed in Nextly's code: a plugin, a setting or
+your configuration can't add to it.
+
+| Setting | Kept |
+| --- | --- |
+| A role's name | The name before and after |
+| A role's permissions | The permissions a save gave and took away, by their ids; the details name each one as it reads now, where you may list permissions |
+| On/off switches | A webhook's **Enabled**, when a person switches it, and a user field's **Required** and **Active** |
+| The site name | The site's public name before and after, the one its visitors see |
+
+Text is kept up to 100 characters; a longer value is shortened and ends in "…". Every other field
+keeps its name only. A record is seen only by the people who see it today, who can already see the
+setting's current value on its own screen. The values stay for the log's retention like the rest
+of the record, so a site name that holds a person's name, such as "Jane Doe Photography", is kept
+for up to 90 days. A webhook the site switches off by itself keeps no before and after: its record
+says the site switched it off, and why.
+
 ## What is not recorded
 
 The log leaves out:
@@ -222,6 +243,7 @@ The log leaves out:
 - **What anyone reads.** Opening an entry, a list or a setting writes nothing, and neither does
   reading the log.
 - **Values.** A record keeps the names of the fields a change touched, never what they held, and
-  never content, a password, a token or a key. An entry's or a Single's
+  never content, a password, a token or a key. The exception is the short list in
+  [Before and after](#before-and-after). An entry's or a Single's
   [History](/docs/versions) holds its versions.
 - **Changes made outside Nextly**, straight in the database.

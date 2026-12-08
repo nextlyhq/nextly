@@ -111,7 +111,9 @@ holding **View activity log**:
 ### The page and an entry's History
 
 The Activity log says *that* something changed and who did it. An entry's or a Single's
-**History** keeps what it held before and after: the versions themselves.
+**History** keeps what it held before and after: the versions themselves. For a short list of safe
+settings, such as a role's name or the site name, a record's details also show "old → new" (see
+[Before and after](/docs/audit-log/recorded#before-and-after)).
 
 The two link both ways. For a record about an entry or a Single that still exists, **Open its
 History** in its details opens that History, and the foot of each History opens the log filtered
@@ -235,12 +237,13 @@ about: no sign-ins or other security records, no system runs, and no IP addresse
 | Action | What happened: created, saved, published, deleted, signed in, … |
 | Target | What it was about: the collection and entry, the Single, the settings area with the name its record kept (a webhook's name, a content type's label), the person or the key |
 | Changed fields | The names of the fields a change touched, computed from the write itself |
-| Facts | The few details its kind declares, such as a role's name, a key's access, a retention window or what a system run changed, counted. A kind keeps only the facts it declares, and none that holds a credential |
+| Facts | The few details its kind declares, such as a role's name, a key's access, a retention window or what a system run changed, counted, and the before and after of a safe setting. A kind keeps only the facts it declares, and none that holds a credential |
 | Language | The content language a change was made in, where it has one |
 | Agent and door | Which agent acted for the person, if one did, and how the call arrived (see below) |
 | IP address and browser | On sign-ins and other security records, for owners only |
 
 A record never holds a field's value, the content of an entry, a password, a token or a key.
+The exception is the short list in [Before and after](/docs/audit-log/recorded#before-and-after).
 [Version history](/docs/versions) is where the full before-and-after lives.
 
 ## Agents, doors and approvals
