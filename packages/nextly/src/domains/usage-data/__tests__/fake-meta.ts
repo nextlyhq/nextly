@@ -37,6 +37,17 @@ export function fakeMeta(seed: Record<string, unknown> = {}) {
       executors.push(executor);
       rows.set(key, JSON.stringify(value));
     }),
+    delete: vi.fn(async (key: string) => {
+      rows.delete(key);
+    }),
+    deleteIfEquals: vi.fn(
+      async (key: string, expected: unknown, executor?: unknown) => {
+        executors.push(executor);
+        if (rows.get(key) !== JSON.stringify(expected)) return false;
+        rows.delete(key);
+        return true;
+      }
+    ),
     insertIfAbsent: vi.fn(
       async (key: string, value: unknown, executor?: unknown) => {
         executors.push(executor);

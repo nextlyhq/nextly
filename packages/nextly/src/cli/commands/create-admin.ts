@@ -386,8 +386,12 @@ export function firstAdminSetupFor(
     createAdministrator: details =>
       lent(() => createAdministratorOn(adapter, details)),
     // Stored as made headless, the one way this command makes the account.
-    storeUsageData: enabled =>
-      storeFirstAdminSwitch(meta, { enabled, via: "first-admin-headless" }),
+    storeUsageData: async enabled => {
+      await storeFirstAdminSwitch(meta, {
+        enabled,
+        via: "first-admin-headless",
+      });
+    },
     // Web setup spends the stored token once it has its administrator; so
     // does the command, so no token is left to open setup again.
     spendSetupToken: () => spendSetupToken(meta),

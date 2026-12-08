@@ -61,6 +61,14 @@ const StoredSwitch = z.object({
 type StoredSwitch = z.infer<typeof StoredSwitch>;
 
 /**
+ * The record {@link storeFirstAdminSwitch} wrote, answered so a caller can
+ * later tell whether the stored switch is still the one it wrote.
+ *
+ * @experimental
+ */
+export type FirstAdminSwitchRecord = StoredSwitch;
+
+/**
  * How the switch reads: the stored choice (or where an unset one starts),
  * the variable locking it, and when and how it last changed. Never who: the
  * activity row names them, to whoever may read settings.
@@ -170,6 +178,75 @@ export function usageSwitchTransaction(
     adapter.transaction(tx => work(tx.getDrizzle()), {
       retryCount: LOST_RACE_RETRIES,
     });
+}
+
+/**
+ * Where the first-admin screen's switch starts, and the server variable
+ * locking it. `startsOn` is the same answer an unset switch reads as, so the
+ * screen shows what is stored when the person leaves it alone.
+ *
+ * @experimental
+ */
+export async function firstAdminUsageStart(
+  env: Env
+): Promise<{ startsOn: boolean; lockedBy: UsageLock | null }> {
+  return { startsOn: usageSwitchStart(env), lockedBy: await usageLock(env) };
+}
+
+/**
+ * Store the first administrator's choice from the first-admin screen, as the
+ * account is made, through {@link storeFirstAdminSwitch}, the one writer of a
+ * first administrator's switch.
+ *
+ * The choice sent is kept as given: the installer's "no" only set where the
+ * switch started, so a person who ticked it again is stored on. With no
+ * choice sent (an older screen, a direct call) it is stored where the switch
+ * starts. While a server variable locks it, the screen could not change it,
+ * so it is stored where it starts rather than as the forced off: removing the
+ * variable later gives back the person's or the installer's setting.
+ *
+ * Answers how to take the choice back, for a setup whose account is then not
+ * made: the record cannot share the account's own transaction, so it is
+ * written first and undone on failure, under the setup claim that keeps any
+ * other first-admin write out meanwhile.
+ *
+ * @experimental
+ */
+export async function saveFirstAdminChoice(
+  meta: Pick<
+    MetaService,
+    "set" | "getEntry" | "compareAndSet" | "deleteIfEquals"
+  >,
+  input: { requested: boolean | undefined; env: Env; now?: Date }
+): Promise<{ undo: () => Promise<void> }> {
+  const lockedBy = await usageLock(input.env);
+  const enabled =
+    lockedBy === null && input.requested !== undefined
+      ? input.requested
+      : usageSwitchStart(input.env);
+  const before = await meta.getEntry(USAGE_META_KEYS.enabled);
+  const written = await storeFirstAdminSwitch(meta, {
+    enabled,
+    via: "first-admin",
+    now: input.now,
+  });
+  return {
+    // Puts back what was there, or nothing, for a setup whose account was
+    // not made after all, and only while the stored switch is still the
+    // record this save wrote (its own `changeId`): a record anyone else has
+    // written since is never overwritten or removed.
+    undo: async () => {
+      if (before.present) {
+        await meta.compareAndSet(
+          USAGE_META_KEYS.enabled,
+          written,
+          before.value
+        );
+      } else {
+        await meta.deleteIfEquals(USAGE_META_KEYS.enabled, written);
+      }
+    },
+  };
 }
 
 /** What {@link changeUsageSwitch} reads and writes through. */
@@ -285,7 +362,7 @@ export async function storeFirstAdminSwitch(
     via: Exclude<UsageSwitchVia, "settings">;
     now?: Date;
   }
-): Promise<void> {
+): Promise<FirstAdminSwitchRecord> {
   const record: StoredSwitch = {
     changeId: randomUUID(),
     enabled: input.enabled,
@@ -294,4 +371,5 @@ export async function storeFirstAdminSwitch(
     via: input.via,
   };
   await meta.set(USAGE_META_KEYS.enabled, record);
+  return record;
 }
