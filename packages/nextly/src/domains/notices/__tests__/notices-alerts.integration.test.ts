@@ -13,7 +13,7 @@
  * Runs against whichever dialects the integration run configures; CI covers
  * SQLite, PostgreSQL and MySQL.
  */
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
 import { defineCollection, text } from "../../../config";
@@ -42,6 +42,8 @@ import {
 let current: TestNextly | undefined;
 
 afterEach(async () => {
+  // A test that held the clock still gives it back, even when it failed.
+  vi.useRealTimers();
   await current?.destroy();
   current = undefined;
   clearNoticeKindsForTests();
@@ -370,7 +372,10 @@ describe.each(getConfiguredTestDialects())("Inbox alerts (%s)", dialect => {
   });
 
   it("fixes an alert as its person reads, though they turned every kind off in the app", async () => {
-    const { notices, people } = await boot(dialect, ["alice"]);
+    // Alice is not the super admin made first: a kind that is critical and
+    // never emailed (the site's email not sending) stays in the app for
+    // whoever receives it, so she must receive none for every kind to be off.
+    const { notices, people } = await boot(dialect, ["admin", "alice"]);
     const alice = people.alice!;
     const alert = await notices.record({
       kind: broken,
@@ -730,6 +735,9 @@ describe.each(getConfiguredTestDialects())("Inbox alerts (%s)", dialect => {
       subjectId: "s1",
       occurrence: "1",
     };
+    // The clock held still, so the report and its repeat share one
+    // millisecond, the finest time the clock that stamps them gives.
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date() });
     await notices.record({ ...input, data: { title: "Email" } });
     fixedNow = new Set(["s1"]);
     // The same occurrence reported again, changed, as the check asks.

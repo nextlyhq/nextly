@@ -63,6 +63,7 @@ import {
   type OperationalNoticeKind,
 } from "./notice-kinds";
 import {
+  dateOf,
   groupIdentity,
   NoticeQuery,
   tabOfIntent,
@@ -1035,7 +1036,7 @@ export class NoticesService {
           ...(quiet
             ? {}
             : {
-                updatedAt: next.updatedAt,
+                updatedAt: writtenAfter(next.updatedAt, current.updatedAt),
                 readAt: null,
                 doneAt: null,
                 resolvedAt: null,
@@ -1645,6 +1646,19 @@ function repeatsQuietly<TData>(
     reported.success &&
     kind.quietRepeat(standing.data, reported.data)
   );
+}
+
+/**
+ * The write time of a report written again: `now`, or the instant just after
+ * the time it replaces when the clock has not moved past it. So the write
+ * time always changes, and an alert check that read the row before it
+ * ({@link NoticesService.settleSubjects}) misses it, even when the first
+ * report and its repeat fall in the same millisecond.
+ */
+function writtenAfter(now: Date, replaced: unknown): Date {
+  const before = dateOf(replaced);
+  if (before === null || before.getTime() < now.getTime()) return now;
+  return new Date(before.getTime() + 1);
 }
 
 function sameSnapshot(stored: unknown, next: unknown): boolean {
