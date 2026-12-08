@@ -265,7 +265,11 @@ describe("with the plugin's transaction", () => {
     "refuses %s on a read-only snapshot, writing nothing",
     async (_what, call) => {
       fakes.snapshot = true;
-      const error = await rejection(Promise.resolve().then(() => call()));
+      const error = await rejection(
+        Promise.resolve().then(async () => {
+          await call();
+        })
+      );
       expect(error.publicMessage).toContain("read-only");
       expect(fakes.recorded).toEqual([]);
       expect(fakes.resolved).toEqual([]);
