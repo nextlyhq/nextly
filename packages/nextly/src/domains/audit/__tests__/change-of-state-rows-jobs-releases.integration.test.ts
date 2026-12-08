@@ -408,6 +408,57 @@ describe.each(getConfiguredTestDialects())(
       });
     });
 
+    it("refuses a Cancel of a finished job, and a Retry of one that is done or running, and writes no row for any", async () => {
+      const { t } = await boot(dialect);
+      const operator = await operatorOf(t);
+      const done = kind(t);
+      done.control.fail = false;
+      const finished = await queue(t, done.slug);
+      await runJobNow(t.adapter, registry(), finished);
+      expect((await stored(t, finished)).state).toBe("done");
+
+      await expect(
+        t.nextly.jobs.cancel({ id: finished, ...as(operator) })
+      ).rejects.toMatchObject({
+        code: "CONFLICT",
+        publicData: { reason: "finished" },
+      });
+      await expect(
+        t.nextly.jobs.retry({ id: finished, ...as(operator) })
+      ).rejects.toMatchObject({
+        code: "CONFLICT",
+        publicData: { reason: "not-failed" },
+      });
+
+      // A job a runner has claimed and is running.
+      const { slug, control } = kind(t, 3);
+      control.fail = false;
+      let release = () => {};
+      control.gate = new Promise<void>(resolve => {
+        release = resolve;
+      });
+      const started = new Promise<void>(resolve => {
+        control.started = resolve;
+      });
+      const claimed = await queue(t, slug);
+      const running = runJobNow(t.adapter, registry(), claimed);
+      await started;
+      await expect(
+        t.nextly.jobs.retry({ id: claimed, ...as(operator) })
+      ).rejects.toMatchObject({
+        code: "CONFLICT",
+        publicData: { reason: "not-failed" },
+      });
+      release();
+      await running;
+
+      expect(await jobRows(t)).toHaveLength(0);
+      // The control: the refusals were read from the jobs' state, which a
+      // landed action would have moved.
+      expect((await stored(t, finished)).state).toBe("done");
+      expect((await stored(t, claimed)).state).toBe("done");
+    });
+
     it("records nothing for the site's own trusted code", async () => {
       const { t } = await boot(dialect);
       const { id } = await failedJob(t);
