@@ -377,6 +377,23 @@ describe("what is drawn under an out-of-date field", () => {
     expect(screen.getByRole("checkbox", { name: "Published" })).toHaveFocus();
   });
 
+  it("takes the keyboard to the button of an editor that draws nothing else", async () => {
+    // An empty upload draws only the button that picks a file.
+    const image: TranslationField = {
+      field: {
+        name: "image",
+        type: "upload",
+        label: "Image",
+        relationTo: "media",
+      } as unknown as TranslationField["field"],
+      name: "image",
+      label: "Image",
+    };
+    renderRow({ translated: image, outOfDate: true, review }, { image: null });
+    await userEvent.click(screen.getByRole("button", { name: "Review" }));
+    expect(screen.getByRole("button", { name: /Select Media/ })).toHaveFocus();
+  });
+
   it("is told of a field that may only be looked at", () => {
     renderRow({ outOfDate: true, readOnly: true, review });
     expect(screen.getByRole("button", { name: "Look" })).toBeInTheDocument();

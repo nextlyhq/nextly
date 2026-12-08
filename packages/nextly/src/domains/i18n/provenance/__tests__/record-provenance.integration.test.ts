@@ -82,6 +82,15 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
           }),
         ],
       }),
+      // Two translated fields, no drafts: one language's fields saved one at a time.
+      defineCollection({
+        slug: "articles",
+        localized: true,
+        fields: [
+          text({ name: "title", localized: true }),
+          text({ name: "summary", localized: true }),
+        ],
+      }),
       // A translated field named like a member every object inherits.
       defineCollection({
         slug: "glossary",
@@ -114,9 +123,40 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
         localized: true,
         fields: [text({ name: "headline", localized: true })],
       }),
+      defineSingle({
+        slug: "promo",
+        localized: true,
+        fields: [
+          text({ name: "headline", localized: true }),
+          text({ name: "blurb", localized: true }),
+        ],
+      }),
     ],
   });
   return t;
+}
+
+/** Removes every record of one document, as if its values were written before any was kept. */
+async function forgetRecords(id: string): Promise<void> {
+  await (
+    t!.adapter as unknown as {
+      executeQuery(statement: string): Promise<unknown>;
+    }
+  ).executeQuery(
+    `DELETE FROM nextly_translation_provenance WHERE entry_id = '${id}'`
+  );
+}
+
+/** A second's wait, so a stamp comparison sees the writes either side apart. */
+function aSecondLater(): Promise<void> {
+  return new Promise(resolve => setTimeout(resolve, 1100));
+}
+
+/** One language's rows, by field. */
+function byField(rows: readonly Row[] | undefined): Row[] {
+  return [...(rows ?? [])].sort((a, b) =>
+    a.fieldPath.localeCompare(b.fieldPath)
+  );
 }
 
 interface Row {
@@ -1045,6 +1085,161 @@ describe.each(getConfiguredTestDialects())(
           valueFingerprint: valueFingerprint("Hola 3"),
         }),
       ]);
+    });
+
+    describe("a value from before origins were recorded, behind its source", () => {
+      const articles = { kind: "collection", slug: "articles" };
+      const saveArticle = (
+        id: string,
+        locale: string,
+        data: Record<string, unknown>
+      ) => save(id, locale, data, undefined, "articles");
+
+      /** An article whose Spanish is behind its English, with no record of either. */
+      async function legacySpanishBehind(): Promise<string> {
+        const created = (await t!.nextly.create({
+          collection: "articles",
+          locale: "en",
+          data: { title: "Hello", summary: "Intro" },
+        })) as unknown as { item: { id: string } };
+        const id = created.item.id;
+        const translated = await saveArticle(id, "es", {
+          title: "Hola",
+          summary: "Intro (es)",
+        });
+        expect(translated.success).toBe(true);
+        await aSecondLater();
+        const moved = await saveArticle(id, "en", {
+          title: "Hello again",
+          summary: "Intro again",
+        });
+        expect(moved.success).toBe(true);
+        await forgetRecords(id);
+        return id;
+      }
+
+      it("is recorded as made from a source that moved when another field of its language is saved", async () => {
+        await boot(dialect);
+        const id = await legacySpanishBehind();
+
+        expect(
+          (await saveArticle(id, "es", { title: "Hola otra vez" })).success
+        ).toBe(true);
+
+        const rows = await rowsOf(id, articles);
+        expect(byField(rows.es)).toEqual([
+          expect.objectContaining({
+            partState: "live",
+            fieldPath: "summary",
+            valueFingerprint: valueFingerprint("Intro (es)"),
+            origin: "unknown",
+            sourceLocale: "en",
+            sourceFingerprint: SOURCE_FINGERPRINT_MOVED,
+          }),
+          expect.objectContaining({
+            fieldPath: "title",
+            valueFingerprint: valueFingerprint("Hola otra vez"),
+            origin: "person",
+            sourceLocale: "en",
+            sourceFingerprint: valueFingerprint("Hello again"),
+          }),
+        ]);
+        // The source's values as they stand, which nothing recorded before: what each
+        // translation is found to have moved from.
+        expect(byField(rows.en)).toEqual([
+          expect.objectContaining({
+            fieldPath: "summary",
+            valueFingerprint: valueFingerprint("Intro again"),
+            origin: "unknown",
+            sourceLocale: null,
+          }),
+          expect.objectContaining({
+            fieldPath: "title",
+            valueFingerprint: valueFingerprint("Hello again"),
+            origin: "unknown",
+          }),
+        ]);
+      });
+
+      it("records nothing more for a write in the default language", async () => {
+        await boot(dialect);
+        const id = await legacySpanishBehind();
+
+        expect(
+          (await saveArticle(id, "en", { title: "Hello once more" })).success
+        ).toBe(true);
+
+        const rows = await rowsOf(id, articles);
+        expect(rows.es).toBeUndefined();
+        expect(byField(rows.en).map(row => row.fieldPath)).toEqual(["title"]);
+      });
+
+      it("records nothing more for a language its source has not moved past", async () => {
+        await boot(dialect);
+        const created = (await t!.nextly.create({
+          collection: "articles",
+          locale: "en",
+          data: { title: "Hello", summary: "Intro" },
+        })) as unknown as { item: { id: string } };
+        const id = created.item.id;
+        await saveArticle(id, "es", { title: "Hola", summary: "Intro (es)" });
+        await forgetRecords(id);
+
+        expect((await saveArticle(id, "es", { title: "Hola 2" })).success).toBe(
+          true
+        );
+
+        const rows = await rowsOf(id, articles);
+        expect(byField(rows.es).map(row => row.fieldPath)).toEqual(["title"]);
+        expect(byField(rows.en).map(row => row.fieldPath)).toEqual(["title"]);
+      });
+
+      it("is recorded for a Single as for a collection", async () => {
+        await boot(dialect);
+        const singles = container.get<SingleEntryService>("singleEntryService");
+        const write = (locale: string, data: Record<string, unknown>) =>
+          singles.update(
+            "promo",
+            { ...data, _overwrite: true },
+            { overrideAccess: true, locale }
+          );
+        expect(
+          await write("en", { headline: "Sale", blurb: "All week" })
+        ).toMatchObject({ success: true });
+        expect(
+          await write("es", { headline: "Rebajas", blurb: "Toda la semana" })
+        ).toMatchObject({ success: true });
+        await aSecondLater();
+        expect(
+          await write("en", { headline: "Sale now", blurb: "All month" })
+        ).toMatchObject({ success: true });
+        const spanish = await singles.get("promo", {
+          overrideAccess: true,
+          locale: "es",
+        });
+        const id = String((spanish.data as Record<string, unknown>).id);
+        await forgetRecords(id);
+
+        expect(await write("es", { headline: "Rebajas ya" })).toMatchObject({
+          success: true,
+        });
+
+        const rows = await rowsOf(id, { kind: "single", slug: "promo" });
+        expect(byField(rows.es)).toEqual([
+          expect.objectContaining({
+            fieldPath: "blurb",
+            valueFingerprint: valueFingerprint("Toda la semana"),
+            origin: "unknown",
+            sourceLocale: "en",
+            sourceFingerprint: SOURCE_FINGERPRINT_MOVED,
+          }),
+          expect.objectContaining({
+            fieldPath: "headline",
+            valueFingerprint: valueFingerprint("Rebajas ya"),
+            sourceFingerprint: valueFingerprint("Sale now"),
+          }),
+        ]);
+      });
     });
   }
 );

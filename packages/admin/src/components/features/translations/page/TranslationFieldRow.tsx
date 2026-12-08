@@ -119,12 +119,17 @@ const CONTROL = [
 
 /**
  * The first of a field's controls a person can see: not one hidden from them,
- * as the input a checkbox or radio keeps for its form is.
+ * as the input a checkbox or radio keeps for its form is. A field whose editor
+ * draws only a button — an icon chosen per language, an empty upload, an empty
+ * relationship — is reached through that button, and only where the field
+ * draws nothing to write in.
  */
 function firstControl(root: HTMLElement | null): HTMLElement | undefined {
-  return Array.from(root?.querySelectorAll<HTMLElement>(CONTROL) ?? []).find(
-    control => control.closest('[aria-hidden="true"]') === null
-  );
+  const seen = (selector: string) =>
+    Array.from(root?.querySelectorAll<HTMLElement>(selector) ?? []).find(
+      control => control.closest('[aria-hidden="true"]') === null
+    );
+  return seen(CONTROL) ?? seen("button");
 }
 
 /** What the form's own label of the field says. */

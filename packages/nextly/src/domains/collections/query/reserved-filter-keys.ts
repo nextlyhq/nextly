@@ -22,6 +22,20 @@
 /** The reserved key carrying the language filter. */
 export const TRANSLATED_KEY = "_translated";
 
+/**
+ * A key no filter may carry: the name of the translation queue's condition.
+ *
+ * The queue asks per field — missing work and out-of-date fields — which the
+ * public `_translated` states cannot (they answer for a LANGUAGE, the queue for
+ * its FIELDS). That condition reaches the list read as its own
+ * `translationQueueFilter` option, never in a filter, so it is not in
+ * {@link RESERVED_TOP_LEVEL_KEYS}; a filter naming it is refused as naming no
+ * field.
+ *
+ * @experimental The translation queue is still landing.
+ */
+export const TRANSLATION_QUEUE_KEY = "_translationQueue";
+
 /** The reserved key keeping entries with unpublished changes. @experimental */
 export const PENDING_CHANGE_KEY = "_pendingChange";
 

@@ -134,7 +134,7 @@ export function restoreInto(
  * hands the form the fields without those groups, so the editor's own check
  * reads the field's gate alone.
  */
-export function withinGroups(
+function withinGroups(
   editor: EditorRestoreSurface,
   rows: readonly RestoredRow[],
   valueAt: (path: string) => unknown

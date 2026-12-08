@@ -407,6 +407,7 @@ import type { SingleMediaUsageDeps } from "./single-media-usage";
 import {
   dropRemovedRowsText,
   recordSingleProvenance,
+  recordSingleUnrecordedBehind,
   singleProvenanceRecorded,
   singleSuggestionsKept,
   singleSourcePruning,
@@ -5560,6 +5561,15 @@ export class SingleMutationService extends BaseService {
             );
             // Set only for an overwrite of the language this save judges.
             languageBefore = before;
+            await recordSingleUnrecordedBehind(this.provenanceDeps, tx, {
+              slug,
+              entryId: existingDoc.id,
+              locale: writeLocale,
+              values: companionData,
+              localizedFields: shapedRefs,
+              languagesTable: companion.companionTableName,
+              companionTable: companion.table,
+            });
             await writeCompanionValues({
               tx,
               dialect: this.adapter.dialect,
@@ -7892,6 +7902,15 @@ export class SingleMutationService extends BaseService {
       args.actor,
       args.staleWrite
     );
+    await recordSingleUnrecordedBehind(this.provenanceDeps, tx, {
+      slug: singleMeta.slug,
+      entryId,
+      locale: translatedIn,
+      values: translation,
+      localizedFields: companion.localizedFields,
+      languagesTable: companion.companionTableName,
+      companionTable: companion.table,
+    });
     await writeCompanionValues({
       tx,
       dialect: this.adapter.dialect,
