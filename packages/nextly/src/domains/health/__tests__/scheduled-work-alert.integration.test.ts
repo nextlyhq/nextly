@@ -10,7 +10,11 @@
  *   while it is open; it clears itself once a pass runs and nothing due is
  *   left over.
  * - Queued email waiting on the stopped queue is told in this one alert, not
- *   a second.
+ *   a second: the email check, which runs at boot and after each attempt,
+ *   opens no "Email isn't sending" alert for it, and closes one it opened
+ *   before work stopped. A provider that fails is still its own alert, and
+ *   email still stuck once work runs again is reported by the email check
+ *   again.
  * - Its email is off by default. A person who turns it on is sent one,
  *   straight through the email provider with no job queued, once for the
  *   incident however often it is read.
@@ -26,6 +30,8 @@ import {
   userWhoMay,
 } from "../../../__tests__/fixtures/permission-holders";
 import { defineCollection, text } from "../../../config";
+import { container } from "../../../di/container";
+import { env } from "../../../lib/env";
 import { definePlugin } from "../../../plugins/plugin-context";
 import {
   createTestNextly,
@@ -35,26 +41,36 @@ import {
 } from "../../../plugins/test-nextly";
 import { NOTICES_TABLE } from "../../../schemas/notices/table-name";
 import { consoleLogger } from "../../../shared/types";
+import { rowLockServer } from "../../audit/audit-log-writer";
+import {
+  checkEmailSending,
+  EMAIL_NOT_SENDING_NOTICE,
+  installedSendingDeps,
+} from "../../email/email-not-sending";
 import { defineEmailProvider } from "../../email/provider-definition";
-import { QUEUED_EMAIL_JOB } from "../../email/queued-email-job";
+import { storeQueuedEmail } from "../../email/queued-send";
 import type { EmailProviderAdapter } from "../../email/types";
 import { JobRegistry, defineJob } from "../../jobs/job-registry";
 import { JobsRepository } from "../../jobs/jobs-repository";
 import { runJobsPass } from "../../jobs/jobs-runner";
 import { MetaService } from "../../meta/services/meta-service";
 import type { NoticesService } from "../../notices/notices-service";
+import { pluginSettingsSecrets } from "../../plugins/settings-service";
 import { SCHEDULED_WORK_NOTICE } from "../../notices/scheduled-work-notice";
 import { ReleasesRepository } from "../../releases/releases-repository";
 import { scheduleAsItStands } from "../../releases/__tests__/helpers/release-writes";
 import { JOBS_LAST_PASS_STARTED_AT_KEY } from "../scheduled-work-times";
 
 const sent: Array<Parameters<EmailProviderAdapter["send"]>[0]> = [];
+/** How many of the next sends the provider refuses, as a wrong key would. */
+const refusing = { next: 0 };
 let current: TestNextly | undefined;
 
 afterEach(async () => {
   await current?.destroy();
   current = undefined;
   sent.length = 0;
+  refusing.next = 0;
 });
 
 const capturing = defineEmailProvider<Record<string, never>>({
@@ -64,6 +80,13 @@ const capturing = defineEmailProvider<Record<string, never>>({
   parseConfig: () => ({}),
   createAdapter: () => ({
     send: async options => {
+      if (refusing.next > 0) {
+        refusing.next -= 1;
+        // Refused for good: the provider's failure, which no retry fixes.
+        throw Object.assign(new Error("unauthorized"), {
+          emailFailure: { retryable: false, reason: "Refused." },
+        });
+      }
       sent.push(options);
       return { success: true, messageId: "captured" };
     },
@@ -188,6 +211,59 @@ async function stoppedWithWorkWaiting(t: TestNextly): Promise<void> {
     new Date(now - minutes(60)).toISOString()
   );
   await queueJob(t, new Date(now - minutes(20)));
+}
+
+/** The last pass started `ago` ms before now. */
+async function lastPassAgo(t: TestNextly, ago: number): Promise<void> {
+  await new MetaService(t.adapter, consoleLogger).set(
+    JOBS_LAST_PASS_STARTED_AT_KEY,
+    new Date(Date.now() - ago).toISOString()
+  );
+}
+
+/**
+ * One real queued email, stored by the queue's own write half an hour ago
+ * and never attempted, its job dated back with it: waiting, 15 minutes late.
+ */
+async function waitingEmail(t: TestNextly): Promise<void> {
+  const dialect = t.adapter.getCapabilities().dialect;
+  const at = new Date(Date.now() - minutes(30));
+  const stored = await t.adapter.transaction(ctx =>
+    storeQueuedEmail(ctx, {
+      scope: "site",
+      message: {
+        kind: "message",
+        send: { subject: "Welcome", html: "<p>Hi</p>", to: "ada@x.test" },
+      },
+      person: null,
+      secrets: pluginSettingsSecrets(env),
+      lockServer: rowLockServer(t.adapter, dialect),
+      dialect,
+      now: at,
+    })
+  );
+  if (stored.state !== "waiting") throw new Error("no job was queued");
+  await t.adapter.updateCount(
+    "nextly_jobs",
+    { createdAt: at },
+    { and: [{ column: "id", op: "=", value: stored.jobId }] }
+  );
+}
+
+/** The email check, as boot, each attempt and every jobs run make it. */
+async function checkEmail(): Promise<void> {
+  const deps = installedSendingDeps();
+  if (deps === null) throw new Error("the email service is not registered");
+  await checkEmailSending({
+    ...deps,
+    notices: container.get<NoticesService>("noticesService"),
+  });
+}
+
+/** The kinds of this person's open alerts, read as their Inbox reads them. */
+async function openKinds(t: TestNextly, userId: string): Promise<string[]> {
+  await noticesOf(t).counts(userId);
+  return (await openAlerts(t, userId)).map(notice => notice.kind).sort();
 }
 
 describe.each(getConfiguredTestDialects())(
@@ -327,13 +403,70 @@ describe.each(getConfiguredTestDialects())(
     it("tells of email waiting on the stopped queue in this one alert, not a second", async () => {
       const t = await boot(dialect);
       const { admin } = await people(t);
-      await stoppedWithWorkWaiting(t);
-      await queueJob(t, new Date(Date.now() - minutes(20)), QUEUED_EMAIL_JOB);
+      await lastPassAgo(t, minutes(60));
+      await waitingEmail(t);
 
-      expect((await noticesOf(t).counts(admin)).alerts).toBe(1);
-      const shown = await openAlerts(t, admin);
-      expect(shown.map(notice => notice.kind)).toEqual(["jobs.not-running"]);
-      expect(shown[0]?.body).toContain("1 email is waiting to be sent.");
+      // The email check runs first, as at boot, and again after the read.
+      await checkEmail();
+      expect(await openKinds(t, admin)).toEqual(["jobs.not-running"]);
+      await checkEmail();
+      expect(await openKinds(t, admin)).toEqual(["jobs.not-running"]);
+      const [shown] = await openAlerts(t, admin);
+      expect(shown?.body).toContain("1 email is waiting to be sent.");
+    });
+
+    it("leaves stuck email to the email alert while scheduled work runs", async () => {
+      const t = await boot(dialect);
+      const { admin } = await people(t);
+      // A pass a minute ago: the runner works, yet the email still waits.
+      await lastPassAgo(t, minutes(1));
+      await waitingEmail(t);
+
+      await checkEmail();
+      expect(await openKinds(t, admin)).toEqual([EMAIL_NOT_SENDING_NOTICE.key]);
+    });
+
+    it("still alerts on a provider that refuses email while scheduled work is stopped", async () => {
+      const t = await boot(dialect);
+      const { admin } = await people(t);
+      await lastPassAgo(t, minutes(60));
+      await waitingEmail(t);
+      // Two problems: the queue stopped, and the provider refuses the site.
+      refusing.next = 1;
+      await t.nextly.email.queue({
+        subject: "Welcome",
+        html: "<p>Hi</p>",
+        to: "bo@x.test",
+      });
+
+      await checkEmail();
+      expect(await openKinds(t, admin)).toEqual(
+        [EMAIL_NOT_SENDING_NOTICE.key, "jobs.not-running"].sort()
+      );
+    });
+
+    it("takes over a stuck-email alert when work stops, and hands email back once work runs and it still waits", async () => {
+      const t = await boot(dialect);
+      const { admin } = await people(t);
+      await lastPassAgo(t, minutes(1));
+      await waitingEmail(t);
+      await checkEmail();
+      const [before] = await openAlerts(t, admin);
+      expect(before?.kind).toBe(EMAIL_NOT_SENDING_NOTICE.key);
+
+      // Work stops: one alert, the scheduled work one, whichever runs first.
+      await lastPassAgo(t, minutes(60));
+      expect(await openKinds(t, admin)).toEqual(["jobs.not-running"]);
+      await checkEmail();
+      expect(await openKinds(t, admin)).toEqual(["jobs.not-running"]);
+
+      // Work runs again and the email still waits: reported anew, unread.
+      await lastPassAgo(t, minutes(1));
+      await checkEmail();
+      expect(await openKinds(t, admin)).toEqual([EMAIL_NOT_SENDING_NOTICE.key]);
+      const [after] = await openAlerts(t, admin);
+      expect(after?.id).not.toBe(before?.id);
+      expect(after?.readAt).toBeNull();
     });
 
     it("sends no email by default", async () => {

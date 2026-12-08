@@ -141,11 +141,19 @@ alert. Email isn't going out when:
   can't be reached, or refuses the site's key or login. One address the provider refuses, a
   template that can't be shown, or a queued email the site can no longer read doesn't count, since it
   says nothing about the provider; or
-- an email has waited more than 15 minutes past its time, which means the queue is behind: usually the
-  site's jobs aren't running (call `/api/jobs/run` every few minutes), or a backlog is more than they
-  get through; or
+- an email has waited more than 15 minutes past its time, which means the queue is behind: a
+  backlog is more than the jobs get through, or the jobs aren't running where the scheduled work
+  alert says nothing (under `next dev`, or on a site started less than an hour ago that has never
+  run them); or
 - in production, no email provider is set up, so emails are only written to the server log. In
   development that is the intended setup, and no alert is shown.
+
+Email that is only waiting because the site's jobs aren't running is told by the [scheduled work
+alert](#who-a-scheduled-work-alert-reaches) instead, so a stopped queue gives one alert, not two. If
+"Email isn't sending" was already open for waiting email when the jobs stop, it is fixed and the
+scheduled work alert takes over; if the jobs run again and email still waits past its time, "Email
+isn't sending" is raised again as a new alert. A provider that fails is still "Email isn't sending",
+whether or not the jobs are running.
 
 The alert says roughly how many emails haven't been sent: "Emails haven't been sent", then "10 or
 more" and "100 or more". It is shown again, unread, only when the number passes 10 or 100, not with
@@ -252,7 +260,8 @@ alert for the site, each their own: "Scheduled work is late", a warning, saying 
 ran. Once a scheduled release or publish is missed, it becomes "Scheduled work isn't running: a
 scheduled release was missed", critical, back at the top and unread again. It is still one alert.
 If queued email is waiting on the same queue, the alert says how many emails are waiting, rather
-than a second alert about email. Nothing is said on a site that started less than an hour ago and
+than a second alert about email: "Email isn't sending" isn't raised for email that is only waiting
+on the stopped queue, and one already open for it is fixed. Nothing is said on a site that started less than an hour ago and
 has never run a pass, or under `next dev`.
 
 The alert offers **Run now**, to people who may run background jobs, and the setup guide. It is
