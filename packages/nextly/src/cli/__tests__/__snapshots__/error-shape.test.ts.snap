@@ -1541,11 +1541,25 @@ exports[`each code, as a command ends with it > OLD_BUILDER_FILE_VARIANT_ADDED 1
   Docs: https://nextlyhq.com/docs/cli/errors/old-builder-file-variant-added  (OLD_BUILDER_FILE_VARIANT_ADDED)"
 `;
 
+exports[`each code, as a command ends with it > OPERATION_DOOR_NOT_AVAILABLE 1`] = `
+"✗ \`nextly media orphans\` can't run through a saved site's command door from this version of Nextly's command line yet. Nothing was read or changed.
+  Why:  Reaching a saved site through its command door needs the site door, which this version does not have.
+  Next: Where \`nextly media orphans\` also runs on this machine, run it there without --site; otherwise wait for a version of Nextly that reaches saved sites.
+  Docs: https://nextlyhq.com/docs/cli/errors/operation-door-not-available  (OPERATION_DOOR_NOT_AVAILABLE)"
+`;
+
 exports[`each code, as a command ends with it > OPERATION_DOOR_REFUSED 1`] = `
 "✗ \`nextly migrate\` does not run through a saved site's command door. Nothing was read or changed.
   Why:  It runs only on this machine, or in a deploy pipeline.
   Next: Run \`nextly migrate\` on the machine the database is on.
   Docs: https://nextlyhq.com/docs/cli/errors/operation-door-refused  (OPERATION_DOOR_REFUSED)"
+`;
+
+exports[`each code, as a command ends with it > OPERATION_LIVE_DATABASE_REFUSED 1`] = `
+"✗ \`nextly media orphans\` would work on db.example.com:5432/shop · PostgreSQL, which is not on this machine. Nothing was read or changed.
+  Why:  On this machine a command acts as its local owner, on a database on this machine; a live site is reached only through its command door, as the person signed in there, or from its deploy pipeline.
+  Next: Run \`nextly media orphans --site <name>\` to reach the site through its command door, or point DATABASE_URL at a database on this machine.
+  Docs: https://nextlyhq.com/docs/cli/errors/operation-live-database-refused  (OPERATION_LIVE_DATABASE_REFUSED)"
 `;
 
 exports[`each code, as a command ends with it > OPERATION_NEEDS_PERSON 1`] = `

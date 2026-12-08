@@ -1,0 +1,511 @@
+/**
+ * A listed operation runs as a `nextly` command end to end, on every configured dialect: the
+ * program builds the command from the list, and a run goes from the typed flags to the operation's
+ * input, its check, the command line's gate (which settles the person at the first connection),
+ * the run path's permission check and plan, and the operation's own code, through the Direct API
+ * booted on that connection. Run through `createProgram` and `parseAsync`, as a shell runs it, on
+ * a database of the test's own that only the command's own connection reaches.
+ *
+ * - a list, a create from field flags and from `--data`, and a change: each its one JSON
+ *   document, on the local door, acting as the chosen person, and the database changed;
+ * - a dry run of the change: its plan, and no statement that writes anything but the boot's hold
+ *   of the schema lock, over the whole run from the first connection to the last, gate and boot
+ *   included;
+ * - an editor lacking `update-settings`: refused, exit 2, the permission named, the operation's
+ *   code never called and nothing changed; their own permission still runs (the control);
+ * - input the schema refuses: exit 1, nothing called;
+ * - the default program builds its commands from core's list.
+ *
+ * Core's list is empty, so the operations are the run path's fixtures, handed to the program
+ * through its one test option and, for the last case, put in core's list.
+ *
+ * What separates a correct wiring from a plausible broken one: commands built but run outside
+ * the run path (no actor in the document, no permission check, the editor's refused run goes
+ * ahead), the person taken from somewhere other than the gate (the actor is not the chosen
+ * person), a dry run reaching the operation's `run` or writing while it boots, flags that never
+ * reach the input (the create fails its schema), and a default program wired to another list.
+ */
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { createScratchDatabase } from "../../__tests__/helpers/fresh-database";
+import { recordStatements } from "../../__tests__/helpers/record-statements";
+import { defineConfig } from "../../collections/config/define-config";
+import { createAdapter } from "../../database/factory";
+import {
+  giveRole,
+  role,
+} from "../../domains/workflows/__tests__/helpers/step-harness";
+import {
+  FIXTURE_COLLECTIONS,
+  FIXTURE_POSTS,
+  localFixtures,
+  type LocalFixtures,
+} from "../../operations/__tests__/local-door-fixtures";
+import { spiesOf } from "../../operations/__tests__/run-fixtures";
+import type { OperationDefinition } from "../../operations/definition";
+import {
+  createTestNextly,
+  getConfiguredTestDialects,
+  type TestDialect,
+} from "../../plugins/test-nextly";
+import { _resetEnvCache } from "../../shared/lib/env";
+import { loadCliEnvironment } from "../environment";
+import {
+  databaseIn,
+  ownerKey,
+  writeOwnerChoice,
+} from "../local-owner/choice-store";
+import { createProgram } from "../program";
+import type { JsonDocument } from "../render/json-document";
+
+import { account, makeSuperAdmin, minute } from "./helpers/local-people";
+
+/** The configuration the commands load, the folders they use, and core's list as a test sets it. */
+const state = vi.hoisted(() => ({
+  config: undefined as unknown,
+  home: "",
+  owners: "",
+  core: [] as unknown[],
+}));
+
+// The project's configuration is the test's own; a real load reads it from a file.
+vi.mock("../utils/config-loader", async importOriginal => {
+  const original =
+    await importOriginal<typeof import("../utils/config-loader")>();
+  return {
+    ...original,
+    loadConfig: async () => ({
+      config: state.config,
+      appConfig: state.config,
+      pluginConsent: undefined,
+      projectRoot: state.home,
+      configPath: null,
+      dependencies: [],
+    }),
+    getCachedConfig: () => ({ config: state.config }),
+  };
+});
+
+vi.mock("../local-owner/choice-store", async importOriginal => ({
+  ...(await importOriginal<typeof import("../local-owner/choice-store")>()),
+  localOwnersFolder: () => state.owners,
+}));
+
+// Core's list, as the default program reads it: empty unless a test puts operations in it.
+vi.mock("../../operations/core", () => ({
+  get CORE_OPERATIONS() {
+    return state.core;
+  },
+}));
+
+// A run reaches the program's telemetry hook; nothing here is reported. Every run is a person's.
+vi.mock("@nextlyhq/telemetry", () => ({
+  init: async () => {},
+  capture: () => {},
+  shutdown: async () => {},
+  classifyError: () => "other",
+  detectAgent: () => ({ run_by: "person" }),
+}));
+
+// Not in a deploy pipeline, whatever machine runs the test.
+vi.mock("@nextlyhq/telemetry/ci", () => ({ detectIsCi: () => false }));
+
+/** `process.exit`, stopped: the test's run ends where the command's would. */
+class Exited extends Error {
+  constructor(readonly code: number | undefined) {
+    super(`process.exit(${String(code)})`);
+  }
+}
+
+/** A statement that changes something, as its caller wrote it. */
+const WRITES =
+  /^\s*(insert|update|delete|replace|merge|create|drop|alter|truncate|upsert)\b/i;
+
+/** The tables a development boot's hold of the schema lock writes, and only those. */
+const BOOT_LOCK =
+  /^\s*(create table if not exists|insert into|update)\s+[`"\w.]*?(nextly_schema_lock|nextly_field_group_lock)\b/i;
+
+let dropDatabase: (() => Promise<void>) | undefined;
+
+beforeEach(() => {
+  state.home = mkdtempSync(join(tmpdir(), "nextly-operation-command-"));
+  state.owners = join(state.home, "settings", "local-owners");
+  state.config = defineConfig({ collections: FIXTURE_COLLECTIONS });
+  state.core = [];
+});
+
+afterEach(async () => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  _resetEnvCache();
+  await dropDatabase?.();
+  dropDatabase = undefined;
+  rmSync(state.home, { recursive: true, force: true });
+});
+
+/** The database the commands reach: a new one of the test's own, as a URL. */
+async function databaseFor(dialect: TestDialect): Promise<string> {
+  if (dialect === "sqlite") return `file:${join(state.home, "site.db")}`;
+  const scratch = await createScratchDatabase(dialect, "nextly_op_command");
+  dropDatabase = scratch.drop;
+  return scratch.url;
+}
+
+/**
+ * The site on `dialect`: migrated, with Ada, a super-admin; Ed, an editor who may read and
+ * update the posts and nothing more; and one post, "Spring menu", as a draft. Set up through a
+ * boot of its own, then shut down, so the commands boot the site themselves on their own
+ * connection. Answers the post's ID.
+ */
+async function install(dialect: TestDialect): Promise<{ postId: string }> {
+  const url = await databaseFor(dialect);
+  vi.stubEnv("DB_DIALECT", dialect);
+  vi.stubEnv("DATABASE_URL", url);
+  vi.stubEnv(
+    "NEXTLY_SECRET",
+    process.env.NEXTLY_SECRET ??
+      "test-secret-must-be-at-least-32-characters-long!!"
+  );
+  _resetEnvCache();
+  const n = await createTestNextly({
+    collections: FIXTURE_COLLECTIONS,
+    adapter: await createAdapter({ type: dialect, url } as Parameters<
+      typeof createAdapter
+    >[0]),
+  });
+  try {
+    await account(n, "ada", "Ada", minute(1));
+    await makeSuperAdmin(n, "ada");
+    await account(n, "ed", "Ed", minute(2));
+    await giveRole(
+      n,
+      "ed",
+      await role(n, "editor", [
+        ["read", FIXTURE_POSTS],
+        ["update", FIXTURE_POSTS],
+      ])
+    );
+    const post = await n.nextly.create({
+      collection: FIXTURE_POSTS,
+      data: { title: "Spring menu", state: "draft" },
+    });
+    return { postId: String((post.item as { id: unknown }).id) };
+  } finally {
+    await n.destroy();
+    // The harness puts back the environment it found; the commands read this one.
+    vi.stubEnv("DB_DIALECT", dialect);
+    vi.stubEnv("DATABASE_URL", url);
+    _resetEnvCache();
+  }
+}
+
+/** Chooses `userId` as the person the command line acts as here, as `nextly whoami --set` does. */
+async function choose(userId: "ada" | "ed"): Promise<void> {
+  const folder = process.cwd();
+  await writeOwnerChoice(
+    state.owners,
+    await ownerKey(folder, databaseIn(folder)),
+    { userId, email: `${userId}@example.test` }
+  );
+}
+
+/** What a run printed, and how it ended. */
+interface Ran {
+  code: number;
+  out: string;
+  /** The one JSON document on standard output, under `--json`. */
+  document: JsonDocument<unknown> | undefined;
+}
+
+/**
+ * `nextly <args>` through `program` (the program with `operations` built onto it, or the
+ * default one): its exit code, what it printed and its JSON document.
+ */
+async function nextly(
+  args: string[],
+  operations?: readonly OperationDefinition[]
+): Promise<Ran> {
+  const printed: string[] = [];
+  const stdout: string[] = [];
+  const keep = (...parts: unknown[]) => {
+    printed.push(parts.map(String).join(" "));
+  };
+  vi.spyOn(console, "log").mockImplementation(keep);
+  vi.spyOn(console, "error").mockImplementation(keep);
+  vi.spyOn(console, "warn").mockImplementation(keep);
+  vi.spyOn(process.stdout, "write").mockImplementation(
+    (chunk: unknown, ...rest: unknown[]) => {
+      stdout.push(String(chunk));
+      // A write waited on is told it is done.
+      const done = rest.find(each => typeof each === "function");
+      if (typeof done === "function") (done as () => void)();
+      return true;
+    }
+  );
+  vi.spyOn(process.stderr, "write").mockImplementation(chunk => {
+    keep(chunk);
+    return true;
+  });
+  // The first exit ends a real process, whatever a command's own catch would do with the throw
+  // that stands in for it here.
+  const exits: (number | undefined)[] = [];
+  vi.spyOn(process, "exit").mockImplementation(code => {
+    exits.push(typeof code === "number" ? code : undefined);
+    throw new Exited(typeof code === "number" ? code : undefined);
+  });
+  const program = createProgram({
+    beforeAction: () => loadCliEnvironment(undefined, state.home),
+    ...(operations === undefined ? {} : { operations }),
+  });
+  program.exitOverride();
+  let code = 0;
+  try {
+    await program.parseAsync(["node", "nextly", ...args]);
+    code = typeof process.exitCode === "number" ? process.exitCode : 0;
+  } catch (error) {
+    if (!(error instanceof Exited)) throw error;
+    code = exits[0] ?? 0;
+  } finally {
+    process.exitCode = undefined;
+    vi.restoreAllMocks();
+  }
+  const written = stdout.join("").trim();
+  return {
+    code,
+    out: [...printed, written].join("\n"),
+    document:
+      args.includes("--json") && written.length > 0
+        ? (JSON.parse(written) as JsonDocument<unknown>)
+        : undefined,
+  };
+}
+
+/** A connection of the test's own to the commands' database. */
+async function ownConnection(dialect: TestDialect): Promise<DrizzleAdapter> {
+  return (await createAdapter({
+    type: dialect,
+    url: process.env.DATABASE_URL,
+  } as Parameters<typeof createAdapter>[0])) as unknown as DrizzleAdapter;
+}
+
+/** The posts as stored, read through a connection of the test's own. */
+async function posts(
+  dialect: TestDialect
+): Promise<{ title: unknown; state: unknown }[]> {
+  const adapter = await ownConnection(dialect);
+  try {
+    const rows = await adapter.executeQuery<{ title: unknown; state: unknown }>(
+      "SELECT title, state FROM dc_opld_fixture_posts"
+    );
+    return rows
+      .map(row => ({ title: row.title, state: row.state }))
+      .sort((a, b) => String(a.title).localeCompare(String(b.title)));
+  } finally {
+    await adapter.disconnect();
+  }
+}
+
+/**
+ * A recorder of every statement the dialect's driver is handed, by any connection: installed on
+ * the driver through a connection of the test's own, which is closed at once, so what it records
+ * is the command's.
+ */
+async function recorderFor(dialect: TestDialect) {
+  const probe = await ownConnection(dialect);
+  try {
+    return await recordStatements(probe, dialect);
+  } finally {
+    await probe.disconnect();
+  }
+}
+
+describe.each(getConfiguredTestDialects())(
+  "a listed operation run as a command (%s)",
+  (dialect: TestDialect) => {
+    let fixtures: LocalFixtures;
+    let operations: OperationDefinition[];
+
+    beforeEach(() => {
+      fixtures = localFixtures();
+      operations = Object.values(fixtures);
+    });
+
+    it("runs a list, a create from its flags and a change, as the chosen person on the local door", async () => {
+      const { postId } = await install(dialect);
+      await choose("ada");
+
+      const listed = await nextly(
+        ["fixture-posts", "list", "--json"],
+        operations
+      );
+      expect(listed.code, listed.out).toBe(0);
+      expect(listed.document).toMatchObject({
+        schema: "nextly.fixture-posts.list/1",
+        command: "fixture-posts list",
+        operation: "fixture-posts.list",
+        ok: true,
+        exitCode: 0,
+        target: { door: "local", place: "local" },
+        actor: { person: "Ada" },
+        result: { items: [{ title: "Spring menu", state: "draft" }] },
+        errors: [],
+      });
+
+      const created = await nextly(
+        ["fixture-posts", "create", "--title", "Summer", "--json"],
+        operations
+      );
+      expect(created.code, created.out).toBe(0);
+      expect(created.document).toMatchObject({
+        operation: "fixture-posts.create",
+        actor: { person: "Ada" },
+        result: { title: "Summer" },
+        plan: { level: "draft", steps: ['Create "Summer"'] },
+      });
+
+      const fromData = await nextly(
+        ["fixture-posts", "create", "--data", '{"title":"Autumn"}', "--json"],
+        operations
+      );
+      expect(fromData.code, fromData.out).toBe(0);
+      expect(fromData.document).toMatchObject({ result: { title: "Autumn" } });
+
+      const featured = await nextly(
+        ["fixture-posts", "feature", "--id", postId, "--json"],
+        operations
+      );
+      expect(featured.code, featured.out).toBe(0);
+      expect(featured.document).toMatchObject({
+        result: { state: "featured" },
+        plan: { level: "change" },
+      });
+
+      expect(await posts(dialect)).toEqual([
+        { title: "Autumn", state: null },
+        { title: "Spring menu", state: "featured" },
+        { title: "Summer", state: null },
+      ]);
+    });
+
+    it("answers a dry run with the plan, writing nothing but the boot's schema lock from its first connection to its last", async () => {
+      const { postId } = await install(dialect);
+      await choose("ada");
+
+      const recorder = await recorderFor(dialect);
+      let dry: Ran;
+      try {
+        dry = await nextly(
+          ["fixture-posts", "feature", "--id", postId, "--dry-run", "--json"],
+          operations
+        );
+      } finally {
+        recorder.uninstall();
+      }
+
+      expect(dry.code, dry.out).toBe(0);
+      expect(dry.document).toMatchObject({
+        operation: "fixture-posts.feature",
+        ok: true,
+        actor: { person: "Ada" },
+        result: null,
+        plan: { level: "change", steps: ['Feature "Spring menu"'] },
+      });
+      expect(dry.document?.plan?.fingerprint).toMatch(/^sha256:/);
+      expect(spiesOf(fixtures.feature).plan).toHaveBeenCalledTimes(1);
+      expect(spiesOf(fixtures.feature).run).not.toHaveBeenCalled();
+      // The instrument saw the run: its reads of the post are there.
+      expect(
+        recorder.statements.some(text => /opld_fixture_posts/.test(text))
+      ).toBe(true);
+      // The only writes are the boot's hold of the schema lock, as every command that boots the
+      // site in development takes it around its schema sync, which finds the schema in step here.
+      // Nothing the operation reads or plans on is written.
+      expect(
+        recorder.statements.filter(
+          text => WRITES.test(text) && !BOOT_LOCK.test(text)
+        )
+      ).toEqual([]);
+      expect(await posts(dialect)).toEqual([
+        { title: "Spring menu", state: "draft" },
+      ]);
+    });
+
+    it("refuses an editor what they lack, exit 2, naming the permission, with nothing changed", async () => {
+      await install(dialect);
+      await choose("ed");
+
+      const refused = await nextly(
+        ["fixture-settings", "set", "--title", "Corner", "--json"],
+        operations
+      );
+
+      expect(refused.code, refused.out).toBe(2);
+      expect(refused.document).toMatchObject({
+        operation: "fixture-settings.set",
+        ok: false,
+        exitCode: 2,
+        actor: { person: "Ed" },
+        plan: null,
+        result: null,
+        errors: [{ code: "ACTING_PERSON_NOT_PERMITTED" }],
+      });
+      expect(refused.document?.errors[0]?.message).toContain(
+        "`update-settings`"
+      );
+      expect(spiesOf(fixtures.settings).plan).not.toHaveBeenCalled();
+      expect(spiesOf(fixtures.settings).run).not.toHaveBeenCalled();
+      expect(await posts(dialect)).toEqual([
+        { title: "Spring menu", state: "draft" },
+      ]);
+
+      // The control: what the editor holds runs, through the same gate.
+      const read = await nextly(
+        ["fixture-posts", "list", "--json"],
+        operations
+      );
+      expect(read.code, read.out).toBe(0);
+      expect(read.document).toMatchObject({ actor: { person: "Ed" } });
+    });
+
+    it("refuses input the operation's schema does not take, exit 1, calling nothing", async () => {
+      await install(dialect);
+      await choose("ada");
+
+      const missing = await nextly(
+        ["fixture-posts", "create", "--json"],
+        operations
+      );
+
+      expect(missing.code, missing.out).toBe(1);
+      expect(missing.document).toMatchObject({
+        ok: false,
+        exitCode: 1,
+        errors: [{ code: "INPUT_REFUSED" }],
+      });
+      expect(missing.document?.errors[0]?.message).toContain("title");
+      expect(spiesOf(fixtures.create).plan).not.toHaveBeenCalled();
+      expect(spiesOf(fixtures.create).run).not.toHaveBeenCalled();
+    });
+
+    it("builds the default program's commands from core's list", async () => {
+      await install(dialect);
+      await choose("ada");
+      state.core = operations;
+
+      const listed = await nextly(["fixture-posts", "list", "--json"]);
+
+      expect(listed.code, listed.out).toBe(0);
+      expect(listed.document).toMatchObject({
+        operation: "fixture-posts.list",
+        actor: { person: "Ada" },
+        result: { items: [{ title: "Spring menu", state: "draft" }] },
+      });
+      expect(spiesOf(fixtures.list).run).toHaveBeenCalledTimes(1);
+    });
+  }
+);

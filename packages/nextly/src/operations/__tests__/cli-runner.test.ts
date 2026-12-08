@@ -1,0 +1,273 @@
+/**
+ * The command line's runner refuses, before it reads anything, a run it can't take: the project's
+ * configuration is never loaded and no database is opened.
+ *
+ * - `--site` on a command whose operation runs through the site's command door: this version
+ *   can't reach it, exit 1;
+ * - a database not on this machine, outside a deploy pipeline: refused naming `--site`, exit 2;
+ *   in a deploy pipeline, an operation not on the deploy door is refused naming its doors, exit 2,
+ *   and one on it can't be reached yet, exit 1;
+ * - a command whose operation does not run on this machine, typed without `--site`: refused
+ *   naming its doors, exit 2;
+ * - input flags that can't be taken (`--data` that is not one JSON object, a field the input does
+ *   not take, a field given twice): exit 1.
+ *
+ * What separates a correct runner from a plausible broken one: a live database reached as if it
+ * were on this machine (the configuration is loaded and the database opened), `--site` taken as
+ * the local door, and bad input sent on to the database before the schema could refuse it.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
+
+import { loadCliEnvironment } from "../../cli/environment";
+import { createProgram } from "../../cli/program";
+import type { JsonDocument } from "../../cli/render/json-document";
+import { _resetEnvCache } from "../../shared/lib/env";
+import type { OperationDefinition } from "../definition";
+
+import { readOperation, writeOperation } from "./fixtures";
+
+/** What the runner reached for, and whether the run is in a deploy pipeline. */
+const reached = vi.hoisted(() => ({
+  config: 0,
+  database: 0,
+  deploy: false,
+}));
+
+vi.mock("../../cli/utils/config-loader", async importOriginal => ({
+  ...(await importOriginal<typeof import("../../cli/utils/config-loader")>()),
+  loadConfig: () => {
+    reached.config += 1;
+    return Promise.reject(new Error("the configuration was loaded"));
+  },
+}));
+
+vi.mock("../../cli/utils/adapter", async importOriginal => ({
+  ...(await importOriginal<typeof import("../../cli/utils/adapter")>()),
+  createCliAdapter: () => {
+    reached.database += 1;
+    return Promise.reject(new Error("a database was opened"));
+  },
+}));
+
+vi.mock("@nextlyhq/telemetry/ci", () => ({
+  detectIsCi: () => reached.deploy,
+}));
+
+// A run reaches the program's telemetry hook; nothing here is reported. Every run is a person's.
+vi.mock("@nextlyhq/telemetry", () => ({
+  init: async () => {},
+  capture: () => {},
+  shutdown: async () => {},
+  classifyError: () => "other",
+  detectAgent: () => ({ run_by: "person" }),
+}));
+
+/** `process.exit`, stopped: the test's run ends where the command's would. */
+class Exited extends Error {
+  constructor(readonly code: number | undefined) {
+    super(`process.exit(${String(code)})`);
+  }
+}
+
+const LOCAL_DATABASE = "file:./data/nextly.db";
+const LIVE_DATABASE = "postgres://shop:hunter2@db.example.com:5432/shop";
+
+/** A list on this machine and through the site's command door. */
+const LIST = readOperation({
+  id: "widgets.list",
+  command: ["widgets", "list"],
+  permission: { kind: "permission", name: "read-widgets" },
+});
+/** A write with fields a flag can carry. */
+const CREATE = writeOperation({
+  id: "widgets.create",
+  command: ["widgets", "create"],
+  input: z.object({ title: z.string(), count: z.number().optional() }),
+  examples: [{ summary: "A widget", input: { title: "Lamp" } }],
+  permission: { kind: "permission", name: "create-widgets" },
+});
+/** A read through the site's command door alone. */
+const REMOTE = readOperation({
+  id: "widgets.audit",
+  command: ["widgets", "audit"],
+  doors: ["site"],
+  permission: { kind: "permission", name: "read-widgets" },
+});
+/** A read on this machine and in a deploy pipeline: one of the few the deploy door runs. */
+const STATUS = readOperation({
+  id: "migrations.status",
+  command: ["migrations", "status"],
+  doors: ["local", "deploy"],
+  permission: { kind: "maintenance", reason: "Reads the schema's state" },
+});
+const OPERATIONS: OperationDefinition[] = [LIST, CREATE, REMOTE, STATUS];
+
+beforeEach(() => {
+  reached.config = 0;
+  reached.database = 0;
+  reached.deploy = false;
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  _resetEnvCache();
+});
+
+/** `nextly <args> --json` against `database`: its exit code and its one document. */
+async function nextly(
+  args: string[],
+  database: string = LOCAL_DATABASE
+): Promise<{ code: number; document: JsonDocument<unknown> }> {
+  vi.stubEnv("DATABASE_URL", database);
+  vi.stubEnv(
+    "DB_DIALECT",
+    database.startsWith("file:") ? "sqlite" : "postgresql"
+  );
+  _resetEnvCache();
+  const stdout: string[] = [];
+  vi.spyOn(process.stdout, "write").mockImplementation(
+    (chunk: unknown, ...rest: unknown[]) => {
+      stdout.push(String(chunk));
+      const done = rest.find(each => typeof each === "function");
+      if (typeof done === "function") (done as () => void)();
+      return true;
+    }
+  );
+  vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const exits: (number | undefined)[] = [];
+  vi.spyOn(process, "exit").mockImplementation(code => {
+    exits.push(typeof code === "number" ? code : undefined);
+    throw new Exited(typeof code === "number" ? code : undefined);
+  });
+  const program = createProgram({
+    operations: OPERATIONS,
+    beforeAction: () => loadCliEnvironment(undefined, process.cwd()),
+  });
+  program.exitOverride();
+  let code = 0;
+  try {
+    await program.parseAsync(["node", "nextly", ...args, "--json"]);
+  } catch (error) {
+    if (!(error instanceof Exited)) throw error;
+    code = exits[0] ?? 0;
+  } finally {
+    vi.restoreAllMocks();
+  }
+  return {
+    code,
+    document: JSON.parse(stdout.join("")) as JsonDocument<unknown>,
+  };
+}
+
+/** The first error's code and next step. */
+function firstError(document: JsonDocument<unknown>) {
+  return { code: document.errors[0]?.code, next: document.errors[0]?.next };
+}
+
+/** Nothing was read: no configuration loaded, no database opened. */
+function readNothing(): void {
+  expect(reached).toMatchObject({ config: 0, database: 0 });
+}
+
+describe("the runner's door", () => {
+  it("can't reach a saved site yet: exit 1, nothing read", async () => {
+    const { code, document } = await nextly([
+      "widgets",
+      "list",
+      "--site",
+      "live",
+    ]);
+    expect(code).toBe(1);
+    expect(document).toMatchObject({
+      ok: false,
+      exitCode: 1,
+      target: { door: "site" },
+    });
+    expect(firstError(document).code).toBe("OPERATION_DOOR_NOT_AVAILABLE");
+    readNothing();
+  });
+
+  it("refuses a live database outside a deploy pipeline, naming --site: exit 2, nothing read", async () => {
+    const { code, document } = await nextly(["widgets", "list"], LIVE_DATABASE);
+    expect(code).toBe(2);
+    expect(firstError(document)).toMatchObject({
+      code: "OPERATION_LIVE_DATABASE_REFUSED",
+      next: expect.stringContaining("nextly widgets list --site <name>"),
+    });
+    // The database as its line names it, never the password.
+    expect(JSON.stringify(document)).not.toContain("hunter2");
+    readNothing();
+  });
+
+  it("names no --site for a live database where the operation is not on the site door", async () => {
+    const { code, document } = await nextly(
+      ["migrations", "status"],
+      LIVE_DATABASE
+    );
+    expect(code).toBe(2);
+    expect(firstError(document).code).toBe("OPERATION_LIVE_DATABASE_REFUSED");
+    expect(firstError(document).next).not.toContain("--site");
+    readNothing();
+  });
+
+  it("in a deploy pipeline refuses an operation not on the deploy door, exit 2, and can't reach one on it yet, exit 1", async () => {
+    reached.deploy = true;
+    const off = await nextly(["widgets", "list"], LIVE_DATABASE);
+    expect(off.code).toBe(2);
+    expect(firstError(off.document).code).toBe("OPERATION_DOOR_REFUSED");
+    expect(off.document.target).toMatchObject({ door: "deploy" });
+
+    const on = await nextly(["migrations", "status"], LIVE_DATABASE);
+    expect(on.code).toBe(1);
+    expect(firstError(on.document).code).toBe("OPERATION_DOOR_NOT_AVAILABLE");
+    readNothing();
+  });
+
+  it("refuses on this machine an operation only the site's door runs: exit 2, nothing read", async () => {
+    const { code, document } = await nextly(["widgets", "audit"]);
+    expect(code).toBe(2);
+    expect(firstError(document)).toMatchObject({
+      code: "OPERATION_DOOR_REFUSED",
+      next: expect.stringContaining("--site"),
+    });
+    readNothing();
+  });
+
+  it("goes on to the project and its database on this machine (the control)", async () => {
+    const { code } = await nextly(["widgets", "list"]);
+    // The stand-in loader refuses, so the run ends as one that could not run.
+    expect(code).toBe(1);
+    expect(reached.config).toBe(1);
+  });
+});
+
+describe("the runner's input", () => {
+  it.each([
+    [["--data", "{title"], "not valid JSON"],
+    [["--data", '["Lamp"]'], "one JSON object"],
+    [["--data", '{"titel":"Lamp"}'], '"titel"'],
+    [["--data", '{"title":"Lamp"}', "--title", "Desk"], '"title"'],
+  ])("refuses %j before anything is read: exit 1", async (flags, says) => {
+    const { code, document } = await nextly(["widgets", "create", ...flags]);
+    expect(code).toBe(1);
+    expect(firstError(document).code).toBe("INPUT_REFUSED");
+    expect(document.errors[0]?.message).toContain(says);
+    readNothing();
+  });
+
+  it("takes well-formed input flags on to the project (the control)", async () => {
+    const { code } = await nextly([
+      "widgets",
+      "create",
+      "--title",
+      "Lamp",
+      "--count",
+      "2",
+    ]);
+    expect(code).toBe(1);
+    expect(reached.config).toBe(1);
+  });
+});

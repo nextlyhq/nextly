@@ -5,7 +5,9 @@
  *
  * Each ends the run with exit 2: something named has to be fixed or allowed first, and asking
  * again unchanged gives the same answer. Each comes before anything is changed, except the run
- * stopped at a changed target, which says what it kept.
+ * stopped at a changed target, which says what it kept. The one exception to exit 2 is a door the
+ * command line can't reach yet (`OPERATION_DOOR_NOT_AVAILABLE`), which ends with 1: nothing the
+ * person can change makes it run.
  *
  * @module cli/errors/areas/operations
  * @experimental
@@ -39,6 +41,14 @@ export const OPERATION_CODES = defineCodes({
   OPERATION_PLAN_CHANGED: {
     cause:
       "What a run bound to a plan would change, or set off, has changed since the plan was made, so nothing was changed.",
+  },
+  OPERATION_LIVE_DATABASE_REFUSED: {
+    cause:
+      "A command from the operation list was asked to work on a database that is not on this machine, outside a deploy pipeline and without `--site`, so it was refused before anything was read or changed.",
+  },
+  OPERATION_DOOR_NOT_AVAILABLE: {
+    cause:
+      "The operation runs through a door this version of Nextly can't reach from the command line yet, so nothing was read or changed.",
   },
 });
 
@@ -163,5 +173,49 @@ export function operationStoppedAtChangedTarget(
     what: `\`${commandLine(command)}\` stopped at a write whose target had changed since its plan was made. Writes it made before that one were kept.`,
     why: "The service that owns the data checks, inside its own transaction, that what a write changes is still as the plan read it; someone changed it after the plan.",
     next: `Read the fresh plan where one is returned, or ask for one with \`${commandLine(command)} --dry-run\`, then check what the run already changed before asking for it again.`,
+  });
+}
+
+/**
+ * `command` was asked to work on `database`, which is not on this machine, outside a deploy
+ * pipeline and with no `--site`: a command from the operation list reaches a live site only
+ * through its command door. `onSiteDoor` says whether `--site` would reach it.
+ */
+export function operationLiveDatabaseRefused(
+  command: readonly string[],
+  database: string,
+  onSiteDoor: boolean
+): CliError {
+  const line = commandLine(command);
+  return new CliError("OPERATION_LIVE_DATABASE_REFUSED", {
+    what: `\`${line}\` would work on ${database}, which is not on this machine. Nothing was read or changed.`,
+    why: "On this machine a command acts as its local owner, on a database on this machine; a live site is reached only through its command door, as the person signed in there, or from its deploy pipeline.",
+    next: onSiteDoor
+      ? `Run \`${line} --site <name>\` to reach the site through its command door, or point DATABASE_URL at a database on this machine.`
+      : `It runs only on this machine: point DATABASE_URL at a database on this machine, then run \`${line}\` again.`,
+    context: { database, onSiteDoor },
+  });
+}
+
+/**
+ * `command` was asked for through `door`, which it runs on, and which this version's command line
+ * can't reach yet.
+ */
+export function operationDoorNotAvailable(
+  command: readonly string[],
+  door: Door
+): CliError {
+  const line = commandLine(command);
+  return new CliError("OPERATION_DOOR_NOT_AVAILABLE", {
+    what: `\`${line}\` can't run ${DOOR_WORDS[door]} from this version of Nextly's command line yet. Nothing was read or changed.`,
+    why:
+      door === "site"
+        ? "Reaching a saved site through its command door needs the site door, which this version does not have."
+        : "Running as the deployment in a deploy pipeline needs the deployment's own identity, which this version does not have.",
+    next:
+      door === "site"
+        ? `Where \`${line}\` also runs on this machine, run it there without --site; otherwise wait for a version of Nextly that reaches saved sites.`
+        : `Where \`${line}\` also runs on this machine, run it against a database there; otherwise wait for a version of Nextly that runs it in a deploy pipeline.`,
+    context: { door },
   });
 }

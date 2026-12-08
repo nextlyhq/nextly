@@ -16,6 +16,8 @@ import {
   setCancelEndsRun,
   setNonInteractive,
 } from "../domains/schema/migrate/can-prompt";
+import { CORE_OPERATIONS } from "../operations/core";
+import type { OperationDefinition } from "../operations/definition";
 import { getCoreVersion } from "../plugins/core-version";
 
 import { registerAddCommand } from "./commands/add.command";
@@ -61,6 +63,7 @@ import { CLI_MODES, setModeLineWriter } from "./environment";
 import { addExitCodesHelp } from "./exit-codes";
 import { declareFirstLine, ownLine, printFirstLine } from "./first-line";
 import { beginLocalOwnerRun } from "./local-owner/setup-only";
+import { addOperationCommands } from "./render/build";
 import { outputModeOf } from "./render/output-mode";
 import { agentDetectedIn, jsonHintFor, promptsOff } from "./render/terminal";
 import { refuseHelpForUnknownCommands } from "./unknown-command-help";
@@ -107,6 +110,11 @@ export interface ProgramOptions {
    * `--version`, an unknown command) reads none.
    */
   beforeAction?: (program: Command) => void | Promise<void>;
+  /**
+   * The operations the program builds commands from: core's list unless given. Only a test
+   * gives another, to run a listed operation end to end while core's list is empty.
+   */
+  operations?: readonly OperationDefinition[];
 }
 
 /**
@@ -180,6 +188,14 @@ ${pc.bold("Documentation:")}
 
   // Register all commands
   registerCommands(program);
+  // Then a command for each operation on the list, run through the one run path as the person
+  // the command line acts as. The runner loads only when a built command runs.
+  const operations = options.operations ?? CORE_OPERATIONS;
+  addOperationCommands(program, operations, () =>
+    import("../operations/run/cli").then(runner =>
+      runner.operationCommandRunner(operations)
+    )
+  );
   // Then end the program's help and every command's with what its exit
   // status means: last, so the block follows any help text added before it.
   addExitCodesHelp(program);
