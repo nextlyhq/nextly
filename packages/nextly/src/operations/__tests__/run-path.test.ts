@@ -573,6 +573,29 @@ describe("the site's data handed to the operation's code", () => {
     expect(spiesOf(fixtures.types).run.mock.calls[0][0].site).toBeNull();
   });
 
+  it("gives schema upkeep a handle that is not a thenable either", async () => {
+    // A handle with a `then` of its own: the view must hide it, or awaiting
+    // the handle would give whatever that `then` hands over.
+    const nextly = {
+      find: () => Promise.resolve([]),
+      then: (resolve: (value: unknown) => void) => resolve("not the handle"),
+    } as unknown as Nextly;
+    let same: boolean | undefined;
+    spiesOf(fixtures.migrate).run.mockImplementationOnce(async context => {
+      same = (await context.site.nextly) === context.site.nextly;
+      return { applied: 0 };
+    });
+    const outcome = await list.run(
+      { operation: "migrate", input: {}, door: "local", caller: NO_ONE },
+      {
+        approval: recordingRules(world),
+        site: { forAccess: () => ({ nextly }) },
+      }
+    );
+    expect(outcome).toMatchObject({ status: "done" });
+    expect(same).toBe(true);
+  });
+
   it("is never asked for before the access is decided, nor for a refused run", async () => {
     const site = recordingSite();
     await list.run(
@@ -622,7 +645,13 @@ describe("the site's data as a boundary, not a default", () => {
         delete: method("delete"),
         updateSingle: method("updateSingle"),
         users: { find: method("users.find"), create: method("users.create") },
-        media: { find: method("media.find"), upload: method("media.upload") },
+        // Built as the Direct API builds its namespaces: an object literal,
+        // which inherits Object.prototype's functions.
+        media: {
+          find: method("media.find"),
+          upload: method("media.upload"),
+          folders: { create: method("media.folders.create") },
+        },
         notices: { find: method("notices.find") },
         releases: { find: method("releases.find") },
         findSingle: method("findSingle"),
@@ -815,6 +844,99 @@ describe("the site's data as a boundary, not a default", () => {
     expect(outcome).toMatchObject({ status: "failed", exitCode: 1 });
     expect((outcome.error as NextlyError).code).toBe("FORBIDDEN");
     expect(fake.calls).toEqual([]);
+  });
+
+  it.each([
+    "actor",
+    "apiKeyId",
+    "fieldAccessUser",
+    "trusted",
+    "authenticatedScope",
+    "request",
+  ])("refuses a call carrying `%s` during a person's run", async key => {
+    const fake = fakeNextly();
+    const outcome = await runWith(
+      fake.nextly,
+      () => Promise.resolve(),
+      n =>
+        n.update({
+          collection: "posts",
+          id: "128",
+          data: {},
+          ...({ [key]: { id: "someone" } } as Record<string, unknown>),
+        })
+    );
+    expect(outcome).toMatchObject({ status: "failed", exitCode: 1 });
+    expect(fake.calls).toEqual([]);
+  });
+
+  it.each([
+    "valueOf",
+    "toString",
+    "constructor",
+    "__proto__",
+    "hasOwnProperty",
+  ])(
+    "refuses a namespace's inherited `%s`, which would hand back the raw namespace",
+    async key => {
+      const fake = fakeNextly();
+      const outcome = await runWith(
+        fake.nextly,
+        () => Promise.resolve(),
+        n => {
+          const reached = (n.media as unknown as Record<string, unknown>)[key];
+          return Promise.resolve(
+            reached === undefined ? { id: "128" } : { reached: true }
+          );
+        }
+      );
+      expect(outcome).toMatchObject({ status: "failed", exitCode: 1 });
+      expect((outcome.error as NextlyError).code).toBe("FORBIDDEN");
+    }
+  );
+
+  it("holds a namespace's own nested namespace to the same rules", async () => {
+    const fake = fakeNextly();
+    const folders = (n: Nextly) =>
+      (
+        n.media as unknown as {
+          folders: { create(a: unknown): Promise<unknown> };
+        }
+      ).folders;
+    const ran = await runWith(
+      fake.nextly,
+      () => Promise.resolve(),
+      async n => {
+        await folders(n).create({ name: "Spring" });
+        return { id: "128" };
+      }
+    );
+    expect(ran).toMatchObject({ status: "done" });
+    expect(fake.calls.map(c => c.method)).toEqual(["media.folders.create"]);
+    const refused = await runWith(
+      fake.nextly,
+      () => Promise.resolve(),
+      n => folders(n).create({ name: "Spring", overrideAccess: true })
+    );
+    expect(refused).toMatchObject({ status: "failed", exitCode: 1 });
+    expect(fake.calls).toHaveLength(1);
+  });
+
+  it("is not a thenable: awaiting the handle gives the handle itself, while planning and running", async () => {
+    const fake = fakeNextly();
+    const seen: boolean[] = [];
+    const outcome = await runWith(
+      fake.nextly,
+      async n => {
+        seen.push((await n) === n);
+      },
+      async n => {
+        seen.push((await n) === n);
+        return { id: "128" };
+      }
+    );
+    expect(outcome).toMatchObject({ status: "done" });
+    expect(seen).toEqual([true, true]);
   });
 
   it("lets a person's run use what the list names, at the top and in a namespace (control)", async () => {

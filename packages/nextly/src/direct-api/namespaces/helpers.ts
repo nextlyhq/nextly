@@ -241,6 +241,30 @@ export function directApiActor(
 /**
  * Every field a service needs to decide whether this caller may see a row.
  */
+/**
+ * Every option of a Direct API call that says who is calling, under which
+ * key, as which plugin person or account, or with what trust: the keys
+ * `accessOptions` and `suppliedByCall` read for a call's access, and those a
+ * namespace reads for the account it acts for (`principal`, `userId`,
+ * `apiKeyId`, `authenticatedScope`). The one list of them: a handle that
+ * names its caller itself refuses a call carrying any of these.
+ *
+ * @experimental
+ */
+export const CALLER_OPTION_KEYS: readonly string[] = Object.freeze([
+  "user",
+  "overrideAccess",
+  "enforceFieldAccess",
+  "fieldAccessUser",
+  "trusted",
+  "actor",
+  "request",
+  "principal",
+  "userId",
+  "apiKeyId",
+  "authenticatedScope",
+]);
+
 export interface AccessOptions {
   user?: UserContext;
   overrideAccess?: boolean;

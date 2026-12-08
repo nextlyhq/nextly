@@ -234,6 +234,22 @@ describe.each(getConfiguredTestDialects())("the local door (%s)", dialect => {
     });
   });
 
+  it("keeps the real Direct API's namespaces from handing themselves back unbounded", async () => {
+    const { list, fixtures, ed } = await install(dialect);
+    for (const key of ["valueOf", "constructor", "hasOwnProperty"]) {
+      spiesOf(fixtures.peek).run.mockImplementationOnce(context => {
+        const media = context.site.nextly.media as unknown as Record<
+          string,
+          unknown
+        >;
+        return Promise.resolve({ items: [typeof media[key]] });
+      });
+      const outcome = await local(list, fixtures.peek.id, {}, ed);
+      expect(outcome, key).toMatchObject({ status: "failed", exitCode: 1 });
+      expect((outcome.error as { code?: string }).code, key).toBe("FORBIDDEN");
+    }
+  });
+
   it("makes a dry run of every writing operation without one statement that writes", async () => {
     const { n, adapter, list, postId, ada } = await install(dialect);
     const inputs: Record<string, unknown> = {

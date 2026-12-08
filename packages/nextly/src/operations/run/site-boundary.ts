@@ -8,9 +8,14 @@
  *   every other property (its own services among them, which check no one)
  *   is refused;
  * - while planning, only reads;
- * - for a person's run, a call that carries `user`, `userId`, `principal`
- *   or `overrideAccess` at all is refused: the handle names the caller
- *   itself, and no call may name anyone, or ask for trust;
+ * - a namespace answers only its own keys, a namespace within it held the
+ *   same way: anything it inherits (`valueOf`, `constructor`, ...) is
+ *   refused, since one of those hands back the namespace itself;
+ * - for a person's run, a call that carries any key the Direct API reads for
+ *   its caller (`CALLER_OPTION_KEYS`: `user`, `actor`, `trusted`,
+ *   `overrideAccess`, ...) is refused: the handle names the caller itself;
+ * - no handle is a thenable: `then` reads as undefined, so awaiting one gives
+ *   the handle itself;
  * - a write of the entry or Single the plan read is handed the version the
  *   plan read, and may not ask to overwrite whatever is stored, so the
  *   owning service refuses it inside its own transaction when the target
@@ -22,6 +27,7 @@
  * @module operations/run/site-boundary
  * @experimental
  */
+import { CALLER_OPTION_KEYS } from "../../direct-api/namespaces/helpers";
 import { NextlyError } from "../../errors/nextly-error";
 import type {
   OperationAccess,
@@ -79,13 +85,6 @@ const NAMESPACE_READS: ReadonlySet<string> = new Set([
   "get",
 ]);
 
-/**
- * The keys that name a caller, an account to act for, or ask for trust:
- * never a call's own to give. `userId` names the account some namespaces act
- * for in place of the instance's person.
- */
-const CALLER_KEYS = ["user", "userId", "principal", "overrideAccess"] as const;
-
 /** What the boundary holds the handle to. */
 interface Bounds {
   readonly phase: "plan" | "run";
@@ -140,7 +139,7 @@ function refusalOf(
   if (!isRecord(args)) return undefined;
   if (
     bounds.access.kind === "person" &&
-    CALLER_KEYS.some(key => Object.hasOwn(args, key))
+    CALLER_OPTION_KEYS.some(key => Object.hasOwn(args, key))
   ) {
     return "a person's run names no caller and asks for no trust: the handle does";
   }
@@ -203,8 +202,10 @@ function viewOf<T extends object>(
   return new Proxy(Object.create(null) as T, {
     get(_blank, key) {
       // Symbols are how the language itself looks a value over (printing,
-      // iteration): nothing the operation can call.
-      return typeof key === "string" ? answer(key) : undefined;
+      // iteration): nothing the operation can call. `then` reads as nothing,
+      // so a handle is never taken for a promise when it is awaited.
+      if (typeof key !== "string" || key === "then") return undefined;
+      return answer(key);
     },
     set: (_blank, key) => fixed(key),
     defineProperty: (_blank, key) => fixed(key),
@@ -219,8 +220,16 @@ function boundedNamespace(
   path: string
 ): object {
   return viewOf(key => {
-    const value: unknown = Reflect.get(namespace, key, namespace);
     const call = `${path}.${key}`;
+    // Only the namespace's own keys: what it inherits (`valueOf`,
+    // `constructor`, `__proto__`) could hand back the namespace unbounded.
+    if (!Object.hasOwn(namespace, key)) {
+      throw refused("not one of the namespace's own calls", call);
+    }
+    const value: unknown = Reflect.get(namespace, key, namespace);
+    if (isRecord(value) && typeof value !== "function") {
+      return boundedNamespace(value, bounds, call);
+    }
     if (typeof value !== "function") {
       if (listed(bounds)) throw refused("not on the list", call);
       return value;
