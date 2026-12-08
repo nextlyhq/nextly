@@ -1153,6 +1153,18 @@ describe.each(getConfiguredTestDialects())(
       expect(await needsAttention(admin)).toBeNull();
       await checkAt(new Date(Date.now() + 16 * MINUTE));
       expect(await openAlertOf(t, admin)).toBeDefined();
+
+      // Due at once all the same: the next jobs run sends it.
+      await trigger(t);
+      expect(calls).toHaveLength(1);
+      const [sent] = await t.adapter.select<{ state: string }>(
+        EMAIL_QUEUE_TABLE,
+        {
+          columns: ["state"],
+          where: { and: [{ column: "id", op: "=", value: id }] },
+        }
+      );
+      expect(sent?.state).toBe("sent");
     });
 
     it("ends an outage at once when an email goes out while a failing check is still deciding", async () => {
