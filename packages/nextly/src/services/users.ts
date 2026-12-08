@@ -259,9 +259,11 @@ export class UsersService extends BaseService {
       name?: string;
       image?: string;
       interfaceLanguage?: string | null;
-    }
+    },
+    // Who the request authenticated as, for the edit's security row.
+    by?: SecurityActor
   ): Promise<GetUserResponse> {
-    return this.accountService.updateCurrentUser(userId, changes);
+    return this.accountService.updateCurrentUser(userId, changes, by);
   }
 
   // ========================================
@@ -276,9 +278,11 @@ export class UsersService extends BaseService {
    */
   async updatePasswordHash(
     userId: number | string,
-    passwordHash: string
+    passwordHash: string,
+    // Who set it, named by its security row; none for trusted server code.
+    by?: SecurityActor
   ): Promise<void> {
-    return this.accountService.updatePasswordHash(userId, passwordHash);
+    return this.accountService.updatePasswordHash(userId, passwordHash, by);
   }
 
   /**

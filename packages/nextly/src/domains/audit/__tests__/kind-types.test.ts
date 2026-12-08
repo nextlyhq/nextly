@@ -15,6 +15,8 @@ import { EMAIL_PROVIDER_ACTIVITY_COLLECTION } from "../../email/provider-activit
 import { EMAIL_TEMPLATE_ACTIVITY_COLLECTION } from "../../email/template-activity";
 import { PLUGIN_SETTINGS_ACTIVITY_COLLECTION } from "../../plugins/settings-activity";
 import { RELEASE_ACTIVITY_COLLECTION } from "../../releases/release-activity";
+import { SCHEMA_ACTIVITY_COLLECTION } from "../../schema/builder-save/schema-activity";
+import { WEBHOOK_ACTIVITY_COLLECTION } from "../../webhooks/webhook-activity";
 import { WORKFLOW_SETTINGS_ACTIVITY_COLLECTION } from "../../workflows/workflow-settings-api";
 import {
   ACTIVITY_TYPE_LABELS,
@@ -65,8 +67,8 @@ describe("the six Types", () => {
 describe("every core kind declares its Type and label", () => {
   it("walks a kind of every kind of row", () => {
     // The instrument's own control: a walk that found nothing would pass
-    // every case below.
-    expect(CORE_KINDS.length).toBe(Object.keys(SECURITY_KINDS).length + 7 + 2);
+    // every case below. Nine settings namespaces, two content kinds.
+    expect(CORE_KINDS.length).toBe(Object.keys(SECURITY_KINDS).length + 9 + 2);
   });
 
   it.each(CORE_KINDS)("%s has one of the six Types and a label", (_, d) => {
@@ -100,6 +102,9 @@ describe("every core kind declares its Type and label", () => {
     expect(SECURITY_KINDS["role-revoked"].type).toBe("people");
     expect(SECURITY_KINDS["user-deleted"].type).toBe("people");
     expect(SECURITY_KINDS["api-key-created"].type).toBe("people");
+    expect(SECURITY_KINDS["user-created"].type).toBe("people");
+    expect(SECURITY_KINDS["role-permissions-changed"].type).toBe("people");
+    expect(SETTINGS_ACTIVITY_KINDS.webhooks.type).toBe("settings");
     expect(SETTINGS_ACTIVITY_KINDS["email-providers"].type).toBe("settings");
     expect(SETTINGS_ACTIVITY_KINDS["email-deliveries"].type).toBe("data");
     expect(SETTINGS_ACTIVITY_KINDS["content-releases"].type).toBe("content");
@@ -117,6 +122,8 @@ describe("the lists read from the declarations", () => {
       WORKFLOW_SETTINGS_ACTIVITY_COLLECTION,
       RELEASE_ACTIVITY_COLLECTION,
       EMAIL_DELIVERY_ACTIVITY_COLLECTION,
+      WEBHOOK_ACTIVITY_COLLECTION,
+      SCHEMA_ACTIVITY_COLLECTION,
       SYSTEM_RUN_ACTIVITY_COLLECTION,
       BACKGROUND_JOB_ACTIVITY_COLLECTION,
     ]);
