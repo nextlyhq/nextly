@@ -147,27 +147,35 @@ const COLLECTION_WRITES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Why a write of the plan's target, or of its collection, is refused, or
- * undefined: a write of the plan's collection picks its entry by `id`, so the
- * target can't be written past its version by a `where`; and a write of the
- * target may neither overwrite whatever is stored nor name another version
- * than the plan read.
+ * Why a write of the plan's collection is refused, or undefined: it names its
+ * entry by `id`, so the plan's target can't be written past its version by
+ * a `where` or a list of ids.
  */
-function targetRefusal(
+function pickedOtherwise(
   bounds: Bounds,
   call: string,
   args: Record<string, unknown>
 ): string | undefined {
   const version = bounds.version;
-  if (
-    version !== undefined &&
-    "collection" in version &&
-    COLLECTION_WRITES.has(call) &&
-    args.collection === version.collection &&
-    !Object.hasOwn(args, "id")
-  ) {
-    return "a write of the plan's collection names its entry by id";
+  if (version === undefined || !("collection" in version)) return undefined;
+  if (!COLLECTION_WRITES.has(call) || args.collection !== version.collection) {
+    return undefined;
   }
+  return Object.hasOwn(args, "id")
+    ? undefined
+    : "a write of the plan's collection names its entry by id";
+}
+
+/**
+ * Why a write of the plan's own target is refused, or undefined: it may
+ * neither overwrite whatever is stored nor name another version than the
+ * plan read.
+ */
+function unversioned(
+  bounds: Bounds,
+  call: string,
+  args: Record<string, unknown>
+): string | undefined {
   const where = targetVersionIn(bounds, call, args);
   if (where === undefined || where === "none") return undefined;
   const carrier = where === "call" ? args : args.data;
@@ -175,10 +183,18 @@ function targetRefusal(
   if (Object.hasOwn(carrier, "_overwrite")) {
     return "a write of the plan's own target may not overwrite whatever is stored";
   }
-  if (carrier._rev !== undefined && carrier._rev !== version?.rev) {
-    return "a write of the plan's own target names the version the plan read, or none";
-  }
-  return undefined;
+  return carrier._rev === undefined || carrier._rev === bounds.version?.rev
+    ? undefined
+    : "a write of the plan's own target names the version the plan read, or none";
+}
+
+/** Why a write of the plan's target, or of its collection, is refused, or undefined. */
+function targetRefusal(
+  bounds: Bounds,
+  call: string,
+  args: Record<string, unknown>
+): string | undefined {
+  return pickedOtherwise(bounds, call, args) ?? unversioned(bounds, call, args);
 }
 
 /** Why a plan's call `name` with `args` is refused, or undefined: a plan only reads, and creates nothing. */
