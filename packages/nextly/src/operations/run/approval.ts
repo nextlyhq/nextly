@@ -8,7 +8,9 @@
  * person's own machine every run goes ahead (still within the person's
  * permissions, which the run path checked first), and in a deploy the
  * deployment runs its short list of schema operations. Anything else needs
- * rules this version does not have, and is refused rather than let through.
+ * rules this version does not have, and is refused rather than let through:
+ * what may run through a site's command door or a chat app, reads included,
+ * depends on the site's AI access setting, which those rules will bring.
  *
  * @module operations/run/approval
  * @experimental
@@ -87,8 +89,8 @@ export interface ApprovalDecider {
  * - in a deploy, the deployment runs only its short list of schema
  *   operations, without asking;
  * - every other run is refused, naming that its approvals are not available
- *   yet, except a read through another door, which nothing on a live site
- *   asks about.
+ *   yet: through the `site` and `chat` doors that is every run, a read
+ *   included, since what runs there depends on the site's AI access setting.
  *
  * @experimental
  */
@@ -104,12 +106,6 @@ function answerFor(question: ApprovalQuestion): ApprovalAnswer {
     question.door === "deploy" &&
     question.caller === "deployment" &&
     DEPLOY_DOOR_OPERATIONS.includes(question.operation.id)
-  ) {
-    return { kind: "run" };
-  }
-  if (
-    (question.door === "site" || question.door === "chat") &&
-    question.level === "read"
   ) {
     return { kind: "run" };
   }

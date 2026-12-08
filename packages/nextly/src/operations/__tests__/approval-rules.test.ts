@@ -1,9 +1,10 @@
 /**
  * The approval rules shipped for the `local` and `deploy` doors. They answer
  * only what is already settled: on the person's own machine every run goes
- * ahead; in a deploy the deployment runs its short list; elsewhere a read
- * goes ahead and every other run is refused, naming that its approvals are
- * not available yet.
+ * ahead; in a deploy the deployment runs its short list; through a site's
+ * command door or a chat app every run, a read included, is refused, naming
+ * that its approvals are not available yet, since what runs there depends on
+ * the site's AI access setting.
  *
  * What separates them from a plausible broken set: a rule that lets
  * everything through (the "no invented auto-approve" case) passes every
@@ -48,19 +49,19 @@ function question(
 const EXPECTED: Readonly<Record<Door, Readonly<Record<RiskLevel, string>>>> = {
   local: { read: "run", draft: "run", change: "run", critical: "run" },
   site: {
-    read: "run",
+    read: "APPROVALS_NOT_AVAILABLE",
     draft: "APPROVALS_NOT_AVAILABLE",
     change: "APPROVALS_NOT_AVAILABLE",
     critical: "APPROVALS_NOT_AVAILABLE",
   },
   chat: {
-    read: "run",
+    read: "APPROVALS_NOT_AVAILABLE",
     draft: "APPROVALS_NOT_AVAILABLE",
     change: "APPROVALS_NOT_AVAILABLE",
     critical: "APPROVALS_NOT_AVAILABLE",
   },
-  // An operation that is not on the deployment's list, which a deploy refuses
-  // at every level.
+  // An operation that is not on the deployment's list, asked for by the
+  // deployment itself, which a deploy refuses at every level.
   deploy: {
     read: "APPROVALS_NOT_AVAILABLE",
     draft: "APPROVALS_NOT_AVAILABLE",
@@ -84,7 +85,11 @@ describe("the approval rules for this machine and a deploy", () => {
         await Promise.all(
           RISK_LEVELS.map(async level => [
             level,
-            await answerOf(question(door, level)),
+            await answerOf(
+              question(door, level, {
+                caller: door === "deploy" ? "deployment" : "person",
+              })
+            ),
           ])
         )
       );
@@ -107,15 +112,18 @@ describe("the approval rules for this machine and a deploy", () => {
         ).toBe("run");
       }
     }
-    // The same operation asked for by someone other than the deployment.
-    expect(
-      await answerOf(
-        question("deploy", "change", {
-          operation: { id: "migrate", command: ["migrate"] },
-          caller: "person",
-        })
-      )
-    ).toBe("APPROVALS_NOT_AVAILABLE");
+    // The same operation asked for by anyone other than the deployment.
+    for (const caller of ["person", "none"] as const) {
+      expect(
+        await answerOf(
+          question("deploy", "change", {
+            operation: { id: "migrate", command: ["migrate"] },
+            caller,
+          })
+        ),
+        caller
+      ).toBe("APPROVALS_NOT_AVAILABLE");
+    }
   });
 
   it("never decide for a run on this machine by its effects or whether it reaches outside", async () => {
