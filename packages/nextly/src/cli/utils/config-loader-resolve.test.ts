@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 
 import type { SanitizedNextlyConfig } from "../../collections/config/define-config";
 import type { CollectionConfig } from "../../collections/config/define-collection";
@@ -7,6 +8,12 @@ import {
   isSubscribableEventType,
   publishWebhookEventTypes,
 } from "../../domains/webhooks/event-type-registry";
+import {
+  clearNoticeKindsForTests,
+  definePluginNoticeKind,
+  noticeKindPlugin,
+  registeredNoticeKind,
+} from "../../domains/notices/notice-kinds";
 import { componentImportMapPaths } from "../../plugins/codegen/component-import-map";
 import { NO_PLUGIN_CONSENT } from "../../plugins/plugin-consent";
 import type { PluginDefinition } from "../../plugins/plugin-context";
@@ -41,6 +48,37 @@ describe("orderConfigPlugins (CLI resolution — D5/D6/D7)", () => {
     orderConfigPlugins([], NO_PLUGIN_CONSENT);
     expect(isSubscribableEventType("acme-shop.order.paid")).toBe(false);
     publishWebhookEventTypes([]);
+  });
+
+  it("publishes the Inbox kinds a plugin declares, and none once no plugin is left", () => {
+    const billing = plugin("@acme/billing", {
+      contributes: {
+        notices: [
+          definePluginNoticeKind({
+            key: "acme-billing.invoice-paid",
+            intent: "activity",
+            label: "Invoice paid",
+            subjectType: "invoice",
+            data: z.object({}),
+            render: () => ({ title: "Paid" }),
+            audience: { action: "update", resource: "settings" },
+          }),
+        ],
+      },
+    });
+    try {
+      orderConfigPlugins([billing], NO_PLUGIN_CONSENT);
+      expect(noticeKindPlugin("acme-billing.invoice-paid")).toBe(
+        "@acme/billing"
+      );
+
+      // A reload down to no plugins resolves nothing; the last plugin's kinds
+      // must still stop being known.
+      orderConfigPlugins([], NO_PLUGIN_CONSENT);
+      expect(registeredNoticeKind("acme-billing.invoice-paid")).toBeUndefined();
+    } finally {
+      clearNoticeKindsForTests();
+    }
   });
 
   it("returns plugins in dependency (topo) order, not array order", () => {

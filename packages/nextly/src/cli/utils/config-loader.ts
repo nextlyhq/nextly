@@ -37,6 +37,7 @@ import {
 } from "../../domains/ai/ai-switch";
 import { emailRetentionAfterTransform } from "../../domains/email/retention-config";
 import { judgeFieldGroupCyclesAtStart } from "../../domains/field-groups/field-group-cycles";
+import { publishPluginNoticeKinds } from "../../domains/notices/notice-kinds";
 import {
   clearFieldTypes,
   registerFieldType,
@@ -308,9 +309,12 @@ export function orderConfigPlugins(
 ): ReturnType<typeof resolveDeclaredPlugins> {
   if (plugins.length === 0) {
     // Resolution is skipped for an empty list, so nothing it would publish is
-    // published. The webhook event types are published empty here, so a config
-    // reloaded down to no plugins stops offering the last one's types.
+    // published. The webhook event types and the plugins' Inbox kinds are
+    // published empty here, so a config reloaded down to no plugins stops
+    // offering the last one's types, and its kinds stop being shown, chosen
+    // in settings or emailed.
     publishWebhookEventTypes([]);
+    publishPluginNoticeKinds([]);
     return { plugins: [], preSetup: [] };
   }
   return resolveDeclaredPlugins(plugins, {
