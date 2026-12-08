@@ -37,6 +37,13 @@ export interface CodeRequest {
   action: EndpointAction;
   /** The entry the action addresses, for the calls that take one. */
   entryId?: string;
+  /**
+   * The signed-in person the Playground's request runs as, named as the
+   * server call's `user`: a server call naming nobody is judged as a
+   * signed-out visitor, so without it a snippet would be refused where the
+   * request it mirrors was allowed. A placeholder stands in while unknown.
+   */
+  userId?: string;
 }
 
 /** Single-quote a shell string, closing and reopening around embedded quotes. */
@@ -289,13 +296,20 @@ export function toSdk(req: CodeRequest): string {
     ``,
     `const nextly = await getNextly({ config });`,
     ``,
+    `// Judged as the person this request ran as. In a route handler, name the`,
+    `// person making the request; trusted code that must skip the rules says`,
+    `// \`overrideAccess: true\` instead.`,
   ];
 
   const call = (body: string[]): string => [...head, ...body].join("\n");
   const slug = JSON.stringify(req.collection);
   const id = JSON.stringify(req.entryId || "entry-id");
+  // Every call names the person, the read made before an update too: a call
+  // naming nobody is judged as a signed-out visitor.
+  const who = `user: { id: ${JSON.stringify(req.userId || "your-user-id")} }`;
+  const caller = `  ${who},`;
 
-  if (req.isSingle) return call(singleSdk(req, slug));
+  if (req.isSingle) return call(singleSdk(req, slug, who));
 
   switch (req.action) {
     case "create":
@@ -303,17 +317,19 @@ export function toSdk(req: CodeRequest): string {
         `const { item } = await nextly.create({`,
         `  collection: ${slug},`,
         `  data: ${dataArg(req.body)},`,
+        caller,
         `});`,
       ]);
 
     case "update":
-      return call(updateSdk(req, slug, id));
+      return call(updateSdk(req, slug, id, who));
 
     case "delete":
       return call([
         `await nextly.delete({`,
         `  collection: ${slug},`,
         `  id: ${id},`,
+        caller,
         `});`,
       ]);
 
@@ -322,6 +338,7 @@ export function toSdk(req: CodeRequest): string {
         `const { item } = await nextly.duplicate({`,
         `  collection: ${slug},`,
         `  id: ${id},`,
+        caller,
         `});`,
       ]);
 
@@ -331,6 +348,7 @@ export function toSdk(req: CodeRequest): string {
         `const { total } = await nextly.count({`,
         `  collection: ${slug},`,
         ...(where ? [where] : []),
+        caller,
         `});`,
       ]);
     }
@@ -341,12 +359,13 @@ export function toSdk(req: CodeRequest): string {
         `const result = await nextly.bulkDelete({`,
         `  collection: ${slug},`,
         `  ids: ${ids ?? '["id-1", "id-2"]'},`,
+        caller,
         `});`,
       ]);
     }
 
     case "bulk-update":
-      return call(bulkUpdateSdk(req, slug));
+      return call(bulkUpdateSdk(req, slug, who));
 
     case "get":
       return call([
@@ -356,17 +375,18 @@ export function toSdk(req: CodeRequest): string {
         ...(numericArg("depth", req.params.depth)
           ? [numericArg("depth", req.params.depth) as string]
           : []),
+        caller,
         `});`,
       ]);
 
     case "list":
     default:
-      return call(listSdk(req, slug));
+      return call(listSdk(req, slug, caller));
   }
 }
 
 /** A Single's call: an update made from a read of it, or the read itself. */
-function singleSdk(req: CodeRequest, slug: string): string[] {
+function singleSdk(req: CodeRequest, slug: string, who: string): string[] {
   if (req.action === "update") {
     const { data, readsFirst } = versionedData(req.body, SINGLE_VERSION);
     return [
@@ -374,12 +394,13 @@ function singleSdk(req: CodeRequest, slug: string): string[] {
       // it behind if the update were then refused.
       ...(readsFirst
         ? [
-            `const current = await nextly.findSingle({ slug: ${slug}, createIfMissing: false });`,
+            `const current = await nextly.findSingle({ slug: ${slug}, createIfMissing: false, ${who} });`,
           ]
         : []),
       `const result = await nextly.updateSingle({`,
       `  slug: ${slug},`,
       `  data: ${data},`,
+      `  ${who},`,
       `});`,
     ];
   }
@@ -388,29 +409,36 @@ function singleSdk(req: CodeRequest, slug: string): string[] {
   return [
     `const result = await nextly.findSingle({`,
     `  slug: ${slug},`,
+    `  ${who},`,
     `});`,
   ];
 }
 
 /** An entry's update, made from a read of it unless the body says otherwise. */
-function updateSdk(req: CodeRequest, slug: string, id: string): string[] {
+function updateSdk(
+  req: CodeRequest,
+  slug: string,
+  id: string,
+  who: string
+): string[] {
   const { data, readsFirst } = versionedData(req.body);
   return [
     ...(readsFirst
       ? [
-          `const current = await nextly.findByID({ collection: ${slug}, id: ${id} });`,
+          `const current = await nextly.findByID({ collection: ${slug}, id: ${id}, ${who} });`,
         ]
       : []),
     `const { item } = await nextly.update({`,
     `  collection: ${slug},`,
     `  id: ${id},`,
     `  data: ${data},`,
+    `  ${who},`,
     `});`,
   ];
 }
 
 /** A bulk update: one update per id with its version, or one by query. */
-function bulkUpdateSdk(req: CodeRequest, slug: string): string[] {
+function bulkUpdateSdk(req: CodeRequest, slug: string, who: string): string[] {
   const ids = bulkIds(req.body);
   const body = bodyObject(req.body);
   const shared = body?.data;
@@ -444,6 +472,7 @@ function bulkUpdateSdk(req: CodeRequest, slug: string): string[] {
       `      collection: ${slug},`,
       `      id,`,
       `      data: ${withVersion(data, `"${VERSION_KEY}": revs[id]`).split("\n").join("\n    ")},`,
+      `      ${who},`,
       `    })`,
       `  )`,
       `);`,
@@ -458,12 +487,13 @@ function bulkUpdateSdk(req: CodeRequest, slug: string): string[] {
     `  collection: ${slug},`,
     `  where: { id: { in: ${ids ?? '["id-1", "id-2"]'} } },`,
     `  data: ${objectLiteral(OVERWRITE_KEY in data ? data : { ...data, [OVERWRITE_KEY]: true })},`,
+    `  ${who},`,
     `});`,
   ];
 }
 
 /** A list read, with the filters, paging and sort the request gives. */
-function listSdk(req: CodeRequest, slug: string): string[] {
+function listSdk(req: CodeRequest, slug: string, caller: string): string[] {
   const args: string[] = [`  collection: ${slug},`];
   const where = whereArg(req.params.where);
   if (where) args.push(where);
@@ -474,6 +504,7 @@ function listSdk(req: CodeRequest, slug: string): string[] {
   if (req.params.sort) args.push(`  sort: ${JSON.stringify(req.params.sort)},`);
   const depth = numericArg("depth", req.params.depth);
   if (depth) args.push(depth);
+  args.push(caller);
 
   return [
     `const result = await nextly.find({`,
