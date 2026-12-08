@@ -686,14 +686,16 @@ async function writeOverSeen(
   current: ReviewState | null,
   seen: number | undefined,
   first: Pick<ReviewState, "stage" | "enteredAt" | "definitionHash">,
-  change: ReviewStateChange
+  change: ReviewStateChange,
+  /** The slug of the workflow the step is taken under, recorded on the state. */
+  workflow: string
 ): Promise<number | null> {
   if (seen === undefined) return null;
   if (seen === 0) {
     // Not attempted over an existing row: on PostgreSQL a refused insert ends the transaction.
     if (current) return null;
     try {
-      await createReviewState(tx, part, { ...first, ...change });
+      await createReviewState(tx, part, { ...first, ...change }, workflow);
     } catch (error) {
       // Someone gave the part its first state since it was read: the same race as a moved one.
       if (isUniqueViolation(dialect, error)) throw staleRefusal([part.part]);
@@ -701,7 +703,9 @@ async function writeOverSeen(
     }
     return 1;
   }
-  return (await updateReviewState(tx, part, seen, change)) ? seen + 1 : null;
+  return (await updateReviewState(tx, part, seen, change, workflow))
+    ? seen + 1
+    : null;
 }
 
 /** What a step reads before its transaction opens, and carries into it. */
@@ -1304,7 +1308,8 @@ async function movePart(
     entry.state,
     seen.revision,
     { stage: c.step.to, enteredAt: now, definitionHash: c.definitionHash },
-    stepChange(c, entry, shown, now)
+    stepChange(c, entry, shown, now),
+    c.workflow.slug
   );
 }
 
@@ -2114,7 +2119,8 @@ async function writeAssignments(
         enteredAt: now,
         definitionHash: registered.definitionHash,
       },
-      { assignee: assignment.assignee, dueAt: assignment.dueAt ?? null }
+      { assignee: assignment.assignee, dueAt: assignment.dueAt ?? null },
+      registered.workflow.slug
     );
     if (revision === null) stale.push(assignment.part);
     else {

@@ -59,6 +59,36 @@ describe("resolveBuilderVersions", () => {
   });
 });
 
+describe("resolveBuilderVersions with a named review workflow", () => {
+  it("keeps drafts within the history the switch turns on, and keeps the cap", () => {
+    const resolved = resolveBuilderVersions(true, 10, "review");
+    expect(resolved?.enabled).toBe(true);
+    expect(resolved?.drafts.enabled).toBe(true);
+    expect(resolved?.maxPerDoc).toBe(10);
+  });
+
+  it("turns nothing on where the switch is off: the workflow then cannot keep drafts", () => {
+    expect(resolveBuilderVersions(false, undefined, "review")).toBeNull();
+    expect(resolveBuilderVersions(undefined, undefined, "review")).toBeNull();
+  });
+
+  it("keeps drafts a workflow turned on after the workflow is removed, until the switch is off", () => {
+    expect(
+      resolveBuilderVersions(true, undefined, null, true)?.drafts.enabled
+    ).toBe(true);
+    expect(resolveBuilderVersions(false, undefined, null, true)).toBeNull();
+  });
+
+  it("keeps history only where the entity names none", () => {
+    expect(resolveBuilderVersions(true, undefined, null)?.drafts.enabled).toBe(
+      false
+    );
+    expect(resolveBuilderVersions(true, undefined, "")?.drafts.enabled).toBe(
+      false
+    );
+  });
+});
+
 describe("coerceBuilderMaxPerDoc", () => {
   it("passes through a non-negative integer", () => {
     expect(coerceBuilderMaxPerDoc(0)).toBe(0);
