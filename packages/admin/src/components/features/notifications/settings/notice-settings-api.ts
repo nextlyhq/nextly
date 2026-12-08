@@ -35,6 +35,11 @@ export interface NoticeSetting {
   locked: { inApp: boolean; email: boolean };
   /** The site's own switch over its email: on, off, or off in some places. */
   siteEmail: "on" | "off" | "partly-off";
+  /**
+   * The plugin the kind comes from, by its name and the label the admin
+   * gives it, which the section lists it under; `null` for one of core's.
+   */
+  source: { plugin: string; label: string } | null;
 }
 
 /** A change to one kind's switches. */

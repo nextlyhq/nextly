@@ -156,7 +156,7 @@ export function InboxRowContent({
   notice: Notice;
   unread: boolean;
 }): ReactNode {
-  const source = noticeSource(notice.kind);
+  const source = noticeSource(notice);
   return (
     <>
       {/* The dot is a shape, present or absent, not a color change; the

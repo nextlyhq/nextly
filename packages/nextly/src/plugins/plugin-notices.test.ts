@@ -1,0 +1,316 @@
+/**
+ * A plugin's `ctx.notices`: what it may record and fix, whom an item
+ * reaches, and what a failing call does — it rejects, is logged with the
+ * plugin and the kind, and touches nothing else.
+ *
+ * The notices service and the adapter are fakes that record what they were
+ * asked, so "nothing was written" is read from the calls, not assumed. Who
+ * holds an audience is answered by a fake of the one module that asks
+ * the database (`notice-audience`); the rest of the notices code is real.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
+
+const fakes = vi.hoisted(() => ({
+  holders: new Set<string>(),
+  recorded: [] as Array<{ userId: string; tx: unknown }>,
+  resolved: [] as Array<{ subjectId: string; occurrence?: string }>,
+  emailed: [] as string[],
+  failRecordFor: null as string | null,
+}));
+
+vi.mock("../domains/notices/notice-audience", () => ({
+  holdsAudience: async (userId: string) => fakes.holders.has(userId),
+  audienceHolders: async () => [...fakes.holders],
+}));
+
+vi.mock("../domains/notices/plugin-notice-email", () => ({
+  enqueuePluginNoticeEmail: async (
+    _tx: unknown,
+    _kind: unknown,
+    id: string
+  ) => {
+    fakes.emailed.push(id);
+  },
+}));
+
+vi.mock("../di/service-access", () => ({
+  getService: (name: string) => {
+    if (name === "noticesService") {
+      return {
+        ready: async () => true,
+        record: async (input: { userId: string }, tx: unknown) => {
+          if (fakes.failRecordFor === input.userId) {
+            throw new Error("the database went away");
+          }
+          fakes.recorded.push({ userId: input.userId, tx });
+          return { created: true, id: `notice-${input.userId}` };
+        },
+        resolve: async (input: { subjectId: string; occurrence?: string }) => {
+          fakes.resolved.push(input);
+          return 2;
+        },
+      };
+    }
+    if (name === "adapter") {
+      return {
+        transaction: async (work: (tx: unknown) => unknown) =>
+          work("adapter-tx"),
+      };
+    }
+    throw new Error(`no service ${name}`);
+  },
+}));
+
+import {
+  clearNoticeKindsForTests,
+  definePluginNoticeKind,
+  publishPluginNoticeKinds,
+} from "../domains/notices/notice-kinds";
+import { NextlyError } from "../errors/nextly-error";
+import { setNextlyLogger } from "../observability/logger";
+
+import { createPluginNotices } from "./plugin-notices";
+
+const PLUGIN = "@acme/billing";
+
+const PAID = definePluginNoticeKind({
+  key: "acme-billing.invoice-paid",
+  intent: "activity",
+  label: "Invoice paid",
+  subjectType: "invoice",
+  data: z.object({ number: z.string() }),
+  render: data => ({ title: `Invoice ${data.number} was paid` }),
+  audience: { action: "read", resource: "invoices" },
+});
+
+const FAILING = definePluginNoticeKind({
+  key: "acme-billing.payments-failing",
+  intent: "operational",
+  label: "Payments failing",
+  subjectType: "gateway",
+  data: z.object({ gateway: z.string() }),
+  render: data => ({ title: `Payments through ${data.gateway} are failing` }),
+  audience: { action: "update", resource: "invoices" },
+});
+
+/** Another plugin's kind, registered under that plugin. */
+const SHIPPED = definePluginNoticeKind({
+  key: "acme-shop.order-shipped",
+  intent: "activity",
+  label: "Order shipped",
+  subjectType: "order",
+  data: z.object({}),
+  render: () => ({ title: "Shipped" }),
+  audience: { action: "read", resource: "orders" },
+});
+
+const warned: Array<Record<string, unknown>> = [];
+
+beforeEach(() => {
+  fakes.holders = new Set(["ana", "ben"]);
+  fakes.recorded = [];
+  fakes.resolved = [];
+  fakes.emailed = [];
+  fakes.failRecordFor = null;
+  warned.length = 0;
+  setNextlyLogger({
+    error: () => undefined,
+    info: () => undefined,
+    debug: () => undefined,
+    warn: payload => warned.push(payload as Record<string, unknown>),
+  });
+  publishPluginNoticeKinds([
+    { plugin: PLUGIN, kind: PAID },
+    { plugin: PLUGIN, kind: FAILING },
+    { plugin: "@acme/shop", kind: SHIPPED },
+  ]);
+});
+
+afterEach(() => {
+  setNextlyLogger(undefined);
+  clearNoticeKindsForTests();
+});
+
+const notices = () => createPluginNotices(PLUGIN);
+
+/** The rejection of `call`, which the test fails without. */
+async function rejection(call: Promise<unknown>): Promise<NextlyError> {
+  try {
+    await call;
+  } catch (error) {
+    if (error instanceof NextlyError) return error;
+    throw error;
+  }
+  throw new Error("expected the call to be refused");
+}
+
+describe("recording a For-you item", () => {
+  it("gives it only to the named people who hold its audience, never to the actor, each once", async () => {
+    // "cy" lacks the permission; "ben" is named twice and is the actor.
+    const result = await notices().record(PAID, {
+      to: ["ana", "cy", "ben", "ben"],
+      actor: "ben",
+      subjectId: "inv-1",
+      occurrence: "paid",
+      data: { number: "1001" },
+    });
+    expect(fakes.recorded.map(each => each.userId)).toEqual(["ana"]);
+    expect(result).toEqual({ recorded: 1 });
+    // Its email is queued with it, in the same transaction.
+    expect(fakes.recorded[0]?.tx).toBe("adapter-tx");
+    expect(fakes.emailed).toEqual(["notice-ana"]);
+  });
+
+  it("refuses an alert's way of addressing: no people named", async () => {
+    const error = await rejection(
+      notices().record(PAID, {
+        to: undefined as unknown as string[],
+        subjectId: "inv-1",
+        occurrence: "paid",
+        data: { number: "1001" },
+      })
+    );
+    expect(error.publicMessage).toContain('pass them as "to"');
+    expect(fakes.recorded).toEqual([]);
+  });
+});
+
+describe("recording an alert", () => {
+  it("gives it to everyone who holds its audience", async () => {
+    const result = await notices().record(FAILING, {
+      subjectId: "stripe",
+      occurrence: "2026-12-08",
+      data: { gateway: "Stripe" },
+    });
+    expect(fakes.recorded.map(each => each.userId).sort()).toEqual([
+      "ana",
+      "ben",
+    ]);
+    expect(result).toEqual({ recorded: 2 });
+  });
+
+  it("refuses people named for an alert, writing nothing", async () => {
+    const error = await rejection(
+      notices().record(FAILING, {
+        to: ["ana"],
+        subjectId: "stripe",
+        occurrence: "2026-12-08",
+        data: { gateway: "Stripe" },
+      } as never)
+    );
+    expect(error.publicMessage).toContain("is an alert");
+    expect(fakes.recorded).toEqual([]);
+  });
+});
+
+describe("a kind that isn't the plugin's own", () => {
+  it.each([
+    ["another plugin's", SHIPPED, "acme-shop.order-shipped"],
+    [
+      "one it never declared",
+      definePluginNoticeKind({ ...PAID, key: "acme-billing.not-declared" }),
+      "acme-billing.not-declared",
+    ],
+  ])(
+    "refuses %s, logging the plugin and the kind, and writes nothing",
+    async (_what, kind, key) => {
+      const error = await rejection(
+        notices().record(kind, {
+          to: ["ana"],
+          subjectId: "x",
+          occurrence: "1",
+          data: {} as never,
+        })
+      );
+      expect(error.publicMessage).toContain(key);
+      expect(error.publicMessage).toContain(PLUGIN);
+      expect(fakes.recorded).toEqual([]);
+      expect(warned).toEqual([
+        expect.objectContaining({
+          kind: "plugin-notice-failed",
+          plugin: PLUGIN,
+          operation: "record",
+          noticeKind: key,
+        }),
+      ]);
+    }
+  );
+
+  it("refuses to fix another plugin's alert", async () => {
+    await rejection(
+      notices().resolve(
+        definePluginNoticeKind({ ...FAILING, key: "acme-shop.down" }),
+        { subjectId: "stripe" }
+      )
+    );
+    expect(fakes.resolved).toEqual([]);
+  });
+});
+
+describe("a call that fails", () => {
+  it("rejects data its kind's schema refuses before anyone is chosen, logged with the plugin and kind", async () => {
+    await rejection(
+      notices().record(PAID, {
+        to: ["ana"],
+        subjectId: "inv-1",
+        occurrence: "paid",
+        data: { number: 1001 } as never,
+      })
+    );
+    expect(fakes.recorded).toEqual([]);
+    expect(warned).toEqual([
+      expect.objectContaining({
+        plugin: PLUGIN,
+        operation: "record",
+        noticeKind: "acme-billing.invoice-paid",
+      }),
+    ]);
+  });
+
+  it("rejects when a write throws, logged, and leaves the writes already made", async () => {
+    fakes.failRecordFor = "ben";
+    await expect(
+      notices().record(FAILING, {
+        subjectId: "stripe",
+        occurrence: "2026-12-08",
+        data: { gateway: "Stripe" },
+      })
+    ).rejects.toThrow("the database went away");
+    // Each person's item is its own transaction: ana's stands.
+    expect(fakes.recorded.map(each => each.userId)).toEqual(["ana"]);
+    expect(warned).toEqual([
+      expect.objectContaining({
+        kind: "plugin-notice-failed",
+        plugin: PLUGIN,
+        noticeKind: "acme-billing.payments-failing",
+        error: "the database went away",
+      }),
+    ]);
+  });
+});
+
+describe("fixing an alert", () => {
+  it("fixes the plugin's own alert by subject and occurrence", async () => {
+    expect(
+      await notices().resolve(FAILING, {
+        subjectId: "stripe",
+        occurrence: "2026-12-08",
+      })
+    ).toBe(2);
+    expect(fakes.resolved).toEqual([
+      expect.objectContaining({
+        subjectId: "stripe",
+        occurrence: "2026-12-08",
+      }),
+    ]);
+  });
+
+  it("refuses a For-you kind, cast past the type", async () => {
+    const error = await rejection(
+      notices().resolve(PAID as never, { subjectId: "inv-1" })
+    );
+    expect(error.publicMessage).toContain("isn't an alert");
+    expect(fakes.resolved).toEqual([]);
+  });
+});

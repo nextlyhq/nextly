@@ -30,9 +30,11 @@ import type { VersionsWhere, VersionsWhereCondition } from "../versions/db-api";
 
 import {
   isCriticalKind,
+  noticeKindSource,
   type NoticeEmailTiming,
   type NoticeKind,
   type NoticeSiteEmail,
+  type NoticeSource,
 } from "./notice-kinds";
 import { tabOfIntent, type NoticeTab } from "./notice-query";
 
@@ -77,6 +79,13 @@ export interface NoticeSetting {
   locked: { inApp: boolean; email: boolean };
   /** The site's own switch over its email, where the kind's area has one. */
   siteEmail: NoticeSiteEmail;
+  /**
+   * The plugin the kind comes from, which the section lists it under, or
+   * `null` for one of core's.
+   *
+   * @experimental
+   */
+  source: NoticeSource | null;
 }
 
 /**
@@ -196,6 +205,7 @@ async function settingOf(
     emailTiming,
     locked: lockedOf(kind, choice),
     siteEmail: await siteEmailOf(kind),
+    source: await noticeKindSource(kind.key),
   };
 }
 

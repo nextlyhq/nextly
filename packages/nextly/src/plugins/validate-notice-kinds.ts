@@ -1,0 +1,243 @@
+/**
+ * Plugins' Inbox kinds: the startup check on what each plugin declares in
+ * `contributes.notices`.
+ *
+ * A plugin's kind is declared with the same `defineNoticeKind` core's are,
+ * and checked here with the rules only a plugin's kind is held to: a key in
+ * the plugin's own namespace and never in core's, no kind declared twice, an
+ * audience always (so no item of a plugin's ever reaches someone without its
+ * permission), never critical, and at most {@link PLUGIN_NOTICE_KINDS_MAX}
+ * per plugin. A declaration cast past the types is caught here too, an intent
+ * such as `promotional` first among them. Each refusal stops the start and
+ * names the plugin and the kind, rather than surfacing as a record call that
+ * fails long after the mistake was made.
+ *
+ * The kinds that pass are what the registry makes known
+ * (`publishPluginNoticeKinds`), so there is one door for a plugin's kind: its
+ * contribution.
+ *
+ * @module plugins/validate-notice-kinds
+ */
+import {
+  COLLECTION_SEEDED_ACTIONS,
+  SINGLE_SEEDED_ACTIONS,
+} from "../domains/auth/services/entity-permission-spelling";
+import {
+  type AnyPluginNoticeKind,
+  CORE_NOTICE_NAMESPACES,
+  noticeKindProblem,
+  noticeNamespaceOf,
+  type PluginNoticeKind,
+} from "../domains/notices/notice-kinds";
+import { permissionSlug } from "../schemas/_zod/rbac";
+
+import type { PluginDefinition } from "./plugin-context";
+import { isInPluginNamespace, pluginAdminSlug } from "./plugin-slug";
+import { resolutionError } from "./resolution-error";
+
+/** The most kinds one plugin may declare. */
+export const PLUGIN_NOTICE_KINDS_MAX = 10;
+
+/**
+ * Every enabled plugin's kinds, each with its plugin, once every one has
+ * passed the checks above; the first that fails refuses the start. Plugins
+ * turned off are skipped, as the other contribution checks skip them: their
+ * kinds can never be recorded, and nothing they declare should stop a site
+ * that isn't running them.
+ */
+export function collectPluginNoticeKinds(
+  plugins: readonly PluginDefinition[]
+): PluginNoticeKind[] {
+  const collected: PluginNoticeKind[] = [];
+  const declaredBy = new Map<string, string>();
+  for (const plugin of plugins) {
+    if (plugin.enabled === false) continue;
+    const declared: unknown = plugin.contributes?.notices;
+    if (declared === undefined) continue;
+    if (!Array.isArray(declared)) {
+      throw resolutionError(
+        "plugin-notice-kinds-invalid",
+        `Plugin "${plugin.name}" declares contributes.notices as something other than a list of kinds.`,
+        { plugin: plugin.name }
+      );
+    }
+    declared.forEach((kind: AnyPluginNoticeKind, at) => {
+      // Counted as they are read, so the refusal names the first kind over.
+      if (at >= PLUGIN_NOTICE_KINDS_MAX) {
+        throw refused(
+          plugin.name,
+          kind,
+          "plugin-notice-kinds-too-many",
+          `is one more than the ${PLUGIN_NOTICE_KINDS_MAX} kinds a plugin may declare`,
+          { max: PLUGIN_NOTICE_KINDS_MAX }
+        );
+      }
+      assertPluginKind(plugin.name, kind);
+      const other = declaredBy.get(kind.key);
+      if (other !== undefined) {
+        throw refused(
+          plugin.name,
+          kind,
+          "plugin-notice-kind-duplicate",
+          other === plugin.name
+            ? "is declared twice"
+            : `is already declared by the plugin "${other}"`,
+          { declaredBy: other }
+        );
+      }
+      declaredBy.set(kind.key, plugin.name);
+      collected.push({ plugin: plugin.name, kind });
+    });
+  }
+  return collected;
+}
+
+/** One kind's own checks, for `collectPluginNoticeKinds`. */
+function assertPluginKind(plugin: string, kind: AnyPluginNoticeKind): void {
+  // The rules every kind is held to, core's included: the key's shape, an
+  // intent that exists, a label, and `resolve` on alerts alone.
+  const problem = noticeKindProblem(kind);
+  if (problem !== null) {
+    throw refused(plugin, kind, "plugin-notice-kind-invalid", problem.detail);
+  }
+  // Present at all, true or false: a plugin's kind has no critical to set,
+  // and a `false` today is a `true` one edit away.
+  const critical: unknown = kind.critical;
+  if (critical !== undefined) {
+    throw refused(
+      plugin,
+      kind,
+      "plugin-notice-kind-critical",
+      "sets critical, which only core's kinds may: a critical alert can't be turned off"
+    );
+  }
+  // Core's namespace first: a plugin named after one of core's areas is in
+  // its own namespace with such a key, and its kind would read as core's.
+  if (CORE_NOTICE_NAMESPACES.includes(noticeNamespaceOf(kind.key))) {
+    throw refused(
+      plugin,
+      kind,
+      "plugin-notice-kind-core-namespace",
+      `is in "${noticeNamespaceOf(kind.key)}", a namespace core keeps for its own kinds`
+    );
+  }
+  if (!isInPluginNamespace(plugin, kind.key)) {
+    const prefix = `${pluginAdminSlug(plugin)}.`;
+    throw refused(
+      plugin,
+      kind,
+      "plugin-notice-kind-outside-namespace",
+      `must start with "${prefix}"`,
+      { expectedPrefix: prefix }
+    );
+  }
+  // Core sends a plugin's item an hour after it if it is still unread; it
+  // sends nothing at once, which is for critical alerts, and no hourly or
+  // daily summaries yet. A kind saying otherwise would be shown to people
+  // with an email timing nothing keeps.
+  const timing: unknown = kind.channels?.emailTiming;
+  if (timing !== undefined && timing !== "ifUnread") {
+    throw refused(
+      plugin,
+      kind,
+      "plugin-notice-kind-email-timing",
+      `sets its email timing to ${JSON.stringify(timing)}, where a plugin's kind is emailed only if unread after an hour ("ifUnread")`
+    );
+  }
+  const audience: unknown = kind.audience;
+  if (!isAudience(audience)) {
+    throw refused(
+      plugin,
+      kind,
+      "plugin-notice-kind-without-audience",
+      "names no audience: a plugin's kind says which permission a person must hold to receive it"
+    );
+  }
+}
+
+/** An audience as a declaration must spell it: an action and a resource. */
+function isAudience(
+  value: unknown
+): value is { action: string; resource: string } {
+  if (typeof value !== "object" || value === null) return false;
+  const { action, resource } = value as Record<string, unknown>;
+  return (
+    typeof action === "string" &&
+    action !== "" &&
+    typeof resource === "string" &&
+    resource !== ""
+  );
+}
+
+/** The refusal for one kind, naming its plugin and its key. */
+function refused(
+  plugin: string,
+  kind: AnyPluginNoticeKind,
+  reason: string,
+  why: string,
+  extra: Record<string, unknown> = {}
+): Error {
+  const key: unknown = kind.key;
+  return resolutionError(
+    reason,
+    `Plugin "${plugin}" declares the Inbox kind "${String(key)}", which ${why}.`,
+    { plugin, kind: key, ...extra }
+  );
+}
+
+/** The permissions a site has at start, as far as an audience may name one. */
+interface SitePermissions {
+  /** The config's entities, a plugin's included. */
+  collections?: ReadonlyArray<{ slug: string }>;
+  singles?: ReadonlyArray<{ slug: string }>;
+  /** Core's own (`SYSTEM_PERMISSIONS`). */
+  core: ReadonlyArray<{ slug: string }>;
+  /** Those the app and the plugins declare, as the collector keeps them. */
+  collected: ReadonlyArray<{ action: string; resource: string }>;
+}
+
+/**
+ * Refuse a plugin's kind whose audience is a permission the site doesn't
+ * have: one core creates for a collection or Single of the config (a plugin's
+ * included), one of core's own, or one the app or a plugin declares
+ * (as the permission collector keeps them). A Schema Builder
+ * collection isn't accepted: it can be deleted while the site runs, and its
+ * kind would then reach nobody.
+ *
+ * Without this, a misspelt permission boots, and the kind's items reach
+ * nobody but super admins, which looks exactly like a site where nobody else
+ * was meant to have them.
+ */
+export function assertNoticeAudiencesExist(
+  plugins: readonly PluginDefinition[],
+  site: SitePermissions
+): void {
+  const known = new Set<string>([
+    ...site.core.map(each => each.slug),
+    ...site.collected.map(each => permissionSlug(each.action, each.resource)),
+    ...(site.collections ?? []).flatMap(entity =>
+      COLLECTION_SEEDED_ACTIONS.map(action =>
+        permissionSlug(action, entity.slug)
+      )
+    ),
+    ...(site.singles ?? []).flatMap(entity =>
+      SINGLE_SEEDED_ACTIONS.map(action => permissionSlug(action, entity.slug))
+    ),
+  ]);
+  for (const plugin of plugins) {
+    if (plugin.enabled === false) continue;
+    for (const kind of plugin.contributes?.notices ?? []) {
+      const audience = kind.audience;
+      if (audience === undefined) continue;
+      const permission = permissionSlug(audience.action, audience.resource);
+      if (known.has(permission)) continue;
+      throw refused(
+        plugin.name,
+        kind,
+        "plugin-notice-kind-audience-unknown",
+        `names the audience "${permission}", a permission this site doesn't have`,
+        { permission }
+      );
+    }
+  }
+}

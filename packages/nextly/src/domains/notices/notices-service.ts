@@ -54,12 +54,14 @@ import type { VersionsWhere, VersionsWhereCondition } from "../versions/db-api";
 import { holdsAudience } from "./notice-audience";
 import {
   isCriticalKind,
+  noticeKindSource,
   registeredNoticeKind,
   NOTICE_REFERENCE_MAX,
   registeredNoticeKinds,
   type NoticeAudience,
   type NoticeIntent,
   type NoticeKind,
+  type NoticeSource,
   type OperationalNoticeKind,
 } from "./notice-kinds";
 import {
@@ -246,6 +248,13 @@ export interface NoticeView {
    * @experimental
    */
   group: { key: string; count: number } | null;
+  /**
+   * The plugin its kind comes from, as the admin names it, or `null` for one
+   * of core's.
+   *
+   * @experimental
+   */
+  source: NoticeSource | null;
 }
 
 /** A page of a person's notices. */
@@ -407,7 +416,7 @@ export class NoticesService {
     input: RecordNoticeInput<TData>,
     tx?: NoticesWriter
   ): Promise<RecordNoticeResult> {
-    const parsed = checkedData(input);
+    const parsed = checkedNoticeData(input);
     const data = jsonSnapshot(input.kind, parsed);
     // Nobody is told of their own act. After the checks, so a bad call is
     // refused the same whoever makes it.
@@ -1266,7 +1275,9 @@ export class NoticesService {
   ): Promise<NoticeView[]> {
     const links = new Map<string, ReadonlyMap<string, string> | null>();
     const readable = new Map<string, ReadonlyMap<string, unknown>>();
+    const sources = new Map<string, NoticeSource | null>();
     for (const kindKey of new Set(rows.map(row => row.kind))) {
+      sources.set(kindKey, await noticeKindSource(kindKey));
       const kind = registeredNoticeKind(kindKey);
       if (kind?.readable !== undefined) {
         // A snapshot that no longer parses is shown as no longer showable whatever is decided.
@@ -1303,6 +1314,7 @@ export class NoticesService {
       const gone = known !== null && link === null;
       const group = groupFor(row);
       const state = stateOf(row, { link, gone }, group);
+      const source = sources.get(row.kind) ?? null;
       // A subject the person may not read, or one that is gone, which no rule can be asked of
       // any more: nothing of what the snapshot says, failing closed whoever reads it.
       const judged = readable.get(row.kind);
@@ -1320,6 +1332,7 @@ export class NoticesService {
             // Its group key is a digest of the snapshot the person may not
             // read: kept back, so denied rows cannot be matched by it.
             group: null,
+            source,
           },
         ];
       }
@@ -1341,6 +1354,7 @@ export class NoticesService {
           title: text.title,
           ...(text.body === undefined ? {} : { body: text.body }),
           ...state,
+          source,
         },
       ];
     });
@@ -1440,7 +1454,9 @@ function groupKeyOf<TData>(
  * must be registered to be written, so nothing is stored that the reader
  * could not show, and its data must match the kind's schema.
  */
-function checkedData<TData>(input: RecordNoticeInput<TData>): TData {
+export function checkedNoticeData<TData>(
+  input: RecordNoticeInput<TData>
+): TData {
   if (registeredNoticeKind(input.kind.key) !== input.kind) {
     throw NextlyError.internal({
       logContext: {
