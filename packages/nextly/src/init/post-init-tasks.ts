@@ -21,6 +21,10 @@ import {
   type TimestampRepairsDone,
 } from "../database/repair-sqlite-timestamps";
 import { getService } from "../di/service-access";
+import {
+  appSystemRunTarget,
+  recordStoppedRuns,
+} from "../domains/audit/system-run";
 import { warnAboutUnusableProviders } from "../domains/email/boot-check";
 import { warnAboutLateQueuedEmail } from "../domains/email/queued-email-warning";
 import { getEmailProviderRegistry } from "../domains/email/services/email-provider-registry";
@@ -118,6 +122,11 @@ async function repairSqliteTimestampsOnce(building: boolean): Promise<void> {
  * site an hour to set up its jobs trigger, and written by an existing site on
  * its first start after the upgrade.
  *
+ * Each start also records, as stopped, every system run (an upgrade, a schema
+ * sync, a seed, a plugin's start-up) whose process died before it ended: its marker's
+ * lease has run out (`recordStoppedRuns`). A run another instance is still
+ * running keeps renewing its lease and is left alone.
+ *
  * Both cold boots call it: `getNextly`'s start from these tasks, and the route
  * handlers' boot that registers the services itself and runs none of them. A
  * production start may make it, as one of the start's own writes (one
@@ -135,7 +144,10 @@ export async function recordSiteFirstStartAtStart(
     // Meta may not be registered, or its table may not exist yet: the next
     // start records it.
   }
-  // Every start's other fact of its own, taken by both cold boots from here.
+  // Every start's other facts of its own, taken by both cold boots from here:
+  // the runs an earlier process left unfinished, and the retention windows.
+  const target = appSystemRunTarget();
+  if (target !== undefined) await recordStoppedRuns(target);
   await recordRetentionWindowsAtStart();
 }
 

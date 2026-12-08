@@ -154,6 +154,22 @@ interface SelectsStoredRows {
 }
 
 /**
+ * Both readers' answers, one per language: the document's own fields' beside what another table
+ * keeps of them — a top-level component's own tables beside its translation row. The paths name
+ * which reader answers, so the two cannot disagree about one path.
+ */
+export function composedSourceReaderOf(
+  document: SourceReader,
+  beside: SourceReader | undefined
+): SourceReader {
+  if (beside === undefined) return document;
+  return async locale => {
+    const [own, other] = await Promise.all([document(locale), beside(locale)]);
+    return new Map([...own, ...other]);
+  };
+}
+
+/**
  * Reads a language's own stored values of one document, each language once, through `db`: a
  * transaction's handle, so a source is read as the write sees it. A field whose value a translation
  * row stores whole is read by its name, and each text inside a container, whose column there holds

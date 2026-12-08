@@ -209,13 +209,16 @@ export const JUDGED_PROJECT = "nextly (isolated)";
  * and through `schema-version` and `create-admin`'s database entry to the
  * dialects' tables. They crossed the line on modules those chains gained,
  * none of them an import of their own: each now loads 1,263 to 1,367.
- * The tail mean's pin rose to 1,603 when the registry gained the Inbox's
- * alerts for a disabled webhook and for scheduled work that stops: two kind
- * declarations and the address reader core's staff emails share, loaded
- * with every registration, on chains the heavy files already held. The code
- * before them measured 1,568 locally, already over 1,564 on growth since the
- * last pin, and 1,570 with them. The heavy files measured 125 on both, the
- * same set; their pin is left to the change that accounts for that growth.
+ * The pins rose to 128 and 1,605 when CI measured 125 and 1,570 after about a
+ * hundred merges, with no new edge. Twenty-one files joined the heavy list:
+ * widget declarations, the list and collection dispatchers, the CLI's manifest
+ * dry run, column repair and plugin rollback, the plugin context and the
+ * notice kinds' route. None reaches the registry by a value import; each
+ * reaches 21 to 41 more of the package's files than on main (893 to 914 for
+ * the note declaration's test), and what entered is spread over a dozen
+ * features' modules on chains the files already held: the audit log's kinds,
+ * the translation pipeline and suggestions, notices and their settings, jobs,
+ * releases, health, and media's hash backfill.
  * Each
  * pin is the higher measurement plus its margin, at
  * most the lower measurement plus it, so it holds on both. A run that
@@ -223,7 +226,7 @@ export const JUDGED_PROJECT = "nextly (isolated)";
  * the list is refreshed with them. The pins are edited by hand so that a
  * change to one is a line a reviewer reads; only the list has a command.
  */
-export const BUDGET = { heavyFiles: 107, tailMeanModules: 1_603 };
+export const BUDGET = { heavyFiles: 128, tailMeanModules: 1_605 };
 const MARGIN = { heavyFiles: 3, tailMeanModules: 35 };
 const PINNED_HEAVY_FILES = new URL(
   "./module-budget-heavy-files.json",

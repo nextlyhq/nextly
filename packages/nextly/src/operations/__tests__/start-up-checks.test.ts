@@ -185,6 +185,56 @@ describe("an operation that writes", () => {
   });
 });
 
+describe("an operation's own code", () => {
+  it("is refused without a plan where it writes", async () => {
+    const problems = await refusal({
+      core: [writeOperation({ plan: undefined })],
+    });
+    expect(problems).toEqual([
+      'Operation "posts.publish" from core: it may write but has no plan()',
+    ]);
+  });
+
+  it("is refused without a plan when only an input raises it above read", async () => {
+    const problems = await refusal({
+      core: [
+        readOperation({
+          plan: undefined,
+          dryRun: true,
+          raise: [{ when: "always", level: "draft", applies: () => true }],
+        }),
+      ],
+    });
+    expect(problems).toEqual([
+      'Operation "posts.list" from core: it may write but has no plan()',
+    ]);
+  });
+
+  it("needs no plan for a plain read (control)", async () => {
+    const list = await assembleOperationList({
+      core: [readOperation({ plan: undefined })],
+    });
+    expect(list.byId("posts.list")?.level).toBe("read");
+  });
+
+  it.each([
+    ["run", "it has no run()"],
+    ["plan", 'its plan is "a plan", not a function'],
+  ])(
+    "refuses a %s given as text instead of a function",
+    async (fact, refusal_) => {
+      const op = {
+        ...writeOperation(),
+        [fact]: "a plan",
+      } as unknown as OperationDefinition;
+      const problems = await refusal({ core: [op] });
+      expect(problems).toEqual([
+        `Operation "posts.publish" from core: ${refusal_}`,
+      ]);
+    }
+  );
+});
+
 describe("a level an input could lower", () => {
   it("is refused at registration", async () => {
     const problems = await refusal({
@@ -217,6 +267,8 @@ describe("the doors an operation declares", () => {
     const problems = await refusal({
       core: [
         writeOperation({
+          id: "types.generate",
+          command: ["types", "generate"],
           doors: ["local", "site"],
           permission: {
             kind: "project",
@@ -226,7 +278,7 @@ describe("the doors an operation declares", () => {
       ],
     });
     expect(problems).toEqual([
-      'Operation "posts.publish" from core: a project operation runs only on local, not site',
+      'Operation "types.generate" from core: a project operation runs only on local, not site',
     ]);
   });
 
@@ -234,13 +286,15 @@ describe("the doors an operation declares", () => {
     const problems = await refusal({
       core: [
         writeOperation({
+          id: "repair.columns",
+          command: ["repair", "columns"],
           doors: ["local", "site"],
           permission: { kind: "maintenance", reason: "Repairs columns." },
         }),
       ],
     });
     expect(problems).toEqual([
-      'Operation "posts.publish" from core: a maintenance operation runs only on local and deploy, not site',
+      'Operation "repair.columns" from core: a maintenance operation runs only on local and deploy, not site',
     ]);
   });
 
@@ -1063,6 +1117,8 @@ describe("values plain JavaScript can still slip past a message", () => {
     const problems = await refusal({
       core: [
         readOperation({
+          id: "types.check",
+          command: ["types", "check"],
           doors: ["local", Symbol("site") as unknown as Door],
           permission: {
             kind: "project",
@@ -1072,8 +1128,8 @@ describe("values plain JavaScript can still slip past a message", () => {
       ],
     });
     expect(problems).toEqual([
-      'Operation "posts.list" from core: its door Symbol(site) is not one of local, deploy, site, chat',
-      'Operation "posts.list" from core: a project operation runs only on local, not Symbol(site)',
+      'Operation "types.check" from core: its door Symbol(site) is not one of local, deploy, site, chat',
+      'Operation "types.check" from core: a project operation runs only on local, not Symbol(site)',
     ]);
   });
 });

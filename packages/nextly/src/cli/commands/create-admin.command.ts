@@ -25,7 +25,7 @@ export function registerCreateAdminCommand(
       program
         .command(CREATE_ADMIN_COMMAND)
         .description(
-          `Create the first administrator in this install's database (password from ${ADMIN_PASSWORD_ENV} or a prompt)`
+          `Create the first administrator in this install's database (password from ${ADMIN_PASSWORD_ENV} or a prompt; without one, a one-time sign-in link is printed)`
         )
     )
       .option("--email <email>", "The administrator's email")

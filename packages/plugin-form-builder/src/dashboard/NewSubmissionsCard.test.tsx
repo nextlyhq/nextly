@@ -78,11 +78,12 @@ if (!("matchMedia" in globalThis)) {
  * the server modules are evaluated without it, and the DOM is back before
  * anything is drawn.
  *
- * Loading them is evaluating core's whole server graph once, cold, which took
- * past the 10s hook default on a loaded CI runner; `SERVER_LOAD_MS` gives it
- * the budget the plugin's integration hooks have, for the same kind of work.
+ * Loading them is evaluating core's whole server graph once, cold. The whole
+ * file takes about 19s on an idle machine, most of it here, and the load ran
+ * past 30s on CI runners whose cores the other packages' suites shared, as
+ * core's graph grew; `SERVER_LOAD_MS` leaves it room for that contention.
  */
-const SERVER_LOAD_MS = 30_000;
+const SERVER_LOAD_MS = 90_000;
 
 let server: {
   renderWidgetCard: typeof import("@nextlyhq/plugin-sdk/testing/admin").renderWidgetCard;

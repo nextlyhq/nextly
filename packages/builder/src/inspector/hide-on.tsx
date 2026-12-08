@@ -19,7 +19,6 @@
 import { findNode, type BreakpointSet } from "@nextlyhq/blocks-engine";
 import * as React from "react";
 
-import type { EditorState } from "../store/editor-state";
 import {
   deviceStates,
   hiddenDeviceNames,
@@ -27,6 +26,7 @@ import {
   toggleOnDeviceOp,
 } from "../panels/layers/layer-row-actions";
 import { tierIcon } from "../shell/breakpoint-switcher";
+import type { EditorState } from "../store/editor-state";
 
 import { useChoiceLine } from "./choice-line";
 import { hideOnWrites } from "./code-hints";

@@ -85,6 +85,64 @@ describe("the details list's facts", () => {
     ]);
   });
 
+  it("writes an export's format and the filters it was made under", () => {
+    const lines = factLines(
+      {
+        format: "csv",
+        filters: {
+          types: ["security", "people"],
+          sources: [],
+          from: "2026-11-07T00:00:00.000Z",
+          who: { kind: "user", id: "u-1" },
+          plugin: [{ name: "shop.app", column: "agentName", value: "Mobile" }],
+        },
+      },
+      when
+    );
+    expect(lines.map(line => [line.label, line.value])).toEqual([
+      ["Format", "CSV"],
+      [
+        "Filters",
+        "Type: security, people · Who: user:u-1 · From at 2026-11-07T00:00:00.000Z · shop.app: Mobile",
+      ],
+    ]);
+    expect(
+      factLines({ filters: { types: [], sources: [], plugin: [] } }, when).map(
+        line => line.value
+      )
+    ).toEqual(["No filters"]);
+  });
+
+  it("writes each kind of export filter, and skips what names nothing", () => {
+    const [line] = factLines(
+      {
+        filters: {
+          types: [],
+          sources: ["agents"],
+          to: "2026-12-07T23:59:59.000Z",
+          target: { kind: "entry", slug: "posts", id: "p1" },
+          agentsOnly: true,
+          plugin: [{ value: "no name" }, null, { name: "shop.app", value: 3 }],
+        },
+      },
+      when
+    );
+    expect(line).toEqual({
+      key: "filters",
+      label: "Filters",
+      value:
+        "Source: agents · Target: entry:posts:p1 · Agents only: Yes · To at 2026-12-07T23:59:59.000Z · shop.app: 3",
+    });
+  });
+
+  it.each([
+    ["a list", ["security"]],
+    ["nothing", null],
+    ["text", "type=security"],
+  ])("draws no filters line for %s", (_name, filters) => {
+    expect(factLines({ filters }, when)).toEqual([]);
+  });
+
   it("writes a retention window in days, or forever", () => {
     expect(
       factLines({ activityAfter: 120, authAfter: "forever" }, when).map(

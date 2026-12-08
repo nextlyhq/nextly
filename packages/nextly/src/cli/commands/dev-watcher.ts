@@ -10,13 +10,9 @@
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
-import { loadBuilderEntities } from "../../di/load-dynamic-tables";
 import { withMigrationExcluded } from "../../domains/field-groups/migration/sync-guard";
 import { runWithFieldTypes } from "../../domains/schema/field-types/field-type-scope";
-import { configTheCodeOwns } from "../../domains/schema/pipeline/registered-collections";
-import { assertConfiguredSiblingFields } from "../../domains/schema/sibling-fields";
 import { describeError } from "../../errors/index";
-import { assertConfiguredAddresses } from "../../shared/address-rule";
 import { assertPluginFieldDeclarations } from "../../shared/lib/assert-plugin-field-declarations";
 import { entitiesNotSynced } from "../errors/areas/sync";
 import { CliError } from "../errors/cli-error";
@@ -32,6 +28,7 @@ import {
   syncUserFields,
 } from "./dev-build";
 import { collectEntitiesNotSynced } from "./entities-not-synced";
+import { judgeConfiguredEntities } from "./judge-configured-entities";
 import { syncSchemaInOrder } from "./sync-schema";
 
 /** Debounce delay in milliseconds */
@@ -105,21 +102,11 @@ export function createDebouncedSync(
             releaseOnInterrupt: true,
           },
           async () => {
-            // The configuration's new addresses, judged by the one address rule as a start judges
-            // them, before this sync reads or writes any schema.
-            // Its sibling fields too: a pair the registry row does not hold is new and refused.
-            // A handed-over collection's code entry is ignored here too (`configTheCodeOwns`).
-            const liveAdapter = adapter as unknown as DrizzleAdapter;
-            const registered = await loadBuilderEntities(liveAdapter);
-            const owned = configTheCodeOwns(
+            // The configuration's new addresses and sibling fields, judged before this sync reads or
+            // writes any schema (`judgeConfiguredEntities`).
+            await judgeConfiguredEntities(
               configToSync.config,
-              registered.collections
-            );
-            await assertConfiguredAddresses(owned, registered, table =>
-              liveAdapter.tableExists(table)
-            );
-            await assertConfiguredSiblingFields(owned, registered, table =>
-              liveAdapter.tableExists(table)
+              adapter as unknown as DrizzleAdapter
             );
 
             // A re-sync deletes orphans as the first sync does, so it takes

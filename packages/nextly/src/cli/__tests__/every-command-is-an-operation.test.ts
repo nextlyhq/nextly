@@ -72,9 +72,12 @@ const REGISTERED_BY_HAND: readonly string[] = [
   "telemetry reset",
   "telemetry status",
   "upgrade",
+  "users create",
+  "users create-admin",
   "users:clear-plaintext-passwords",
   "users:create-admin",
   "webhooks:prune",
+  "whoami",
   "workflow:move-stranded",
   "workflow:stranded",
 ];

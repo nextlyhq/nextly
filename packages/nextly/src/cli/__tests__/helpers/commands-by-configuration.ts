@@ -47,6 +47,8 @@ export const LOAD_CONFIGURATION: ReadonlyArray<readonly string[]> = [
   ["migrate:field-groups"],
   ["users:clear-plaintext-passwords"],
   ["users:create-admin", "--email", "a@example.com", "--name", "Ada"],
+  ["users", "create", "--role", "admin", "--email", "a@example.com"],
+  ["users", "create-admin", "--email", "a@example.com"],
   ["webhooks:prune"],
   ["setup-token"],
   ["permissions:cleanup"],
@@ -55,6 +57,7 @@ export const LOAD_CONFIGURATION: ReadonlyArray<readonly string[]> = [
   ["media", "move-uploads"],
   ["plugins", "list"],
   ["plugins", "info", "@acme/seo"],
+  ["whoami"],
 ];
 
 /** The commands the check is not asked of, each with why. */

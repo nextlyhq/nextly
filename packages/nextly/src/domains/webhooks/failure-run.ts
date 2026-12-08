@@ -42,6 +42,7 @@ import {
   type FailingMark,
   type FailureRun,
 } from "./delivery-policy";
+import { recordWebhookChange } from "./webhook-activity";
 
 const WEBHOOKS_TABLE = "nextly_webhooks";
 const DELIVERIES_TABLE = "nextly_webhook_deliveries";
@@ -325,6 +326,20 @@ export async function recordFailureForGood(
   // would fail at their next attempt anyway, and turning it back on must not
   // release a burst of them. They count among its missed events.
   await endQueuedDeliveries(tx, webhookId, at);
+  // Recorded as the System, in this transaction, beside the email: the row
+  // exists exactly when the switch-off does. The failures and the last
+  // status say why; the reason's words are not kept, since a connection
+  // error can name a host.
+  await recordWebhookChange(tx, {
+    action: "update",
+    webhookId,
+    name: row.name,
+    changedFields: ["enabled"],
+    operation: "switched-off",
+    failures: run.count,
+    ...(failure.status === undefined ? {} : { status: failure.status }),
+    bySite: true,
+  });
   // In this transaction, the endpoint's "delivery failed" alerts are fixed,
   // and its "Webhook disabled" alert is recorded once this commits: neither
   // for a switch-off rolled back.

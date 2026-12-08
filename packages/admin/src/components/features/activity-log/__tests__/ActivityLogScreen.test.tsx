@@ -32,7 +32,7 @@ import { QUERY_GC_TIME, QUERY_STALE_TIME } from "@admin/constants/query";
 
 import { ActivityLogScreen } from "../ActivityLogScreen";
 
-import { choices, item, personSave, signIn } from "./fixtures";
+import { agentPublish, choices, item, personSave, signIn } from "./fixtures";
 
 const api = vi.hoisted(() => ({
   listActivityLog: vi.fn(),
@@ -322,6 +322,58 @@ describe("the site's time zone", () => {
     expect(screen.queryByText("Sara Malik")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("Sara Malik")).toBeTruthy();
+  });
+});
+
+describe("while AI is turned off for the site", () => {
+  /** The choices the read offers while AI is off: no Agents, and no agent filter. */
+  function offeredWithAIOff() {
+    const { agents: _a, doors: _d, plugins: _p, ...rest } = choices();
+    return {
+      ...rest,
+      sources: rest.sources.filter(source => source.id !== "agents"),
+    };
+  }
+
+  /** The Source choices a reader can pick, the ones drawn disabled left out. */
+  async function pickableSources(): Promise<string[]> {
+    await userEvent.click(screen.getByLabelText("Source"));
+    const options = await screen.findAllByRole("option");
+    const pickable = options
+      .filter(option => option.getAttribute("aria-disabled") !== "true")
+      .map(option => option.textContent ?? "");
+    await userEvent.keyboard("{Escape}");
+    return pickable;
+  }
+
+  it("still lists agents' past rows, and offers no Agents and no People and agents", async () => {
+    api.getActivityLogFilters.mockResolvedValue(offeredWithAIOff());
+    api.listActivityLog.mockResolvedValue(page([agentPublish()]));
+    renderScreen();
+    // The agent's past row, in its own wording.
+    expect(await screen.findByText("Docs Agent")).toBeTruthy();
+    const offered = await pickableSources();
+    // The positive control: the Source choices are open, People among them.
+    expect(offered).toContain("People");
+    expect(offered).not.toContain("Agents");
+    expect(offered).not.toContain("People and agents");
+  });
+
+  it("can't reach the Agents box, even from an old link that names an agent", async () => {
+    // The positive control: with AI on, the same link opens the box.
+    api.getActivityLogFilters.mockResolvedValue(choices());
+    api.listActivityLog.mockResolvedValue(page([agentPublish()]));
+    const on = renderScreen("?source=agents&agent=Docs%20Agent");
+    expect(await screen.findByRole("group", { name: "Agents" })).toBeTruthy();
+    on.unmount();
+
+    api.getActivityLogFilters.mockResolvedValue(offeredWithAIOff());
+    renderScreen("?source=agents&agent=Docs%20Agent");
+    expect(await screen.findByText("Docs Agent")).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "Agents" })).toBeNull();
+    const offered = await pickableSources();
+    expect(offered).not.toContain("Agents");
+    expect(offered).not.toContain("People and agents");
   });
 });
 
@@ -623,7 +675,7 @@ describe("a filter the read refused", () => {
     renderScreen("?who=user:gone&type=content");
     expect(
       await screen.findByText(
-        "A filter in this address wasn’t recognised, so it was left out."
+        "A filter in this address wasn’t recognized, so it was left out."
       )
     ).toBeTruthy();
     expect(window.location.search).toBe("?type=content");
@@ -637,7 +689,7 @@ describe("a filter the read refused", () => {
       .mockResolvedValueOnce(page([signIn()]));
     renderScreen("?who=user:gone&type=content");
     const words =
-      "A filter in this address wasn’t recognised, so it was left out.";
+      "A filter in this address wasn’t recognized, so it was left out.";
     expect(await screen.findByText(words)).toBeTruthy();
     act(() => {
       window.history.replaceState(null, "", "?type=security");

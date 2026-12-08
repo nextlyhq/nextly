@@ -8,6 +8,8 @@
 import { Command } from "commander";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { databaseTarget } from "../../database-target";
+import { heldOnThisMachine } from "../../local-owner/choice-store";
 import type { CommandContext } from "../../program";
 import {
   ADMIN_PASSWORD_ENV,
@@ -26,10 +28,16 @@ const DETAILS = { email: "ada@example.com", name: "Ada", password: STRONG };
 
 /** What the command printed on standard error, where a refusal's error shape goes. */
 let stderr: string[] = [];
+/** What the command printed on standard output itself: the sign-in link. */
+let stdout: string[] = [];
 beforeEach(() => {
   stderr = [];
+  stdout = [];
   vi.spyOn(console, "error").mockImplementation((message: unknown) => {
     stderr.push(String(message));
+  });
+  vi.spyOn(console, "log").mockImplementation((message: unknown) => {
+    stdout.push(String(message));
   });
 });
 afterEach(() => {
@@ -60,6 +68,14 @@ function recordingSetup(
       return "created" as const;
     }),
     spendSetupToken: vi.fn(async () => void steps.push("spend")),
+    pendingFirstAdmin: vi.fn(async () => {
+      steps.push("pending");
+      return "user-1";
+    }),
+    issueLink: vi.fn(async () => {
+      steps.push("link");
+      return { token: "tok-1", expiresAt: new Date("2026-12-08T13:00:00Z") };
+    }),
     ...over,
   };
 }
@@ -98,8 +114,37 @@ function io(over: Partial<CreateAdminIo> = {}): CreateAdminIo & {
     askSecret: vi.fn(async () => null),
     ask: vi.fn(async () => null),
     connect: vi.fn(async () => ({ setup, close: async () => undefined })),
+    database: () => LOCAL,
+    databaseUrl: "file:/app/data/nextly.db",
     ...over,
   } as CreateAdminIo & { connect: ReturnType<typeof vi.fn> };
+}
+
+/** A database on this machine, as the run's first line reads one. */
+const LOCAL = {
+  kind: "sqlite",
+  dialect: "SQLite",
+  target: "/app/data/nextly.db",
+  place: "local",
+} as const;
+
+/** A database elsewhere: the case where the command must not create the first administrator. */
+const LIVE = {
+  kind: "server",
+  dialect: "PostgreSQL",
+  target: "db.example.invalid:5432/x",
+  place: "live",
+} as const;
+
+/** Every line the run wrote: the logger's, the error shape's and standard output's. */
+function everythingPrinted(ctx: ReturnType<typeof context>): string {
+  const logged = ["success", "info", "warn", "error"].flatMap(level =>
+    (
+      (ctx.logger as unknown as Record<string, ReturnType<typeof vi.fn>>)[level]
+        ?.mock.calls ?? []
+    ).map(call => call.map(String).join(" "))
+  );
+  return [...logged, ...stderr, ...stdout].join("\n");
 }
 
 describe("createFirstAdministrator", () => {
@@ -240,18 +285,266 @@ describe("runCreateAdmin", () => {
     expect(stderr.join("\n")).toContain("(ADMIN_PASSWORD_TOO_WEAK)");
   });
 
-  it("names the variable when no password can be had, and connects to nothing", async () => {
+  it("with no password to be had, creates the administrator with none and prints a one-time link", async () => {
     const ctx = context();
-    const run = io();
-    const code = await runCreateAdmin(
-      { email: DETAILS.email, name: DETAILS.name },
-      ctx,
-      run
+    const setup = recordingSetup();
+    const run = io({
+      connect: vi.fn(async () => ({ setup, close: async () => undefined })),
+    });
+    const code = await runCreateAdmin({ email: DETAILS.email }, ctx, run);
+    expect(code).toBe(0);
+    expect(setup.createAdministrator).toHaveBeenCalledWith({
+      email: DETAILS.email,
+      name: "ada",
+      password: null,
+    });
+    expect(setup.issueLink).toHaveBeenCalledWith("user-1");
+    // The link alone, on standard output, as the command's result.
+    expect(stdout).toEqual([
+      "http://localhost:3000/admin/reset-password?for=first-admin&token=tok-1",
+    ]);
+    expect(everythingPrinted(ctx)).toContain("with no password yet");
+    expect(everythingPrinted(ctx)).toContain("2026-12-08T13:00:00.000Z");
+  });
+
+  it("names the account after its email when no name is given and nobody can be asked", async () => {
+    const setup = recordingSetup();
+    const run = io({
+      env: { [ADMIN_PASSWORD_ENV]: STRONG },
+      connect: vi.fn(async () => ({ setup, close: async () => undefined })),
+    });
+    expect(
+      await runCreateAdmin({ email: "sara.k@example.com" }, context(), run)
+    ).toBe(0);
+    expect(setup.createAdministrator).toHaveBeenCalledWith({
+      email: "sara.k@example.com",
+      name: "sara.k",
+      password: STRONG,
+    });
+  });
+
+  it("never prints the password, nor mints a link, when one is given", async () => {
+    const ctx = context();
+    const setup = recordingSetup();
+    const run = io({
+      env: { [ADMIN_PASSWORD_ENV]: STRONG },
+      connect: vi.fn(async () => ({ setup, close: async () => undefined })),
+    });
+    expect(await runCreateAdmin({ email: DETAILS.email }, ctx, run)).toBe(0);
+    expect(everythingPrinted(ctx)).toContain(DETAILS.email);
+    expect(everythingPrinted(ctx)).not.toContain(STRONG);
+    expect(setup.issueLink).not.toHaveBeenCalled();
+    expect(stdout).toEqual([]);
+  });
+
+  it("prints a new link, voiding the lost one, for the administrator still without a password", async () => {
+    const ctx = context();
+    const setup = recordingSetup({
+      administratorExists: vi.fn(async () => true),
+    });
+    const run = io({
+      connect: vi.fn(async () => ({ setup, close: async () => undefined })),
+    });
+    expect(await runCreateAdmin({ email: DETAILS.email }, ctx, run)).toBe(0);
+    expect(setup.createAdministrator).not.toHaveBeenCalled();
+    expect(setup.pendingFirstAdmin).toHaveBeenCalledWith(DETAILS.email);
+    expect(setup.issueLink).toHaveBeenCalledWith("user-1");
+    expect(everythingPrinted(ctx)).toContain("no longer works");
+    expect(stdout).toHaveLength(1);
+  });
+
+  it("reports setup as complete, printing no link, for any other account once an administrator exists", async () => {
+    const setup = recordingSetup({
+      administratorExists: vi.fn(async () => true),
+      pendingFirstAdmin: vi.fn(async () => null),
+    });
+    const run = io({
+      connect: vi.fn(async () => ({ setup, close: async () => undefined })),
+    });
+    expect(await runCreateAdmin({ email: DETAILS.email }, context(), run)).toBe(
+      1
     );
-    expect(code).toBe(1);
-    expect(stderr.join("\n")).toContain(ADMIN_PASSWORD_ENV);
-    expect(stderr.join("\n")).toContain("(ADMIN_PASSWORD_MISSING)");
-    expect(run.connect).not.toHaveBeenCalled();
+    expect(stderr.join("\n")).toContain("(SETUP_ALREADY_COMPLETE)");
+    expect(setup.issueLink).not.toHaveBeenCalled();
+    expect(stdout).toEqual([]);
+  });
+
+  it("with a password given, never asks for a link once an administrator exists", async () => {
+    const setup = recordingSetup({
+      administratorExists: vi.fn(async () => true),
+    });
+    const run = io({
+      env: { [ADMIN_PASSWORD_ENV]: STRONG },
+      connect: vi.fn(async () => ({ setup, close: async () => undefined })),
+    });
+    expect(await runCreateAdmin({ email: DETAILS.email }, context(), run)).toBe(
+      1
+    );
+    expect(setup.pendingFirstAdmin).not.toHaveBeenCalled();
+    expect(setup.issueLink).not.toHaveBeenCalled();
+  });
+
+  it("under --dry-run without a password, names the link it would print and mints none", async () => {
+    const ctx = context();
+    const setup = recordingSetup();
+    const run = io({
+      connect: vi.fn(async () => ({ setup, close: async () => undefined })),
+    });
+    expect(
+      await runCreateAdmin({ email: DETAILS.email, dryRun: true }, ctx, run)
+    ).toBe(0);
+    expect(everythingPrinted(ctx)).toContain("one-time sign-in link");
+    expect(setup.createAdministrator).not.toHaveBeenCalled();
+    expect(setup.issueLink).not.toHaveBeenCalled();
+    expect(stdout).toEqual([]);
+  });
+
+  it("under --dry-run, names the new link a real run would print for the administrator still without a password", async () => {
+    // The real run prints a new link here, voiding the lost one; the preview must say the same.
+    const ctx = context();
+    const setup = recordingSetup({
+      administratorExists: vi.fn(async () => true),
+    });
+    const run = io({
+      connect: vi.fn(async () => ({ setup, close: async () => undefined })),
+    });
+    expect(
+      await runCreateAdmin({ email: DETAILS.email, dryRun: true }, ctx, run)
+    ).toBe(0);
+    const printed = everythingPrinted(ctx);
+    expect(printed).toContain("a new one-time sign-in link");
+    expect(printed).toContain("voiding the one printed before");
+    expect(printed).not.toContain("A real run would refuse");
+    expect(setup.pendingFirstAdmin).toHaveBeenCalledWith(DETAILS.email);
+    expect(setup.issueLink).not.toHaveBeenCalled();
+    expect(stdout).toEqual([]);
+  });
+
+  it("under --dry-run, names setup as complete for any other account once an administrator exists", async () => {
+    const ctx = context();
+    const setup = recordingSetup({
+      administratorExists: vi.fn(async () => true),
+      pendingFirstAdmin: vi.fn(async () => null),
+    });
+    const run = io({
+      connect: vi.fn(async () => ({ setup, close: async () => undefined })),
+    });
+    expect(
+      await runCreateAdmin({ email: DETAILS.email, dryRun: true }, ctx, run)
+    ).toBe(0);
+    expect(everythingPrinted(ctx)).toContain("A real run would refuse");
+    expect(everythingPrinted(ctx)).toContain("Setup is already complete");
+  });
+
+  it.each([false, true])(
+    "refuses a live database with 2 before asking or connecting (dry run: %s)",
+    async dryRun => {
+      const ctx = context();
+      const run = io({
+        env: { [ADMIN_PASSWORD_ENV]: STRONG },
+        interactive: true,
+        database: () => LIVE,
+      });
+      expect(
+        await runCreateAdmin({ email: DETAILS.email, dryRun }, ctx, run)
+      ).toBe(2);
+      expect(run.connect).not.toHaveBeenCalled();
+      expect(run.ask).not.toHaveBeenCalled();
+      const printed = stderr.join("\n");
+      expect(printed).toContain("(ADMIN_LIVE_DATABASE)");
+      // The database as the run's first line names it, and where the first administrator is made.
+      expect(printed).toContain("db.example.invalid:5432/x · PostgreSQL");
+      expect(printed).toContain("/admin/setup");
+      expect(printed).toContain("nextly setup-token");
+    }
+  );
+
+  // The command and the local owner rule judge "on this machine" by one rule: a SQLite path the
+  // run's line cannot read plainly is still a file here.
+  it.each([
+    "file:./data/nextly.db?mode=rwc",
+    "file:./data/first@admin.db",
+    "file:./data/nextly.db",
+  ])(
+    "treats the SQLite file %s as on this machine, as the local owner rule does",
+    async url => {
+      const database = databaseTarget({
+        url,
+        dialect: "sqlite",
+        env: {},
+        folder: "/app",
+      });
+      expect(heldOnThisMachine(database, url)).toBe(true);
+      const run = io({
+        env: { [ADMIN_PASSWORD_ENV]: STRONG },
+        database: () => database,
+        databaseUrl: url,
+      });
+      expect(
+        await runCreateAdmin({ email: DETAILS.email }, context(), run)
+      ).toBe(0);
+      expect(run.connect).toHaveBeenCalled();
+    }
+  );
+
+  it.each(["libsql://site.example.turso.io", "https://db.example.test/site"])(
+    "refuses the network SQLite %s, as the local owner rule does not hold it",
+    async url => {
+      const database = databaseTarget({
+        url,
+        dialect: "sqlite",
+        env: {},
+        folder: "/app",
+      });
+      expect(heldOnThisMachine(database, url)).toBe(false);
+      const run = io({
+        env: { [ADMIN_PASSWORD_ENV]: STRONG },
+        database: () => database,
+        databaseUrl: url,
+      });
+      expect(
+        await runCreateAdmin({ email: DETAILS.email }, context(), run)
+      ).toBe(2);
+      expect(stderr.join("\n")).toContain("(ADMIN_LIVE_DATABASE)");
+      expect(run.connect).not.toHaveBeenCalled();
+    }
+  );
+
+  it("leaves a database nobody named to the connection's own error", async () => {
+    const run = io({
+      env: { [ADMIN_PASSWORD_ENV]: STRONG },
+      database: () => ({ ...LIVE, kind: "none", target: "none" }),
+    });
+    expect(await runCreateAdmin({ email: DETAILS.email }, context(), run)).toBe(
+      0
+    );
+    expect(run.connect).toHaveBeenCalled();
+  });
+
+  it.each([undefined, "editor", "super-admin"])(
+    "refuses --role %s with 2, connecting to nothing, where the spelling takes a role",
+    async role => {
+      const run = io({ env: { [ADMIN_PASSWORD_ENV]: STRONG } });
+      expect(
+        await runCreateAdmin({ email: DETAILS.email, role }, context(), run, {
+          takesRole: true,
+        })
+      ).toBe(2);
+      expect(stderr.join("\n")).toContain("(USER_ROLE_UNSUPPORTED)");
+      expect(run.connect).not.toHaveBeenCalled();
+    }
+  );
+
+  it("takes --role admin", async () => {
+    const run = io({ env: { [ADMIN_PASSWORD_ENV]: STRONG } });
+    expect(
+      await runCreateAdmin(
+        { email: DETAILS.email, role: "admin" },
+        context(),
+        run,
+        { takesRole: true }
+      )
+    ).toBe(0);
   });
 
   it("refuses an email that is not one", async () => {

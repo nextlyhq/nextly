@@ -246,6 +246,7 @@ import {
 import {
   dropRemovedRowsText,
   recordSingleProvenance,
+  recordSingleUnrecordedBehind,
   type SingleProvenanceDeps,
 } from "./single-provenance";
 import {
@@ -2875,6 +2876,15 @@ export class SinglePublishAllService extends BaseService {
         draft.locale &&
         Object.keys(companionValues).length > 0
       ) {
+        await recordSingleUnrecordedBehind(this.provenanceDeps(), tx, {
+          slug: singleMeta.slug,
+          entryId: existingDoc.id,
+          locale: draft.locale,
+          values: companionValues,
+          localizedFields: companion.localizedFields,
+          languagesTable: companion.companionTableName,
+          companionTable: companion.table,
+        });
         await writeCompanionValues({
           tx,
           dialect: this.adapter.dialect,

@@ -19,11 +19,11 @@ import type { BlockResolver, PageStyleCascade } from "@nextlyhq/blocks-react";
 import * as React from "react";
 
 import type { CanvasPassage } from "../canvas/canvas-passage";
-import type { EditorState } from "../store/editor-state";
 import type { SavedComponent } from "../panels/add/inserter";
 import type { ComponentFieldsHost } from "../panels/components/component-fields";
 import type { ComponentVariantsHost } from "../panels/components/component-variants";
 import type { SampleRender } from "../specimen/sample-document";
+import type { EditorState } from "../store/editor-state";
 import type { StylePolicy } from "../styles/style-values";
 
 import type { CardVerbs } from "./block-card";
