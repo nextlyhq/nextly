@@ -218,18 +218,21 @@ describe("an operation's own code", () => {
   });
 
   it.each([
-    ["run", "a function", "it has no run()"],
-    ["plan", "a plan", 'its plan is "a plan", not a function'],
-  ])("refuses a %s that is %s", async (fact, _value, refusal_) => {
-    const op = {
-      ...writeOperation(),
-      [fact]: "a plan",
-    } as unknown as OperationDefinition;
-    const problems = await refusal({ core: [op] });
-    expect(problems).toEqual([
-      `Operation "posts.publish" from core: ${refusal_}`,
-    ]);
-  });
+    ["run", "it has no run()"],
+    ["plan", 'its plan is "a plan", not a function'],
+  ])(
+    "refuses a %s given as text instead of a function",
+    async (fact, refusal_) => {
+      const op = {
+        ...writeOperation(),
+        [fact]: "a plan",
+      } as unknown as OperationDefinition;
+      const problems = await refusal({ core: [op] });
+      expect(problems).toEqual([
+        `Operation "posts.publish" from core: ${refusal_}`,
+      ]);
+    }
+  );
 });
 
 describe("a level an input could lower", () => {
