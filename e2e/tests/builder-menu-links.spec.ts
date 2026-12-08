@@ -91,7 +91,16 @@ async function narrowTo(page: Page, word: string): Promise<void> {
   const search = question(page).getByRole("searchbox", {
     name: "Search pages",
   });
-  if (await search.isVisible()) await search.fill(word);
+  if (!(await search.isVisible())) return;
+  await search.fill(word);
+  // The list answers the search a moment after it is typed: read once it
+  // holds only pages named with the word.
+  await expect(
+    question(page)
+      .getByRole("list", { name: "Pages" })
+      .getByRole("listitem")
+      .filter({ hasNotText: word })
+  ).toHaveCount(0);
 }
 
 /** The Menu's rows in Content › Links, by the names their handles read. */

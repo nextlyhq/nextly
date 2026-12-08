@@ -256,6 +256,12 @@ test.describe("a site with one header & footer", () => {
       .filter({ hasText: "now has its own header" })
       .getByRole("button", { name: "Undo" })
       .click();
+    // Done leaves the header selected, its card in the right panel: back to
+    // the page's own settings by the card's way there.
+    await page
+      .getByRole("complementary", { name: "Right panel" })
+      .getByRole("button", { name: "Page settings" })
+      .click();
     await expect(pageMenu(page).locator('[data-slot="hf-name"]')).toHaveText(
       "Site header & footer",
       { timeout: 30_000 }

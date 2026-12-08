@@ -28,9 +28,13 @@ import {
   block,
   clickBlock,
   emptyHomepage,
+  headerSettled,
+  OPEN_BUILDER_ACTION,
   openEditorWith,
+  PAGE_BUILDER_CARD,
   pressSave,
 } from "./canvas/editor-driver";
+import { gotoAdmin } from "./support/admin";
 import { emptyScanReason, scanAxe } from "./support/axe-scan.mjs";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
@@ -369,11 +373,22 @@ test.describe("Copy style and Paste style", () => {
     // Menus open without their fade, so a scan reads them as drawn.
     await page.emulateMedia({ reducedMotion: "reduce" });
     await openEditorWith(page, NODES, SOURCE);
-    await clickBlock(page, SOURCE);
     for (const dark of [false, true]) {
-      await page.evaluate(wantDark => {
-        document.documentElement.classList.toggle("dark", wantDark);
-      }, dark);
+      // Dark as the admin draws it, from its own theme setting: a `dark`
+      // class put on the document by hand darkens the builder's colours and
+      // leaves the admin's light, a mix no author sees.
+      if (dark) {
+        await gotoAdmin(page, "/singles/homepage", "dark");
+        await page
+          .locator(PAGE_BUILDER_CARD)
+          .getByRole("link", { name: OPEN_BUILDER_ACTION })
+          .click();
+        await expect(await block(page, SOURCE)).toBeVisible({
+          timeout: 30_000,
+        });
+        await headerSettled(page, SOURCE);
+      }
+      await clickBlock(page, SOURCE);
       await blockMenu(page).click();
       for (const name of ["Copy style", "Paste style"]) {
         await expect(
