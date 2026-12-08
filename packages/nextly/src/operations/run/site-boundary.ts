@@ -121,6 +121,48 @@ function writesTarget(bounds: Bounds, name: string, args: unknown): boolean {
   );
 }
 
+/** Why a plan's call `name` with `args` is refused, or undefined: a plan only reads, and creates nothing. */
+function planRefusal(
+  name: string,
+  args: unknown,
+  read: boolean
+): string | undefined {
+  if (!read) return "a plan only reads";
+  if (
+    name === "findSingle" &&
+    !(isRecord(args) && args.createIfMissing === false)
+  ) {
+    return "a plan's read of a Single creates nothing: it asks with createIfMissing: false";
+  }
+  return undefined;
+}
+
+/**
+ * Why a call's options are refused under `bounds`, or undefined: a person's
+ * call names no caller, and a write of the plan's target doesn't overwrite.
+ */
+function optionsRefusal(
+  bounds: Bounds,
+  name: string,
+  args: Record<string, unknown>
+): string | undefined {
+  if (
+    bounds.access.kind === "person" &&
+    CALLER_OPTION_KEYS.some(key => Object.hasOwn(args, key))
+  ) {
+    return "a person's run names no caller and asks for no trust: the handle does";
+  }
+  const data = args.data;
+  if (
+    writesTarget(bounds, name, args) &&
+    isRecord(data) &&
+    Object.hasOwn(data, "_overwrite")
+  ) {
+    return "a write of the plan's own target may not overwrite whatever is stored";
+  }
+  return undefined;
+}
+
 /** Why the call `name` with `args` is refused under `bounds`, or undefined. */
 function refusalOf(
   bounds: Bounds,
@@ -128,29 +170,10 @@ function refusalOf(
   args: unknown,
   read: boolean
 ): string | undefined {
-  if (bounds.phase === "plan" && !read) return "a plan only reads";
-  if (
-    bounds.phase === "plan" &&
-    name === "findSingle" &&
-    !(isRecord(args) && args.createIfMissing === false)
-  ) {
-    return "a plan's read of a Single creates nothing: it asks with createIfMissing: false";
-  }
-  if (!isRecord(args)) return undefined;
-  if (
-    bounds.access.kind === "person" &&
-    CALLER_OPTION_KEYS.some(key => Object.hasOwn(args, key))
-  ) {
-    return "a person's run names no caller and asks for no trust: the handle does";
-  }
-  if (
-    writesTarget(bounds, name, args) &&
-    isRecord(args.data) &&
-    Object.hasOwn(args.data, "_overwrite")
-  ) {
-    return "a write of the plan's own target may not overwrite whatever is stored";
-  }
-  return undefined;
+  const planWhy =
+    bounds.phase === "plan" ? planRefusal(name, args, read) : undefined;
+  if (planWhy !== undefined) return planWhy;
+  return isRecord(args) ? optionsRefusal(bounds, name, args) : undefined;
 }
 
 /**
@@ -182,11 +205,52 @@ function boundedCall(
   call: string,
   read: boolean
 ): (...args: unknown[]) => unknown {
-  return (...args: unknown[]) => {
+  return (...given: unknown[]) => {
+    // What the service is handed, and what the check reads: the arguments'
+    // own keys alone, so a key a caller hid on a prototype never reaches a
+    // reader that would have found it (`"userId" in args`).
+    const args = given.map(ownArgument);
     const why = refusalOf(bounds, name, args[0], read);
     if (why !== undefined) return Promise.reject(refused(why, call));
     return fn.apply(on, [versioned(bounds, name, args[0]), ...args.slice(1)]);
   };
+}
+
+/**
+ * `value`, an object of options, as a fresh plain object of its own
+ * enumerable string keys, the objects of options within it copied the same
+ * way (`ownArgument`).
+ */
+function ownCopy(value: object): Record<string, unknown> {
+  const copy: Record<string, unknown> = {};
+  for (const key of Object.keys(value)) {
+    const entry: unknown = (value as Record<string, unknown>)[key];
+    // Defined rather than assigned, so a key such as `__proto__` stays a key.
+    Object.defineProperty(copy, key, {
+      value: ownArgument(entry),
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
+  return copy;
+}
+
+/**
+ * One argument of a call, or one value within it, as the service is handed
+ * it: an object of options, whatever its prototype, becomes a copy of its own
+ * keys; anything else (a list, a date, bytes, text) is kept as it is.
+ */
+function ownArgument(value: unknown): unknown {
+  if (
+    !isRecord(value) ||
+    Array.isArray(value) ||
+    ArrayBuffer.isView(value) ||
+    value instanceof Date
+  ) {
+    return value;
+  }
+  return ownCopy(value);
 }
 
 /** A view of `target` whose properties are answered by `answer`, and can't be changed. */

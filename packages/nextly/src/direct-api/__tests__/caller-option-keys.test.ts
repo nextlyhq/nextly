@@ -10,11 +10,16 @@
  * access (`accessOptions`, `suppliedByCall`) a call that records every key
  * they read, and requires each one in the list.
  */
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
 import { describe, expect, it } from "vitest";
 
 import {
   accessOptions,
   CALLER_OPTION_KEYS,
+  ownCallerOption,
   suppliedByCall,
 } from "../namespaces/helpers";
 import type { DirectAPIConfig } from "../types/shared";
@@ -56,10 +61,48 @@ describe("the keys that name a caller", () => {
     for (const key of [
       "principal",
       "userId",
+      "userRoles",
       "apiKeyId",
       "authenticatedScope",
     ]) {
       expect(CALLER_OPTION_KEYS, key).toContain(key);
     }
+  });
+});
+
+describe("a namespace reading its caller off a call", () => {
+  it("takes only the call's own keys as the caller (ownCallerOption)", () => {
+    const inherited = Object.create({ userId: "ada" }) as { userId?: string };
+    expect(ownCallerOption(inherited, "userId")).toEqual({
+      given: false,
+      value: undefined,
+    });
+    expect(ownCallerOption({ userId: null }, "userId")).toEqual({
+      given: true,
+      value: null,
+    });
+  });
+
+  it("is the only way the releases namespace reads one: no identity option is read off its arguments directly", () => {
+    const source = readFileSync(
+      join(
+        dirname(fileURLToPath(import.meta.url)),
+        "..",
+        "namespaces",
+        "releases.ts"
+      ),
+      "utf8"
+    )
+      // Comments say what the code does; only the code is judged.
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/\/\/[^\n]*/g, "");
+    // The control: the scan reads the file, and finds the shared reader.
+    expect(source).toContain('ownCallerOption(args, "userId")');
+    const direct = CALLER_OPTION_KEYS.flatMap(key => [
+      ...source.matchAll(
+        new RegExp(`\\bargs\\??\\.${key}\\b|["']${key}["']\\s+in\\s+args`, "g")
+      ),
+    ]).map(match => match[0]);
+    expect(direct).toEqual([]);
   });
 });

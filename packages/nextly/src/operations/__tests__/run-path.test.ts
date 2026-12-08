@@ -653,7 +653,10 @@ describe("the site's data as a boundary, not a default", () => {
           folders: { create: method("media.folders.create") },
         },
         notices: { find: method("notices.find") },
-        releases: { find: method("releases.find") },
+        releases: {
+          find: method("releases.find"),
+          listMembers: method("releases.listMembers"),
+        },
         findSingle: method("findSingle"),
         findSingles: method("findSingles"),
         // Service getters the Direct API keeps for itself, which check no one.
@@ -937,6 +940,78 @@ describe("the site's data as a boundary, not a default", () => {
     );
     expect(outcome).toMatchObject({ status: "done" });
     expect(seen).toEqual([true, true]);
+  });
+
+  it("refuses roles a call names for its caller, which a namespace would hand to code rules", async () => {
+    const fake = fakeNextly();
+    const outcome = await runWith(
+      fake.nextly,
+      () => Promise.resolve(),
+      n =>
+        (
+          n.releases as unknown as { listMembers(a: unknown): Promise<unknown> }
+        ).listMembers({
+          releaseId: "r1",
+          userRoles: ["super-admin"],
+        })
+    );
+    expect(outcome).toMatchObject({ status: "failed", exitCode: 1 });
+    expect(fake.calls).toEqual([]);
+  });
+
+  it("hands the service only an argument's own keys: a caller hidden on a prototype never reaches it", async () => {
+    const fake = fakeNextly();
+    const hidden = Object.assign(
+      Object.create({
+        userId: "ada",
+        overrideAccess: true,
+        user: { id: "ada" },
+      }) as object,
+      {
+        releaseId: "r1",
+        filter: Object.assign(Object.create({ userId: "ada" }) as object, {
+          status: "draft",
+        }),
+      }
+    );
+    const outcome = await runWith(
+      fake.nextly,
+      () => Promise.resolve(),
+      n =>
+        (
+          n.releases as unknown as { listMembers(a: unknown): Promise<unknown> }
+        ).listMembers(hidden)
+    );
+    expect(outcome).toMatchObject({ status: "done" });
+    const handed = fake.calls[0]?.args as Record<string, unknown>;
+    expect(handed).toEqual({ releaseId: "r1", filter: { status: "draft" } });
+    for (const key of ["userId", "overrideAccess", "user"]) {
+      expect(key in handed, key).toBe(false);
+    }
+    // Nested options too: `toEqual` reads own keys alone, so this is asked
+    // of the object itself.
+    expect("userId" in (handed.filter as object)).toBe(false);
+    expect(Object.getPrototypeOf(handed)).toBe(Object.prototype);
+  });
+
+  it("lets a person's own releases call through (control)", async () => {
+    const fake = fakeNextly();
+    const outcome = await runWith(
+      fake.nextly,
+      () => Promise.resolve(),
+      async n => {
+        await (
+          n.releases as unknown as { listMembers(a: unknown): Promise<unknown> }
+        ).listMembers({
+          releaseId: "r1",
+        });
+        return { id: "128" };
+      }
+    );
+    expect(outcome).toMatchObject({ status: "done" });
+    expect(fake.calls).toEqual([
+      { method: "releases.listMembers", args: { releaseId: "r1" } },
+    ]);
   });
 
   it("lets a person's run use what the list names, at the top and in a namespace (control)", async () => {
