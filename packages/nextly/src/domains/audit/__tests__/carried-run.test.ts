@@ -327,6 +327,35 @@ describe("a run's end written in the transaction that ends its work", () => {
     expect(JSON.stringify(errors)).not.toContain("entry_title");
   });
 
+  it("deletes a lost run's kept counts only where there are some, never a key that is not there", async () => {
+    setNextlyLogger({
+      error: () => undefined,
+      warn: () => undefined,
+      info: () => undefined,
+      debug: () => undefined,
+    });
+    const deleted = vi.mocked(MetaService.prototype.delete);
+    const refuse = async () => {
+      throw Object.assign(new Error("Failed query"), {
+        cause: { code: "42703" },
+      });
+    };
+
+    // Nothing kept: the row is lost, and no delete is sent.
+    const quiet = await open();
+    quiet.count("created", "posts");
+    await recordRunEndIn(context() as never, quiet, "finished", refuse);
+    expect(deleted).not.toHaveBeenCalled();
+
+    // Something kept: it is cleared with the lost row.
+    store.set(KEY, kept());
+    const run = await open();
+    run.count("created", "posts");
+    await recordRunEndIn(context() as never, run, "finished", refuse);
+    expect(deleted).toHaveBeenCalledWith(KEY, {});
+    expect(store.has(KEY)).toBe(false);
+  });
+
   it("treats a deadlock where the transaction holds no savepoints as the end of that transaction", async () => {
     const tx = { getDrizzle: () => ({}), transaction: vi.fn() };
     const run = await open();

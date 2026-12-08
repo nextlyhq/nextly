@@ -1066,9 +1066,17 @@ async function clearSetAsideAfterLoss(
 ): Promise<void> {
   const db = tx.getDrizzle<ActivityWriteDb>();
   try {
+    // Read plainly first, and deleted only where it is there: on MySQL a
+    // delete of a key that is not there takes a gap lock until the end's
+    // transaction commits (see `keptMarker`). Both inside the savepoint, so
+    // a failed read leaves the transaction usable on PostgreSQL.
     await underSavepoint(
       tx,
-      () => metaOf(target).delete(MARKER_PREFIX + run.id, db),
+      async () => {
+        const meta = metaOf(target);
+        const key = MARKER_PREFIX + run.id;
+        if ((await meta.getEntry(key, db)).present) await meta.delete(key, db);
+      },
       "nextly_run_carry"
     );
   } catch (error) {
