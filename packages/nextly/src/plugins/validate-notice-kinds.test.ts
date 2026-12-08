@@ -254,6 +254,38 @@ describe("collectPluginNoticeKinds", () => {
     ).toEqual([]);
   });
 
+  it.each([
+    ["undefined", undefined],
+    ["null", null],
+  ])(
+    "refuses %s in the list, naming the plugin and its place",
+    (_what, value) => {
+      const error = refusal(() =>
+        collectPluginNoticeKinds([plugin([kind(), value])])
+      );
+      expect(named(error)).toMatchObject({
+        reason: "plugin-notice-kind-invalid",
+        plugin: PLUGIN,
+        index: 1,
+      });
+    }
+  );
+
+  it("says plainly that a plugin whose slug starts with a digit can declare no kind", () => {
+    const error = refusal(() =>
+      collectPluginNoticeKinds([
+        plugin([kind({ key: "3d-viewer.render-failed" })], {
+          name: "3d-viewer",
+        }),
+      ])
+    );
+    expect(named(error)).toMatchObject({
+      reason: "plugin-notice-kinds-slug-unusable",
+      plugin: "3d-viewer",
+    });
+    expect(error.logMessage).toContain('"3d-viewer"');
+  });
+
   it("refuses notices that are not a list", () => {
     const error = refusal(() =>
       collectPluginNoticeKinds([
@@ -288,8 +320,12 @@ describe("assertNoticeAudiencesExist", () => {
   const site = (collected: { action: string; resource: string }[] = []) => ({
     collections: [{ slug: "invoices" }],
     singles: [{ slug: "billing-settings" }],
-    // Core's own, as the seeder lists them: a few of its slugs.
-    core: [{ slug: "read-users" }, { slug: "update-users" }],
+    // Core's own, as the seeder lists them: a few, by action and resource.
+    core: [
+      { action: "read", resource: "users" },
+      { action: "update", resource: "users" },
+      { action: "read", resource: "content-releases" },
+    ],
     collected,
   });
 
@@ -348,6 +384,23 @@ describe("assertNoticeAudiencesExist", () => {
       });
     }
   );
+
+  it("refuses another split of a permission's slug: the access check asks the action and resource apart", () => {
+    // Joined, this is "read-content-releases", core's `read` on
+    // `content-releases`, which nobody holds as `read-content` on `releases`.
+    const error = audienceRefusal({
+      action: "read-content",
+      resource: "releases",
+    });
+    expect(error).not.toBeNull();
+    expect(named(error as NextlyError).reason).toBe(
+      "plugin-notice-kind-audience-unknown"
+    );
+    // Positive control: the same permission, split as stored, is accepted.
+    expect(
+      audienceRefusal({ action: "read", resource: "content-releases" })
+    ).toBeNull();
+  });
 
   it("skips a plugin that is turned off", () => {
     expect(() =>

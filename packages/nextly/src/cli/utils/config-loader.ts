@@ -88,6 +88,7 @@ import {
 } from "../../plugins/schema/validate-relations";
 import { assertSettingsPermissionsOwned } from "../../plugins/settings-permission";
 import { assertFieldTypeSettings } from "../../plugins/validate-field-type-settings";
+import { assertNoticeAudiencesExist } from "../../plugins/validate-notice-kinds";
 import { withEditorPlaces } from "../../shared/lib/build-messages";
 import {
   CONFIG_FILE_NAMES,
@@ -1123,6 +1124,19 @@ async function loadConfigInternal(
           ...(builderEntities.singles ?? []),
         ].map(entity => entity.slug)
       );
+      // And each plugin Inbox kind's audience, as the boot asks it: against
+      // the config's entities and core's own permissions, never a Schema
+      // Builder collection.
+      // Core's list sits in the seeder, loaded only here.
+      const { SYSTEM_PERMISSIONS } = await import(
+        "../../domains/auth/services/permission-seed-service"
+      );
+      assertNoticeAudiencesExist(transformedPlugins, {
+        collections: config.collections,
+        singles: config.singles,
+        core: SYSTEM_PERMISSIONS,
+        collected: collectCustomPermissions(config, transformedPlugins),
+      });
 
       debugLog(
         options,

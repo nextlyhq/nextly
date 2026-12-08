@@ -17,6 +17,8 @@ const fakes = vi.hoisted(() => ({
   resolved: [] as Array<{ subjectId: string; occurrence?: string }>,
   emailed: [] as string[],
   failRecordFor: null as string | null,
+  /** Whether the notices table exists yet (`nextly migrate` has run). */
+  migrated: true,
 }));
 
 vi.mock("../domains/notices/notice-audience", () => ({
@@ -38,7 +40,7 @@ vi.mock("../di/service-access", () => ({
   getService: (name: string) => {
     if (name === "noticesService") {
       return {
-        ready: async () => true,
+        ready: async () => fakes.migrated,
         record: async (input: { userId: string }, tx: unknown) => {
           if (fakes.failRecordFor === input.userId) {
             throw new Error("the database went away");
@@ -69,6 +71,7 @@ import {
 } from "../domains/notices/notice-kinds";
 import { NextlyError } from "../errors/nextly-error";
 import { setNextlyLogger } from "../observability/logger";
+import { runInPluginTransaction } from "../shared/lib/plugin-transaction-scope";
 
 import { createPluginNotices } from "./plugin-notices";
 
@@ -113,6 +116,7 @@ beforeEach(() => {
   fakes.resolved = [];
   fakes.emailed = [];
   fakes.failRecordFor = null;
+  fakes.migrated = true;
   warned.length = 0;
   setNextlyLogger({
     error: () => undefined,
@@ -327,5 +331,79 @@ describe("fixing an alert", () => {
     );
     expect(error.publicMessage).toContain("isn't an alert");
     expect(fakes.resolved).toEqual([]);
+  });
+});
+
+describe("inside the plugin's own transaction", () => {
+  it.each([
+    [
+      "an alert",
+      () =>
+        notices().record(FAILING, {
+          subjectId: "stripe",
+          occurrence: "1",
+          data: { gateway: "Stripe" },
+        }),
+      "record it once the transaction is over",
+    ],
+    [
+      "a For-you item without its tx",
+      () =>
+        notices().record(PAID, {
+          to: ["ana"],
+          subjectId: "inv-1",
+          occurrence: "paid",
+          data: { number: "1001" },
+        }),
+      'without its "tx"',
+    ],
+    [
+      "a fix without its tx",
+      () => notices().resolve(FAILING, { subjectId: "stripe" }),
+      'without its "tx"',
+    ],
+  ])("refuses %s, writing nothing", async (_what, call, words) => {
+    const error = await rejection(runInPluginTransaction(call));
+    expect(error.publicMessage).toContain(words);
+    expect(fakes.recorded).toEqual([]);
+    expect(fakes.resolved).toEqual([]);
+  });
+
+  it("takes the same calls outside it (positive control)", async () => {
+    await notices().record(PAID, {
+      to: ["ana"],
+      subjectId: "inv-1",
+      occurrence: "paid",
+      data: { number: "1001" },
+    });
+    expect(fakes.recorded.map(each => each.userId)).toEqual(["ana"]);
+  });
+});
+
+describe("before the site has run nextly migrate", () => {
+  it("still refuses a call addressed the wrong way, as it will once migrated", async () => {
+    fakes.migrated = false;
+    const error = await rejection(
+      notices().record(FAILING, {
+        to: ["ana"],
+        subjectId: "stripe",
+        occurrence: "1",
+        data: { gateway: "Stripe" },
+      } as never)
+    );
+    expect(error.publicMessage).toContain("is an alert");
+  });
+
+  it("writes nothing for a call that is right", async () => {
+    fakes.migrated = false;
+    expect(
+      await notices().record(PAID, {
+        to: ["ana"],
+        subjectId: "inv-1",
+        occurrence: "paid",
+        data: { number: "1001" },
+      })
+    ).toEqual({ recorded: 0 });
+    expect(fakes.recorded).toEqual([]);
   });
 });

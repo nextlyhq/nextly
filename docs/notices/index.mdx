@@ -303,9 +303,10 @@ Each kind says:
   nobody. The person whose act it reports (`actor`) is never told.
 - **How it reaches people by default**, `channels`: in the app on or off, and email on, off or
   `"never"`. Each person can change both in their settings, where the plugin's kinds are listed
-  under the plugin's name. A plugin's item is emailed an hour after it was recorded, and only if
-  the person hasn't read it, marked it Done, or seen the alert fixed by then (`emailTiming:
-  "ifUnread"`, the one timing a plugin's kind may use).
+  under the plugin's name. A plugin's item is emailed once, an hour after it was first recorded,
+  and only if the person hasn't read it, marked it Done, or seen the alert fixed by then
+  (`emailTiming: "ifUnread"`, the one timing a plugin's kind may use). A repeat that changes it
+  brings it back unread in the Inbox, without a second email.
 - **Its words**: `label`, the name people choose it by, and `render`, its text. In the Inbox its
   items carry the plugin's name as their source.
 - **For an alert, how it is fixed**: the plugin calls `ctx.notices.resolve(kind, { subjectId })`
@@ -324,7 +325,9 @@ it off.
 kind, data its schema refuses, the database) rejects and is logged with the plugin and the kind;
 nothing else is undone. Each person's item is written on its own, so the plugin's own write stands.
 Pass `tx`, the handle `ctx.db.transaction` gives its callback, to a For-you record or a fix, and
-they stand or fall with the plugin's writes instead. A plugin's items follow every rule on this
+they stand or fall with the plugin's writes instead. Inside that callback, a call without `tx` is
+refused, and so is an alert, which reads who holds its audience first: record it once the
+transaction is over. A plugin's items follow every rule on this
 page: read state, settings, repeats and groups, Done and how long they are kept.
 
 ## Reading notices

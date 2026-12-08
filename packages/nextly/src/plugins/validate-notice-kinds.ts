@@ -62,6 +62,16 @@ export function collectPluginNoticeKinds(
       );
     }
     declared.forEach((kind: AnyPluginNoticeKind, at) => {
+      // A value that isn't a declaration at all, such as one an import cycle
+      // left undefined, is named by its place in the list.
+      const entry: unknown = kind;
+      if (typeof entry !== "object" || entry === null) {
+        throw resolutionError(
+          "plugin-notice-kind-invalid",
+          `Plugin "${plugin.name}" lists something other than a kind at contributes.notices[${at}].`,
+          { plugin: plugin.name, index: at }
+        );
+      }
       // Counted as they are read, so the refusal names the first kind over.
       if (at >= PLUGIN_NOTICE_KINDS_MAX) {
         throw refused(
@@ -94,6 +104,18 @@ export function collectPluginNoticeKinds(
 
 /** One kind's own checks, for `collectPluginNoticeKinds`. */
 function assertPluginKind(plugin: string, kind: AnyPluginNoticeKind): void {
+  // A kind's key starts with a letter, so a plugin whose slug starts with a
+  // digit has no key it may use: said plainly, rather than as a key of the
+  // wrong shape or outside its namespace, either of which reads as fixable.
+  const slug = pluginAdminSlug(plugin);
+  if (!/^[a-z]/.test(slug)) {
+    throw refused(
+      plugin,
+      kind,
+      "plugin-notice-kinds-slug-unusable",
+      `can't be declared: a kind's key starts with the plugin's admin slug, "${slug}", and a key must start with a letter`
+    );
+  }
   // The rules every kind is held to, core's included: the key's shape, an
   // intent that exists, a label, and `resolve` on alerts alone.
   const problem = noticeKindProblem(kind);
@@ -199,9 +221,19 @@ interface SitePermissions {
   collections?: ReadonlyArray<{ slug: string }>;
   singles?: ReadonlyArray<{ slug: string }>;
   /** Core's own (`SYSTEM_PERMISSIONS`). */
-  core: ReadonlyArray<{ slug: string }>;
+  core: ReadonlyArray<{ action: string; resource: string }>;
   /** Those the app and the plugins declare, as the collector keeps them. */
   collected: ReadonlyArray<{ action: string; resource: string }>;
+}
+
+/**
+ * One permission as a key the audience is compared by: its action and its
+ * resource, each whole. Not the joined slug, which two splits can share
+ * (`read` on `content-releases` and `read-content` on `releases`), while the
+ * access check asks the action and the resource apart.
+ */
+function permissionKey(action: string, resource: string): string {
+  return JSON.stringify([action, resource]);
 }
 
 /**
@@ -221,15 +253,15 @@ export function assertNoticeAudiencesExist(
   site: SitePermissions
 ): void {
   const known = new Set<string>([
-    ...site.core.map(each => each.slug),
-    ...site.collected.map(each => permissionSlug(each.action, each.resource)),
+    ...site.core.map(each => permissionKey(each.action, each.resource)),
+    ...site.collected.map(each => permissionKey(each.action, each.resource)),
     ...(site.collections ?? []).flatMap(entity =>
       COLLECTION_SEEDED_ACTIONS.map(action =>
-        permissionSlug(action, entity.slug)
+        permissionKey(action, entity.slug)
       )
     ),
     ...(site.singles ?? []).flatMap(entity =>
-      SINGLE_SEEDED_ACTIONS.map(action => permissionSlug(action, entity.slug))
+      SINGLE_SEEDED_ACTIONS.map(action => permissionKey(action, entity.slug))
     ),
   ]);
   for (const plugin of plugins) {
@@ -238,7 +270,9 @@ export function assertNoticeAudiencesExist(
       const audience = kind.audience;
       if (audience === undefined) continue;
       const permission = permissionSlug(audience.action, audience.resource);
-      if (known.has(permission)) continue;
+      if (known.has(permissionKey(audience.action, audience.resource))) {
+        continue;
+      }
       throw refused(
         plugin.name,
         kind,

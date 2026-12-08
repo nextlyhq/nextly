@@ -35,6 +35,7 @@ import {
 } from "../domains/notices/notice-kinds";
 import { NextlyError } from "../errors/nextly-error";
 import { getNextlyLogger } from "../observability/logger";
+import { inPluginTransaction } from "../shared/lib/plugin-transaction-scope";
 
 import type { PluginTransaction } from "./database/plugin-database";
 import { linkedTransaction } from "./database/plugin-transaction-link";
@@ -208,6 +209,7 @@ async function resolveOwn(
       logContext: { noticeKind: kind.key },
     });
   }
+  if (input.tx === undefined) assertOutsidePluginTransaction(kind, "resolve");
   const service = getService("noticesService");
   if (!(await service.ready())) return 0;
   const target = {
@@ -242,8 +244,11 @@ async function recordOwn(
     data: input.data,
     actor: input.actor ?? null,
   };
-  // Refused before anyone is chosen, so a bad call fails whoever it names.
+  // Refused before anyone is chosen, and before the table is asked about, so
+  // a bad call fails the same on a site that hasn't run `nextly migrate` yet.
   checkedNoticeData({ ...fields, userId: "" });
+  assertAddressing(kind, input);
+  if (input.tx === undefined) assertOutsidePluginTransaction(kind, "record");
   const service = getService("noticesService");
   // Without the table (before `nextly migrate`), nothing is written.
   if (!(await service.ready())) return { recorded: 0 };
@@ -255,6 +260,9 @@ async function recordOwn(
     (userId: string) =>
     async (tx: TransactionContext): Promise<boolean> => {
       const result = await service.record({ ...fields, userId }, tx);
+      // Queued once, for the item's first report. A changed repeat brings it
+      // back unread without a second email: the email is about the item, and
+      // sent under the item's id at most once.
       if (result.created && result.id !== null) {
         await enqueuePluginNoticeEmail(tx, kind, result.id, new Date());
       }
@@ -286,6 +294,20 @@ async function recipientsOf(
   input: RecordInput,
   visibleTo: (kind: NoticeKind<unknown>, userId: string) => Promise<boolean>
 ): Promise<string[]> {
+  if (kind.intent === "operational") return holdersOf(kind);
+  const people: string[] = [];
+  for (const userId of new Set(input.to ?? [])) {
+    if (userId === (input.actor ?? null)) continue;
+    if (await visibleTo(kind, userId)) people.push(userId);
+  }
+  return people;
+}
+
+/**
+ * Refuse a record addressed the other intent's way: an alert names nobody and
+ * takes no transaction, and a For-you item names its people.
+ */
+function assertAddressing(kind: NoticeKind<unknown>, input: RecordInput): void {
   if (kind.intent === "operational") {
     if (input.to !== undefined || input.tx !== undefined) {
       throw NextlyError.invalidInput({
@@ -293,7 +315,7 @@ async function recipientsOf(
         logContext: { noticeKind: kind.key },
       });
     }
-    return holdersOf(kind);
+    return;
   }
   if (!Array.isArray(input.to)) {
     throw NextlyError.invalidInput({
@@ -301,12 +323,28 @@ async function recipientsOf(
       logContext: { noticeKind: kind.key },
     });
   }
-  const people: string[] = [];
-  for (const userId of new Set(input.to)) {
-    if (userId === (input.actor ?? null)) continue;
-    if (await visibleTo(kind, userId)) people.push(userId);
-  }
-  return people;
+}
+
+/**
+ * Refuse a call made inside the plugin's own `ctx.db.transaction` without
+ * that transaction's handle. Its write would otherwise go in a transaction of
+ * its own, which on SQLite joins the plugin's and is undone with it, and on
+ * PostgreSQL and MySQL takes another connection and stands whatever the
+ * plugin's does: one call, two outcomes. An alert never takes the handle, so
+ * it is recorded once the plugin's transaction is over.
+ */
+function assertOutsidePluginTransaction(
+  kind: NoticeKind<unknown>,
+  operation: "record" | "resolve"
+): void {
+  if (!inPluginTransaction()) return;
+  throw NextlyError.invalidInput({
+    message:
+      kind.intent === "operational" && operation === "record"
+        ? `The Inbox alert "${kind.key}" was recorded inside a ctx.db.transaction callback: record it once the transaction is over, as an alert reads who holds its audience first.`
+        : `The Inbox kind "${kind.key}" was used inside a ctx.db.transaction callback without its "tx": pass the handle the callback received.`,
+    logContext: { noticeKind: kind.key, operation },
+  });
 }
 
 /** Everyone who holds an alert's audience now. */

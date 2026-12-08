@@ -98,9 +98,7 @@ export function NotificationSettingsSection(): JSX.Element {
       </p>
       {GROUPS.map(({ tab, heading }) => {
         // Core's own kinds; a plugin's are listed under the plugin below.
-        const group = rows.filter(
-          row => row.tab === tab && row.source === null
-        );
+        const group = rows.filter(row => row.tab === tab && !row.source);
         return group.length === 0 ? null : (
           <SettingsGroup
             key={tab}
@@ -151,7 +149,7 @@ function pluginGroups(
   >();
   for (const { tab } of GROUPS) {
     for (const row of rows) {
-      if (row.source === null || row.tab !== tab) continue;
+      if (!row.source || row.tab !== tab) continue;
       const group = groups.get(row.source.plugin) ?? {
         plugin: row.source.plugin,
         heading: row.source.label,

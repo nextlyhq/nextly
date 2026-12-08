@@ -219,6 +219,12 @@ describe("the Notifications section", () => {
     ).not.toBeChecked();
   });
 
+  it("lists a row from a server that sends no source as core's", async () => {
+    const { source: _omitted, ...withoutSource } = ASSIGNED;
+    renderSection([withoutSource]);
+    expect(await kindsIn("For you")).toEqual(["Assigned to you"]);
+  });
+
   it("says under Email how each kind is sent, in words", async () => {
     renderSection([ASSIGNED, STOPPED, JOBS, TRANSLATIONS]);
     for (const words of [
