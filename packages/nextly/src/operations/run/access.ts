@@ -29,16 +29,9 @@ import {
 import type { CliError } from "../../cli/errors/cli-error";
 import type { Door, OperationAccess } from "../definition";
 import type { ListedOperation } from "../list";
+import { DOORS_WITHOUT_PERMISSION } from "../start-up-checks";
 
 import type { RunCaller } from "./request";
-
-/** The doors on which access checks may be off, for each of the two kinds. */
-const UNCHECKED_DOORS: Readonly<
-  Record<"maintenance" | "project", readonly Door[]>
-> = Object.freeze({
-  maintenance: Object.freeze(["local", "deploy"] as const),
-  project: Object.freeze(["local"] as const),
-});
 
 /** The part of an operation its access is decided from. */
 type Accessed = Pick<ListedOperation, "command" | "permission" | "effects">;
@@ -92,15 +85,23 @@ export async function accessFor(
     case "maintenance":
       return maintenanceAccess(op, door, caller, permission.reason);
     case "project":
-      if (!UNCHECKED_DOORS.project.includes(door)) {
+      if (!DOORS_WITHOUT_PERMISSION.project.includes(door)) {
         return refused(
-          operationDoorRefused(op.command, door, UNCHECKED_DOORS.project)
+          operationDoorRefused(
+            op.command,
+            door,
+            DOORS_WITHOUT_PERMISSION.project
+          )
         );
       }
       return {
         kind: "allowed",
         access: { kind: "project", reason: permission.reason },
       };
+    default:
+      // A kind no declaration holds once the list has checked it: refused,
+      // never trusted, should one reach here another way.
+      return refused(operationNeedsPerson(op.command));
   }
 }
 
@@ -117,9 +118,13 @@ async function maintenanceAccess(
   caller: RunCaller,
   reason: string
 ): Promise<AccessAnswer> {
-  if (!UNCHECKED_DOORS.maintenance.includes(door)) {
+  if (!DOORS_WITHOUT_PERMISSION.maintenance.includes(door)) {
     return refused(
-      operationDoorRefused(op.command, door, UNCHECKED_DOORS.maintenance)
+      operationDoorRefused(
+        op.command,
+        door,
+        DOORS_WITHOUT_PERMISSION.maintenance
+      )
     );
   }
   if (caller.kind === "person") {

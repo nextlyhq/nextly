@@ -28,6 +28,7 @@ import {
   type OperationExitCode,
   type RiskLevel,
   type OperationSource,
+  type Door,
 } from "./definition";
 import { levelRank } from "./levels";
 
@@ -50,15 +51,20 @@ const WORD_PATTERN = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
  */
 const OLD_WORD_PATTERN = /^[a-z][a-z0-9]*(?:[-:][a-z0-9]+)*$/;
 
-/** The doors on which an operation that needs no permission may run. */
-const DOORS_WITHOUT_PERMISSION: Readonly<
-  Record<"project" | "maintenance", readonly string[]>
-> = {
+/**
+ * The doors on which an operation that needs no permission may run. The run
+ * path reads the same table when it runs one (`run/access.ts`), so the two
+ * checks can't disagree. Frozen at both levels, so nothing that imports it
+ * can widen it.
+ */
+export const DOORS_WITHOUT_PERMISSION: Readonly<
+  Record<"project" | "maintenance", readonly Door[]>
+> = Object.freeze({
   // Only the person's own project folder holds the files it changes.
-  project: ["local"],
+  project: Object.freeze(["local"] as const),
   // Schema upkeep runs where the person owns the database, or in a deploy.
-  maintenance: ["local", "deploy"],
-};
+  maintenance: Object.freeze(["local", "deploy"] as const),
+});
 
 /**
  * The only operations that may run on the deploy door, where the CLI acts as
@@ -414,7 +420,9 @@ function unpermittedDoorProblems(
   const allowed = DOORS_WITHOUT_PERMISSION[kind];
   // A doors value that is not a list is refused on its own.
   const doors: readonly string[] = Array.isArray(op.doors) ? op.doors : [];
-  const outside = doors.filter(door => !allowed.includes(door));
+  const outside = doors.filter(
+    door => !(allowed as readonly string[]).includes(door)
+  );
   if (outside.length === 0) return [];
   return [
     `a ${kind} operation runs only on ${allowed.join(" and ")}, not ${outside.map(door => (typeof door === "string" ? door : quoted(door))).join(", ")}`,
