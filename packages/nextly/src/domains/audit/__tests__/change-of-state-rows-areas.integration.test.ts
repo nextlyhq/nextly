@@ -19,6 +19,7 @@ process.env.NEXTLY_SECRET =
 
 import { randomUUID } from "node:crypto";
 
+import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { userWhoMay } from "../../../__tests__/fixtures/permission-holders";
@@ -249,6 +250,49 @@ async function withLogUnwritable<T>(
   }
 }
 
+/**
+ * `handle` with every insert refused, as a database refusing the row would,
+ * in any transaction opened through it too.
+ */
+function refusingInserts(handle: object): object {
+  return new Proxy(handle, {
+    get(target, property) {
+      if (property === "insert") {
+        return () => ({
+          values: async () => {
+            throw new Error("row refused in test");
+          },
+        });
+      }
+      if (property === "transaction") {
+        const open = Reflect.get(target, property) as (
+          work: (inner: object) => Promise<unknown>,
+          ...rest: unknown[]
+        ) => Promise<unknown>;
+        return (
+          work: (inner: object) => Promise<unknown>,
+          ...rest: unknown[]
+        ) => open.call(target, inner => work(refusingInserts(inner)), ...rest);
+      }
+      const value: unknown = Reflect.get(target, property);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
+/** The transaction `tx`, with every row written through it refused. */
+function refusingRows(tx: TransactionContext): TransactionContext {
+  return new Proxy(tx, {
+    get(target, property) {
+      if (property === "getDrizzle") {
+        return () => refusingInserts(target.getDrizzle());
+      }
+      const value: unknown = Reflect.get(target, property);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
 /** Every row of `table`, as stored, for a before-and-after comparison. */
 async function stored(t: TestNextly, table: string): Promise<string[]> {
   return (await t.adapter.select<Record<string, unknown>>(table))
@@ -395,28 +439,49 @@ describe.each(getConfiguredTestDialects())(
     });
 
     // Two people making the same permission at once: the one whose insert
-    // loses reads before the other's row commits, then meets it at the unique
-    // index. Made certain here by pointing the loser's locked read at a
-    // permission no one has, with the winner's row already stored.
+    // loses read before the other's row committed, then meets it at the
+    // unique index. Made certain here by pointing the loser's first read at a
+    // permission no one has, and committing the winner's row only once that
+    // read is made, so on MySQL the loser's snapshot is from before it. SQLite
+    // runs one transaction at a time, so there the winner's row is stored
+    // before the loser's transaction opens.
     it("answers an ensure that lost to one made at the same moment with the row that won, and records nothing for it", async () => {
       const i = await boot(dialect);
       const permissions = new ServiceContainer(i.t.adapter).permissions;
-      const won = await permissions.ensurePermission(
-        "delete",
-        "widgets",
-        "Delete widgets",
-        "delete-widgets"
+      const won = randomUUID();
+      const winner = {
+        id: won,
+        name: "Delete widgets",
+        slug: "delete-widgets",
+        action: "delete",
+        resource: "widgets",
+      };
+      const oneAtATime = dialect === "sqlite";
+      if (oneAtATime) await i.t.adapter.insert("permissions", winner);
+      // Stored from the test's own flow, outside the loser's transaction, on
+      // a connection of its own.
+      let firstReadMade!: () => void;
+      const winnerStored = new Promise<void>(resolve => {
+        firstReadMade = resolve;
+      }).then(() =>
+        oneAtATime ? undefined : i.t.adapter.insert("permissions", winner)
       );
       const reads = permissions as unknown as {
         byActionResource(
           db: unknown,
           action: string,
           resource: string
-        ): unknown;
+        ): PromiseLike<unknown[]>;
       };
       const read = reads.byActionResource.bind(permissions);
       vi.spyOn(reads, "byActionResource").mockImplementationOnce(db =>
-        read(db, "delete", "no-such-resource")
+        Promise.resolve(read(db, "delete", "no-such-resource")).then(
+          async rows => {
+            firstReadMade();
+            await winnerStored;
+            return rows;
+          }
+        )
       );
       const lost = await permissions.ensurePermission(
         "delete",
@@ -427,7 +492,7 @@ describe.each(getConfiguredTestDialects())(
         undefined,
         { userId: i.admin, actor: { type: "user", id: i.admin } }
       );
-      expect(lost).toEqual({ id: won.id, created: false });
+      expect(lost).toEqual({ id: won, created: false });
       // It made nothing, so it records nothing.
       expect(await securityRows(i.t, PERMISSION_KINDS)).toEqual([]);
     });
@@ -885,9 +950,9 @@ describe.each(getConfiguredTestDialects())(
         if (onWritten === undefined) return update(params, body);
         openAtWrite.push(i.t.adapter.transactionOpenInFlow());
         return update(
-          withOnWritten(params, async tx => {
+          withOnWritten(params, async (tx, written) => {
             attempts += 1;
-            await onWritten(tx);
+            await onWritten(tx, written);
             // The first attempt loses the race for its version's number.
             if (attempts === 1) throw new VersionConflictError();
           }),
@@ -906,6 +971,78 @@ describe.each(getConfiguredTestDialects())(
         { collection: FILES, id, outcome: "ready" },
       ]);
     });
+
+    // Two confirms of one upload overlap, and the entry write of the one
+    // that got the entry first fails once it has stored the checked copy.
+    // Its clean-up must not take the copy the other confirm's entry then
+    // points at: the file is ready with its bytes there to read. Not on
+    // SQLite, where every statement of the process runs on one connection:
+    // the second confirm's first read there sees the first's write before
+    // it commits, so the two cannot overlap as they do on a server.
+    it.skipIf(dialect === "sqlite")(
+      "keeps the copy an overlapping confirm's entry points at when the other's entry write fails",
+      async () => {
+        const i = await boot(dialect);
+        const id = await startedUpload(i, i.admin);
+        const handler = i.t.getService(
+          "collectionsHandler"
+        ) as unknown as CollectionsHandler;
+        const update = handler.updateEntry.bind(handler);
+        let writes = 0;
+        vi.spyOn(handler, "updateEntry").mockImplementation((params, body) => {
+          const onWritten = onWrittenOf(params);
+          writes += 1;
+          if (onWritten === undefined || writes > 1)
+            return update(params, body);
+          // The first confirm's row is refused, after its copy is stored.
+          return update(
+            withOnWritten(params, (tx, written) =>
+              onWritten(refusingRows(tx), written)
+            ),
+            body
+          );
+        });
+        // The second confirm, sent from the test's own flow once the first
+        // removes something, and given that long to finish before it does.
+        let sendSecond!: () => void;
+        const second = new Promise<void>(resolve => {
+          sendSecond = resolve;
+        }).then(() =>
+          call(i.admin, "POST", ["files", FILES, "uploads", id, "complete"])
+        );
+        const remove = i.storage.adapter.delete.bind(i.storage.adapter);
+        let removals = 0;
+        vi.spyOn(i.storage.adapter, "delete").mockImplementation(async key => {
+          removals += 1;
+          if (removals === 1) {
+            sendSecond();
+            await Promise.race([
+              second,
+              new Promise(resolve => setTimeout(resolve, 3000)),
+            ]);
+          }
+          return remove(key);
+        });
+
+        const first = await call(i.admin, "POST", [
+          "files",
+          FILES,
+          "uploads",
+          id,
+          "complete",
+        ]);
+        expect([200, 500]).toContain(first.status);
+        await ok(await second);
+        const entry = (await new Nextly({ overrideAccess: true }).findByID({
+          collection: FILES,
+          id,
+        } as never)) as unknown as Record<string, unknown>;
+        expect(entry.fileStatus).toBe("ready");
+        expect(i.storage.objects.get(String(entry.storageKey))?.bytes).toEqual(
+          PDF
+        );
+      }
+    );
 
     // A row the database refuses fails the confirm, made ready or rejected,
     // and takes no bytes: the upload stays pending with its own, to be

@@ -16,7 +16,6 @@
 
 import { getService } from "../../../di";
 import { container } from "../../../di/container";
-import { drizzleHandleOf } from "../../../shared/lib/drizzle-handle-of";
 import {
   buildAuditLogWriter,
   type AuditEvent,
@@ -86,11 +85,13 @@ export async function recordPeopleChange(
   // it has none for the change either: nothing is refused, and nothing is
   // written, as a site without the activity log writes no activity row.
   if (!container.has("adapter")) return;
-  // Strict, through the transaction's own handle: the row commits with the
-  // change, and a row that cannot be stored fails the change, on every
-  // dialect alike, rather than letting it commit unrecorded.
+  // Strict, in the change's own transaction, handed as it was given: the row
+  // commits with the change, and a row that cannot be stored fails the
+  // change, on every dialect alike, rather than letting it commit
+  // unrecorded. Handed the transaction's context, the row takes the
+  // context's own savepoint, or none where the server takes none.
   await buildAuditLogWriter(getService as (name: string) => unknown).write(
     event,
-    { tx: drizzleHandleOf(tx), strict: true }
+    { tx, strict: true }
   );
 }

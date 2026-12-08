@@ -41,7 +41,7 @@ import {
   canonicalMimeType,
   DEFAULT_ACCEPTED_FORMATS,
 } from "../../services/upload-validation/mime";
-import { withOnWritten } from "../../shared/lib/on-written";
+import { withOnWritten, type OnWritten } from "../../shared/lib/on-written";
 import type { PrivateFileStore } from "../../storage/private-files";
 import { isStorageReadTooLarge } from "../../storage/read-errors";
 import { getMediaStorage } from "../../storage/storage";
@@ -185,13 +185,14 @@ type FileCallerActor = StaffCaller["actor"];
 /**
  * A trusted write of a file's own fields, which no caller may make.
  * `onWritten` runs last in the write's own transaction, on each attempt of
- * it: what it throws fails the write.
+ * it, told the entry as the write's row lock found it: what it throws fails
+ * the write.
  */
 export async function writeFileFields(
   slug: string,
   id: string,
   fields: Record<string, unknown>,
-  onWritten?: (tx: TransactionContext) => Promise<void>
+  onWritten?: OnWritten
 ): Promise<void> {
   unwrapServiceResult(
     await collections().updateEntry(
@@ -344,11 +345,12 @@ function uploadNotFound(slug: string, reason: string): never {
  * The key a confirmed file is kept under, derived from its upload's key and
  * the checked bytes' own hash: in the collection's folder, so the store owns
  * it, and never the upload key, so the upload link cannot write it. Derived
- * rather than drawn at random, so two confirms of one upload that overlap
- * with the same bytes write one object and leave no copy nothing points at;
- * and keyed by the bytes too, so confirms that read different bytes (the
- * link was used again between their reads) never overwrite each other. The
- * entry's key and hash are written together, so they always name one copy.
+ * rather than drawn at random, so a retried attempt of the write that
+ * settles the upload stores the same object again rather than another; and
+ * keyed by the bytes too, so bytes read after the link was used again never
+ * land on a copy checked before. Only the write that settles the upload
+ * stores it (`settleUpload`). The entry's key and hash are written together,
+ * so they always name one copy.
  */
 function confirmedKeyFor(
   files: PrivateFileStore,
@@ -415,10 +417,84 @@ function rejectedError(slug: string, reason: RejectReason): NextlyError {
   });
 }
 
+/** Whether an entry's `fileStatus` is still waiting for a confirm: unset counts. */
+function isPending(fileStatus: unknown): boolean {
+  return fileStatus === "pending" || fileStatus == null;
+}
+
+/** What an entry write that settles an upload makes of it. */
+interface Settlement {
+  /** The entry's fields as it is settled. */
+  fields: Record<string, unknown>;
+  /** The checked copy the entry is pointed at, stored by the settling write. */
+  copy?: { key: string; bytes: Buffer; mimeType: string };
+  /** The row the settling write records (`uploadRowWriter`), where it records one. */
+  row?: (tx: TransactionContext) => Promise<void>;
+}
+
 /**
- * Reject the file: delete its bytes, then mark the entry `rejected` with
- * why, so a file is never left counted with bytes that failed. Deleting
- * bytes that are not there is not an error.
+ * Settle upload `id` of `slug` as `settlement` says; or, where a confirm or
+ * the sweep settled it first, nothing, answering the entry as that left it.
+ *
+ * One write settles an upload. The entry write takes its row's lock before
+ * anything else, and its `onWritten` runs under that lock: it finds the
+ * upload still pending, as the lock found it, before it stores the checked
+ * copy and writes the row, or refuses and the write rolls back. A second
+ * confirm of the same upload waits on the lock, then finds it settled. A
+ * copy whose row then fails is removed under the same lock, before the write
+ * rolls back, so no copy a committed entry or another confirm's write points
+ * at is ever removed. One left by a write that fails after its `onWritten`
+ * is only unused bytes, and stays.
+ */
+async function settleUpload(
+  files: PrivateFileStore,
+  slug: string,
+  id: string,
+  settlement: Settlement
+): Promise<FileEntry | null> {
+  try {
+    await writeFileFields(slug, id, settlement.fields, async (tx, written) => {
+      if (
+        written.before === undefined ||
+        !isPending(written.before.fileStatus)
+      ) {
+        throw NextlyError.conflict({
+          reason: "state",
+          logContext: { reason: "upload-settled-meanwhile", collection: slug },
+        });
+      }
+      const { copy } = settlement;
+      if (copy !== undefined) {
+        await files.put(copy.key, copy.bytes, { mimeType: copy.mimeType });
+      }
+      try {
+        await settlement.row?.(tx);
+      } catch (error) {
+        // The write's own failure is what the caller is told, whatever
+        // becomes of the copy.
+        if (copy !== undefined) {
+          await files.delete(copy.key).catch(() => undefined);
+        }
+        throw error;
+      }
+    });
+    return null;
+  } catch (error) {
+    // Settled meanwhile, by whichever got the lock first: answered as that
+    // left it. Still pending, the write's own failure is the answer.
+    const now = await fileEntry(slug, id).catch(() => null);
+    if (now !== null && !isPending(now.fileStatus)) return now;
+    throw error;
+  }
+}
+
+/**
+ * Reject the file: mark the entry `rejected` with why, then delete its
+ * bytes, so a file is never left counted with bytes that failed, and a
+ * write that fails leaves the upload pending with its bytes, to be confirmed
+ * or swept again. Deleting bytes that are not there is not an error. Where a
+ * confirm or the sweep settled the upload first, nothing is changed and the
+ * entry is answered as that left it (`settleUpload`); otherwise null.
  */
 export async function rejectFile(
   files: PrivateFileStore,
@@ -431,75 +507,45 @@ export async function rejectFile(
    * sweep of abandoned uploads.
    */
   confirmedBy?: FileCaller
-): Promise<void> {
-  // The entry first: its bytes go only once it reads `rejected`, so a write
-  // that fails leaves the upload pending with its bytes, to be confirmed or
-  // swept again, never pending with none.
-  await writeFileFields(
-    slug,
-    entry.id,
-    { fileStatus: "rejected", rejectReason: reason },
-    confirmedBy === undefined
-      ? undefined
-      : uploadRowWriter(confirmedBy, slug, entry.id, {
-          outcome: "rejected",
-          reason,
-        })
-  );
+): Promise<FileEntry | null> {
+  const settled = await settleUpload(files, slug, entry.id, {
+    fields: { fileStatus: "rejected", rejectReason: reason },
+    ...(confirmedBy === undefined
+      ? {}
+      : {
+          row: uploadRowWriter(confirmedBy, slug, entry.id, {
+            outcome: "rejected",
+            reason,
+          }),
+        }),
+  });
+  if (settled !== null) return settled;
   if (typeof entry.storageKey === "string" && files.owns(entry.storageKey)) {
     await files.delete(entry.storageKey);
   }
+  return null;
+}
+
+/** What a confirm answers for an upload another settled first. */
+function answeredAsSettled(slug: string, now: FileEntry): ConfirmedUpload {
+  if (now.fileStatus === "ready") return confirmed(now);
+  throw rejectedError(slug, "already-rejected");
 }
 
 /**
- * Make the entry ready, pointed at the checked copy at `finalKey`, and record
- * it in the same transaction (`file.uploaded`). Where the write fails, the
- * checked copy goes unless the entry points at it, and the failure is what
- * the caller is told.
+ * Refuse the file for `reason`, confirmed by `caller`: the refusal, or the
+ * answer for an upload another settled first.
  */
-async function settleReady(
-  files: PrivateFileStore,
-  caller: FileCaller,
-  slug: string,
-  id: string,
-  checked: { sha256: string; finalKey: string }
-): Promise<void> {
-  try {
-    await writeFileFields(
-      slug,
-      id,
-      {
-        fileStatus: "ready",
-        sha256: checked.sha256,
-        storageKey: checked.finalKey,
-      },
-      uploadRowWriter(caller, slug, id, { outcome: "ready" })
-    );
-  } catch (error) {
-    // A copy left behind is only unused bytes; the write's own failure is
-    // what the caller is told, whatever becomes of it.
-    await dropUnclaimedCopy(files, slug, id, checked.finalKey).catch(
-      () => undefined
-    );
-    throw error;
-  }
-}
-
-/**
- * After a confirm's entry write failed, remove the checked copy it stored at
- * `finalKey`, unless the entry points at it: a confirm of the same bytes
- * that finished meanwhile stored the same copy and made it the file. The
- * upload's own bytes are left, so the confirm can be asked again.
- */
-async function dropUnclaimedCopy(
+async function refused(
   files: PrivateFileStore,
   slug: string,
-  id: string,
-  finalKey: string
-): Promise<void> {
-  const now = await fileEntry(slug, id);
-  if (now?.storageKey === finalKey) return;
-  await files.delete(finalKey);
+  entry: FileEntry,
+  reason: RejectReason,
+  caller: FileCaller
+): Promise<ConfirmedUpload> {
+  const settled = await rejectFile(files, slug, entry, reason, caller);
+  if (settled !== null) return answeredAsSettled(slug, settled);
+  throw rejectedError(slug, reason);
 }
 
 /** Whether an upload that started at `createdAt` has waited past `seconds`. */
@@ -553,33 +599,14 @@ export async function completeUpload(
   const files = getMediaStorage().getPrivateFiles(slug);
   const key = String(entry.storageKey);
   if (waitedTooLong(entry.createdAt, collection.policy.pendingTimeout)) {
-    await rejectFile(files, slug, entry, "abandoned", caller);
-    throw rejectedError(slug, "abandoned");
+    return refused(files, slug, entry, "abandoned", caller);
   }
 
   const head = await files.head(key);
-  if (head === null) {
-    // A confirm of the same upload that finished meanwhile moved the bytes
-    // to the confirmed key: answered as that confirm was.
-    const now = await fileEntry(slug, id);
-    if (now?.fileStatus === "ready") return confirmed(now);
-    // Nothing has arrived yet: the entry stays pending, so the browser may
-    // send the bytes and confirm again within the wait.
-    throw NextlyError.validation({
-      errors: [
-        {
-          path: "file",
-          code: "FILE_NOT_UPLOADED",
-          message: "No file has been received for this upload yet.",
-        },
-      ],
-      logContext: { reason: "file-not-uploaded", collection: slug },
-    });
-  }
+  if (head === null) return nothingArrived(slug, id);
   const claimedSize = Number(entry.size);
   if (head.size !== claimedSize) {
-    await rejectFile(files, slug, entry, "size-mismatch", caller);
-    throw rejectedError(slug, "size-mismatch");
+    return refused(files, slug, entry, "size-mismatch", caller);
   }
   const bytes = await storedBytes(files, key, collection.policy.maxSize);
   if (bytes === null) {
@@ -589,23 +616,64 @@ export async function completeUpload(
     uploadNotFound(slug, "upload-bytes-vanished");
   }
   if (bytes === "too-large" || bytes.length !== claimedSize) {
-    await rejectFile(files, slug, entry, "size-mismatch", caller);
-    throw rejectedError(slug, "size-mismatch");
+    return refused(files, slug, entry, "size-mismatch", caller);
   }
   const content = await detectAndCompareMime(bytes, String(entry.mimeType));
   if (!content.ok) {
-    await rejectFile(files, slug, entry, "type-mismatch", caller);
-    throw rejectedError(slug, "type-mismatch");
+    return refused(files, slug, entry, "type-mismatch", caller);
   }
 
-  // The checked bytes are kept under a key of their own, which the upload
-  // link cannot write: the link stays usable until it expires, and a second
-  // PUT through it must never replace a file already confirmed. The entry is
-  // pointed at the new key before the upload's own object is removed.
+  return keptAsReady(files, caller, slug, entry, bytes);
+}
+
+/**
+ * What a confirm answers when the upload's key holds nothing: a confirm of
+ * the same upload that finished meanwhile moved the bytes to the confirmed
+ * key, and is answered as it was; otherwise nothing has arrived yet, and the
+ * entry stays pending, so the browser may send the bytes and confirm again
+ * within the wait.
+ */
+async function nothingArrived(
+  slug: string,
+  id: string
+): Promise<ConfirmedUpload> {
+  const now = await fileEntry(slug, id);
+  if (now?.fileStatus === "ready") return confirmed(now);
+  throw NextlyError.validation({
+    errors: [
+      {
+        path: "file",
+        code: "FILE_NOT_UPLOADED",
+        message: "No file has been received for this upload yet.",
+      },
+    ],
+    logContext: { reason: "file-not-uploaded", collection: slug },
+  });
+}
+
+/**
+ * Settle the upload `entry` as ready with its checked `bytes`, confirmed by
+ * `caller`. The bytes are kept under a key of their own, which the upload
+ * link cannot write: the link stays usable until it expires, and a second
+ * PUT through it must never replace a file already confirmed. The entry is
+ * pointed at the new key before the upload's own object is removed.
+ */
+async function keptAsReady(
+  files: PrivateFileStore,
+  caller: FileCaller,
+  slug: string,
+  entry: FileEntry,
+  bytes: Buffer
+): Promise<ConfirmedUpload> {
+  const key = String(entry.storageKey);
   const sha256 = createHash("sha256").update(bytes).digest("hex");
   const finalKey = confirmedKeyFor(files, key, sha256);
-  await files.put(finalKey, bytes, { mimeType: String(entry.mimeType) });
-  await settleReady(files, caller, slug, entry.id, { sha256, finalKey });
+  const settled = await settleUpload(files, slug, entry.id, {
+    fields: { fileStatus: "ready", sha256, storageKey: finalKey },
+    copy: { key: finalKey, bytes, mimeType: String(entry.mimeType) },
+    row: uploadRowWriter(caller, slug, entry.id, { outcome: "ready" }),
+  });
+  if (settled !== null) return answeredAsSettled(slug, settled);
   await files.delete(key);
   return confirmed(entry);
 }

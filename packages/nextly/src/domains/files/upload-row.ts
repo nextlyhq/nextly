@@ -21,7 +21,6 @@
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
 import { getService } from "../../di";
-import { drizzleHandleOf } from "../../shared/lib/drizzle-handle-of";
 import {
   buildAuditLogWriter,
   type AuditEvent,
@@ -73,6 +72,8 @@ export function uploadRowWriter(
   return tx =>
     buildAuditLogWriter(getService as (name: string) => unknown).write(
       uploadEvent(caller, { collection: slug, id, ...settled }),
-      { tx: drizzleHandleOf(tx), strict: true }
+      // The transaction's context, so the row takes its own savepoint, or
+      // none where the server takes none.
+      { tx, strict: true }
     );
 }

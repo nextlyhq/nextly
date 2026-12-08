@@ -37,7 +37,8 @@ MySQL alike: a row the database refuses fails the change. The one exception is a
 behind the code (`audit_log` missing a column this version writes, before `nextly migrate` has
 run): the change commits, the row is lost, and a warning names it, as before. This holds for
 the existing user and role rows too, which until now committed the change without its row on
-any failure on SQLite and PostgreSQL.
+any failure on SQLite and PostgreSQL. On TiDB, which takes no savepoints, the row is written in
+the change as it is, and a deadlock or a lock wait the server gave up on fails the change.
 
 - Permissions (security log, People and access): `permission-created`, `permission-updated`
   and `permission-deleted`, for a permission made, changed or deleted through the REST API or
@@ -52,7 +53,10 @@ any failure on SQLite and PostgreSQL.
   for a rejection, never the file's name, digest or storage key. Written in the entry write's
   own transaction, and read by whoever may read the entry, as a download's row is. A confirm
   whose entry write fails no longer removes the upload's bytes, and a rejection removes them
-  only once the entry reads rejected.
+  only once the entry reads rejected. Confirms of one upload are settled one at a time, under
+  the entry's row lock: the first keeps its copy and settles the entry, and one made at the same
+  moment is answered as that one was and keeps nothing, so a confirm that fails never removes
+  the copy the file is read from. The sweep of abandoned uploads leaves one a confirm settled.
 - The user fields made, changed, deleted or reordered, through REST or the Direct API with a
   user named, and the content languages saved: recorded under the site's settings
   (`area: "user-fields"` and `area: "languages"`), read with `read-settings`. A languages row
@@ -65,6 +69,7 @@ any failure on SQLite and PostgreSQL.
   such, never as a save, and they no longer join a run of saves or count as an entry's latest
   save.
 - A permission made at the same moment by two people is answered with the row that won, on
-  every dialect, and a permission's deletion locks only its own row.
+  every dialect, read with a locking read so MySQL sees it too, and a permission's deletion
+  locks only its own row.
 - `SuggestionAcceptance` no longer carries `onWritten`; the suggestion is taken out of a save's
   transaction by an internal hook instead. It was marked internal.

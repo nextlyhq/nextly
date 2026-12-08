@@ -6943,8 +6943,11 @@ export class SingleMutationService extends BaseService {
             context: sharedContext,
           });
           // What the caller does beside the save (`onWritten`), on each
-          // attempt too.
-          await onWrittenOf(options)?.(tx);
+          // attempt too, told the Single as the row lock found it, where it
+          // was read for the hooks.
+          await onWrittenOf(options)?.(tx, {
+            before: previousDoc ?? undefined,
+          });
           // After the in-transaction phase, whose writes go through this `tx`
           // too, so the after-hooks see what the transaction commits; read
           // only where there are after-hooks to hand it to. Decoded as the

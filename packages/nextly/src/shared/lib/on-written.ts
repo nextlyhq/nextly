@@ -1,7 +1,9 @@
 /**
  * What server code runs last in an entry's or a Single's write transaction,
- * on each attempt of it: an accepted suggestion taking itself out, a private
- * file's upload recording its row. What it throws undoes the write, and a
+ * on each attempt of it, told the record as it stood under the write's row
+ * lock: an accepted suggestion taking itself out, a private file's upload
+ * storing its checked copy and recording its row only while the upload is
+ * still pending. What it throws undoes the write, and a
  * retried attempt's work rolls back with the attempt. It never runs where the
  * write fails before it, and possibly not where the write finds nothing to
  * write.
@@ -16,8 +18,21 @@
  */
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
+/** What a write tells its `OnWritten` of the record it wrote. */
+export interface Written {
+  /**
+   * The record as it stood when the write had taken its row's lock, before
+   * it wrote: what the transaction commits over. Absent where the write did
+   * not read it.
+   */
+  before?: Readonly<Record<string, unknown>>;
+}
+
 /** What a write runs last in its transaction. */
-export type OnWritten = (tx: TransactionContext) => Promise<void>;
+export type OnWritten = (
+  tx: TransactionContext,
+  written: Written
+) => Promise<void>;
 
 /** The key a write's options carry their `OnWritten` under. */
 const ON_WRITTEN: unique symbol = Symbol("nextly.onWritten");

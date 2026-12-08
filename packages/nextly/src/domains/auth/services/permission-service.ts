@@ -734,6 +734,51 @@ export class PermissionService extends BaseService {
   ): Promise<PermissionProvenance | null> {
     const found = (await this.byActionResource(db, action, resource))[0];
     if (found === undefined) return null;
+    return this.lockedPermission(
+      db,
+      eq(this.tables.permissions.id, String(found.id)),
+      action,
+      resource
+    );
+  }
+
+  /**
+   * The permission stored for exactly `action` on `resource`, read in `db`,
+   * the change's transaction, under the exclusive lock on its row; null for
+   * none.
+   *
+   * For an ensure whose insert met another's at the unique index: a locking
+   * read, and nothing before it, so it reads the row as committed now. On
+   * MySQL a plain read would answer from the snapshot the transaction's first
+   * read took, from before the other's row committed, and find none. Matched
+   * as the unique index matches, by the action and resource as they are, so
+   * the lock is taken through that index and on that row alone.
+   */
+  private winnerUnderLock(
+    db: unknown,
+    action: string,
+    resource: string
+  ): Promise<PermissionProvenance | null> {
+    const { permissions } = this.tables;
+    return this.lockedPermission(
+      db,
+      and(eq(permissions.action, action), eq(permissions.resource, resource)),
+      action,
+      resource
+    );
+  }
+
+  /**
+   * The permission row `where` names, read in `db` under the exclusive lock
+   * on it, when it is the permission for `action` on `resource`; null for
+   * none, or for a row whose action or resource moved meanwhile.
+   */
+  private async lockedPermission(
+    db: unknown,
+    where: SQL | undefined,
+    action: string,
+    resource: string
+  ): Promise<PermissionProvenance | null> {
     const { permissions } = this.tables;
     const locked = await LockedBaseline.read(
       (db as LockingSelect<PermissionProvenance & PermissionIdentity>)
@@ -748,7 +793,7 @@ export class PermissionService extends BaseService {
           resource: permissions.resource,
         })
         .from(permissions)
-        .where(eq(permissions.id, String(found.id)))
+        .where(where)
         .limit(1),
       rowLockServer(this.adapter, this.dialect)
     );
@@ -1028,15 +1073,14 @@ export class PermissionService extends BaseService {
     // insert it; one wins. Its row is the permission, so this call reports
     // that row as found. A duplicate with no row for this action and resource
     // collided on something else (the slug is unique too), and is a failure.
-    // In a transaction, the winner is read in it, under its lock: a locking
-    // read sees the row the winner committed, on MySQL too. A transaction the
-    // duplicate left unable to read on is answered as the duplicate it is.
+    // In a transaction, the winner is read in it with a locking read alone
+    // (`winnerUnderLock`), which sees the row the winner committed, on MySQL
+    // too. A transaction the duplicate left unable to read on is answered as
+    // the duplicate it is.
     const winner =
       tx === undefined
         ? await this.findByActionResource(action, resource)
-        : await this.permissionUnderLock(db, action, resource).catch(
-            () => null
-          );
+        : await this.winnerUnderLock(db, action, resource).catch(() => null);
     if (winner) return { id: String(winner.id), created: false, changed: [] };
     throw NextlyError.fromDatabaseError(toDbError(this.dialect, duplicate));
   }
