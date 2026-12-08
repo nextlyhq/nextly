@@ -25,20 +25,25 @@ import { z } from "zod";
 
 import { runDetachedFromRequest } from "../../auth/caller-scope";
 import { container } from "../../di/container";
-import { NextlyError } from "../../errors";
 import type { ReadCaller } from "../../services/dashboard/readable-resources";
+import {
+  actorNames,
+  DOCUMENT_GONE,
+  documentNoticeLinks,
+  documentOf,
+  liveSingleId,
+  noticeReader,
+  withActorNamed,
+} from "../../services/lib/document-notices";
 import {
   resolveDocumentVisibilityScope,
   visibleDocuments,
 } from "../../services/lib/document-visibility";
 import {
-  existingDocumentIds,
   readableDocumentColumns,
   readableSingleColumns,
 } from "../../services/lib/readable-documents";
-import { resolveRunAs } from "../../shared/lib/resolve-run-as";
 import type { JobDefinition } from "../jobs/job-registry";
-import { databaseRunAs } from "../jobs/jobs-runner";
 import {
   createNoticeEmailJob,
   noticeEmailMessage,
@@ -57,7 +62,6 @@ import {
 } from "../notices/notice-kinds";
 
 import { registeredWorkflows } from "./registry";
-import type { ReviewDocument } from "./review-state-repository";
 import { MAX_STEP_COMMENT_LENGTH } from "./step-comment";
 import type { WorkflowEmailSettings } from "./workflow-settings-api";
 import { readWorkflowsSettings } from "./workflow-settings-repository";
@@ -111,26 +115,6 @@ export type WorkflowNoticeData = z.infer<typeof workflowNoticeData>;
 const DOCUMENT_SUBJECT = "document";
 
 /**
- * A document as a notice's subject: its kind, its collection and its id, joined. Neither the kind
- * nor a slug holds a colon, so the id is everything after the second.
- */
-export function documentSubjectId(document: ReviewDocument): string {
-  return `${document.scopeKind}:${document.scopeSlug}:${document.entryId}`;
-}
-
-/** A subject id read back into the document it names; null for one that names none. */
-function documentOf(subjectId: string): {
-  kind: "collection" | "single";
-  slug: string;
-  entryId: string;
-} | null {
-  const [kind, slug, ...id] = subjectId.split(":");
-  if ((kind !== "collection" && kind !== "single") || !slug || id.length === 0)
-    return null;
-  return { kind, slug, entryId: id.join(":") };
-}
-
-/**
  * The notices among `notices` whose document the person `userId` may read now, each in the
  * language of the part it names (the shared part as a plain read answers it), asked of the read
  * path as them (`visibleDocuments`), as any list of documents is. An assignee or accountable person
@@ -142,10 +126,9 @@ async function readableDocumentNotices(
   userId: string,
   notices: readonly NoticeToJudge<WorkflowNoticeData>[]
 ): Promise<Map<string, WorkflowNoticeData>> {
+  const user = await noticeReader(userId);
+  if (user === null) return new Map();
   const adapter = container.get<DrizzleAdapter>("adapter");
-  const resolved = await resolveRunAs(databaseRunAs(adapter), userId);
-  if (!resolved.ok || resolved.user === null) return new Map();
-  const user = resolved.user;
   const named = notices.flatMap(notice => {
     const document = documentOf(notice.subjectId);
     if (document === null) return [];
@@ -281,141 +264,6 @@ async function rowsAsRead(
     : new Map();
 }
 
-/** What a notice calls an actor whose account is gone. */
-const FORMER_USER = "A former user";
-
-/** The names of the accounts `ids` names, as they are now; an account that is gone has none. */
-async function actorNames(
-  adapter: DrizzleAdapter,
-  ids: readonly (string | undefined)[]
-): Promise<Map<string, string | null>> {
-  const wanted = [
-    ...new Set(ids.filter((id): id is string => id !== undefined)),
-  ];
-  if (wanted.length === 0) return new Map();
-  const rows = await adapter.select<{ id: string; name: string | null }>(
-    "users",
-    {
-      columns: ["id", "name"],
-      where: { and: [{ column: "id", op: "IN", value: wanted }] },
-    }
-  );
-  return new Map(rows.map(row => [row.id, row.name]));
-}
-
-/** A notice's snapshot with its actor named from the account, or as a former user once it is gone. */
-function withActorNamed(
-  data: WorkflowNoticeData,
-  names: ReadonlyMap<string, string | null>
-): WorkflowNoticeData {
-  if (data.actorUserId === undefined) return data;
-  return {
-    ...data,
-    actor: names.has(data.actorUserId)
-      ? (names.get(data.actorUserId) ?? null)
-      : FORMER_USER,
-  };
-}
-
-/**
- * The documents that still exist, each with its edit page in the admin: one read per collection
- * for a page of notices, and one per Single. A document deleted since has none, and its notice
- * says so.
- */
-async function documentNoticeLinks(
-  subjectIds: readonly string[]
-): Promise<Map<string, string>> {
-  const { collections, singles } = subjectsBySlug(subjectIds);
-  return new Map([
-    ...(await collectionLinks(collections)),
-    ...(await singleLinks(singles)),
-  ]);
-}
-
-/** Each kind's subjects, by slug and then entry id. */
-type SubjectsBySlug = Map<string, Map<string, string>>;
-
-/** The subjects that name a document, grouped by kind and slug; any other is left out. */
-function subjectsBySlug(subjectIds: readonly string[]): {
-  collections: SubjectsBySlug;
-  singles: SubjectsBySlug;
-} {
-  const collections: SubjectsBySlug = new Map();
-  const singles: SubjectsBySlug = new Map();
-  for (const subjectId of subjectIds) {
-    const document = documentOf(subjectId);
-    if (document === null) continue;
-    const of = document.kind === "collection" ? collections : singles;
-    const ids = of.get(document.slug) ?? new Map<string, string>();
-    ids.set(document.entryId, subjectId);
-    of.set(document.slug, ids);
-  }
-  return { collections, singles };
-}
-
-/** The collection documents that still exist, each with its edit page. */
-async function collectionLinks(
-  collections: SubjectsBySlug
-): Promise<Array<[string, string]>> {
-  const links: Array<[string, string]> = [];
-  for (const [slug, ids] of collections) {
-    for (const entryId of await stillExisting(slug, [...ids.keys()])) {
-      const subjectId = ids.get(entryId);
-      if (subjectId)
-        links.push([subjectId, `/admin/collections/${slug}/${entryId}`]);
-    }
-  }
-  return links;
-}
-
-/**
- * The Singles that still exist, each with its page. A Single is one document: the notice names it
- * while its id is the Single's own, and a Single deleted and made again is another document.
- */
-async function singleLinks(
-  singles: SubjectsBySlug
-): Promise<Array<[string, string]>> {
-  const links: Array<[string, string]> = [];
-  for (const [slug, ids] of singles) {
-    const live = await liveSingleId(slug);
-    const subjectId = live === null ? undefined : ids.get(live);
-    if (subjectId) links.push([subjectId, `/admin/singles/${slug}`]);
-  }
-  return links;
-}
-
-/**
- * The id of the Single `slug`'s document, read without creating it; null where there is none.
- * Loaded when asked: the Singles service imports the versions domain, which imports this one.
- */
-async function liveSingleId(slug: string): Promise<string | null> {
-  const { resolveSingleDocumentId } = await import(
-    "../singles/services/single-document-access"
-  );
-  try {
-    return await resolveSingleDocumentId(slug);
-  } catch (error) {
-    if (NextlyError.isNotFound(error)) return null;
-    throw error;
-  }
-}
-
-/**
- * Which of `entryIds` still exist in the collection `slug`, whoever asks: none once the collection
- * itself is gone, whose documents went with it.
- */
-async function stillExisting(
-  slug: string,
-  entryIds: readonly string[]
-): Promise<Set<string>> {
-  try {
-    return await existingDocumentIds(slug, entryIds);
-  } catch (error) {
-    if (NextlyError.isNotFound(error)) return new Set();
-    throw error;
-  }
-}
-
 /** The document a notice names: its collection, its title, and the part where that tells more. */
 function documentPhrase(data: WorkflowNoticeData): string {
   const named =
@@ -434,9 +282,6 @@ function titled(data: WorkflowNoticeData, opening = false): string {
   if (data.title !== null) return `“${data.title}”`;
   return `${opening ? "A" : "a"} ${data.collection} document`;
 }
-
-/** What a notice says of a document deleted since. */
-const DOCUMENT_GONE = "The document has since been deleted.";
 
 /** One sentence of what happened, and that the document is gone where it is. */
 function bodyOf(

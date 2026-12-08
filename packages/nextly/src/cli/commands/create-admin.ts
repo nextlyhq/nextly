@@ -88,12 +88,16 @@ import {
 } from "../../domains/users/services/last-super-admin";
 import { NextlyError } from "../../errors/nextly-error";
 import {
+  consoleLogger,
+  type Logger as ServiceLogger,
+} from "../../shared/types";
+import {
   databaseTarget,
   databaseText,
   type DatabaseTarget,
 } from "../database-target";
 import { reportDryRun, type DryRunPlan } from "../dry-run";
-import { runDatabaseTarget } from "../environment";
+import { runDatabaseTarget, runSettingsRefusal } from "../environment";
 import { failWithError, printCliError, type CliError } from "../errors";
 import {
   adminEmailInUse,
@@ -287,16 +291,32 @@ interface AccountLookup {
  * The first-administrator steps over the CLI's own connection. `meta` is the
  * install's `nextly_meta` row store, where web setup keeps its claim and its
  * token, so the command and a web setup arriving together share one claim.
+ * `logger` is the command's own, which the services its writes go through log
+ * with.
  */
 export function firstAdminSetupFor(
   adapter: DrizzleAdapter,
   meta: SetupTokenMeta,
-  env: Readonly<Record<string, string | undefined>> = process.env
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  logger: ServiceLogger = consoleLogger
 ): FirstAdminSetup {
   const tables = getDialectTables(adapter.getCapabilities().dialect);
   // Core's one-purpose secrets over this connection, under the install's own
   // secret, which the site reads too, so the site spends what this mints.
   const linkSecrets = firstAdminLinkSecrets({ adapter: () => adapter, env });
+  // The writes below go through the account and permission services, which
+  // reach the service container for the adapter (to empty the retired stored
+  // permission answers and publish the role version, as web setup does) and
+  // for a logger. A CLI process has neither registered, so the connection and
+  // the command's logger are lent to it for each write, and taken back after.
+  const lent = async <T>(run: () => Promise<T>): Promise<T> => {
+    // Loaded with the write, as the services are: every other CLI command
+    // would pay for the registry services it reaches at start.
+    const { withCommandServicesLent } = await import(
+      "../utils/lend-command-services"
+    );
+    return withCommandServicesLent(adapter, logger, run);
+  };
   return {
     // The claim web setup takes, so exactly one of them proceeds.
     claim: () => claimFirstSetup(meta),
@@ -311,95 +331,102 @@ export function firstAdminSetupFor(
         .limit(1);
       return rows.length > 0;
     },
-    async createAdministrator(details) {
-      // The path web setup creates its administrator through. The permission
-      // rows first, which the role's grant needs. The seeders are loaded
-      // here, with the services below: both reach the service graph, which
-      // every other CLI command would pay for at start.
-      const { seedPermissions } = await import(
-        "../../database/seeders/permissions"
-      );
-      const { seedSuperAdmin } = await import(
-        "../../database/seeders/super-admin"
-      );
-      await seedPermissions(adapter, { silent: true });
-      // Then the account, as setup's: it becomes the first administrator
-      // through the grant made under the role row's lock, inside the insert's
-      // transaction, or is not created at all, so a command that loses to
-      // another setup leaves no account and announces none.
-      // Loaded here, as web setup loads it: the service graph is large, and
-      // every other CLI command would pay for it at start.
-      const { ServiceContainer } = await import("../../services/index");
-      const users = new ServiceContainer(adapter).users;
-      // Without a password the account is made with none, and must choose
-      // one: the sign-in link's set-password step takes effect only then.
-      const withoutPassword = details.password === null;
-      try {
-        await users.createLocalUser(
-          {
-            email: details.email,
-            name: details.name,
-            // Left out, not null, without one: the create schema takes a
-            // string or nothing.
-            ...(details.password === null
-              ? {}
-              : { password: details.password }),
-            isActive: true,
-            emailVerification: "admin-vouched",
-            mustChangePassword: withoutPassword,
-          },
-          undefined,
-          "setup"
-        );
-      } catch (error) {
-        if (isFirstAdministratorTaken(error)) return "administrator-exists";
-        if (NextlyError.is(error) && error.code === "DUPLICATE") {
-          return "email-in-use";
-        }
-        throw error;
-      }
-      // An account made with no password is left unverified here; it is
-      // vouched for where its link is issued (`issueLink`), the one step the
-      // first run and a rerun after a lost link both take.
-      // The role's permissions; the account already holds the role.
-      const result = await seedSuperAdmin(adapter, {
-        email: details.email,
-        name: details.name,
-        password: details.password,
-        silent: true,
-        assignRole: false,
-      });
-      if (!result.success) {
-        throw NextlyError.internal({
-          logContext: {
-            reason: "first-admin-create-failed",
-            detail: result.errorMessages?.[0],
-          },
-        });
-      }
-      return "created";
-    },
+    createAdministrator: details =>
+      lent(() => createAdministratorOn(adapter, details)),
     // Web setup spends the stored token once it has its administrator; so
     // does the command, so no token is left to open setup again.
     spendSetupToken: () => spendSetupToken(meta),
     // The route that redeems a link asks the same question, through the same function.
     pendingFirstAdmin: email => firstAdminAwaitingPassword(adapter, { email }),
-    async issueLink(userId) {
-      // An account made with no password is left unverified, since nobody
-      // typed a credential for it; the operator chose this address as surely
-      // as one who typed a password, so it is vouched for the same, as the
-      // seeder vouches for its account, and signs in once the password is set
-      // wherever the site requires a verified address. Here, before each
-      // link, so a rerun mends a first run whose vouching failed after the
-      // account was committed, and no link is ever for an account login would
-      // then refuse.
-      const { ServiceContainer } = await import("../../services/index");
-      await new ServiceContainer(adapter).users.updateUser(userId, {
-        emailVerified: new Date(),
-      });
-      return issueFirstAdminLink(linkSecrets, userId);
-    },
+    issueLink: userId =>
+      lent(async () => {
+        // An account made with no password is left unverified, since nobody
+        // typed a credential for it; the operator chose this address as surely
+        // as one who typed a password, so it is vouched for the same, as the
+        // seeder vouches for its account, and signs in once the password is set
+        // wherever the site requires a verified address. Here, before each
+        // link, so a rerun mends a first run whose vouching failed after the
+        // account was committed, and no link is ever for an account login would
+        // then refuse.
+        const { ServiceContainer } = await import("../../services/index");
+        await new ServiceContainer(adapter).users.updateUser(userId, {
+          emailVerified: new Date(),
+        });
+        return issueFirstAdminLink(linkSecrets, userId);
+      }),
   };
+}
+
+/**
+ * Creates the first administrator on `adapter`, as web setup does: the
+ * permission rows, the account, then the role's grants.
+ */
+async function createAdministratorOn(
+  adapter: DrizzleAdapter,
+  details: FirstAdminDetails
+): Promise<CreationOutcome> {
+  // The path web setup creates its administrator through. The permission
+  // rows first, which the role's grant needs. The seeders are loaded
+  // here, with the services below: both reach the service graph, which
+  // every other CLI command would pay for at start.
+  const { seedPermissions } = await import(
+    "../../database/seeders/permissions"
+  );
+  const { seedSuperAdmin } = await import("../../database/seeders/super-admin");
+  await seedPermissions(adapter, { silent: true });
+  // Then the account, as setup's: it becomes the first administrator
+  // through the grant made under the role row's lock, inside the insert's
+  // transaction, or is not created at all, so a command that loses to
+  // another setup leaves no account and announces none.
+  // Loaded here, as web setup loads it: the service graph is large, and
+  // every other CLI command would pay for it at start.
+  const { ServiceContainer } = await import("../../services/index");
+  const users = new ServiceContainer(adapter).users;
+  // Without a password the account is made with none, and must choose
+  // one: the sign-in link's set-password step takes effect only then.
+  const withoutPassword = details.password === null;
+  try {
+    await users.createLocalUser(
+      {
+        email: details.email,
+        name: details.name,
+        // Left out, not null, without one: the create schema takes a
+        // string or nothing.
+        ...(details.password === null ? {} : { password: details.password }),
+        isActive: true,
+        emailVerification: "admin-vouched",
+        mustChangePassword: withoutPassword,
+      },
+      undefined,
+      "setup"
+    );
+  } catch (error) {
+    if (isFirstAdministratorTaken(error)) return "administrator-exists";
+    if (NextlyError.is(error) && error.code === "DUPLICATE") {
+      return "email-in-use";
+    }
+    throw error;
+  }
+  // An account made with no password is left unverified here; it is
+  // vouched for where its link is issued (`issueLink`), the one step the
+  // first run and a rerun after a lost link both take.
+  // The role's permissions; the account already holds the role.
+  const result = await seedSuperAdmin(adapter, {
+    email: details.email,
+    name: details.name,
+    password: details.password,
+    silent: true,
+    assignRole: false,
+  });
+  if (!result.success) {
+    throw NextlyError.internal({
+      logContext: {
+        reason: "first-admin-create-failed",
+        detail: result.errorMessages?.[0],
+      },
+    });
+  }
+  return "created";
 }
 
 /** What the command reads from outside: its environment and its terminal. */
@@ -541,8 +568,9 @@ function refuse(
 
 /**
  * The refusal that stops the run before it asks or connects for anything:
- * `--role` other than `admin` where the spelling takes one, then a database
- * that is not on this machine. Each ends the run with 2, something named to
+ * `--role` other than `admin` where the spelling takes one, then settings
+ * naming two different databases, then a database that is not on this
+ * machine. Each ends the run with 2, something named to
  * fix. An address nobody set (`none`) is left to the connection's own error.
  */
 function refusalBeforeConnecting(
@@ -553,6 +581,10 @@ function refusalBeforeConnecting(
   if (spelling.takesRole && options.role?.trim().toLowerCase() !== ADMIN_ROLE) {
     return userRoleUnsupported(options.role);
   }
+  // Settings naming two different databases are refused before anything is
+  // asked: neither is the one the first administrator would be made on.
+  const settings = runSettingsRefusal();
+  if (settings !== undefined) return settings;
   const database = io.database();
   // On this machine exactly where the local owner rule holds a command to a
   // person (`heldOnThisMachine`): one rule, so a database the command makes a
@@ -776,7 +808,12 @@ export async function connectToInstall(
   });
   adapter.setTableResolver(registry);
   return {
-    setup: firstAdminSetupFor(adapter, new MetaService(adapter, logger)),
+    setup: firstAdminSetupFor(
+      adapter,
+      new MetaService(adapter, logger),
+      process.env,
+      logger
+    ),
     close: () => cli.disconnect(),
   };
 }

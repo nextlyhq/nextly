@@ -4,7 +4,9 @@
  * database".
  *
  * One phrase per kind core writes: each security kind, each settings area,
- * content rows by their event, agents' reads and each kind of system run. A
+ * content rows by their event, agents' reads and each kind of system run.
+ * A change lists the fields it moved by name, never a value, and a count is
+ * said in words ("after 5 failed deliveries in a row"). A
  * kind this build has no phrase for, a plugin's or one a newer server
  * writes, is never blank or a code: it reads as the actor and the kind's own
  * label, which the read sends with every row ("Sara Malik · Roles changed").
@@ -108,7 +110,6 @@ const SETTINGS_AREAS: ReadonlySet<string> = new Set([
   "email-templates",
   "settings",
   "content-releases",
-  "email-deliveries",
   "system-runs",
   "background-jobs",
 ]);
@@ -139,6 +140,57 @@ function textFact(
 ): string | undefined {
   const value = facts?.[key];
   return typeof value === "string" && value !== "" ? value : undefined;
+}
+
+/** A count a row keeps, or undefined where it keeps none. */
+function countFact(
+  facts: Record<string, unknown> | undefined,
+  key: string
+): number | undefined {
+  const value = facts?.[key];
+  return typeof value === "number" && Number.isInteger(value) && value >= 0
+    ? value
+    : undefined;
+}
+
+/** A list of names a row keeps; empty where it keeps none. */
+function namesFact(
+  facts: Record<string, unknown> | undefined,
+  key: string
+): string[] {
+  const value = facts?.[key];
+  return Array.isArray(value)
+    ? value.filter((name): name is string => typeof name === "string")
+    : [];
+}
+
+/** "1 failed delivery", "5 failed deliveries". */
+function counted(count: number, one: string, many: string): string {
+  return `${count.toLocaleString("en-GB")} ${count === 1 ? one : many}`;
+}
+
+/** The field names whose words are not the name's own. */
+const FIELD_WORDS: Readonly<Record<string, string>> = {
+  url: "URL",
+  eventTypes: "events",
+};
+
+/** A field's name as a sentence lists it: "emailVerified" as "email verified". */
+function fieldWords(name: string): string {
+  if (Object.hasOwn(FIELD_WORDS, name)) return FIELD_WORDS[name];
+  const words = name
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/[_.-]+/g, " ")
+    .trim()
+    .toLowerCase();
+  return words === "" ? name : words;
+}
+
+/** ": URL, headers", the fields a change moved; undefined for none. */
+function fieldsTail(fields: readonly string[]): string | undefined {
+  return fields.length > 0
+    ? `: ${fields.map(fieldWords).join(", ")}`
+    : undefined;
 }
 
 /** One kind of target, as the read sends it. */
@@ -279,6 +331,8 @@ interface SecurityParts {
   role: string | undefined;
   /** The file format an export was written in, when the row says. */
   format: string | undefined;
+  /** The row's declared facts: field names, counts, how it came to be. */
+  facts: Record<string, unknown> | undefined;
 }
 
 /** A phrase about a person, or a plainer one when the row names none. */
@@ -293,6 +347,64 @@ function aboutPerson(
 /** "made a preview link to <target>", or the phrase alone when it names none. */
 function toTarget(verb: string, target: SentenceTarget | undefined): Sentence {
   return target ? phrase(`${verb} to`, target) : phrase(verb);
+}
+
+/**
+ * How an account a person made for themselves came to be, by its `via`:
+ * the row names them as both who acted and the account, so the sentence
+ * names them once.
+ */
+const SELF_MADE: Readonly<Record<string, string>> = {
+  signup: "signed up",
+  external: "joined through a login provider",
+  setup: "set up the site’s first account",
+};
+
+/** "the role Editor", or `fallback` where the row names no role. */
+function theRole(role: string | undefined, fallback: string): string {
+  return role ? `the role ${role}` : fallback;
+}
+
+/**
+ * What a role change moved: its own details by name, and "inherited roles"
+ * where the roles it inherits moved, never which.
+ */
+function roleChangeTail(facts: Record<string, unknown> | undefined) {
+  const inherits =
+    namesFact(facts, "inheritsAdded").length > 0 ||
+    namesFact(facts, "inheritsRemoved").length > 0;
+  return fieldsTail([
+    ...namesFact(facts, "changed"),
+    ...(inherits ? ["inherited roles"] : []),
+  ]);
+}
+
+/** ": 3 given, 1 taken away", how many permissions a save gave and took. */
+function permissionsTail(
+  facts: Record<string, unknown> | undefined
+): string | undefined {
+  const given = namesFact(facts, "added").length;
+  const taken = namesFact(facts, "removed").length;
+  const parts = [
+    ...(given > 0
+      ? [`${counted(given, "permission", "permissions")} given`]
+      : []),
+    ...(taken > 0
+      ? [`${counted(taken, "permission", "permissions")} taken away`]
+      : []),
+  ];
+  return parts.length > 0 ? `: ${parts.join(", ")}` : undefined;
+}
+
+/** ", held by 4 people", how many held a deleted role. */
+function holdersTail(
+  facts: Record<string, unknown> | undefined
+): string | undefined {
+  const holders = countFact(facts, "holders");
+  if (holders === undefined) return undefined;
+  return holders === 0
+    ? ", held by nobody"
+    : `, held by ${counted(holders, "person", "people")}`;
 }
 
 /** Each of core's security kinds' phrase. */
@@ -342,6 +454,54 @@ const SECURITY_PHRASES: Readonly<
     phrase("changed owners’ access to", target),
   "file.downloaded": ({ target }) =>
     phrase("downloaded a private file from", target),
+  "user-created": parts => {
+    const via = textFact(parts.facts, "via");
+    if (via !== undefined && Object.hasOwn(SELF_MADE, via)) {
+      return phrase(SELF_MADE[via]);
+    }
+    return aboutPerson(
+      parts,
+      person => phrase("added", person),
+      "added a user"
+    );
+  },
+  "user-invited": parts =>
+    aboutPerson(parts, person => phrase("invited", person), "invited a user"),
+  // Taken up by the person the invitation was for, who is who acted.
+  "user-invite-accepted": () => phrase("accepted their invitation"),
+  "user-updated": parts => {
+    const tail = fieldsTail(namesFact(parts.facts, "changed"));
+    return parts.person
+      ? phrase("changed the details of", parts.person, tail)
+      : phrase("changed a user’s details", undefined, tail);
+  },
+  "user-deactivated": parts =>
+    aboutPerson(
+      parts,
+      person => phrase("deactivated", person),
+      "deactivated a user"
+    ),
+  "user-reactivated": parts =>
+    aboutPerson(
+      parts,
+      person => phrase("reactivated", person),
+      "reactivated a user"
+    ),
+  "role-created": ({ role }) => phrase(`created ${theRole(role, "a role")}`),
+  "role-updated": ({ role, facts }) =>
+    phrase(
+      `changed ${theRole(role, "a role")}`,
+      undefined,
+      roleChangeTail(facts)
+    ),
+  "role-permissions-changed": ({ role, facts }) =>
+    phrase(
+      `changed the permissions of ${theRole(role, "a role")}`,
+      undefined,
+      permissionsTail(facts)
+    ),
+  "role-deleted": ({ role, facts }) =>
+    phrase(`deleted ${theRole(role, "a role")}`, undefined, holdersTail(facts)),
   "user-deleted": () => phrase("deleted a user"),
   "audit-retention-changed": () => phrase("noticed a new retention window"),
   "activity-log-exported": ({ format }) =>
@@ -365,8 +525,193 @@ function securitySentence(
     target,
     role: roleWords(item.facts, names),
     format: textFact(item.facts, "format"),
+    facts: item.facts,
   });
 }
+
+/**
+ * Each thing done to a webhook endpoint beyond a plain change of its fields,
+ * by the row's `operation`. The read sends no endpoint's name, so each says
+ * "a webhook"; the counts are the row's own.
+ */
+const WEBHOOK_OPERATIONS: Readonly<
+  Record<string, (facts: Record<string, unknown> | undefined) => Sentence>
+> = {
+  // The site's own switch-off keeps how many deliveries failed in a row,
+  // which a person's does not.
+  "switched-off": facts => {
+    const failures = countFact(facts, "failures");
+    return phrase(
+      "switched off a webhook",
+      undefined,
+      failures === undefined
+        ? undefined
+        : ` after ${counted(failures, "failed delivery", "failed deliveries")} in a row`
+    );
+  },
+  "switched-on": () => phrase("switched on a webhook"),
+  "missed-resent": facts => {
+    const resent = countFact(facts, "resent");
+    return phrase(
+      resent === undefined
+        ? "resent a webhook’s missed events"
+        : `resent ${counted(resent, "missed event", "missed events")} to a webhook`
+    );
+  },
+  "missed-declined": () =>
+    phrase("declined to resend a webhook’s missed events"),
+  "secret-rotated": () => phrase("rotated a webhook’s signing secret"),
+  "old-secrets-expired": () =>
+    phrase("expired a webhook’s old signing secrets"),
+};
+
+/**
+ * A webhook endpoint's change: a named operation, with any other field a
+ * switch moved alongside it, or its fields changed, listed by name.
+ */
+function webhookUpdateSentence(item: ActivityLogItem): Sentence {
+  const fields = item.changedFields ?? [];
+  const operation = textFact(item.facts, "operation");
+  if (
+    operation === undefined ||
+    !Object.hasOwn(WEBHOOK_OPERATIONS, operation)
+  ) {
+    return phrase("changed a webhook", undefined, fieldsTail(fields));
+  }
+  const done = WEBHOOK_OPERATIONS[operation](item.facts);
+  // The switch is the operation itself; any other field moved with it.
+  const others = fields.filter(field => field !== "enabled");
+  if (done.kind !== "phrase" || done.tail || others.length === 0) return done;
+  return phrase(
+    `${done.verb} and changed its`,
+    undefined,
+    ` ${others.map(fieldWords).join(", ")}`
+  );
+}
+
+/**
+ * A webhook endpoint's row: added, deleted, switched off or on, its missed
+ * events resent or declined, its secret turned over, or its fields changed.
+ */
+function webhookSentence(item: ActivityLogItem): Sentence | undefined {
+  switch (item.what.action) {
+    case "create":
+      return phrase("added a webhook");
+    case "delete":
+      return phrase("deleted a webhook");
+    case "update":
+      return webhookUpdateSentence(item);
+    default:
+      return undefined;
+  }
+}
+
+/** Each kind of type a Schema Builder save names, by its `kind` fact. */
+const SCHEMA_TYPES: Readonly<Record<string, string>> = {
+  collection: "a collection",
+  single: "a Single",
+  component: "a component",
+};
+
+/** The change-list entry a save keeps for "its fields moved", apart from its settings. */
+const SCHEMA_FIELDS_MOVED = "fields";
+
+/**
+ * What a save moved: its fields counted by what happened to them ("2 fields
+ * added"), or "field order" where they only moved; and its own settings,
+ * by name.
+ */
+function schemaChanges(item: ActivityLogItem): {
+  fields: string[];
+  settings: string[];
+} {
+  const counts = (
+    [
+      ["fieldsAdded", "added"],
+      ["fieldsRemoved", "removed"],
+      ["fieldsChanged", "changed"],
+    ] as const
+  ).flatMap(([key, done]) => {
+    const n = namesFact(item.facts, key).length;
+    return n > 0 ? [`${counted(n, "field", "fields")} ${done}`] : [];
+  });
+  const listed = item.changedFields ?? [];
+  const moved = listed.includes(SCHEMA_FIELDS_MOVED) ? ["field order"] : [];
+  return {
+    fields: counts.length > 0 ? counts : moved,
+    settings: listed
+      .filter(name => name !== SCHEMA_FIELDS_MOVED)
+      .map(fieldWords),
+  };
+}
+
+/**
+ * A changed type: "changed a collection: 2 fields added; settings: status",
+ * or "changed the settings of a collection: status" where only they moved.
+ */
+function schemaChangeSentence(item: ActivityLogItem, type: string): Sentence {
+  const { fields, settings } = schemaChanges(item);
+  if (fields.length === 0 && settings.length > 0) {
+    return phrase(
+      `changed the settings of ${type}`,
+      undefined,
+      `: ${settings.join(", ")}`
+    );
+  }
+  const settingsPart =
+    settings.length > 0 ? `; settings: ${settings.join(", ")}` : "";
+  return phrase(
+    `changed ${type}`,
+    undefined,
+    fields.length > 0 ? `: ${fields.join(", ")}${settingsPart}` : undefined
+  );
+}
+
+/**
+ * A Schema Builder save: a collection, Single or component created, deleted
+ * or changed. The read sends no type's name, so each says which kind it was.
+ */
+function schemaSentence(item: ActivityLogItem): Sentence | undefined {
+  const kind = textFact(item.facts, "kind");
+  const type =
+    kind !== undefined && Object.hasOwn(SCHEMA_TYPES, kind)
+      ? SCHEMA_TYPES[kind]
+      : "a content type";
+  switch (item.what.action) {
+    case "create":
+      return phrase(`created ${type}`);
+    case "delete":
+      return phrase(`deleted ${type}`);
+    case "update":
+      return schemaChangeSentence(item, type);
+    default:
+      return undefined;
+  }
+}
+
+/** Work on the email delivery log: a queued email retried or cancelled, a search. */
+function emailDeliverySentence(item: ActivityLogItem): Sentence | undefined {
+  const operation = textFact(item.facts, "operation");
+  if (operation === "retry") return phrase("sent a queued email again");
+  if (operation === "cancel") return phrase("cancelled a queued email");
+  if (item.what.action === "read") {
+    return phrase("searched the email delivery log");
+  }
+  return undefined;
+}
+
+/**
+ * The settings areas whose rows say more than "changed <area>", each with
+ * its own sentence: the delivery log's work, a webhook endpoint's change,
+ * and a Schema Builder save.
+ */
+const AREA_SENTENCES: Readonly<
+  Record<string, (item: ActivityLogItem) => Sentence | undefined>
+> = {
+  "email-deliveries": emailDeliverySentence,
+  webhooks: webhookSentence,
+  schema: schemaSentence,
+};
 
 /** A settings area's row: a run, a search, or a change to the area. */
 function settingsSentence(
@@ -380,14 +725,10 @@ function settingsSentence(
       ? phrase(RUN_PHRASES[run])
       : undefined;
   }
-  if (!SETTINGS_AREAS.has(item.kind.id)) return undefined;
-  if (item.kind.id === "email-deliveries") {
-    const operation = textFact(item.facts, "operation");
-    if (operation === "retry") return phrase("sent a queued email again");
-    if (operation === "cancel") return phrase("cancelled a queued email");
-    if (action === "read") return phrase("searched the email delivery log");
-    return undefined;
+  if (Object.hasOwn(AREA_SENTENCES, item.kind.id)) {
+    return AREA_SENTENCES[item.kind.id](item);
   }
+  if (!SETTINGS_AREAS.has(item.kind.id)) return undefined;
   const verb = Object.hasOwn(SETTINGS_VERBS, action)
     ? SETTINGS_VERBS[action]
     : undefined;

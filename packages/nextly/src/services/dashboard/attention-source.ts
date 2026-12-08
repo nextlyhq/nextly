@@ -577,6 +577,11 @@ export async function readAttentionDigest(
 ): Promise<AttentionDigestItem[]> {
   // One instant for every item, so each plugin item counts against the same "now".
   const now = opts?.now ?? new Date();
+  // Loaded when a digest is read, not with this module: the email rule and
+  // what it reads would otherwise load with every widget that imports this.
+  const { emailSendingReaders } = await import(
+    "../../domains/email/email-sending-attention"
+  );
   const readers = [
     ...releaseReaders(caller),
     ...workflowReaders(caller),
@@ -586,6 +591,8 @@ export async function readAttentionDigest(
       now,
       ...(opts?.scope === undefined ? {} : { scope: opts.scope }),
     }),
+    // Email that isn't sending: the alert's rule, for the alert's audience.
+    ...emailSendingReaders(caller),
     ...pluginItemReaders(caller, now),
   ];
   return runDigest(readers, opts?.signal);

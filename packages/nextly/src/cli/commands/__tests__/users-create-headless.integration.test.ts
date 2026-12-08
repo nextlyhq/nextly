@@ -7,6 +7,10 @@
  * - `nextly users create-admin --email …`, the alias, without a password makes the account with
  *   none and prints one link on standard output; the link sets the password and signs in once,
  *   and is refused after.
+ * - Without `--verbose`, standard output holds the command's own lines and nothing else, so an
+ *   agent reads its result there: no service's debug line. And standard error holds no failed
+ *   retirement of the stored permission answers: the command lends its connection to the
+ *   services its writes go through, as a running site has it registered.
  */
 
 // The site signs with `env.NEXTLY_SECRET`, and the command mints the link under it: set before
@@ -16,6 +20,7 @@ process.env.NEXTLY_SECRET = "test-secret-must-be-at-least-32-characters-long!!";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
@@ -101,6 +106,17 @@ function nextly(args: string[], env: Record<string, string | undefined> = {}) {
   );
 }
 
+/** Standard output's lines, without colour codes, the blank ones left out. */
+function stdoutLines(stdout: string): string[] {
+  return stripVTControlCharacters(stdout)
+    .split("\n")
+    .filter(line => line.trim() !== "");
+}
+
+/** A retirement of the stored permission answers that failed, as the auth log reports one. */
+const FAILED_RETIREMENT =
+  "Emptying the retired stored permission answers failed";
+
 function deps(n: TestNextly) {
   return buildAuthRouterDeps(
     n.getService as unknown as (name: string) => unknown
@@ -164,6 +180,27 @@ describe.each(getConfiguredTestDialects())(
     );
 
     it(
+      "prints only its own line on standard output, and no failed retirement on standard error",
+      async () => {
+        const n = await emptySite(dialect);
+        const run = await nextly(
+          ["users", "create", "--role", "admin", "--email", "sara@example.com"],
+          { NEXTLY_ADMIN_PASSWORD: PASSWORD }
+        );
+        const output = `${run.stdout}\n${run.stderr}`;
+        expect(run.status, output).toBe(0);
+        expect(stdoutLines(run.stdout)).toEqual([
+          "✓ Created the first administrator. Sign in as sara@example.com.",
+        ]);
+        expect(run.stderr).not.toContain(FAILED_RETIREMENT);
+        expect(run.stderr).not.toContain("[auth]");
+        // The retirement ran where it should: the account it made signs in.
+        expect(await signIn(n, "sara@example.com")).toBe(200);
+      },
+      NEXTLY_RUN_TIMEOUT * 2
+    );
+
+    it(
       "through the alias, without a password, prints one link that sets it and signs in once",
       async () => {
         const n = await emptySite(dialect);
@@ -175,8 +212,18 @@ describe.each(getConfiguredTestDialects())(
         );
         const output = `${run.stdout}\n${run.stderr}`;
         expect(run.status, output).toBe(0);
-        // The link is the last line on standard output, and printed once.
-        const lines = run.stdout.trim().split("\n");
+        // Standard output is the command's three lines: what it did, how to use the link, and
+        // the link, last and printed once.
+        const lines = stdoutLines(run.stdout);
+        expect(lines.slice(0, 2), output).toEqual([
+          "✓ Created the first administrator, sam@example.com, with no password yet.",
+          expect.stringMatching(
+            /^ℹ Start the site, then open this link before \S+ to set the password, then sign in with it\. It works once\.$/
+          ),
+        ]);
+        expect(lines).toHaveLength(3);
+        expect(run.stderr).not.toContain(FAILED_RETIREMENT);
+        expect(run.stderr).not.toContain("[auth]");
         const link = new URL(lines.at(-1) ?? "");
         expect(link.pathname).toBe("/admin/reset-password");
         expect(link.searchParams.get("for")).toBe("first-admin");

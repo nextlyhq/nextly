@@ -29,6 +29,12 @@ import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
 import { actorForWrite, type RequestActor } from "../../auth/request-actor";
 import { NextlyError } from "../../errors/nextly-error";
+import {
+  recordedDerivatives,
+  storeUploadDerivatives,
+  type StoredDerivatives,
+  type UploadDerivativesDeps,
+} from "../../services/media/upload-derivatives";
 import type { Logger } from "../../shared/types";
 import { refusesUpload } from "../../storage/image-processor";
 import type { UploadOptions, UploadResult } from "../../storage/types";
@@ -46,7 +52,11 @@ import {
 } from "./remove-stored-files";
 import { revalidateMedia } from "./revalidate-media";
 import { StoredFileSearchReader } from "./stored-file-search";
-import { copiesToRemove, storedFilesOf } from "./stored-files";
+import {
+  copiesToRemove,
+  storedFilesOf,
+  type MediaFilesRecord,
+} from "./stored-files";
 import {
   forgetKeptFiles,
   recordKeptFiles,
@@ -57,6 +67,15 @@ import {
   readWithinOneBuild,
   usedByAddress,
 } from "./usage/media-usage-store";
+
+/**
+ * A media row as this reads it: the published media shape with the admin's
+ * own fields, which the row carries and which work out which files it has.
+ */
+type MediaRow = Media &
+  Pick<MediaFilesRecord, "thumbnail96Url" | "thumbnail320Url"> & {
+    mainColor?: string | null;
+  };
 
 /** The new file, as the upload checks have passed it. */
 export interface ReplacementFile {
@@ -83,8 +102,7 @@ export interface ReplaceMediaFileDeps {
     getDimensions(
       buffer: Buffer
     ): Promise<{ width: number; height: number } | null>;
-    generateThumbnail(buffer: Buffer): Promise<{ buffer: Buffer } | null>;
-  };
+  } & UploadDerivativesDeps["images"];
   logger: Logger;
   /**
    * How many records outside content (avatars, logos) keep an address,
@@ -109,34 +127,10 @@ function nameAfterReplace(current: string, replacement: string): string {
   return `${old ? current.slice(0, -old.length) : current}${next}`;
 }
 
-/** The new file and its thumbnail, stored, with what the row records of them. */
+/** The new file and its derived files, stored, with what the row records of them. */
 interface StoredReplacement {
   changes: Record<string, unknown>;
   paths: string[];
-}
-
-/**
- * The new image's thumbnail, stored, or `null`. A thumbnail is derived and
- * never essential, so one that cannot be made leaves the file without one.
- */
-async function storeThumbnail(
-  deps: ReplaceMediaFileDeps,
-  file: ReplacementFile
-): Promise<UploadResult | null> {
-  try {
-    const thumbnail = await deps.images.generateThumbnail(file.buffer);
-    if (!thumbnail) return null;
-    return await deps.storage.upload(thumbnail.buffer, {
-      filename: `thumb_${file.filename}`,
-      mimeType: "image/jpeg",
-      collection: "media",
-    });
-  } catch (error) {
-    deps.logger.warn("[MediaService] Thumbnail generation failed", {
-      error: error instanceof Error ? error.message : String(error),
-    });
-    return null;
-  }
 }
 
 /** Refuse a file that claims to be an image and is not one. */
@@ -155,10 +149,10 @@ async function refuseBrokenImage(
 
 /** What the row records of the new file, once it is stored. */
 function replacementChanges(
-  current: Media,
+  current: MediaRow,
   file: ReplacementFile,
   stored: UploadResult,
-  thumbnail: UploadResult | null,
+  derived: StoredDerivatives | null,
   dimensions: { width: number; height: number } | null
 ): Record<string, unknown> {
   return {
@@ -175,7 +169,10 @@ function replacementChanges(
     width: dimensions?.width ?? null,
     height: dimensions?.height ?? null,
     url: stored.url,
-    thumbnailUrl: thumbnail?.url ?? null,
+    // The new file's thumbnail, admin thumbnails and main color, made as an
+    // upload makes them; the old file's go with its other files once the
+    // change commits.
+    ...recordedDerivatives(derived),
     // No `sizes`: the media table no longer declares it, and a database from
     // before image sizes were removed keeps it as the only record of where
     // the item's size files are. Left as it is, it goes on naming them for
@@ -189,10 +186,10 @@ function replacementChanges(
   };
 }
 
-/** Store the new file and, for an image, its thumbnail. */
+/** Store the new file and, for an image, its thumbnails and main color. */
 async function storeReplacement(
   deps: ReplaceMediaFileDeps,
-  current: Media,
+  current: MediaRow,
   file: ReplacementFile
 ): Promise<StoredReplacement> {
   const image = isImageMimeType(file.mimeType);
@@ -207,10 +204,12 @@ async function storeReplacement(
     collection: "media",
     ...(contentDisposition ? { contentDisposition } : {}),
   });
-  const thumbnail = image ? await storeThumbnail(deps, file) : null;
+  const derived = image
+    ? await storeUploadDerivatives(deps, file, current.id)
+    : null;
   return {
-    paths: thumbnail ? [stored.path, thumbnail.path] : [stored.path],
-    changes: replacementChanges(current, file, stored, thumbnail, dimensions),
+    paths: [stored.path, ...(derived?.stored ?? []).map(each => each.path)],
+    changes: replacementChanges(current, file, stored, derived, dimensions),
   };
 }
 
@@ -238,7 +237,7 @@ async function removeNewFiles(
  */
 async function keptOutsideTheRecord(
   deps: ReplaceMediaFileDeps,
-  previous: Media
+  previous: MediaRow
 ): Promise<boolean> {
   if (!(await mediaUsagePresent(deps.adapter, deps.logger))) return true;
   const held = previous.url ? await deps.addressHolders(previous.url) : 0;
@@ -270,7 +269,7 @@ async function namedByAddress(
  * since the replacement's file has a new key and copies of its own.
  */
 function oldFilesOf(
-  current: Media,
+  current: MediaRow,
   replacement: StoredReplacement,
   keepsCopies: boolean
 ): ReplacedRecord["files"] {
@@ -301,7 +300,7 @@ function oldFilesOf(
 async function settleOldFiles(
   deps: ReplaceMediaFileDeps,
   mediaId: string,
-  previous: Media,
+  previous: MediaRow,
   replacement: StoredReplacement
 ): Promise<void> {
   const files = oldFilesOf(
@@ -347,18 +346,18 @@ export async function replaceMediaFile(
   actor?: RequestActor
 ): Promise<Media> {
   const where = { and: [{ column: "id", op: "=" as const, value: mediaId }] };
-  const [before] = await deps.adapter.select<Media>("media", { where });
+  const [before] = await deps.adapter.select<MediaRow>("media", { where });
   if (!before) throw NextlyError.notFound({ logContext: { mediaId } });
 
   // Stored before the transaction opens, so slow storage never holds the
   // row's lock.
   const replacement = await storeReplacement(deps, before, file);
 
-  let replaced: { previous: Media; next: Media } | null = null;
+  let replaced: { previous: MediaRow; next: MediaRow } | null = null;
   try {
     replaced = await deps.adapter.transaction(async tx => {
       await tx.lockRow("media", mediaId);
-      const [current] = await tx.select<Media>("media", { where });
+      const [current] = await tx.select<MediaRow>("media", { where });
       if (!current) return null;
       await tx.update("media", replacement.changes, where);
       const next = { ...current, ...replacement.changes };

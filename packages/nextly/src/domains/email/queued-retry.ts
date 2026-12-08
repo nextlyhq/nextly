@@ -243,9 +243,10 @@ function retryableFrom(row: RetryRow): QueuedEmailRetried["from"] {
 }
 
 /**
- * Make pending job `jobId` due now, unless a runner holds its lease: that
- * attempt is with the provider, or about to reach it. A lease ending now is
- * free, as the job queue reads it. Answers whether it was made due.
+ * Make pending job `jobId` due now, scheduled from now, unless a runner holds
+ * its lease: that attempt is with the provider, or about to reach it. A lease
+ * ending now is free, as the job queue reads it. Answers whether it was made
+ * due.
  *
  * The job is read under its row lock on PostgreSQL and MySQL, so no runner
  * claims it between the read and the write; SQLite runs one transaction at a
@@ -272,7 +273,9 @@ async function bringForward(
   await db
     .update(jobs)
     .set({
-      runAt: null,
+      // Due from the retry, not from when it was queued: an email waiting
+      // since long ago, retried now, is not late at once by the queue's rule.
+      runAt: now,
       nextAttemptAt: null,
       ...(options.fresh ? { attemptCount: 0 } : {}),
       updatedAt: now,

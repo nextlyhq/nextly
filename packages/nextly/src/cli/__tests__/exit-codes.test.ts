@@ -113,6 +113,59 @@ const OWN: Record<string, string[]> = {
   ),
 };
 
+/**
+ * The commands that may reach a database, by their declared first line: each refuses settings whose
+ * `DB_DIALECT` and `DATABASE_URL` name different databases with 2, before its setup line if it has
+ * one.
+ */
+const MAY_CONNECT = new Set([
+  "add",
+  "build",
+  "db:sync",
+  "events abandon",
+  "events report",
+  "i18n:convert-zoned-dates",
+  "i18n:restore",
+  "media orphans",
+  "media reindex-usage",
+  "media remove-sizes",
+  "migrate",
+  "migrate:baseline",
+  "migrate:create",
+  "migrate:down",
+  "migrate:field-groups",
+  "migrate:fresh",
+  "migrate:resolve",
+  "migrate:status",
+  "permissions:cleanup",
+  "plugins add",
+  "plugins install",
+  "plugins uninstall",
+  "prune",
+  "repair-columns",
+  "setup-token",
+  "users create",
+  "users create-admin",
+  "users:clear-plaintext-passwords",
+  "users:create-admin",
+  "webhooks:prune",
+  "whoami",
+  "workflow:move-stranded",
+  "workflow:stranded",
+]);
+const SETTINGS =
+  "2 refused before opening a database: DB_DIALECT and DATABASE_URL name different databases";
+
+/** The lines `name`'s help adds to the shared ones. */
+function ownLines(name: string): string[] {
+  const own = OWN[name] ?? [];
+  if (!MAY_CONNECT.has(name)) return own;
+  const setup = own.findIndex(line => line.includes("with an administrator"));
+  return setup === -1
+    ? [...own, SETTINGS]
+    : [...own.slice(0, setup), SETTINGS, ...own.slice(setup)];
+}
+
 /** What `--help` prints for `command`, custom help text included. */
 function printedHelp(command: Command): string {
   let printed = "";
@@ -137,6 +190,8 @@ describe("every command's help ends with its exit codes", () => {
     expect(paths).toContain("migrate");
     expect(paths).toContain("media orphans");
     expect(paths.length).toBeGreaterThan(30);
+    // And names only commands the program defines.
+    expect([...MAY_CONNECT].filter(name => !paths.includes(name))).toEqual([]);
   });
 
   it("nextly itself", () => {
@@ -153,7 +208,7 @@ describe("every command's help ends with its exit codes", () => {
     const block = [
       "Exit codes:",
       `  ${SHARED}`,
-      ...(OWN[name] ?? []).map(line => `  ${line}`),
+      ...ownLines(name).map(line => `  ${line}`),
     ].join("\n");
     expect(help.trimEnd().endsWith(block)).toBe(true);
     // Once: a block added twice would still end the help.
