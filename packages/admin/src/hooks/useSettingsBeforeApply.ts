@@ -17,6 +17,7 @@
 import { useCallback, useRef } from "react";
 
 import { toast } from "@admin/components/ui";
+import { apiErrorMessage } from "@admin/lib/api/parseApiError";
 import type { SettingChange } from "@admin/lib/builder/settings-changes";
 
 /**
@@ -94,7 +95,9 @@ export function useSettingsBeforeApply({
       write({
         onSuccess: settled,
         onError: error => {
-          const message = (error as { message?: string } | null)?.message;
+          // The server's reasons (a refused workflow's, in `data.errors`) come out in front of
+          // the bare "Validation failed" that heads them.
+          const message = apiErrorMessage(error, "");
           toast.error(
             `Schema applied, but the settings could not be saved${message ? `: ${message}` : ""}.`
           );

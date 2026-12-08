@@ -12,7 +12,9 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { SettingChange } from "@admin/lib/builder/settings-changes";
 
-vi.mock("@admin/components/ui", () => ({ toast: { error: vi.fn() } }));
+const { toast } = vi.hoisted(() => ({ toast: { error: vi.fn() } }));
+
+vi.mock("@admin/components/ui", () => ({ toast }));
 
 const { useSettingsBeforeApply } = await import("../useSettingsBeforeApply");
 
@@ -65,5 +67,36 @@ describe("useSettingsBeforeApply", () => {
       "settings",
       "apply",
     ]);
+  });
+
+  it("tells the server's reason when the settings write after the apply is refused", async () => {
+    // A validation refusal heads its reasons with a bare "Validation failed."; the reason a
+    // person can act on is in `data.errors`.
+    const refused = Object.assign(new Error("Validation failed."), {
+      status: 400,
+      code: "VALIDATION_ERROR",
+      data: {
+        errors: [
+          {
+            path: "workflow",
+            message:
+              "Review's permissions clash with the collection without-review-posts.",
+          },
+        ],
+      },
+    });
+    const { result } = renderHook(() =>
+      useSettingsBeforeApply({
+        fellBack: false,
+        settingChanges: [{ ...workflowChange, to: "Review" }],
+        workflowAfter: "review",
+        write: handlers => handlers.onError(refused),
+      })
+    );
+    await result.current.beforeApply();
+    await result.current.afterApply();
+    expect(toast.error).toHaveBeenCalledWith(
+      expect.stringContaining("Review's permissions clash with the collection")
+    );
   });
 });
