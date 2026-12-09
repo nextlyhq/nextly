@@ -448,7 +448,11 @@ jobs:
     env:
       TURBO_TOKEN: ${{ secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY != '' && secrets.TURBO_TOKEN || '' }}
       TURBO_REMOTE_CACHE_SIGNATURE_KEY: ${{ secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY }}
-    timeout-minutes: 45
+    # A run with nothing cached tests every package but nextly and admin here. On a busy hosted
+    # runner that took over 45 minutes, `plugin-page-builder` alone 20 of them, and the limit
+    # stopped it with every finished suite passing; 60 leaves room for a cold run while still
+    # ending one that hangs.
+    timeout-minutes: 60
 
     steps:
       - name: Checkout
