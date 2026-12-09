@@ -445,11 +445,15 @@ interface RecordOutcome {
  * What a failed record transaction came to, read back from the row itself.
  * An error can arrive after the commit reached the database (a connection
  * dropped while its answer was on the way), so the row may name this run's
- * files although the transaction reported failure. It is read again, outside
- * the transaction, and only the files it does not name are unused. A row that
- * cannot be read keeps every file: a file no row names costs storage, while
- * one removed that a row names breaks the item's thumbnail for good, since an
- * item with both is never selected again.
+ * files although the transaction reported failure. It is read again in a
+ * transaction of its own that first takes the row's lock: a commit still on
+ * its way holds that lock until it lands or is rolled back, so the read waits
+ * for its outcome, where a plain read would see the row as it was before it
+ * and take every file for unused. Only the files the row then does not name
+ * are unused. A row that cannot be read (the lock wait times out, the
+ * database is gone) keeps every file: a file no row names costs storage,
+ * while one removed that a row names breaks the item's thumbnail for good,
+ * since an item with both is never selected again.
  */
 async function afterFailedRecord(
   deps: MakeThumbnailsDeps,
@@ -458,9 +462,13 @@ async function afterFailedRecord(
 ): Promise<RecordOutcome> {
   let now: ItemToFill | undefined;
   try {
-    [now] = await deps.adapter.select<ItemToFill>("media", {
-      columns: COLUMNS,
-      where: itemWithId(item.id),
+    now = await deps.adapter.transaction(async tx => {
+      await tx.lockRow("media", item.id);
+      const [row] = await tx.select<ItemToFill>("media", {
+        columns: COLUMNS,
+        where: itemWithId(item.id),
+      });
+      return row;
     });
   } catch (error) {
     deps.logger.warn(

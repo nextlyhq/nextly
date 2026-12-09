@@ -265,13 +265,21 @@ describe.each(getConfiguredTestDialects())(
       const id = await uploadImage("lost.png", "#8a2ac4");
       await makeOlder(id);
       const before = new Set(await listed());
-      // The transaction commits on the real database, and then the error a
-      // dropped connection gives arrives instead of its answer.
+      // The record's transaction commits on the real database, and then the
+      // error a dropped connection gives arrives instead of its answer; the
+      // read back after it gets through.
+      let answers = 0;
       const lostAnswer: MakeThumbnailsDeps["adapter"] = {
         select: (table, options) => t.adapter.select(table, options),
         transaction: async (work, options) => {
-          await t.adapter.transaction(work, options);
-          throw new Error("Connection lost: The server closed the connection.");
+          const result = await t.adapter.transaction(work, options);
+          answers += 1;
+          if (answers === 1) {
+            throw new Error(
+              "Connection lost: The server closed the connection."
+            );
+          }
+          return result;
         },
       };
 

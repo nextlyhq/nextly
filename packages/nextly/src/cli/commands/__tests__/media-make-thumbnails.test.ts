@@ -66,13 +66,22 @@ function meets(row: Row, condition: Record<string, unknown>): boolean {
 
 /** How the database fails, and for which item. */
 interface Faults {
-  /** Holding this item's row fails, as a lock wait that times out does. */
+  /**
+   * Holding this item's row fails once, as a lock wait that times out while
+   * another transaction holds it does; the next lock gets it.
+   */
   lockFails?: string;
   /**
    * This item's transaction commits, and then its answer is lost, as when
    * the connection drops after the COMMIT reached the server.
    */
   commitLost?: string;
+  /**
+   * This item's COMMIT is still on its way when its answer is lost: a plain
+   * read sees the row as it was, and the next lock on the row waits for the
+   * commit, which then lands.
+   */
+  commitPending?: string;
   /** The database goes away at this item's lock: every read after fails. */
   downAt?: string;
 }
@@ -84,6 +93,12 @@ interface Faults {
 function table(rows: Row[], faults: Faults = {}) {
   const limits: Array<number | undefined> = [];
   let down = false;
+  // Each lost answer is lost once, and the timed-out lock times out once:
+  // the read after it gets through.
+  let answerLost = false;
+  let lockTimedOut = false;
+  /** The pending commit's writes, landing when its row is next locked. */
+  let pending: Array<() => void> = [];
   const select = async <T>(
     _table: string,
     options: { where?: Where; limit?: number } = {}
@@ -111,22 +126,36 @@ function table(rows: Row[], faults: Faults = {}) {
       }) => Promise<T>
     ) => {
       let locked: string | undefined;
+      const losesAnswer = () =>
+        !answerLost &&
+        locked !== undefined &&
+        (locked === faults.commitLost || locked === faults.commitPending);
       const result = await work({
         lockRow: async (_table, id) => {
           locked = id;
           if (id === faults.downAt) down = true;
-          if (id === faults.lockFails || down) {
+          if (down || (id === faults.lockFails && !lockTimedOut)) {
+            lockTimedOut ||= id === faults.lockFails;
             throw new Error("Lock wait timeout exceeded");
           }
+          // The lock was held by the pending commit: it lands first.
+          for (const land of pending) land();
+          pending = [];
         },
         select,
         update: async (_table, changes, where) => {
-          for (const row of rows) {
-            if (meets(row, where)) Object.assign(row, changes);
-          }
+          const write = () => {
+            for (const row of rows) {
+              if (meets(row, where)) Object.assign(row, changes);
+            }
+          };
+          if (losesAnswer() && locked === faults.commitPending) {
+            pending.push(write);
+          } else write();
         },
       });
-      if (locked !== undefined && locked === faults.commitLost) {
+      if (losesAnswer()) {
+        answerLost = true;
         throw new Error("Connection lost: The server closed the connection.");
       }
       return result;
@@ -455,6 +484,21 @@ describe("nextly media make-thumbnails", () => {
     expect(deleted).toEqual([]);
     expect(code).toBe(0);
     expect(said[0]).toBe("Gave 2 image item(s) their admin thumbnails.");
+  });
+
+  it("waits for a commit still on its way before deciding which files are unused", async () => {
+    const rows = [older(1)];
+    const { deps, deleted, say, said } = depsOver(rows, {
+      commitPending: "item-0001",
+    });
+
+    const code = await runMakeThumbnails(deps, { dryRun: false, say });
+
+    // A plain read would see the row before the commit and remove both.
+    expect(deleted).toEqual([]);
+    expect(rows[0].thumbnail96Url).toMatch(/thumb_96_photo-1\.webp/);
+    expect(code).toBe(0);
+    expect(said[0]).toBe("Gave 1 image item(s) their admin thumbnails.");
   });
 
   it("keeps every file made for an item whose row cannot be read back", async () => {
