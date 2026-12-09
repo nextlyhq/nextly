@@ -100,6 +100,10 @@
       "samples": 1,
       "compiled": 1
     },
+    "docs/environments/index.mdx": {
+      "samples": 1,
+      "compiled": 1
+    },
     "docs/getting-started/build-a-blog.mdx": {
       "samples": 5,
       "compiled": 5

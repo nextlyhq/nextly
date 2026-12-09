@@ -1377,6 +1377,24 @@ export async function runMigrate(
     // Last, once the read-only notices above have run.
     endIfFailed(hooksFailed, fail);
 
+    // A deploy's migrate that reaches a database with no stamp stamps it with
+    // the environment the deploy names, as the site's first start would: on a host
+    // the build migrates a new database before the site starts. Never fails
+    // the run; a stamp left unwritten is the first start's to write.
+    const { stampAtMigrate } = await import(
+      "../../domains/environments/at-migrate"
+    );
+    await stampAtMigrate({
+      adapter: adapter as unknown as DrizzleAdapter,
+      logger: serviceLoggerOf(logger),
+      env: process.env,
+      cwd,
+      storage: configResult.config.storage,
+      ...(configResult.config.db.postgres?.schema === undefined
+        ? {}
+        : { postgresSchema: configResult.config.db.postgres.schema }),
+    });
+
     const duration = Date.now() - startTime;
     logger.divider();
     logger.success(`migrate completed in ${formatDuration(duration)}`);
