@@ -41,6 +41,12 @@ export interface NoticeSetting {
   emailAlwaysReason?: string | null;
   /** The site's own switch over its email: on, off, or off in some places. */
   siteEmail: "on" | "off" | "partly-off";
+  /**
+   * The plugin the kind comes from, by its name and the label the admin
+   * gives it, which the section lists it under; `null` for one of core's.
+   * Absent from a server that predates plugins' kinds, which reads as core's.
+   */
+  source?: { plugin: string; label: string } | null;
 }
 
 /** A change to one kind's switches. */

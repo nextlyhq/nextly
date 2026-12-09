@@ -26,6 +26,13 @@ import type { StatementKind } from "../transaction-scope";
 /** What core code needs from a plugin's open transaction. */
 export interface LinkedTransaction {
   /**
+   * The transaction is a read-only snapshot (`{ isolation: "snapshot" }`): a
+   * core write offered its handle refuses it, as the plugin's own writes
+   * through it are refused, on SQLite as on the dialects whose database
+   * refuses them itself.
+   */
+  readonly readOnly: boolean;
+  /**
    * Run `work` on the plugin's transaction. Refused once the transaction has
    * finished; counted among its statements in flight while it runs, so the
    * transaction waits for it before it ends, and its failure rolls the
@@ -88,7 +95,9 @@ export function linkPluginTransaction(
   tx: TransactionContext,
   scope: TransactionScopeView,
   /** Holds an effect until the transaction commits; see `afterCommit`. */
-  onCommit: (effect: () => unknown) => void
+  onCommit: (effect: () => unknown) => void,
+  /** A read-only snapshot transaction; see {@link LinkedTransaction.readOnly}. */
+  readOnly = false
 ): void {
   // The contained run before which the next one waits.
   let lastContained: Promise<unknown> = Promise.resolve();
@@ -101,6 +110,7 @@ export function linkPluginTransaction(
     <T>(register: () => T): T => register()
   );
   links.set(surface, {
+    readOnly,
     // Async so a refusal, or work that throws before it returns its promise,
     // rejects rather than throws, as every other path does. Nothing here
     // awaits before `track`, so the check and the tracking still happen as

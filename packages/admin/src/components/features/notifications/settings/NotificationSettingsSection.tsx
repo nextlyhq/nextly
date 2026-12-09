@@ -97,7 +97,8 @@ export function NotificationSettingsSection(): JSX.Element {
         save at once.
       </p>
       {GROUPS.map(({ tab, heading }) => {
-        const group = rows.filter(row => row.tab === tab);
+        // Core's own kinds; a plugin's are listed under the plugin below.
+        const group = rows.filter(row => row.tab === tab && !row.source);
         return group.length === 0 ? null : (
           <SettingsGroup
             key={tab}
@@ -107,6 +108,15 @@ export function NotificationSettingsSection(): JSX.Element {
           />
         );
       })}
+      {pluginGroups(rows).map(({ plugin, heading, rows: group }) => (
+        <SettingsGroup
+          key={`plugin:${plugin}`}
+          heading={heading}
+          rows={group}
+          resetting={resetting}
+          showTab
+        />
+      ))}
       <div>
         <Button
           type="button"
@@ -126,16 +136,48 @@ export function NotificationSettingsSection(): JSX.Element {
   );
 }
 
+/**
+ * Each plugin's kinds, under the plugin's name, in the order the plugins'
+ * kinds first appear: For-you kinds before alerts within each.
+ */
+function pluginGroups(
+  rows: readonly NoticeSetting[]
+): { plugin: string; heading: string; rows: NoticeSetting[] }[] {
+  const groups = new Map<
+    string,
+    { plugin: string; heading: string; rows: NoticeSetting[] }
+  >();
+  for (const { tab } of GROUPS) {
+    for (const row of rows) {
+      if (!row.source || row.tab !== tab) continue;
+      const group = groups.get(row.source.plugin) ?? {
+        plugin: row.source.plugin,
+        heading: row.source.label,
+        rows: [],
+      };
+      group.rows.push(row);
+      groups.set(row.source.plugin, group);
+    }
+  }
+  return [...groups.values()];
+}
+
+/** The tab a row's items are listed in, as its group's heading names it. */
+const TAB_HEADING = new Map(GROUPS.map(({ tab, heading }) => [tab, heading]));
+
 /** One group's table: kind, In the app, Email. */
 function SettingsGroup({
   heading,
   rows,
   resetting,
+  showTab = false,
 }: {
   heading: string;
   rows: readonly NoticeSetting[];
   /** "Reset to defaults" is being saved: every row waits for it. */
   resetting: boolean;
+  /** Say beside each kind which tab it is listed in: a plugin's group mixes them. */
+  showTab?: boolean;
 }): JSX.Element {
   return (
     <table className="w-full table-fixed border-collapse text-sm">
@@ -157,7 +199,12 @@ function SettingsGroup({
       </thead>
       <tbody>
         {rows.map(row => (
-          <SettingRow key={row.kind} row={row} resetting={resetting} />
+          <SettingRow
+            key={row.kind}
+            row={row}
+            resetting={resetting}
+            showTab={showTab}
+          />
         ))}
       </tbody>
     </table>
@@ -168,9 +215,11 @@ function SettingsGroup({
 function SettingRow({
   row,
   resetting,
+  showTab,
 }: {
   row: NoticeSetting;
   resetting: boolean;
+  showTab: boolean;
 }): JSX.Element {
   const shown = useShownSetting(row, resetting);
   return (
@@ -182,6 +231,11 @@ function SettingRow({
         {row.label}
         {row.critical ? (
           <span className="ml-1 text-xs text-muted-foreground">(critical)</span>
+        ) : null}
+        {showTab ? (
+          <span className="ml-1 text-xs text-muted-foreground">
+            ({TAB_HEADING.get(row.tab)})
+          </span>
         ) : null}
       </th>
       <td className="py-3 pr-3">

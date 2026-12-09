@@ -21,7 +21,10 @@
  * ones, so a real call site whose fact is dropped fails here.
  *
  * Names, ids, counts and titles are a row's own facts and carry no marker
- * here. The suite fails when a declared kind has no driver, so a kind added
+ * here. The one exception is the short list of safe settings whose before
+ * and after a row keeps: the role driver renames a role with a marked name,
+ * so exactly that pair, `values.name` on the role's own row, holds the
+ * marker, and the search skips exactly it. The suite fails when a declared kind has no driver, so a kind added
  * later is held to this too.
  *
  * @module domains/audit/__tests__/no-values-in-rows.integration.test
@@ -1133,10 +1136,27 @@ function decoded(metadata: unknown): Record<string, unknown> | null {
 }
 
 /** Every column of every row of `table`, as text. */
+/**
+ * A row less the one pair the short list of safe settings lets it keep with
+ * a marked value: a role's name before and after, on the role's own row.
+ * Every other part of the row, its other pairs included, is still searched.
+ */
+function withoutListedPair(
+  table: string,
+  row: Record<string, unknown>
+): Record<string, unknown> {
+  if (table !== "audit_log" || row.kind !== "role-updated") return row;
+  const metadata = decoded(row.metadata);
+  const values = metadata?.values as Record<string, unknown> | undefined;
+  if (values === undefined || !Object.hasOwn(values, "name")) return row;
+  const { name: _listed, ...others } = values;
+  return { ...row, metadata: JSON.stringify({ ...metadata, values: others }) };
+}
+
 async function storedText(t: TestNextly, table: string): Promise<string[]> {
   const rows = await t.adapter.select<Record<string, unknown>>(table);
   return rows.map(row =>
-    Object.values(row)
+    Object.values(withoutListedPair(table, row))
       .map(value =>
         typeof value === "string" ? value : JSON.stringify(value ?? null)
       )
@@ -1360,6 +1380,11 @@ describe.each(getConfiguredTestDialects())(
       expect(metadataOf("role-assigned")).toMatchObject({
         roleId: i.role,
         role: "desk-editor",
+      });
+      // The marked name the search skipped is exactly the role's own pair,
+      // and its description, changed in the same save, kept no pair.
+      expect(metadataOf("role-updated")?.values).toEqual({
+        name: { before: VALUE, after: `${VALUE} renamed` },
       });
       expect(metadataOf(PLUGIN_KIND)).toEqual({ provider: "google" });
       // A plugin declaring its kinds the older way keeps what it kept before:

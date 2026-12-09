@@ -61,6 +61,7 @@ import {
   validateExternalUrl,
 } from "../../../utils/validate-external-url";
 import { lockActivityActor } from "../../audit/activity-actor-lock";
+import { safeValueChanges } from "../../audit/safe-values";
 import { storedInstant } from "../../auth/api-key-expiry-notice";
 import { webhookDisabledAlerts } from "../../notices/webhook-disabled-notice";
 import type { DeliverTransport } from "../deliver";
@@ -92,7 +93,10 @@ import {
 import { runEndpointProbe, type WebhookTestResult } from "../test-endpoint";
 import { REDACTED_HEADER_VALUE } from "../types";
 import type { WebhookEventSubscription } from "../types";
-import { recordWebhookChange } from "../webhook-activity";
+import {
+  recordWebhookChange,
+  WEBHOOK_ACTIVITY_COLLECTION,
+} from "../webhook-activity";
 
 /**
  * A signing secret described without revealing it: the display prefix and its
@@ -425,7 +429,8 @@ function updateColumns(
  * The row an update records in `tx`, naming the fields it moved on `before`,
  * the endpoint read under its lock in this transaction, and whether it
  * switched the endpoint off or on. An update that moved nothing (every field
- * resent as it stands) records nothing.
+ * resent as it stands) records nothing. A switch off or on keeps `enabled`
+ * before and after, the before read under that same lock.
  */
 async function recordUpdate(
   tx: TransactionContext,
@@ -443,12 +448,25 @@ async function recordUpdate(
       ? ("switched-on" as const)
       : ("switched-off" as const)
     : undefined;
+  const values = switched
+    ? safeValueChanges(
+        { trail: "activity", kind: WEBHOOK_ACTIVITY_COLLECTION },
+        [
+          {
+            field: "enabled",
+            before: LockedBaseline.derive(before, stored => stored.enabled),
+            after: patch.enabled,
+          },
+        ]
+      )
+    : undefined;
   await recordWebhookChange(tx, {
     action: "update",
     webhookId: id,
     name: patch.name ?? row.name,
     changedFields: moved,
     ...(switched ? { operation: switched } : {}),
+    ...(values ? { values } : {}),
     actor,
   });
 }

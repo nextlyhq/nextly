@@ -10,7 +10,9 @@ import {
   countsText,
   durationText,
   factLines,
+  permissionMovesOf,
   runSummaryOf,
+  valueChangeLines,
 } from "../activity-facts";
 
 const when = (iso: string) => `at ${iso}`;
@@ -165,5 +167,72 @@ describe("a browser", () => {
       )
     ).toBe("Safari 19 on macOS");
     expect(browserWords("curl/8.4.0")).toBeUndefined();
+  });
+});
+
+describe("valueChangeLines", () => {
+  it("draws each safe setting's before and after, a switch On or Off, none as Not set", () => {
+    expect(
+      valueChangeLines({
+        values: {
+          name: { before: "Editors", after: "Content editors" },
+          enabled: { before: true, after: false },
+          applicationName: { before: null, after: "Acme" },
+        },
+      })
+    ).toEqual([
+      {
+        field: "name",
+        label: "Name",
+        before: { text: "Editors", unset: false },
+        after: { text: "Content editors", unset: false },
+      },
+      {
+        field: "enabled",
+        label: "Enabled",
+        before: { text: "On", unset: false },
+        after: { text: "Off", unset: false },
+      },
+      {
+        field: "applicationName",
+        label: "Site name",
+        before: { text: "Not set", unset: true },
+        after: { text: "Acme", unset: false },
+      },
+    ]);
+  });
+
+  it("draws nothing for a side that is not plain, or for no pairs", () => {
+    expect(
+      valueChangeLines({
+        values: { name: { before: { nested: "x" }, after: "b" }, other: 3 },
+      })
+    ).toEqual([]);
+    expect(valueChangeLines({ values: ["a"] })).toEqual([]);
+    expect(valueChangeLines(undefined)).toEqual([]);
+  });
+
+  it("never draws `values` as a plain fact", () => {
+    expect(
+      factLines({ values: { name: { before: "a", after: "b" } } }, iso => iso)
+    ).toEqual([]);
+  });
+});
+
+describe("permissionMovesOf", () => {
+  it("reads a role's permissions added and removed, on that kind of row only", () => {
+    const facts = { added: ["read-media"], removed: ["delete-posts"] };
+    expect(
+      permissionMovesOf({ kind: { id: "role-permissions-changed" }, facts })
+    ).toEqual({ added: ["read-media"], removed: ["delete-posts"] });
+    expect(
+      permissionMovesOf({ kind: { id: "role-updated" }, facts })
+    ).toBeUndefined();
+    expect(
+      permissionMovesOf({
+        kind: { id: "role-permissions-changed" },
+        facts: { added: [1], removed: [] },
+      })
+    ).toBeUndefined();
   });
 });

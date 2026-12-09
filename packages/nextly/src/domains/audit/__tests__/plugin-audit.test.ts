@@ -13,6 +13,7 @@ import { auditKindReading } from "../kind-readings";
 import { projectPluginAuditEvent } from "../plugin-audit";
 import {
   collectPluginAuditKinds,
+  publishedPluginAuditKindFacts,
   type PluginAuditKindDeclaration,
 } from "../plugin-audit-kinds";
 
@@ -57,6 +58,58 @@ describe("collectPluginAuditKinds", () => {
         "file.indexed"
       )
     ).toBe(true);
+  });
+
+  it("drops `values` from a kind's keys with a warning naming the plugin and the kind, and keeps the rest", () => {
+    // `values` is core's own key for a safe setting's before and after, and
+    // no plugin kind is on that list. A plugin that declared it before the
+    // key was reserved still starts: the key is dropped, and said so.
+    const declared = collectPluginAuditKinds(
+      SLUG,
+      [{ kind: `${SLUG}.linked`, metadataKeys: ["provider", "values"] }],
+      "@acme/auth"
+    );
+    expect(declared.get(`${SLUG}.linked`)).toEqual(new Set(["provider"]));
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: "plugin-audit-fact-reserved",
+        plugin: "@acme/auth",
+        auditKind: `${SLUG}.linked`,
+        metadataKey: "values",
+      })
+    );
+    // A row it writes keeps its other keys and no `values`.
+    const projected = projectPluginAuditEvent(
+      {
+        kind: `${SLUG}.linked`,
+        actorUserId: "u1",
+        metadata: { provider: "google", values: "Acme → Acme Studio" },
+      },
+      declared,
+      "@acme/auth"
+    );
+    expect(projected?.metadata).toEqual({ provider: "google" });
+  });
+
+  it("starts an app whose plugin declares `values`, its kind keeping its other keys", () => {
+    expect(
+      refusal(() =>
+        start(
+          auditPlugin([
+            {
+              kind: `${SLUG}.linked`,
+              type: "security",
+              label: "Account linked",
+              metadataKeys: ["provider", "values"],
+            },
+          ])
+        )
+      )
+    ).toBeUndefined();
+    expect(publishedPluginAuditKindFacts(`${SLUG}.linked`)).toEqual([
+      "provider",
+    ]);
+    resolvePlugins([], { coreVersion: "1.0.0" });
   });
 
   it("REFUSES a kind outside the prefix, naming the plugin and the kind", () => {

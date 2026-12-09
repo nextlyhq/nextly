@@ -73,7 +73,10 @@ import type { ResolvedAuditRetentionConfig } from "../domains/audit/retention-co
 import type { ApiKeyService } from "../domains/auth/services/api-key-service";
 import type { AuthService } from "../domains/auth/services/auth-service";
 import type { IdentityService } from "../domains/auth/services/identity-service";
-import type { PermissionSeedService } from "../domains/auth/services/permission-seed-service";
+import {
+  type PermissionSeedService,
+  SYSTEM_PERMISSIONS,
+} from "../domains/auth/services/permission-seed-service";
 import type { RBACAccessControlService } from "../domains/auth/services/rbac-access-control-service";
 import { publishCollectionDbOptions } from "../domains/collections/services/collection-id";
 import { toCodeFirstCollectionConfig } from "../domains/collections/services/collection-sync-service";
@@ -338,6 +341,7 @@ import {
 import { assertSettingsPermissionsOwned } from "../plugins/settings-permission";
 import { clearPluginSubscriptions } from "../plugins/subscription-tracker";
 import { assertFieldTypeSettings } from "../plugins/validate-field-type-settings";
+import { assertNoticeAudiencesExist } from "../plugins/validate-notice-kinds";
 import { setBootedConfig } from "../route-handler/handler-config";
 import {
   installTagExpiryLedger,
@@ -1965,6 +1969,16 @@ function validateBootContributions(
     collectCustomPermissions(transformedConfig, transformedPlugins),
     []
   );
+  // And each plugin Inbox kind's audience: a permission the site doesn't
+  // have would boot, and the kind would reach nobody but super admins. Asked
+  // of the config's entities only: a Schema Builder collection can be deleted
+  // while the site runs, so no plugin's kind may be addressed by one.
+  assertNoticeAudiencesExist(transformedPlugins, {
+    collections: transformedConfig.collections,
+    singles: transformedConfig.singles,
+    core: SYSTEM_PERMISSIONS,
+    collected: collectCustomPermissions(transformedConfig, transformedPlugins),
+  });
 
   // The half of that check the config cannot answer. A CRUD action on a
   // resource the config does not define may name a Schema Builder collection,
