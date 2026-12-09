@@ -334,14 +334,29 @@ function unversioned(
   if (where === undefined || where === "none") return undefined;
   const carrier = where === "call" ? args : args.data;
   if (!isRecord(carrier)) return undefined;
-  // Data the copy keeps as it is (a list, a date, bytes) would reach the
-  // service with an `_overwrite` it inherits, unseen here.
+  return carrierRefusal(carrier) ?? versionRefusal(bounds, carrier);
+}
+
+/**
+ * Why the object a target's write carries its version in is refused, or
+ * undefined: it is one object of data, and asks no overwrite. Data the copy
+ * keeps as it is (a list, a date, bytes) would reach the service with an
+ * `_overwrite` it inherits, unseen here.
+ */
+function carrierRefusal(carrier: Record<string, unknown>): string | undefined {
   if (isUncopiedObject(carrier)) {
     return "a write of the plan's own target carries its version in one object of data";
   }
-  if (Object.hasOwn(carrier, "_overwrite")) {
-    return "a write of the plan's own target may not overwrite whatever is stored";
-  }
+  return Object.hasOwn(carrier, "_overwrite")
+    ? "a write of the plan's own target may not overwrite whatever is stored"
+    : undefined;
+}
+
+/** Why the version a target's write names is refused, or undefined: none, or the one it is held to now. */
+function versionRefusal(
+  bounds: Bounds,
+  carrier: Record<string, unknown>
+): string | undefined {
   const current = currentRev(bounds);
   if (current === null) {
     return "the plan's target was saved already and reported no version: it is not written again";
