@@ -73,8 +73,10 @@ function mappedAddress(
   url: string,
   mediaId?: string
 ): string | undefined {
+  // An address the map names is moved where it says, and one it maps to
+  // itself is kept, whatever the media item's own id does.
   const direct = map.addresses?.get(url);
-  if (direct !== undefined && direct !== url) return direct;
+  if (direct !== undefined) return direct === url ? undefined : direct;
   if (mediaId === undefined) return undefined;
   const nextId = mappedId(map, MEDIA_COLLECTION, mediaId);
   if (nextId === undefined) return undefined;
@@ -83,6 +85,31 @@ function mappedAddress(
   const path = url.split(/[?#]/, 1)[0] ?? "";
   const route = new RegExp(`(/api/media/)${mediaId}(?=[/?#]|$)`, "i");
   return path.replace(route, `$1${nextId}`) + url.slice(path.length);
+}
+
+/** Whether `map` moves `url` by its exact address. */
+export function movesAddress(map: ReferenceMap, url: string): boolean {
+  const next = map.addresses?.get(url);
+  return next !== undefined && next !== url;
+}
+
+/**
+ * The id that replaces `id` when nothing says which collection it is in:
+ * the one every collection the map moves it in agrees on, or `undefined` to
+ * keep it when none does, or when two disagree.
+ */
+export function mappedIdInAnyCollection(
+  map: ReferenceMap,
+  id: string
+): string | undefined {
+  let found: string | undefined;
+  for (const collection of map.ids?.keys() ?? []) {
+    const next = mappedId(map, collection, id);
+    if (next === undefined) continue;
+    if (found !== undefined && found !== next) return undefined;
+    found = next;
+  }
+  return found;
 }
 
 /** What `reference` becomes under `map`, or `undefined` to keep it. */

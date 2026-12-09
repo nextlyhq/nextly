@@ -18,7 +18,11 @@
  *     when the instance belongs to a collection's entry the map moves;
  *   - `nextly_versions`: a collection's or Single's snapshot, walked as the
  *     document it is, and a collection version's `entry_id`, with the
- *     working-draft key made from it;
+ *     working-draft key made from it. A snapshot keeps the fields its
+ *     document had when it was saved, so a key the schema no longer names
+ *     (a field since removed or renamed, or a collection since deleted) is
+ *     read without its field: an id-shaped string the map moves, in whichever
+ *     collection it moves it in, and an address the map moves exactly;
  *   - `nextly_release_members`: a collection member's `entry_id`, with the
  *     member key made from it.
  *
@@ -64,6 +68,7 @@ import {
   COMPANION_PARENT_COLUMN,
 } from "../../i18n/companion-columns";
 import {
+  MEDIA_ID_SHAPE,
   parseStoredJson,
   type FieldGroupSchemas,
 } from "../../media/usage/media-references";
@@ -78,7 +83,13 @@ import { workingDraftKey } from "../../versions/working-draft-key";
 
 import { rewriteContentReferences } from "./content-references";
 import type { PluginReferenceShapes } from "./plugin-reference-shapes";
-import { mappedId, MEDIA_COLLECTION, type ReferenceMap } from "./reference-map";
+import {
+  mappedId,
+  mappedIdInAnyCollection,
+  MEDIA_COLLECTION,
+  movesAddress,
+  type ReferenceMap,
+} from "./reference-map";
 
 /** One collection, Single or field group, and where its values are stored. */
 export interface StoredEntity {
@@ -419,6 +430,87 @@ function versionChanges(pass: Pass, fieldsOf: VersionFields, row: Row): Row {
   return changes;
 }
 
+/** The keys a document's fields hold: named fields, and a nameless group's. */
+function fieldKeys(fields: readonly FieldConfig[], into = new Set<string>()) {
+  for (const field of fields) {
+    const name = nameOf(field);
+    if (name !== "") {
+      into.add(name);
+      continue;
+    }
+    const nested = (field as { fields?: unknown }).fields;
+    if (Array.isArray(nested)) fieldKeys(nested as FieldConfig[], into);
+  }
+  return into;
+}
+
+/**
+ * A value read without its field: each string the map moves, as an exact
+ * address or as an id-shaped string it moves the same way in every
+ * collection it names it in; `value` itself when none is.
+ */
+function rewriteLooseValue(map: ReferenceMap, value: unknown): unknown {
+  if (typeof value === "string") {
+    if (movesAddress(map, value)) return map.addresses?.get(value);
+    return MEDIA_ID_SHAPE.test(value)
+      ? (mappedIdInAnyCollection(map, value) ?? value)
+      : value;
+  }
+  if (Array.isArray(value)) {
+    let out: unknown[] | undefined;
+    value.forEach((item, index) => {
+      const next = rewriteLooseValue(map, item);
+      if (next === item) return;
+      out ??= [...value];
+      out[index] = next;
+    });
+    return out ?? value;
+  }
+  if (typeof value !== "object" || value === null) return value;
+  return rewriteLooseKeys(map, value as Row, () => true);
+}
+
+/** `document` with each key `loose` picks read without its field. */
+function rewriteLooseKeys(
+  map: ReferenceMap,
+  document: Row,
+  loose: (key: string) => boolean
+): Row {
+  let out = document;
+  for (const [key, child] of Object.entries(document)) {
+    if (!loose(key)) continue;
+    const next = rewriteLooseValue(map, child);
+    if (next === child) continue;
+    if (out === document) out = { ...document };
+    out[key] = next;
+  }
+  return out;
+}
+
+/**
+ * A snapshot's document with its fields walked, and every other key but its
+ * own id (the version's, moved with the entry) read without its field.
+ */
+function rewriteSnapshotDocument(
+  pass: Pass,
+  fields: readonly FieldConfig[] | undefined,
+  document: Row
+): Row {
+  const walked =
+    fields === undefined
+      ? document
+      : rewriteContentReferences(fields, document, pass.map, {
+          fieldGroupSchemas: pass.schemas,
+          pluginShapes: pass.deps.pluginShapes,
+        });
+  const named = fieldKeys(fields ?? []);
+  return rewriteLooseKeys(
+    pass.map,
+    walked,
+    key => key !== "id" && !named.has(key)
+  );
+}
+
 /** A snapshot rewritten, kept as a string when the dialect stored it so. */
 function rewriteSnapshot(
   pass: Pass,
@@ -432,13 +524,7 @@ function rewriteSnapshot(
     return snapshot;
   }
   const document = parsed as Row;
-  let next =
-    fields === undefined
-      ? document
-      : rewriteContentReferences(fields, document, pass.map, {
-          fieldGroupSchemas: pass.schemas,
-          pluginShapes: pass.deps.pluginShapes,
-        });
+  let next = rewriteSnapshotDocument(pass, fields, document);
   // The snapshot keeps its document's own id beside its fields, where the walk
   // does not read: it moves with the entry the version is of.
   if (moved !== undefined && document.id === moved.from) {
@@ -501,6 +587,9 @@ function pageSizeOf(deps: RewriteStoredReferencesDeps): number {
 /** The table media items are stored in. */
 const MEDIA_TABLE = "media";
 
+/** The built-in table of users, which a relationship to users points into. */
+const USERS_COLLECTION = "users";
+
 /**
  * Refuses, changing nothing, a map that moves an id the site holds itself, in
  * a collection or the media library: every stored link to that item, the
@@ -509,6 +598,7 @@ const MEDIA_TABLE = "media";
  */
 async function assertMovedIdsAreNotHeld(pass: Pass): Promise<void> {
   const tables = new Map<string, string>([
+    [USERS_COLLECTION, USERS_COLLECTION],
     ...pass.deps.site.collections.map(c => [c.slug, c.table] as const),
     [MEDIA_COLLECTION, MEDIA_TABLE],
   ]);
@@ -542,6 +632,37 @@ async function assertMovedIdsAreNotHeld(pass: Pass): Promise<void> {
 }
 
 /**
+ * Refuses, changing nothing, a map that moves an address a media item on this
+ * site still has: the item keeps serving it, and every stored link to it, the
+ * site's own among them, would be pointed elsewhere.
+ */
+async function assertMovedAddressesAreNotHeld(pass: Pass): Promise<void> {
+  const moved = [...(pass.map.addresses?.keys() ?? [])].filter(url =>
+    movesAddress(pass.map, url)
+  );
+  const perQuery = Math.max(1, pass.deps.maxParamsPerQuery - 1);
+  for (let at = 0; at < moved.length; at += perQuery) {
+    const held = await pass.deps.db.select<Row>(MEDIA_TABLE, {
+      columns: ["id", "url"],
+      where: {
+        and: [
+          { column: "url", op: "IN", value: moved.slice(at, at + perQuery) },
+        ],
+      },
+      limit: 1,
+    });
+    if (held.length > 0) {
+      throw NextlyError.conflict({
+        reason: "state",
+        message:
+          "These references can't be rewritten: an address the import moves still belongs to a media item on this site, whose own links would move with it.",
+        logContext: { id: String(held[0].id) },
+      });
+    }
+  }
+}
+
+/**
  * Rewrite every reference the site stores by `map`, on `deps.db`. A
  * reference the map does not name is kept as it is.
  */
@@ -560,6 +681,7 @@ export async function rewriteStoredReferences(
     changed: {},
   };
   await assertMovedIdsAreNotHeld(pass);
+  await assertMovedAddressesAreNotHeld(pass);
   for (const collection of site.collections) {
     await rewriteEntityRows(pass, collection, fieldProducesColumn);
   }

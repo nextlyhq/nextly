@@ -560,3 +560,92 @@ describe("what is not a reference", () => {
     );
   });
 });
+
+describe("review cases", () => {
+  it("keeps a mapped id a string when a number could not hold it exactly", () => {
+    const fields = [
+      f({ type: "relationship", name: "item", relationTo: "items" }),
+    ];
+    const map: ReferenceMap = {
+      ids: new Map([
+        [
+          "items",
+          new Map([
+            ["7", "9007199254740993"],
+            ["8", "9"],
+            ["10", "011"],
+          ]),
+        ],
+      ]),
+    };
+    expect(rewriteContentReferences(fields, { item: 7 }, map)).toEqual({
+      item: "9007199254740993",
+    });
+    // An ordinary mapping between whole numbers stays a number.
+    expect(rewriteContentReferences(fields, { item: 8 }, map)).toEqual({
+      item: 9,
+    });
+    // A leading zero is part of the id, which a number would drop.
+    expect(rewriteContentReferences(fields, { item: 10 }, map)).toEqual({
+      item: "011",
+    });
+  });
+
+  it("rewrites an expanded record's id, not an ordinary field named value", () => {
+    const fields = [
+      f({ type: "relationship", name: "author", relationTo: "people" }),
+    ];
+    const next = rewriteContentReferences(
+      fields,
+      { author: { id: A, value: B, name: "Sara" } },
+      mapOf(["people"])
+    );
+    expect(next.author).toEqual({ id: NEW_A, value: B, name: "Sara" });
+    // A polymorphic wrapper still has its value rewritten.
+    const poly = rewriteContentReferences(
+      [f({ type: "relationship", name: "x", relationTo: ["people", "posts"] })],
+      { x: { relationTo: "people", value: A } },
+      mapOf(["people"])
+    );
+    expect(poly.x).toEqual({ relationTo: "people", value: NEW_A });
+  });
+
+  it("rewrites a rich-text link the map moves by its exact address", () => {
+    const fields = [f({ type: "richText", name: "body" })];
+    const body = {
+      root: {
+        children: [
+          { type: "link", url: "/uploads/manual.pdf", children: [] },
+          { type: "link", url: "https://example.com/about", children: [] },
+        ],
+      },
+    };
+    const next = rewriteContentReferences(
+      fields,
+      { body },
+      mapOf([], { "/uploads/manual.pdf": "https://cdn.example/manual.pdf" })
+    );
+    expect(next.body).toEqual({
+      root: {
+        children: [
+          { type: "link", url: "https://cdn.example/manual.pdf", children: [] },
+          { type: "link", url: "https://example.com/about", children: [] },
+        ],
+      },
+    });
+    // A listing still names only what the content itself shows to be a file.
+    expect(listContentReferences(fields, { body })).toEqual([]);
+  });
+
+  it("keeps a media route the address map keeps as it is, though its item moves", () => {
+    const fields = [f({ type: "richText", name: "body" })];
+    const url = `/api/media/${A}/raw`;
+    const body = { root: { children: [{ type: "image", src: url }] } };
+    const next = rewriteContentReferences(
+      fields,
+      { body },
+      mapOf(["media"], { [url]: url })
+    );
+    expect(next.body).toBe(body);
+  });
+});

@@ -50,6 +50,7 @@ import type {
 import {
   mappedReference,
   MEDIA_COLLECTION,
+  movesAddress,
   type ContentReference,
   type ReferenceMap,
 } from "./reference-map";
@@ -73,6 +74,12 @@ interface Walk {
   schemas: FieldGroupSchemas;
   plugins: PluginReferenceShapes;
   answer: Answer;
+  /**
+   * Whether the map moves this exact address, which makes a rich-text link
+   * holding it a file's link though no route says so. A listing has no map,
+   * so it says no.
+   */
+  movesAddress: (url: string) => boolean;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -155,6 +162,51 @@ function visitLinkId(
 }
 
 /**
+ * A number for a numeric id stays a number when what replaces it is a whole
+ * number a JavaScript number holds exactly, written the same way; otherwise
+ * the replacement is kept as the string it is.
+ */
+function sameKindOfId(next: string): number | string {
+  if (!/^\d+$/.test(next)) return next;
+  const asNumber = Number(next);
+  return Number.isSafeInteger(asNumber) && String(asNumber) === next
+    ? asNumber
+    : next;
+}
+
+function walkLinkNumber(
+  value: number,
+  collection: string | null,
+  fieldPath: string,
+  walk: Walk
+): number | string {
+  const id = String(value);
+  const next = visitLinkId(id, collection, fieldPath, walk);
+  return next === id ? value : sameKindOfId(next);
+}
+
+/**
+ * A record in a link's value: a polymorphic `{ relationTo, value }` (or a bare
+ * `{ value }`) wraps the id, and an expanded record `{ id, ... }` is the item,
+ * whose other fields, one named `value` among them, are its own.
+ */
+function walkLinkRecord(
+  value: Record<string, unknown>,
+  collection: string | null,
+  fieldPath: string,
+  walk: Walk
+): Record<string, unknown> {
+  const own =
+    typeof value.relationTo === "string" ? value.relationTo : collection;
+  const wrapper =
+    "value" in value &&
+    (typeof value.relationTo === "string" || !("id" in value));
+  const key = wrapper ? "value" : "id";
+  if (!(key in value)) return value;
+  return withKey(value, key, walkLinkValue(value[key], own, fieldPath, walk));
+}
+
+/**
  * A relationship's or upload's value in any stored shape. `collection` is
  * the field's single target, or `null` for one that may point at several; a
  * polymorphic value names its own.
@@ -169,31 +221,16 @@ function walkLinkValue(
     return visitLinkId(value, collection, fieldPath, walk);
   }
   if (typeof value === "number") {
-    const id = String(value);
-    const next = visitLinkId(id, collection, fieldPath, walk);
-    if (next === id) return value;
-    // A number stays a number when what replaces it is one too.
-    return /^\d+$/.test(next) ? Number(next) : next;
+    return walkLinkNumber(value, collection, fieldPath, walk);
   }
   if (Array.isArray(value)) {
     return mapItems(value, item =>
       walkLinkValue(item, collection, fieldPath, walk)
     );
   }
-  if (!isRecord(value)) return value;
-  const own =
-    typeof value.relationTo === "string" ? value.relationTo : collection;
-  if ("value" in value) {
-    return withKey(
-      value,
-      "value",
-      walkLinkValue(value.value, own, fieldPath, walk)
-    );
-  }
-  if ("id" in value) {
-    return withKey(value, "id", walkLinkValue(value.id, own, fieldPath, walk));
-  }
-  return value;
+  return isRecord(value)
+    ? walkLinkRecord(value, collection, fieldPath, walk)
+    : value;
 }
 
 function visitAddress(url: string, fieldPath: string, walk: Walk): string {
@@ -213,9 +250,13 @@ function visitAddress(url: string, fieldPath: string, walk: Walk): string {
 
 /**
  * Every `src` in a rich-text tree, at any depth (image and gallery nodes),
- * and every link `url` that names a media item by its route; any other link
- * names a page, not a file.
+ * and every link `url` that names a media item by its route or that the map
+ * moves by its exact address; any other link names a page, not a file.
  */
+function isFileLink(url: string, walk: Walk): boolean {
+  return mediaIdOfCopySource({ url }) !== undefined || walk.movesAddress(url);
+}
+
 function walkRichText(value: unknown, fieldPath: string, walk: Walk): unknown {
   if (Array.isArray(value)) {
     return mapItems(value, item => walkRichText(item, fieldPath, walk));
@@ -225,8 +266,7 @@ function walkRichText(value: unknown, fieldPath: string, walk: Walk): unknown {
   for (const [key, child] of Object.entries(value)) {
     const next =
       typeof child === "string" &&
-      (key === "src" ||
-        (key === "url" && mediaIdOfCopySource({ url: child }) !== undefined))
+      (key === "src" || (key === "url" && isFileLink(child, walk)))
         ? visitAddress(child, fieldPath, walk)
         : walkRichText(child, fieldPath, walk);
     out = withKey(out, key, next);
@@ -283,6 +323,29 @@ interface NodeMediaIds {
  * its media by id in its props and its bindings' fallbacks, so these move
  * with the list.
  */
+function visitNodeString(
+  value: string,
+  key: string | null,
+  inNode: boolean,
+  ids: NodeMediaIds,
+  fieldPath: string,
+  walk: Walk
+): string {
+  if (key === "src" || key === "url") {
+    return visitAddress(value, fieldPath, walk);
+  }
+  if ((inNode && key === "id") || !ids.is(value)) return value;
+  return (
+    walk.answer({
+      kind: "link",
+      fieldPath,
+      collection: MEDIA_COLLECTION,
+      id: value,
+      ...(ids.inferred ? { inferred: true as const } : {}),
+    }) ?? value
+  );
+}
+
 function walkBlockNodes(
   value: unknown,
   key: string | null,
@@ -292,19 +355,7 @@ function walkBlockNodes(
   walk: Walk
 ): unknown {
   if (typeof value === "string") {
-    if (key === "src" || key === "url") {
-      return visitAddress(value, fieldPath, walk);
-    }
-    if ((inNode && key === "id") || !ids.is(value)) return value;
-    return (
-      walk.answer({
-        kind: "link",
-        fieldPath,
-        collection: MEDIA_COLLECTION,
-        id: value,
-        ...(ids.inferred ? { inferred: true as const } : {}),
-      }) ?? value
-    );
+    return visitNodeString(value, key, inNode, ids, fieldPath, walk);
   }
   if (Array.isArray(value)) {
     return mapItems(value, item =>
@@ -443,6 +494,38 @@ function walkPluginValue(
   });
 }
 
+function walkGroup(
+  field: FieldConfig,
+  value: unknown,
+  fieldPath: string,
+  walk: Walk
+): unknown {
+  return isRecord(value)
+    ? walkFields(childFields(field), value, fieldPath, walk)
+    : value;
+}
+
+function walkRepeater(
+  field: FieldConfig,
+  value: unknown,
+  fieldPath: string,
+  walk: Walk
+): unknown {
+  if (!Array.isArray(value)) return value;
+  return mapItems(value, row => walkGroup(field, row, fieldPath, walk));
+}
+
+function walkLink(
+  field: FieldConfig,
+  value: unknown,
+  fieldPath: string,
+  walk: Walk
+): unknown {
+  const targets = linkTargets(field);
+  const collection = targets.length === 1 ? targets[0] : null;
+  return walkLinkValue(value, collection, fieldPath, walk);
+}
+
 /** One field's value, parsed when it is JSON held as a string. */
 function walkValue(
   field: FieldConfig,
@@ -457,27 +540,16 @@ function walkValue(
       return walkPluginValue(String(type), value, fieldPath, walk);
     case "none":
       return value;
-    case "link": {
-      const targets = linkTargets(field);
-      const collection = targets.length === 1 ? targets[0] : null;
-      return walkLinkValue(value, collection, fieldPath, walk);
-    }
+    case "link":
+      return walkLink(field, value, fieldPath, walk);
     case "richText":
       return walkRichText(value, fieldPath, walk);
     case "json":
       return walkJson(value, fieldPath, walk);
     case "group":
-      return isRecord(value)
-        ? walkFields(childFields(field), value, fieldPath, walk)
-        : value;
+      return walkGroup(field, value, fieldPath, walk);
     case "repeater":
-      return Array.isArray(value)
-        ? mapItems(value, row =>
-            isRecord(row)
-              ? walkFields(childFields(field), row, fieldPath, walk)
-              : row
-          )
-        : value;
+      return walkRepeater(field, value, fieldPath, walk);
     case "fieldGroup":
       return walkFieldGroup(field, value, fieldPath, walk);
   }
@@ -526,11 +598,16 @@ function walkFields(
   return out;
 }
 
-function walkOf(context: ReferenceWalkContext, answer: Answer): Walk {
+function walkOf(
+  context: ReferenceWalkContext,
+  answer: Answer,
+  moves: (url: string) => boolean = () => false
+): Walk {
   return {
     schemas: context.fieldGroupSchemas ?? new Map(),
     plugins: context.pluginShapes ?? new Map(),
     answer,
+    movesAddress: moves,
   };
 }
 
@@ -572,6 +649,10 @@ export function rewriteContentReferences(
     fields,
     values,
     "",
-    walkOf(context, reference => mappedReference(map, reference))
+    walkOf(
+      context,
+      reference => mappedReference(map, reference),
+      url => movesAddress(map, url)
+    )
   );
 }
