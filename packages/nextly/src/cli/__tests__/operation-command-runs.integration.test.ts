@@ -84,6 +84,8 @@ const state = vi.hoisted(() => ({
   home: "",
   owners: "",
   core: [] as unknown[],
+  /** The mode the commands run in (`--mode`); the environment's own unless set. */
+  mode: undefined as string | undefined,
 }));
 
 // The project's configuration is the test's own; a real load reads it from a file.
@@ -149,6 +151,7 @@ beforeEach(() => {
   state.owners = join(state.home, "settings", "local-owners");
   state.config = defineConfig({ collections: FIXTURE_COLLECTIONS });
   state.core = [];
+  state.mode = undefined;
 });
 
 afterEach(async () => {
@@ -292,7 +295,7 @@ async function nextly(
     throw new Exited(typeof code === "number" ? code : undefined);
   });
   const program = createProgram({
-    beforeAction: () => loadCliEnvironment(undefined, state.home),
+    beforeAction: () => loadCliEnvironment(state.mode, state.home),
     ...(operations === undefined ? {} : { operations }),
   });
   program.exitOverride();
@@ -581,6 +584,8 @@ describe.each(getConfiguredTestDialects())(
       state.config = defineConfig({
         collections: [...FIXTURE_COLLECTIONS, reviewed(ECHO), NOTES],
       });
+      // In development, where a full start syncs the schema and applies it.
+      state.mode = "development";
       expect(await startEffects(dialect, reviewedId)).toEqual({
         approved: true,
         notesTable: false,

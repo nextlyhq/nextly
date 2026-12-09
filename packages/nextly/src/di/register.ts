@@ -1630,11 +1630,14 @@ async function registerServicesOnce(
         },
       ]);
 
-      await prepareExtensionTablesForInit(
-        adapter,
-        resolvedLogger,
-        bootExtensionSchema
-      );
+      // A plan-only start creates no table, a plugin's extension tables included.
+      if (!structure.planOnly) {
+        await prepareExtensionTablesForInit(
+          adapter,
+          resolvedLogger,
+          bootExtensionSchema
+        );
+      }
 
       return registry;
     },
