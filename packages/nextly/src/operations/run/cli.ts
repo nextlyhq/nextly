@@ -36,6 +36,7 @@ import { withBootedPlugins } from "../../cli/commands/plugin-hook-boot";
 import { createContext, type GlobalOptions } from "../../cli/context";
 import { databaseText } from "../../cli/database-target";
 import { runDatabaseTarget } from "../../cli/environment";
+import { connectionFailure } from "../../cli/errors/areas/database";
 import {
   operationDoorNotAvailable,
   operationDoorRefused,
@@ -60,7 +61,7 @@ import {
   runOperationCommand,
   type TextStyle,
 } from "../../cli/render/run-operation";
-import { createCliAdapter } from "../../cli/utils/adapter";
+import { createCliAdapter, openDryRunAdapter } from "../../cli/utils/adapter";
 import { databaseEnvOrThrow } from "../../cli/utils/command-prerequisites";
 import { loadConfig } from "../../cli/utils/config-loader";
 import { getEventBus } from "../../events/event-bus";
@@ -194,6 +195,29 @@ function outsideProject(
   };
 }
 
+/**
+ * The run's database, opened as a run of its kind opens it: a dry run's read-only, creating
+ * nothing (no SQLite file or folder, no PostgreSQL schema), and refused as not there where it is
+ * not; any other run's as every command opens it.
+ */
+async function openFor(
+  database: ReturnType<typeof databaseEnvOrThrow>,
+  dryRun: boolean
+): Promise<DrizzleAdapter> {
+  const connection = {
+    dialect: database.dialect,
+    databaseUrl: database.databaseUrl,
+  };
+  if (!dryRun) {
+    return (await createCliAdapter(connection)) as unknown as DrizzleAdapter;
+  }
+  const opened = await openDryRunAdapter(connection);
+  if ("missing" in opened) {
+    throw connectionFailure(database.dialect, opened.missing);
+  }
+  return opened as unknown as DrizzleAdapter;
+}
+
 /** A plan as the JSON document carries it. */
 function documentPlanOf(plan: OperationPlan): DocumentPlan {
   return {
@@ -259,18 +283,15 @@ async function commandOutcome(
     const database = databaseEnvOrThrow();
     // The gate's refusal comes back here, to be written in the run's own outcome.
     throwGateRefusals();
+    const dryRun = command.opts<{ dryRun?: boolean }>().dryRun === true;
     // The gate settles who the run acts as at this first connection, or ends the run.
-    const adapter = (await createCliAdapter({
-      dialect: database.dialect,
-      databaseUrl: database.databaseUrl,
-    })) as unknown as DrizzleAdapter;
+    const adapter = await openFor(database, dryRun);
     try {
       const gate = runGateAnswer();
       const caller = localCaller(adapter, gate, loaded.config);
       const actor: DocumentActor = {
         person: gate.kind === "person" ? gate.person.name : null,
       };
-      const dryRun = command.opts<{ dryRun?: boolean }>().dryRun === true;
       const request = {
         operation: operation.id,
         input,

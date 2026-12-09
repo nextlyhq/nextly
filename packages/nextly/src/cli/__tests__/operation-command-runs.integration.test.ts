@@ -17,6 +17,8 @@
  * - an editor lacking `update-settings`: refused, exit 2, the permission named, the operation's
  *   code never called and nothing changed; their own permission still runs (the control);
  * - input the schema refuses: exit 1, nothing called;
+ * - a dry run's database opened read-only: one that is not there is refused, exit 1, with no file
+ *   or folder made for it;
  * - the command line's own gate refusing the run (no administrator yet, for work on the site's
  *   data): exit 2, its code in the one JSON document, nothing called;
  * - the default program builds its commands from core's list.
@@ -31,7 +33,7 @@
  * reach the input (the create fails its schema), and a default program wired to another list.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -765,6 +767,27 @@ describe.each(getConfiguredTestDialects())(
       });
       expect(spiesOf(fixtures.list).run).not.toHaveBeenCalled();
     });
+
+    it.skipIf(dialect !== "sqlite")(
+      "opens a dry run's database read-only: a missing file is refused, exit 1, and nothing is created",
+      async () => {
+        await install(dialect);
+        await choose("ada");
+        const folder = join(state.home, "not-made");
+        vi.stubEnv("DATABASE_URL", `file:${join(folder, "site.db")}`);
+        _resetEnvCache();
+
+        const dry = await nextly(
+          ["fixture-posts", "create", "--title", "X", "--dry-run", "--json"],
+          operations
+        );
+
+        expect(dry.code, dry.out).toBe(1);
+        expect(dry.document).toMatchObject({ ok: false, exitCode: 1 });
+        expect(existsSync(folder)).toBe(false);
+        expect(spiesOf(fixtures.create).plan).not.toHaveBeenCalled();
+      }
+    );
 
     it("builds the default program's commands from core's list", async () => {
       await install(dialect);
