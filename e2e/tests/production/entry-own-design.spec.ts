@@ -279,7 +279,9 @@ test.describe("an entry's own design", () => {
       await showDocumentPanel(page);
       const section = page.getByRole("region", { name: "Design", exact: true });
       // Offered in the card's ⋯ menu since the card became one line.
-      await section.getByRole("button", { name: "More design actions" }).click();
+      await section
+        .getByRole("button", { name: "More design actions" })
+        .click();
       await page
         .getByRole("menuitem", { name: /^Give this post its own design/ })
         .click();
