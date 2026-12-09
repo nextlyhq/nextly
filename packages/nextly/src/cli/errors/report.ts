@@ -132,14 +132,20 @@ export function failWithError(
 }
 
 /**
- * Ends a `--json` command that failed: prints its one document, which carries the error, and
- * exits 1, or 2 where the run met its own refusal (`runRefusal`), as every other ending does. The
+ * Ends a `--json` command that failed with `error`: prints its one document, which carries the
+ * error, and exits 1, or 2 where the run met its own refusal (`runRefusal`), as every other
+ * ending does. The
  * shape is not printed as well, so a caller reading standard output and error together still gets
  * exactly one JSON document.
  */
-export function exitWithJsonError(document: unknown): never {
+export function exitWithJsonError(document: unknown, error?: unknown): never {
+  const refused = runRefusal();
+  // The code of what the run ended on, the run's own refusal first, goes with its usage data as
+  // the text shape's would.
+  const cause = refused ?? error;
+  if (cause !== undefined) recordRunErrorCode(toCliError(cause).code);
   // Before the write, so the document arrives whole even on a pipe.
   finishWritesBeforeExit(process.stdout);
   console.log(JSON.stringify(document, null, 2));
-  return process.exit(runRefusal() === undefined ? 1 : 2);
+  return process.exit(refused === undefined ? 1 : 2);
 }

@@ -25,6 +25,7 @@ import {
 import { CommanderError, type Command } from "commander";
 
 import { getCoreVersion } from "../../plugins/core-version";
+import { loadProgramEnvironment } from "../environment";
 
 import {
   UNKNOWN_RUN,
@@ -144,6 +145,12 @@ export function openCommandRun(input: RunInput): OpenRun {
   if (!session.decision.on) return { close: () => Promise.resolve() };
 
   let sent = false;
+  /** A command that runs until stopped: its start's send, while it is still going. */
+  let starting: Promise<void> | undefined;
+  let startEvent:
+    | { command: string; alias: boolean; environment: CommandEnvironment }
+    | undefined;
+  const abandonStart = new AbortController();
   const elapsed = () =>
     Math.max(0, Math.round(performance.now() - input.startedAt));
 
@@ -156,6 +163,7 @@ export function openCommandRun(input: RunInput): OpenRun {
       environment: environmentNow(),
     };
     if (exitCode === undefined) {
+      startEvent = base;
       session.capture("command_run", base);
       return;
     }
@@ -170,11 +178,26 @@ export function openCommandRun(input: RunInput): OpenRun {
     });
   };
 
+  // A process that ends while its start is still being sent (stopped at once,
+  // or a slow connection) would lose it: the request is abandoned and the
+  // event handed to the synchronous send instead, within what is left of the
+  // run's 2 seconds.
+  const handOffStart = (): void => {
+    if (starting === undefined || startEvent === undefined) return;
+    abandonStart.abort();
+    starting = undefined;
+    session.capture("command_run", startEvent);
+    session.flushBeforeExit();
+  };
+
   // An end no `close` saw: a command's own `process.exit`, or Ctrl+C. Nothing
   // can be awaited there, so the event is sent synchronously, within what is
   // left of the run's 2 seconds.
   const onExit = (code: number): void => {
-    if (sent) return;
+    if (sent) {
+      handOffStart();
+      return;
+    }
     capture(code);
     session.flushBeforeExit();
   };
@@ -193,18 +216,48 @@ export function openCommandRun(input: RunInput): OpenRun {
   if (input.action !== undefined && runsUntilStopped(input.action)) {
     capture(undefined);
     // Sent as it starts, without holding the command up: its own wait, which
-    // leaves the run's 2 seconds alone.
-    void session.flush({ timeoutMs: 2000 });
+    // leaves the run's 2 seconds alone, and which the run's end takes over
+    // while it is still going.
+    starting = session
+      .flush({ timeoutMs: 2000, until: abandonStart.signal })
+      .then(() => {
+        starting = undefined;
+      });
   }
 
   return {
     async close(exitCode) {
-      if (sent) return;
+      if (sent) {
+        // A start still being sent is waited for, within its own 2 seconds.
+        await starting;
+        return;
+      }
       capture(exitCode);
       await session.flush();
       stopListening();
     },
   };
+}
+
+/**
+ * Whether the project's own "off" can be honoured for a run refused before
+ * its environment files were read: where the process's environment and this
+ * machine have not already turned usage data off, the files are read now, as
+ * a command's run reads them, so a `DO_NOT_TRACK=1` or
+ * `NEXTLY_TELEMETRY_DISABLED=1` in the project's `.env` keeps a mistyped
+ * command as silent as a real one. Where they cannot be read, the run sends
+ * nothing.
+ */
+function projectOptOutsRead(program: Command): boolean {
+  if (!resolveToolsUsage({ env: runEnv(), machineEnabled: true }).on) {
+    return true;
+  }
+  try {
+    loadProgramEnvironment(program);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -219,6 +272,9 @@ export function openRefusedRun(input: {
   failure: unknown;
   startedAt: number;
 }): OpenRun {
+  if (!projectOptOutsRead(input.program)) {
+    return { close: () => Promise.resolve() };
+  }
   const commander =
     input.failure instanceof CommanderError ? input.failure : undefined;
   const reached = commandReached(input.program, input.words);

@@ -209,11 +209,21 @@ interface Receiver {
   close(): Promise<void>;
 }
 
-/** A receiver on this machine for the ingest address; `silent` never answers. */
-async function startReceiver(silent = false): Promise<Receiver> {
+/**
+ * A receiver on this machine for the ingest address; `silent` never answers,
+ * and `stallFirst` neither reads nor answers its first request, as a
+ * connection that has not got through yet, and counts nothing from it.
+ */
+async function startReceiver(
+  silent = false,
+  stallFirst = false
+): Promise<Receiver> {
   const received: { at: number; body: string }[] = [];
   let connections = 0;
+  let requests = 0;
   const server: Server = createServer((req, res) => {
+    requests += 1;
+    if (stallFirst && requests === 1) return;
     let raw = "";
     req.on("data", (chunk: Buffer) => (raw += chunk.toString("utf8")));
     req.on("end", () => {
@@ -460,6 +470,27 @@ describe("the exit code", () => {
   );
 });
 
+describe("a failure answered as JSON", () => {
+  it(
+    "still sends the failure's stable code",
+    async () => {
+      const { event, result } = await debugRun(
+        ["migrate:status", "--json"],
+        {
+          DB_DIALECT: "postgresql",
+          DATABASE_URL: "file:./data/nextly.db",
+        },
+        { entry: NEXTLY }
+      );
+      expect(result.status).toBe(2);
+      expect(() => JSON.parse(result.stdout) as unknown).not.toThrow();
+      expect(event).toMatchObject({ command: "migrate:status", exit_code: 2 });
+      expect(event.error_code).toMatch(/^[A-Z_]+$/);
+    },
+    NEXTLY_RUN_TIMEOUT
+  );
+});
+
 describe("the environment of the command's target", () => {
   it.each([
     [{ DATABASE_URL: "file:./data/nextly.db" }, "local"],
@@ -573,6 +604,33 @@ describe("every ending sends before the process is gone", () => {
   );
 });
 
+describe("what a run started but not finished sending", () => {
+  let receiver: Receiver;
+  afterEach(async () => {
+    await receiver.close();
+  });
+
+  it(
+    "a start still being sent when the command is stopped is sent before the process is gone",
+    async () => {
+      receiver = await startReceiver(false, true);
+      noticeAlreadySeen();
+      const result = await run(
+        ["serve"],
+        { NEXTLY_TEST_USAGE_RECEIVER: receiver.endpoint },
+        { interruptOn: "fixture: running" }
+      );
+      expect(result.status).toBe(130);
+      const events = receiver.events();
+      expect(events).toHaveLength(1);
+      expect(events[0]?.properties).toMatchObject({ command: "serve" });
+      expect(events[0]?.properties).not.toHaveProperty("exit_code");
+      expect(events[0]?.at).toBeLessThanOrEqual(result.closedAt);
+    },
+    NEXTLY_RUN_TIMEOUT
+  );
+});
+
 describe("off means no connection at all", () => {
   let receiver: Receiver;
   beforeEach(async () => {
@@ -597,6 +655,27 @@ describe("off means no connection at all", () => {
       expect(result.status).toBe(1);
       expect(receiver.connections()).toBe(0);
       expect(result.stderr).not.toContain("Anonymous usage data");
+    },
+    NEXTLY_RUN_TIMEOUT
+  );
+
+  it(
+    "the project's own environment files, for a mistyped command too",
+    async () => {
+      writeFileSync(join(dir, ".env"), "DO_NOT_TRACK=1\n");
+      const result = await run(
+        ["migrat"],
+        {
+          NEXTLY_TEST_USAGE_RECEIVER: receiver.endpoint,
+        },
+        { entry: NEXTLY }
+      );
+      expect(result.status).toBe(1);
+      const command = await run(["exit-with", "1"], {
+        NEXTLY_TEST_USAGE_RECEIVER: receiver.endpoint,
+      });
+      expect(command.status).toBe(1);
+      expect(receiver.connections()).toBe(0);
     },
     NEXTLY_RUN_TIMEOUT
   );

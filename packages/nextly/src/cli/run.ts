@@ -33,9 +33,10 @@ export interface RunCliOptions {
  * the environment files are read in its `preAction` hook (`beforeAction`),
  * which only a command's action reaches, and before that command's work is
  * imported: that code may read `process.env` as it loads, and a configuration
- * it evaluates must see the run's mode as `NODE_ENV`. `--help`, `--version`
- * and an unknown command read neither. The error reporting is imported only
- * for a run that fails.
+ * it evaluates must see the run's mode as `NODE_ENV`. `--help` and `--version`
+ * read neither, and nor does an unknown command, unless usage data would be
+ * sent for it: then the files are read for the project's own "off" first. The
+ * error reporting is imported only for a run that fails.
  */
 export async function runCli(
   argv: readonly string[],
