@@ -1,6 +1,6 @@
 import { defineConfig } from "tsdown";
 
-// Bundles every dep (posthog-node, conf, env-paths, picocolors) into the
+// Bundles every dep (conf) into the
 // output so consumers (create-nextly-app, nextly) don't need to add them
 // as runtime dependencies.
 // `src/ci.ts` is its own entry (`@nextlyhq/telemetry/ci`) so a caller that

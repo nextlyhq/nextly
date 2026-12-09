@@ -270,6 +270,16 @@ export function runDatabaseTarget(): Readonly<DatabaseTarget> | undefined {
 }
 
 /**
+ * The database this run has used, once something has asked for it (its line,
+ * or its connection), and `undefined` until then: asked by usage data at the
+ * end of a run, which must name the database the run reached and never decide
+ * one for a run that reached none.
+ */
+export function runDatabaseReached(): Readonly<DatabaseTarget> | undefined {
+  return decided;
+}
+
+/**
  * The line naming the database a run is about to use, where it is, the
  * run's mode and where its URL came from:
  * `● local · /srv/app/data/nextly.db · SQLite (development; DATABASE_URL from .env)`
@@ -377,8 +387,10 @@ export function announceStart(line: string): void {
  */
 export function announceMode(): void {
   if (runSettingsRefusal() !== undefined) return;
-  if (modeLinePrinted || !writeModeLine) return;
+  // The run's database is decided here whether or not its line is printed, so a `--quiet` run
+  // reaches the same one answer, which its usage data reports.
   const line = modeLine();
+  if (modeLinePrinted || !writeModeLine) return;
   if (line === undefined) return;
   modeLinePrinted = true;
   const place = decided?.kind === "none" ? undefined : decided?.place;

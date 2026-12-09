@@ -67,7 +67,7 @@ describe("debug mode", () => {
           session.capture("command_run", {
             command: "schema pull",
             alias: true,
-            role: "local",
+            environment: "local",
           });
         }
         await session.flush();
@@ -131,7 +131,7 @@ describe("debug mode", () => {
     session.capture("command_run", {
       command: "schema pull",
       alias: false,
-      role: "none",
+      environment: "none",
       error_code: "not a code",
     });
     expect(lines).toHaveLength(1);
@@ -151,7 +151,7 @@ describe("debug mode", () => {
     session.capture("command_run", {
       command: "schema pull",
       alias: false,
-      role: "none",
+      environment: "none",
     });
     expect(lines).toEqual([]);
   });

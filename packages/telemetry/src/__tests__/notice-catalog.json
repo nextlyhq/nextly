@@ -73,13 +73,13 @@
         "catalog_version",
         "command",
         "duration_ms",
+        "environment",
         "error_code",
         "exit_code",
         "nextly_version",
         "node_major",
         "os",
         "package_manager",
-        "role",
         "run_by",
         "source"
       ]

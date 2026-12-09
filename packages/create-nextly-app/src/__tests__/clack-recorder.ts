@@ -101,6 +101,7 @@ export async function telemetry(): Promise<
     readMachineUsage: () => ({
       enabled: usage.machineOn,
       anonymousId: "a".repeat(64),
+      noticeVersion: 0,
     }),
     saveMachineUsageOff: () => {
       usage.machineOn = false;
