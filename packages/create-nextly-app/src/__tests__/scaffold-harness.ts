@@ -182,12 +182,30 @@ export async function runCli(
     if (typeof code === "number") return code;
     throw error;
   } finally {
+    returnToStartFolder();
     // Set by the program where it must not exit early; never the test's.
     const set = process.exitCode;
     process.exitCode = undefined;
     if (exitCode === undefined && set !== undefined) exitCode = Number(set);
   }
   return exitCode ?? 0;
+}
+
+/** The folder this test process runs in, read before any test mocks `process.cwd()`. */
+const START_FOLDER = process.cwd();
+
+/**
+ * Moves this test process back into the folder it started in. `runCli` fakes
+ * `process.cwd()` rather than changing folder, but on Windows execa's command
+ * lookup (cross-spawn) changes into a command's `cwd` to find it and then
+ * back into whatever `process.cwd()` answers: the faked folder, for real.
+ * Windows refuses to remove a folder a process stands in, so `removeWorkdir`
+ * then retried until the test's hook timed out. A worker thread cannot change
+ * folder (its `chdir` is marked disabled), so nothing moved it either.
+ */
+function returnToStartFolder(): void {
+  if ("disabled" in process.chdir) return;
+  process.chdir(START_FOLDER);
 }
 
 class ExitCalled extends Error {
