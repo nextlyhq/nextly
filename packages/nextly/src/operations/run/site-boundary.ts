@@ -398,10 +398,30 @@ function targetRefusal(
   args: Record<string, unknown>,
   read: boolean
 ): string | undefined {
+  // A read writes no target: nothing of it to hold to a version.
+  if (read) return undefined;
   return (
     pickedOtherwise(bounds, call, args) ??
     uncarried(bounds, call, args, read) ??
     unversioned(bounds, call, args)
+  );
+}
+
+/** The calls that answer what they would do, and change nothing, when asked `describe: true`. */
+const DESCRIBING_WRITES: ReadonlySet<string> = new Set([
+  "publish",
+  "unpublish",
+]);
+
+/**
+ * Whether the call (at `call`) with `args` is a read: one the Direct API
+ * names as a read (`read`), or a publish or an unpublish asked only to
+ * describe what it would do (`describe: true`), which changes nothing.
+ */
+function readsOnly(read: boolean, call: string, args: unknown): boolean {
+  return (
+    read ||
+    (DESCRIBING_WRITES.has(call) && isRecord(args) && args.describe === true)
   );
 }
 
@@ -608,11 +628,14 @@ function checkedArguments(
   call: string,
   given: readonly unknown[],
   read: boolean
-): { args: unknown[] } | { error: Error } {
+): { args: unknown[]; read: boolean } | { error: Error } {
   try {
     const args = given.map(value => ownArgument(value));
-    const why = callRefusal(held, name, call, args, read);
-    return why === undefined ? { args } : { error: refused(why, call) };
+    const reads = readsOnly(read, call, args[0]);
+    const why = callRefusal(held, name, call, args, reads);
+    return why === undefined
+      ? { args, read: reads }
+      : { error: refused(why, call) };
   } catch (error) {
     return {
       error:
@@ -675,6 +698,9 @@ function boundedCall(
     const checked = checkedArguments(held, name, call, given, read);
     if ("error" in checked) return Promise.reject(checked.error);
     const { args } = checked;
+    // A read is handed on as asked, and kept only until it settles: it is no
+    // write of the target, to stamp or to confirm a version by.
+    if (checked.read) return tracked(fn.apply(on, args), held.ledger);
     const result: unknown = fn.apply(on, [
       versioned(held.bounds, call, args[0]),
       ...args.slice(1),

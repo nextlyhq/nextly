@@ -667,6 +667,8 @@ describe("the site's data as a boundary, not a default", () => {
         update: method("update"),
         delete: method("delete"),
         bulkDelete: method("bulkDelete"),
+        publish: method("publish"),
+        unpublish: method("unpublish"),
         duplicate: method("duplicate"),
         updateSingle: method("updateSingle"),
         versions: { restore: method("versions.restore") },
@@ -2192,6 +2194,75 @@ describe("the site's data as a boundary, not a default", () => {
       "media.copyOf",
       "media.copiesOf",
     ]);
+  });
+
+  it("lets a plan ask what a publish or an unpublish would do, which changes nothing", async () => {
+    const fake = fakeNextly();
+    const outcome = await runWith(fake.nextly, async n => {
+      await n.publish({
+        collection: "posts",
+        id: "128",
+        locales: "all",
+        describe: true,
+      } as never);
+      await n.unpublish({
+        collection: "posts",
+        id: "128",
+        locales: "all",
+        describe: true,
+      } as never);
+    });
+    expect(outcome).toMatchObject({ status: "done" });
+    expect(fake.calls.map(c => c.method)).toEqual(["publish", "unpublish"]);
+    // Handed on as asked: no version stamped on a description.
+    expect(fake.calls[0]?.args.data).toBeUndefined();
+  });
+
+  it.each([
+    ["without describe", {}],
+    ["with describe false", { describe: false }],
+    ["with describe as text", { describe: "yes" }],
+  ])(
+    "still refuses a plan's publish %s, which changes the entry (control)",
+    async (_, extra) => {
+      const fake = fakeNextly();
+      const outcome = await runWith(fake.nextly, n =>
+        n.publish({
+          collection: "posts",
+          id: "128",
+          locales: "all",
+          ...extra,
+        } as never)
+      );
+      expect(outcome).toMatchObject({ status: "failed", exitCode: 1 });
+      expect(fake.calls).toEqual([]);
+    }
+  );
+
+  it("lets a run describe a publish of its target without taking the description for a save of it", async () => {
+    const fake = revisingNextly("7");
+    const outcome = await runWith(
+      fake.nextly,
+      () => Promise.resolve(),
+      async n => {
+        await n.publish({
+          collection: "posts",
+          id: "128",
+          locales: "all",
+          describe: true,
+        } as never);
+        await n.update({
+          collection: "posts",
+          id: "128",
+          data: { title: "A" },
+        });
+        return { id: "128" };
+      },
+      { collection: "posts", id: "128", rev: "7" }
+    );
+    expect(outcome).toMatchObject({ status: "done" });
+    expect(fake.calls[0]?.args.data).toBeUndefined();
+    expect((fake.calls[1]?.args.data as { _rev?: string })._rev).toBe("7");
   });
 
   it("still refuses a plan's workflow step, a write by its name (control)", async () => {
