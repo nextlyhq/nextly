@@ -332,12 +332,14 @@ type RowNeed =
    * The read of this settings area AND the read rule of the document the
    * row names: a change to one of a release's documents, shown to a reader
    * of releases who may also read that document, as the release's own
-   * history is shown (`historyVisibleTo`).
+   * history is shown (`historyVisibleTo`). `ref` is `null` for a document
+   * that can no longer be judged. An owner is shown a row whose document is
+   * refused or unjudgeable without the document's id (`settingsRowAsShown`).
    */
   | {
       readonly kind: "areaDocument";
       readonly area: string;
-      readonly ref: DocumentRef;
+      readonly ref: DocumentRef | null;
     };
 
 /**
@@ -656,7 +658,7 @@ function areaNeed(
     case "document":
       return { kind: "areaDocument", area, ref: named.ref };
     default:
-      return { kind: "owner" };
+      return { kind: "areaDocument", area, ref: null };
   }
 }
 
@@ -677,6 +679,40 @@ export type SettingsRowDocumentNeed =
   | { readonly kind: "none" }
   | { readonly kind: "document"; readonly ref: DocumentRef }
   | { readonly kind: "unjudgeable" };
+
+/**
+ * A settings row as a reader is shown it, from the read verdict on the
+ * document it names (`readable`, which a row naming none always is): whole
+ * where the reader may read the document; to an owner where they may not, or
+ * where the document cannot be judged, without the document's id, as an
+ * owner is shown any record about a collection closed to them; to anyone
+ * else, not at all.
+ *
+ * The one decision for it, the Activity log's and the dashboard feed's.
+ *
+ * @experimental
+ */
+export function settingsRowAsShown<T extends Record<string, unknown>>(
+  row: T,
+  verdict: { readable: boolean; owner: boolean }
+): T | undefined {
+  if (verdict.readable) return row;
+  return verdict.owner ? withoutMemberEntry(row) : undefined;
+}
+
+/** `row` with its `member` fact's document id taken out; the rest kept. */
+function withoutMemberEntry<T extends Record<string, unknown>>(row: T): T {
+  const metadata = activityMetadataOf(row.metadata);
+  const member = metadata?.member;
+  if (!metadata || member === null || typeof member !== "object") {
+    return row;
+  }
+  const { entryId: _entryId, ...kept } = member as Record<string, unknown>;
+  return {
+    ...row,
+    metadata: storedAs(row.metadata, { ...metadata, member: kept }),
+  };
+}
 
 /** {@link SettingsRowDocumentNeed} for `row`, judged against `documents`. */
 export function settingsRowDocumentNeed(
@@ -1003,7 +1039,13 @@ async function contentVerdicts<T extends ActivityLogRow>(
     if (need.kind === "entity") {
       asked.push({ slug: need.slug, locale: need.locale });
     }
-    if (need.kind === "areaDocument" && viewer.areas.has(need.area)) {
+    // Asked for an owner too: an owner is shown a refused document's row
+    // without its id, so the verdict is needed whoever reads.
+    if (
+      need.kind === "areaDocument" &&
+      need.ref !== null &&
+      (viewer.owner || viewer.areas.has(need.area))
+    ) {
       areaDocumentRows.push({ entry, ref: need.ref });
     }
     if (need.kind === "document") {
@@ -1296,9 +1338,10 @@ function shownForEntity<T extends ActivityLogRow>(
 }
 
 /**
- * A settings area's row naming a document, as `viewer` is shown it: whole to
- * an owner, and to a reader of the area who may read the document; to no one
- * else, and never kept redacted, since the area's read is what it is about.
+ * A settings area's row naming a document, as `viewer` is shown it
+ * (`settingsRowAsShown`): whole to a reader of the area, owner or not, who
+ * may read the document; to an owner who may not, without the document's id;
+ * to no one else.
  */
 function shownForAreaDocument<T extends ActivityLogRow>(
   entry: T,
@@ -1306,10 +1349,16 @@ function shownForAreaDocument<T extends ActivityLogRow>(
   viewer: ResolvedViewer,
   content: ContentVerdicts<T>
 ): T[] {
-  if (viewer.owner) return [entry];
-  if (!viewer.areas.has(need.area)) return [];
-  if (documentCheckFailed(need.ref, content)) return [];
-  return content.shown.has(entry) ? [entry] : [];
+  if (!viewer.owner && !viewer.areas.has(need.area)) return [];
+  const readable =
+    need.ref !== null &&
+    !documentCheckFailed(need.ref, content) &&
+    content.shown.has(entry);
+  const row = settingsRowAsShown(entry.row, {
+    readable,
+    owner: viewer.owner,
+  });
+  return row === undefined ? [] : [{ ...entry, row }];
 }
 
 /** `entry` as `viewer` is shown it, or nothing. */
@@ -1443,13 +1492,14 @@ function withheldBy<T extends ActivityLogRow>(
     need.kind === "entity"
       ? need.slug
       : need.kind === "document" || need.kind === "areaDocument"
-        ? need.ref.slug
+        ? need.ref?.slug
         : undefined;
   if (slug === undefined) return [];
   const codes = [
     content.unanswered.get(slug),
     content.failed.has(slug) ? "RULE_COULD_NOT_RUN" : undefined,
-    need.kind === "document" || need.kind === "areaDocument"
+    (need.kind === "document" || need.kind === "areaDocument") &&
+    need.ref !== null
       ? content.documentsFailed.get(groupKeyOf(need.ref))
       : undefined,
   ];

@@ -66,6 +66,8 @@ import { sessionCookie } from "./security-rows-fixture";
 const POSTS = "posts";
 /** A collection whose entries only who holds `read-secrets` may read. */
 const SECRETS = "secrets";
+/** A collection closed to super-admin: its entries are kept from owners. */
+const VAULT = "vault";
 const LATER = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
 const LATER_STILL = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000);
 
@@ -108,6 +110,12 @@ async function boot(
       defineCollection({
         slug: SECRETS,
         status: true,
+        fields: [text({ name: "title" })],
+      }),
+      defineCollection({
+        slug: VAULT,
+        status: true,
+        closedToSuperAdmin: true,
         fields: [text({ name: "title" })],
       }),
     ],
@@ -173,22 +181,47 @@ function captureWarnings(): object[] {
  * Run `work` with `activity_log` out of reach, as a database that refuses the
  * row would leave it: renamed away for the call, then back. The row's insert
  * then fails with a real error of the database's own, one that is not a
- * missing column.
+ * missing column. The rename is set up before `work` runs, outside what is
+ * asserted, so a setup that fails fails the case rather than passing for a
+ * refusal; and `work` must be refused by an error that names the log.
  */
-async function withLogUnwritable<T>(
+async function refusedByTheLog(
   t: TestNextly,
-  work: () => Promise<T>
-): Promise<T> {
+  work: () => Promise<unknown>
+): Promise<void> {
   await t.adapter.executeQuery(
     "ALTER TABLE activity_log RENAME TO activity_log_away"
   );
+  let refusal: { error: unknown } | undefined;
   try {
-    return await work();
+    await work();
+  } catch (error) {
+    refusal = { error };
   } finally {
     await t.adapter.executeQuery(
       "ALTER TABLE activity_log_away RENAME TO activity_log"
     );
   }
+  expect(refusal, "the change was refused").toBeDefined();
+  expect(errorChainText(refusal?.error)).toMatch(/activity_log/);
+}
+
+/** Every message an error and the errors it was caused by carry. */
+function errorChainText(error: unknown): string {
+  const parts: string[] = [];
+  let current: unknown = error;
+  for (let depth = 0; depth < 6 && current; depth += 1) {
+    const level = current as {
+      message?: unknown;
+      logMessage?: unknown;
+      cause?: unknown;
+    };
+    for (const text of [level.message, level.logMessage]) {
+      if (typeof text === "string") parts.push(text);
+    }
+    current = level.cause;
+  }
+  return parts.join("\n");
 }
 
 /**
@@ -210,6 +243,14 @@ async function shownTo(
   userId: string,
   rows: readonly ActivityRow[]
 ): Promise<number> {
+  return (await shownRows(userId, rows)).length;
+}
+
+/** The rows of `rows` `userId` is shown by the Activity log, as shown. */
+async function shownRows(
+  userId: string,
+  rows: readonly ActivityRow[]
+): Promise<ActivityRow[]> {
   const { rows: shown } = await visibleActivityRows(
     rows.map(row => ({
       source: "activity" as const,
@@ -217,7 +258,16 @@ async function shownTo(
     })),
     await resolveActivityViewer(session(userId), readerOf(userId))
   );
-  return shown.length;
+  return shown.map(entry => entry.row as unknown as ActivityRow);
+}
+
+/** The document a release row's `member` fact names, as its row keeps it. */
+function memberFact(row: {
+  metadata: unknown;
+}): Record<string, unknown> | undefined {
+  return factsOf(row as ActivityRow).member as
+    | Record<string, unknown>
+    | undefined;
 }
 
 // ---------------------------------------------------------------- jobs
@@ -261,6 +311,51 @@ function kind(t: TestNextly, maxAttempts = 1) {
     })
   );
   return { slug, control };
+}
+
+/**
+ * Wait until the job's handler has started, failing the case at once if the
+ * runner settles first (its claim or its start refused), rather than waiting
+ * out the test's time.
+ */
+async function untilStarted(
+  started: Promise<void>,
+  running: Promise<unknown>
+): Promise<void> {
+  await Promise.race([
+    started,
+    running.then(
+      () => {
+        throw new Error("the runner ended before the job's handler started");
+      },
+      (error: unknown) => {
+        throw new Error("the runner failed before the job's handler started", {
+          cause: error,
+        });
+      }
+    ),
+  ]);
+}
+
+/**
+ * Run `work` while the job's handler is parked, then let the handler go and
+ * wait for its runner, whatever `work` did, so no attempt outlives the case.
+ * Where `work` failed, that failure is the one reported, not the runner's.
+ */
+async function whileParked(
+  release: () => void,
+  running: Promise<unknown>,
+  work: () => Promise<void>
+): Promise<void> {
+  try {
+    await work();
+  } catch (error) {
+    release();
+    await running.catch(() => undefined);
+    throw error;
+  }
+  release();
+  await running;
 }
 
 async function queue(
@@ -396,12 +491,12 @@ describe.each(getConfiguredTestDialects())(
       });
       const id = await queue(t, slug);
       const running = runJobNow(t.adapter, registry(), id);
-      await started;
+      await untilStarted(started, running);
 
-      await t.nextly.jobs.cancel({ id, ...as(operator) });
-      await t.nextly.jobs.cancel({ id, ...as(operator) });
-      release();
-      await running;
+      await whileParked(release, running, async () => {
+        await t.nextly.jobs.cancel({ id, ...as(operator) });
+        await t.nextly.jobs.cancel({ id, ...as(operator) });
+      });
 
       const rows = await jobRows(t);
       expect(rows).toHaveLength(1);
@@ -446,15 +541,15 @@ describe.each(getConfiguredTestDialects())(
       });
       const claimed = await queue(t, slug);
       const running = runJobNow(t.adapter, registry(), claimed);
-      await started;
-      await expect(
-        t.nextly.jobs.retry({ id: claimed, ...as(operator) })
-      ).rejects.toMatchObject({
-        code: "CONFLICT",
-        publicData: { reason: "not-failed" },
+      await untilStarted(started, running);
+      await whileParked(release, running, async () => {
+        await expect(
+          t.nextly.jobs.retry({ id: claimed, ...as(operator) })
+        ).rejects.toMatchObject({
+          code: "CONFLICT",
+          publicData: { reason: "not-failed" },
+        });
       });
-      release();
-      await running;
 
       expect(await jobRows(t)).toHaveLength(0);
       // The control: the refusals were read from the jobs' state, which a
@@ -522,9 +617,9 @@ describe.each(getConfiguredTestDialects())(
       const operator = await operatorOf(t);
       const { id } = await failedJob(t);
 
-      await expect(
-        withLogUnwritable(t, () => t.nextly.jobs.retry({ id, ...as(operator) }))
-      ).rejects.toThrow();
+      await refusedByTheLog(t, () =>
+        t.nextly.jobs.retry({ id, ...as(operator) })
+      );
 
       const job = await stored(t, id);
       expect(job.state).toBe("failed");
@@ -538,11 +633,9 @@ describe.each(getConfiguredTestDialects())(
       const { slug } = kind(t);
       const id = await queue(t, slug, LATER);
 
-      await expect(
-        withLogUnwritable(t, () =>
-          t.nextly.jobs.cancel({ id, ...as(operator) })
-        )
-      ).rejects.toThrow();
+      await refusedByTheLog(t, () =>
+        t.nextly.jobs.cancel({ id, ...as(operator) })
+      );
 
       expect((await stored(t, id)).state).toBe("pending");
       expect(await jobRows(t)).toHaveLength(0);
@@ -711,12 +804,28 @@ describe.each(getConfiguredTestDialects())(
       const toUnpublish = rows.filter(
         row => factsOf(row).operation === "member-action-changed"
       );
+      // The whole document each change names, not only its action: a
+      // reader's check of the document reads its collection and id.
+      const named = {
+        scopeKind: "collection",
+        scopeSlug: POSTS,
+        entryId: post,
+        locale: null,
+      };
       expect(
         toUnpublish
           .map(row => factsOf(row).member as Record<string, unknown>)
-          .map(named => `${String(named.from)}>${String(named.action)}`)
-          .sort()
-      ).toEqual(["publish>unpublish", "unpublish>publish"]);
+          .sort((a, b) => String(a.action).localeCompare(String(b.action)))
+      ).toEqual([
+        { ...named, action: "publish", from: "unpublish" },
+        { ...named, action: "unpublish", from: "publish" },
+      ]);
+      const removed = rows.filter(
+        row => factsOf(row).operation === "member-removed"
+      );
+      expect(removed.map(row => factsOf(row).member)).toEqual([
+        { ...named, action: "publish" },
+      ]);
       const scheduled = rows.find(
         row => factsOf(row).operation === "scheduled"
       );
@@ -782,20 +891,16 @@ describe.each(getConfiguredTestDialects())(
         ...person(founder),
       });
 
-      await expect(
-        withLogUnwritable(t, () =>
-          t.nextly.releases.update({
-            id: release.id,
-            title: "Refused",
-            ...person(founder),
-          })
-        )
-      ).rejects.toThrow();
-      await expect(
-        withLogUnwritable(t, () =>
-          t.nextly.releases.delete({ id: release.id, ...person(founder) })
-        )
-      ).rejects.toThrow();
+      await refusedByTheLog(t, () =>
+        t.nextly.releases.update({
+          id: release.id,
+          title: "Refused",
+          ...person(founder),
+        })
+      );
+      await refusedByTheLog(t, () =>
+        t.nextly.releases.delete({ id: release.id, ...person(founder) })
+      );
       expect(
         await t.nextly.releases.findByID({ id: release.id })
       ).toMatchObject({ title: "Spring launch", revision: 0 });
@@ -894,20 +999,16 @@ describe.each(getConfiguredTestDialects())(
         ...person(founder),
       });
 
-      await expect(
-        withLogUnwritable(t, () =>
-          t.nextly.releases.create({ title: "Refused", ...person(founder) })
-        )
-      ).rejects.toThrow();
-      await expect(
-        withLogUnwritable(t, () =>
-          t.nextly.releases.addMember({
-            releaseId: release.id,
-            ...doc(POSTS, post),
-            ...person(founder),
-          })
-        )
-      ).rejects.toThrow();
+      await refusedByTheLog(t, () =>
+        t.nextly.releases.create({ title: "Refused", ...person(founder) })
+      );
+      await refusedByTheLog(t, () =>
+        t.nextly.releases.addMember({
+          releaseId: release.id,
+          ...doc(POSTS, post),
+          ...person(founder),
+        })
+      );
 
       const titles = (
         await t.adapter.select<{ title: string }>("nextly_releases")
@@ -973,6 +1074,14 @@ describe.each(getConfiguredTestDialects())(
           (factsOf(row).member as { entryId?: string } | undefined)?.entryId ===
           secret
       );
+      // Each member's row is there to be refused or shown: a check over no
+      // row would pass whatever the reader may read.
+      expect(ofPost).toHaveLength(1);
+      expect(ofSecret).toHaveLength(1);
+      expect(factsOf(ofSecret[0])).toMatchObject({
+        operation: "member-added",
+        member: { scopeSlug: SECRETS, entryId: secret },
+      });
 
       const readsPosts = await userWhoMay(t, "posts-reader", "read", [
         "activity-log",
@@ -1050,6 +1159,72 @@ describe.each(getConfiguredTestDialects())(
       expect(forReleases.map(memberOf)).toEqual([undefined]);
       expect(JSON.stringify(forReleases)).not.toContain(secret);
       expect(JSON.stringify(forReleases)).not.toContain(post);
+    });
+
+    it("shows an owner a member's row in a collection closed to them without its id, in the log and the dashboard's feed, and one they may read whole", async () => {
+      const { t, founder } = await boot(dialect);
+      const post = await create(t, POSTS, "Open");
+      const sealed = await create(t, VAULT, "Sealed");
+      const release = await t.nextly.releases.create({
+        title: "Mixed",
+        ...person(founder),
+      });
+      await t.nextly.releases.addMember({
+        releaseId: release.id,
+        ...doc(POSTS, post),
+        ...person(founder),
+      });
+      // Trusted: the owner may not read the closed collection's entry, and
+      // the change is still recorded as theirs.
+      await t.nextly.releases.addMember({
+        releaseId: release.id,
+        ...doc(VAULT, sealed),
+        userId: founder,
+        overrideAccess: true,
+      });
+      const added = (await releaseRows(t)).filter(
+        row => factsOf(row).operation === "member-added"
+      );
+      expect(added.map(row => memberFact(row)?.scopeSlug).sort()).toEqual(
+        [POSTS, VAULT].sort()
+      );
+
+      // The log: the readable member whole, the closed one without its id.
+      const log = await shownRows(founder, added);
+      expect(log).toHaveLength(2);
+      const logged = (slug: string) =>
+        log.map(memberFact).find(member => member?.scopeSlug === slug);
+      expect(logged(POSTS)).toMatchObject({ entryId: post });
+      expect(logged(VAULT)).toEqual({
+        scopeKind: "collection",
+        scopeSlug: VAULT,
+        locale: null,
+        action: "publish",
+      });
+      expect(JSON.stringify(log)).not.toContain(sealed);
+
+      // The dashboard's feed, by the same decision.
+      const response = await getDashboardActivity(
+        new Request("http://localhost/api/dashboard/activity?limit=50", {
+          headers: { cookie: await sessionCookie(founder) },
+        })
+      );
+      expect(response.status).toBe(200);
+      const body = (await response.json()) as {
+        activities: Array<{ entryId: string | null; metadata: unknown }>;
+      };
+      const fed = body.activities.filter(row => row.entryId === release.id);
+      const fedMember = (slug: string) =>
+        fed
+          .map(
+            row =>
+              (row.metadata as { member?: Record<string, unknown> })?.member
+          )
+          .find(member => member?.scopeSlug === slug);
+      expect(fedMember(POSTS)).toMatchObject({ entryId: post });
+      expect(fedMember(VAULT)).toBeDefined();
+      expect(fedMember(VAULT)?.entryId).toBeUndefined();
+      expect(JSON.stringify(body)).not.toContain(sealed);
     });
   }
 );

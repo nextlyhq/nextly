@@ -197,8 +197,11 @@ again for its record.
 A job's record is shown to people who may manage background jobs, and a scheduled release's to
 people who may read releases. The Team activity card leaves both out.
 
-A person's Retry or Cancel of a job has a record of its own, as theirs, written with the action: the
-action is kept with its record or not at all. One Cancel can leave two records side by side: the
+A person's Retry or Cancel of a job has a record of its own, as theirs, written with the action: if
+the record can't be written, the action is refused too. The one exception is a log that is behind the
+code, an install where `nextly migrate` hasn't run yet: the action is kept without its record, and a
+warning names it. Run `nextly migrate` to record the next one. A person's change to a release
+follows the same rule. One Cancel can leave two records side by side: the
 person's, saying who cancelled the job, and the job's run, saying how it ended and what its attempts
 changed. A Retry or Cancel asked again after it took effect writes nothing. A Cancel of a running
 job is recorded as the person asking the attempt running it to be its last; the job's run is
