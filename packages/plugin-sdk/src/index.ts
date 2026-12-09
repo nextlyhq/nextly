@@ -1574,6 +1574,28 @@ export type {
  * ```
  */
 export { recordAdvisoryNotice, type AdvisoryNotice } from "nextly";
+/**
+ * @experimental `defineNoticeKind(kind)` — declare one of the plugin's own
+ * Inbox kinds, and list it in `contributes.notices`. A kind says what it is
+ * for (`intent`, a `NoticeIntent`: `activity`, listed in a person's For you,
+ * or `operational`, an alert listed in Alerts until it is fixed), the
+ * permission a person must hold to receive it (`audience`), its default
+ * channels (`channels`: in the app, email, and its `NoticeEmailTiming`,
+ * `ifUnread`, the one a plugin's kind may use), its words (`label` and
+ * `render`), and for an alert, how it is found fixed (`resolve`). Its key
+ * starts with the plugin's admin slug and a dot. There is no `promotional`
+ * intent and a plugin's kind is never critical; startup refuses either, a key
+ * outside the plugin's namespace or in core's, a key declared twice, an
+ * audience the site doesn't have, and more than 10 kinds. `NoticeKind` is the
+ * declaration's type. The plugin records and fixes its own items through
+ * `ctx.notices`.
+ */
+export {
+  definePluginNoticeKind as defineNoticeKind,
+  type NoticeEmailTiming,
+  type NoticeIntent,
+  type PluginNoticeKindDeclaration as NoticeKind,
+} from "nextly";
 
 /**
  * Event bus (D8/D51) — `ctx.events` surface + types. A plugin's `ctx.events`

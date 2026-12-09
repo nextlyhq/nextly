@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 
 import { publishHookPoints } from "./hook-points";
 import type { CompleteLoginDeps } from "../auth/plugin-auth-api";
 import { clearActiveExtensionSchema } from "../domains/schema/extension/build-extension-schema";
 import { col, defineTable } from "../domains/schema/extension/dsl";
 import { compileAndPublishExtensionSchema } from "../domains/schema/extension/publish";
+import { clearNoticeKindsForTests } from "../domains/notices/notice-kinds";
 import { NextlyError } from "../errors/nextly-error";
 import { EventBus } from "../events/event-bus";
 
@@ -694,6 +696,71 @@ describe("ctx.auth in a plugin's context", () => {
       }),
     });
     await resetPluginAuthApi();
+  });
+
+  it("keeps ctx.notices bound to the boot-time name when init renames the plugin", async () => {
+    // A plugin renaming itself in `init` onto another plugin's name: a
+    // context built after `init`, as the auth bridge builds its hook
+    // contexts, still records the plugin's own kinds and none of the other
+    // plugin's.
+    const kind = (key: string) => ({
+      key,
+      intent: "activity",
+      label: "A kind",
+      subjectType: "thing",
+      data: z.object({}),
+      render: () => ({ title: "A thing" }),
+      audience: { action: "update", resource: "settings" },
+    });
+    const renames = {
+      name: "@test/renames",
+      version: "1.0.0",
+      nextly: "*",
+      contributes: { notices: [kind("test-renames.own")] },
+      init(this: { name: string }) {
+        this.name = "@acme/listed";
+      },
+    } as unknown as PluginDefinition;
+    const listed = {
+      name: "@acme/listed",
+      version: "1.0.0",
+      nextly: "*",
+      contributes: { notices: [kind("acme-listed.theirs")] },
+    } as unknown as PluginDefinition;
+    try {
+      const { config } = resolveTransformedPlugins(
+        { plugins: [renames, listed] },
+        {
+          coreVersion: "1.0.0",
+          declared: recordPreSetupPlugins([renames, listed]),
+        }
+      );
+      const resolved = config.plugins.find(
+        each => each.contributes?.notices?.[0]?.key === "test-renames.own"
+      )!;
+      resolved.init?.call(resolved, makeCtx(resolved).ctx);
+      expect(resolved.name).toBe("@acme/listed");
+      const notices = makeCtx(resolved).ctx.notices!;
+      const call = (key: string) =>
+        notices.record(kind(key) as never, {
+          to: ["u1"],
+          subjectId: "s1",
+          occurrence: "1",
+          data: {},
+        });
+      // Its own kind passes the ownership check (and then needs the notices
+      // service, which this unit context has none of).
+      await expect(call("test-renames.own")).rejects.not.toThrow(
+        /isn't one plugin/
+      );
+      // The other plugin's is refused, though the definition now carries
+      // that plugin's name.
+      await expect(call("acme-listed.theirs")).rejects.toThrow(
+        'isn\'t one plugin "@test/renames" declares'
+      );
+    } finally {
+      clearNoticeKindsForTests();
+    }
   });
 
   it("survives an init assigning this.name to itself, grant unaffected", async () => {

@@ -158,6 +158,7 @@ import {
   type PluginFilesApi,
 } from "./plugin-files";
 import { mediaForPlugin, type PluginMediaService } from "./plugin-media";
+import { pluginNoticesOf, type PluginNoticesApi } from "./plugin-notices";
 import {
   pluginPublicAddresses,
   type PluginPublicAddresses,
@@ -1139,6 +1140,13 @@ export interface PluginContext {
    * stored would be the worse outcome.
    */
   audit?: PluginAuditApi;
+
+  /**
+   * @experimental Recording and fixing this plugin's own Inbox items.
+   *
+   * Present only when the plugin declares `contributes.notices`.
+   */
+  notices?: PluginNoticesApi;
 
   /**
    * @experimental Storing, reading and deleting files in this plugin's own
@@ -3383,6 +3391,12 @@ export function createPluginContext(
       : {}),
     ...(pluginFetch ? { fetch: pluginFetch } : {}),
     ...(plugin?.contributes?.audit ? { audit: createPluginAudit(plugin) } : {}),
+    // Only for a plugin that declares Inbox kinds, bound to them: it records
+    // and fixes its own, never core's or another plugin's.
+    // Bound to the plugin's boot-time name (`owner`), which its kinds were
+    // published under, not the mutable one: a plugin renaming itself in
+    // `init` neither loses its own kinds nor takes another plugin's.
+    ...pluginNoticesOf(plugin, owner),
     // Only for a plugin with a collection of files, bound to the collections
     // `self` names, so `ctx.files` reaches exactly the plugin's own.
     ...(declaresFiles(plugin) ? { files: createPluginFiles(self, owner) } : {}),
