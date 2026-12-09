@@ -19,7 +19,7 @@ import type {
   TemplateVersion,
 } from "@admin/services/emailActivityApi";
 
-import { RECIPIENT_KIND_LABELS } from "./activity-model";
+import { HELD_DETAIL, RECIPIENT_KIND_LABELS } from "./activity-model";
 
 /** What a detail sheet says first. */
 export interface DetailState {
@@ -139,6 +139,7 @@ const PLAIN_STATES: Partial<Record<string, string>> = {
   sent: "Sent",
   waiting: "Waiting for its first attempt",
   sending: "With the provider now",
+  held: `Held. ${HELD_DETAIL}`,
 };
 
 /**
@@ -342,6 +343,15 @@ export function queuedEmailActions(email: {
 }): QueuedEmailActions {
   if (email.state === "sent" || email.state === "cancelled") {
     return { retry: false, cancel: false, note: null };
+  }
+  if (email.state === "held") {
+    // Sent on only by the person's choice once the site is adopted; it can
+    // still be cancelled.
+    return {
+      retry: false,
+      cancel: true,
+      note: "The site is held, so it can’t be tried again now.",
+    };
   }
   if (email.state === "sending") {
     // A second attempt now could send the message twice.

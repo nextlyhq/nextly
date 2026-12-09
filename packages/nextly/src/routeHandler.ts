@@ -75,6 +75,7 @@ import {
   releaseLock,
   renewLock,
 } from "./api/document-lock";
+import { getHeldSite } from "./api/environment-held";
 import { buildErrorResponse } from "./api/error-response";
 import { handleFileRoute } from "./api/file-routes";
 import {
@@ -467,6 +468,8 @@ export const DIRECT_DISPATCH_SERVICES: ReadonlySet<string> = new Set<string>([
   "generalSettings",
   // The usage-data switch (`/api/usage-data`).
   "usageData",
+  // Whether the site is held (`/api/environment/held`).
+  "environment",
   "languages",
   "previewLinks",
   "previewUrl",
@@ -1936,6 +1939,14 @@ async function serveServiceRequest(
   // ==================== USAGE DATA DIRECT DISPATCH ====================
   if (service === "usageData") {
     return handleUsageDataRequest(req, httpMethod, method);
+  }
+
+  // ==================== HELD SITE DIRECT DISPATCH ====================
+  // Owns its auth (requireAuthentication) and is read-only.
+  if (service === "environment") {
+    return httpMethod === "GET"
+      ? getHeldSite(req)
+      : methodNotAllowed(req, ["GET"]);
   }
 
   // ==================== DASHBOARD DIRECT DISPATCH ====================

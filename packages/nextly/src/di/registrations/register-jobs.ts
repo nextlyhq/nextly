@@ -32,6 +32,7 @@ import {
 } from "../../domains/email/queued-send";
 import { scopedSender } from "../../domains/email/send-claims";
 import type { EmailService } from "../../domains/email/services/email-service";
+import { siteHeldGate } from "../../domains/environments/held/gate";
 import { createDeleteObjectsJob } from "../../domains/files/delete-stored-file";
 import { createUploadSweepJob } from "../../domains/files/sweep-abandoned-uploads";
 import { createGrantsContentExpiryJob } from "../../domains/grants-content-expiry-job";
@@ -365,6 +366,8 @@ export function registerJobServices(ctx: RegistrationContext): void {
         sender: scope =>
           scopedSender(container.get<EmailService>("emailService"), scope),
         secrets: pluginSettingsSecrets(env),
+        // Asked before every attempt: a held site sends nothing.
+        held: siteHeldGate,
       }))
     );
     // Settled queued emails, removed on every jobs run whatever the delivery

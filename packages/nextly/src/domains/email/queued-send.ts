@@ -30,7 +30,16 @@ import { randomUUID } from "node:crypto";
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
-import { and, desc, eq, gt, inArray, isNotNull } from "drizzle-orm";
+import {
+  and,
+  count,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNotNull,
+  type SQL,
+} from "drizzle-orm";
 
 import { loadedDialect } from "../../database/dialect-tables";
 import { getDialectTables } from "../../database/index";
@@ -51,6 +60,7 @@ import {
   principalDigestTablesOf,
   readPrincipalDigests,
 } from "../audit/principal-digest";
+import { HELD_STATE, type HeldGate } from "../environments/held/gate";
 import {
   defineJob,
   type JobContext,
@@ -89,11 +99,16 @@ import { isTemplateCaused } from "./template-failure";
  * - `waiting`: stored, and its next attempt not yet made. Retrying is
  *   `waiting` with a failure recorded.
  * - `sending`: an attempt is with the provider.
+ * - `held`: kept unsent because the site is held (`environments/held`), with
+ *   no job and no attempt to follow; only a person's choice moves it on.
+ *   Not settled: its message is kept, and it is cancelled or erased as a
+ *   waiting email is.
  * - `sent`, `failed`, `cancelled`: settled, with no attempt to follow.
  */
 export type QueuedEmailState =
   | "waiting"
   | "sending"
+  | "held"
   | "sent"
   | "failed"
   | "cancelled";
@@ -427,11 +442,20 @@ export interface QueuedEmailInput {
   lockServer: RowLockServer;
   dialect: string;
   now: Date;
+  /**
+   * Store it held: the site is held, so it waits unsent, with no job to
+   * attempt it.
+   */
+  held?: boolean;
 }
 
-/** A stored queued email: its job, unless it was cancelled as it was stored. */
+/**
+ * A stored queued email: its job, unless it was cancelled as it was stored,
+ * or stored held, with no job.
+ */
 export type StoredQueuedEmail =
   | { id: string; state: "waiting"; jobId: string }
+  | { id: string; state: "held" }
   | { id: string; state: "cancelled" };
 
 /**
@@ -487,17 +511,24 @@ export async function storeQueuedEmail(
   // Sealed before anything is written, so a message that cannot be stored
   // (variables that refer to themselves) refuses the queue with nothing left.
   const message = sealQueuedMessage(input.message, id, input.secrets);
-  const { id: jobId } = await enqueueInTransaction(tx, {
-    slug: QUEUED_EMAIL_JOB,
-    input: { queuedId: id },
-    runAt: null,
-    runAsUserId: null,
-    now: input.now,
-  });
+  // A held email gets no job: nothing attempts it until a person chooses
+  // what happens to it, and no jobs pass counts it as overdue.
+  const jobId =
+    input.held === true
+      ? null
+      : (
+          await enqueueInTransaction(tx, {
+            slug: QUEUED_EMAIL_JOB,
+            input: { queuedId: id },
+            runAt: null,
+            runAsUserId: null,
+            now: input.now,
+          })
+        ).id;
   await db.insert(table).values({
     id,
     scope: input.scope,
-    state: "waiting",
+    state: jobId === null ? HELD_STATE : "waiting",
     jobId,
     message,
     principalKind: input.person?.kind ?? null,
@@ -510,7 +541,9 @@ export async function storeQueuedEmail(
     settledAt: null,
   });
   await insertRecipientDigests(db, input.dialect, id, input.message);
-  return { id, state: "waiting", jobId };
+  return jobId === null
+    ? { id, state: HELD_STATE }
+    : { id, state: "waiting", jobId };
 }
 
 /**
@@ -738,6 +771,12 @@ export interface QueuedAttemptDeps {
   sender: (scope: string) => QueuedEmailSender;
   /** The install's secrets, current first. */
   secrets: readonly string[];
+  /**
+   * Whether the site is held, asked before every attempt: a held site sends
+   * nothing. The site's own job always passes it; a test that leaves it out
+   * runs as a site that is not held.
+   */
+  held?: HeldGate;
 }
 
 /** The job's input: the queued email's id, and nothing of its message. */
@@ -1146,6 +1185,9 @@ export async function attemptQueuedEmail(
     .limit(1)) as Array<{ id: string; scope: string; state: QueuedEmailState }>;
   if (!row || !ATTEMPTABLE.includes(row.state)) return;
 
+  // Before anything is opened or sent: a held site attempts nothing.
+  if (await keptByHeldSite(deps, row.id, context.now)) return;
+
   const facts: AttemptFacts = {
     queuedId: row.id,
     attempt: context.attempt,
@@ -1234,6 +1276,136 @@ export async function attemptQueuedEmail(
     publicMessage: `The queued email was not sent and will be tried again: ${storableError(failure.reason)}`,
     logContext: { queuedId: row.id, attempt: context.attempt },
   });
+}
+
+// ============================================================
+// Held mode
+// ============================================================
+
+/**
+ * How long an email handed back by a held site waits before the site that
+ * stamped the database attempts it: long enough that the held site's own
+ * jobs pass does not pick it up again at once.
+ */
+const HAND_BACK_DELAY_MS = 5 * 60_000;
+
+/**
+ * Whether the site is held, so this attempt sends nothing: on a copy the
+ * email is held; on the stamped database itself it is the stamped site's, and
+ * is handed back to it with a new job.
+ */
+async function keptByHeldSite(
+  deps: QueuedAttemptDeps,
+  id: string,
+  at: Date
+): Promise<boolean> {
+  const mode = await deps.held?.now();
+  if (mode?.held !== true) return false;
+  await (mode.holdsWaiting
+    ? holdQueuedEmail(deps.adapter, id, at)
+    : handBackQueuedEmail(deps.adapter, id, at));
+  return true;
+}
+
+/**
+ * Hold the queued email `id`: kept unsent, its message kept, with no attempt
+ * to follow. Fenced on it still being attemptable, so a cancel or an erasure
+ * that settled it first is left as it is. The job that read it ends without
+ * a retry.
+ */
+async function holdQueuedEmail(
+  adapter: DrizzleAdapter,
+  id: string,
+  at: Date
+): Promise<void> {
+  const table = emailQueueTableFor(adapter.getCapabilities().dialect);
+  await adapter
+    .getDrizzle<QueueDb>()
+    .update(table)
+    .set({ state: HELD_STATE, updatedAt: at.getTime() })
+    .where(and(eq(table.id, id), inArray(table.state, ATTEMPTABLE)));
+}
+
+/**
+ * Hand the queued email `id` back to the site that stamped the database: a
+ * new job, due after `HAND_BACK_DELAY_MS`, takes the place of the one a held
+ * site ran, so the email is attempted by a site that is not held, and none of
+ * its attempts is spent. Its row is otherwise left as it was.
+ */
+async function handBackQueuedEmail(
+  adapter: DrizzleAdapter,
+  id: string,
+  at: Date
+): Promise<void> {
+  const table = emailQueueTableFor(adapter.getCapabilities().dialect);
+  await runAdapterTransaction<void, TransactionContext>(
+    run => adapter.transaction(ctx => run(ctx)),
+    async tx => {
+      const { id: jobId } = await enqueueInTransaction(tx, {
+        slug: QUEUED_EMAIL_JOB,
+        input: { queuedId: id },
+        runAt: new Date(at.getTime() + HAND_BACK_DELAY_MS),
+        runAsUserId: null,
+        now: at,
+      });
+      await tx
+        .getDrizzle<QueueDb>()
+        .update(table)
+        .set({ jobId, updatedAt: at.getTime() })
+        .where(and(eq(table.id, id), inArray(table.state, ATTEMPTABLE)));
+    }
+  );
+}
+
+/**
+ * Hold every queued email still waiting for its attempt, as a held site on a
+ * copy of a database does at start: the copy's emails are someone else's,
+ * and nothing sends them. One being attempted now (`sending`) is held by its
+ * attempt's own gate. Their jobs, when they run, find nothing to attempt.
+ *
+ * @returns How many were held
+ */
+export async function holdWaitingQueuedEmails(
+  adapter: DrizzleAdapter,
+  at: Date
+): Promise<number> {
+  const table = emailQueueTableFor(adapter.getCapabilities().dialect);
+  const db = adapter.getDrizzle<QueueDb>();
+  const waiting = eq(table.state, "waiting");
+  const before = await countQueuedIn(adapter, waiting);
+  if (before === 0) return 0;
+  await db
+    .update(table)
+    .set({ state: HELD_STATE, updatedAt: at.getTime() })
+    .where(waiting);
+  return before;
+}
+
+/** How many queued emails `where` matches, counted in the database. */
+async function countQueuedIn(
+  adapter: DrizzleAdapter,
+  where: SQL | undefined
+): Promise<number> {
+  const table = emailQueueTableFor(adapter.getCapabilities().dialect);
+  const [row] = (await adapter
+    .getDrizzle<QueueDb>()
+    .select({ count: count() })
+    .from(table)
+    .where(where)
+    .limit(1)) as Array<{ count: number | string }>;
+  return Number(row?.count ?? 0);
+}
+
+/**
+ * How many queued emails are held, waiting unsent for a person's choice.
+ *
+ * @experimental
+ */
+export function countHeldQueuedEmails(
+  adapter: DrizzleAdapter
+): Promise<number> {
+  const table = emailQueueTableFor(adapter.getCapabilities().dialect);
+  return countQueuedIn(adapter, eq(table.state, HELD_STATE));
 }
 
 /**

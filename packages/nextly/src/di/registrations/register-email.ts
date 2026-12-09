@@ -12,6 +12,7 @@ import { activeEmailRetention } from "../../domains/email/retention-config";
 import { getAttachmentLimits } from "../../domains/email/services/attachment-limits";
 import { EmailDeliveryService } from "../../domains/email/services/email-delivery-service";
 import type { EmailAttachmentSource } from "../../domains/email/services/email-service";
+import { siteHeldGate } from "../../domains/environments/held/gate";
 import { readStoredFile } from "../../domains/files/stored-files";
 import type { JobRegistry } from "../../domains/jobs/job-registry";
 import { runJobNow } from "../../domains/jobs/jobs-runner";
@@ -247,7 +248,9 @@ export function registerEmailServices(ctx: RegistrationContext): void {
       // A queued email's first attempt: its job, run now through the same
       // claim a jobs trigger takes, so the two never attempt it twice.
       jobId =>
-        runJobNow(adapter, container.get<JobRegistry>("jobRegistry"), jobId)
+        runJobNow(adapter, container.get<JobRegistry>("jobRegistry"), jobId),
+      // Asked in front of every send: a held site keeps each email unsent.
+      siteHeldGate
     );
   });
 }

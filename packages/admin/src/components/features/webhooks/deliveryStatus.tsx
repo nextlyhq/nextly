@@ -28,6 +28,8 @@ const STATUS_PRESENTATION: Record<WebhookDeliveryStatus, StatusPresentation> = {
   retrying: { variant: "warning", label: "Retrying" },
   pending: { variant: "warning", label: "Pending" },
   processing: { variant: "default", label: "Processing" },
+  // Red, as held is everywhere in the admin.
+  held: { variant: "destructive", label: "Held" },
   failed: { variant: "destructive", label: "Failed" },
 };
 

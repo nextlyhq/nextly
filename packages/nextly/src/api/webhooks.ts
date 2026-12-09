@@ -102,6 +102,7 @@ const DELIVERY_STATUSES = [
   "processing",
   "delivered",
   "retrying",
+  "held",
   "failed",
 ] as const;
 

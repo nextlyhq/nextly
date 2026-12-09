@@ -71,9 +71,12 @@ function storageLocationOf(): string | null {
 /**
  * The fingerprint of the database the site runs on: the server's identity,
  * with where `DATABASE_URL` leads as a saved Builder change names it. Null
- * where an adapter was handed in and its address is its own.
+ * where an adapter was handed in and its address is its own. Held mode reads
+ * it too, to tell a copy from the stamped database itself.
+ *
+ * @experimental
  */
-async function thisDatabaseFingerprint(): Promise<string | null> {
+export async function thisDatabaseFingerprint(): Promise<string | null> {
   const config = getService("config");
   const place = savedDatabase(
     config.adapter !== undefined,

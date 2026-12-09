@@ -46,6 +46,7 @@ import { runReadsInTransaction } from "../../../shared/lib/read-transaction-scop
 import { requireFilterValue } from "../../../shared/lib/require-filter-value";
 import { runAdapterTransaction } from "../../../shared/lib/run-adapter-transaction";
 import { rowLockServer } from "../../audit/audit-log-writer";
+import type { HeldGate } from "../../environments/held/gate";
 import { pluginSettingsSecrets } from "../../plugins/settings-service";
 import { warnQuietly } from "../../retention/safe-log";
 import {
@@ -192,6 +193,16 @@ export interface EmailAttachmentSource {
 // ============================================================
 // Email Service
 // ============================================================
+
+/**
+ * The plain-text alternative a send ships: the caller's own text, else one
+ * derived from the HTML.
+ */
+function plainTextOf(options: { plainText?: string; html: string }): string {
+  return options.plainText?.trim()
+    ? options.plainText
+    : htmlToText(options.html);
+}
 
 /**
  * Every address a message actually went to, with the line it was on.
@@ -630,7 +641,14 @@ export class EmailService extends BaseService {
      * stored. Optional so a service built without the job queue -- a test's
      * -- still queues; the email then waits for the jobs trigger.
      */
-    private readonly runQueuedJob?: (jobId: string) => Promise<unknown>
+    private readonly runQueuedJob?: (jobId: string) => Promise<unknown>,
+    /**
+     * Whether the site is held, asked in front of every send: a held site
+     * keeps each email unsent, as a held queued email. Optional so a test
+     * that does not care builds a service that is not held; the site's own
+     * service always has it.
+     */
+    private readonly heldGate?: HeldGate
   ) {
     // Masked here whatever logger an app supplied: what this service logs,
     // a provider error quoting a recipient included, never carries a full
@@ -830,6 +848,14 @@ export class EmailService extends BaseService {
     variables: Record<string, unknown>,
     options?: TemplateSendOptions
   ): Promise<EmailSendOutcome> {
+    // A held site keeps the template send as it would queue it, so it is
+    // rendered from the template as saved when a person sends it on.
+    const rest = options ?? {};
+    const kept = await this.keptIfHeld(
+      { kind: "template", slug: templateSlug, to, variables, options: rest },
+      { to, person: rest.person, idempotencyKey: rest.idempotencyKey }
+    );
+    if (kept) return kept;
     return this.sendTemplate(templateSlug, to, variables, options, {
       templateCopies: true,
     });
@@ -1199,6 +1225,18 @@ export class EmailService extends BaseService {
      */
     observe?: { provider?: (delivery: TestDelivery) => void }
   ): Promise<EmailSendOutcome> {
+    // Before anything is resolved or sent: a held site keeps the email
+    // unsent. The template slug goes with it, so the send that follows
+    // records which template the message came from, as this one would have.
+    const kept = await this.keptIfHeld(
+      { kind: "message", send: options },
+      {
+        to: options.to,
+        person: options.person,
+        idempotencyKey: options.idempotencyKey,
+      }
+    );
+    if (kept) return kept;
     if (options.idempotencyKey !== undefined) {
       assertIdempotencyKey(options.idempotencyKey);
     }
@@ -1248,9 +1286,7 @@ export class EmailService extends BaseService {
     // Always ship a plain-text alternative (multipart/alternative) — use the
     // caller-supplied text, else derive one from the HTML. HTML-only mail
     // hurts deliverability and breaks text-only clients.
-    const plainText = options.plainText?.trim()
-      ? options.plainText
-      : htmlToText(options.html);
+    const plainText = plainTextOf(options);
 
     //
     // `to` stays one string for a one-recipient send, which is every send a
@@ -2296,6 +2332,53 @@ export class EmailService extends BaseService {
     // Refused before anything is read: a lookup on the pool from inside an
     // open transaction can wait on that transaction's own connection.
     if (tx === undefined) assertNoOpenTransaction(this.adapter, operation);
+    // A held site stores it held. Inside a transaction only an answer
+    // already decided is read, since deciding reads the database on the
+    // pool; one not yet decided is held by its attempt's own gate.
+    const held =
+      tx === undefined
+        ? await this.isHeld()
+        : this.heldGate?.known()?.held === true;
+    return this.store(message, checks, tx, operation, held);
+  }
+
+  /**
+   * Whether the site is held: the gate's answer, decided on the first ask.
+   * A service built without a gate is not held.
+   */
+  private async isHeld(): Promise<boolean> {
+    return (await this.heldGate?.now())?.held === true;
+  }
+
+  /**
+   * Keep an email the site was asked to send, where it is held: stored as a
+   * held queued email, unsent, with the checks a queued email gets, and the
+   * caller told it was taken, and held. Undefined where the site is not held,
+   * or for an attempt at a queued email, which its own gate asked.
+   */
+  private async keptIfHeld(
+    message: QueuedMessage,
+    checks: QueueChecks
+  ): Promise<EmailSendOutcome | undefined> {
+    if (this.queuedAttempt !== undefined || !(await this.isHeld())) {
+      return undefined;
+    }
+    assertNoOpenTransaction(this.adapter, "email.send");
+    await this.store(message, checks, undefined, "email.send", true);
+    return { success: true, held: true };
+  }
+
+  /**
+   * Store a queued email, held or not, and start its first attempt once it
+   * is durable: a held one has no attempt to start.
+   */
+  private async store(
+    message: QueuedMessage,
+    checks: QueueChecks,
+    tx: TxOption["tx"],
+    operation: string,
+    held: boolean
+  ): Promise<QueuedEmail> {
     // A private file this view may not attach is refused before it is
     // queued: the attempt that sends it runs in the queue's own view, which
     // no longer knows whose send it was.
@@ -2313,6 +2396,7 @@ export class EmailService extends BaseService {
       lockServer: rowLockServer(this.adapter, this.dialect),
       dialect: this.dialect,
       now: new Date(),
+      held,
     });
     if (tx !== undefined) {
       const link = linkedTransaction(tx, operation);
@@ -2344,7 +2428,8 @@ export class EmailService extends BaseService {
       ctx => storeQueuedEmail(ctx, input(sealed, person))
     );
     // Stored cancelled: its person was deleted first, and nothing is sent.
-    if (stored.state === "cancelled") return stored;
+    // Stored held: nothing is sent while the site is held.
+    if (stored.state !== "waiting") return stored;
     await this.firstAttempt(stored.jobId);
     return {
       id: stored.id,

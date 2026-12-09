@@ -341,6 +341,9 @@ export type DeliveryStatus =
   | "processing"
   | "delivered"
   | "retrying"
+  // Kept unsent while the site is held; no attempt follows until a person
+  // chooses what happens to it.
+  | "held"
   | "failed";
 
 /**

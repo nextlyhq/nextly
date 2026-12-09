@@ -20,6 +20,7 @@ import {
   TIMESTAMP_REPAIR_META_KEY,
   type TimestampRepairsDone,
 } from "../database/repair-sqlite-timestamps";
+import { container } from "../di/container";
 import { getService } from "../di/service-access";
 import {
   appSystemRunTarget,
@@ -31,6 +32,7 @@ import { getEmailProviderRegistry } from "../domains/email/services/email-provid
 import { ownershipFromConfig } from "../domains/email/template-ownership";
 import { recordSiteFirstStarted } from "../domains/health/scheduled-work-times";
 import { provisionUserFieldStorage } from "../domains/users/services/provision-user-field-storage";
+import type { DeliverDatabase } from "../domains/webhooks/deliver";
 
 import { isProductionStart } from "./production-start";
 
@@ -188,6 +190,20 @@ async function decideSiteEnvironmentAtStart(): Promise<void> {
       "../domains/environments/current"
     );
     await currentSiteEnvironment();
+    // A held site on a copy of a database holds what the copy brought with
+    // it waiting, before a jobs pass or a drain could reach it.
+    const [{ holdWaitingAtStart }, { siteHeldGate }] = await Promise.all([
+      import("../domains/environments/held/at-start"),
+      import("../domains/environments/held/gate"),
+    ]);
+    await holdWaitingAtStart({
+      gate: siteHeldGate,
+      adapter: getService("adapter"),
+      // The same adapter, as the webhook drain reads it.
+      deliveries: container.get<DeliverDatabase>("adapter"),
+      logger: getService("logger"),
+      now: new Date(),
+    });
   } catch (error) {
     try {
       getService("logger").warn(

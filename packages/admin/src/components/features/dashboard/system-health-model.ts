@@ -13,8 +13,8 @@
  *
  * **Problems:** a pending or failed migration, a failed schema change, a
  * failed storage write, an unencrypted connection to a database on another
- * machine in production, and scheduled work that isn't running (a scheduled
- * release missed). **Warnings:** a connection whose encryption could not be
+ * machine in production, scheduled work that isn't running (a scheduled
+ * release missed), and a held site. **Warnings:** a connection whose encryption could not be
  * read, background jobs that failed in the last 24 hours, scheduled work that
  * is late, and no email provider in production, where the site sends its
  * password resets and invitations. An available update, a slow database, queued jobs and a fact
@@ -27,6 +27,8 @@
 
 import { adminHref } from "@admin/constants/routes";
 import { formatRelativeTime } from "@admin/lib/dashboard";
+
+import { heldHealthDetail, parseHeldReason } from "../environments/held-words";
 
 import { isRecord, isText } from "./answer-guards";
 
@@ -150,7 +152,11 @@ function production(data: Record<string, unknown>): boolean {
   return isRecord(data.environment) && data.environment.production === true;
 }
 
-/** The environment: the site's own name for it, else production or development. */
+/**
+ * The environment: the site's own name for it, else production or
+ * development. While the site is held, a problem: a red "Held" chip and why,
+ * in the held banner's own words.
+ */
 function environmentFact(data: Record<string, unknown>): HealthFact {
   const environment = data.environment;
   if (!isRecord(environment) || typeof environment.production !== "boolean") {
@@ -161,7 +167,16 @@ function environmentFact(data: Record<string, unknown>): HealthFact {
     : environment.production
       ? "Production"
       : "Development";
-  return fact("environment", "Environment", named);
+  const reason =
+    isRecord(data.held) && data.held.held === true
+      ? parseHeldReason(data.held.reason)
+      : null;
+  if (reason === null) return fact("environment", "Environment", named);
+  return fact("environment", "Environment", named, {
+    chip: { label: "Held", tone: "destructive" },
+    detail: heldHealthDetail(reason),
+    problems: 1,
+  });
 }
 
 const DIALECT_NAME: Readonly<Record<string, string>> = {

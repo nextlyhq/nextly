@@ -161,6 +161,61 @@ describe("System health's facts", () => {
         COULD_NOT_CHECK
       );
     });
+
+    it("while the site is held, is a problem: a red Held chip and why, the value unchanged", () => {
+      const held = factOf(
+        {
+          ...HEALTHY,
+          held: {
+            held: true,
+            reason: {
+              kind: "differs-from-stamp",
+              stamped: "production",
+              environment: "staging",
+            },
+          },
+        },
+        "environment"
+      );
+      expect(held).toMatchObject({
+        value: "Production",
+        chip: { label: "Held", tone: "destructive" },
+        detail: "This database was stamped live. Email and webhooks wait.",
+        problems: 1,
+      });
+    });
+
+    it("names a bad NEXTLY_ENV as the banner does", () => {
+      expect(
+        factOf(
+          {
+            ...HEALTHY,
+            held: {
+              held: true,
+              reason: {
+                kind: "unknown-environment-value",
+                value: "prod",
+                allowed: ["local", "staging", "production"],
+              },
+            },
+          },
+          "environment"
+        ).detail
+      ).toBe("NEXTLY_ENV is “prod”, which isn't an environment.");
+    });
+
+    it.each([
+      ["not held", { held: false }],
+      ["held mode could not be read", null],
+      [
+        "a reason this admin can't read",
+        { held: true, reason: { kind: "later" } },
+      ],
+    ])("has no Held item when %s", (_, held) => {
+      const fact = factOf({ ...HEALTHY, held }, "environment");
+      expect(fact.chip).toBeUndefined();
+      expect(fact.problems).toBe(0);
+    });
   });
 
   describe("Connection", () => {
@@ -487,6 +542,11 @@ describe("the status line's counting rule", () => {
   /** Each fact that counts, on its own, and what it counts as. */
   const ALONE: [string, Record<string, unknown>, "problem" | "warning"][] = [
     [
+      "a held site",
+      { held: { held: true, reason: { kind: "stamp-unreadable" } } },
+      "problem",
+    ],
+    [
       "a pending migration",
       { migrations: { status: "pending", failed: 0, pending: 1 } },
       "problem",
@@ -588,9 +648,9 @@ describe("the status line's counting rule", () => {
     // one line, as are scheduled work's: one of each is in `everything`, as
     // the last listed wins.
     expect(summaryOf(everything)).toEqual({
-      problems: 4,
+      problems: 5,
       warnings: 3,
-      text: "4 problems need attention · 3 things to check",
+      text: "5 problems need attention · 3 things to check",
       tone: "destructive",
     });
   });

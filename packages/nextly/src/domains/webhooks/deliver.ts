@@ -28,6 +28,7 @@ import {
   SafeFetchError,
   safeFetch,
 } from "../../utils/validate-external-url";
+import { HELD_REASON, HELD_STATE } from "../environments/held/gate";
 import { errorForLog } from "../media/remove-stored-files";
 import { webhookDisabledAlerts } from "../notices/webhook-disabled-notice";
 
@@ -905,6 +906,38 @@ async function alertExhausted(
     problem: "exhausted",
     failedAt,
   });
+}
+
+/**
+ * Hold every delivery still waiting to be sent (`pending` or `retrying`, due
+ * or not): kept unsent, with "held" as its reason, no attempt due and no
+ * lease, as a held site on a copy of a database does. Its attempts so far and
+ * their log are kept. Nothing sends a held delivery until a person chooses
+ * what happens to it.
+ *
+ * A lease is cleared with it: on a copy, a lease was taken by a process of the
+ * site the database was copied from, and no process of a held site claims one.
+ *
+ * @returns Once the write is in.
+ */
+export async function holdWaitingDeliveries(
+  db: Pick<DeliverDatabase, "update">,
+  at: Date
+): Promise<void> {
+  await db.update(
+    "nextly_webhook_deliveries",
+    {
+      status: HELD_STATE,
+      last_error: HELD_REASON,
+      next_attempt_at: null,
+      locked_by: null,
+      locked_until: null,
+      updated_at: at,
+    },
+    {
+      and: [{ column: "status", op: "IN", value: ["pending", "retrying"] }],
+    }
+  );
 }
 
 /**
