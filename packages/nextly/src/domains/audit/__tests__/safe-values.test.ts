@@ -33,6 +33,7 @@ import { nextlyWebhooks as webhooksPg } from "../../../schemas/webhooks/postgres
 import { nextlyWebhooks as webhooksSqlite } from "../../../schemas/webhooks/sqlite";
 import { LockedBaseline } from "../../../shared/lib/locked-baseline";
 import { declaredFactsOf, keepDeclaredFacts } from "../activity-types";
+import { holdsKnownCredential } from "../attribution";
 import { CONTENT_ACTIVITY_KINDS } from "../record-activity";
 import {
   SAFE_TEXT_MAX,
@@ -50,6 +51,31 @@ import { SETTINGS_ACTIVITY_KINDS } from "../settings-activity-namespaces";
 
 /** A GitHub token's shape, built from parts so no scanner reads it as one. */
 const TOKEN = ["ghp", "0123456789abcdefghijABCDEFGHIJ012345"].join("_");
+
+/**
+ * A signed token as one is pasted into a field: a JWT whose claims carry an
+ * address, 191 characters long, built from parts so no scanner reads it as
+ * one. Cut to the cap, it loses its last dot, and with it the shape that
+ * marks it as a credential, while the fragment still holds the claims.
+ */
+const JWT = [
+  Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString(
+    "base64url"
+  ),
+  Buffer.from(
+    JSON.stringify({
+      sub: "1234567890",
+      email: "jane.doe@example.com",
+      name: "Jane",
+      iat: 1516239022,
+    })
+  ).toString("base64url"),
+  "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c",
+].join(".");
+
+/** `text` as the cap would cut it: 99 characters and an ellipsis. */
+const cutAsTheCapDoes = (text: string) =>
+  `${[...text].slice(0, SAFE_TEXT_MAX - 1).join("")}…`;
 
 /** Each dialect's tables, as its schema bundle declares them. */
 const DIALECT_TABLES: Readonly<Record<string, readonly Table[]>> = {
@@ -436,6 +462,50 @@ describe("the gate a row passes when written", () => {
     ).toEqual({ area: "general" });
   });
 
+  it("refuses a long credential whole, never keeping the cut fragment", () => {
+    // The control: the whole token is a credential, and the fragment the cap
+    // would leave is not one to the check, though it holds the address.
+    expect([...JWT]).toHaveLength(191);
+    expect(holdsKnownCredential(JWT)).toBe(true);
+    const fragment = cutAsTheCapDoes(JWT);
+    expect(holdsKnownCredential(fragment)).toBe(false);
+    const general = { trail: "activity", kind: "settings" } as const;
+    const facts = SETTINGS_ACTIVITY_KINDS.settings.facts;
+    for (const values of [
+      { applicationName: { before: "Acme", after: JWT } },
+      { applicationName: { before: JWT, after: "Acme" } },
+    ]) {
+      warn.mockClear();
+      const kept = keepDeclaredFacts(
+        { area: "general", values },
+        facts,
+        general
+      );
+      expect(kept).toEqual({ area: "general" });
+      expect(JSON.stringify(kept)).not.toContain(fragment.slice(0, 40));
+      expect(drops()).toEqual([
+        expect.objectContaining({
+          reason: "credential",
+          facts: ["values.applicationName"],
+        }),
+      ]);
+    }
+  });
+
+  it("refuses it on the writer's whole path, from the helper through the gate", async () => {
+    const changes = safeValueChanges(
+      { trail: "activity", kind: "settings", area: "general" },
+      [{ field: "applicationName", before: await locked("Acme"), after: JWT }]
+    );
+    expect(
+      keepDeclaredFacts(
+        { area: "general", values: changes?.pairs },
+        SETTINGS_ACTIVITY_KINDS.settings.facts,
+        { trail: "activity", kind: "settings" }
+      )
+    ).toEqual({ area: "general" });
+  });
+
   it("refuses a name holding a credential", () => {
     expect(
       keepDeclaredFacts(
@@ -454,6 +524,23 @@ describe("the gate a row passes when written", () => {
 });
 
 describe("the gate a row passes when read", () => {
+  it("hides a stored long credential whole, never the cut fragment", () => {
+    const stored = {
+      area: "general",
+      values: { applicationName: { before: "Acme", after: JWT } },
+    };
+    const read = declaredFactsOf(
+      stored,
+      SETTINGS_ACTIVITY_KINDS.settings.facts,
+      {
+        trail: "activity",
+        kind: "settings",
+      }
+    );
+    expect(read).toEqual({ area: "general" });
+    expect(JSON.stringify(read)).not.toContain(JWT.slice(0, 40));
+  });
+
   it("hides a pair the list does not name, on a row written past the writer", () => {
     const stored = {
       role: "editors",
@@ -494,7 +581,7 @@ describe("a writer's pairs", () => {
     ).toBeUndefined();
   });
 
-  it("keep none for a name that was never set, and cut a long one", async () => {
+  it("keep none for a name that was never set, and a long one whole for the gate to cut", async () => {
     const changes = safeValueChanges(
       { trail: "activity", kind: "settings", area: "general" },
       [
@@ -505,8 +592,21 @@ describe("a writer's pairs", () => {
         },
       ]
     );
+    // Whole here: the row's gate reads it for a credential, then cuts it.
     expect(changes?.pairs).toEqual({
-      applicationName: { before: null, after: `${"C".repeat(99)}…` },
+      applicationName: { before: null, after: "C".repeat(200) },
+    });
+    expect(
+      keepDeclaredFacts(
+        { area: "general", values: changes?.pairs },
+        SETTINGS_ACTIVITY_KINDS.settings.facts,
+        { trail: "activity", kind: "settings" }
+      )
+    ).toEqual({
+      area: "general",
+      values: {
+        applicationName: { before: null, after: `${"C".repeat(99)}…` },
+      },
     });
   });
 });

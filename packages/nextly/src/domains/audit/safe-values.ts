@@ -241,6 +241,11 @@ export interface KeptSafeValues {
  * false, a name text or `null`), text cut to {@link SAFE_TEXT_MAX}. A pair
  * holding a credential is dropped too, and so is one whose two sides read
  * the same once cut, which says nothing moved.
+ *
+ * The credential is looked for in the values as given, before anything is
+ * cut: a cut can take away what makes a credential recognisable (a token's
+ * last dot) and leave a fragment that still carries what it holds. Either
+ * side holding one drops the whole pair; no part of it is kept.
  */
 export function keepSafeValues(
   at: { trail: ActivityTrail; kind: string },
@@ -267,8 +272,9 @@ export function keepSafeValues(
       credentials.push(name);
       continue;
     }
-    if (pair.before === pair.after) continue;
-    kept[field] = pair;
+    const cut = { before: cutSide(pair.before), after: cutSide(pair.after) };
+    if (cut.before === cut.after) continue;
+    kept[field] = cut;
   }
   return {
     kept: Object.keys(kept).length > 0 ? kept : undefined,
@@ -314,8 +320,9 @@ function pairAsEntryHolds(
 
 /**
  * A value read back from a row, if it is of the shape its entry holds: a
- * switch's true or false; a name's text, cut, or `null`. Anything else is
- * `undefined`, which drops the pair.
+ * switch's true or false; a name's text, whole, or `null`. Anything else is
+ * `undefined`, which drops the pair. Never cut here: the credential check
+ * reads the whole text first.
  */
 function storedAsEntryHolds(
   entry: FieldEntry,
@@ -325,17 +332,23 @@ function storedAsEntryHolds(
     return typeof value === "boolean" ? value : undefined;
   }
   if (value === null) return null;
-  return typeof value === "string" ? cutText(value) : undefined;
+  return typeof value === "string" ? value : undefined;
 }
 
 /**
  * A value a writer hands over, as its entry holds it: a switch's flag as true
- * or false (SQLite keeps it as 0 or 1, and none is off), a name's text cut,
- * with none or an empty one as `null`.
+ * or false (SQLite keeps it as 0 or 1, and none is off), a name's text whole,
+ * with none or an empty one as `null`. The row's gate checks the whole text
+ * for a credential, then cuts it ({@link keepSafeValues}).
  */
 function asEntryHolds(entry: FieldEntry, value: unknown): SafeValue {
   if (entry.kind === "switch") return Boolean(Number(value ?? 0));
-  return typeof value === "string" && value !== "" ? cutText(value) : null;
+  return typeof value === "string" && value !== "" ? value : null;
+}
+
+/** One side of a pair as kept: text cut, a switch or none as it is. */
+function cutSide(side: SafeValue): SafeValue {
+  return typeof side === "string" ? cutText(side) : side;
 }
 
 /**

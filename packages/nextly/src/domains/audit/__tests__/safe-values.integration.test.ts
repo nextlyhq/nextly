@@ -55,6 +55,25 @@ import {
 } from "./security-rows-fixture";
 
 const POSTS = "sv_posts";
+
+/**
+ * A signed token pasted as the site's name: a 191-character JWT whose
+ * claims carry an address, built from parts so no scanner reads it as one.
+ */
+const JWT = [
+  Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString(
+    "base64url"
+  ),
+  Buffer.from(
+    JSON.stringify({
+      sub: "1234567890",
+      email: "jane.doe@example.com",
+      name: "Jane",
+      iat: 1516239022,
+    })
+  ).toString("base64url"),
+  "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c",
+].join(".");
 const ORIGIN = "http://localhost";
 
 let current: TestNextly | undefined;
@@ -313,6 +332,45 @@ describe.each(getConfiguredTestDialects())(
         ]);
         expect(JSON.stringify(row.metadata)).not.toContain("example");
       }
+    });
+
+    it("keeps no part of a long credential pasted as the site's name, and cuts a long plain one", async () => {
+      const i = await boot(dialect);
+      const settings = container.get<GeneralSettingsService>(
+        "generalSettingsService"
+      );
+      await settings.updateSettings({ applicationName: "Acme" }, actorOf(i));
+      await settings.updateSettings({ applicationName: JWT }, actorOf(i));
+      // Back from the token: its before holds it, so no pair either.
+      await settings.updateSettings({ applicationName: "Acme" }, actorOf(i));
+      await settings.updateSettings(
+        { applicationName: "D".repeat(150) },
+        actorOf(i)
+      );
+      const general = (await activityRows(i.t)).filter(
+        row => row.collection === "settings" && row.metadata.area === "general"
+      );
+      // The control: all four saves wrote their row.
+      expect(general).toHaveLength(4);
+      // The two touching the token keep the field's name and no pair.
+      expect(
+        general.filter(row => row.metadata.values === undefined)
+      ).toHaveLength(2);
+      const stored = JSON.stringify(general);
+      // Neither the token nor any piece of its claims, the cut fragment's
+      // opening included, is stored.
+      expect(stored).not.toContain(JWT.slice(0, 40));
+      expect(stored).not.toContain(JWT.split(".")[1].slice(0, 20));
+      expect(general.map(row => row.metadata.values)).toEqual(
+        expect.arrayContaining([
+          { applicationName: { before: null, after: "Acme" } },
+          {
+            applicationName: { before: "Acme", after: `${"D".repeat(99)}…` },
+          },
+        ])
+      );
+      const read = (await page(i.owner, { limit: "100" })).items;
+      expect(JSON.stringify(read)).not.toContain(JWT.slice(0, 40));
     });
 
     it("keeps a webhook switched off and on, read as a switch on every dialect; its address by name only", async () => {
