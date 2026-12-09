@@ -210,6 +210,80 @@ describe("collectPluginNoticeKinds", () => {
     });
   });
 
+  // Broken by holding a plugin's kind only to core's email rule, which takes
+  // an email that always goes as long as it says why.
+  it("refuses an email that always goes, even with its reason, which only core's kinds may send", () => {
+    const error = refusal(() =>
+      collectPluginNoticeKinds([
+        plugin([
+          kind({
+            channels: { email: "always", emailAlwaysReason: "Invoices expire" },
+          }),
+        ]),
+      ])
+    );
+    expect(named(error)).toMatchObject({
+      reason: "plugin-notice-kind-email-always",
+      plugin: PLUGIN,
+      kind: "acme-billing.invoice-paid",
+    });
+  });
+
+  it("refuses a reason for an email that always goes on its own, as the same claim", () => {
+    const error = refusal(() =>
+      collectPluginNoticeKinds([
+        plugin([
+          kind({
+            channels: { email: true, emailAlwaysReason: "Invoices expire" },
+          }),
+        ]),
+      ])
+    );
+    expect(named(error)).toMatchObject({
+      reason: "plugin-notice-kind-email-always",
+      plugin: PLUGIN,
+      kind: "acme-billing.invoice-paid",
+    });
+  });
+
+  it.each([true, false, "never"])(
+    "accepts the email default %s, which a person can still change or never gets",
+    email => {
+      expect(
+        collectPluginNoticeKinds([plugin([kind({ channels: { email } })])])
+      ).toHaveLength(1);
+    }
+  );
+
+  // Broken by holding a plugin's alert only to core's rules, which give an
+  // alert each of these: a check would then run before every person's read.
+  it.each([
+    ["check", { check: async () => undefined }],
+    ["quietRepeat", { quietRepeat: () => true }],
+    ["criticalWhen", { criticalWhen: () => false }],
+  ])(
+    "refuses an alert kind declaring %s, a power core keeps for its own alerts",
+    (field, power) => {
+      const error = refusal(() =>
+        collectPluginNoticeKinds([
+          plugin([
+            kind({
+              key: "acme-billing.payout-failing",
+              intent: "operational",
+              ...power,
+            }),
+          ]),
+        ])
+      );
+      expect(named(error)).toMatchObject({
+        reason: "plugin-notice-kind-core-only",
+        plugin: PLUGIN,
+        kind: "acme-billing.payout-failing",
+        field,
+      });
+    }
+  );
+
   it("accepts ifUnread, the timing core sends a plugin's item by", () => {
     expect(
       collectPluginNoticeKinds([

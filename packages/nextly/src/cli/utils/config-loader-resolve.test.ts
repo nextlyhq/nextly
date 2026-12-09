@@ -90,6 +90,61 @@ describe("orderConfigPlugins (CLI resolution — D5/D6/D7)", () => {
     }
   });
 
+  // The CLI holds a plugin's kinds to the checks the runtime does: here, an
+  // email nobody can turn off and a check before every person's read.
+  it.each([
+    [
+      "plugin-notice-kind-email-always",
+      {
+        intent: "activity",
+        channels: { email: "always", emailAlwaysReason: "Invoices expire" },
+      },
+    ],
+    [
+      "plugin-notice-kind-core-only",
+      { intent: "operational", check: async () => undefined },
+    ],
+  ])(
+    "refuses a plugin's kind with %s, as the runtime does",
+    (reason, extra) => {
+      const billing = plugin("@acme/billing", {
+        contributes: {
+          notices: [
+            {
+              key: "acme-billing.invoice-paid",
+              label: "Invoice paid",
+              subjectType: "invoice",
+              data: z.object({}),
+              render: () => ({ title: "Paid" }),
+              audience: { action: "update", resource: "settings" },
+              ...extra,
+            },
+          ],
+        } as unknown as PluginDefinition["contributes"],
+      });
+      try {
+        let thrown: unknown;
+        try {
+          orderConfigPlugins([billing], NO_PLUGIN_CONSENT);
+        } catch (error) {
+          thrown = error;
+        }
+        expect(thrown).toMatchObject({
+          logContext: {
+            reason,
+            plugin: "@acme/billing",
+            kind: "acme-billing.invoice-paid",
+          },
+        });
+        expect(
+          registeredNoticeKind("acme-billing.invoice-paid")
+        ).toBeUndefined();
+      } finally {
+        clearNoticeKindsForTests();
+      }
+    }
+  );
+
   it("replaces every registry resolution publishes once no plugin is left", () => {
     // The class, beside the two kinds above: a plugin's audit kinds, which
     // only resolution publishes, are gone after a reload down to no plugins.

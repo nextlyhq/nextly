@@ -4,7 +4,8 @@
  *
  * What these pin: an intent is `activity` or `operational` and nothing else,
  * so `promotional` doesn't compile; a plugin's kind can't set `critical`,
- * names an audience always, and emails only `ifUnread`; `resolve` is only an
+ * names an audience always, emails only `ifUnread` and never `"always"`, and
+ * has none of `check`, `quietRepeat` or `criticalWhen`; `resolve` is only an
  * alert's; and `ctx.notices.record` takes people for a For-you item and none
  * for an alert. Each is an assertion the checker evaluates, so a declaration
  * that widened any of them fails here rather than at a plugin author's start.
@@ -107,6 +108,35 @@ expectTypeOf<Omit<ActivityShape, "audience">>().not.toExtend<
 // Core sends a plugin's item only if unread after an hour.
 expectTypeOf<
   ActivityShape & { channels: { email: true; emailTiming: "daily" } }
+>().not.toExtend<NoticeKind<{ number: string }>>();
+// A person can always turn a plugin's email off: never "always", and no
+// reason for it. The control: "never" compiles.
+expectTypeOf<ActivityShape & { channels: { email: "never" } }>().toExtend<
+  NoticeKind<{ number: string }>
+>();
+expectTypeOf<
+  ActivityShape & {
+    channels: { email: "always"; emailAlwaysReason: string };
+  }
+>().not.toExtend<NoticeKind<{ number: string }>>();
+expectTypeOf<
+  ActivityShape & { channels: { email: true; emailAlwaysReason: string } }
+>().not.toExtend<NoticeKind<{ number: string }>>();
+// The powers core's alerts have over what every person sees, none of them a
+// plugin alert's.
+expectTypeOf<AlertShape & { check: () => Promise<void> }>().not.toExtend<
+  NoticeKind<{ number: string }>
+>();
+expectTypeOf<
+  AlertShape & {
+    quietRepeat: (
+      standing: { number: string },
+      next: { number: string }
+    ) => boolean;
+  }
+>().not.toExtend<NoticeKind<{ number: string }>>();
+expectTypeOf<
+  AlertShape & { criticalWhen: (data: { number: string }) => boolean }
 >().not.toExtend<NoticeKind<{ number: string }>>();
 
 declare const ctx: PluginContext;

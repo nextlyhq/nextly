@@ -440,8 +440,10 @@ other intent (`promotional` included), a key that doesn't start with the plugin'
 (`acme-billing.` for `@acme/billing`) or that uses one of core's namespaces, a key declared twice,
 an audience permission the site doesn't have (a Schema Builder collection's included, as one can
 be deleted while the site runs), a kind that sets `critical`, an email timing other than
-`ifUnread`, or more than 10 kinds. A plugin's kind is never critical, so a person can always turn
-it off.
+`ifUnread`, an email that always goes (`email: "always"` or `emailAlwaysReason`), an alert with
+`check`, `quietRepeat` or `criticalWhen` (core's alerts alone have those), or more than 10 kinds.
+A plugin's kind is never critical and its email is never locked on, so a person can always turn
+either off.
 
 `ctx.notices` records and fixes only the plugin's own kinds. A call that fails (another plugin's
 kind, data its schema refuses, the database) rejects and is logged with the plugin and the kind;

@@ -345,10 +345,26 @@ interface PluginNoticeKindFields<TData>
    * plugin's kind has none to report.
    */
   siteEmail?: never;
+  /**
+   * Core's alerts alone run a check before a person's alerts are read, rewrite
+   * a repeat in place, or say which items are critical: each acts on what
+   * every person sees, so a plugin's kind has none of them.
+   */
+  check?: never;
+  quietRepeat?: never;
+  criticalWhen?: never;
 }
 
 /** How a plugin's kind reaches people by default. @experimental */
-interface PluginNoticeChannels extends Omit<NoticeChannels, "emailTiming"> {
+interface PluginNoticeChannels
+  extends Omit<NoticeChannels, "email" | "emailAlwaysReason" | "emailTiming"> {
+  /**
+   * Whether its email goes by default, or `"never"`. Never `"always"`: an
+   * email nobody can turn off is core's alone, like a critical alert, so a
+   * person can always turn a plugin's email off.
+   */
+  email?: boolean | "never";
+  emailAlwaysReason?: never;
   emailTiming?: "ifUnread";
 }
 
@@ -405,6 +421,9 @@ export interface AnyPluginNoticeKind {
   critical?: never;
   channels?: PluginNoticeChannels;
   siteEmail?: never;
+  check?: never;
+  quietRepeat?: never;
+  criticalWhen?: never;
   data: z.ZodType<unknown>;
   render(data: unknown, context: NoticeRenderContext): NoticeText;
 }
@@ -507,6 +526,10 @@ interface DeclaredShape {
   critical?: unknown;
   siteEmail?: unknown;
   resolve?: unknown;
+  channels?: { email?: unknown; emailAlwaysReason?: unknown };
+  criticalWhen?: unknown;
+  quietRepeat?: unknown;
+  check?: unknown;
 }
 
 /** What is wrong with a kind's declaration, and the reason it is logged under. */
@@ -572,7 +595,7 @@ function declarationProblem(kind: DeclaredShape): string | null {
 }
 
 /** What is wrong with a kind's email that always goes, or `null`. */
-function emailRuleProblem<TData>(kind: NoticeKind<TData>): string | null {
+function emailRuleProblem(kind: DeclaredShape): string | null {
   const always = kind.channels?.email === "always";
   const reason = kind.channels?.emailAlwaysReason;
   if (reason !== undefined && !always) {
@@ -588,29 +611,22 @@ function emailRuleProblem<TData>(kind: NoticeKind<TData>): string | null {
  * What is wrong with the fields only an alert may have, or `null`: being
  * critical, fixed, critical for some items, repeating quietly, or checked.
  */
-function alertOnlyProblem<TData>(
-  kind: NoticeKind<TData>,
+function alertOnlyProblem(
+  kind: DeclaredShape,
   intent: unknown,
   critical: unknown
 ): string | null {
-  // Read as values: an activity kind's type has none of these.
-  const alertOnly: {
-    resolve?: unknown;
-    criticalWhen?: unknown;
-    quietRepeat?: unknown;
-    check?: unknown;
-  } = kind;
   if (intent !== "operational") {
     if (critical === true) return "only an alert can be critical.";
-    if (alertOnly.resolve !== undefined) {
+    if (kind.resolve !== undefined) {
       return "only an alert is fixed, so only an operational kind has resolve.";
     }
     const field = (["criticalWhen", "quietRepeat", "check"] as const).find(
-      each => alertOnly[each] !== undefined
+      each => kind[each] !== undefined
     );
     if (field !== undefined) return `only an alert has ${field}.`;
   }
-  if (alertOnly.criticalWhen !== undefined && critical !== true) {
+  if (kind.criticalWhen !== undefined && critical !== true) {
     return "criticalWhen says which items of a critical kind are critical, so the kind must be critical.";
   }
   return null;

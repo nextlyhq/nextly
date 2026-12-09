@@ -6,8 +6,10 @@
  * and checked here with the rules only a plugin's kind is held to: a key in
  * the plugin's own namespace and never in core's, no kind declared twice, an
  * audience always (so no item of a plugin's ever reaches someone without its
- * permission), never critical, and at most {@link PLUGIN_NOTICE_KINDS_MAX}
- * per plugin. A declaration cast past the types is caught here too, an intent
+ * permission), never critical, no email nobody can turn off, none of the
+ * powers core's alerts have over what every person sees (a check before
+ * reads, a repeat rewritten in place, items critical by their snapshot), and
+ * at most {@link PLUGIN_NOTICE_KINDS_MAX} per plugin. A declaration cast past the types is caught here too, an intent
  * such as `promotional` first among them. Each refusal stops the start and
  * names the plugin and the kind, rather than surfacing as a record call that
  * fails long after the mistake was made.
@@ -114,6 +116,9 @@ function assertPluginKind(plugin: string, kind: AnyPluginNoticeKind): void {
       `can't be declared: a kind's key starts with the plugin's admin slug, "${slug}", and a key must start with a letter`
     );
   }
+  // Before the rules every kind is held to, which would answer an email that
+  // always goes with "say why" and a check on an alert with nothing at all.
+  assertNoCoreOnlyPower(plugin, kind);
   // The rules every kind is held to, core's included: the key's shape, an
   // intent that exists, a label, and `resolve` on alerts alone.
   const problem = noticeKindProblem(kind);
@@ -152,6 +157,47 @@ function assertPluginKind(plugin: string, kind: AnyPluginNoticeKind): void {
     );
   }
   assertReachesPeople(plugin, kind);
+}
+
+/**
+ * The powers core keeps for its own kinds, for `assertPluginKind`, each read
+ * as a value so a declaration cast past the types is refused too: an email
+ * nobody can turn off, which reaches people as a critical alert does; and a
+ * check run before every person's alerts are read, a repeat rewritten in
+ * place, or items critical by their snapshot, each of which acts on what
+ * every person sees rather than on one item the plugin records.
+ */
+function assertNoCoreOnlyPower(
+  plugin: string,
+  kind: AnyPluginNoticeKind
+): void {
+  const email: unknown = kind.channels?.email;
+  const emailAlwaysReason: unknown = kind.channels?.emailAlwaysReason;
+  if (email === "always" || emailAlwaysReason !== undefined) {
+    throw refused(
+      plugin,
+      kind,
+      "plugin-notice-kind-email-always",
+      "sends an email nobody can turn off, which only core's kinds may: a person can always turn a plugin's email off"
+    );
+  }
+  const powers: {
+    check?: unknown;
+    quietRepeat?: unknown;
+    criticalWhen?: unknown;
+  } = kind;
+  const field = (["check", "quietRepeat", "criticalWhen"] as const).find(
+    each => powers[each] !== undefined
+  );
+  if (field !== undefined) {
+    throw refused(
+      plugin,
+      kind,
+      "plugin-notice-kind-core-only",
+      `declares ${field}, which only core's alerts may: it acts on what every person sees, not on one item the plugin records`,
+      { field }
+    );
+  }
 }
 
 /**
