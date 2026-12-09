@@ -597,7 +597,15 @@ describe.each(getConfiguredTestDialects())(
       expect(
         (await securityRows(i.t, ["role-updated"])).map(row => row.metadata)
       ).toEqual([
-        { roleId: made.item.id, role: "desk-lead", changed: ["name"] },
+        // A role's name is on the safe list, so its row also keeps the name's
+        // before and after; the resent empty description is neither named as
+        // changed nor given a pair.
+        {
+          roleId: made.item.id,
+          role: "desk-lead",
+          changed: ["name"],
+          values: { name: { before: "Desk lead", after: "Desk chiefs" } },
+        },
       ]);
     });
 
