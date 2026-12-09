@@ -233,7 +233,9 @@ export function createSender(opts: SenderOptions): Sender {
   }
 
   function flushBeforeExit(): void {
-    if (queue.length === 0 || remaining <= 0) return;
+    // Whole milliseconds: a fraction of one left is no time to send in.
+    const budget = Math.floor(remaining);
+    if (queue.length === 0 || budget <= 0) return;
     const events = queue;
     queue = [];
     const started = performance.now();
@@ -241,7 +243,7 @@ export function createSender(opts: SenderOptions): Sender {
       (opts.sendBeforeExit ?? sendFromOwnProcess)({
         url: new URL("batch/", endpoint).href,
         body: batchBody(opts.project, events),
-        timeoutMs: Math.ceil(remaining),
+        timeoutMs: budget,
       });
     } catch {
       // Never a word about usage data, whatever the sending did.
